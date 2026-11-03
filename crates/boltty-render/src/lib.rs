@@ -1,4 +1,4 @@
-//! Shared fixed-cell window and offscreen text rendering.
+//! Shared window and offscreen text and image rendering.
 use boltty_core::TerminalSnapshot;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent};
 use std::{
@@ -67,6 +67,10 @@ struct TextPipeline {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    image_pipeline: wgpu::RenderPipeline,
+    font_px: f32,
+    cell_width: u32,
+    cell_height: u32,
     atlas: wgpu::Texture,
     bind_group: wgpu::BindGroup,
     fonts: FontSystem,
@@ -122,6 +126,21 @@ impl TextPipeline {
             fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
             multiview_mask: None, cache: None,
         });
+        let image_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("images"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("image.wgsl").into()),
+        });
+        let image_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("images"), layout: None,
+            vertex: wgpu::VertexState {
+                module: &image_shader, entry_point: Some("vs_main"), compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 32, step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4] })],
+            },
+            primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &image_shader, entry_point: Some("fs_main"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+            multiview_mask: None, cache: None,
+        });
         let view = atlas.create_view(&Default::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("glyph atlas"),
@@ -140,6 +159,10 @@ impl TextPipeline {
             device,
             queue,
             pipeline,
+            image_pipeline,
+            font_px: 16.0,
+            cell_width: 10,
+            cell_height: 20,
             atlas,
             bind_group,
             fonts,
@@ -151,12 +174,42 @@ impl TextPipeline {
         })
     }
 
+    fn set_metrics(
+        &mut self,
+        font_px: f32,
+        cell_width: u32,
+        cell_height: u32,
+    ) -> Result<(), String> {
+        if !font_px.is_finite() || font_px <= 0.0 || cell_width == 0 || cell_height == 0 {
+            return Err("Font and cell metrics must be finite and positive".into());
+        }
+        if (self.font_px, self.cell_width, self.cell_height) != (font_px, cell_width, cell_height) {
+            self.font_px = font_px;
+            self.cell_width = cell_width;
+            self.cell_height = cell_height;
+            self.glyphs.clear();
+            self.swash = SwashCache::new();
+            // Reuse atlas storage, but discard every old allocation. The solid
+            // texel at (0,0) remains reserved and opaque.
+            self.next_x = 2;
+            self.next_y = 0;
+            self.shelf_height = 1;
+        }
+        Ok(())
+    }
+
     fn glyph(&mut self, ch: char) -> Result<Vec<Glyph>, String> {
         if let Some(glyphs) = self.glyphs.get(&ch) {
             return Ok(glyphs.clone());
         }
-        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(26.0, CELL_HEIGHT as f32));
-        buffer.set_size(Some(64.0), Some(CELL_HEIGHT as f32));
+        let mut buffer = Buffer::new(
+            &mut self.fonts,
+            Metrics::new(self.font_px, self.cell_height as f32),
+        );
+        buffer.set_size(
+            Some((self.cell_width as f32 * 4.0).max(64.0)),
+            Some(self.cell_height as f32),
+        );
         buffer.set_text(
             &ch.to_string(),
             &Attrs::new().family(Family::Monospace),
@@ -259,14 +312,14 @@ impl TextPipeline {
         }
         let mut vertices = Vec::new();
         for (index, cell) in snapshot.cells.iter().enumerate() {
-            let x = (index % snapshot.cols) as f32 * CELL_WIDTH as f32;
-            let y = (index / snapshot.cols) as f32 * CELL_HEIGHT as f32;
+            let x = (index % snapshot.cols) as f32 * self.cell_width as f32;
+            let y = (index / snapshot.cols) as f32 * self.cell_height as f32;
             if x >= width as f32 || y >= height as f32 {
                 continue;
             }
             quad(
                 &mut vertices,
-                [x, y, CELL_WIDTH as f32, CELL_HEIGHT as f32],
+                [x, y, self.cell_width as f32, self.cell_height as f32],
                 [0.5, 0.5, 0.0, 0.0],
                 cell.bg,
                 width,
@@ -274,8 +327,8 @@ impl TextPipeline {
             );
         }
         for (index, cell) in snapshot.cells.iter().enumerate() {
-            let x = (index % snapshot.cols) as f32 * CELL_WIDTH as f32;
-            let y = (index / snapshot.cols) as f32 * CELL_HEIGHT as f32;
+            let x = (index % snapshot.cols) as f32 * self.cell_width as f32;
+            let y = (index / snapshot.cols) as f32 * self.cell_height as f32;
             if x >= width as f32
                 || y >= height as f32
                 || cell.ch.is_whitespace()
@@ -305,9 +358,9 @@ impl TextPipeline {
                 quad(
                     &mut vertices,
                     [
-                        col as f32 * CELL_WIDTH as f32,
-                        (row + 1) as f32 * CELL_HEIGHT as f32 - 2.0,
-                        CELL_WIDTH as f32,
+                        col as f32 * self.cell_width as f32,
+                        (row + 1) as f32 * self.cell_height as f32 - 2.0,
+                        self.cell_width as f32,
                         2.0,
                     ],
                     [0.5, 0.5, 0.0, 0.0],
@@ -353,7 +406,133 @@ impl TextPipeline {
             pass.set_vertex_buffer(0, vertex_buffer.slice(..));
             pass.draw(0..vertex_count, 0..1);
         }
+        self.render_images(snapshot, view, width, height, &mut encoder)?;
         Ok(encoder.finish())
+    }
+
+    fn render_images(
+        &self,
+        snapshot: &TerminalSnapshot,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<(), String> {
+        // Share one upload across placements of the same immutable pixels.
+        // Scope it to this frame so retransmitted IDs cannot reuse stale pixels.
+        // Core bounds retained pixels per terminal, not across all split panes.
+        let mut textures = HashMap::new();
+        for image in &snapshot.images {
+            let cw = self.cell_width as f32;
+            let ch = self.cell_height as f32;
+            let x = image.x as f32 * cw;
+            let y = image.y as f32 * ch;
+            let w = image.cols as f32 * cw;
+            let h = image.rows as f32 * ch;
+            let left = x.max(image.clip_x as f32 * cw).max(0.0);
+            let top = y.max(image.clip_y as f32 * ch).max(0.0);
+            let right = (x + w)
+                .min(image.clip_x.saturating_add(image.clip_cols) as f32 * cw)
+                .min(snapshot.cols as f32 * cw)
+                .min(width as f32);
+            let bottom = (y + h)
+                .min(image.clip_y.saturating_add(image.clip_rows) as f32 * ch)
+                .min(snapshot.rows as f32 * ch)
+                .min(height as f32);
+            if left >= right || top >= bottom || w <= 0.0 || h <= 0.0 {
+                continue;
+            }
+            if image.width == 0
+                || image.height == 0
+                || image.width > 4096
+                || image.height > 4096
+                || image.width > self.device.limits().max_texture_dimension_2d
+                || image.height > self.device.limits().max_texture_dimension_2d
+            {
+                return Err("Invalid image dimensions".into());
+            }
+            let size = image.width as usize * image.height as usize * 4;
+            if image.rgba.len() != size {
+                return Err("Invalid RGBA image length".into());
+            }
+            let key = (Arc::as_ptr(&image.rgba) as usize, image.width, image.height);
+            let bind_group = textures.entry(key).or_insert_with(|| {
+                let texture = texture(
+                    &self.device,
+                    image.width,
+                    image.height,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                );
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    image.rgba.as_slice(),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(image.width * 4),
+                        rows_per_image: Some(image.height),
+                    },
+                    extent(image.width, image.height),
+                );
+                let image_view = texture.create_view(&Default::default());
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("image"),
+                    layout: &self.image_pipeline.get_bind_group_layout(0),
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&image_view),
+                    }],
+                })
+            });
+            let mut vertices = Vec::with_capacity(6 * 32);
+            // Clip geometry and UVs together, preserving the original scale.
+            quad(
+                &mut vertices,
+                [left, top, right - left, bottom - top],
+                [
+                    (left - x) / w * image.width as f32,
+                    (top - y) / h * image.height as f32,
+                    (right - left) / w * image.width as f32,
+                    (bottom - top) / h * image.height as f32,
+                ],
+                [255; 3],
+                width,
+                height,
+            );
+            let buffer = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("image vertices"),
+                    contents: &vertices,
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("image"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.image_pipeline);
+            pass.set_bind_group(0, &*bind_group, &[]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..6, 0..1);
+        }
+        Ok(())
     }
 }
 
@@ -449,6 +628,16 @@ impl Renderer {
             suspended: size.width == 0 || size.height == 0,
         })
     }
+    /// Set physical-pixel metrics after a DPI or zoom change.
+    pub fn set_metrics(
+        &mut self,
+        font_px: f32,
+        cell_width: u32,
+        cell_height: u32,
+    ) -> Result<(), String> {
+        self.text.set_metrics(font_px, cell_width, cell_height)
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         self.suspended = width == 0 || height == 0;
         if self.suspended {
@@ -486,80 +675,115 @@ impl Renderer {
 
 /// Render the actual core terminal fixture and read its two declared cell centres.
 pub fn offscreen_text_samples() -> Result<([u8; 4], [u8; 4]), String> {
-    block_on(async {
-        let snapshot = boltty_core::text_fixture();
-        let width = snapshot.cols as u32 * CELL_WIDTH;
-        let height = snapshot.rows as u32 * CELL_HEIGHT;
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = adapter(&instance, None).await?;
-        let mut text = TextPipeline::new(&adapter, wgpu::TextureFormat::Rgba8Unorm).await?;
-        let target = texture(
-            &text.device,
-            width,
-            height,
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        );
-        let view = target.create_view(&Default::default());
-        let draw = text.render(&snapshot, &view, width, height)?;
-        let stride = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = text.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("text readback"),
-            size: stride as u64 * height as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
+    let snapshot = boltty_core::text_fixture();
+    let [first, second] = block_on(offscreen_samples(&snapshot, [(8, 16), (24, 16)]))?;
+    Ok((first, second))
+}
+
+/// Render the actual snapshot using the same image path as the window.
+pub fn offscreen_image_samples(snapshot: &TerminalSnapshot) -> Result<[[u8; 4]; 4], String> {
+    block_on(offscreen_samples(
+        snapshot,
+        [(40, 80), (56, 80), (40, 112), (56, 112)],
+    ))
+}
+
+async fn offscreen_samples<const N: usize>(
+    snapshot: &TerminalSnapshot,
+    coordinates: [(usize, usize); N],
+) -> Result<[[u8; 4]; N], String> {
+    let width = u32::try_from(snapshot.cols)
+        .ok()
+        .and_then(|cols| cols.checked_mul(CELL_WIDTH))
+        .ok_or("Offscreen width overflow")?;
+    let height = u32::try_from(snapshot.rows)
+        .ok()
+        .and_then(|rows| rows.checked_mul(CELL_HEIGHT))
+        .ok_or("Offscreen height overflow")?;
+    if width == 0
+        || height == 0
+        || coordinates
+            .iter()
+            .any(|&(x, y)| x >= width as usize || y >= height as usize)
+    {
+        return Err("Offscreen sample outside snapshot".into());
+    }
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = adapter(&instance, None).await?;
+    let mut text = TextPipeline::new(&adapter, wgpu::TextureFormat::Rgba8Unorm).await?;
+    // Both milestone fixtures retain M1's exact font and cell metrics.
+    text.set_metrics(26.0, CELL_WIDTH, CELL_HEIGHT)?;
+    if width > text.device.limits().max_texture_dimension_2d
+        || height > text.device.limits().max_texture_dimension_2d
+    {
+        return Err("Offscreen target exceeds device limits".into());
+    }
+    let target = texture(
+        &text.device,
+        width,
+        height,
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+    );
+    let view = target.create_view(&Default::default());
+    let draw = text.render(snapshot, &view, width, height)?;
+    let stride = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+        * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let readback = text.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("text readback"),
+        size: stride as u64 * height as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = text.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &target,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: Some(height),
+            },
+        },
+        extent(width, height),
+    );
+    let submission = text.queue.submit([draw, encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
         });
-        let mut encoder = text.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &target,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(stride),
-                    rows_per_image: Some(height),
-                },
-            },
-            extent(width, height),
-        );
-        let submission = text.queue.submit([draw, encoder.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        readback
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let _ = tx.send(result);
-            });
-        text.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(Duration::from_secs(20)),
-            })
-            .map_err(|e| e.to_string())?;
-        rx.recv_timeout(Duration::from_secs(1))
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-        let mapped = readback
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|e| e.to_string())?;
-        // Strip row padding before applying top-left pixel coordinates.
-        let pixels: Vec<u8> = mapped
-            .chunks_exact(stride as usize)
-            .flat_map(|row| row[..width as usize * 4].iter().copied())
-            .collect();
-        let sample = |x: usize, y: usize| -> [u8; 4] {
-            let offset = (y * width as usize + x) * 4;
-            pixels[offset..offset + 4].try_into().expect("RGBA pixel")
-        };
-        let result = (sample(8, 16), sample(24, 16));
-        drop(mapped);
-        readback.unmap();
-        Ok(result)
-    })
+    text.device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(20)),
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv_timeout(Duration::from_secs(1))
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let mapped = readback
+        .slice(..)
+        .get_mapped_range()
+        .map_err(|e| e.to_string())?;
+    // Strip row padding before applying top-left pixel coordinates.
+    let pixels: Vec<u8> = mapped
+        .chunks_exact(stride as usize)
+        .flat_map(|row| row[..width as usize * 4].iter().copied())
+        .collect();
+    let sample = |x: usize, y: usize| -> [u8; 4] {
+        let offset = (y * width as usize + x) * 4;
+        pixels[offset..offset + 4].try_into().expect("RGBA pixel")
+    };
+    let result = coordinates.map(|(x, y)| sample(x, y));
+    drop(mapped);
+    readback.unmap();
+    Ok(result)
 }
