@@ -1,0 +1,12 @@
+[package]
+name = "boltty-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+base64 = "=0.23.1"
+cosmic-text = "=0.19.0"
+png = "=0.18.1"
+wgpu = "=30.0.1"
