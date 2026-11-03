@@ -6,4 +6,8 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+boltty-core = { path = "../boltty-core" }
+boltty-render = { path = "../boltty-render" }
+boltty-api = { path = "../boltty-api" }
+serde_json = "=1.0.154"
 winit = "=0.30.13"

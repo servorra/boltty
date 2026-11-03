@@ -206,34 +206,44 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
+ "boltty-api",
+ "boltty-core",
+ "boltty-render",
+ "serde_json",
  "winit",
 ]
 
 [[package]]
 name = "boltty-api"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.23.1",
+ "boltty-core",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "boltty-core"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "alacritty_terminal",
+ "base64 0.23.1",
  "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "boltty-render"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
+ "boltty-core",
  "cosmic-text",
  "wgpu",
+ "winit",
 ]
 
 [[package]]
