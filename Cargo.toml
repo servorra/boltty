@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/boltty-core", "crates/boltty-render", "crates/boltty-api", "crates/boltty", "crates/boltty-vt", "crates/boltty-vte", "crates/boltty-edit"]
+members = ["crates/boltty-core", "crates/boltty-render", "crates/boltty-api", "crates/boltty", "crates/boltty-vt", "crates/boltty-vte", "crates/boltty-edit", "crates/boltty-mask"]
 resolver = "3"
 
 [workspace.package]
-version = "0.3.1-mask.1"
+version = "0.3.1-mask.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["Marc Mironescu (@rustytensor)"]
