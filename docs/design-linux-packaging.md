@@ -13,10 +13,14 @@ The forked crates are declared as bundled at their actual versions: boltty-vt
 Run `scripts/gate-linux-packaging.sh`. It prints PASS only when all of these
 independent expectations hold:
 
-1. `desktop-file-validate` and `appstreamcli validate --no-net` succeed.
+1. `desktop-file-validate` and `appstreamcli validate --no-net` succeed. Both
+   the source desktop file and the desktop file extracted from the RPM contain
+   exactly one each of `Exec=boltty`, `Icon=com.servorra.Boltty`, and
+   `Name=Boltty`. Mismatches print the expected and observed lines.
 2. `scripts/vendor-tarball.sh OUTPUT` produces a vendored source archive;
    `rpmbuild -bb` builds it with offline Cargo, at most eight jobs, under
-   `/tmp/boltty-pkg`, with the shared build lock held.
+   `/tmp/boltty-pkg`, with the shared build lock held. The build
+   including lock wait has a 30-minute deadline; timeout is failure.
 3. `rpm -qlp` gives exactly the following sorted paths (no directory entries):
 
 ```
@@ -32,8 +36,9 @@ independent expectations hold:
 4. `rpmlint` reports no errors for the spec and binary RPM; warnings remain
    visible in the gate output and are listed in the result report.
 5. `BOLTTY_GATE_FAULT=desktop scripts/gate-linux-packaging.sh` changes only a
-   temporary desktop entry's Exec to an invalid value. Validation must fail and
-   the gate must print FAIL before any build. Run this fault once, then the clean
+   temporary desktop entry's Exec to `Exec=boltty-broken`. The exact Exec check
+   must print FAIL with expected and observed values before any build, even if
+   desktop validation accepts it. Run this fault once, then the clean
    gate once; report both results. The temporary entry does not change the repo.
 
 The source archive and RPM are written under the build directory, not the home
