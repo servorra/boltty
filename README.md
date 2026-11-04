@@ -16,7 +16,7 @@ A GPU-rendered terminal for Linux, written in Rust, built for people who work al
 
 ## Built on
 
-- [alacritty_terminal](https://crates.io/crates/alacritty_terminal) for the terminal core
+- a fork of Alacritty's terminal core ([alacritty_terminal](https://crates.io/crates/alacritty_terminal)), in `crates/boltty-vt`
 - [wgpu](https://crates.io/crates/wgpu) for rendering
 - [cosmic-text](https://crates.io/crates/cosmic-text) for fonts and shaping
 - [winit](https://crates.io/crates/winit) for windows and input
@@ -91,3 +91,8 @@ checks socket and palette actions, then M2 (which includes M1), once each.
 
 Boltty is licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 Copyright (C) 2026 Servorra LLC. Created by Marc Mironescu (@rustytensor).
+
+## Thanks
+
+Boltty's terminal engine (`crates/boltty-vt`) and escape-sequence parser (`crates/boltty-vte`) are forks of
+[Alacritty](https://github.com/alacritty/alacritty)'s `alacritty_terminal` and `vte`. See [NOTICE](NOTICE).

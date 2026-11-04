@@ -1,13 +1,10 @@
 [workspace]
-members = ["crates/boltty-core", "crates/boltty-render", "crates/boltty-api", "crates/boltty"]
+members = ["crates/boltty-core", "crates/boltty-render", "crates/boltty-api", "crates/boltty", "crates/boltty-vt", "crates/boltty-vte"]
 resolver = "3"
-exclude = ["vendor/vte"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["Marc Mironescu (@rustytensor)"]
 
-[patch.crates-io]
-vte = { path = "vendor/vte" }
