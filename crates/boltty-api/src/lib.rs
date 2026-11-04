@@ -1,7 +1,7 @@
 //! Bounded JSON-lines transport for the local agent protocol.
 use boltty_core::{
     Engine,
-    platform::{LocalListener, LocalStream},
+    platform::{self, LocalListener, LocalStream},
 };
 use serde_json::{Value, json};
 use std::{
@@ -18,11 +18,34 @@ use std::{
 
 const MAX_LINE: usize = 1024 * 1024;
 const MAX_IDS: usize = 4096;
+const MAX_REPLY: usize = 128 * 1024 * 1024;
+mod client;
+pub use client::Client;
 
 /// Serve v1 terminal operations and additive v2 actions until `stop` is set.
 /// Platform owns socket security/cleanup.
 pub fn serve(engine: Engine, path: &Path, stop: Arc<AtomicBool>) -> io::Result<()> {
+    serve_inner(engine, path, stop, None)
+}
+
+pub fn serve_owned(
+    engine: Engine,
+    path: &Path,
+    stop: Arc<AtomicBool>,
+    owner_token: String,
+) -> io::Result<()> {
+    serve_inner(engine, path, stop, Some(Arc::new(owner_token)))
+}
+
+fn serve_inner(
+    engine: Engine,
+    path: &Path,
+    stop: Arc<AtomicBool>,
+    token: Option<Arc<String>>,
+) -> io::Result<()> {
     let listener = LocalListener::bind(path)?;
+    let started = Instant::now();
+    let mut empty_since = None;
     let mut clients: Vec<(LocalStream, thread::JoinHandle<()>)> = Vec::new();
     let result = loop {
         let mut i = 0;
@@ -34,7 +57,20 @@ pub fn serve(engine: Engine, path: &Path, stop: Arc<AtomicBool>) -> io::Result<(
                 i += 1;
             }
         }
-        if stop.load(Ordering::Acquire) {
+        if token.is_some() {
+            if engine.idle_exit_ready() {
+                let since = empty_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_millis(200) {
+                    break Ok(());
+                }
+            } else {
+                empty_since = None;
+                if engine.tab_ids().is_empty() && started.elapsed() >= Duration::from_secs(30) {
+                    break Ok(());
+                }
+            }
+        }
+        if stop.load(Ordering::Acquire) || (token.is_some() && platform::shutdown_requested()) {
             break Ok(());
         }
         match listener.accept() {
@@ -52,11 +88,14 @@ pub fn serve(engine: Engine, path: &Path, stop: Arc<AtomicBool>) -> io::Result<(
                     Ok(s) => s,
                     Err(_) => continue,
                 };
+                // Failure to prove ancestry is a permanent agent classification.
+                let eligible = platform::owner_eligible(&stream).unwrap_or(false);
+                let token = token.clone();
                 let engine = engine.clone();
                 let stop = stop.clone();
                 match thread::Builder::new()
                     .name("agent-client".into())
-                    .spawn(move || client(stream, engine, stop))
+                    .spawn(move || client(stream, engine, stop, token, eligible))
                 {
                     Ok(handle) => clients.push((control, handle)),
                     Err(err) => break Err(err),
@@ -69,6 +108,10 @@ pub fn serve(engine: Engine, path: &Path, stop: Arc<AtomicBool>) -> io::Result<(
             Err(err) => break Err(err),
         }
     };
+    if token.is_some() {
+        stop.store(true, Ordering::Release);
+        engine.shutdown();
+    }
     for (stream, _) in &clients {
         let _ = stream.shutdown();
     }
@@ -84,18 +127,34 @@ fn error(id: Value, code: &str, message: &str) -> Value {
 }
 
 fn send(stream: &mut LocalStream, value: &Value) -> io::Result<()> {
-    serde_json::to_writer(&mut *stream, value)?;
+    let bytes = serde_json::to_vec(value)?;
+    if bytes.len() > MAX_REPLY {
+        return Err(io::Error::other("reply exceeds limit"));
+    }
+    stream.write_all(&bytes)?;
     stream.write_all(b"\n")?;
     stream.flush()
 }
 
-fn client(stream: LocalStream, engine: Engine, stop: Arc<AtomicBool>) {
+fn client(
+    stream: LocalStream,
+    engine: Engine,
+    stop: Arc<AtomicBool>,
+    token: Option<Arc<String>>,
+    eligible: bool,
+) {
     let mut reader = BufReader::new(stream);
     let mut ids = HashSet::new();
-    while !stop.load(Ordering::Acquire) && ids.len() < MAX_IDS {
-        let deadline = Instant::now() + Duration::from_secs(30);
+    let mut owner = false;
+    let mut eligible = eligible;
+    let mut last_id = None;
+    while !stop.load(Ordering::Acquire) && (owner || ids.len() < MAX_IDS) {
+        let mut deadline = Instant::now() + Duration::from_secs(30);
         let mut line = Vec::new();
         loop {
+            if owner && line.is_empty() {
+                deadline = Instant::now() + Duration::from_secs(30);
+            }
             if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
                 return;
             }
@@ -134,7 +193,16 @@ fn client(stream: LocalStream, engine: Engine, stop: Arc<AtomicBool>) {
             }
         }
         let response = match serde_json::from_slice::<Value>(&line) {
-            Ok(request) => dispatch(&engine, request, &mut ids),
+            Ok(request) => dispatch(
+                &engine,
+                request,
+                &mut ids,
+                &mut owner,
+                &mut eligible,
+                &mut last_id,
+                token.as_deref().map(String::as_str),
+                reader.get_ref(),
+            ),
             Err(_) => error(
                 Value::Null,
                 "invalid_request",
@@ -147,7 +215,16 @@ fn client(stream: LocalStream, engine: Engine, stop: Arc<AtomicBool>) {
     }
 }
 
-fn dispatch(engine: &Engine, request: Value, ids: &mut HashSet<String>) -> Value {
+fn dispatch(
+    engine: &Engine,
+    request: Value,
+    ids: &mut HashSet<String>,
+    owner: &mut bool,
+    eligible: &mut bool,
+    last_id: &mut Option<u64>,
+    token: Option<&str>,
+    stream: &LocalStream,
+) -> Value {
     let id = request
         .get("id")
         .filter(|v| v.is_string())
@@ -163,18 +240,31 @@ fn dispatch(engine: &Engine, request: Value, ids: &mut HashSet<String>) -> Value
             "id must be a nonempty string of at most 256 bytes",
         );
     };
-    if !ids.insert(id_str.to_owned()) {
+    if *owner {
+        let numeric = id_str
+            .parse::<u64>()
+            .ok()
+            .filter(|n| n.to_string() == id_str);
+        if numeric.is_none() || last_id.is_some_and(|last| numeric.unwrap() <= last) {
+            return error(
+                id,
+                "invalid_request",
+                "Owner ids must increase as decimal u64",
+            );
+        }
+        *last_id = numeric;
+    } else if !ids.insert(id_str.to_owned()) {
         return error(id, "invalid_request", "Duplicate connection request id");
     }
     if !obj.get("v").is_some_and(|v| v.is_u64()) {
         return error(id, "invalid_request", "v must be an integer");
     }
     let version = obj["v"].as_u64().unwrap();
-    if !matches!(version, 1 | 2) {
+    if !matches!(version, 1 | 2 | 3) {
         return error(
             id,
             "unsupported_version",
-            "Supported protocol versions: 1, 2",
+            "Supported protocol versions: 1, 2, 3",
         );
     }
     let Some(op) = obj.get("op").and_then(Value::as_str) else {
@@ -184,10 +274,60 @@ fn dispatch(engine: &Engine, request: Value, ids: &mut HashSet<String>) -> Value
         if obj.keys().any(|k| !matches!(k.as_str(), "v" | "id" | "op")) {
             return error(id, "invalid_request", "Unknown hello field");
         }
+        if version == 3 {
+            return json!({"id":id,"ok":true,"result":{"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner"]}});
+        }
         if version == 2 {
             return json!({"id":id,"ok":true,"result":{"version":2,"capabilities":["block_actions","tasks","palette"]}});
         }
         return json!({"id":id,"ok":true,"result":{"version":1,"capabilities":["tabs","commands","blocks"]}});
+    }
+    if op.starts_with("v2.") || op.starts_with("v3.") {
+        return error(id, "unknown_operation", "Use an explicit protocol version");
+    }
+    if version == 3 {
+        if op == "auth" {
+            *eligible &= platform::owner_eligible(stream).unwrap_or(false);
+            if !*eligible {
+                *owner = false;
+            }
+            if obj
+                .keys()
+                .any(|k| !matches!(k.as_str(), "v" | "id" | "op" | "token"))
+            {
+                return error(id, "invalid_request", "Unknown auth field");
+            }
+            let supplied = obj.get("token").and_then(Value::as_str).unwrap_or("");
+            // Compare the full capability without reporting any credential detail.
+            let valid = token.is_some_and(|expected| {
+                let mut diff = expected.len() ^ supplied.len();
+                for (a, b) in expected.bytes().zip(supplied.bytes()) {
+                    diff |= usize::from(a ^ b);
+                }
+                diff == 0
+            });
+            if !*eligible || !valid {
+                return error(id, "permission_denied", "Owner authentication denied");
+            }
+            let Some(n) = id_str
+                .parse::<u64>()
+                .ok()
+                .filter(|n| n.to_string() == id_str)
+            else {
+                return error(id, "invalid_request", "Owner ids must be decimal u64");
+            };
+            *owner = true;
+            *last_id = Some(n);
+            ids.clear();
+            return json!({"id":id,"ok":true,"result":{"authenticated":true}});
+        }
+        if !*owner {
+            return error(id, "permission_denied", "Owner authentication required");
+        }
+        return match engine.owner_request(op, &request) {
+            Ok(result) => json!({"id":id,"ok":true,"result":result}),
+            Err(err) => error(id, &err.code, &err.message),
+        };
     }
     // Namespaced core actions are exposed only by the explicit v2 envelope.
     if version == 1 && op.starts_with("v2.") {
@@ -204,7 +344,7 @@ fn dispatch(engine: &Engine, request: Value, ids: &mut HashSet<String>) -> Value
     } else {
         op
     };
-    match engine.request(op, &request, false) {
+    match engine.request(op, &request, *owner) {
         Ok(result) => json!({"id":id,"ok":true,"result":result}),
         Err(err) => error(id, &err.code, &err.message),
     }
