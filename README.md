@@ -109,6 +109,14 @@ checks socket and palette actions, then M2 (which includes M1), once each.
 `scripts/gate-m4.sh` adds real client-loss/reattachment and permission checks,
 then invokes M3 once. It uses a local stdio pipe, not a live SSH connection.
 
+## Editor core
+
+`boltty-edit` provides standalone UTF-8 editing, selections, undo/redo, source
+locations and per-hunk accept/reject review. Accepted edits stay in memory until
+explicit save. Saves detect external changes and atomically replace the resolved
+target, preserving symlinks. There is no editor panel or socket integration yet.
+See [the API and gate](docs/design-m7-core.md) and [results](docs/m7-core-results.md).
+
 ## Licence
 
 Boltty is licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
