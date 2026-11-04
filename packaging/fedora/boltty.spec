@@ -4,7 +4,7 @@ Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 License:        MIT OR Apache-2.0
 URL:            https://git.servorra.com/servorra/boltty
-Source0:        %{name}-%{version}.tar.gz
+Source0:        https://git.servorra.com/servorra/boltty/archive/v%{version}/boltty-%{version}.tar.gz
 BuildRequires:  cargo
 BuildRequires:  rust
 Provides:       bundled(crate(boltty-vt)) = 0.26.0
@@ -22,7 +22,16 @@ export CARGO_NET_OFFLINE=true
 export CARGO_BUILD_JOBS=8
 cargo build --release --locked --offline -p boltty -j 8
 
+%check
+"${CARGO_TARGET_DIR:-target}/release/boltty" --help > /dev/null
+
 %install
+install -d -m 0755 %{buildroot}%{_prefix} %{buildroot}%{_bindir} \
+    %{buildroot}%{_datadir} %{buildroot}%{_datadir}/applications \
+    %{buildroot}%{_datadir}/icons %{buildroot}%{_datadir}/icons/hicolor \
+    %{buildroot}%{_datadir}/icons/hicolor/scalable %{buildroot}%{_datadir}/icons/hicolor/scalable/apps \
+    %{buildroot}%{_metainfodir} %{buildroot}%{_mandir} %{buildroot}%{_mandir}/man1 \
+    %{buildroot}%{_licensedir} %{buildroot}%{_licensedir}/%{name}
 install -Dm755 "${CARGO_TARGET_DIR:-target}/release/boltty" %{buildroot}%{_bindir}/boltty
 install -Dm644 packaging/linux/boltty.desktop %{buildroot}%{_datadir}/applications/boltty.desktop
 install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml %{buildroot}%{_metainfodir}/com.servorra.Boltty.metainfo.xml
@@ -30,9 +39,14 @@ install -Dm644 packaging/linux/com.servorra.Boltty.svg %{buildroot}%{_datadir}/i
 install -Dm644 packaging/linux/boltty.1 %{buildroot}%{_mandir}/man1/boltty.1
 
 %files
+%dir %attr(0755,root,root) %{_licensedir}/%{name}
 %license LICENSE-MIT LICENSE-APACHE
 %{_bindir}/boltty
 %{_datadir}/applications/boltty.desktop
 %{_metainfodir}/com.servorra.Boltty.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/com.servorra.Boltty.svg
 %{_mandir}/man1/boltty.1*
+
+%changelog
+* Tue Nov 03 2026 Marc Mironescu <marcm@servorra.com> - 0.3.3-1
+- Add Linux distribution packaging.
