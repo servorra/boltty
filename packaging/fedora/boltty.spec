@@ -39,7 +39,6 @@ install -Dm644 packaging/linux/com.servorra.Boltty.svg %{buildroot}%{_datadir}/i
 install -Dm644 packaging/linux/boltty.1 %{buildroot}%{_mandir}/man1/boltty.1
 
 %files
-%dir %attr(0755,root,root) %{_licensedir}/%{name}
 %license LICENSE-MIT LICENSE-APACHE
 %{_bindir}/boltty
 %{_datadir}/applications/boltty.desktop
