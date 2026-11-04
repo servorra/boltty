@@ -3,7 +3,7 @@ set -euo pipefail
 trap 'status=$?; if (( status != 0 )); then echo "FAIL: M7 editor core" >&2; fi' EXIT
 : "${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR}"
 : "${CARGO_HOME:?set CARGO_HOME}"
-: "${BOLTTY_BUILD_LOCK:?set BOLTTY_BUILD_LOCK}"
+: "${BOLTTY_BUILD_LOCK:=/tmp/boltty/.build.lock}"
 case "${BOLTTY_GATE_FAULT:-}" in
     ''|accepted) ;;
     *) echo "FAIL: unknown BOLTTY_GATE_FAULT" >&2; exit 1 ;;
