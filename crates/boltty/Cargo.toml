@@ -6,6 +6,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+base64 = "=0.23.1"
 boltty-core = { path = "../boltty-core" }
 boltty-render = { path = "../boltty-render" }
 boltty-api = { path = "../boltty-api" }

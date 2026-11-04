@@ -212,8 +212,9 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
+ "base64 0.23.1",
  "boltty-api",
  "boltty-core",
  "boltty-render",
@@ -223,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -233,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
@@ -245,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-render"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "boltty-core",
  "cosmic-text",
