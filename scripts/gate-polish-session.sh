@@ -8,5 +8,7 @@ export BOLTTY_BUILD_LOCK=/tmp/boltty/.build.lock
 case ${BOLTTY_GATE_FAULT:-} in ''|polish) ;; *) echo 'FAIL: unknown fault' >&2; exit 1;; esac
 flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty --bin boltty --bin polish-session-gate -j 8
 python3 scripts/gate-polish-session.py "$CARGO_TARGET_DIR/debug/polish-session-gate" "$CARGO_TARGET_DIR/debug/boltty"
-env -u BOLTTY_GATE_FAULT scripts/gate-m9.sh
+if [[ ${BOLTTY_RC_NO_NESTED:-0} != 1 ]]; then
+    env -u BOLTTY_GATE_FAULT scripts/gate-m9.sh
+fi
 echo 'PASS: session polish'
