@@ -10,5 +10,8 @@ base64 = "=0.23.1"
 boltty-core = { path = "../boltty-core" }
 boltty-render = { path = "../boltty-render" }
 boltty-api = { path = "../boltty-api" }
+boltty-edit = { path = "../boltty-edit" }
+crossterm = "=0.28.1"
+ratatui = { version = "=0.29.0", default-features = false, features = ["crossterm"] }
 serde_json = "=1.0.154"
 winit = "=0.30.13"
