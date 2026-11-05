@@ -1,6 +1,5 @@
-%{!?boltty_version:%global boltty_version 0.5.0}
 Name:           boltty
-Version:        %{boltty_version}
+Version:        0.5.1
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 License:        MIT OR Apache-2.0
@@ -51,6 +50,9 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
+* Wed Nov 04 2026 Marc Mironescu <marcm@servorra.com> - 0.5.1-1
+- Keep package versions in step with Cargo and build offline source RPMs.
+
 * Tue Nov 03 2026 Marc Mironescu <marcm@servorra.com> - 0.5.0-1
 - Package the current source version and build only the application binary.
 

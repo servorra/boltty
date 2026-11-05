@@ -7,7 +7,7 @@ fi
 output=$1
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+version=$(python3 scripts/packaging-version.py --check --tarball "$output")
 build="${BOLTTY_PACKAGE_BUILD_DIR:-${CARGO_TARGET_DIR:-$root/target}/packaging}"
 : "${CARGO_HOME:?set CARGO_HOME}"
 lock="${BOLTTY_BUILD_LOCK:-${CARGO_TARGET_DIR:-$root/target}/.build.lock}"
@@ -19,6 +19,8 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/boltty-$version"
 git archive HEAD | tar -x -C "$work/boltty-$version"
 cd "$work/boltty-$version"
+archive_version=$(python3 scripts/packaging-version.py --check --tarball "$output")
+[[ $archive_version == "$version" ]] || { echo "FAIL: committed Cargo version $archive_version differs from workspace $version" >&2; exit 1; }
 mkdir -p .cargo
 flock "$lock" cargo vendor --locked --offline vendor > .cargo/config.toml
 mkdir -p "$(dirname "$output")"
