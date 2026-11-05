@@ -37,6 +37,9 @@ install -Dm644 packaging/linux/boltty.desktop %{buildroot}%{_datadir}/applicatio
 install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml %{buildroot}%{_metainfodir}/com.servorra.Boltty.metainfo.xml
 install -Dm644 packaging/linux/com.servorra.Boltty.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/com.servorra.Boltty.svg
 install -Dm644 packaging/linux/boltty.1 %{buildroot}%{_mandir}/man1/boltty.1
+# A setgid build directory would otherwise pass its setgid bit to every directory here;
+# only a five-digit mode clears it (GNU chmod keeps it for 0755).
+find %{buildroot} -type d -exec chmod 00755 {} +
 
 %files
 %license LICENSE-MIT LICENSE-APACHE
