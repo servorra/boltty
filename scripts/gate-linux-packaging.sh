@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+build=/tmp/boltty-pkg
+export CARGO_TARGET_DIR="$build/target"
+export CARGO_HOME=/tmp/boltty-cargo
+export CARGO_NET_OFFLINE=true
+export CARGO_BUILD_JOBS=8
+mkdir -p "$build"
+work=$(mktemp -d "$build/gate.XXXXXXXX")
+trap 'rc=$?; if (( rc != 0 )); then echo "FAIL: Linux packaging (exit $rc)" >&2; fi' EXIT
+mkdir -p "$work/desktop" "$work/rpmbuild"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+cp packaging/linux/boltty.desktop "$work/desktop/boltty.desktop"
+if [[ ${BOLTTY_GATE_FAULT:-} == desktop ]]; then
+    python3 - "$work/desktop/boltty.desktop" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+lines = s.splitlines(keepends=True)
+assert sum(line.startswith('Exec=') for line in lines) == 1
+p.write_text(''.join('Exec=boltty-broken\n' if line.startswith('Exec=') else line for line in lines))
+PY
+fi
+check_desktop() {
+    timeout 30 python3 - "$1" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+lines = path.read_text().splitlines()
+for expected in ('Exec=boltty', 'Icon=com.servorra.Boltty', 'Name=Boltty'):
+    key = expected.split('=', 1)[0] + '='
+    observed = [line for line in lines if line.startswith(key)]
+    if observed != [expected]:
+        print(f'FAIL: {path}: expected {expected!r}; observed {observed!r}', file=sys.stderr)
+        sys.exit(1)
+PY
+}
+timeout 30 desktop-file-validate "$work/desktop/boltty.desktop"
+check_desktop "$work/desktop/boltty.desktop"
+timeout 30 appstreamcli validate --no-net packaging/linux/com.servorra.Boltty.metainfo.xml
+timeout 1800 "$root/scripts/vendor-tarball.sh" "$work/rpmbuild/SOURCES/boltty-0.3.3.tar.gz"
+timeout 1800 flock /tmp/boltty/.build.lock rpmbuild -bb \
+    --define "_topdir $work/rpmbuild" --define '_smp_mflags -j8' \
+    packaging/fedora/boltty.spec
+mapfile -t rpms < <(find "$work/rpmbuild/RPMS" -type f -name '*.rpm' ! -name '*debuginfo*' ! -name '*debugsource*')
+[[ ${#rpms[@]} == 1 ]] || { echo 'Expected exactly one binary RPM' >&2; exit 1; }
+mkdir -p "$work/extracted"
+(cd "$work/extracted" && timeout 30 rpm2cpio "${rpms[0]}" | timeout 30 cpio -id --quiet ./usr/share/applications/boltty.desktop)
+check_desktop "$work/extracted/usr/share/applications/boltty.desktop"
+rpm -qlp "${rpms[0]}" | LC_ALL=C sort > "$work/all-files"
+rpm -qp --qf '[%{FILENAMES}\t%{FILEMODES}\t%{FILELINKTOS}\n]' "${rpms[0]}" > "$work/file-metadata"
+python3 - "$work/all-files" "$work/file-metadata" "$work/actual-files" <<'PY'
+import pathlib, posixpath, re, stat, sys
+all_paths = pathlib.Path(sys.argv[1]).read_text().splitlines()
+metadata = {}
+for row in pathlib.Path(sys.argv[2]).read_text().splitlines():
+    path, mode, target = row.split('\t', 2)
+    if path in metadata:
+        sys.exit(f'FAIL: duplicate RPM metadata path: {path}')
+    metadata[path] = (int(mode), target)
+pattern = re.compile(r'^/usr/lib/\.build-id(/[0-9a-f]{2}(/[0-9a-f]{38}(\.debug)?)?)?$')
+remaining = []
+links = 0
+for path in all_paths:
+    if not pattern.fullmatch(path):
+        remaining.append(path)
+        continue
+    mode, target = metadata[path]
+    if path.count('/') < 5:
+        if not stat.S_ISDIR(mode):
+            sys.exit(f'FAIL: build-ID directory is not a directory: {path}')
+    else:
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+        if not stat.S_ISLNK(mode) or resolved != '/usr/bin/boltty':
+            sys.exit(f'FAIL: build-ID link {path} targets {target!r}, expected /usr/bin/boltty')
+        links += 1
+if not links:
+    sys.exit('FAIL: no build-ID link to /usr/bin/boltty')
+pathlib.Path(sys.argv[3]).write_text(''.join(path + '\n' for path in remaining))
+PY
+cat > "$work/expected-files" <<'EOF'
+/usr/bin/boltty
+/usr/share/applications/boltty.desktop
+/usr/share/icons/hicolor/scalable/apps/com.servorra.Boltty.svg
+/usr/share/licenses/boltty
+/usr/share/licenses/boltty/LICENSE-APACHE
+/usr/share/licenses/boltty/LICENSE-MIT
+/usr/share/man/man1/boltty.1.gz
+/usr/share/metainfo/com.servorra.Boltty.metainfo.xml
+EOF
+diff -u "$work/expected-files" "$work/actual-files"
+rpmlint packaging/fedora/boltty.spec "${rpms[0]}"
+echo "RPM: ${rpms[0]}"
+echo 'PASS: Linux packaging'

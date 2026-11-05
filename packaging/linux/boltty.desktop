@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Boltty
+Comment=GPU-rendered terminal for working with coding agents
+Exec=boltty
+Icon=com.servorra.Boltty
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;command;
