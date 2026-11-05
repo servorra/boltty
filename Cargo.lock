@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "0.4.4-compose.1"
+version = "0.4.4-compose.2"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -195,12 +195,13 @@ dependencies = [
  "boltty-edit",
  "boltty-render",
  "serde_json",
+ "spellbook",
  "winit",
 ]
 
 [[package]]
 name = "boltty-api"
-version = "0.4.4-compose.1"
+version = "0.4.4-compose.2"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -210,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "0.4.4-compose.1"
+version = "0.4.4-compose.2"
 dependencies = [
  "base64 0.23.1",
  "boltty-vt",
@@ -222,15 +223,15 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "0.4.4-compose.1"
+version = "0.4.4-compose.2"
 
 [[package]]
 name = "boltty-mask"
-version = "0.4.4-compose.1"
+version = "0.4.4-compose.2"
 
 [[package]]
 name = "boltty-render"
-version = "0.4.4-compose.1"
+version = "0.4.4-compose.2"
 dependencies = [
  "boltty-core",
  "cosmic-text",
@@ -2039,6 +2040,15 @@ name = "smol_str"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eeb7109d23f319619d4cc0de5464613c8b7b1a09db2774a58101459cf6be2f10"
+
+[[package]]
+name = "spellbook"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
+dependencies = [
+ "hashbrown 0.17.1",
+]
 
 [[package]]
 name = "spirv"
