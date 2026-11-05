@@ -11,6 +11,19 @@ mkdir -p "$build"
 work=$(mktemp -d "$build/gate.XXXXXXXX")
 trap 'rc=$?; if (( rc != 0 )); then echo "FAIL: Linux packaging (exit $rc)" >&2; fi' EXIT
 mkdir -p "$work/desktop" "$work/rpmbuild"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+cp packaging/fedora/boltty.spec "$work/boltty.spec"
+if [[ ${BOLTTY_GATE_FAULT:-} == version ]]; then
+    python3 - "$work/boltty.spec" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+s, count = re.subn(r'^Version:\s*\S+', 'Version: 0.0.0', p.read_text(), flags=re.MULTILINE)
+assert count == 1
+p.write_text(s)
+PY
+fi
+version=$(python3 scripts/packaging-version.py)
+tarball="$work/rpmbuild/SOURCES/boltty-$version.tar.gz"
+python3 scripts/packaging-version.py --check --spec "$work/boltty.spec" --tarball "$tarball"
 cp packaging/linux/boltty.desktop "$work/desktop/boltty.desktop"
 if [[ ${BOLTTY_GATE_FAULT:-} == desktop ]]; then
     python3 - "$work/desktop/boltty.desktop" <<'PY'
@@ -38,7 +51,7 @@ PY
 timeout 30 desktop-file-validate "$work/desktop/boltty.desktop"
 check_desktop "$work/desktop/boltty.desktop"
 timeout 30 appstreamcli validate --no-net packaging/linux/com.servorra.Boltty.metainfo.xml
-timeout 1800 "$root/scripts/vendor-tarball.sh" "$work/rpmbuild/SOURCES/boltty-0.3.3.tar.gz"
+timeout 1800 "$root/scripts/vendor-tarball.sh" "$tarball"
 timeout 1800 flock /tmp/boltty/.build.lock rpmbuild -bb \
     --define "_topdir $work/rpmbuild" --define '_smp_mflags -j8' \
     packaging/fedora/boltty.spec
@@ -90,5 +103,17 @@ cat > "$work/expected-files" <<'EOF'
 EOF
 diff -u "$work/expected-files" "$work/actual-files"
 rpmlint packaging/fedora/boltty.spec "${rpms[0]}"
+srpm=$(timeout 1800 "$root/scripts/build-srpm.sh" "$work/srpm-output")
+actual_version=$(rpm -qp --qf '%{VERSION}' "$srpm")
+[[ $actual_version == "$version" ]] || { echo "FAIL: SRPM version $actual_version, expected $version" >&2; exit 1; }
+rpm -qpl "$srpm" > "$work/srpm-files"
+python3 - "$work/srpm-files" "$version" <<'PY'
+import pathlib, sys
+files = pathlib.Path(sys.argv[1]).read_text().splitlines()
+expected = f'boltty-{sys.argv[2]}.tar.gz'
+if files.count(expected) != 1:
+    sys.exit(f'FAIL: SRPM expected source {expected!r}; observed {files!r}')
+PY
+echo "SRPM: $srpm"
 echo "RPM: ${rpms[0]}"
 echo 'PASS: Linux packaging'
