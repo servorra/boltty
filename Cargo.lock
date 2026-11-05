@@ -187,11 +187,12 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "0.4.4-panel.2"
+version = "0.4.4-panel.3"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
  "boltty-core",
+ "boltty-edit",
  "boltty-render",
  "serde_json",
  "winit",
@@ -199,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "0.4.4-panel.2"
+version = "0.4.4-panel.3"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -209,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "0.4.4-panel.2"
+version = "0.4.4-panel.3"
 dependencies = [
  "base64 0.23.1",
  "boltty-vt",
@@ -221,15 +222,15 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "0.4.4-panel.2"
+version = "0.4.4-panel.3"
 
 [[package]]
 name = "boltty-mask"
-version = "0.4.4-panel.2"
+version = "0.4.4-panel.3"
 
 [[package]]
 name = "boltty-render"
-version = "0.4.4-panel.2"
+version = "0.4.4-panel.3"
 dependencies = [
  "boltty-core",
  "cosmic-text",
