@@ -2,9 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-build=/tmp/boltty-pkg
+build="${BOLTTY_PACKAGE_BUILD_DIR:-${CARGO_TARGET_DIR:-$root/target}/packaging}"
+export BOLTTY_PACKAGE_BUILD_DIR="$build"
+lock="${BOLTTY_BUILD_LOCK:-${CARGO_TARGET_DIR:-$root/target}/.build.lock}"
+export BOLTTY_BUILD_LOCK="$lock"
 export CARGO_TARGET_DIR="$build/target"
-export CARGO_HOME=/tmp/boltty-cargo
+: "${CARGO_HOME:?set CARGO_HOME}"
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
 export CARGO_NET_OFFLINE=true
 export CARGO_BUILD_JOBS=8
 mkdir -p "$build"
@@ -38,9 +42,9 @@ PY
 timeout 30 desktop-file-validate "$work/desktop/boltty.desktop"
 check_desktop "$work/desktop/boltty.desktop"
 timeout 30 appstreamcli validate --no-net packaging/linux/com.servorra.Boltty.metainfo.xml
-timeout 1800 "$root/scripts/vendor-tarball.sh" "$work/rpmbuild/SOURCES/boltty-0.3.3.tar.gz"
-timeout 1800 flock /tmp/boltty/.build.lock rpmbuild -bb \
-    --define "_topdir $work/rpmbuild" --define '_smp_mflags -j8' \
+timeout 1800 "$root/scripts/vendor-tarball.sh" "$work/rpmbuild/SOURCES/boltty-$version.tar.gz"
+timeout 1800 flock "$lock" rpmbuild -bb \
+    --define "_topdir $work/rpmbuild" --define '_smp_mflags -j8' --define "boltty_version $version" \
     packaging/fedora/boltty.spec
 mapfile -t rpms < <(find "$work/rpmbuild/RPMS" -type f -name '*.rpm' ! -name '*debuginfo*' ! -name '*debugsource*')
 [[ ${#rpms[@]} == 1 ]] || { echo 'Expected exactly one binary RPM' >&2; exit 1; }

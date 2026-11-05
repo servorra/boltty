@@ -6,6 +6,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+boltty-mask = { path = "../boltty-mask" }
 png = "=0.18.1"
 boltty-vt = { path = "../boltty-vt" }
 libc = "=0.2.191"

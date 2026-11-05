@@ -9,5 +9,7 @@ case "${BOLTTY_GATE_FAULT:-}" in
     *) echo "FAIL: unknown BOLTTY_GATE_FAULT" >&2; exit 1 ;;
 esac
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty-edit --bin editor-core-gate -j 8
+if [[ ${BOLTTY_GATE_BINARIES_READY:-} != 1 ]]; then
+    flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty-edit --bin editor-core-gate -j 8
+fi
 "$CARGO_TARGET_DIR/debug/editor-core-gate"
