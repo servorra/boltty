@@ -100,7 +100,11 @@ cat > "$work/expected-files" <<'EOF'
 /usr/share/icons/hicolor/scalable/apps/com.servorra.Boltty.svg
 /usr/share/licenses/boltty
 /usr/share/licenses/boltty/LICENSE-APACHE
+/usr/share/licenses/boltty/LICENSE-DejaVu.txt
 /usr/share/licenses/boltty/LICENSE-MIT
+/usr/share/licenses/boltty/NOTICE
+/usr/share/licenses/boltty/OFL-Inter.txt
+/usr/share/licenses/boltty/OFL-JetBrainsMono.txt
 /usr/share/man/man1/boltty.1.gz
 /usr/share/metainfo/com.servorra.Boltty.metainfo.xml
 EOF
