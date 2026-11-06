@@ -1,4 +1,6 @@
 //! Shared window and offscreen text and image rendering.
+mod scene;
+pub use scene::{Fill, GridLayer, Layer, Scene, Shadow, Shape, TextRun, offscreen_scene};
 use boltty_core::TerminalSnapshot;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent};
 use std::{
