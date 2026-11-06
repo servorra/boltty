@@ -1,36 +1,78 @@
 # Getting started
 
-Start `boltty` on Linux with a graphical display. Type a command in the shell.
-Click the tab bar to switch tabs and click a pane to focus it. Use
-[shortcuts](shortcuts.md) to open tabs, split right or below, close a pane,
-adjust zoom, and grant or revoke agent access to the focused terminal.
+Start `boltty` on Linux with a graphical display. Ctrl+Shift+T opens a tab;
+Ctrl+Shift+D/E splits right/below. Click a pane to focus it. New terminals use
+the focused terminal's folder, falling back to the server's home only when unknown.
+See [shortcuts](shortcuts.md) and [configuration](config.md).
 
-## Images
+## Agents and safety
 
-Boltty supports the Kitty graphics protocol's direct-transfer subset for PNG,
-RGB and RGBA. Image display is clipped to the pane. File and shared-memory
-transport, cropping, compression controls, animation and z-order are not
-supported. See the [image design](design-m2.md).
+GUI terminals deny agents by default. Ctrl+Shift+A grants/revokes the focused
+terminal; Ctrl+Shift+Escape revokes all agents and cancels pending agent waits,
+even in a prompt. It does not kill running commands. Agent output reads are
+masked; your own view is not. [Read the limits](agent-api.md#masking-and-its-limits)
+before allowing access to sensitive sessions. `boltty mcp [--socket PATH]` is an
+agent-only MCP server; the [socket API](agent-api.md) also supports direct clients.
 
-## Command blocks and palette
+## Blocks, images and links
 
-A shell that emits OSC 133 markers lets the sidebar show command blocks. Select
-a block and use Copy, Collapse, Rerun or Send. Copy needs `wl-copy` on Wayland
-or `xclip` on X11. Rerun asks for explicit argv and an absolute working directory;
-it opens a new terminal. Send queues selected bytes as a task; it does not start
-an agent. Large or truncated blocks need an explicit byte range through the API.
-Ctrl+Shift+P opens the palette; arrows select an action and Enter runs it.
+Use a shell that emits OSC 133 markers to get command blocks in the sidebar.
+Copy, Collapse, Rerun and Send act on selected blocks. Copy uses `wl-copy` or
+`xclip`; rerun asks for explicit argv/cwd and opens a new terminal. Send queues
+selected bytes as an agent task; it does not launch an agent. Large/truncated
+blocks need an explicit API selection. Ctrl+Shift+P opens the palette.
 
-## Reattach
+Kitty direct-transfer PNG/RGB/RGBA images are clipped to panes. File/shared-memory
+transport, cropping, animation and z-order are not supported. See [image details](design-m2.md).
+Ctrl+Shift+F searches scrollback, including soft wraps; Enter/Shift+Enter navigates.
+Hover underlines a complete visible-row HTTP/HTTPS URL; only Ctrl+click opens it.
+OSC 52 clipboard writes are enabled by default; reads require an explicit config opt-in.
 
-Closing the window leaves the server and its sessions running. Start `boltty`
-again to reconnect. Explicitly closing the last session ends the server. Sessions
-survive a client closing, not a server crash or reboot. `boltty attach HOST` uses
-SSH and requires Boltty and working key-based SSH on the remote host.
+## Edit and review
 
-## Coming in 1.0
+Click `path:line[:col]`, choose Open file, or press Ctrl+Shift+O. Relative paths
+use that terminal's directory; an unknown directory is an error, not a guess.
+Remote terminal file clicks are refused. Editor panes support selection, find,
+undo/redo and Ctrl+S save; file changes on disk are detected before overwriting.
+Load changes imports proposal JSON with an exact `base` and `edits` containing
+`start`, `end`, `text`. Accept/reject each hunk or all pending hunks; accepting
+changes memory only until save. Stale hunks cannot apply. See [editor API](editor-panel-api.md).
 
-The graphical editor panel and agent-change review are not available yet. The
-editing core exists but is not connected to the window. Agent output secret
-masking, the compose box, and the additional M5 agent features are also not yet
-integrated. **Agent reads are not protected by secret masking.**
+For a terminal without a display server, run:
+
+```sh
+boltty edit src/main.rs:20:3
+boltty edit src/main.rs --review proposal.json
+```
+
+The text-mode editor uses the same file/edit/review core. Its review JSON format
+is `{"hunks":[{"start":0,"end":3,"replacement":"new"}]}`: UTF-8 byte ranges in
+the opened file. This differs from the GUI import format. Ctrl+S saves; Ctrl+Q
+quits with confirmation for unsaved changes. F1 lists its controls.
+
+## Compose prompts
+
+Focus a terminal and press Ctrl+Shift+Enter or choose Compose. Enter adds a line;
+Ctrl+Enter sends one bracketed paste to the captured terminal, with no extra Enter
+unless configured. Drafts are limited to **256 KiB UTF-8**; the window sends large
+pastes in ordered 64 KiB pieces. A failed send keeps the draft but may have delivered
+a prefix: inspect the target before retrying. Escape and successful send retain
+the draft for that terminal. Closing the window can lose these memory-only drafts.
+
+Misspellings are underlined. F7 requests suggestions, arrows select, Enter replaces;
+Ctrl+Alt+A adds a personal word. Paths, flags, code identifiers, URLs and backtick
+spans are excluded. Dictionaries come from the system's Hunspell directory.
+
+## Sessions, restoration and notifications
+
+Closing a window leaves the server and shells running; reopen to reattach.
+Explicitly closing the last terminal ends its server. Running sessions and history
+do not survive server loss or reboot. With `restore_layout` enabled, a fresh local
+server can create new shells in saved folders and restore splits/focus/sizes;
+it never reruns saved commands or restores old output. An existing workspace wins.
+`boltty attach HOST` uses key-based SSH and requires Boltty on the remote host.
+
+`notify_after_seconds` defaults to 10; 0 disables notices. Completed OSC 133 blocks
+at or above that duration notify only when their terminal was unfocused at the
+completion marker. Reattaching does not replay old notices. Notifications contain
+exit status only, not command text or output. See [Linux packaging](release-linux.md).
