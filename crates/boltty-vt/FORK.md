@@ -1,3 +1,4 @@
+<!-- Modified by the Boltty project; see FORK.md in this crate. -->
 # boltty-vt
 
 Forked from [alacritty_terminal](https://crates.io/crates/alacritty_terminal) 0.26.0, the terminal engine of
@@ -9,6 +10,10 @@ Licensed under Apache-2.0 (LICENSE-APACHE). Upstream's CHANGELOG.md is kept as i
 - Renamed the package to `boltty-vt` and the library to `boltty_vt`; `publish = false`.
 - Depends on `boltty-vte` (our fork of vte) through the dependency name `vte`, so the source still says `vte::`.
 - `tests/ref.rs` and one doc example in `src/term/mod.rs`: `alacritty_terminal::` renamed to `boltty_vt::`.
+
+- `src/term/mod.rs`: bound OSC 52 stores to 1 MiB decoded (including a pre-decode encoded bound); ignore non-clipboard selections for stores and loads.
+- `src/event.rs`: redact clipboard store values from Debug output.
+- `FORK.md`: record these local modifications and retain the fork notice.
 
 ## Upstream fixes
 
