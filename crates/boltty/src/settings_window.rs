@@ -1,0 +1,87 @@
+//! Window integration for the shared settings file and form.
+use super::*;
+use boltty::settings_panel::Effect;
+
+impl App {
+    pub(super) fn settings_open(&self) -> bool { self.settings.as_ref().is_some_and(|panel|panel.open) }
+    pub(super) fn toggle_settings(&mut self) -> Result<(),String> {
+        let Some(panel)=self.settings.as_mut() else {
+            self.status=Some(self.settings_error.clone().unwrap_or_else(||"No settings path is available".into()));
+            return Ok(());
+        };
+        panel.toggle();
+        self.clear_card_focus();
+        self.studio.drag=None;
+        self.files.dragging=None;
+        self.compose_dragging=false;
+        self.reset_ime();
+        Ok(())
+    }
+    pub(super) fn settings_effect(&mut self,effect:Effect) -> Result<(),String> {
+        let result=(|| -> Result<(),String> { match effect {
+            Effect::None=>Ok(()),
+            Effect::Changed=>self.apply_settings(),
+            Effect::Open(path)=>{
+                if !path.exists() {
+                    if let Some(panel)=&self.settings {panel.store.export(&path)?;}
+                }
+                boltty::platform::open_settings_file(&path)
+            },
+            Effect::Access(id)=>{
+                let allowed=self.engine.agent_permission(&id).map_err(|e|e.message)?;
+                self.engine.set_agent_permission(&id,!allowed).map_err(|e|e.message)
+            }
+        }})();
+        if let Err(error)=result {
+            self.status=Some(error.clone());
+            if let Some(panel)=&mut self.settings {panel.error=Some(error);}
+        }
+        if !self.settings_open() {self.reset_ime();}
+        Ok(())
+    }
+    fn apply_settings(&mut self)->Result<(),String> {
+        let Some(panel)=&self.settings else{return Ok(());};
+        let config=panel.store.config().clone();
+        let font_changed=config.font_size_pt!=self.config.font_size_pt;
+        let geometry_changed=config.columns!=self.config.columns || config.rows!=self.config.rows;
+        if config.font_family!=self.config.font_family || config.ui_font_family!=self.config.ui_font_family {
+            if let Some(renderer)=&mut self.renderer {
+                renderer.set_font_families(&config.font_family,&config.ui_font_family)?;
+            }
+        }
+        if config.compose_dictionary!=self.config.compose_dictionary || config.compose_dictionary_dir!=self.config.compose_dictionary_dir
+            || config.compose_words!=self.config.compose_words || config.compose_send_enter!=self.config.compose_send_enter {
+            self.compose.configure(&config);
+        }
+        if config.osc52_write!=self.config.osc52_write || config.osc52_read!=self.config.osc52_read {
+            self.clipboard_bridge=ClipboardBridge::new(self.engine.clone(),config.osc52_write,config.osc52_read);
+            self.clipboard_bridge.set_tabs(self.groups.iter().flat_map(|group|group.layout.leaves()).collect());
+        }
+        if config.rails!=self.config.rails {self.panels.visible=config.rails;}
+        if font_changed {self.zoom=Zoom::new(config.font_size_pt);}
+        self.studio.theme=config.resolved_theme(self.window.as_ref().is_some_and(|window|boltty::platform::system_light(window)));
+        self.config=config;
+        if geometry_changed {
+            if let Some(window)=&self.window {
+                let base=self.zoom.metrics(1.0)?;
+                let _=window.request_inner_size(LogicalSize::new(self.config.columns as f64*base.cell_width as f64,
+                    (self.config.rows+1) as f64*base.cell_height as f64));
+            }
+        }
+        if font_changed {self.metrics_changed()?;} else {self.resize_panes()?;}
+        Ok(())
+    }
+    pub(super) fn poll_settings(&mut self) {
+        let result=self.settings.as_mut().map(|panel|panel.store.reload());
+        match result {
+            Some(Ok(true))=>{
+                if let Some(panel)=&mut self.settings {
+                    if panel.error.is_some() && self.status==panel.error {self.status=None;}
+                    panel.error=None;
+                }
+                if let Err(error)=self.apply_settings(){self.status=Some(error.clone());if let Some(panel)=&mut self.settings{panel.error=Some(error);}}},
+            Some(Err(error))=>{self.status=Some(error.clone());if let Some(panel)=&mut self.settings{panel.error=Some(error);}},
+            _=>(),
+        }
+    }
+}
