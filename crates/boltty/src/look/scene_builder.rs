@@ -13,6 +13,9 @@ pub struct LookState {
     pub focused: Option<String>,
     pub panes: Vec<PaneState>,
     pub sessions: Vec<SessionItem>,
+    pub session_counts: std::collections::BTreeMap<String, usize>,
+    /// Optional age labels (or labelled Eastern times), parallel to timeline.
+    pub timeline_times: Vec<String>,
     pub agents: Vec<AgentItem>,
     pub files: Vec<FileItem>,
     pub timeline: Vec<TimelineItem>,
@@ -24,7 +27,7 @@ pub struct LookState {
 impl Default for LookState {
     fn default() -> Self {
         Self { theme: Theme::dark(), opacity: 0.94, animations: true, elapsed_ms: 0.0, focused: None,
-            panes: vec![], sessions: vec![], agents: vec![], files: vec![],
+            panes: vec![], sessions: vec![], session_counts: Default::default(), timeline_times: vec![], agents: vec![], files: vec![],
             timeline: vec![], activity: vec![], uptime_seconds: 0,
             masking_ready: false, panels: vec![] }
     }
@@ -116,7 +119,7 @@ fn text(out: &mut Presentation, r: PixelRect, value: &str, px: f32, color: [u8; 
     if r.h < px * 1.25 { return; }
     let value = bounded(value, r.w, px);
     if !value.is_empty() { out.scene.layers.push(Layer::Text(TextRun {
-        origin: [r.x, r.y], text: value, px, color, weight, mono: false, opacity: 1.0,
+        origin: [r.x, r.y+(r.h-px*1.25)/2.0], text: value, px, color, weight, mono: false, opacity: 1.0,
     })); }
 }
 fn hit(out: &mut Presentation, r: PixelRect, action: HitAction) {
@@ -124,18 +127,26 @@ fn hit(out: &mut Presentation, r: PixelRect, action: HitAction) {
 }
 fn chip(out: &mut Presentation, t: &Theme, m: &super::Metrics, r: PixelRect, label: &str, color: [u8; 4], action: Option<HitAction>) {
     let pad = m.pill_padding as f32;
-    let inset = m.chip_inset_y as f32;
-    shape(out, r, r.h / 2.0, t.chip_neutral, Some((m.border as f32, t.line)), None);
-    text(out, rect(r.x+pad, r.y+inset, r.w-2.0*pad, r.h-inset), label, m.small_font_px as f32, color, 600);
+    shape(out, r, r.h / 2.0, t.panel, Some((m.border as f32, Theme::fade(color,0.35))), None);
+    text(out, rect(r.x+pad, r.y, r.w-2.0*pad, r.h), label, m.small_font_px as f32, color, 600);
     if let Some(action) = action { hit(out, r, action); }
 }
-fn row(out: &mut Presentation, t: &Theme, m: &super::Metrics, r: PixelRect, label: &str, active: bool, color: [u8;4], action: HitAction) {
+fn row(out: &mut Presentation, t: &Theme, m: &super::Metrics, r: PixelRect, label: &str, count: &str, active: bool, color: [u8;4], action: HitAction) {
     let inset = m.control_gap as f32;
     if active {
-        shape(out, r, m.item_radius as f32, t.selection, None, None);
-        shape(out, rect(r.x,r.y+inset,m.border as f32*2.0,r.h-2.0*inset),m.border as f32,color,None,None);
+        shape(out, r, m.item_radius as f32, t.panel, None, None);
+        shape(out, rect(r.x,r.y+inset,m.border as f32*2.0,r.h-2.0*inset),m.border as f32,t.accent,None,None);
     }
-    text(out,rect(r.x+inset,r.y+m.chip_inset_y as f32,r.w-2.0*inset,r.h-m.chip_inset_y as f32),label,m.small_font_px as f32,if active { t.ink } else { t.dim },500);
+    let dot=matches!(action,HitAction::Session(_) | HitAction::Agent{..});
+    let left=if dot {3.0*inset} else {inset};
+    if dot {shape(out,rect(r.x+inset,r.y+(r.h-inset)/2.0,inset,inset),inset/2.0,color,None,None);}
+    let count_width=count.chars().count() as f32*m.small_font_px as f32;
+    text(out,rect(r.x+left,r.y,(r.w-left-2.0*inset-count_width).max(0.0),r.h),label,m.small_font_px as f32,if active { t.ink } else { t.dim },500);
+    if !count.is_empty() {
+        let start=out.scene.layers.len();
+        text(out,rect(r.x+r.w-inset-count_width,r.y,count_width,r.h),count,m.small_font_px as f32,t.dim,400);
+        for layer in &mut out.scene.layers[start..] {if let Layer::Text(run)=layer{run.mono=true;}}
+    }
     hit(out,r,action);
 }
 pub fn scene(layout: &Layout, state: &LookState) -> Scene { presentation(layout,state).scene }
@@ -160,9 +171,10 @@ pub fn presentation(layout: &Layout, state: &LookState) -> Presentation {
         });
         shape(&mut out,pane.rect,m.pane_radius as f32,t.panel,Some((m.border as f32,edge)),shadow);
         let Some(data)=data else { continue; };
-        let access_width=m.small_font_px as f32*"Agent off".len() as f32+2.0*m.pill_padding as f32;
-        let access=rect(pane.rect.x+pane.rect.w-p-access_width,pane.rect.y+p,access_width,m.pill_height as f32);
-        chip(&mut out,t,m,access,if data.allow_agent { "Agent on" } else { "Agent off" },if data.allow_agent { t.violet } else { t.dim },Some(HitAction::Access(data.id.clone())));
+        let access_label=if data.allow_agent { "read+run" } else { "agents off" };
+        let access_width=m.small_font_px as f32*access_label.len() as f32+2.0*m.pill_padding as f32;
+        let access=rect(pane.rect.x+pane.rect.w-p-access_width,pane.rect.y+p,access_width,m.pane_header as f32);
+        chip(&mut out,t,m,access,access_label,if data.allow_agent { t.violet } else { t.dim },Some(HitAction::Access(data.id.clone())));
         let title_width=(access.x-pane.rect.x-2.0*p-m.control_gap as f32).max(0.0);
         text(&mut out,rect(pane.rect.x+p,pane.rect.y+p,title_width*0.62,m.pane_header as f32),&data.title,m.title_font_px as f32,t.ink,600);
         text(&mut out,rect(pane.rect.x+p+title_width*0.64,pane.rect.y+p,title_width*0.34,m.pane_header as f32),&data.driver,m.small_font_px as f32,if agent { t.violet } else { t.dim },500);
@@ -216,8 +228,9 @@ fn block_card(out: &mut Presentation,layout: &Layout,state: &LookState,pane: &su
         }
     }
     if let Some(ms)=block.duration_ms {
-        let width=m.small_font_px as f32*8.0;
-        text(out,rect((right-width).max(card.x),y+dy,width,ch-2.0*dy),&format!("{:.2}s",ms as f64/1000.0),m.small_font_px as f32,t.dim,500);
+        let duration=format!("{:.1}s",ms as f64/1000.0);
+        let width=m.small_font_px as f32*duration.len() as f32;
+        text(out,rect((right-width).max(card.x),y+dy,width,ch-2.0*dy),&duration,m.small_font_px as f32,t.dim,500);
         right-=width+m.control_gap as f32;
     }
     if block.running {
@@ -240,53 +253,74 @@ fn block_card(out: &mut Presentation,layout: &Layout,state: &LookState,pane: &su
 fn chrome(out: &mut Presentation,layout: &Layout,state: &LookState) {
     let t=&state.theme; let m=&layout.metrics;
     let p=m.rail_padding as f32; let gap=m.control_gap as f32;
-    let small=m.small_font_px as f32; let heading=m.ui_font_px as f32;
+    let small=m.small_font_px as f32; let heading=10.5*(m.ui_font_px/14.0) as f32;
     let line=m.rail_header_height as f32; let pill_h=m.pill_height as f32;
     let w=layout.window_px[0] as f32;
     shape(out,layout.top_bar,0.0,t.rail,None,None);
-    if let Some(r)=layout.left_rail { shape(out,r,0.0,t.rail,None,None); }
-    if let Some(r)=layout.right_rail { shape(out,r,0.0,t.rail,None,None); }
+    shape(out,rect(0.0,layout.top_bar.h-m.border as f32,w,m.border as f32),0.0,t.line,None,None);
+    if let Some(r)=layout.left_rail { shape(out,r,0.0,t.rail,None,None); shape(out,rect(r.x+r.w-m.border as f32,r.y,m.border as f32,r.h),0.0,t.line,None,None); }
+    if let Some(r)=layout.right_rail { shape(out,r,0.0,t.rail,None,None); shape(out,rect(r.x,r.y,m.border as f32,r.h),0.0,t.line,None,None); }
     let bar_y=(layout.top_bar.h-pill_h)/2.0;
     let brand_w=m.brand_font_px as f32*6.0;
-    text(out,rect(p,bar_y,brand_w,pill_h),"boltty",m.brand_font_px as f32,t.ink,600);
-    let toggle=rect(p+brand_w+gap,bar_y,small*5.0+2.0*m.pill_padding as f32,pill_h);
-    chip(out,t,m,toggle,"Rails",t.dim,Some(HitAction::ToggleRails));
-    let status_w=small*15.0+2.0*m.pill_padding as f32;
-    let status_x=w-p-status_w;
-    let uptime_x=status_x-gap-status_w;
-    chip(out,t,m,rect(uptime_x,bar_y,status_w,pill_h),&format!("Up {}h {:02}m",state.uptime_seconds/3600,state.uptime_seconds/60%60),t.teal,None);
-    chip(out,t,m,rect(status_x,bar_y,status_w,pill_h),if state.masking_ready { "Masking ready" } else { "Masking unknown" },if state.masking_ready { t.ok_ink } else { t.dim },None);
-    let search_x=(toggle.x+toggle.w+gap).max(layout.left_rail.map_or(0.0,|r|r.w)+m.outer_gap as f32);
+    let mark=m.ui_font_px as f32;
+    // Three-stop vertical gradient, clipped analytically to the 4 px rounded mark.
+    let radius=m.card_inset as f32;
+    let strips=(mark*2.0).ceil().max(1.0) as usize;
+    out.scene.layers.push(Layer::Shape(Shape{rect:[p,(layout.top_bar.h-mark)/2.0,mark,mark],radius,
+        fill:Fill::Vertical(t.accent,t.teal),border:None,shadow:None}));
+    for i in 0..strips {
+        let y=mark*(i as f32+0.5)/strips as f32;
+        let edge=(radius-y).max(y-(mark-radius)).max(0.0);
+        let inset=radius-(radius*radius-edge*edge).max(0.0).sqrt();
+        let f=y/mark; let (a,b,q)=if f<0.5 {(t.accent,t.violet,f*2.0)}else{(t.violet,t.teal,(f-0.5)*2.0)};
+        let color=std::array::from_fn(|c|(a[c] as f32*(1.0-q)+b[c] as f32*q).round() as u8);
+        shape(out,rect(p+inset,(layout.top_bar.h-mark)/2.0+i as f32*mark/strips as f32,mark-2.0*inset,mark/strips as f32),0.0,color,None,None);
+    }
+    text(out,rect(p+mark+gap,bar_y,brand_w,pill_h),"Boltty",m.brand_font_px as f32,t.ink,600);
+    let mut uptime_x=w-p;
+    if state.masking_ready {
+        let label="masking on";let width=small*label.len() as f32+2.0*m.pill_padding as f32;
+        uptime_x-=width;
+        chip(out,t,m,rect(uptime_x,bar_y,width,pill_h),label,t.dim,None);uptime_x-=gap;
+    }
+    if state.uptime_seconds>0 {
+        let label=format!("● server up · {} h",state.uptime_seconds/3600);
+        let width=small*(label.chars().count()+2) as f32+2.0*m.pill_padding as f32;
+        uptime_x-=width;
+        chip(out,t,m,rect(uptime_x,bar_y,width,pill_h),&label,t.ok,None);uptime_x-=gap;
+    }
+    let search_x=p+mark+gap+brand_w+3.0*gap;
     let search_w=if layout.rails_shown { m.search_width as f32 } else { small*6.0+2.0*m.pill_padding as f32 };
     let search=rect(search_x,(layout.top_bar.h-m.search_height as f32)/2.0,search_w.min(uptime_x-gap-search_x),m.search_height as f32);
-    shape(out,search,m.item_radius as f32,t.panel,Some((m.border as f32,t.line)),None);
-    text(out,rect(search.x+gap,search.y+m.chip_inset_y as f32,search.w-2.0*gap,search.h-m.chip_inset_y as f32),if layout.rails_shown { "Search commands…" } else { "Search" },small,t.dim,500);
+    shape(out,search,m.control_gap as f32,t.panel,Some((m.border as f32,t.line)),None);
+    let shortcut="Ctrl+Shift+P";let shortcut_width=small*shortcut.len() as f32;
+    text(out,rect(search.x+gap,search.y,(search.w-3.0*gap-shortcut_width).max(0.0),search.h),if layout.rails_shown { "Search commands, blocks, files…" } else { "Search" },small,t.dim,500);
+    if layout.rails_shown && search.w>shortcut_width+4.0*gap { text(out,rect(search.x+search.w-gap-shortcut_width,search.y,shortcut_width,search.h),shortcut,small,t.dim,400); }
     hit(out,search,HitAction::Palette);
     if let Some(r)=layout.left_rail {
         let bottom=r.y+r.h-p; let mut y=r.y+m.rail_section_gap as f32;
         for section in 0..3 {
             if y+line>bottom { break; }
-            text(out,rect(r.x+p,y,r.w-2.0*p,line),["Sessions","Agents","Files"][section],heading,t.ink,600); y+=line+gap;
+            text(out,rect(r.x+p,y,r.w-2.0*p,line),["SESSIONS","AGENTS","FILES"][section],heading,t.dim,600); y+=line+gap;
             match section {
                 0=>for item in &state.sessions {
                     if y+m.rail_row_height as f32>bottom { break; }
-                    row(out,t,m,rect(r.x+gap,y,r.w-2.0*gap,m.rail_row_height as f32),&item.title,item.active,t.accent,HitAction::Session(item.id.clone())); y+=m.rail_row_height as f32;
+                    row(out,t,m,rect(r.x+gap,y,r.w-2.0*gap,m.rail_row_height as f32),&item.title,&state.session_counts.get(&item.id).map(usize::to_string).unwrap_or_default(),item.active,t.accent,HitAction::Session(item.id.clone())); y+=m.rail_row_height as f32;
                 },
                 1=>for item in &state.agents {
                     if y+m.rail_row_height as f32>bottom { break; }
-                    row(out,t,m,rect(r.x+gap,y,r.w-2.0*gap,m.rail_row_height as f32),&format!("{} · {}",item.peer_pid,if item.running { "running" } else { "idle" }),item.running,t.violet,HitAction::Agent { connection_id:item.connection_id,tab_id:item.tab_id.clone() }); y+=m.rail_row_height as f32;
+                    row(out,t,m,rect(r.x+gap,y,r.w-2.0*gap,m.rail_row_height as f32),&item.peer_pid.to_string(),if item.running {"run"} else {"idle"},item.running,if item.running {t.violet} else {t.dim},HitAction::Agent { connection_id:item.connection_id,tab_id:item.tab_id.clone() }); y+=m.rail_row_height as f32;
                 },
                 _=>for item in &state.files {
                     if y+m.rail_row_height as f32>bottom { break; }
                     let file_rect=rect(r.x+gap,y,r.w-2.0*gap,m.rail_row_height as f32);
-                    row(out,t,m,file_rect,&item.title,item.active,t.accent,HitAction::File(item.id.clone()));
-                    if item.pending>0 {
-                        let count=format!("{} {}",item.pending,if item.pending==1 { "change" } else { "changes" });
-                        let offset=m.chip_inset_y as f32+small*1.25+m.border as f32;
-                        text(out,rect(file_rect.x+gap,y+offset,file_rect.w-2.0*gap,file_rect.h-offset),&count,small,t.dim,400);
-                    }
+                    let count=if item.pending>0 {format!("{} {}",item.pending,if item.pending==1 {"change"} else {"changes"})} else {String::new()};
+                    row(out,t,m,file_rect,&item.title,&count,item.active,t.accent,HitAction::File(item.id.clone()));
                     y+=m.rail_row_height as f32;
                 },
+            }
+            if (section==1 && state.agents.is_empty()) || (section==2 && state.files.is_empty()) {
+                text(out,rect(r.x+p,y,r.w-2.0*p,line),if section==1 {"No agents connected"} else {"No open files"},small,t.dim,400);y+=line;
             }
             y+=m.rail_section_gap as f32;
         }
@@ -302,46 +336,69 @@ fn chrome(out: &mut Presentation,layout: &Layout,state: &LookState) {
     if let Some(r)=layout.right_rail {
         let x=r.x+p; let width=r.w-2.0*p; let bottom=r.y+r.h-p;
         let title_y=r.y+m.rail_section_gap as f32;
-        // Agent commands per minute · last 30 min; wrap deliberately, never clip the label.
         let heading_line=m.panel_line_height as f32;
-        text(out,rect(x,title_y,width,heading_line),"Agent commands per",small,t.ink,600);
-        text(out,rect(x,title_y+heading_line,width,heading_line),"minute · last 30 min",small,t.ink,600);
-        let chart=rect(x,title_y+2.0*heading_line+gap,width,m.sparkline_height as f32);
+        // Approved shorter heading; measured tracking follows the renderer metrics API.
+        out.scene.layers.push(Layer::Text(TextRun{origin:[x,title_y+(heading_line-heading*1.25)/2.0],
+            text:"AGENT COMMANDS / MIN · 30 MIN".into(),px:heading,color:t.dim,weight:600,mono:false,opacity:1.0}));
+        let chart=rect(x,title_y+heading_line+gap,width,m.sparkline_height as f32);
         shape(out,chart,m.item_radius as f32,t.panel,None,None);
         let samples: Vec<f32>=state.activity.iter().rev().take(30).copied().collect();
         let max=samples.iter().copied().filter(|v|v.is_finite()).fold(1.0_f32,f32::max);
+        let has_activity=samples.iter().any(|v|v.is_finite() && *v>0.0);
+        if !has_activity {
+            shape(out,rect(chart.x+gap,chart.y+chart.h-gap,chart.w-2.0*gap,m.border as f32),0.0,t.dim,None,None);
+            text(out,rect(chart.x+gap,chart.y,chart.w-2.0*gap,chart.h-gap),"No agent activity",small,t.dim,400);
+        }
         let step=(chart.w-2.0*gap)/samples.len().saturating_sub(1).max(1) as f32;
         let stroke=m.sparkline_bar_width as f32; let mut previous:Option<[f32;2]>=None;
-        for (i,value) in samples.iter().rev().enumerate() {
+        for (i,value) in samples.iter().rev().enumerate().filter(|_|has_activity) {
             let h=if value.is_finite() { (value/max).clamp(0.0,1.0)*(chart.h-2.0*gap) } else { 0.0 };
             let point=[chart.x+gap+i as f32*step,chart.y+chart.h-gap-h];
             if let Some(from)=previous {
+                let columns=(point[0]-from[0]).ceil().max(1.0) as usize;
+                let dx=(point[0]-from[0])/columns as f32;
+                for column in 0..columns {
+                    let q=(column as f32+0.5)/columns as f32;let py=from[1]+(point[1]-from[1])*q;
+                    shape(out,rect(from[0]+column as f32*dx,py,dx,chart.y+chart.h-gap-py),0.0,Theme::fade(t.violet,0.18),None,None);
+                }
                 let steps=((point[0]-from[0]).abs().max((point[1]-from[1]).abs())/(stroke/2.0).max(m.border as f32)).ceil().max(1.0) as usize;
                 for j in 0..=steps {
                     let f=j as f32/steps as f32;
-                    shape(out,rect(from[0]+(point[0]-from[0])*f-stroke/2.0,from[1]+(point[1]-from[1])*f-stroke/2.0,stroke,stroke),stroke/2.0,t.violet,None,None);
+                    let px=from[0]+(point[0]-from[0])*f;let py=from[1]+(point[1]-from[1])*f;
+                    shape(out,rect(px-stroke/2.0,py-stroke/2.0,stroke,stroke),stroke/2.0,t.violet,None,None);
                 }
             } else { shape(out,rect(point[0]-stroke/2.0,point[1]-stroke/2.0,stroke,stroke),stroke/2.0,t.violet,None,None); }
             previous=Some(point);
         }
         let access_height=state.panes.len() as f32*m.rail_row_height as f32+line+gap;
-        let access_y=(bottom-access_height).max(chart.y+chart.h+line+2.0*gap);
         let timeline_y=chart.y+chart.h+m.rail_section_gap as f32;
-        text(out,rect(x,timeline_y,width,line),"Timeline",heading,t.ink,600);
+        let timeline_height=2.0*m.panel_line_height as f32;
+        let access_y=(timeline_y+line+gap+state.timeline.len().min(20) as f32*timeline_height+m.rail_section_gap as f32)
+            .min(bottom-access_height).max(chart.y+chart.h+line+2.0*gap);
+        text(out,rect(x,timeline_y,width,line),"TIMELINE",heading,t.dim,600);
         let mut y=timeline_y+line+gap;
-        let timeline_height=(m.timeline_row_height as f32).min(m.panel_line_height as f32);
-        for item in state.timeline.iter().rev().take(20) {
+        for (index,item) in state.timeline.iter().enumerate().rev().take(20) {
             if y+timeline_height>access_y-gap { break; }
-            let diameter=m.card_inset as f32;
-            shape(out,rect(x,y+(timeline_height-diameter)/2.0,diameter,diameter),diameter/2.0,t.teal,None,None);
-            text(out,rect(x+gap,y,width-gap,timeline_height),&format!("{} · {}",item.label,item.detail),small,t.dim,500); y+=timeline_height;
+            let diameter=gap;
+            shape(out,rect(x+diameter/2.0-m.border as f32,y,m.border as f32*2.0,timeline_height),0.0,t.line,None,None);
+            shape(out,rect(x,y+gap,diameter,diameter),diameter/2.0,t.teal,None,None);
+            let time=state.timeline_times.get(index).map(String::as_str).unwrap_or("");
+            let time_width=time.chars().count() as f32*small;
+            text(out,rect(x+2.0*gap,y,width-3.0*gap-time_width,heading_line),&item.label,small,t.ink,500);
+            text(out,rect(x+2.0*gap,y+heading_line,width-2.0*gap,heading_line),&item.detail,small,t.dim,400);
+            let start=out.scene.layers.len();
+            text(out,rect(x+width-time_width,y,time_width,heading_line),time,small,t.dim,400);
+            for layer in &mut out.scene.layers[start..]{if let Layer::Text(run)=layer{run.mono=true;}}
+            y+=timeline_height;
         }
         if access_y+line<bottom {
-            text(out,rect(x,access_y,width,line),"Agent access",heading,t.ink,600); y=access_y+line+gap;
+            text(out,rect(x,access_y,width,line),"ACCESS",heading,t.dim,600); y=access_y+line+gap;
             for item in &state.panes {
                 if y+m.access_switch_height as f32>bottom { break; }
-                let sw=rect(x+width-m.access_switch_width as f32,y,m.access_switch_width as f32,m.access_switch_height as f32);
-                text(out,rect(x,y,width-sw.w-gap,line),&item.title,small,t.dim,500);
+                let card=rect(x,y,width,m.rail_row_height as f32-gap/2.0);
+                shape(out,card,m.block_radius as f32,t.panel,Some((m.border as f32,t.line)),None);
+                let sw=rect(x+width-gap-m.access_switch_width as f32,y+(card.h-m.access_switch_height as f32)/2.0,m.access_switch_width as f32,m.access_switch_height as f32);
+                text(out,rect(x+gap,y,width-sw.w-3.0*gap,card.h),&item.title,small,t.dim,500);
                 shape(out,sw,sw.h/2.0,if item.allow_agent { t.violet } else { t.line },None,None);
                 let inset=m.access_knob_inset as f32; let diameter=(sw.h-2.0*inset).max(0.0);
                 let knob_x=if item.allow_agent { sw.x+sw.w-inset-diameter } else { sw.x+inset };
@@ -397,10 +454,12 @@ mod tests {
             assert!(got.iter().zip(expected).all(|(a,b)| (*a as i16-b as i16).abs()<=3),"({x},{y}) {got:?} expected {expected:?}");
         }
         let glow=pixel(&pixels,215,577);
+        println!("dark focus (215,577): {glow:?}");
         assert!(glow[2]>=40 && glow[2]>glow[0],"focus glow {glow:?}");
         state.panes[0].allow_agent=true; state.panes[0].agent_running=true;
         let pixels=offscreen_scene(&scene(&layout,&state),1240,760).unwrap();
         let glow=pixel(&pixels,215,222);
+        println!("dark agent (215,222): {glow:?}");
         assert!(glow[0] as i16-glow[1] as i16>=20 && glow[2] as i16-glow[1] as i16>=20,"agent glow {glow:?}");
     }
 }
