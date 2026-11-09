@@ -49,6 +49,7 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %license LICENSE-MIT LICENSE-APACHE NOTICE
 %license assets/fonts/OFL-JetBrainsMono.txt assets/fonts/OFL-Inter.txt assets/fonts/LICENSE-DejaVu.txt
 %license assets/fonts/OFL-Geist.txt
+%license assets/themes/upstream/LICENSE-Catppuccin
 %{_bindir}/boltty
 %{_datadir}/applications/boltty.desktop
 %{_metainfodir}/com.servorra.Boltty.metainfo.xml

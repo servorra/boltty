@@ -20,6 +20,43 @@ chosen for readable terminal text; they are not fixed by the mockup.
 Known spec conflict, reported to the maintainer: Stone light secondary text on `muted` is 4.40:1; success is 4.36:1
 and agent is 4.45:1. The approved colours are preserved, not silently darkened to satisfy the 4.5:1 gate.
 
-Focused check: `cargo test -p boltty --lib themes::tests::stone_documents -- --exact`.
+## Remaining built-ins
+
+Stable IDs: `paper-dark`, `paper-light`, `graphite-dark`, `graphite-light`,
+`catppuccin-latte`, `catppuccin-frappe`, `catppuccin-macchiato`, `catppuccin-mocha`,
+`ai-bedazzled`, `unicorn-tears`, `unicorn-vomit`. Stone remains the default.
+Paper uses warm parchment colours. Graphite uses shadcn's neutral grey scale;
+secondary text uses neutral 400 dark / 600 light to remain readable on pressed surfaces.
+The three joke themes alone enable gradients and glow. Their descriptions and gradient
+stops are the design's literals; Unicorn Tears uses deep-plum text and pastel surfaces.
+
+Catppuccin source: `catppuccin/palette`, version 1.8.0, commit
+`07d02aa110ef9eb7e7427afca5c73ba9cf7f8ebd`.
+`upstream/catppuccin-palette.json` is the unmodified upstream file, SHA-256
+`4bc114bb6b3c9a9c9e156564aa84625aef32c5da514d9dd431cf1fcad433a05f`.
+MIT licence: `upstream/LICENSE-Catppuccin`. Upstream URL:
+https://github.com/catppuccin/palette/blob/07d02aa110ef9eb7e7427afca5c73ba9cf7f8ebd/palette.json
+
+Mapping (all four flavours): sidebar=crust, background=base, card=mantle,
+muted/accent/sidebar_accent=surface0, pressed/border=surface1, input=surface2,
+foreground/primary=text, muted_foreground/primary_pressed=subtext1,
+primary_foreground=base, ring=overlay1, ok=green, err=red, agent/robot_paint=peach.
+The 16 ANSI slots are upstream `ansiColors` by `code`, including distinct bright colours.
+No mauve/lavender UI accents, gradients or glows. Catppuccin uses upstream subtext1 for
+primary_pressed rather than mixing a new colour, to preserve exact upstream values.
+
+**Unresolved design conflict:** upstream Latte peach on base is 2.64:1 and green is
+2.96:1. Exact upstream values and 4.5:1 text contrast cannot both hold. Values are
+preserved and the conflict is with the maintainer; no exemption or lowered limit was added.
+The app team owns the joke themes' sparkle/badge, rainbow pane borders and hot-pink
+cursor; these have no separate fields in the approved theme format.
+
+Focused remaining-builtins check:
+`cargo test -p boltty --lib themes::tests::builtin_documents -- --exact`.
+It loads all 13 documents, round-trips every ANSI slot, compares all four Catppuccin
+palettes to the upstream file, and checks the three literal gradients and glow flags.
+`BOLTTY_BUILTIN_FAULT=1` changes Catppuccin's agent colour to black and must fail.
+
+Focused Stone check: `cargo test -p boltty --lib themes::tests::stone_documents -- --exact`.
 It compares all 19 Stone tokens with literal sheet channels, refuses a missing ring, and preserves a literal
 six-stop gradient. `BOLTTY_THEME_FAULT=1` substitutes black for Stone's sidebar and must fail.

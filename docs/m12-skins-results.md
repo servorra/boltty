@@ -19,3 +19,21 @@ No GPU check or visual crop comparison was run for this font-only part.
 Font source: https://github.com/vercel/geist-font/releases/tag/1.9.1 (OFL-1.1).
 The six TTFs and `assets/fonts/OFL-Geist.txt` are copied without modification.
 Older JetBrains Mono and Inter families remain bundled.
+
+## Theme check
+
+Command: `cargo test -j 8 -p boltty --lib themes::tests::builtin_documents -- --exact --nocapture`.
+Run with `BOLTTY_BUILTIN_FAULT=1` first: black substituted for Catppuccin peach must fail.
+Expected: 13 loadable documents, complete 16-slot ANSI palettes; Catppuccin matches
+upstream v1.8.0 commit `07d02aa110ef9eb7e7427afca5c73ba9cf7f8ebd` using the mapping in
+`assets/themes/README.md`. The three joke gradients, glow flags and Tears foreground
+must match the design literals. No theme format change.
+
+Result: planted black-agent fault failed on Latte; the normal check passed all 13 themes.
+A separate WCAG calculation over foreground, secondary and semantic text on the seven
+normal/hover/pressed surfaces, plus primary labels on both button fills, found minimums:
+Paper dark 5.87, Paper light 4.92, Graphite dark 5.23, Graphite light 6.11, Tears 6.15.
+
+Full contrast is not claimed as passed: upstream Latte peach/green values conflict with
+4.5:1. The maintainer has that conflict; no expected value or exemption was changed.
+The app's theme-specific sparkle/badge, rainbow borders and cursor remain app-team work.
