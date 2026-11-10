@@ -11,8 +11,19 @@ case ${BOLTTY_GATE_FAULT:-} in ''|look|click|idle|robot) ;; *) echo 'FAIL: unkno
 mkdir -p "$CARGO_TARGET_DIR/look"
 work=$(mktemp -d "$CARGO_TARGET_DIR/look/m12.XXXXXXXX")
 trap 'rc=$?; rm -rf -- "$work"; if ((rc != 0)); then echo "FAIL: M12 calm" >&2; fi' EXIT
-flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty --bin boltty-calm-gate -j 8
+flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty --bin boltty-calm-gate --bin boltty-look-gate --bin boltty --bin boltty-agent-gate -j 8
+# The shared window scheduler's no-input portion is available now. Real-window
+# key echo and the remaining idle checks still fail closed below.
+"$CARGO_TARGET_DIR/debug/boltty-look-gate" --idle-only
+if [[ ${BOLTTY_GATE_FAULT:-} == robot ]]; then
+    BOLTTY_ROBOT_FAULT=1 flock "$BOLTTY_BUILD_LOCK" cargo test --offline --locked -p boltty --lib robot::tests::robot_frames -- --exact --nocapture
+else
+    env -u BOLTTY_ROBOT_FAULT flock "$BOLTTY_BUILD_LOCK" cargo test --offline --locked -p boltty --lib robot::tests::robot_frames -- --exact --nocapture
+fi
+flock "$BOLTTY_BUILD_LOCK" cargo test --offline --locked -p boltty --lib robot::tests::startup_marker -- --exact
+flock "$BOLTTY_BUILD_LOCK" cargo test --offline --locked -p boltty --lib themes::tests::builtin_documents -- --exact --nocapture
+python3 scripts/gate-m12-post-ai.py
 "$CARGO_TARGET_DIR/debug/boltty-calm-gate" "$work" > "$work/observations.json"
 python3 scripts/gate-m12-calm.py --scene-only < "$work/observations.json"
-echo 'FAIL: M12 gate incomplete: PTYs, persistence, clicks, idle, themes, Post-AI API, robot, pictures and regression are not yet checked' >&2
+echo 'FAIL: M12 gate incomplete: PTYs, persistence, clicks, key echo, theme contrast and storage, robot input routing, pictures and regression are not yet checked' >&2
 exit 1
