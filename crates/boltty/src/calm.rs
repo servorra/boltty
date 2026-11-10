@@ -4,6 +4,7 @@ use boltty_core::layout::Layout as Tree;
 
 mod scene;
 mod recent;
+pub mod settings_frame;
 pub use recent::{human_recent,pane_label,uptime_label};
 pub use scene::{presentation,legacy_palette};
 
