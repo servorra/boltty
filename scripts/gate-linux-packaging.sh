@@ -103,6 +103,7 @@ cat > "$work/expected-files" <<'EOF'
 /usr/share/licenses/boltty/LICENSE-DejaVu.txt
 /usr/share/licenses/boltty/LICENSE-MIT
 /usr/share/licenses/boltty/NOTICE
+/usr/share/licenses/boltty/OFL-Geist.txt
 /usr/share/licenses/boltty/OFL-Inter.txt
 /usr/share/licenses/boltty/OFL-JetBrainsMono.txt
 /usr/share/man/man1/boltty.1.gz
