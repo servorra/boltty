@@ -5,7 +5,7 @@ Name:           boltty
 Version:        0.6.1
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
-# Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
+# Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
 License:        (MIT OR Apache-2.0) AND OFL-1.1 AND Bitstream-Vera
 URL:            https://git.servorra.com/servorra/boltty
 Source0:        https://git.servorra.com/servorra/boltty/archive/v%{version}/boltty-%{version}.tar.gz
@@ -48,6 +48,8 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %files
 %license LICENSE-MIT LICENSE-APACHE NOTICE
 %license assets/fonts/OFL-JetBrainsMono.txt assets/fonts/OFL-Inter.txt assets/fonts/LICENSE-DejaVu.txt
+%license assets/fonts/OFL-Geist.txt
+%license assets/themes/upstream/LICENSE-Catppuccin
 %{_bindir}/boltty
 %{_datadir}/applications/boltty.desktop
 %{_metainfodir}/com.servorra.Boltty.metainfo.xml
