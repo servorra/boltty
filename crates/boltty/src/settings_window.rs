@@ -1,6 +1,6 @@
 //! Window integration for the shared settings file and form.
 use super::*;
-use boltty::settings_panel::Effect;
+use boltty::calm::settings_panel::{Effect,ThemeAction};
 
 impl App {
     pub(super) fn settings_open(&self) -> bool { self.settings.as_ref().is_some_and(|panel|panel.open) }
@@ -14,6 +14,7 @@ impl App {
         let result=(|| -> Result<(),String> { match effect {
             Effect::None=>Ok(()),
             Effect::Changed=>self.apply_settings(),
+            Effect::Theme(action)=>self.theme_action(action),
             Effect::Open(path)=>{
                 if !path.exists() {
                     if let Some(panel)=&self.settings {panel.store.export(&path)?;}
@@ -31,6 +32,27 @@ impl App {
         }
         if !self.settings_open() {self.reset_ime();}
         Ok(())
+    }
+    fn theme_action(&mut self,action:ThemeAction)->Result<(),String>{
+        let (selected,clear_overrides)={
+            let runtime=self.theme_runtime.as_mut().ok_or("Theme storage is unavailable")?;
+            match action{
+                ThemeAction::Save{slug,theme}=>(Some(runtime.store.save_new(&slug,&theme)?),true),
+                ThemeAction::Import{path,slug}=>(Some(runtime.store.import(&path,&slug)?),false),
+                ThemeAction::Export{id,path}=>{runtime.store.export(&id,&path)?;(None,false)},
+            }
+        };
+        if let Some(id)=selected{
+            let appearance=self.theme_runtime.as_ref().unwrap().store.get(&id)?.appearance;
+            let panel=self.settings.as_mut().ok_or("Settings is unavailable")?;
+            panel.store.set(if appearance==boltty::themes::Appearance::Light{"theme_light"}else{"theme_dark"},json!(id))?;
+            if clear_overrides{
+                let retained:serde_json::Map<String,Value>=panel.store.config().colors.iter().filter(|(token,_)|!boltty::themes::COLOR_TOKENS.contains(&token.as_str())).map(|(token,color)|(token.clone(),json!(format!("#{:02x}{:02x}{:02x}",color[0],color[1],color[2])))).collect();
+                panel.store.set("colors",Value::Object(retained))?;
+            }
+        }
+        if let Some(panel)=&mut self.settings{panel.theme_complete();}
+        self.apply_settings()
     }
     fn apply_settings(&mut self)->Result<(),String> {
         let Some(panel)=&self.settings else{return Ok(());};
@@ -57,6 +79,7 @@ impl App {
         if font_changed {self.zoom=Zoom::new(config.font_size_pt);}
         self.studio.theme=config.resolved_theme(self.window.as_ref().is_some_and(|window|boltty::platform::system_light(window)));
         self.config=config;
+        if let Some(runtime)=&mut self.theme_runtime{runtime.poll(&self.config,self.window.as_ref().is_some_and(|window|boltty::platform::system_light(window)));}
         if geometry_changed {
             if let Some(window)=&self.window {
                 let base=self.zoom.metrics(1.0)?;
