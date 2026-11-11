@@ -6,7 +6,6 @@ mod window_events;
 mod panels;
 mod editor_workspace;
 use editor_workspace::{EditorWorkspace, TERMINALS};
-use boltty::editor::{EditorPane, location_at};
 mod tui;
 
 use boltty::{
@@ -179,13 +178,14 @@ struct App {
     next_polish: Instant,
     persistence: Option<(PathBuf, PathBuf)>,
     studio: studio::Studio,
-    settings: Option<boltty::settings_panel::SettingsPanel>,
+    settings: Option<boltty::calm::settings_panel::SettingsPanel>,
     settings_error: Option<String>,
     next_settings: Instant,
     startup_flags: boltty::config::StartupOverrides,
     applied_post_ai: bool,
     theme_runtime: Option<boltty::theme_runtime::ThemeRuntime>,
     startup: Option<boltty::robot::Startup>,
+    gate_clock: Option<boltty::robot_gate_clock::RobotGateClock>,
 }
 
 fn run_window(engine: Client, mut config: Config, local_files: bool, persistence: Option<(PathBuf, PathBuf)>, settings_path: Option<PathBuf>, startup_flags: boltty::config::StartupOverrides) -> Result<(), String> {
@@ -197,7 +197,7 @@ fn run_window(engine: Client, mut config: Config, local_files: bool, persistence
         Ok(runtime) => (Some(runtime), None), Err(error) => (None, Some(error)),
     };
     let (settings,settings_error)=match settings_path.map(boltty::settings::Settings::open) {
-        Some(Ok(store))=>(Some(boltty::settings_panel::SettingsPanel::new(store)),None),
+        Some(Ok(store))=>(Some(boltty::calm::settings_panel::SettingsPanel::new(store)),None),
         Some(Err(error))=>(None,Some(error)),
         None=>(None,Some("No settings path is available".into())),
     };
@@ -209,6 +209,8 @@ fn run_window(engine: Client, mut config: Config, local_files: bool, persistence
     let clipboard_bridge = ClipboardBridge::new(engine.clone(), config.osc52_write, config.osc52_read);
     clipboard_bridge.set_tabs(workspace.groups.iter().flat_map(|g| g.layout.leaves()).collect());
     let rails = config.rails;
+    let gate_clock = boltty::robot_gate_clock::RobotGateClock::from_env()?;
+    let force_redraw = gate_clock.as_ref().is_some_and(|clock| clock.force_redraw());
     let mut app = App {
         engine,
         search: Search::default(),
@@ -236,7 +238,7 @@ fn run_window(engine: Client, mut config: Config, local_files: bool, persistence
         occluded: false,
         error: None,
         status: feed_error.or(theme_error),
-        frame_clock: boltty::frame_clock::FrameClock::default(),
+        frame_clock: boltty::frame_clock::FrameClock::new(force_redraw),
         window_events,fallback_poll,terminal_dirty:true,persist_dirty:true,sent_input:false,file_stamps:BTreeMap::new(),
         frame_trace: boltty::frame_trace::FrameTrace::from_env()?,
         panels: panels::Panels::new(rails),
@@ -252,6 +254,7 @@ fn run_window(engine: Client, mut config: Config, local_files: bool, persistence
         settings,settings_error,next_settings:Instant::now(),
         startup_flags, applied_post_ai, theme_runtime,
         startup: None,
+        gate_clock,
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
@@ -261,12 +264,16 @@ impl App {
     fn sync_post_ai(&mut self) {
         self.startup_flags.apply(&mut self.config);
         if self.config.post_ai != self.applied_post_ai {
+            let requested=self.config.post_ai;
             match self.engine.exchange(4, "post_ai", &json!({"enabled":self.config.post_ai})) {
                 Ok(reply) => {
                     self.applied_post_ai = reply["post_ai"].as_bool().unwrap_or(true);
                     self.config.post_ai = self.applied_post_ai;
+                    if !requested && self.applied_post_ai{if let Some(panel)=&mut self.settings{panel.error=Some("The server keeps Post-AI on until restarted.".into());}}
+                    self.studio.drag=None;
+                    if let Err(error)=self.resize_panes(){self.status=Some(error);}
                 }
-                Err(error) => { self.status = Some(error.message); }
+                Err(error) => { self.config.post_ai=self.applied_post_ai;self.status = Some(error.message); }
             }
             self.frame_clock.invalidate();
         }
@@ -694,7 +701,7 @@ impl App {
                         "d" => return self.split(Axis::Columns),
                         "e" => return self.split(Axis::Rows),
                         "w" => return self.close_pane(),
-                        "a" if self.files.focus == TERMINALS => {
+                        "a" if self.files.focus == TERMINALS && !self.applied_post_ai => {
                             if let Some(id) = self.focused() {
                                 let old =
                                     self.engine.agent_permission(id).map_err(|e| e.message)?;
@@ -1029,6 +1036,9 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(clock) = &mut self.gate_clock {
+            if let Err(error) = clock.poll() { self.fail(event_loop, error); return; }
+        }
         if self.engine.is_closed() && self.has_local_work() {
             self.groups.clear();
             self.sizes.clear();
@@ -1074,12 +1084,15 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
             if old_status!=self.status{self.frame_clock.invalidate();}
             self.next_polish = Instant::now() + Duration::from_secs(1);
         }
-        let now=Instant::now();
+        let now=self.clock_now();
         let mut wake=self.next_settings.min(self.next_polish);
         if !self.is_suspended(){
             if self.frame_clock.request_due(now){if let Some(window)=&self.window{window.request_redraw();}}
-            if let Some(deadline)=self.frame_clock.deadline(now){wake=wake.min(deadline);}
+            if self.gate_clock.is_none() {
+                if let Some(deadline)=self.frame_clock.deadline(now){wake=wake.min(deadline);}
+            }
         }
+        if self.gate_clock.is_some() { wake=wake.min(boltty::robot_gate_clock::RobotGateClock::poll_deadline()); }
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 }
