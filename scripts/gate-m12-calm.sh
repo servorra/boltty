@@ -15,6 +15,7 @@ flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked -p boltty --bin boltty
 # The shared window scheduler's no-input portion is available now. Real-window
 # key echo and the remaining idle checks still fail closed below.
 "$CARGO_TARGET_DIR/debug/boltty-look-gate" --idle-only
+LP_NUM_THREADS=8 xvfb-run -a -s '-screen 0 1400x900x24 -nolisten tcp' python3 scripts/gate-m12-idle.py
 if [[ ${BOLTTY_GATE_FAULT:-} == robot ]]; then
     BOLTTY_ROBOT_FAULT=1 flock "$BOLTTY_BUILD_LOCK" cargo test --offline --locked -p boltty --lib robot::tests::robot_frames -- --exact --nocapture
 else
@@ -26,5 +27,5 @@ python3 scripts/gate-m12-post-ai.py
 "$CARGO_TARGET_DIR/debug/boltty-calm-gate" "$work" > "$work/observations.json"
 python3 scripts/gate-m12-calm.py --no-idle < "$work/observations.json"
 python3 scripts/m12-pictures.py "$work" "$CARGO_TARGET_DIR/look"
-echo 'FAIL: M12 gate incomplete: clicks, key echo, theme contrast and storage, robot input routing and regression are not yet checked' >&2
+echo 'FAIL: M12 gate incomplete: clicks, theme contrast and storage, robot input routing and regression are not yet checked' >&2
 exit 1
