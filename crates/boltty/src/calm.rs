@@ -3,13 +3,14 @@ use crate::look::{self,Layout,Metrics,PixelRect};
 use boltty_core::layout::Layout as Tree;
 
 mod scene;
+pub mod palette;
 mod recent;
 pub mod settings_frame;
 pub mod settings_panel;
 mod settings_appearance;
 mod settings_access;
 pub use recent::{human_recent,pane_label,uptime_label};
-pub use scene::{presentation,legacy_palette};
+pub use scene::{presentation,legacy_palette,notice};
 
 fn rect(x:f64,y:f64,w:f64,h:f64)->PixelRect{PixelRect{x:x as f32,y:y as f32,w:w.max(0.0) as f32,h:h.max(0.0) as f32}}
 pub fn font_metrics(zoom:&crate::config::Zoom,scale:f64)->Result<crate::config::Metrics,String>{
