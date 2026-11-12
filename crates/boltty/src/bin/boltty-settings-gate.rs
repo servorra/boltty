@@ -14,7 +14,7 @@ fn run()->Result<(),String>{
     let config=Config::window_defaults();
     let geometry=settings_frame::geometry([1240,760],1.0);
     let store=ThemeStore::open(directory.join("themes"))?;
-    let mut pixels=serde_json::Map::new();let mut labels=Vec::new();let mut row_heights=Vec::new();let mut radii=Vec::new();
+    let mut pixels=serde_json::Map::new();let mut labels=Vec::new();let mut row_heights=Vec::new();let mut row_gaps=Vec::new();let mut radii=Vec::new();
     for id in ["stone-dark","stone-light"]{
         let theme=themes::builtin(id)?;
         let mut panel=SettingsPanel::new(Settings::open(directory.join(format!("{id}.json")))?);
@@ -24,7 +24,13 @@ fn run()->Result<(),String>{
             let _=panel.draw(&layout,&theme,&config,&[],true,Some(&store),false,(-1.0,-1.0),false,&mut boltty_render::measure_text);
             let _=panel.click(270.0,154.0+34.0*index as f64);
             let layers=panel.draw(&layout,&theme,&config,&[],true,Some(&store),false,(-1.0,-1.0),false,&mut boltty_render::measure_text);
-            for layer in &layers {if let Layer::Text(text)=layer {labels.push(text.text.clone());}}
+            let mut row_labels=Vec::new();
+            for layer in &layers {if let Layer::Text(text)=layer {
+                labels.push(text.text.clone());
+                if (text.origin[0]-(geometry.panel.x+229.0)).abs()<0.1 && text.px==14.0 && text.weight==500 && text.origin[1]>=geometry.body.y && text.origin[1]<geometry.body.y+geometry.body.h { row_labels.push(text.origin[1]); }
+            }}
+            row_labels.sort_by(f32::total_cmp);
+            row_gaps.extend(row_labels.windows(2).map(|pair|pair[1]-pair[0]));
             let frame=settings_frame::draw_live([1240,760],1.0,section,&theme,&config,(-1.0,-1.0),false,&mut boltty_render::measure_text);
             for hit in frame.hits {if matches!(hit.action,Action::Toggle(..)) {row_heights.push(hit.rect.h);}}
             if index==0 {
@@ -36,7 +42,7 @@ fn run()->Result<(),String>{
             }
         }
     }
-    println!("{}",json!({"panel":geometry.panel.array(),"nav":geometry.nav.array(),"header":geometry.header.array(),"footer":geometry.footer.array(),"pixels":pixels,"row_heights":row_heights,"panel_radii":radii,"labels":labels}));
+    println!("{}",json!({"panel":geometry.panel.array(),"nav":geometry.nav.array(),"header":geometry.header.array(),"footer":geometry.footer.array(),"pixels":pixels,"row_heights":row_heights,"row_gaps":row_gaps,"panel_radii":radii,"labels":labels}));
     Ok(())
 }
 fn main(){if let Err(error)=run(){eprintln!("FAIL: Settings observations: {error}");std::process::exit(1);}}
