@@ -72,6 +72,7 @@ Pick one for dark and one for light, and Boltty follows your system. Save, impor
 - **An editor with change review.** Ctrl+Shift+O opens a file. When an agent proposes changes, you accept or reject each one.
 - **Compose** with Ctrl+Shift+Enter: a spell-checked box for long prompts.
 - **Post-AI mode.** `boltty --post-ai`, or one switch in Settings, makes Boltty a plain terminal: agents are refused and every agent control disappears. [More](docs/post-ai.md).
+- **Saved history.** Every command, who ran it and its masked output are kept in one SQLite file you can search, export and edit: `boltty history`. [More](docs/history.md).
 - **Boltty the robot** says hello the first time you start (7 s; any key skips it). `boltty +hello` brings him back. [More](docs/robot.md).
 
 ## Install

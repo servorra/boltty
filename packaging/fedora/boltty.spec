@@ -11,6 +11,8 @@ URL:            https://git.servorra.com/servorra/boltty
 Source0:        https://git.servorra.com/servorra/boltty/archive/v%{version}/boltty-%{version}.tar.gz
 BuildRequires:  cargo
 BuildRequires:  rust
+# Saved history links the system SQLite (rusqlite without its bundled copy).
+BuildRequires:  sqlite-devel
 Provides:       bundled(crate(boltty-vt)) = 0.26.0
 Provides:       bundled(crate(boltty-vte)) = 0.15.0
 
