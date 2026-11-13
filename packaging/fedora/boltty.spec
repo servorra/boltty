@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        1.0.0
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -59,6 +59,9 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
+* Tue Nov 10 2026 Marc Mironescu <marcm@servorra.com> - 1.1.0-1
+- Saved command history in SQLite, with boltty history to list, search, export and delete it.
+
 * Thu Nov 05 2026 Marc Mironescu <marcm@servorra.com> - 1.0.0-1
 - First stable release: the calm look, 13 themes, Settings, Post-AI mode and faster rendering.
 
