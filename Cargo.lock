@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "base64 0.23.1",
  "boltty-mask",
@@ -226,15 +226,15 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 
 [[package]]
 name = "boltty-mask"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 
 [[package]]
 name = "boltty-render"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "boltty-core",
  "cosmic-text",
