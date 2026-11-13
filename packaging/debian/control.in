@@ -1,0 +1,13 @@
+Package: boltty
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Marc Mironescu <marcm@servorra.com>
+Installed-Size: @SIZE@
+Depends: @DEPENDS@, libxkbcommon0
+Recommends: libvulkan1 | libegl1, libwayland-client0 | libx11-xcb1, libxkbcommon-x11-0
+Section: x11
+Priority: optional
+Homepage: https://git.servorra.com/servorra/boltty
+Description: GPU-rendered terminal for coding agents
+ Boltty is a GPU-rendered terminal with tabs, split panes, and a local socket
+ API for coding agents.

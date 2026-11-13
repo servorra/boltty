@@ -83,6 +83,10 @@ Pick one for dark and one for light, and Boltty follows your system. Save, impor
 sudo dnf install ./boltty-*.x86_64.rpm
 ```
 
+**Debian 13 and Ubuntu 26.04:** download the .deb from the [latest release](https://git.servorra.com/servorra/boltty/releases/latest), then `sudo apt install ./boltty_*_amd64.deb`.
+
+**Arch Linux:** `boltty` in the AUR (coming).
+
 **From source** (Rust and Cargo):
 
 ```sh
