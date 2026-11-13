@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -195,6 +195,7 @@ dependencies = [
  "boltty-edit",
  "boltty-render",
  "crossterm",
+ "libc",
  "ratatui",
  "serde_json",
  "spellbook",
@@ -203,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -213,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "base64 0.23.1",
  "boltty-mask",
@@ -227,15 +228,18 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "1.2.1"
+version = "1.2.2"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "boltty-mask"
-version = "1.2.1"
+version = "1.2.2"
 
 [[package]]
 name = "boltty-render"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "boltty-core",
  "cosmic-text",
