@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        1.3.1
+Version:        1.3.2
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -59,6 +59,8 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
+* Thu Nov 12 2026 Marc Mironescu <marcm@servorra.com> - 1.3.2-1
+
 * Thu Nov 12 2026 Marc Mironescu <marcm@servorra.com> - 1.3.0-1
 - Start an agent in a pane: the Agent button, Ctrl+Shift+G or boltty agent NAME opens a pane running that tool with agent access for that pane only.
 - Recent credits commands an agent ran to the agent.

@@ -12,6 +12,7 @@
   <launchable type="desktop-id">boltty.desktop</launchable>
   <url type="homepage">https://git.servorra.com/servorra/boltty</url>
   <releases>
+    <release version="1.3.2" date="2026-11-12" type="stable"/>
     <release version="1.3.1" date="2026-11-12" type="stable"/>
     <release version="1.3.0" date="2026-11-12" type="stable"/>
     <release version="1.2.2" date="2026-11-12" type="stable"/>
