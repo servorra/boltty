@@ -1,0 +1,6 @@
+# Boltty's shell integration for zsh, step 2 of 2: give back the user's ZDOTDIR, read their
+# .zshrc, then add the prompt marks.
+if [[ -n ${__boltty_user_zdotdir-} ]]; then ZDOTDIR=$__boltty_user_zdotdir; else unset ZDOTDIR; fi
+unset __boltty_user_zdotdir
+[[ -r ${ZDOTDIR:-$HOME}/.zshrc ]] && source "${ZDOTDIR:-$HOME}/.zshrc"
+[[ -n ${BOLTTY_SHELL_DIR-} ]] && source "$BOLTTY_SHELL_DIR/boltty.zsh"
