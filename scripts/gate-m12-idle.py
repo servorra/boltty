@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Private-display real-window idle and one-key echo frame check."""
+"""Private-display real-window idle and one-key echo frame check.
+
+The reader program writes the key it reads to a file named 'received' in the pane's folder. With the tools panel
+on (the default) the Files tool lists that folder and re-reads it on the 1 s poll, so it shows 'received' and
+redraws exactly once (Q1 gate F1: a file created from outside appears in the tree). So the key costs its echo
+frames (1..2, the M12 design) plus one Files frame within the next second:
+  tools_panel "off": 0 idle frames in 2 s; 1..2 frames in the 2 s after the key.
+  default (Files shown): 0 idle frames in 2 s; 2..3 frames in the 2 s after the key (echo + the Files tree).
+"""
 import json
 import os
 from pathlib import Path
@@ -32,7 +40,7 @@ def stop(p):
     except subprocess.TimeoutExpired: p.kill(); p.wait(timeout=5)
 
 
-def main():
+def run(extra):
     target = Path(os.environ['CARGO_TARGET_DIR'])
     bins = target / 'debug'
     with tempfile.TemporaryDirectory(prefix='m12-idle-', dir=target) as tmp:
@@ -44,7 +52,7 @@ def main():
         env.update(HOME=str(work/'home'), XDG_CONFIG_HOME=str(work/'config'), XDG_STATE_HOME=str(work/'state'),
                    XDG_RUNTIME_DIR=str(work/'runtime'), SHELL='/bin/sh', WINIT_UNIX_BACKEND='x11', BOLTTY_FRAME_TRACE=str(trace))
         config=work/'config.json'
-        config.write_text(json.dumps({'animations':False,'startup_animation':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'cursor_blink':'off'}))
+        config.write_text(json.dumps({'animations':False,'startup_animation':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'cursor_blink':'off',**extra}))
         reader=work/'reader.py'
         reader.write_text("import os,tty,time\ntty.setraw(0)\nos.write(1,b'READY\\r\\n')\nb=os.read(0,1)\nopen('received','wb').write(b)\nos.write(1,b'ECHO:'+b+b'\\r\\n')\nwhile not os.path.exists('release'): time.sleep(.05)\n")
         sock=work/'server.sock'; children=[]; owner=None
@@ -87,12 +95,21 @@ def main():
             except RuntimeError as error:
                 keys=sum(line.startswith('key,') for line in rows())
                 raise RuntimeError(f'{error}; traced key events={keys}, new frames={count()-before}') from error
-            until(lambda:count()>before,'key frame');time.sleep(.5);frames=count()-before
-            require(1<=frames<=2,f'echo frames: expected 1..2, observed {frames}')
-            print(f'PASS: real window idle {idle} frames / 2 s; key echo {frames} frame(s)')
+            until(lambda:count()>before,'key frame');time.sleep(2);frames=count()-before
             call('close_tab',{'tab_id':tab})
+            return idle,frames
         finally:
             for child in reversed(children): stop(child)
+
+
+def main():
+    idle,frames=run({'tools_panel':'off'})
+    require(1<=frames<=2,f'tools panel off: echo frames in 2 s: expected 1..2, observed {frames}')
+    idle_on,frames_on=run({})
+    require(idle_on==0,f'idle frames with the Files tool: expected 0, observed {idle_on}')
+    require(2<=frames_on<=3,f'Files tool shown: echo + one Files frame in 2 s: expected 2..3, observed {frames_on}')
+    print(f'PASS: real window idle {idle} and {idle_on} frames / 2 s; key echo {frames} frame(s) with the tools '
+          f'panel off, {frames_on} with the Files tool showing the new file')
 
 
 if __name__ == '__main__':
