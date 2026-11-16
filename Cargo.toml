@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/boltty-core", "crates/boltty-render", "crates/boltty-api", "crates/boltty", "crates/boltty-vt", "crates/boltty-vte", "crates/boltty-edit", "crates/boltty-mask"]
+members = ["crates/boltty-core", "crates/boltty-render", "crates/boltty-api", "crates/boltty", "crates/boltty-vt", "crates/boltty-vte", "crates/boltty-edit", "crates/boltty-mask", "crates/boltty-syntax"]
 resolver = "3"
 
 [workspace.package]

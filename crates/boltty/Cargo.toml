@@ -10,6 +10,7 @@ libc = "=0.2.191"
 base64 = "=0.23.1"
 boltty-core = { path = "../boltty-core" }
 boltty-edit = { path = "../boltty-edit" }
+boltty-syntax = { path = "../boltty-syntax" }
 boltty-render = { path = "../boltty-render" }
 boltty-api = { path = "../boltty-api" }
 crossterm = "=0.28.1"
