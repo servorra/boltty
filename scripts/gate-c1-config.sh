@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# C1 gate (every setting in Settings, config.xml): prints "PASS: C1 every setting in Settings, config.xml" or fails.
+# --faults plants seven faults and passes only if all are caught.
+# Run under the gate lock: flock /tmp/boltty/.gate.lock scripts/gate-c1-config.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
+export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
+flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+if [[ ${1:-} == --faults ]]; then
+    caught=0
+    for fault in typo colour agent idle malformed migrate legacy; do
+        if out=$(python3 scripts/gate-c1-config.py --fault "$fault"); then
+            echo "FAIL: planted fault $fault was not caught"
+        else
+            echo "CAUGHT: $fault ($(grep -m1 '^FAIL' <<<"$out"))"; caught=$((caught + 1))
+        fi
+    done
+    [[ $caught == 7 ]] && { echo 'PASS: C1 gate catches all 7 planted faults'; exit 0; }
+    exit 1
+fi
+exec python3 scripts/gate-c1-config.py
