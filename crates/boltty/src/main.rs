@@ -9,6 +9,7 @@ mod panels;
 mod editor_workspace;
 use editor_workspace::{EditorWorkspace, TERMINALS};
 mod tui;
+mod input_bar;
 
 use boltty::{
     config::{Config, Metrics, Zoom},
@@ -199,6 +200,8 @@ struct App {
     next_polish: Instant,
     persistence: Option<(PathBuf, PathBuf)>,
     studio: studio::Studio,
+    /// Each terminal pane's command input, and the history it recalls.
+    bars: input_bar::Inputs,
     settings: Option<boltty::calm::settings_panel::SettingsPanel>,
     palette: boltty::calm::palette::Palette,
     agent_picker: boltty::calm::agent_picker::AgentPicker,
@@ -243,7 +246,7 @@ fn run_window(engine: Client, mut config: Config, local_files: bool, persistence
     };let fallback_poll=feed_error.is_some();
     let clipboard_bridge = ClipboardBridge::new(engine.clone(), config.osc52_write, config.osc52_read);
     clipboard_bridge.set_tabs(workspace.groups.iter().flat_map(|g| g.layout.leaves()).collect());
-    let rails = config.rails;
+    let rails = config.tools_panel;
     let gnome_blink = boltty::platform::gnome_cursor_blink();
     let blink = boltty::cursor_blink::Blink::from_config(&config, gnome_blink);
     let gate_clock = boltty::robot_gate_clock::RobotGateClock::from_env()?;
@@ -290,6 +293,7 @@ fn run_window(engine: Client, mut config: Config, local_files: bool, persistence
         next_polish: Instant::now(),
         persistence,
         studio: studio::Studio::default(),
+        bars: { let mut bars = input_bar::Inputs::default(); if local_files { bars.load_saved(); } bars },
         settings,settings_error,next_settings:Instant::now(),palette:Default::default(),agent_picker:Default::default(),context_menu:Default::default(),terminal_face:None,blink,gnome_blink,blink_start:Instant::now(),blink_shown:true,pending_agent:None,
         startup_flags, applied_post_ai, theme_runtime,
         startup: None,
@@ -676,9 +680,10 @@ impl App {
     fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.search.active_target().is_some() || self.compose.active_target().is_some() || self.files.focus != TERMINALS || self.files.modal() || self.panels.open { return Ok(()); }
         if !bytes.is_empty() {
-            if let Some(id) = self.focused() {
-                self.engine.input(id, bytes).map_err(|e| e.message)?;
+            if let Some(id) = self.focused().map(str::to_owned) {
+                self.engine.input(&id, bytes).map_err(|e| e.message)?;
                 self.sent_input=true;
+                self.follow_input(&id);
             }
         }
         Ok(())
@@ -875,6 +880,7 @@ impl App {
                 return Ok(());
             }
         }
+        if self.command_key(key, text)? { return Ok(()); }
         let modifiers = self.modifiers;
         let composing = self.input.composing();
         if let Some(pane) = self.files.editor() {
@@ -1050,6 +1056,7 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
                 self.pointer_pressed=false;
                 if let Some(panel)=&mut self.settings {panel.release();}
                 self.files.dragging = None;
+                self.bars.dragging = None;
                 self.compose_dragging = false;
                 self.studio.drag = None;
                 if let Err(e) = self.terminal_release(1) { self.status = Some(e); }
@@ -1168,6 +1175,9 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
                         Ime::Preedit(text, _) => self.files.preedit(text),
                         _ => {}
                     }
+                    self.input.on_ime(&event);
+                    Ok(())
+                } else if matches!(&event, Ime::Commit(text) if self.command_text(text)) {
                     self.input.on_ime(&event);
                     Ok(())
                 } else if let Some(bytes) = self.input.on_ime(&event) {
@@ -1289,6 +1299,9 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
         }
         let now=self.clock_now();
         let mut wake=self.next_settings.min(self.next_polish);
+        if let Some(at)=self.studio.tick {
+            if Instant::now()>=at { self.studio.tick=None; self.frame_clock.invalidate(); } else { wake=wake.min(at); }
+        }
         if !self.is_suspended(){
             // A blink phase change is a frame; once blinking rests there are none.
             if self.cursor_visible() != self.blink_shown { self.frame_clock.invalidate(); }

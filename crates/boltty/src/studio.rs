@@ -51,6 +51,20 @@ pub struct Studio {
     panels: BTreeMap<String, Instant>,
     activity: Vec<f32>,
     started: Instant,
+    /// The tool the tools panel shows, folders opened in its file tree, and the rows last drawn.
+    pub(super) tool: Option<boltty::config::Tool>,
+    pub(super) tree_open: std::collections::BTreeSet<String>,
+    tree: (String, Vec<look::TreeRow>),
+    /// The next whole second of a running command's "running N s" (one frame a second, no more).
+    pub(super) tick: Option<Instant>,
+    /// Running state per pane of every tab, for the title bar's dots.
+    running: BTreeMap<String, bool>,
+    /// Per pane: the newest block id and its command as the screen shows it.
+    shown_commands: BTreeMap<String, (String, String)>,
+    /// Per pane: the rows as last drawn with space between quiet blocks (Q4); the mouse maps through them.
+    pub(super) breaths: BTreeMap<String, boltty::calm::breath::Breath>,
+    /// Per pane: px the wheel took back from the lift that keeps the newest row in view.
+    pub(super) lift: BTreeMap<String, f32>,
 }
 impl Default for Studio {
     fn default() -> Self {
@@ -58,7 +72,7 @@ impl Default for Studio {
             blocks: BTreeMap::new(), mouse_panes: Default::default(), next_metadata: Instant::now(), cursors: BTreeMap::new(),
             card_clocks:BTreeMap::new(),card_keys:vec![],card_focus:None,card_action:0,
             snapshots: BTreeMap::new(), shown: BTreeMap::new(), reviews: BTreeMap::new(), scrolls: BTreeMap::new(), panels: BTreeMap::new(),
-            activity: Vec::new(), started: Instant::now() }
+            activity: Vec::new(), started: Instant::now(), tool: None, tree_open: Default::default(), tree: (String::new(), Vec::new()), tick: None, running: BTreeMap::new(), shown_commands: BTreeMap::new(), breaths: BTreeMap::new(), lift: BTreeMap::new() }
     }
 }
 
@@ -87,7 +101,37 @@ fn rgb(color: look::Color) -> [u8;3] { [color[0],color[1],color[2]] }
 /// Rows the editor core reserves for its own title; the window does not show them.
 const EDITOR_TITLE_ROWS: usize = 1;
 fn widget(snapshot: &mut TerminalSnapshot, theme: &look::Theme) {
-    for cell in &mut snapshot.cells { cell.fg = theme.ui_color(cell.fg,false); cell.bg = theme.ui_color(cell.bg,true); cell.color_source = None; }
+    for cell in &mut snapshot.cells {
+        // Syntax colours are already the window theme's own colours: keep them as drawn.
+        let syntax = cell.color_source == Some(boltty::editor::SYNTAX_SOURCE);
+        if !syntax { cell.fg = theme.ui_color(cell.fg,false); }
+        cell.bg = theme.ui_color(cell.bg,true);
+        if !syntax { cell.color_source = None; }
+    }
+}
+/// The editor's token colours from the window theme (never terminal_colors).
+/// `from` moved `t` of the way to `to`, per channel, rounded half up.
+fn mix(from: [u8; 3], to: [u8; 3], t: f32) -> [u8; 3] {
+    std::array::from_fn(|i| (from[i] as f32 + t * (to[i] as f32 - from[i] as f32) + 0.5).floor() as u8)
+}
+fn syntax_colors(theme: &boltty::themes::Theme) -> boltty::editor::SyntaxColors {
+    let c = |color: boltty::themes::Color| [color[0], color[1], color[2]];
+    boltty::editor::SyntaxColors { keyword: c(theme.ansi[5]), function: c(theme.ansi[4]), type_: c(theme.ansi[3]),
+        string: c(theme.ansi[2]),
+        // Number: 40% ansi 1 + 60% ansi 3 per channel (Graphite: #f0716a + #e2b64f -> #e89a5a, near the mockup's #e8a87c).
+        number: mix(c(theme.ansi[1]), c(theme.ansi[3]), 0.6), constant: c(theme.ansi[6]),
+        // Comment: 51% of the way from the background to the muted foreground, italic (Graphite: #111111 -> #5b5b5b,
+        // the mockup's #5c5c5c).
+        comment: mix(c(theme.colors.background), c(theme.colors.muted_foreground), 0.51),
+        // Gutter numbers: 39% of the way from the background to the muted foreground (Graphite: #111111 -> #4a4a4a,
+        // the mockup's gutter colour).
+        gutter: std::array::from_fn(|i| {
+            let (bg, muted) = (theme.colors.background[i] as f32, theme.colors.muted_foreground[i] as f32);
+            (bg + 0.39 * (muted - bg)).round() as u8
+        }),
+        // Caret-line band: 3.5% of the way from the background to the muted foreground (Graphite: #111111 -> #161616,
+        // the mockup's .ed .cur).
+        current_line: mix(c(theme.colors.background), c(theme.colors.muted_foreground), 0.035) }
 }
 fn cells(rows: usize, cols: usize, theme: &look::Theme) -> TerminalSnapshot {
     TerminalSnapshot { rows, cols, cells: vec![Cell { ch: ' ', fg: rgb(theme.ink), bg: rgb(theme.panel), color_source: None, style: 0 }; rows * cols],
@@ -128,7 +172,8 @@ impl App {
     pub(super) fn layout_with(&self, server: &Tree) -> Result<look::Layout, String> {
         let m = self.metrics()?;
         let size = self.window.as_ref().ok_or("window not ready")?.inner_size();
-        Ok(boltty::calm::layout([size.width, size.height], self.scale, self.panels.visible,self.applied_post_ai,
+        let prefs = boltty::calm::Prefs { tools: self.panels.visible, vertical: self.config.tab_style == boltty::config::TabStyle::Vertical, status: self.config.status_line };
+        Ok(boltty::calm::window_layout([size.width, size.height], self.scale, prefs, self.applied_post_ai,
             &expand(&self.files.layout, server), [m.cell_width, m.cell_height]))
     }
     pub(super) fn pixel_layout(&self) -> Result<look::Layout, String> {
@@ -137,6 +182,19 @@ impl App {
     }
     pub(super) fn pixel_layout_for(&self, tree: &Tree) -> Result<look::Layout,String> {
         let mut layout = self.layout_with(tree)?;
+        // The command input takes whole terminal rows at the bottom of each terminal pane, for
+        // one line of text; more lines draw over the rows above. The rows stay while a command runs.
+        if self.input_on() {
+            let input_h = boltty::calm::command_bar::height(layout.cell_px[1] as f32, layout.scale as f32, 1);
+            for pane in layout.panes.iter_mut().filter(|p| !self.files.panes.contains_key(&p.id)) {
+                let top = pane.rect.y + pane.rect.h - input_h;
+                let rows = ((top - pane.grid_origin[1]) / layout.cell_px[1] as f32).floor().max(1.0) as usize;
+                if rows < pane.rows {
+                    pane.rows = rows;
+                    pane.grid_clip.h = pane.rows as f32 * layout.cell_px[1] as f32;
+                }
+            }
+        }
         // Reserve integral terminal rows for the dock, never resize PTYs to a guessed cell rectangle.
         if let Some(target) = self.compose.active_target() {
             if let Some(pane) = layout.panes.iter_mut().find(|p| p.id == target) {
@@ -188,11 +246,23 @@ impl App {
         self.studio.metadata = if self.engine.is_closed() { Value::Null } else {
             self.engine.exchange(3, "look_state", &json!({})).unwrap_or(Value::Null)
         };
-        let ids: Vec<_> = self.groups.get(self.active).map(|g| g.layout.leaves()).unwrap_or_default();
+        let active: Vec<_> = self.groups.get(self.active).map(|g| g.layout.leaves()).unwrap_or_default();
+        let all:Vec<_>=self.groups.iter().flat_map(|group|group.layout.leaves()).collect();
+        let ids: Vec<_> = all.iter().filter(|id| !self.files.panes.contains_key(*id)).cloned().collect();
         self.studio.permissions.retain(|id, _| ids.contains(id));
         self.studio.blocks.retain(|id, _| ids.contains(id));
-        let all:Vec<_>=self.groups.iter().flat_map(|group|group.layout.leaves()).collect();
         self.studio.terminal_info.retain(|id,_|all.contains(id));
+        // Panes of other tabs: their command marks, so the title bar's dots stay true.
+        for id in ids.iter().filter(|id| !active.contains(id)) {
+            if let Ok((_, anchors)) = self.engine.snapshot_with_blocks(id) { self.studio.blocks.insert(id.clone(), anchors); }
+        }
+        let old_running = std::mem::take(&mut self.studio.running);
+        for id in &ids {
+            let running = self.studio.blocks.get(id).is_some_and(|view| view["blocks"].as_array().is_some_and(|b| b.iter().any(|b| b["complete"] != true))
+                || view["sticky"].is_object() && view["sticky"]["complete"] != true);
+            self.studio.running.insert(id.clone(), running);
+        }
+        let mut changed = old_running != self.studio.running;
         for id in ids {
             if let Ok(info)=self.engine.exchange(3,"terminal_info",&json!({"tab_id":id})){self.studio.terminal_info.insert(id.clone(),info);}
             match self.engine.agent_permission(&id) {
@@ -205,9 +275,26 @@ impl App {
         self.studio.activity = self.studio.metadata["activity"].as_array()
             .map(|values| values.iter().take(30).filter_map(Value::as_u64).map(|n| n as f32).collect())
             .unwrap_or_default();
-        before!=stable(&self.studio.metadata) || old_permissions!=self.studio.permissions || old_info!=self.studio.terminal_info
+        changed |= self.refresh_tree();
+        changed || before!=stable(&self.studio.metadata) || old_permissions!=self.studio.permissions || old_info!=self.studio.terminal_info
     }
-    fn animation_deadline(&self,state:&LookState)->Option<Instant>{
+    /// The Files tool lists the focused pane's folder; it changes only when that listing does.
+    pub(super) fn refresh_tree(&mut self) -> bool {
+        let tool = self.shown_tool();
+        let cwd = (self.local_files && self.panels.visible && tool == Some(boltty::config::Tool::Files)).then(|| self.focused()
+            .and_then(|id| self.studio.terminal_info.get(id)).and_then(|info| info["cwd"].as_str()).map(str::to_owned)).flatten();
+        let next = match cwd {
+            Some(cwd) => { let rows = tree_rows(std::path::Path::new(&cwd), &self.studio.tree_open); (cwd, rows) }
+            None => (String::new(), Vec::new()),
+        };
+        if next != self.studio.tree { self.studio.tree = next; true } else { false }
+    }
+    /// The tool the panel shows: the one picked, else the first one the config lists.
+    pub(super) fn shown_tool(&self) -> Option<boltty::config::Tool> {
+        let tools: Vec<_> = self.config.tools.iter().copied().filter(|t| !(self.applied_post_ai && *t == boltty::config::Tool::Agents)).collect();
+        self.studio.tool.filter(|t| tools.contains(t)).or_else(|| tools.first().copied())
+    }
+    fn animation_deadline(&self,_state:&LookState)->Option<Instant>{
         if !self.config.animations{return None;}
         let now=Instant::now();let m=look::Metrics::DEFAULT;
         let mut deadlines=Vec::new();
@@ -220,9 +307,6 @@ impl App {
         deadlines.extend(self.context_menu.animation_deadline(true));
         deadlines.extend(self.studio.card_clocks.values().map(|start|*start+Duration::from_millis(120)));
         if let Some(end)=self.settings.as_ref().and_then(|panel|panel.animation_deadline()){deadlines.push(end);}
-        if state.panes.iter().any(|pane|pane.blocks.iter().any(|block|block.running && block.first_row<pane.snapshot.rows)){
-            deadlines.push(now+boltty::frame_clock::FRAME_INTERVAL*2);
-        }
         deadlines.into_iter().filter(|end|*end>now).max()
     }
     fn update_card_actions(&mut self,layout:&look::Layout,state:&mut LookState,now:Instant) {
@@ -233,7 +317,20 @@ impl App {
             let Some(data)=state.panes.iter().find(|data|data.id==pane.id) else{continue;};
             for block in &data.blocks {
                 let origin=[pane.grid_origin[0],pane.grid_origin[1]-data.scroll_px];
-                let Some(rect)=look::block_card_rect(layout,pane,block,data.snapshot.rows,origin) else{continue;};
+                let Some(mut rect)=look::block_card_rect(layout,pane,block,data.snapshot.rows,origin) else{continue;};
+                // Quiet blocks span the pane's width (their action bar sits 14 px from its right edge).
+                if !state.block_cards { rect.x=pane.rect.x; rect.w=pane.rect.w; }
+                // With space between blocks, a block is its meta row, command and output, and the space under it.
+                if let Some(breath)=&data.breath {
+                    let s=layout.scale as f32;let ch=layout.cell_px[1] as f32;let last=block.last_row.min(data.snapshot.rows.saturating_sub(1));
+                    // A block starts at the hairline above it (the first block at the top of its 9 px), where
+                    // the block above ends, so a pointer in the space between two blocks belongs to one of them.
+                    let below=if block.first_row==0{0.0}else{boltty::calm::breath::BELOW*s};
+                    let top=(origin[1]+breath.tops[block.first_row]-boltty::calm::breath::gap_above(block.first_row==0,s)+below).max(pane.grid_clip.y);
+                    let bottom=(origin[1]+breath.tops[last]+ch+boltty::calm::breath::BELOW*s).min(pane.grid_clip.y+pane.grid_clip.h);
+                    if bottom<=top { continue; }
+                    rect.y=top;rect.h=bottom-top;
+                }
                 let key=(data.id.clone(),block.id.clone());
                 self.studio.card_keys.push(key.clone());
                 if !modal && (rect.contains(self.mouse.0,self.mouse.1) || self.studio.card_focus.as_ref()==Some(&key)) {
@@ -268,12 +365,15 @@ impl App {
     pub fn card_key(&mut self,key:&Key)->Result<bool,String> {
         if self.panels.open || self.files.modal() || self.compose.active_target().is_some() || self.search.active_target().is_some() {return Ok(false);}
         let Some((tab,id))=self.studio.card_focus.clone() else{return Ok(false);};
-        let count=if self.applied_post_ai{2}else{3};
+        let names:&[&str]=match (self.config.block_style==boltty::config::BlockStyle::Cards,self.applied_post_ai) {
+            (true,true)=>&["copy","rerun"],(true,false)=>&["copy","rerun","send"],
+            (false,true)=>&["copy","copy_command","rerun","more"],(false,false)=>&["copy","copy_command","rerun","send","more"] };
+        let count=names.len();
         match key {
             Key::Named(NamedKey::Escape)=>{self.studio.card_focus=None;self.reset_ime();},
             Key::Named(NamedKey::ArrowLeft)=>self.studio.card_action=(self.studio.card_action+count-1)%count,
             Key::Named(NamedKey::ArrowRight)|Key::Named(NamedKey::Tab)=>self.studio.card_action=(self.studio.card_action+1)%count,
-            Key::Named(NamedKey::Enter)=>{let action=["copy","rerun","send"][self.studio.card_action%count];self.card_action(&tab,&id,action)?;},
+            Key::Named(NamedKey::Enter)=>{let action=names[self.studio.card_action%count];self.card_action(&tab,&id,action)?;},
             _=>(),
         }
         Ok(true)
@@ -283,6 +383,14 @@ impl App {
         match action {
             // Copy keeps the owner palette's masked selection path.
             "copy" => { self.panels.block_action(&self.engine, tab, block, "copy")?; self.status = Some("Output copied".into()); }
+            "copy_command" => {
+                let command = self.studio.blocks.get(tab).and_then(|view| view["blocks"].as_array())
+                    .and_then(|blocks| blocks.iter().find(|b| b["block_id"].as_str() == Some(block)))
+                    .and_then(|b| b["command"].as_str()).ok_or("This command is no longer on screen")?.trim().to_owned();
+                self.copy_text(&command)?;
+                self.status = Some("Command copied".into());
+            }
+            "more" => { self.open_menu(tab)?; }
             "rerun" => {
                 let command = self.studio.blocks.get(tab).and_then(|view| view["blocks"].as_array())
                     .and_then(|blocks| blocks.iter().find(|b| b["block_id"].as_str() == Some(block)))
@@ -371,6 +479,22 @@ impl App {
                 self.reset_ime(); self.resize_panes()?;
             }
             HitAction::File(id) => { if self.files.panes.contains_key(&id) { self.files.focus_on(id); self.reset_ime(); } }
+            HitAction::CloseTab(panes) => {
+                for id in panes {
+                    self.sync_groups()?;
+                    if self.stop || !self.groups.iter().any(|g| g.layout.contains(&id)) { continue; }
+                    self.close_terminal(Some(id))?;
+                }
+            }
+            HitAction::Tool(tool) => { self.studio.tool = Some(tool); self.refresh_tree(); }
+            HitAction::TreeToggle(path) => { if !self.studio.tree_open.remove(&path) { self.studio.tree_open.insert(path); } self.refresh_tree(); }
+            HitAction::OpenPath(path) => {
+                if !self.local_files { return Err("Files open only from a local session".into()); }
+                let pane = boltty::editor::EditorPane::open(std::path::Path::new(&path), 1, 1)?;
+                let target = self.files.focus.clone();
+                self.files.add(&target, pane, Axis::Columns, self.rect()?)?;
+                self.reset_ime(); self.resize_panes()?;
+            }
             HitAction::Agent { tab_id, .. } => {
                 if let Some(id) = tab_id {
                     let index = self.groups.iter().position(|g| g.layout.contains(&id)).ok_or("Agent terminal was closed")?;
@@ -422,6 +546,7 @@ impl App {
             self.studio.drag = Some(Capture { layout, index, revision: self.revision, local: self.files.layout.clone() });
             return Ok(());
         }
+        if self.command_click(&layout)? { return Ok(()); }
         let Some(pane) = layout.pane_at(self.mouse.0, self.mouse.1) else { return Ok(()); };
         let id = pane.id.clone();
         if self.files.panes.contains_key(&id) {
@@ -440,8 +565,8 @@ impl App {
         self.files.focus_on(TERMINALS.into());
         if let Some(group) = self.groups.get_mut(self.active) { group.focus = id.clone(); }
         self.save_workspace()?; self.reset_ime();
-        let Some((x,y)) = point(pane, self.mouse, layout.cell_px, false) else { return Ok(()); };
-        let (snapshot,y) = if let Some((snapshot,scroll))=self.studio.shown.get(&id) {
+        let Some((x,y)) = self.pane_point(pane, layout.cell_px, false) else { return Ok(()); };
+        let (snapshot,y) = if let Some((snapshot,scroll))=self.studio.shown.get(&id).filter(|_|!self.studio.breaths.contains_key(&id)) {
             (snapshot.clone(),((self.mouse.1-pane.grid_origin[1] as f64+*scroll as f64)/layout.cell_px[1] as f64).floor().max(0.0) as usize)
         } else { (self.engine.snapshot(&id).map_err(|e|e.message)?,y) };
         let hit = window_tools::url_at(&snapshot, y, x);
@@ -480,6 +605,7 @@ impl App {
             return self.resize_panes();
         }
         if self.files.modal() || self.panels.open || self.search.active_target().is_some() { return Ok(()); }
+        if self.bars.dragging.is_some() { let layout = self.pixel_layout()?; self.command_drag(&layout); return Ok(()); }
         if let Some(id) = self.files.dragging.clone() {
             let layout = self.pixel_layout()?;
             if let Some(pane) = layout.pane(&id) {
@@ -513,12 +639,45 @@ impl App {
             self.files.scroll(&id, row, lines.round() as i32, columns.round() as i32)?;
         } else {
             if self.terminal_wheel(delta, layout.cell_px)? { return Ok(()); }
+            if self.breath_wheel(&id, lines.round(), layout.cell_px[1] as f32) { return Ok(()); }
             self.engine.scroll(&id, -lines.round() as i32).map_err(|e| e.message)?;
+            // The view moved: the next frame reads a new snapshot, not the cached one.
+            self.terminal_dirty = true;
+            self.frame_clock.invalidate();
         }
         if self.config.animations {
             if let Some(old) = self.studio.snapshots.get(&id) { self.studio.scrolls.insert(id, Scroll { old: old.clone(), start: Instant::now() }); }
         }
         Ok(())
+    }
+
+    /// The grid cell under the pointer in a pane, through the space between quiet blocks.
+    pub(super) fn pane_point(&self, pane: &PaneLayout, cell: [u32;2], clamp: bool) -> Option<(usize,usize)> {
+        let (col, row) = point(pane, self.mouse, cell, clamp)?;
+        let Some(breath) = self.studio.breaths.get(&pane.id) else { return Some((col, row)); };
+        Some((col, breath.row_at((self.mouse.1 - pane.grid_origin[1] as f64) as f32, cell[1] as f32).min(pane.rows - 1)))
+    }
+    /// Input to a pane's shell brings its view back to the newest rows, as VTE does
+    /// (scroll-on-keystroke): out of the scrollback and out of any wheel lift.
+    pub(super) fn follow_input(&mut self, id: &str) {
+        self.studio.lift.remove(id);
+        let back = self.studio.snapshots.get(id).map_or(0, |s| s.display_offset);
+        if back > 0 && self.engine.scroll(id, -(back.min(i32::MAX as usize) as i32)).is_ok() {
+            self.terminal_dirty = true;
+            self.frame_clock.invalidate();
+        }
+    }
+    /// The wheel over rows lifted to keep the newest one in view: at the top of the scrollback,
+    /// up takes the lift back to show the rows above; down gives it back before the view scrolls.
+    fn breath_wheel(&mut self, id: &str, lines: f32, ch: f32) -> bool {
+        let Some(shift) = self.studio.breaths.get(id).map(|b| b.shift) else { return false; };
+        let at_top = self.studio.snapshots.get(id).is_some_and(|s| s.display_offset >= s.history);
+        let lift = self.studio.lift.get(id).copied().unwrap_or(0.0);
+        let next = if lines < 0.0 && at_top && lift < shift { (lift - lines * ch).min(shift) }
+            else if lines > 0.0 && lift > 0.0 { (lift - lines * ch).max(0.0) } else { return false; };
+        self.studio.lift.insert(id.to_owned(), next);
+        self.frame_clock.invalidate();
+        true
     }
 
     pub(super) fn draw_studio(&mut self) -> Result<(), String> {
@@ -528,20 +687,29 @@ impl App {
         let trace_layout=Instant::now();
         let mut trace_snapshot=0u64;
         if let Some(theme)=self.theme_runtime.as_ref().and_then(|runtime|runtime.active()) {self.studio.calm_theme=theme.clone();}
+        // Settings › Appearance previews the highlighted theme behind the panel, never saved.
+        let preview=self.settings.as_ref().filter(|panel|panel.open).map(|panel|(panel.preview_theme().cloned(),panel.preview_terminal().cloned()));
+        if let Some(theme)=preview.as_ref().and_then(|p|p.0.clone()) {self.studio.calm_theme=theme;}
         self.studio.theme=boltty::calm::legacy_palette(&self.studio.calm_theme);
+        self.files.colors=Some(syntax_colors(&self.studio.calm_theme));
         self.files.viewport = Some(layout.clone());
         let now = Instant::now();
         let mut state = LookState { post_ai:self.applied_post_ai, theme: self.studio.theme.clone(), opacity: self.config.opacity, animations: self.config.animations,
             elapsed_ms: self.studio.started.elapsed().as_secs_f32()*1000.0,
-            focused: if self.settings_open() || self.compose.active_target().is_some() || self.panels.open || self.files.modal() || self.search.active_target().is_some() { None }
+            focused: if self.compose.active_target().is_some() || self.panels.open || self.files.modal() || self.search.active_target().is_some() { None }
                 else if self.files.focus == TERMINALS { self.focused().map(str::to_owned) } else { Some(self.files.focus.clone()) },
-            terminal: self.config.terminal_colors.clone(), cursor_visible: { self.blink_shown=self.cursor_visible(); self.blink_shown },
+            terminal: preview.as_ref().and_then(|p|p.1.clone()).unwrap_or_else(||self.config.terminal_colors.clone()), cursor_visible: { self.blink_shown=self.cursor_visible(); self.blink_shown },
             ..LookState::default() };
         state.palette_open = self.palette.open;
         state.user_name = self.studio.user_name.get_or_insert_with(|| boltty_core::platform::user_display_name().unwrap_or_default()).clone();
         state.uptime_seconds = self.studio.metadata["uptime_ms"].as_u64().unwrap_or(0)/1000;
         state.masking_ready = self.studio.metadata["masking_ready"].as_bool().unwrap_or(false);
         state.activity = self.studio.activity.clone();
+        state.block_cards = self.config.block_style == boltty::config::BlockStyle::Cards;
+        state.tools = self.config.tools.clone();
+        state.tool = self.shown_tool();
+        state.tree_title = folder_name(&self.studio.tree.0);
+        state.tree = self.studio.tree.1.clone();
         for (index, group) in self.groups.iter().enumerate() {
             if let Some(id) = group.layout.leaves().first() {
                 state.session_counts.insert(id.clone(),group.layout.leaves().len());
@@ -683,6 +851,8 @@ impl App {
                 if let Some(pinned)=self.search.pinned(pane.rows,pane.cols,blank,mix(0.16),mix(0.34)) { snapshot = pinned; }
                 state.find = Some((pane.id.clone(),self.search.query().to_owned(),self.search.total()));
             }
+            // The command input has the caret while it takes keys; the shell's empty prompt shows none.
+            if self.has_input(&pane.id) && self.input_aside(&pane.id).is_none() { snapshot.cursor = None; }
             let mut view = PaneState::new(pane.id.clone(),snapshot.clone());
             view.title = title;
             view.allow_agent = self.studio.permissions.get(&pane.id).copied().unwrap_or(false);
@@ -700,6 +870,10 @@ impl App {
             // While the program takes the mouse, the bar says so: a plain right-click goes to it.
             if !self.files.panes.contains_key(&pane.id) && boltty::mouse::reporting(snapshot.modes) {
                 view.driver = if view.driver.is_empty() { "has the mouse".into() } else { format!("{} · has the mouse", view.driver) };
+                if self.focused() == Some(pane.id.as_str()) || layout.panes.len() == 1 {
+                    let program = self.studio.terminal_info.get(&pane.id).and_then(|info|info["program"].as_str()).filter(|p|!p.is_empty());
+                    state.mouse_owner = Some(match program { Some(program) => format!("{program} has the mouse"), None => "The program has the mouse".into() });
+                }
             }
             if !view.agent_running && view.allow_agent && !self.applied_post_ai && !self.files.panes.contains_key(&pane.id) {
                 if let Some(tool) = self.studio.terminal_info.get(&pane.id).and_then(|info| info["agent_tool"].as_str()) {
@@ -722,12 +896,68 @@ impl App {
                 } else { self.studio.cursors.remove(&pane.id); }
             } else { self.studio.cursors.remove(&pane.id); }
             if !self.panels.open && !self.files.modal() && self.compose.active_target().is_none() && self.search.active_target().is_none() {
-                if let Some((col,row)) = point(pane,self.mouse,layout.cell_px,false) {
+                if let Some((col,row)) = self.pane_point(pane,layout.cell_px,false) {
                     if let Some(hit) = window_tools::url_at(&snapshot,row,col) { view.underlines.push(Underline { row:hit.row,start_col:hit.start_col,end_col:hit.end_col.min(pane.cols),color:rgb(state.theme.link) }); }
                 }
             }
             if editor_rows.is_none() && self.search.active_target().is_none() {
-                if let Some(blocks) = self.studio.blocks.get(&pane.id) { view.blocks = matched_blocks(&snapshot,blocks); }
+                if let Some(blocks) = self.studio.blocks.get(&pane.id) {
+                    view.blocks = matched_blocks(&snapshot,blocks);
+                    let cwd = self.studio.terminal_info.get(&pane.id).and_then(|info|info["cwd"].as_str()).map(home_short).unwrap_or_default();
+                    // The newest block's command as the screen shows it: the server's copy masks more strictly,
+                    // so where its unmasked characters agree with the row's end, the row's text is used.
+                    if let (Some(card), Some(server)) = (view.blocks.last(), blocks["blocks"].as_array().and_then(|b| b.last())) {
+                        if let Some(command) = server["command"].as_str().map(str::trim).filter(|c| !c.is_empty() && server["block_id"].as_str() == Some(card.id.as_str())) {
+                            let row = row_text(&snapshot, card.first_row);
+                            let n = command.chars().count();
+                            let tail: String = row.chars().rev().take(n).collect::<Vec<_>>().into_iter().rev().collect();
+                            let agrees = tail.chars().count() == n && tail.chars().zip(command.chars()).all(|(a, b)| b == '*' || a == b);
+                            self.studio.shown_commands.insert(pane.id.clone(), (card.id.clone(), if agrees { tail } else { command.to_owned() }));
+                        }
+                    }
+                    for block in blocks["blocks"].as_array().into_iter().flatten() {
+                        let Some(id) = block["block_id"].as_str() else { continue; };
+                        let folder = block["cwd"].as_str().map(home_short).unwrap_or_else(|| cwd.clone());
+                        let time = block["started_unix_ms"].as_i64().map(local_hhmm).unwrap_or_default();
+                        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                        let running = (block["complete"] != true).then(|| block["started_unix_ms"].as_i64().map(|t| ((now_ms - t).max(0) / 1000) as u64).unwrap_or(0));
+                        state.block_meta.insert((pane.id.clone(), id.to_owned()), (folder, time, running));
+                    }
+                    let sticky = &blocks["sticky"];
+                    if let Some(command) = sticky["command"].as_str().filter(|_| view.scroll_px == 0.0) {
+                        let running = sticky["complete"] != true;
+                        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                        let running_s = running.then(|| sticky["started_unix_ms"].as_i64().map(|t| ((now_ms - t).max(0) / 1000) as u64).unwrap_or(0));
+                        view.sticky = Some(look::StickyLine { command: command.trim().to_owned(), running_s, duration_ms: sticky["duration_ms"].as_u64() });
+                    }
+                }
+            }
+            // Space between quiet blocks (Q4): the command input on, quiet blocks, the normal screen.
+            if self.has_input(&pane.id) && !state.block_cards {
+                let lift = self.studio.lift.get(&pane.id).copied().unwrap_or(0.0);
+                view.breath = boltty::calm::breath::breathe(&view.blocks, &snapshot, layout.cell_px[1] as f32, layout.scale as f32, pane.grid_clip.h, lift);
+            }
+            match &view.breath {
+                Some(breath) => {
+                    let ch = layout.cell_px[1] as f32;
+                    if let Some(lift) = self.studio.lift.get_mut(&pane.id) { *lift = lift.min(breath.shift); }
+                    // A block whose command row the lift moved out of view keeps its command in the sticky line.
+                    if view.sticky.is_none() {
+                        if let Some(card) = view.blocks.iter().find(|c| breath.tops[c.first_row] < 0.0 && breath.tops[c.last_row.min(snapshot.rows - 1)] + ch > ch) {
+                            let running_s = state.block_meta.get(&(pane.id.clone(), card.id.clone())).and_then(|m| m.2).filter(|_| card.running);
+                            view.sticky = Some(look::StickyLine { command: card.command.trim().to_owned(), running_s, duration_ms: card.duration_ms });
+                        }
+                    }
+                    if state.focused.as_deref() == Some(pane.id.as_str()) {
+                        if let Some((row,col)) = snapshot.cursor.filter(|(r,c)| *r<pane.rows && *c<pane.cols) {
+                            ime = Some([pane.grid_origin[0]+col as f32*layout.cell_px[0] as f32, pane.grid_origin[1]+breath.tops[row]]);
+                        }
+                    }
+                    self.studio.breaths.insert(pane.id.clone(), breath.clone());
+                    // Rows with space between them jump on the wheel: a stitched scroll has no blocks to space.
+                    self.studio.scrolls.remove(&pane.id);
+                }
+                None => { self.studio.breaths.remove(&pane.id); self.studio.lift.remove(&pane.id); }
             }
             self.studio.snapshots.insert(pane.id.clone(),snapshot.clone());
             if let Some(scroll) = self.studio.scrolls.get(&pane.id) {
@@ -751,9 +981,51 @@ impl App {
             });
             state.panes.push(view);
         }
+        // Tabs: the folder of each tab's focused pane, a dot while a command runs or an agent works.
+        for (index, group) in self.groups.iter().enumerate() {
+            let leaves = group.layout.leaves();
+            let Some(first) = leaves.first().cloned() else { continue; };
+            let info = self.studio.terminal_info.get(&group.focus);
+            let cwd = info.and_then(|info| info["cwd"].as_str()).map(str::to_owned);
+            let mut title = cwd.as_deref().map(folder_name).unwrap_or_else(|| format!("Session {}", index + 1));
+            let running = leaves.iter().any(|id| self.studio.running.get(id).copied().unwrap_or(false)
+                || self.studio.blocks.get(id).is_some_and(|view| view["blocks"].as_array().is_some_and(|b| b.iter().any(|b| b["complete"] != true))));
+            let driving = |id: &String| self.studio.metadata["drivers"].as_array().is_some_and(|d| d.iter().any(|d| d["tab_id"].as_str() == Some(id.as_str()) && d["running"] == true));
+            let tool = |id: &String| self.studio.terminal_info.get(id).and_then(|info| info["agent_tool"].as_str()).filter(|_| self.studio.permissions.get(id).copied().unwrap_or(false)).map(str::to_owned);
+            let agent = !self.applied_post_ai && leaves.iter().any(|id| driving(id) || tool(id).is_some());
+            if !self.applied_post_ai { if let Some(name) = tool(&group.focus) { title = format!("{name} · {title}"); } }
+            let path = cwd.as_deref().map(|cwd| match git_branch(cwd) { Some(branch) => format!("{} · ⎇ {branch}", home_short(cwd)), None => home_short(cwd) }).unwrap_or_default();
+            let last = self.studio.blocks.get(&group.focus).and_then(|view| view["blocks"].as_array().and_then(|b| b.last()).or_else(|| view.get("sticky").filter(|s| s.is_object())));
+            // The command as the pane shows it (the screen's lighter masking), when it is the same block.
+            let last_command = last.and_then(|b| {
+                let shown = self.studio.shown_commands.get(&group.focus).filter(|(id, _)| b["block_id"].as_str() == Some(id.as_str())).map(|(_, text)| text.clone());
+                shown.or_else(|| b["command"].as_str().map(|c| c.trim().to_owned()))
+            }).unwrap_or_default();
+            // An agent tab reads as one (mockup: "Claude Code · agent access"), even though its program runs.
+            let agent_name = leaves.iter().find_map(|id| tool(id)).or_else(|| agent.then(|| "Agent".to_string()));
+            let mut state_text = match agent_name.filter(|_| agent) { Some(name) => format!("{name} · agent access"), None if running => "running".to_string(), None => "terminal".to_string() };
+            if leaves.len() > 1 { state_text = format!("{state_text} · {} panes", leaves.len()); }
+            state.tabs.push(look::TabItem { id: first, panes: leaves.clone(), title, active: index == self.active, running, agent, path, last_command, state: state_text });
+        }
+        // Agent access for every terminal pane in every tab (the Agents tool).
+        if !self.applied_post_ai {
+            for group in &self.groups { for id in group.layout.leaves() {
+                let label = state.pane_labels.get(&id).cloned().unwrap_or_else(|| id.clone());
+                state.access.push(look::AccessRow { allowed: self.studio.permissions.get(&id).copied().unwrap_or(false), id, label });
+            } }
+        }
+        // One frame a second while a running command counts its seconds (its meta text or sticky line).
+        let counting = state.panes.iter().any(|pane| pane.sticky.as_ref().is_some_and(|s| s.running_s.is_some())
+            || (!state.block_cards && pane.blocks.iter().any(|b| b.running && state.block_meta.get(&(pane.id.clone(), b.id.clone())).is_some_and(|m| m.2.is_some()))));
+        self.studio.tick = counting.then_some(()).map(|_| {
+            let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+            now + Duration::from_millis(1000 - now_ms % 1000 + 5)
+        });
         self.studio.scrolls.retain(|_,s| self.config.animations && s.start.elapsed().as_secs_f32()*1000.0<layout.metrics.scroll_ms);
         self.studio.snapshots.retain(|id,_| layout.pane(id).is_some() || (id=="compose" && self.compose.active_target().is_some()));
         self.studio.shown.retain(|id,_| layout.pane(id).is_some());
+        self.studio.breaths.retain(|id,_| layout.pane(id).is_some());
+        self.studio.lift.retain(|id,_| layout.pane(id).is_some());
         self.studio.cursors.retain(|id,_| layout.pane(id).is_some() || (id == "compose" && self.compose.active_target().is_some()));
         if let Some(card) = self.panels.card(modal_rect(&layout,24),&layout.metrics) { state.panels.push(card); }
         if let Some(card) = self.files.prompt_card(modal_rect(&layout,3),&layout.metrics) { state.panels.push(card); }
@@ -832,6 +1104,7 @@ impl App {
         self.update_card_actions(&layout,&mut state,now);
         if self.context_menu.open && (layout.pane(&self.context_menu.pane).is_none() || self.mouse_overlay()) { self.context_menu.close(); }
         let terminal_px=self.metrics()?.font_px;
+        let bars=self.command_bars(&layout);
         let palette_context=self.palette_context();
         let agent_context=self.agent_picker.open.then(||self.agent_context());
         let renderer=self.renderer.as_mut().ok_or("renderer not ready")?;
@@ -890,13 +1163,21 @@ impl App {
             let card=if card_id.as_deref()==Some("compose-hint"){state.panels.iter().find(|p|p.id=="compose")}else{card};let rise=card.map_or(rise,|p|p.rise_px);let opacity=card.map_or(opacity,|p|p.opacity);
             let px=if hint || card_id.as_ref().is_some_and(|id|id.starts_with("review-")) { layout.metrics.small_font_px as f32 } else { layout.metrics.ui_font_px as f32 };
             let color=if hint{self.studio.calm_theme.colors.muted_foreground}else{state.theme.ink};
-            if !text.is_empty() { presentation.scene.layers.push(Layer::Text(TextRun { origin:[rect.x,rect.y+rise+if hint{(rect.h-px*1.3)/2.0}else{0.0}],text:truncate(&text,rect.w/(if hint{px*0.5}else{px})),px,color,weight:400,mono:false,opacity,letter_spacing:0.0 })); }
+            if !text.is_empty() { presentation.scene.layers.push(Layer::Text(TextRun { origin:[rect.x,rect.y+rise+if hint{(rect.h-px*1.3)/2.0}else{0.0}],text:truncate(&text,rect.w/(if hint{px*0.5}else{px})),px,color,weight:400,mono:false,opacity,letter_spacing:0.0,italic:false })); }
         }
         for (rect,pane,card) in &review_controls {
             let rise=state.panels.iter().find(|p|p.id==*card).map_or(0.0,|p|p.rise_px);
             let (layers,hits)=boltty::calm::review_buttons(&layout,&self.studio.calm_theme,PixelRect{y:rect.y+rise,..*rect},self.mouse,self.pointer_pressed,&mut |run|renderer.measure_text(run));
             presentation.scene.layers.extend(layers);
             review_hits.extend(hits.into_iter().map(|(rect,action)|Hotspot{rect,action:HitAction::Review{pane:pane.clone(),action:action.into()}}));
+        }
+        let mut bar_hits=Vec::new();
+        for bar in &bars {
+            let (layers,hits)=boltty::calm::command_bar::draw(&layout,&self.studio.calm_theme,&state.terminal,terminal_px,bar,self.mouse,self.pointer_pressed,&mut |run|renderer.measure_text(run));
+            presentation.scene.layers.extend(layers); bar_hits.extend(hits);
+            if let (Some((line,col)),Some(g))=(bar.caret,bar.geometry) {
+                ime=Some([g.text_x+col.saturating_sub(bar.left_col) as f32*g.cell[0],g.line_y+line.saturating_sub(bar.top_line) as f32*g.cell[1]]);
+            }
         }
         let status_layers = self.status.as_deref().map(|status| boltty::calm::notice(&layout,&self.studio.calm_theme,status,&mut |run|renderer.measure_text(run)));
         if let Some(panel)=&mut self.settings {
@@ -916,6 +1197,7 @@ impl App {
         presentation.scene.layers.extend(self.context_menu.draw(&layout,&self.studio.calm_theme,self.config.animations,&mut |run|renderer.measure_text(run)));
         self.studio.hits = presentation.hits;
         self.studio.hits.extend(review_hits);
+        self.studio.hits.extend(bar_hits);
         if let Some(window) = &self.window {
             let title=format!("Boltty — {} — {:.0} pt",if self.files.focus == TERMINALS { self.focused().unwrap_or("no terminal") } else { &self.files.focus },self.zoom.points());
             if self.studio.title.as_ref()!=Some(&title){window.set_title(&title);self.studio.title=Some(title);}
@@ -1020,4 +1302,59 @@ fn stitch(old: &TerminalSnapshot, new: &TerminalSnapshot, cell_h: f32) -> Option
         }
     }
     None
+}
+
+/// The Files tool's rows: folders first, then files, each sorted by name ignoring case;
+/// open folders list their own rows beneath them. Hidden names are left out; at most 400 rows.
+fn tree_rows(root: &std::path::Path, open: &std::collections::BTreeSet<String>) -> Vec<look::TreeRow> {
+    fn walk(dir: &std::path::Path, depth: usize, open: &std::collections::BTreeSet<String>, out: &mut Vec<look::TreeRow>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return; };
+        let mut items: Vec<(bool, String, std::path::PathBuf)> = entries.filter_map(Result::ok).filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') { return None; }
+            let path = entry.path();
+            Some((path.is_dir(), name, path))
+        }).take(2000).collect();
+        items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())).then_with(|| a.1.cmp(&b.1)));
+        for (is_dir, name, path) in items {
+            if out.len() >= 400 { return; }
+            let key = path.to_string_lossy().into_owned();
+            let is_open = is_dir && open.contains(&key);
+            out.push(look::TreeRow { path: key, name, dir: is_dir, depth, open: is_open });
+            if is_open && depth < 8 { walk(&path, depth + 1, open, out); }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, 0, open, &mut out);
+    out
+}
+/// The branch checked out in the repository holding `dir`, read from .git/HEAD (worktrees too).
+pub(super) fn git_branch(dir: &str) -> Option<String> {
+    let mut path = std::path::PathBuf::from(dir);
+    for _ in 0..64 {
+        let git = path.join(".git");
+        let head = if git.is_dir() { std::fs::read_to_string(git.join("HEAD")).ok() }
+            else if git.is_file() {
+                std::fs::read_to_string(&git).ok().and_then(|text| text.trim().strip_prefix("gitdir:").map(|d| d.trim().to_owned()))
+                    .and_then(|d| { let d = path.join(d); std::fs::read_to_string(d.join("HEAD")).ok() })
+            } else { None };
+        if let Some(head) = head {
+            let head = head.trim();
+            return Some(match head.strip_prefix("ref: refs/heads/") { Some(branch) => branch.to_owned(), None => head.chars().take(7).collect() });
+        }
+        if !path.pop() { break; }
+    }
+    None
+}
+/// Local wall-clock HH:MM for a Unix time in milliseconds.
+pub(super) fn local_hhmm(unix_ms: i64) -> String {
+    let secs = (unix_ms / 1000) as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: localtime_r writes only into the tm we own; a null return leaves it zeroed.
+    if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() { return String::new(); }
+    format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
+}
+fn folder_name(cwd: &str) -> String {
+    if home_short(cwd) == "~" { return "~".into(); }
+    std::path::Path::new(cwd).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_owned())
 }
