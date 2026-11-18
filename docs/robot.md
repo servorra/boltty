@@ -22,7 +22,7 @@ explicit replay shows a static final pose.
 
 ```sh
 boltty +hello
-boltty +hello --config /absolute/path/to/config.json
+boltty +hello --config /absolute/path/to/config.xml
 ```
 
 Replay opens its own window, without a shell or server. It leaves the final picture up;
