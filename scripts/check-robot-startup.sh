@@ -8,8 +8,13 @@ export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json LIBGL_ALWAYS_
 mkdir -p "$CARGO_TARGET_DIR"
 exec 9>"${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}"
 flock 9
-cargo test --offline -p boltty --lib robot::tests::startup_schedule -j8 -- --exact --test-threads=1 --nocapture
-cargo build --offline -p boltty --bin boltty --bin boltty-agent-gate -j8
+# With BOLTTY_BIN (no startup robot) only the owner test client is needed; today's boltty is not built.
+if [[ -n ${BOLTTY_BIN:-} ]]; then
+  cargo build --offline -p boltty --bin boltty-agent-gate -j8
+else
+  cargo test --offline -p boltty --lib robot::tests::startup_schedule -j8 -- --exact --test-threads=1 --nocapture
+  cargo build --offline -p boltty --bin boltty --bin boltty-agent-gate -j8
+fi
 work=$(mktemp -d "$CARGO_TARGET_DIR/robot-startup.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 xvfb-run -a -n 100 -f "$work/xauthority" -e "$work/xvfb.log" -s '-screen 0 1400x900x24 -nolisten tcp' \

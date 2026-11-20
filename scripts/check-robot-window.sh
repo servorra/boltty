@@ -10,7 +10,9 @@ mkdir -p "$CARGO_TARGET_DIR"
 exec 9>"${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}"
 flock 9
 if [[ ${BOLTTY_GATE_BINARIES_READY:-0} != 1 ]]; then
-  cargo build --offline -p boltty --bin boltty --bin boltty-agent-gate -j8
+  # With BOLTTY_BIN only the owner test client is needed; today's boltty is not built.
+  if [[ -n ${BOLTTY_BIN:-} ]]; then cargo build --offline -p boltty --bin boltty-agent-gate -j8
+  else cargo build --offline -p boltty --bin boltty --bin boltty-agent-gate -j8; fi
 fi
 work=$(mktemp -d "$CARGO_TARGET_DIR/robot-window.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
