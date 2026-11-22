@@ -1,7 +1,7 @@
 //! Boltty's window-side state, kept apart from any drawing library so every window (today's and the gpui-ce one)
 //! shares it: the config and its file, themes and terminal colour schemes, the command-input model, mouse selection,
-//! notifications, cursor blink, the clipboard bridge and the saved layout. Tabs, panes and their split tree live in
-//! `boltty-core`.
+//! notifications, cursor blink, the clipboard bridge, the saved layout and the key bindings. Tabs, panes and their
+//! split tree live in `boltty-core`.
 pub mod clipboard;
 pub mod command_input;
 pub mod config;
@@ -10,6 +10,7 @@ pub mod cursor_blink;
 pub mod layout_store;
 pub mod look;
 pub mod mouse;
+pub mod keys;
 pub mod notifications;
 pub mod platform;
 pub mod settings;
