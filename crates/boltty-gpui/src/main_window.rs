@@ -1,0 +1,754 @@
+//! The main window: the title bar with the tabs, the active tab's panes in their split tree, and the status line.
+//!
+//! The session server owns the workspace (its tabs, each a split tree of panes with a focused pane, and the active
+//! tab); this window shows it and changes it through the server, then reads it back. Every pane the workspace names
+//! has a `TerminalPane` here, whether its tab is showing or not, so switching tabs shows the pane as it already is.
+
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use boltty::config::Config;
+use boltty_api::Client;
+use boltty_core::{
+    Workspace,
+    layout::{Axis, Layout, Rect},
+};
+use boltty_state::{
+    keys::{Action, Chord, Key, Mods, action_for},
+    themes::Colors,
+};
+use gpui::{
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    Keystroke, ParentElement, Render, Styled, Subscription, Task, Window, canvas, div, px,
+};
+use serde_json::{Value, json};
+
+use crate::{
+    control_look::paint,
+    controls::{Control, INTERFACE_FONT_FAMILY, Kind, Kit},
+    grid_element::{PANE_PADDING, TextSettings},
+    icons::Icon,
+    link::Link,
+    palette::Palette,
+    pane::{PaneEvent, PaneSetup, SharedTrace, TerminalPane},
+    tokens as t,
+};
+
+/// The main window's name in the control record.
+const SCREEN: &str = "main-window";
+/// How often the window asks the server for what the title bar and status line show.
+const STATUS_INTERVAL: Duration = Duration::from_secs(1);
+/// A cell's size before any pane has been laid out, for the first guess at a new pane's grid.
+const FALLBACK_CELL: (f32, f32) = (9.6, 19.2);
+/// Control ids: the new-tab button, then two per tab (the tab, its close button).
+const NEW_TAB_ID: u32 = 1;
+const FIRST_TAB_ID: u32 = 100;
+
+/// What the window shows of the server beyond the workspace, read once a second; a change draws a frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Status {
+    /// The workspace revision the server reported; a new one means another window changed the workspace.
+    revision: u64,
+    /// Each tab's title: the folder of its focused pane, by pane id.
+    folders: BTreeMap<String, String>,
+    uptime_seconds: u64,
+    masking_ready: bool,
+    agents: usize,
+}
+
+pub struct WindowSetup {
+    pub client: Client,
+    pub palette: Palette,
+    pub text: TextSettings,
+    pub trace: SharedTrace,
+    pub kit: Kit,
+    pub colors: Colors,
+    pub post_ai: bool,
+    /// The tab started with --exec: it stays open after its command ends.
+    pub exec_tab: Option<String>,
+}
+
+pub struct MainWindow {
+    client: Client,
+    palette: Palette,
+    text: TextSettings,
+    trace: SharedTrace,
+    kit: Kit,
+    colors: Colors,
+    post_ai: bool,
+    exec_tab: Option<String>,
+    workspace: Workspace,
+    panes: HashMap<String, (Entity<TerminalPane>, Subscription)>,
+    status: Status,
+    /// The last action's failure, shown in the status line until the next action succeeds.
+    notice: Option<String>,
+    /// When the frame now being drawn started, while a frame trace is on.
+    draw_started: Option<Instant>,
+    _status: Task<()>,
+}
+
+impl MainWindow {
+    pub fn new(setup: WindowSetup, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let status = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(STATUS_INTERVAL).await;
+                let Ok((client, ids)) =
+                    this.update(cx, |this, _| (this.client.clone(), this.tab_focuses()))
+                else {
+                    break;
+                };
+                let status = cx
+                    .background_executor()
+                    .spawn(async move { read_status(&client, &ids) })
+                    .await;
+                let applied = this.update_in(cx, |this, window, cx| {
+                    let moved = status.revision != this.workspace.revision;
+                    if status != this.status {
+                        this.status = status;
+                        cx.notify();
+                    }
+                    if moved {
+                        this.after_change(window, cx);
+                    }
+                });
+                if applied.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut this = Self {
+            client: setup.client,
+            palette: setup.palette,
+            text: setup.text,
+            trace: setup.trace,
+            kit: setup.kit,
+            colors: setup.colors,
+            post_ai: setup.post_ai,
+            exec_tab: setup.exec_tab,
+            workspace: Workspace {
+                revision: 0,
+                groups: Vec::new(),
+                active: 0,
+            },
+            panes: HashMap::new(),
+            status: Status::default(),
+            notice: None,
+            draw_started: None,
+            _status: status,
+        };
+        this.after_change(window, cx);
+        this
+    }
+
+    /// Each tab's focused pane, in tab order.
+    fn tab_focuses(&self) -> Vec<String> {
+        self.workspace
+            .groups
+            .iter()
+            .map(|group| group.focus.clone())
+            .collect()
+    }
+
+    /// Reads the workspace back from the server, starts a pane for each new id and drops the panes that are gone.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let workspace = self
+            .client
+            .workspace_get()
+            .map_err(|e| format!("reading the workspace: {}", e.message))?;
+        let leaves: Vec<String> = workspace
+            .groups
+            .iter()
+            .flat_map(|group| group.layout.leaves())
+            .collect();
+        self.panes.retain(|id, _| leaves.contains(id));
+        for id in leaves {
+            if !self.panes.contains_key(&id) {
+                let pane = self.start_pane(id.clone(), window, cx)?;
+                self.panes.insert(id, pane);
+            }
+        }
+        self.workspace = workspace;
+        Ok(())
+    }
+
+    fn start_pane(
+        &self,
+        tab: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(Entity<TerminalPane>, Subscription), String> {
+        let watch_exit = self.exec_tab.as_deref() != Some(tab.as_str());
+        let (link, updates) = Link::start(&self.client, tab.clone(), watch_exit)?;
+        let setup = PaneSetup {
+            client: self.client.clone(),
+            tab: tab.clone(),
+            palette: self.palette.clone(),
+            text: self.text.clone(),
+            size_sent: (0, 0),
+            link,
+            updates,
+            trace: Rc::clone(&self.trace),
+        };
+        let pane = cx.new(|cx| TerminalPane::new(setup, window, cx));
+        let subscription =
+            cx.subscribe_in(
+                &pane,
+                window,
+                move |this, _, event, window, cx| match event {
+                    PaneEvent::Finished => this.pane_finished(&tab, window, cx),
+                },
+            );
+        Ok((pane, subscription))
+    }
+
+    /// After anything that changed the workspace: read it back, give the keyboard to the active tab's focused pane,
+    /// and close the window when no pane is left.
+    fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(message) = self.sync(window, cx) {
+            self.notice = Some(message);
+        }
+        if self.workspace.groups.is_empty() && self.notice.is_none() {
+            cx.quit();
+            return;
+        }
+        if let Some(focus) = self
+            .workspace
+            .groups
+            .get(self.workspace.active)
+            .and_then(|group| self.panes.get(&group.focus))
+            .map(|pane| pane.0.read(cx).focus_handle().clone())
+        {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Runs an action, keeping its failure for the status line.
+    fn act(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> Result<(), String>,
+    ) {
+        self.notice = action(self, window, cx).err();
+        self.after_change(window, cx);
+    }
+
+    /// The pane that has the keyboard, else the active tab's focused pane.
+    fn focused_pane(&self, window: &Window, cx: &App) -> Option<String> {
+        let group = self.workspace.groups.get(self.workspace.active)?;
+        group
+            .layout
+            .leaves()
+            .into_iter()
+            .find(|id| {
+                self.panes
+                    .get(id)
+                    .is_some_and(|pane| pane.0.read(cx).focus_handle().is_focused(window))
+            })
+            .or_else(|| Some(group.focus.clone()))
+    }
+
+    fn pane_size(&self, id: Option<&str>, cx: &App) -> (usize, usize) {
+        id.and_then(|id| self.panes.get(id))
+            .map(|pane| pane.0.read(cx).size_sent())
+            .filter(|&(rows, cols)| rows > 0 && cols > 0)
+            .unwrap_or((24, 80))
+    }
+
+    /// Writes the workspace to the server, which answers with its new revision.
+    fn save(&mut self) -> Result<(), String> {
+        self.workspace = self
+            .client
+            .workspace_set(&self.workspace)
+            .map_err(|e| format!("saving the workspace: {}", e.message))?;
+        Ok(())
+    }
+
+    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let source = self.focused_pane(window, cx);
+        let (rows, cols) = self.pane_size(source.as_deref(), cx);
+        let id = boltty::window_tools::new_terminal(&self.client, source.as_deref(), rows, cols)?;
+        self.sync(window, cx)?;
+        self.workspace.active = self
+            .workspace
+            .groups
+            .iter()
+            .position(|group| group.layout.contains(&id))
+            .ok_or("the new tab is missing from the workspace")?;
+        self.save()
+    }
+
+    /// Splits the focused pane, the new pane to the right (`Axis::Columns`) or below (`Axis::Rows`), starting in
+    /// the focused pane's folder. The server opens every new terminal as a tab of its own, so the new pane is then
+    /// moved into the split; if the workspace changed meanwhile, it stays a tab, as in today's window.
+    fn split(
+        &mut self,
+        axis: Axis,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let target = self
+            .focused_pane(window, cx)
+            .ok_or("there is no pane to split")?;
+        let area = self.grid_area(&target, window, cx);
+        let group = self
+            .workspace
+            .groups
+            .iter()
+            .find(|group| group.layout.contains(&target))
+            .ok_or("the pane to split has closed")?;
+        // Refuse a split that cannot leave both panes their minimum before starting a terminal for it.
+        group
+            .layout
+            .clone()
+            .split(&target, "\u{0}new".into(), axis, area.clone())?;
+        let (rows, cols) = self.pane_size(Some(&target), cx);
+        let (rows, cols) = match axis {
+            Axis::Columns => (rows, (cols / 2).max(1)),
+            Axis::Rows => ((rows / 2).max(1), cols),
+        };
+        let id = boltty::window_tools::new_terminal(&self.client, Some(&target), rows, cols)?;
+        self.sync(window, cx)?;
+        self.workspace
+            .groups
+            .retain(|group| group.layout.leaves() != [id.clone()]);
+        let index = self
+            .workspace
+            .groups
+            .iter()
+            .position(|group| group.layout.contains(&target))
+            .ok_or("the pane to split has closed; the new terminal is a tab of its own")?;
+        let group = &mut self.workspace.groups[index];
+        group.layout.split(&target, id.clone(), axis, area)?;
+        group.focus = id;
+        self.workspace.active = index;
+        self.save()
+    }
+
+    /// The panes' area in cells, for the split rules' minimum sizes.
+    fn grid_area(&self, sample: &str, window: &Window, cx: &App) -> Rect {
+        let (cell_width, line_height) = self
+            .panes
+            .get(sample)
+            .and_then(|pane| pane.0.read(cx).cell_size())
+            .unwrap_or(FALLBACK_CELL);
+        let viewport = window.viewport_size();
+        let width = f32::from(viewport.width) - 2.0 * (t::PANE_MARGIN + PANE_PADDING);
+        let height = f32::from(viewport.height)
+            - t::TITLE_BAR_HEIGHT
+            - t::STATUS_HEIGHT
+            - 2.0 * (t::PANE_MARGIN + PANE_PADDING);
+        Rect {
+            col: 0,
+            row: 0,
+            cols: (width / cell_width).max(0.0) as usize,
+            rows: (height / line_height).max(0.0) as usize,
+        }
+    }
+
+    fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let target = self
+            .focused_pane(window, cx)
+            .ok_or("there is no pane to close")?;
+        self.close_terminals(&[target])
+    }
+
+    /// Closes terminals on the server, which takes them out of the workspace.
+    fn close_terminals(&mut self, ids: &[String]) -> Result<(), String> {
+        for id in ids {
+            self.client
+                .request("close_tab", &json!({"tab_id": id}), true)
+                .map_err(|e| format!("closing the pane: {}", e.message))?;
+        }
+        Ok(())
+    }
+
+    fn select_tab(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.workspace.groups.len() || index == self.workspace.active {
+            return Ok(());
+        }
+        self.workspace.active = index;
+        self.save()
+    }
+
+    fn pane_finished(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Closing the last terminal is what lets the session server exit after it, as it does behind today's window.
+        let tab = tab.to_owned();
+        self.act(window, cx, move |this, _, _| this.close_terminals(&[tab]));
+    }
+
+    /// A window-wide shortcut from boltty-state's table, if this window handles it; the rest go to the pane.
+    fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(action) = chord_of(&event.keystroke).and_then(action_for) else {
+            return;
+        };
+        match action {
+            Action::NewTab => self.act(window, cx, Self::new_tab),
+            Action::NextTab => {
+                let next = (self.workspace.active + 1) % self.workspace.groups.len().max(1);
+                self.act(window, cx, move |this, _, _| this.select_tab(next));
+            }
+            Action::SplitRight => self.act(window, cx, |this, window, cx| {
+                this.split(Axis::Columns, window, cx)
+            }),
+            Action::SplitDown => self.act(window, cx, |this, window, cx| {
+                this.split(Axis::Rows, window, cx)
+            }),
+            Action::ClosePane => self.act(window, cx, Self::close_pane),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let mut bar = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(t::SPACE_6))
+            .h(px(t::TITLE_BAR_HEIGHT))
+            .px(px(t::SPACE_8))
+            .overflow_hidden();
+        let this = cx.entity();
+        for (index, group) in self.workspace.groups.iter().enumerate() {
+            let label = self
+                .status
+                .folders
+                .get(&group.focus)
+                .cloned()
+                .unwrap_or_else(|| format!("Session {}", index + 1));
+            let id = FIRST_TAB_ID + 2 * index as u32;
+            let leaves = group.layout.leaves();
+            let closer = this.clone();
+            let close = Control::new(Kind::IconButtonInRow, id + 1, format!("Close {label}"))
+                .icon(Icon::Close)
+                .on_click(move |window, cx| {
+                    // The tab under the button must not take this click as its own.
+                    cx.stop_propagation();
+                    let leaves = leaves.clone();
+                    closer.update(cx, |this, cx| {
+                        this.act(window, cx, move |this, _, _| this.close_terminals(&leaves));
+                    });
+                });
+            let selecter = this.clone();
+            let tab = Control::new(Kind::Tab, id, label)
+                .checked(index == self.workspace.active)
+                .trailing(self.kit.build(SCREEN, close, window, cx))
+                .on_click(move |window, cx| {
+                    selecter.update(cx, |this, cx| {
+                        this.act(window, cx, move |this, _, _| this.select_tab(index));
+                    });
+                });
+            bar = bar.child(self.kit.build(SCREEN, tab, window, cx));
+        }
+        let adder = this.clone();
+        let new_tab = Control::new(Kind::IconButton, NEW_TAB_ID, "New tab")
+            .icon(Icon::Plus)
+            .on_click(move |window, cx| {
+                adder.update(cx, |this, cx| this.act(window, cx, Self::new_tab));
+            });
+        bar.child(self.kit.build(SCREEN, new_tab, window, cx))
+            .child(self.kit.record().landmark("title-bar", 0))
+            .into_any_element()
+    }
+
+    /// The active tab's split tree: panes and nested splits sharing their parent's room by the split's ratio, the
+    /// pane gap between them.
+    fn panes_area(&self, scale: f32) -> AnyElement {
+        let area = div().flex().flex_1().min_h_0().p(px(t::PANE_MARGIN));
+        let Some(group) = self.workspace.groups.get(self.workspace.active) else {
+            return area.into_any_element();
+        };
+        let mut index = 0;
+        area.child(self.layout_element(&group.layout, 1.0, scale, &mut index))
+            .into_any_element()
+    }
+
+    fn layout_element(
+        &self,
+        layout: &Layout,
+        share: f32,
+        scale: f32,
+        index: &mut u32,
+    ) -> AnyElement {
+        let room = div()
+            .flex()
+            .flex_basis(px(0.0))
+            .flex_grow(share)
+            .min_w_0()
+            .min_h_0();
+        match layout {
+            Layout::Leaf(id) => {
+                // The landmark measures the pane's outer box, border included, so the border is the inner element's.
+                let pane = room
+                    .relative()
+                    .child(
+                        div()
+                            .flex()
+                            .size_full()
+                            .overflow_hidden()
+                            .rounded(px(t::RADIUS_PANE))
+                            .border(px(t::hairline(scale)))
+                            .border_color(paint(self.colors.border, 1.0))
+                            .bg(crate::grid_element::colour(self.palette.background))
+                            .children(self.panes.get(id).map(|pane| pane.0.clone())),
+                    )
+                    .child(self.kit.record().landmark("pane", *index));
+                *index += 1;
+                pane.into_any_element()
+            }
+            Layout::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                let room = match axis {
+                    Axis::Columns => room.flex_row(),
+                    Axis::Rows => room.flex_col(),
+                };
+                let ratio = *ratio as f32;
+                room.gap(px(t::PANE_GAP))
+                    .child(self.layout_element(first, ratio, scale, index))
+                    .child(self.layout_element(second, 1.0 - ratio, scale, index))
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn status_line(&self, scale: f32) -> AnyElement {
+        let colors = &self.colors;
+        let tabs = self.workspace.groups.len();
+        let word = |text: String| div().flex_none().child(text);
+        let count = div()
+            .relative()
+            .flex_none()
+            .child(tabs.to_string())
+            .child(self.kit.record().landmark("status-count", 0));
+        let mut left = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(t::SPACE_16))
+            .child(word("Session 1".into()))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(px(t::SPACE_4))
+                    .child(count)
+                    .child(if tabs == 1 { "tab" } else { "tabs" }),
+            )
+            .child(word(boltty::calm::uptime_label(self.status.uptime_seconds)));
+        if let Some(notice) = &self.notice {
+            left = left.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(paint(colors.err, 1.0))
+                    .child(notice.clone()),
+            );
+        }
+        let mut right = div().flex().flex_none().gap(px(t::SPACE_16)).child(word(
+            if self.status.masking_ready {
+                "masking on"
+            } else {
+                "checking masking"
+            }
+            .into(),
+        ));
+        if !self.post_ai {
+            let agents = self.status.agents;
+            right = right.child(word(format!(
+                "{agents} {}",
+                if agents == 1 { "agent" } else { "agents" }
+            )));
+        }
+        // The landmark measures the whole line, its top line included, so the line is the inner element's border.
+        div()
+            .relative()
+            .flex_none()
+            .h(px(t::STATUS_HEIGHT))
+            .child(
+                div()
+                    .flex()
+                    .size_full()
+                    .items_center()
+                    .gap(px(t::SPACE_16))
+                    .px(px(t::SPACE_12))
+                    .border_t(px(t::hairline(scale)))
+                    .border_color(paint(colors.border, 1.0))
+                    .text_size(px(t::TEXT_STATUS))
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(left)
+                    .child(right),
+            )
+            .child(self.kit.record().landmark("status-line", 0))
+            .into_any_element()
+    }
+
+    /// Placed after everything else: logs the frame, and with a trace how long it took from the start of render to
+    /// the end of this paint.
+    fn frame_end(&mut self) -> AnyElement {
+        let started = self.draw_started.take();
+        let trace = Rc::clone(&self.trace);
+        canvas(
+            |_, _, _| (),
+            move |_, (), _, _| {
+                let mut trace = trace.borrow_mut();
+                if let Some(started) = started {
+                    trace.drawn(started.elapsed().as_micros());
+                }
+                trace.presented();
+            },
+        )
+        .into_any_element()
+    }
+}
+
+impl Render for MainWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.trace.borrow().enabled() {
+            self.draw_started = Some(Instant::now());
+        }
+        self.kit.begin_frame();
+        let scale = window.scale_factor();
+        let title_bar = self.title_bar(window, cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(paint(t::frame(&self.colors), 1.0))
+            .font_family(INTERFACE_FONT_FAMILY)
+            .text_color(paint(self.colors.foreground, 1.0))
+            .capture_key_down(cx.listener(Self::shortcut))
+            .child(title_bar)
+            .child(self.panes_area(scale))
+            .child(self.status_line(scale))
+            .child(self.frame_end())
+            .child(self.kit.record().flush())
+    }
+}
+
+/// The chord a gpui keystroke stands for, in boltty-state's terms; None for a key the table never names.
+pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
+    let modifiers = &keystroke.modifiers;
+    if modifiers.platform || modifiers.function {
+        return None;
+    }
+    let key = match keystroke.key.as_str() {
+        "enter" => Key::Enter,
+        "escape" => Key::Escape,
+        "tab" => Key::Tab,
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "up" => Key::Up,
+        "down" => Key::Down,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        name => {
+            let mut chars = name.chars();
+            match (chars.next(), chars.next()) {
+                (Some(only), None) => Key::Char(only.to_ascii_lowercase()),
+                (Some('f'), Some(_)) => Key::F(name[1..].parse().ok()?),
+                _ => return None,
+            }
+        }
+    };
+    Some(Chord::new(
+        Mods {
+            ctrl: modifiers.control,
+            shift: modifiers.shift,
+            alt: modifiers.alt,
+        },
+        key,
+    ))
+}
+
+/// The interface theme's colours: the settings file's dark theme where it names one, else Graphite, the rulebook's
+/// default.
+pub fn interface_colors(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Result<Colors, String> {
+    let id = if is_set("theme_dark") {
+        config.theme_dark.as_str()
+    } else {
+        "graphite-dark"
+    };
+    boltty_state::themes::builtin(id)
+        .or_else(|_| boltty_state::themes::builtin("graphite-dark"))
+        .map(|theme| theme.colors)
+        .map_err(|e| format!("loading the interface theme: {e}"))
+}
+
+/// One look at the server for the status line and the tab titles. A failed request leaves its part empty: the
+/// window keeps working, and the status line says only what it knows.
+fn read_status(client: &Client, focuses: &[String]) -> Status {
+    let look = client
+        .exchange(3, "look_state", &json!({}))
+        .unwrap_or(Value::Null);
+    let revision = client
+        .workspace_get()
+        .map_or(0, |workspace| workspace.revision);
+    let folders = focuses
+        .iter()
+        .filter_map(|id| {
+            let reply = client
+                .exchange(3, "terminal_cwd", &json!({"tab_id": id}))
+                .ok()?;
+            let name = std::path::Path::new(reply["cwd"].as_str()?)
+                .file_name()?
+                .to_string_lossy()
+                .into_owned();
+            Some((id.clone(), name))
+        })
+        .collect();
+    Status {
+        revision,
+        folders,
+        uptime_seconds: look["uptime_ms"].as_u64().unwrap_or(0) / 1000,
+        masking_ready: look["masking_ready"].as_bool().unwrap_or(false),
+        agents: look["agents"].as_array().map_or(0, Vec::len),
+    }
+}
+
+/// The window's frame trace, shared with its panes.
+pub fn shared_trace(trace: boltty::frame_trace::FrameTrace) -> SharedTrace {
+    Rc::new(RefCell::new(trace))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stroke(text: &str) -> Keystroke {
+        Keystroke::parse(text).expect("a valid keystroke")
+    }
+
+    #[test]
+    fn keystrokes_become_the_tables_chords() {
+        let chord = |text| chord_of(&stroke(text)).map(|chord| chord.label());
+        assert_eq!(chord("ctrl-shift-t").as_deref(), Some("Ctrl+Shift+T"));
+        assert_eq!(chord("ctrl-tab").as_deref(), Some("Ctrl+Tab"));
+        assert_eq!(chord("ctrl-shift-f6").as_deref(), Some("Ctrl+Shift+F6"));
+        assert_eq!(chord("ctrl-=").as_deref(), Some("Ctrl+="));
+        assert_eq!(chord("a").as_deref(), Some("A"));
+        // The Super key is the desktop's: no chord of the table uses it.
+        assert_eq!(chord("super-t"), None);
+        assert_eq!(
+            chord_of(&stroke("ctrl-shift-d")).and_then(action_for),
+            Some(Action::SplitRight)
+        );
+        assert_eq!(chord_of(&stroke("ctrl-d")).and_then(action_for), None);
+    }
+}
