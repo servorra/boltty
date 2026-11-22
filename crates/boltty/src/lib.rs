@@ -1,35 +1,36 @@
-//! Shared application configuration and input state.
-pub mod config;
-pub mod config_xml;
+//! Today's window and its tools. The window-side state lives in `boltty-state` and is re-exported here under the
+//! same paths, so `boltty::config` and the like keep working.
+pub use boltty_state::config;
+pub use boltty_state::config_xml;
 pub mod history_cli;
 pub mod agent_launch;
 pub mod agent_cli;
-pub mod cursor_blink;
+pub use boltty_state::cursor_blink;
 pub mod frame_trace;
 pub mod frame_clock;
-pub mod themes;
-pub mod terminal_schemes;
+pub use boltty_state::themes;
+pub use boltty_state::terminal_schemes;
 pub mod theme_scene;
 pub mod calm;
-pub mod theme_store;
-pub mod theme_runtime;
+pub use boltty_state::theme_store;
+pub use boltty_state::theme_runtime;
 pub mod robot;
 pub mod robot_gate_clock;
-pub mod settings;
+pub use boltty_state::settings;
 pub mod settings_panel;
 #[cfg(test)]
 mod settings_panel_tests;
 pub mod platform;
 pub mod look;
-pub mod clipboard;
+pub use boltty_state::clipboard;
 pub mod scrollback_search;
 pub mod window_tools;
-pub mod mouse;
+pub use boltty_state::mouse;
 pub mod compose;
 pub mod editor;
 pub mod input;
-pub mod command_input;
+pub use boltty_state::command_input;
 pub mod mcp;
-pub mod layout_store;
-pub mod notifications;
+pub use boltty_state::layout_store;
+pub use boltty_state::notifications;
 pub mod session;

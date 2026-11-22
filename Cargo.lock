@@ -734,6 +734,7 @@ dependencies = [
  "boltty-core",
  "boltty-edit",
  "boltty-render",
+ "boltty-state",
  "boltty-syntax",
  "crossterm",
  "libc",
@@ -806,6 +807,20 @@ dependencies = [
  "serde_json",
  "wgpu 30.0.1",
  "winit",
+]
+
+[[package]]
+name = "boltty-state"
+version = "1.7.0"
+dependencies = [
+ "base64 0.23.1",
+ "boltty-api",
+ "boltty-core",
+ "libc",
+ "roxmltree 0.20.0",
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-bash",
 ]
 
 [[package]]
