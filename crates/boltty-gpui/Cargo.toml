@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 boltty = { path = "../boltty" }
+boltty-state = { path = "../boltty-state" }
 boltty-api = { path = "../boltty-api" }
 boltty-core = { path = "../boltty-core" }
 # Our copy of gpui-ce, pinned; never github.com (the copy exists so Boltty builds if upstream goes away).

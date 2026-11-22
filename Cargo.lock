@@ -786,6 +786,7 @@ dependencies = [
  "boltty",
  "boltty-api",
  "boltty-core",
+ "boltty-state",
  "gpui-ce",
  "gpui_ce_platform",
  "serde_json",
