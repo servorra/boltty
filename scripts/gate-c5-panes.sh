@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
 # C5 gate ("New windows open with" One pane | Two panes): prints "PASS: C5 new windows open with one or two panes"
-# or fails. --faults plants five faults and passes only if each is caught by the check it targets.
+# or fails. --faults plants five faults (three on boltty-gpui) and passes only if each is caught by the check it targets.
 # Run under the gate lock: flock /tmp/boltty/.gate.lock scripts/gate-c5-panes.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+# With BOLTTY_BIN (boltty-gpui) the gate drives that binary and today's boltty is not needed.
+if [[ -z ${BOLTTY_BIN:-} ]]; then
+    flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+fi
 if [[ ${1:-} == --faults ]]; then
     declare -A want=([nokey]=P2 [noclick]=S1 [badvalue]=E1 [norestore]=R1 [idle]=I1)
+    faults=(nokey noclick badvalue norestore idle)
+    # boltty-gpui runs P1, P2, E1's pane count and the idle checks; Settings and restore come later.
+    [[ -n ${BOLTTY_BIN:-} ]] && faults=(nokey badvalue idle)
     caught=0
-    for fault in nokey noclick badvalue norestore idle; do
+    for fault in "${faults[@]}"; do
         if out=$(python3 scripts/gate-c5-panes.py --fault "$fault"); then
             echo "FAIL: planted fault $fault was not caught"
         else
@@ -22,7 +28,7 @@ if [[ ${1:-} == --faults ]]; then
             fi
         fi
     done
-    [[ $caught == 5 ]] && { echo 'PASS: C5 gate catches all 5 planted faults'; exit 0; }
+    [[ $caught == "${#faults[@]}" ]] && { echo "PASS: C5 gate catches all ${#faults[@]} planted faults"; exit 0; }
     exit 1
 fi
 exec python3 scripts/gate-c5-panes.py "$@"
