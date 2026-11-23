@@ -5,7 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+# With BOLTTY_BIN (boltty-gpui) the gate drives that binary and today's boltty is not needed.
+if [[ -z ${BOLTTY_BIN:-} ]]; then
+    flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+fi
 if [[ ${1:-} == --faults ]]; then
     caught=0
     for fault in colours ghost aside complete idle classic; do
