@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 
 mod command_bar;
 mod drag;
+mod editors;
 mod floating;
 #[cfg(feature = "test-popover")]
 mod test_popover;
@@ -50,6 +51,7 @@ use crate::{
 };
 use command_bar::{Chips, read_chips};
 use drag::{Drag, Places};
+use editors::Editors;
 use tools::{Tools, ToolsData, ToolsQuery, read_tools};
 
 /// The main window's name in the control record.
@@ -103,6 +105,8 @@ pub struct WindowSetup {
     pub opens_with: u8,
     /// With restore_layout on: the saved layout's file and the session socket, whose startup lock guards each save.
     pub layout_file: Option<(PathBuf, PathBuf)>,
+    /// The editor panes' token colours, from the interface theme.
+    pub syntax: boltty::editor::SyntaxColors,
 }
 
 pub struct MainWindow {
@@ -132,6 +136,7 @@ pub struct MainWindow {
     inputs: Option<SharedInput>,
     /// The floating screen open above the panes, if any.
     popover: Popover,
+    editors: Editors,
     _status: Task<()>,
 }
 
@@ -203,6 +208,7 @@ impl MainWindow {
             tools: Tools::new(setup.tools_open, setup.tools, setup.agent_programs),
             inputs: setup.command_input.then(SharedInput::new),
             popover: Popover::default(),
+            editors: Editors::new(setup.syntax),
             _status: status,
         };
         this.after_change(window, cx);
@@ -288,6 +294,7 @@ impl MainWindow {
         if let Err(message) = self.sync(window, cx) {
             self.notice = Some(message);
         }
+        self.rehome_editors();
         if let Err(message) = self.save_layout() {
             self.notice = Some(message);
         }
@@ -541,7 +548,11 @@ impl MainWindow {
             Action::SplitDown => self.act(window, cx, |this, window, cx| {
                 this.split(Axis::Rows, window, cx)
             }),
-            Action::ClosePane => self.act(window, cx, Self::close_pane),
+            Action::ClosePane => {
+                if !self.close_focused_editor(window, cx) {
+                    self.act(window, cx, Self::close_pane);
+                }
+            }
             Action::ToggleToolsPanel => self.toggle_tools(cx),
             _ => return,
         }
@@ -706,7 +717,7 @@ impl MainWindow {
                     )
                     .child(self.kit.record().landmark("pane", *index));
                 *index += 1;
-                pane.into_any_element()
+                self.editors_beside(id, share, pane.into_any_element(), scale)
             }
             Layout::Split {
                 axis,
