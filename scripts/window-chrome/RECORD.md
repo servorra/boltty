@@ -38,7 +38,7 @@ for a right-click on a pane.
 | Field | Meaning | gpui-ce source (our copy, branch `boltty`, head 2c9b682a7a) |
 |---|---|---|
 | `id` | number, stable from frame to frame | the app's own |
-| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment` | the app's own |
+| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment`, `slider` (G4) | the app's own |
 | `label` | text, empty when none | the app's own |
 | `box` | painted outer box | bounds of an element laid out without a border of its own around the control: `canvas` prepaint bounds (`elements/canvas.rs:10`), already snapped by `LayoutEngine::layout_bounds` (`taffy.rs:630`); multiply by `Window::scale_factor` (`window.rs:3001`) |
 | `hit` | box the pointer hits | `Hitbox.bounds` (`window.rs:971`) from `Window::insert_hitbox` (`window.rs:5558`), rounded to device pixels as `Hitbox::contains_at_scale` does (`window.rs:995`) |
@@ -69,3 +69,34 @@ for a right-click on a pane.
 `whole-pixels` fails when a box has a fractional number. `hit-box` fails when `hit` differs from `box`, or is smaller
 than 24 logical px either way. A record line that is not valid JSON, a control with a `kind` outside the list, or a
 missing field is a failure of the record, named in the gate's output.
+
+## G4 contract: the Settings window
+
+The Settings window writes the screen `settings` (one line per change, like every screen) while it is open. Its
+section switcher is a group of `segment` controls (group `settings-pages`, axis `horizontal`, `checked` on the open
+page); the open page's rows follow as controls. Everything below is new for G4.
+
+- **Screen line**: `settings` adds `"page": NAME` (`General`, `Appearance`, `Terminal`, `Editor`, `Agents`, `History`
+  or `Keys`) and `"scroll": {"top": N, "max": M}` (device px the body is scrolled, and the most it can scroll).
+  `popover` is null; Settings is a window of its own over the main window.
+- **A control per setting**, on a card with the setting's title and description:
+  `switch` (`checked`), `segment` per option (group `row:KEY`, axis `horizontal`, `checked` on the chosen one, `label`
+  the option's text), `field` and `slider`. The control's `label` is the setting's title (a segment's is its option),
+  so a gate finds a row by its words; the row's config key is not in the record, the gate has it from `rows.json`.
+- **`field_text`** (kind `field` only): the text in the field now, as typed, before it is committed. Enter commits,
+  Escape puts the saved text back.
+- **kind `slider`** (Opacity): `value`, `min`, `max` (numbers) next to the usual fields. `box` is the whole control; a
+  click at a fraction of its width sets `min + fraction x (max - min)`, arrows move it by a step.
+- **`visible`** (every control of the `settings` screen): true when the control's whole box is inside the body (below
+  the header, above the panel's bottom edge). A control scrolled out still has its line, with the box it would have,
+  and `visible: false`; Tab to it scrolls it into view. A gate scrolls with the wheel (X buttons 4 and 5) and reads again.
+- **`error-banner` landmark**: `{"record":"landmark","name":"error-banner","index":0,"box":[x,y,w,h],"text":TEXT}`;
+  the box is `[0,0,0,0]` and `text` empty when no banner is shown. `text` is the words on screen, such as
+  `config.xml line 4: unexpected end of element`. Landmarks may carry `text` from now on.
+- **Landmarks for the design gate**: `settings-panel` (outer box of the Settings window), `settings-header` (the whole
+  header row including its bottom divider), `settings-tab-pill` (the section switcher's fill), `settings-group-label`
+  (the label's text line box, `index` in reading order), `settings-card` (outer box of each card, with its border,
+  `index` in reading order), `settings-card-title` and `settings-card-description` (the text line boxes of card
+  `index`). Cards scrolled out of the body keep their landmark with the box they would have.
+- **Checked by the gates**: `settings-*` rows of `gate-design-tokens.py`, every page in `gate-controls.py`, and the
+  config round trip `config-roundtrip` (`gate-controls.py`, `scripts/settings/rows.json`).
