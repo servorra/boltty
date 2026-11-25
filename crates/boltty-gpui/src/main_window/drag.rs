@@ -10,7 +10,7 @@ use boltty_core::layout::{Axis, Layout};
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Styled, Window, canvas, div, px,
+    Div, Styled, Window, canvas, deferred, div, px,
 };
 
 use super::MainWindow;
@@ -29,6 +29,8 @@ pub(super) enum Drag {
         /// The split's box and the least room each side needs, in logical pixels along the axis.
         area: Bounds<Pixels>,
         least: (f32, f32),
+        /// The divider's own width along the axis: one device pixel.
+        divider: f32,
     },
     /// The tab first pressed at `index`, now at `at`; `moved` once it has gone past the threshold.
     Tab {
@@ -84,9 +86,9 @@ fn measure(store: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
 
 /// The ratio that puts a divider under the pointer: the first child's share of the split's room once the divider's own
 /// width is taken out, kept so each side has at least its least room.
-pub(super) fn ratio_at(pointer: f32, start: f32, length: f32, least: (f32, f32)) -> f64 {
-    let room = (length - t::PANE_GAP).max(1.0);
-    let first = (pointer - start - t::PANE_GAP / 2.0)
+pub(super) fn ratio_at(pointer: f32, start: f32, length: f32, least: (f32, f32), divider: f32) -> f64 {
+    let room = (length - divider).max(1.0);
+    let first = (pointer - start - divider / 2.0)
         .min(room - least.1)
         .max(least.0)
         .clamp(0.0, room);
@@ -100,8 +102,8 @@ pub(super) fn slot_at(pointer: f32, tabs: &[Bounds<Pixels>]) -> usize {
         .unwrap_or(0)
 }
 
-/// The least room a subtree needs along an axis: its minimum cells, each pane's padding, and the gaps between panes.
-fn least_room(layout: &Layout, axis: Axis, cell: (f32, f32)) -> f32 {
+/// The least room a subtree needs along an axis: its minimum cells, each pane's padding, and the dividers between panes.
+fn least_room(layout: &Layout, axis: Axis, cell: (f32, f32), divider: f32) -> f32 {
     let (columns, rows) = layout.minimum_size();
     let panes_across = panes_along(layout, axis) as f32;
     let (cells, size) = match axis {
@@ -110,7 +112,7 @@ fn least_room(layout: &Layout, axis: Axis, cell: (f32, f32)) -> f32 {
     };
     cells as f32 * size
         + panes_across * 2.0 * crate::grid_element::PANE_PADDING
-        + (panes_across - 1.0) * t::PANE_GAP
+        + (panes_across - 1.0) * divider
 }
 
 /// How many panes a subtree puts side by side along an axis.
@@ -145,19 +147,36 @@ fn split_at<'a>(layout: &'a Layout, path: &[bool]) -> Option<&'a Layout> {
 }
 
 impl MainWindow {
-    /// The divider between a split's two children: the pane gap, which the pointer drags.
-    pub(super) fn divider(path: Vec<bool>, axis: Axis, cx: &mut Context<Self>) -> AnyElement {
-        let bar = match axis {
+    /// A hairline in the border colour across the window, or down it: the edge between two flush neighbours.
+    pub(super) fn hairline(&self, axis: Axis, scale: f32) -> Div {
+        let line = div().flex_none().bg(super::paint(self.colors.border, 1.0));
+        match axis {
+            Axis::Columns => line.w(px(t::hairline(scale))).h_full(),
+            Axis::Rows => line.h(px(t::hairline(scale))).w_full(),
+        }
+    }
+
+    /// The divider between a split's two children: a hairline, which the pointer drags anywhere within the hit width
+    /// around it. The hit strip is drawn last, over the panes on either side, so it takes the press before they do.
+    pub(super) fn divider(&self, path: Vec<bool>, axis: Axis, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+        let line = t::hairline(scale);
+        let overhang = px(-(t::DIVIDER_HIT_WIDTH - line) / 2.0);
+        let hit = match axis {
             Axis::Columns => div()
-                .w(px(t::PANE_GAP))
-                .h_full()
+                .top_0()
+                .bottom_0()
+                .left(overhang)
+                .w(px(t::DIVIDER_HIT_WIDTH))
                 .cursor(CursorStyle::ResizeLeftRight),
             Axis::Rows => div()
-                .h(px(t::PANE_GAP))
-                .w_full()
+                .left_0()
+                .right_0()
+                .top(overhang)
+                .h(px(t::DIVIDER_HIT_WIDTH))
                 .cursor(CursorStyle::ResizeUpDown),
         };
-        bar.flex_none()
+        let hit = hit
+            .absolute()
             .id((
                 "divider",
                 path.iter()
@@ -165,15 +184,18 @@ impl MainWindow {
             ))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    this.start_divider(path.clone(), axis, cx);
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    this.start_divider(path.clone(), axis, t::hairline(window.scale_factor()), cx);
                     cx.stop_propagation();
                 }),
-            )
+            );
+        self.hairline(axis, scale)
+            .relative()
+            .child(deferred(hit))
             .into_any_element()
     }
 
-    fn start_divider(&mut self, path: Vec<bool>, axis: Axis, cx: &mut Context<Self>) {
+    fn start_divider(&mut self, path: Vec<bool>, axis: Axis, divider: f32, cx: &mut Context<Self>) {
         let Some(area) = self.places.splits.borrow().get(&path).copied() else {
             return;
         };
@@ -191,14 +213,15 @@ impl MainWindow {
             .find_map(|pane| pane.0.read(cx).cell_size())
             .unwrap_or(super::FALLBACK_CELL);
         let least = (
-            least_room(first, axis, cell),
-            least_room(second, axis, cell),
+            least_room(first, axis, cell, divider),
+            least_room(second, axis, cell, divider),
         );
         self.drag = Some(Drag::Divider {
             path,
             axis,
             area,
             least,
+            divider,
         });
         cx.notify();
     }
@@ -226,6 +249,7 @@ impl MainWindow {
                 axis,
                 area,
                 least,
+                divider,
             }) => {
                 let (pointer, start, length) = match axis {
                     Axis::Columns => (position.x, area.origin.x, area.size.width),
@@ -236,6 +260,7 @@ impl MainWindow {
                     f32::from(start),
                     f32::from(length),
                     *least,
+                    *divider,
                 );
                 if let Some(group) = self.workspace.groups.get_mut(active)
                     && group.layout.set_ratio(path, ratio).is_ok()
@@ -329,18 +354,19 @@ mod tests {
 
     #[test]
     fn a_divider_follows_the_pointer_within_each_sides_least_room() {
-        // A split 1008 px wide holds 1000 px of panes and the 8 px divider; the first side's width in whole pixels.
+        // A split 1002 px wide holds 1000 px of panes and the 2 px divider (one device pixel at scale 0.5 would be
+        // smaller than any real one, so 2 keeps the half exact); the first side's width in whole pixels.
         let first = |pointer: f32, start: f32, least: (f32, f32)| {
-            (ratio_at(pointer, start, 1008.0, least) * 1000.0).round()
+            (ratio_at(pointer, start, 1002.0, least, 2.0) * 1000.0).round()
         };
-        // The pointer at 504 puts the divider's middle there: 500 px to the first side.
-        assert_eq!(first(504.0, 0.0, (0.0, 0.0)), 500.0);
-        assert_eq!(first(254.0, 0.0, (0.0, 0.0)), 250.0);
+        // The pointer at 501 puts the divider's middle there: 500 px to the first side.
+        assert_eq!(first(501.0, 0.0, (0.0, 0.0)), 500.0);
+        assert_eq!(first(251.0, 0.0, (0.0, 0.0)), 250.0);
         // Each side keeps its least room: 200 px first, 300 px second.
         assert_eq!(first(10.0, 0.0, (200.0, 300.0)), 200.0);
         assert_eq!(first(990.0, 0.0, (200.0, 300.0)), 700.0);
         // The split's own start counts.
-        assert_eq!(first(604.0, 100.0, (0.0, 0.0)), 500.0);
+        assert_eq!(first(601.0, 100.0, (0.0, 0.0)), 500.0);
     }
 
     #[test]
@@ -358,11 +384,11 @@ mod tests {
     fn the_least_room_counts_cells_padding_and_gaps() {
         let leaf = |id: &str| Layout::leaf(id);
         // Two panes side by side: 17 columns (the layout counts one cell for its divider) of 10 px, two panes' 2 x 12 px
-        // of padding, one 8 px gap: 170 + 48 + 8.
+        // of padding, one 1 px divider: 170 + 48 + 1.
         let pair = Layout::branch(Axis::Columns, leaf("a"), leaf("b"));
-        assert_eq!(least_room(&pair, Axis::Columns, (10.0, 20.0)), 226.0);
+        assert_eq!(least_room(&pair, Axis::Columns, (10.0, 20.0), 1.0), 219.0);
         // Stacked, they need one pane's columns across: 8 x 10 + 24.
         let stack = Layout::branch(Axis::Rows, leaf("a"), leaf("b"));
-        assert_eq!(least_room(&stack, Axis::Columns, (10.0, 20.0)), 104.0);
+        assert_eq!(least_room(&stack, Axis::Columns, (10.0, 20.0), 1.0), 104.0);
     }
 }
