@@ -19,7 +19,9 @@ M3: block headers never cover text (Classic input, one pane, the harness's promp
   H1 headers-drawn      the record has at least two nonzero "meta-text" landmarks (the block headers), so H2 cannot
                         pass by drawing none.
   H2 headers-clear      no header box overlaps a row of the grid that holds text (prompt, command or output: every
-                        nonblank line of the server's screen), within the grid's columns. A header may sit on a row of
+                        nonblank line of the server's screen), within the grid's columns. Row N is drawn from
+                        pane-text's top + row_tops[N] (the landmark's field: rows below a header sit lower) to that
+                        plus one row height; a text row with no row_tops entry fails H2. A header may sit on a row of
                         its own or in a gutter outside the grid's columns, as docs/terminal.md's blocks expect
                         (usability report M3: "each block's header ... sits on its own line or in a gutter"). One
                         device pixel at the top and bottom of each row is allowed for rounding.
@@ -174,6 +176,11 @@ def landmark(win, name, index=0):
     return win.landmark_box(name, index)
 
 
+def landmark_line(win, name, index=0):
+    """The last line written for landmark `name`, with every field it carries ({} when none was written)."""
+    return win.landmark_lines(name).get(index) or {}
+
+
 def shown(box):
     return bool(box) and box != ABSENT
 
@@ -247,12 +254,26 @@ def m3(win, path):
         return
     left, top, width, row_height = text
     right = left + width
+    # Space between command blocks pushes the rows below a header down, so each row's drawn top comes from the
+    # landmark's row_tops (RECORD.md), not from top + row * row_height.
+    row_tops = landmark_line(win, "pane-text").get("row_tops") or []
+    lines = screen["lines"]
+    missing = [
+        row for row, line in enumerate(lines) if line.strip() and row >= len(row_tops)
+    ]
+    if missing:
+        check(
+            "H2",
+            False,
+            f"the pane-text landmark gives no drawn top (row_tops, {len(row_tops)} entries) for text row(s) {missing}",
+        )
+        return
     covered = []
-    for row, line in enumerate(screen["lines"]):
+    for row, line in enumerate(lines):
         if not line.strip():
             continue
-        band_top = top + row * row_height + ROW_SLACK
-        band_bottom = top + (row + 1) * row_height - ROW_SLACK
+        band_top = top + row_tops[row] + ROW_SLACK
+        band_bottom = top + row_tops[row] + row_height - ROW_SLACK
         for x, y, w, h in headers:
             if y < band_bottom and y + h > band_top and x < right and x + w > left:
                 covered.append((row, line[:30], [x, y, w, h]))
@@ -467,7 +488,9 @@ def m6(win, path):
         for pane in (a, b, c):
             put_focus(pane)
             if not wait_for(lambda: focus(win) == pane, FOCUS_SECONDS):
-                wrong.append(f"clicked {names[pane]}, server focus {names.get(focus(win), focus(win))}")
+                wrong.append(
+                    f"clicked {names[pane]}, server focus {names.get(focus(win), focus(win))}"
+                )
         check("F6", not wrong, "; ".join(wrong))
 
     steps = [

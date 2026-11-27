@@ -10,11 +10,12 @@ its own config.xml. Pane text, the rows the view shows, the cursor and the comma
 server's owner API (screen v4, list_blocks v1): `screen` gives the history and the rows visible at the current
 scroll position, so "the view" below is what the pane shows, not the window's pixels.
 
-The prompt P, the same text for fish and bash (bash ends it in "$ " instead of "> "), 58 characters, wider than the
-pane gets in some steps below, so it has to wrap or be shortened there:
+The prompt P, the same text for fish and bash (bash ends it in "$ " instead of "> "), 90 characters: it fits the
+pane at the start width (97 columns) and is wider than the pane in some steps below, so it has to wrap or be
+shortened there:
 
-  fish   gate-b1@prompt-host /gate/a/rather/long/prompt/path (b1)>
-  bash   gate-b1@prompt-host /gate/a/rather/long/prompt/path (b1)$
+  fish   gate-b1@prompt-host /gate/a/rather/long/prompt/path/that/keeps/going/on/for/a/while (b1)>
+  bash   gate-b1@prompt-host /gate/a/rather/long/prompt/path/that/keeps/going/on/for/a/while (b1)$
 
 W(text) is the text with every space and line break taken out, so a row break from reflow does not count.
 
@@ -24,7 +25,9 @@ start width. Then the pane's width is changed eight times, each step one of:
   window narrower (700 px wide), window back (1200 px), zoom in (Ctrl+= three times), zoom out (Ctrl+- three
   times), tools panel off (Ctrl+Shift+B), tools panel on (Ctrl+Shift+B), split right (Ctrl+Shift+D), split
   closed (Ctrl+Shift+W).
-Each step must change the pane's column count within 3 s (else the step proved nothing and the check fails).
+Each step must change the pane's column count within 3 s (else the step proved nothing and the check fails), and at
+least one step must leave the pane narrower than P (else no drawing of the prompt had to change, and the check fails
+for that reason).
 Expected within 3 s after each step, W(pane text) holds W(P) + "echob1-ready" exactly once, followed directly by
 "b1-ready" and then a rest R that is one drawing of the prompt:
   bash: R == W(P).
@@ -109,7 +112,7 @@ ONLY = arg("--only")
 
 FISH = shutil.which("fish") or "/usr/bin/fish"
 BASH = "/bin/bash"
-PROMPT_BODY = "gate-b1@prompt-host /gate/a/rather/long/prompt/path (b1)"
+PROMPT_BODY = "gate-b1@prompt-host /gate/a/rather/long/prompt/path/that/keeps/going/on/for/a/while (b1)"
 FISH_PROMPT = PROMPT_BODY + "> "
 BASH_PROMPT = PROMPT_BODY + "$ "
 B2_FISH_PROMPT = "b2> "
@@ -234,6 +237,7 @@ def width_check(number, win, prompt, shortens):
             f"at the start width: {junk_free(win, pane, prompt, shortens)}",
         )
         return
+    narrowest = cols(win, pane)
     for name, step in WIDTH_STEPS:
         before = cols(win, pane)
         step(win)
@@ -245,6 +249,7 @@ def width_check(number, win, prompt, shortens):
                 f"step {name!r} did not change the pane's width ({before} columns)",
             )
             return
+        narrowest = min(narrowest, cols(win, pane))
         time.sleep(SETTLE_SECONDS)
         if not wait_for(
             lambda: junk_free(win, pane, prompt, shortens) is None, WIDTH_SECONDS
@@ -257,6 +262,14 @@ def width_check(number, win, prompt, shortens):
                     f"after {name!r} ({before} -> {cols(win, pane)} columns): {why}",
                 )
                 return
+    if narrowest >= len(prompt):
+        check(
+            number,
+            False,
+            f"no step made the pane narrower than the {len(prompt)}-character prompt (narrowest {narrowest} "
+            "columns), so no drawing of it had to change",
+        )
+        return
     if len(pane_ids(win)) != 1:
         check(
             number,

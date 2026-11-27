@@ -16,6 +16,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - A command that wraps in a narrow pane is no longer split by its block header.
 - Classic input gives every block header a row of its own, so long commands are no longer drawn under it.
 - A block header's folder is cut at the pane's edge instead of running into the next pane.
+- Widening a pane at a bash prompt that wraps over two rows no longer draws the new prompt over the output above
+  it: Boltty keeps the cursor on its row of the emptied prompt, where readline expects it.
 - The folder, branch and shell chips under a pane shrink with an ellipsis instead of pushing the agent controls out
   of the pane.
 - Post-AI mode applies as soon as it is switched in Settings: the agent controls go and the server's policy
@@ -44,3 +46,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 ### Changed
 
 - Settings has no Blocks row until the new window draws card-style blocks; a block_style in the file is kept.
+
+### Checks
+
+- The themes gate finds its coloured terminal sample by its pixels, since block headers in Classic input now have
+  rows of their own.

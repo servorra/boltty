@@ -721,22 +721,24 @@ impl Terminal {
             }
         }
     }
-    /// Empties the cursor's logical line and everything below it and puts the cursor at the line's start, for a
-    /// shell that draws its prompt line again after a resize (`redraw=1` on its A mark). Such a shell returns to
-    /// the start of the row the cursor is on and draws from there; left to reflow, a re-wrapped prompt puts the
-    /// cursor on another row of it (or pushes its first rows into the history), and the rest of the old drawing
-    /// stays beside the new one. Emptied first, there is nothing to re-wrap and the shell draws on a clean line.
+    /// Empties the cursor's logical line and everything below it, for a shell that draws its prompt line again after
+    /// a resize (`redraw=1` on its A mark). Left to reflow, the old drawing would be re-wrapped (or pushed into the
+    /// history) and stay beside the shell's new one; emptied first, there is nothing to re-wrap. The cursor stays on
+    /// its row of the line, column 0: readline goes back to the line's first row by moving up as many rows as it
+    /// put the cursor below it, and from the first row it would move into the output above.
     fn clear_prompt_line(&mut self) {
         let grid = self.term.grid();
         let last = Column(self.size.1.saturating_sub(1));
         let oldest = -i32::try_from(grid.history_size()).unwrap_or(i32::MAX);
-        let mut line = grid.cursor.point.line.0;
+        let cursor = grid.cursor.point.line.0;
+        let mut line = cursor;
         while line > oldest && grid[Point::new(Line(line - 1), last)].flags.contains(Flags::WRAPLINE) {
             line -= 1;
         }
         // A line that began in the history is cleared from the top of the screen down.
-        let row = line.max(0) + 1;
-        self.processor.advance(&mut self.term, format!("\x1b[{row};1H\x1b[J").as_bytes());
+        let first = line.max(0) + 1;
+        let row = cursor.max(0) + 1;
+        self.processor.advance(&mut self.term, format!("\x1b[{first};1H\x1b[J\x1b[{row};1H").as_bytes());
     }
     /// A prompt that starts at column 0 starts a logical line of its own. After output with no line break, fish
     /// pads the line with blanks until it wraps and draws its prompt on the wrapped row (PROMPT_SP), which leaves

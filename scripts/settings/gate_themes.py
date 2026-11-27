@@ -27,7 +27,9 @@ How the window's colours are measured (worked out on today's window, 2026-11-25,
 catppuccin-mocha and paper-light at start-up): a pixel of the pane's own background, 30 px in from the pane
 landmark's bottom right corner, equals the active theme's `background` token (within PIXEL_TOLERANCE), or
 terminal_colors' background where it is set; a cell printed with `printf '\\033[41m          \\033[0m'` (ANSI
-background 1) equals the active ANSI colour 1. Every expected colour below comes from assets/themes/*.json,
+background 1) equals the active ANSI colour 1. That sample is found in the pixels, as the lowest run of one colour
+at least eight cells long in the pane, since block headers take rows of their own in Classic mode and a row number
+does not say where the sample is drawn. Every expected colour below comes from assets/themes/*.json,
 assets/terminal-schemes/schemes.json or the theme files the gate writes. "Within 2 s" is LIVE_SECONDS.
 
 The window starts with theme "dark", theme_dark graphite-dark, theme_light graphite-light and one theme of the user's,
@@ -93,6 +95,8 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import numpy as np
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -289,17 +293,26 @@ def pane_background(win):
 
 
 def ansi1_cell(win):
-    """The pixel of the ANSI-background-1 cell the gate printed: column 5 of the row under its printf command."""
+    """The colour of the newest ANSI-background-1 sample the gate printed (ten cells of `\\033[41m`): the lowest
+    horizontal run in the pane, at least eight cells long, of one colour that is not the pane's background. Found in
+    the pixels rather than from a row number, because block headers in Classic mode take rows of their own."""
     pane = win.panes()[0]
-    screen = win.owner.call(4, "screen", tab_id=pane, history_offset=0, history_limit=1)
-    rows = [i for i, line in enumerate(screen["lines"]) if "printf" in line and "41m" in line]
-    if not rows:
-        raise Fail("the ANSI 1 sample is not on the screen")
-    row = rows[-1] + 1
-    left, top, width, height = landmark(win, "pane-text")
-    cell = width / screen["cols"]
-    return win.shot("ansi1")[int(top + row * height + height / 2), int(left + 5.5 * cell)].tolist()
-
+    columns = win.owner.call(4, "screen", tab_id=pane, history_offset=0, history_limit=1)["cols"]
+    least = int(8 * landmark(win, "pane-text")[2] / columns)
+    x, y, w, h = landmark(win, "pane")
+    region = win.shot("ansi1")[y : y + h, x : x + w].astype(int)
+    background = region[h - 30, w - 30]
+    for row in range(h - 1, -1, -1):
+        line = region[row]
+        coloured = np.abs(line - background).max(axis=1) > 40
+        if coloured.sum() < least:
+            continue
+        # Runs of one colour: a new run starts wherever a pixel differs from the one before it.
+        starts = np.concatenate(([0], np.flatnonzero(np.abs(np.diff(line, axis=0)).max(axis=1) > 2) + 1, [w]))
+        for start, end in zip(starts[:-1], starts[1:]):
+            if end - start >= least and coloured[start]:
+                return line[start].tolist()
+    raise Fail("no ANSI 1 sample found in the pane")
 
 def settings_line(win):
     return win.screen("settings") or {}

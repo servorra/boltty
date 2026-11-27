@@ -96,8 +96,8 @@ fn anchors_survive_the_alternate_screen() {
 #[test]
 fn a_redrawing_prompt_is_cleared_on_resize() {
     // A 58-character prompt at 80 columns, then 40: reflow puts it on two rows with the cursor on the second.
-    // With `redraw=1` the line is emptied and the cursor goes to its start, where the shell's own redraw (from the
-    // start of the cursor's row) puts one whole prompt; nothing reaches the history. Without it the prompt stays,
+    // With `redraw=1` the line is emptied with the cursor kept on its row of it (the first, as the prompt fitted on
+    // one row), where the shell's own redraw puts one whole prompt; nothing reaches the history. Without it the prompt stays,
     // re-wrapped: alacritty's reflow keeps the cursor on its screen row, so the first 40 columns go to the history.
     let prompt = "p".repeat(58);
     let mut redrawing = Terminal::new(3, 80);
@@ -148,4 +148,20 @@ fn a_prompt_after_padding_keeps_its_column_across_a_resize() {
     let (row, column) = snapshot.cursor.expect("a cursor");
     assert_eq!(column, 2);
     assert_eq!(terminal.screen_text()[row].trim_end(), ">");
+}
+
+#[test]
+fn readline_redraws_a_two_row_prompt_without_touching_the_output() {
+    // An output row, then a 30-character prompt at 20 columns: two rows, the cursor on the second (readline's row
+    // 1). Widened to 40, readline redraws as `_rl_redisplay_after_sigwinch` does: CR, clear to the end of the row,
+    // one row up (back to its row 0), the prompt. Worked out by hand: the cursor stays on its row of the emptied
+    // line, so the move up lands on the prompt's first row and "out" is kept; from the first row it would land on
+    // "out" and draw over it.
+    let prompt = "p".repeat(30);
+    let mut terminal = Terminal::new(5, 20);
+    terminal.feed("shell", format!("out\r\n\x1b]133;A;redraw=1\x07{prompt}\x1b]133;B\x07").as_bytes());
+    terminal.resize(5, 40);
+    terminal.feed("shell", format!("\r\x1b[K\x1b[1A{prompt}").as_bytes());
+    let rows: Vec<String> = terminal.screen_text().iter().map(|row| row.trim_end().to_owned()).collect();
+    assert_eq!(rows, ["out".to_owned(), prompt, String::new(), String::new(), String::new()]);
 }
