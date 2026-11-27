@@ -260,7 +260,7 @@ impl MainWindow {
     }
 
     /// Reads the panel's data at once, so a choice shows in the next frame rather than at the next look.
-    fn read_now(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn read_now(&mut self, cx: &mut Context<Self>) {
         let focused = self
             .workspace
             .groups

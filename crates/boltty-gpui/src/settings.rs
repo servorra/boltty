@@ -489,6 +489,12 @@ impl SettingsWindow {
         }
     }
 
+    /// Shows a problem in the banner until the next change succeeds: for a setting the file took but the window
+    /// could not apply.
+    pub fn set_problem(&mut self, problem: String) {
+        self.problem = Some(problem);
+    }
+
     /// Looks at the settings file for a change made outside the window. `Some` with the settings before and
     /// after when it holds new valid settings; the bool is true when anything Settings shows changed.
     pub fn poll(&mut self) -> (Option<(Config, Config)>, bool) {

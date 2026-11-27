@@ -88,6 +88,7 @@ pub enum Faults {
     SideWidth,
     TabSwitchUnsaved,
     SettingsButtonDead,
+    PostAiIgnored,
 }
 
 impl Faults {
@@ -108,6 +109,7 @@ impl Faults {
             "side-width" => Self::SideWidth,
             "tab-switch-unsaved" => Self::TabSwitchUnsaved,
             "settings-button-dead" => Self::SettingsButtonDead,
+            "post-ai-ignored" => Self::PostAiIgnored,
             _ => Self::None,
         }
     }
@@ -191,6 +193,12 @@ impl Faults {
     /// The title bar's Settings button that draws as always but does nothing when clicked.
     pub fn settings_button_dead(self) -> bool {
         self == Self::SettingsButtonDead
+    }
+
+    /// A Post-AI change in the settings that is written to the file but not applied to the open window, so its
+    /// agent controls stay as they were.
+    pub fn post_ai_ignored(self) -> bool {
+        self == Self::PostAiIgnored
     }
 
     fn hit(self, painted: DeviceBox) -> DeviceBox {

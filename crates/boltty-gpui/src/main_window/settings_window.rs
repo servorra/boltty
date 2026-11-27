@@ -8,11 +8,13 @@ use std::rc::Rc;
 use boltty::config::Config;
 use boltty_state::keys::{Action, action_for};
 use gpui::{AnyElement, Context, KeyDownEvent, Window};
+use serde_json::json;
 
-use super::{MainWindow, SCREEN as MAIN_SCREEN, chord_of, interface_theme};
+use super::{MainWindow, SCREEN as MAIN_SCREEN, chord_of, interface_theme, tools::ToolsData};
 use crate::{
     controls::{Control, Kind},
     icons::Icon,
+    request_log,
     settings::{Changes, Host, KeyOutcome, Request},
 };
 
@@ -153,9 +155,13 @@ impl MainWindow {
         }
     }
 
-    /// Applies new settings to the open window, as today's window does live: the tabs along the top or down the
-    /// side and their grouping, the tools panel, animations, and the interface theme of the window's chrome.
+    /// Applies new settings to the open window, as today's window does live: Post-AI mode, the tabs along the top
+    /// or down the side and their grouping, the tools panel, animations, and the interface theme of the window's
+    /// chrome.
     pub(super) fn apply_config(&mut self, before: &Config, after: &Config, cx: &mut Context<Self>) {
+        if after.post_ai != before.post_ai && !self.kit.record().faults().post_ai_ignored() {
+            self.apply_post_ai(after.post_ai, cx);
+        }
         if after.tab_style != self.tab_style {
             self.tab_style = after.tab_style;
             self.side.folded = false;
@@ -181,5 +187,26 @@ impl MainWindow {
             }
         }
         cx.notify();
+    }
+
+    /// Asks the session server for Post-AI mode on or off and follows its answer: the agent controls (each pane's
+    /// agent access switch and Agent button, the tools panel's Agents tool, the status line's agent count) go
+    /// away or come back with it. The server has the last word: one started with --post-ai keeps it on, which
+    /// Settings' banner then says, as today's window does.
+    fn apply_post_ai(&mut self, requested: bool, cx: &mut Context<Self>) {
+        match request_log::exchange(&self.client, 4, "post_ai", &json!({"enabled": requested})) {
+            Ok(reply) => {
+                // A reply without the flag is read as Post-AI on: hiding agent controls is the safe mistake.
+                self.post_ai = reply["post_ai"].as_bool().unwrap_or(true);
+                if !requested && self.post_ai {
+                    self.settings
+                        .set_problem("The server keeps Post-AI on until restarted.".into());
+                }
+            }
+            Err(error) => self.notice = Some(format!("Post-AI mode: {}", error.message)),
+        }
+        // The panel's data was read for the tools offered before; read it again for the tools offered now.
+        self.status.tools = ToolsData::default();
+        self.read_now(cx);
     }
 }
