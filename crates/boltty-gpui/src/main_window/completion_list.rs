@@ -18,7 +18,7 @@ use gpui::{
 use super::MainWindow;
 use crate::{
     control_look::paint,
-    controls::{Control, Group, INTERFACE_FONT_FAMILY, Kind},
+    controls::{Control, Group, Kind, interface_font},
     popover::{Area, Opener, Placement},
     tokens as t,
 };
@@ -182,7 +182,7 @@ impl MainWindow {
             .py(px(t::SPACE_6))
             .border_t(px(t::hairline(window.scale_factor())))
             .border_color(paint(self.colors.border, 1.0))
-            .font_family(INTERFACE_FONT_FAMILY)
+            .font_family(interface_font())
             .text_size(px(t::TEXT_STATUS))
             .text_color(paint(self.colors.muted_foreground, 1.0))
             .child(FOOTER);

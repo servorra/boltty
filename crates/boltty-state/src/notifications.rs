@@ -61,9 +61,11 @@ impl NotificationTracker {
         self.tabs.retain(|id, _| ids.contains(id));
     }
 
-    /// Poll owner-only metadata, without transferring terminal text or output.
-    pub fn poll_client(&mut self, client: &boltty_api::Client, ids: &[String], threshold: u64, window_focused: bool, focused: Option<&str>) -> Result<(), String> {
+    /// Poll owner-only metadata, without transferring terminal text or output. Sends a desktop
+    /// notification for each eligible completion and returns them, so a window can show them too.
+    pub fn poll_client(&mut self, client: &boltty_api::Client, ids: &[String], threshold: u64, window_focused: bool, focused: Option<&str>) -> Result<Vec<Notification>, String> {
         self.retain(ids);
+        let mut sent = Vec::new();
         for id in ids {
             let mut after = self.cursor(id);
             let mut reset = false;
@@ -81,14 +83,14 @@ impl NotificationTracker {
                     Err(e) => return Err(e.message),
                 };
                 let more = page["has_more"].as_bool().ok_or("invalid block event page")?;
-                for notice in self.poll(id, &page, threshold, window_focused, focused) { notice.send(); }
+                for notice in self.poll(id, &page, threshold, window_focused, focused) { notice.send(); sent.push(notice); }
                 if !more { break; }
                 let next = page["next_after"].as_str().ok_or("missing block event cursor")?.to_owned();
                 if after.as_deref() == Some(&next) { return Err("block event cursor did not advance".into()); }
                 after = Some(next);
             }
         }
-        Ok(())
+        Ok(sent)
     }
 
     /// Pure deterministic decision: does not spawn helpers or read a clock.

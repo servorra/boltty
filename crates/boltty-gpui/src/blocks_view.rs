@@ -20,7 +20,7 @@ use std::sync::Arc;
 use crate::{
     control_look::paint,
     control_record::ControlRecord,
-    controls::INTERFACE_FONT_FAMILY,
+    controls::interface_font,
     grid_element::{Metrics, TextSettings, colour},
     palette::Palette,
     tokens as t,
@@ -154,7 +154,7 @@ pub fn shown(snapshot: &TerminalSnapshot, view: &Value, now_ms: i64, home: Optio
 }
 
 fn meta_runs(text: &str, color: gpui::Hsla) -> Vec<TextRun> {
-    let mut face = font(INTERFACE_FONT_FAMILY);
+    let mut face = font(interface_font());
     face.features = tabular_digits();
     vec![TextRun {
         len: text.len(),
@@ -325,7 +325,7 @@ pub fn overlay(shown: &Shown, m: Metrics, look: &Look) -> AnyElement {
             .h(logical(height))
             .flex()
             .items_center()
-            .font_family(INTERFACE_FONT_FAMILY)
+            .font_family(interface_font())
             .font_features(tabular_digits())
             .text_size(px(t::TEXT_META))
             .whitespace_nowrap()
@@ -420,7 +420,7 @@ fn sticky_line(sticky: &StickyLine, m: Metrics, look: &Look) -> AnyElement {
                 .child(
                     div()
                         .flex_none()
-                        .font_family(INTERFACE_FONT_FAMILY)
+                        .font_family(interface_font())
                         .font_features(tabular_digits())
                         .text_size(px(t::TEXT_META))
                         .text_color(paint(look.colors.muted_foreground, 1.0))

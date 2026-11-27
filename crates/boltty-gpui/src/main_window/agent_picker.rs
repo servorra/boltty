@@ -20,7 +20,7 @@ use serde_json::json;
 use super::{MainWindow, SCREEN, TOOLS_TOGGLE_ID, chord_of};
 use crate::{
     control_look::paint,
-    controls::{Control, Group, INTERFACE_FONT_FAMILY, Kind},
+    controls::{Control, Group, Kind, interface_font},
     icons::Icon,
     popover::{Opener, Placement},
     tokens as t,
@@ -59,6 +59,12 @@ impl AgentTools {
             pending: None,
             opened: None,
         }
+    }
+
+    /// Whether the next pane started for an agent gets agent access, after the config changed it; panes already
+    /// started keep theirs.
+    pub(super) fn set_access(&mut self, access: bool) {
+        self.access = access;
     }
 }
 
@@ -422,7 +428,7 @@ impl MainWindow {
             .flex()
             .flex_col()
             .w(px(t::PALETTE_WIDTH))
-            .font_family(INTERFACE_FONT_FAMILY)
+            .font_family(interface_font())
             .child(input)
             .child(rows)
             .child(footer);

@@ -80,7 +80,10 @@ pub struct TerminalPane {
     breath: Option<blocks::Spaced>,
     /// Device pixels the wheel took back from the lift that keeps the newest row in view.
     lift: f32,
+    /// The text as drawn: the config's, at the zoomed size.
     text: TextSettings,
+    /// The text as the config sets it, before any zoom.
+    configured: TextSettings,
     /// The text size in points, changed by Ctrl+wheel and Ctrl+= / Ctrl+- / Ctrl+0, as today's window.
     zoom: Zoom,
     focus: FocusHandle,
@@ -188,6 +191,7 @@ impl TerminalPane {
             breath: None,
             lift: 0.0,
             zoom: Zoom::new(setup.text.size * POINTS_PER_PIXEL),
+            configured: setup.text.clone(),
             text: setup.text,
             focus,
             metrics: Rc::new(Shared::new(Metrics::default())),
@@ -219,6 +223,41 @@ impl TerminalPane {
 
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
+    }
+
+    /// New settings from the config, applied at once as today's window does: the text (a new font size also
+    /// drops the pane's zoom, while a new family or cell shape keeps it), the cursor's blink, and the command
+    /// input under the grid (`None` for the shell's own prompt). The grid is laid out again at the next frame,
+    /// which sends the server the new size in cells.
+    pub fn configure(
+        &mut self,
+        text: &TextSettings,
+        blink: Blink,
+        input: Option<&SharedInput>,
+        cx: &mut Context<Self>,
+    ) {
+        if *text != self.configured {
+            if text.size != self.configured.size {
+                self.zoom = Zoom::new(text.size * POINTS_PER_PIXEL);
+            }
+            self.configured = text.clone();
+            self.text = TextSettings {
+                size: self.zoom.points() / POINTS_PER_PIXEL,
+                ..text.clone()
+            };
+        }
+        if blink != self.blink {
+            self.blink = blink;
+            self.blink_start = Instant::now();
+            self.blink_task = None;
+        }
+        if input.is_some() != self.input.is_some() {
+            self.input = input.cloned().map(command::Input::new);
+            // The space between command blocks belongs to the command input's layout.
+            self.breath = None;
+            self.lift = 0.0;
+        }
+        cx.notify();
     }
 
     /// The grid size last sent to the server.

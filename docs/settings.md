@@ -33,7 +33,7 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   - Layout: **Tabs** Top | Side (`tab_style` `horizontal` or `vertical`), **Group side tabs by project** On | Off
     (`tab_groups` `project` or `none`), **Tools panel** On | Off with the tool chips
     Files, Recent and Agents (`tools_panel`, `tools`), **Command input** Editor | Classic (`command_input`; Classic gives the pane its rows back and the shell its own prompt at its next prompt),
-    **Blocks** Quiet | Cards (`block_style`) and **Status line** Show | Hide (`status_line`). A click saves at
+    and **Status line** Show | Hide (`status_line`). A click saves at
     once and the window changes at once, without a restart. A default value is removed from the file.
   - Theme: **Follow the system** On | Off. On (`theme` `system`) shows two columns, In dark mode and In light
     mode, each choosing its own slot (`theme_dark`, `theme_light`). Off shows the same two columns, Dark and Light; choosing a theme sets

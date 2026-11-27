@@ -1,6 +1,6 @@
 //! Appearance: the window's layout, theme, text and opacity.
 
-use boltty_state::config::{BlockStyle, CommandInput, TabGroups, TabStyle, ThemePreference};
+use boltty_state::config::{CommandInput, TabGroups, TabStyle, ThemePreference};
 use serde_json::{Value, json};
 
 use crate::settings::{Changes, PageContext, Row, number, number_text, text};
@@ -19,10 +19,6 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let input = match config.command_input {
         CommandInput::Editor => "editor",
         CommandInput::Classic => "classic",
-    };
-    let blocks = match config.block_style {
-        BlockStyle::Quiet => "quiet",
-        BlockStyle::Cards => "cards",
     };
     let follow = config.theme == ThemePreference::System;
     vec![
@@ -57,13 +53,8 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             &[("Editor", json!("editor")), ("Classic", json!("classic"))],
             &json!(input),
         ),
-        Row::segments(
-            "block_style",
-            "Blocks",
-            "Quiet hairlines between commands, or framed blocks.",
-            &[("Quiet", json!("quiet")), ("Cards", json!("cards"))],
-            &json!(blocks),
-        ),
+        // No Blocks row (`block_style`): this window draws quiet blocks only, and a row that changed nothing would
+        // be a control that lies. A `block_style` the file holds stays there untouched.
         Row::segments(
             "status_line",
             "Status line",

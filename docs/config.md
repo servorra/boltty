@@ -121,7 +121,7 @@ settings plus the change.
 | `compose_send_enter` | boolean | false | Append one CR after the compose bracketed paste when true |
 | `osc52_write` | boolean | true | Allow programs to write up to 1 MiB of UTF-8 clipboard text |
 | `osc52_read` | boolean | false | Explicitly allow clipboard reads, capped at 64 KiB |
-| `notify_after_seconds` | integer | 10 | Nonnegative u64 seconds; 0 disables command-finished notifications |
+| `notify_after_seconds` | integer | 10 | Nonnegative u64 seconds; 0 disables command-finished notifications. A command that runs longer gets a desktop notice and a "Finished in <pane>, exit N" line in the status line |
 | `restore_layout` | boolean | true | Save/restore local terminal layout and directories; existing server state wins |
 | `new_window_panes` | integer | 2 | `1` or `2`: a new window opens with one pane, or two (one above the other); applies to the next new window, and a restored layout keeps its own panes. A bad value falls back to 2, keeps the other settings, and Settings shows the error with its line |
 | `opacity` | number | 1.0 | Finite, 0.5–1.0; window background alpha |
@@ -132,7 +132,7 @@ settings plus the change.
 | `tab_style` | string | `horizontal` | `horizontal`: tabs in the title bar, with a dot before the title while a command runs, waits for you or has failed; `vertical`: side tabs down the left, one row per tab with its program (an agent's letter, or the shell), its state (working, needs you, done, exit code, new output), its title and its branch or folder, a filter field and a button that folds the column to icons. The command palette's "Switch to side tabs" (or "Switch to top tabs") switches at once and saves this setting |
 | `tab_groups` | string | `project` | With vertical tabs: `project` groups the rows under the name of each tab's git repository, with folders outside any repository under Other; `none` keeps one list in tab order |
 | `command_input` | string | `editor` | `editor`: a command input at the bottom of each terminal pane, and the shell prints no prompt of its own; `classic`: keys go straight to the shell and it shows its own prompt. Applies at once; the shell changes at its next prompt. See [the terminal](terminal.md#command-input) |
-| `block_style` | string | `quiet` | `quiet`: space and a hairline between commands, a meta row above each bold command (with the command input on), one hover bar; `cards`: a card around each command |
+| `block_style` | string | `quiet` | `quiet`: space and a hairline between commands, a meta row above each bold command (with the command input on), one hover bar; `cards`: a card around each command (old window only; the new window draws quiet blocks and Settings has no Blocks row yet) |
 | `status_line` | string | `show` | `show` or `hide`: the status line along the bottom of the window |
 | `font_family` | string | `Geist Mono` | Bundled terminal default; otherwise name an installed family |
 | `ui_font_family` | string | `Geist` | Bundled UI default; otherwise name an installed family |

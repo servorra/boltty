@@ -21,7 +21,7 @@ use serde_json::Value;
 use super::{MainWindow, SCREEN};
 use crate::{
     control_look::{self, Kind as LookKind, State, paint},
-    controls::{Control, Group, INTERFACE_FONT_FAMILY, Kind, Switcher},
+    controls::{Control, Group, Kind, Switcher, interface_font},
     grid_element::colour,
     icons::Icon,
     pane::TerminalPane,
@@ -109,7 +109,7 @@ impl MainWindow {
                 .h(px(self.line_height()))
                 .flex()
                 .items_center()
-                .font_family(INTERFACE_FONT_FAMILY)
+                .font_family(interface_font())
                 .text_size(px(t::TEXT_UI))
                 .text_color(paint(self.colors.muted_foreground, dim))
                 .child(aside.text())
@@ -185,7 +185,7 @@ impl MainWindow {
             .items_center()
             .gap(px(t::SPACE_6))
             .h(px(t::CHIP_HEIGHT))
-            .font_family(INTERFACE_FONT_FAMILY)
+            .font_family(interface_font())
             .text_size(px(t::TEXT_UI));
         let mut labels: Vec<String> = Vec::new();
         if !chips.folder.is_empty() {

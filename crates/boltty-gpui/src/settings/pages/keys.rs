@@ -159,7 +159,8 @@ const SHORTCUTS: &[Shortcut] = &[
 /// The Keys page's rows: one read-only card per shortcut, the agent ones left out in Post-AI mode, and Escape last
 /// because it is Settings' own key rather than one of the window's.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
-    let post_ai = context.config.post_ai;
+    // The window's own Post-AI mode, which the server decides, not the file's: with --post-ai they differ.
+    let post_ai = context.post_ai;
     SHORTCUTS
         .iter()
         .filter(|shortcut| !(post_ai && shortcut.agent))

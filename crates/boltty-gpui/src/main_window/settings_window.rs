@@ -6,14 +6,20 @@
 use std::rc::Rc;
 
 use boltty::config::Config;
-use boltty_state::keys::{Action, action_for};
+use boltty_state::{
+    cursor_blink::Blink,
+    keys::{Action, action_for},
+};
 use gpui::{AnyElement, Context, KeyDownEvent, Window};
 use serde_json::json;
 
-use super::{MainWindow, SCREEN as MAIN_SCREEN, chord_of, interface_theme, tools::ToolsData};
+use super::{
+    LiveSettings, MainWindow, SCREEN as MAIN_SCREEN, chord_of, interface_theme, tools::ToolsData,
+};
 use crate::{
-    controls::{Control, Kind},
+    controls::{Control, Kind, set_interface_font},
     icons::Icon,
+    pane::SharedInput,
     request_log,
     settings::{Changes, Host, KeyOutcome, Request},
 };
@@ -156,12 +162,22 @@ impl MainWindow {
     }
 
     /// Applies new settings to the open window, as today's window does live: Post-AI mode, the tabs along the top
-    /// or down the side and their grouping, the tools panel, animations, and the interface theme of the window's
-    /// chrome.
+    /// or down the side and their grouping, the tools panel, the status line, animations, the interface theme of
+    /// the window's chrome, the fonts and cell shape, the cursor's blink, the command input, agent access for new
+    /// agent panes, the opacity, programs' clipboard access and the long-command notice. Every setting takes
+    /// effect at the next frame; none needs a restart.
     pub(super) fn apply_config(&mut self, before: &Config, after: &Config, cx: &mut Context<Self>) {
+        // The command line's overrides hold over the file, as at start.
+        let (mut before, mut after) = (before.clone(), after.clone());
+        self.overrides.apply(&mut before);
+        self.overrides.apply(&mut after);
+        let (before, after) = (&before, &after);
         if after.post_ai != before.post_ai && !self.kit.record().faults().post_ai_ignored() {
             self.apply_post_ai(after.post_ai, cx);
         }
+        self.apply_live(LiveSettings::from_config(after));
+        self.agent_tools.set_access(after.agent_pane_access);
+        self.apply_text(after, cx);
         if after.tab_style != self.tab_style {
             self.tab_style = after.tab_style;
             self.side.folded = false;
@@ -189,22 +205,45 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// The fonts, cell shape, cursor blink and command input from the config, given to every pane and editor pane.
+    /// Each pane draws itself again, so the interface font reaches the blocks' meta text too.
+    fn apply_text(&mut self, config: &Config, cx: &mut Context<Self>) {
+        let named = self.settings.keys_set();
+        let is_set = |name: &str| named.iter().any(|set| set == name);
+        set_interface_font(crate::interface_font_family(config, &is_set));
+        self.text = crate::text_settings(config, &is_set);
+        self.blink = Blink::from_config(config, self.gnome_blink);
+        if self.overrides.editor_mode(config) != self.inputs.is_some() {
+            self.inputs = self.overrides.editor_mode(config).then(SharedInput::new);
+        }
+        for (pane, _) in self.panes.values() {
+            pane.update(cx, |pane, cx| {
+                pane.configure(&self.text, self.blink, self.inputs.as_ref(), cx);
+            });
+        }
+        self.retext_editors(cx);
+    }
+
     /// Asks the session server for Post-AI mode on or off and follows its answer: the agent controls (each pane's
     /// agent access switch and Agent button, the tools panel's Agents tool, the status line's agent count) go
     /// away or come back with it. The server has the last word: one started with --post-ai keeps it on, which
-    /// Settings' banner then says, as today's window does.
+    /// Settings' banner then says, as today's window does, and from then on the General page shows the switch
+    /// locked on.
     fn apply_post_ai(&mut self, requested: bool, cx: &mut Context<Self>) {
+        let mut locked = self.settings.post_ai_locked();
         match request_log::exchange(&self.client, 4, "post_ai", &json!({"enabled": requested})) {
             Ok(reply) => {
                 // A reply without the flag is read as Post-AI on: hiding agent controls is the safe mistake.
                 self.post_ai = reply["post_ai"].as_bool().unwrap_or(true);
                 if !requested && self.post_ai {
+                    locked = true;
                     self.settings
                         .set_problem("The server keeps Post-AI on until restarted.".into());
                 }
             }
             Err(error) => self.notice = Some(format!("Post-AI mode: {}", error.message)),
         }
+        self.settings.set_post_ai(self.post_ai, locked);
         // The panel's data was read for the tools offered before; read it again for the tools offered now.
         self.status.tools = ToolsData::default();
         self.read_now(cx);

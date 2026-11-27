@@ -70,13 +70,16 @@ impl Metrics {
 }
 
 /// The font the pane draws with, read from the config.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct TextSettings {
     pub family: SharedString,
     /// Logical pixels.
     pub size: f32,
     /// Line height as a multiple of the font size.
     pub line_height: f32,
+    /// The cell's width as a multiple of the font's advance (the config's `cell_width_scale`): wider cells space
+    /// the letters out, as in Ptyxis.
+    pub width_scale: f32,
 }
 
 /// What owns a grid: it takes the keyboard's text through the input handler, and hears the grid's size in cells
@@ -157,7 +160,7 @@ fn filled(bounds: Bounds<Pixels>, colour: Hsla) -> PaintQuad {
     PaintQuad::new(bounds).background(colour)
 }
 
-fn colour_alpha(value: [u8; 3], alpha: f32) -> Hsla {
+pub fn colour_alpha(value: [u8; 3], alpha: f32) -> Hsla {
     let mut c = colour(value);
     c.alpha = alpha;
     c
@@ -343,12 +346,12 @@ impl<V: GridOwner> GridElement<V> {
         let scale = window.scale_factor();
         let font = self.font(false, false);
         let font_id = window.text_system().resolve_font(&font);
-        // Cell width: the advance of 'm', not rounded, as Zed and the gate both define it.
+        // Cell width: the advance of 'm', not rounded, as Zed and the gate both define it, times the cell width scale.
         let advance = window
             .text_system()
             .advance(font_id, px(self.text.size), 'm')
             .map_or(self.text.size * 0.6, |a| f32::from(a.width));
-        let cell_width = advance * scale;
+        let cell_width = advance * self.text.width_scale * scale;
         let line_height = (self.text.size * self.text.line_height * scale)
             .round()
             .max(1.0);

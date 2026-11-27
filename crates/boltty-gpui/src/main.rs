@@ -21,6 +21,7 @@
 
 mod blocks_view;
 mod cells;
+mod clipboard_bridge;
 // Item by item, the window chrome uses the rest of the control set and the icons.
 #[allow(dead_code)]
 mod control_look;
@@ -56,8 +57,8 @@ use boltty::config::{Config, StartupOverrides};
 use boltty_api::Client;
 use boltty_state::cursor_blink::Blink;
 use gpui::{
-    App, AppContext, Bounds, TextRenderingMode, TitlebarOptions, WindowBounds, WindowOptions,
-    point, px, size,
+    App, AppContext, Bounds, SharedString, TextRenderingMode, TitlebarOptions, WindowBounds,
+    WindowOptions, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -65,7 +66,7 @@ use crate::{
     control_record::ControlRecord,
     controls::Kit,
     grid_element::{PANE_PADDING, TextSettings},
-    main_window::{MainWindow, WindowSetup, interface_theme, shared_trace},
+    main_window::{LiveSettings, MainWindow, WindowSetup, interface_theme, shared_trace},
     palette::Palette,
 };
 
@@ -242,29 +243,46 @@ fn settings_names(explicit: Option<&Path>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The terminal's text: the config's where it sets it, else the design rulebook's terminal font (`JetBrains Mono` 16,
-/// line height 1.2).
-fn text_settings(config: &Config, is_set: &dyn Fn(&str) -> bool) -> TextSettings {
-    let family = if is_set("font_family") {
-        config.font_family.clone()
-    } else {
-        tokens::TERMINAL_FONT_FAMILY.to_owned()
-    };
-    let size = if is_set("font_size") || is_set("font_size_pt") {
-        config.font_size
-    } else {
-        tokens::TERMINAL_FONT_SIZE
-    };
-    let line_height = if is_set("cell_height_scale") && config.cell_height_scale > 0.0 {
-        config.cell_height_scale
-    } else {
-        tokens::TERMINAL_LINE_HEIGHT
-    };
-    TextSettings {
-        family: family.into(),
-        size,
-        line_height,
+/// The config as this window uses it: the file's settings where it sets them, else this window's own defaults
+/// where they differ from the old window's. The terminal's text follows the design rulebook (`JetBrains Mono` 16,
+/// line height 1.2) and the interface font is Inter, bundled with the window (the old window's Geist is not).
+/// The window draws with it, and Settings shows it, so a setting the file leaves out shows the value in use. The
+/// old window keeps `Config`'s own defaults.
+fn with_window_defaults(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Config {
+    let mut config = config.clone();
+    if !is_set("font_family") {
+        config.font_family = tokens::TERMINAL_FONT_FAMILY.to_owned();
     }
+    if !is_set("font_size") && !is_set("font_size_pt") {
+        config.font_size = tokens::TERMINAL_FONT_SIZE;
+        config.font_size_pt = tokens::TERMINAL_FONT_SIZE * 3.0 / 4.0;
+    }
+    if !is_set("cell_height_scale") || config.cell_height_scale <= 0.0 {
+        config.cell_height_scale = tokens::TERMINAL_LINE_HEIGHT;
+    }
+    if config.cell_width_scale <= 0.0 {
+        config.cell_width_scale = 1.0;
+    }
+    if !is_set("ui_font_family") || config.ui_font_family.trim().is_empty() {
+        config.ui_font_family = controls::DEFAULT_INTERFACE_FONT.to_owned();
+    }
+    config
+}
+
+/// The terminal's text, from the config with this window's defaults ([`with_window_defaults`]).
+fn text_settings(config: &Config, is_set: &dyn Fn(&str) -> bool) -> TextSettings {
+    let config = with_window_defaults(config, is_set);
+    TextSettings {
+        family: config.font_family.into(),
+        size: config.font_size,
+        line_height: config.cell_height_scale,
+        width_scale: config.cell_width_scale,
+    }
+}
+
+/// The interface font, from the config with this window's defaults ([`with_window_defaults`]).
+fn interface_font_family(config: &Config, is_set: &dyn Fn(&str) -> bool) -> SharedString {
+    with_window_defaults(config, is_set).ui_font_family.into()
 }
 
 fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
@@ -301,6 +319,9 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         .map_err(|e| format!("loading the bundled fonts: {e}"))?;
     let named = settings_names(args.config.as_deref());
     let text = text_settings(&config, &|name| named.iter().any(|set| set == name));
+    controls::set_interface_font(interface_font_family(&config, &|name| {
+        named.iter().any(|set| set == name)
+    }));
     let line_height = text.line_height;
     // A first guess at the grid in logical pixels; the pane sends the exact size once the window is laid out.
     let cols = (((args.size.0 - 2.0 * PANE_PADDING) / (text.size * 0.6)) as usize).clamp(2, 1000);
@@ -313,15 +334,20 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let record = ControlRecord::from_environment().map_err(|e| e.to_string())?;
     let theme = interface_theme(&config, &|name| named.iter().any(|set| set == name))?;
     let colors = theme.colors.clone();
+    let gnome_blink = boltty_state::platform::gnome_cursor_blink();
+    let live = LiveSettings::from_config(&config);
     let setup = WindowSetup {
         client,
         palette: Palette::from_config(&config, &theme),
         text,
         trace: shared_trace(trace),
-        blink: Blink::from_config(&config, boltty_state::platform::gnome_cursor_blink()),
+        blink: Blink::from_config(&config, gnome_blink),
         kit: Kit::new(record, colors.clone(), config.animations),
         colors,
         post_ai,
+        overrides: args.overrides,
+        gnome_blink,
+        live,
         // A pane started with --exec stays open after its command ends; a shell's pane closes when its shell exits.
         exec_tab: args.exec.is_some().then_some(tab),
         tools_open: config.tools_panel,
@@ -416,6 +442,38 @@ mod tests {
         assert_eq!(
             (all.family.as_ref(), all.size, all.line_height),
             ("IBM Plex Mono", 16.0, 1.3)
+        );
+    }
+
+    #[test]
+    fn settings_show_the_window_defaults_for_what_the_file_leaves_out() {
+        // Config's own defaults are the old window's: Geist Mono 14.67 px, 1.25, Geist.
+        let config = Config::window_from_json("{}").expect("an empty config is valid");
+        let shown = with_window_defaults(&config, &|_| false);
+        assert_eq!(
+            (
+                shown.font_family.as_str(),
+                shown.font_size,
+                shown.font_size_pt,
+                shown.cell_height_scale,
+                shown.ui_font_family.as_str(),
+            ),
+            ("JetBrains Mono", 16.0, 12.0, 1.2, "Inter")
+        );
+        let set = Config::window_from_json(
+            r#"{"font_size":20,"ui_font_family":"Liberation Serif","cell_height_scale":1.5}"#,
+        )
+        .expect("the config is valid");
+        let kept = with_window_defaults(&set, &|name| {
+            ["font_size", "ui_font_family", "cell_height_scale"].contains(&name)
+        });
+        assert_eq!(
+            (
+                kept.font_size,
+                kept.cell_height_scale,
+                kept.ui_font_family.as_str()
+            ),
+            (20.0, 1.5, "Liberation Serif")
         );
     }
 }

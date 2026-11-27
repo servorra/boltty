@@ -175,6 +175,15 @@ impl EditorView {
         &self.focus
     }
 
+    /// The config's new terminal text, which editor panes draw with too; the grid is laid out again at the next
+    /// frame.
+    pub fn set_text(&mut self, text: &TextSettings, cx: &mut Context<Self>) {
+        if self.text != *text {
+            self.text = text.clone();
+            cx.notify();
+        }
+    }
+
     /// Whether the buffer differs from the file as last saved.
     fn pending(&self) -> bool {
         self.editor.dirty() || (self.faults.marker_stays() && self.marker_shown)

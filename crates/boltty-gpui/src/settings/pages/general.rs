@@ -7,14 +7,26 @@ use crate::settings::{PageContext, Row, whole_number};
 /// The General page's rows, in the order today's Settings shows them.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
-    vec![
+    // A server started with --post-ai keeps the mode on until it restarts: the switch shows it on and says how to
+    // turn it off, as today's Settings does.
+    let post_ai = if context.post_ai_locked {
+        Row::switch(
+            "post_ai",
+            "Post-AI mode",
+            "Restart the server without --post-ai to turn this off.",
+            true,
+        )
+        .locked()
+    } else {
         Row::switch(
             "post_ai",
             "Post-AI mode",
             "A plain terminal with tabs and splits. No agents, no AI features.",
             config.post_ai,
         )
-        .in_group("Startup"),
+    };
+    vec![
+        post_ai.in_group("Startup"),
         Row::switch(
             "restore_layout",
             "Restore layout",

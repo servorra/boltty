@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use super::{MainWindow, NEW_TAB_ID, SCREEN};
 use crate::{
     control_look::{paint, with_alpha},
-    controls::{Control, Group, INTERFACE_FONT_FAMILY, Kind},
+    controls::{Control, Group, Kind, interface_font},
     icons::Icon,
     request_log, tokens as t,
 };
@@ -694,7 +694,7 @@ impl MainWindow {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .font_family(INTERFACE_FONT_FAMILY)
+                .font_family(interface_font())
                 .text_size(px(t::TEXT_TITLE))
                 .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
                 .text_color(paint(colors.foreground, 1.0))
@@ -741,7 +741,7 @@ impl MainWindow {
                         .ml_auto()
                         .flex_none()
                         .whitespace_nowrap()
-                        .font_family(INTERFACE_FONT_FAMILY)
+                        .font_family(interface_font())
                         .text_size(px(t::SIDE_STATE_TEXT))
                         .text_color(paint(ink, 1.0))
                         .child(row.state.label()),

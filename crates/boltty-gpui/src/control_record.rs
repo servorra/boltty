@@ -89,6 +89,13 @@ pub enum Faults {
     TabSwitchUnsaved,
     SettingsButtonDead,
     PostAiIgnored,
+    StatusLineNotLive,
+    ResizeJunk,
+    FirstKeyToShell,
+    ScrollKeysDead,
+    BlockHeaderOverText,
+    PanelsNeverGiveWay,
+    PaneFocusSwapped,
 }
 
 impl Faults {
@@ -110,6 +117,13 @@ impl Faults {
             "tab-switch-unsaved" => Self::TabSwitchUnsaved,
             "settings-button-dead" => Self::SettingsButtonDead,
             "post-ai-ignored" => Self::PostAiIgnored,
+            "status-line-not-live" => Self::StatusLineNotLive,
+            "resize-junk" => Self::ResizeJunk,
+            "first-key-to-shell" => Self::FirstKeyToShell,
+            "scroll-keys-dead" => Self::ScrollKeysDead,
+            "block-header-over-text" => Self::BlockHeaderOverText,
+            "panels-never-give-way" => Self::PanelsNeverGiveWay,
+            "pane-focus-swapped" => Self::PaneFocusSwapped,
             _ => Self::None,
         }
     }
@@ -199,6 +213,46 @@ impl Faults {
     /// agent controls stay as they were.
     pub fn post_ai_ignored(self) -> bool {
         self == Self::PostAiIgnored
+    }
+
+    /// A status line change in the settings that is written to the file but not applied to the open window, so
+    /// the status line stays as it was until a restart. Every other setting still applies live.
+    pub fn status_line_not_live(self) -> bool {
+        self == Self::StatusLineNotLive
+    }
+
+    /// A pane's width change handled as it was before prompts were kept clean: the shell's prompt is reflowed and
+    /// then drawn again by the shell, so a copy or a fragment of it is left in the scrollback.
+    pub fn resize_junk(self) -> bool {
+        self == Self::ResizeJunk
+    }
+
+    /// The first key typed after a pane gets the keyboard (a click in its output area, a new split) goes to the
+    /// shell instead of the pane's command input, which gets the keys after it.
+    pub fn first_key_to_shell(self) -> bool {
+        self == Self::FirstKeyToShell
+    }
+
+    /// Shift+PageUp, Shift+PageDown, Shift+Home and Shift+End leave the pane's view where it is.
+    pub fn scroll_keys_dead(self) -> bool {
+        self == Self::ScrollKeysDead
+    }
+
+    /// In Classic input mode, a block's header drawn on the grid row of its command, as before headers had a row
+    /// of their own, so it covers the prompt and the command's first characters.
+    pub fn block_header_over_text(self) -> bool {
+        self == Self::BlockHeaderOverText
+    }
+
+    /// The side tabs and the tools panel keep their full width at every window width, however few columns that
+    /// leaves the panes.
+    pub fn panels_never_give_way(self) -> bool {
+        self == Self::PanelsNeverGiveWay
+    }
+
+    /// The pane focus keys with left and right swapped: the left key moves to the pane on the right and back.
+    pub fn pane_focus_swapped(self) -> bool {
+        self == Self::PaneFocusSwapped
     }
 
     fn hit(self, painted: DeviceBox) -> DeviceBox {

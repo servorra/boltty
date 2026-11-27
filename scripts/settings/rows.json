@@ -171,20 +171,6 @@
   },
   {
    "page": "Appearance",
-   "label": "Blocks",
-   "description": "Quiet hairlines between commands, or framed blocks.",
-   "key": "block_style",
-   "control": "segments",
-   "initial": "quiet",
-   "set": "Cards",
-   "expect": "cards",
-   "options": [
-    "Quiet",
-    "Cards"
-   ]
-  },
-  {
-   "page": "Appearance",
    "label": "Status line",
    "description": "Session, server and masking, in one row at the bottom.",
    "key": "status_line",

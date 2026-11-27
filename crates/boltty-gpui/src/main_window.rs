@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use boltty::config::{Config, TabGroups, TabStyle, ThemePreference};
+use boltty::config::{Config, StartupOverrides, TabGroups, TabStyle, ThemePreference};
 use boltty_api::Client;
 use boltty_core::{
     Workspace,
@@ -21,12 +21,13 @@ use boltty_core::{
 use boltty_state::{
     cursor_blink::Blink,
     keys::{Action, Chord, Key, Mods, action_for},
+    notifications::{Notification, NotificationTracker},
     themes::{Colors, Theme},
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     Keystroke, MouseButton, MouseDownEvent, ParentElement, Render, Styled, Subscription, Task,
-    Window, canvas, div, px,
+    Window, WindowBackgroundAppearance, canvas, div, px,
 };
 use serde_json::{Value, json};
 
@@ -46,8 +47,9 @@ mod test_popover;
 mod tools;
 
 use crate::{
+    clipboard_bridge::{self, ClipboardBridge},
     control_look::paint,
-    controls::{Control, INTERFACE_FONT_FAMILY, Kind, Kit},
+    controls::{Control, Kind, Kit, interface_font},
     grid_element::{PANE_PADDING, TextSettings},
     icons::Icon,
     link::Link,
@@ -105,6 +107,13 @@ pub struct WindowSetup {
     pub kit: Kit,
     pub colors: Colors,
     pub post_ai: bool,
+    /// The command line's overrides (--post-ai holds the server in Post-AI mode until it restarts), applied over
+    /// every config the window reads.
+    pub overrides: StartupOverrides,
+    /// GNOME's cursor blink, read once at start, for a config whose `cursor_blink` follows the system.
+    pub gnome_blink: Option<(bool, u32, u32)>,
+    /// The settings the window applies at start and again whenever the file changes.
+    pub live: LiveSettings,
     /// The tab started with --exec: it stays open after its command ends.
     pub exec_tab: Option<String>,
     /// The tools panel open at start, the tools the config lists, and its agent tools (for Recent's labels).
@@ -129,6 +138,31 @@ pub struct WindowSetup {
     pub config_file: Option<PathBuf>,
 }
 
+/// The config's settings the window follows live beyond its layout and theme: the status line, the window's
+/// opacity, programs' clipboard access (OSC 52) and the long-command notice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveSettings {
+    pub status_line: bool,
+    /// From 0.5 to 1; below 1 the desktop shows through the window and its panes.
+    pub opacity: f32,
+    pub osc52_write: bool,
+    pub osc52_read: bool,
+    /// A command that runs at least this long sends a desktop notice when it ends; 0 sends none.
+    pub notify_after_seconds: u64,
+}
+
+impl LiveSettings {
+    pub fn from_config(config: &Config) -> Self {
+        LiveSettings {
+            status_line: config.status_line,
+            opacity: config.opacity.clamp(0.5, 1.0),
+            osc52_write: config.osc52_write,
+            osc52_read: config.osc52_read,
+            notify_after_seconds: config.notify_after_seconds,
+        }
+    }
+}
+
 pub struct MainWindow {
     client: Client,
     palette: Palette,
@@ -138,6 +172,16 @@ pub struct MainWindow {
     kit: Kit,
     colors: Colors,
     post_ai: bool,
+    overrides: StartupOverrides,
+    gnome_blink: Option<(bool, u32, u32)>,
+    live: LiveSettings,
+    /// The window background last asked of the platform: transparent while the opacity is below 1.
+    background: WindowBackgroundAppearance,
+    /// Carries programs' OSC 52 clipboard writes and reads between the panes and the desktop, as the config
+    /// allows.
+    clipboard: ClipboardBridge,
+    /// Carries out the clipboard bridge's requests on the window's thread, where gpui's clipboard lives.
+    _clipboard_requests: Task<()>,
     exec_tab: Option<String>,
     layout_file: Option<(PathBuf, PathBuf)>,
     workspace: Workspace,
@@ -145,6 +189,8 @@ pub struct MainWindow {
     status: Status,
     /// The last action's failure, shown in the status line until the next action succeeds.
     notice: Option<String>,
+    /// The last long command to finish, shown in the status line (where no failure is) until the next action.
+    finished: Option<String>,
     /// When the frame now being drawn started, while a frame trace is on.
     draw_started: Option<Instant>,
     drag: Option<Drag>,
@@ -181,30 +227,63 @@ pub struct MainWindow {
 impl MainWindow {
     pub fn new(setup: WindowSetup, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let status = cx.spawn_in(window, async move |this, cx| {
+            // Which commands in each pane have finished, so one that ran long sends its notice once; it lives as
+            // long as the window, which is attached to one server.
+            let mut notifications = NotificationTracker::new();
             // The first look runs at once, so the status line, chips and tools are filled in with the window's
             // startup frames rather than a second later, when the window would otherwise be idle.
             loop {
-                let Ok((client, ids, query, inputs)) = this.update_in(cx, |this, window, cx| {
-                    let focused = this.focused_pane(window, cx);
-                    let inputs: Vec<String> = if this.inputs.is_some() {
-                        this.panes.keys().cloned().collect()
-                    } else {
-                        Vec::new()
-                    };
-                    (
-                        this.client.clone(),
-                        this.tab_focuses(),
-                        this.tools_query(focused),
-                        inputs,
-                    )
-                }) else {
+                let Ok((client, ids, query, inputs, (panes, notify_after))) =
+                    this.update_in(cx, |this, window, cx| {
+                        let focused = this.focused_pane(window, cx);
+                        let inputs: Vec<String> = if this.inputs.is_some() {
+                            this.panes.keys().cloned().collect()
+                        } else {
+                            Vec::new()
+                        };
+                        (
+                            this.client.clone(),
+                            this.tab_focuses(),
+                            this.tools_query(focused),
+                            inputs,
+                            (
+                                this.panes.keys().cloned().collect::<Vec<_>>(),
+                                this.live.notify_after_seconds,
+                            ),
+                        )
+                    })
+                else {
                     break;
                 };
-                let status = cx
+                let (status, tracker, finished) = cx
                     .background_executor()
-                    .spawn(async move { read_status(&client, &ids, &inputs, &query) })
+                    .spawn(async move {
+                        let status = read_status(&client, &ids, &inputs, &query);
+                        // Finished commands are read in every pane, shown or not, as today's window does; each
+                        // that ran long enough has sent its desktop notice by the time this returns.
+                        let finished =
+                            notifications.poll_client(&client, &panes, notify_after, false, None);
+                        (status, notifications, finished)
+                    })
                     .await;
+                notifications = tracker;
                 let applied = this.update_in(cx, |this, window, cx| {
+                    match finished {
+                        Ok(finished) => {
+                            if let Some(last) = finished.last() {
+                                this.finished = Some(this.finished_notice(last));
+                                cx.notify();
+                            }
+                        }
+                        Err(why) => {
+                            this.notice = Some(format!("reading finished commands: {why}"));
+                            cx.notify();
+                        }
+                    }
+                    if let Some(failure) = this.clipboard.take_error() {
+                        this.notice = Some(failure);
+                        cx.notify();
+                    }
                     let moved = status.revision != this.workspace.revision;
                     if status != this.status {
                         this.status = status;
@@ -238,7 +317,21 @@ impl MainWindow {
             }
         });
         setup.kit.record().declare_screen(settings::SCREEN);
-        let settings = SettingsWindow::new(setup.config_file.clone(), cx);
+        let mut settings = SettingsWindow::new(setup.config_file.clone(), cx);
+        settings.set_post_ai(setup.post_ai, setup.overrides.post_ai);
+        let live = setup.live;
+        let (clipboard, requests) =
+            ClipboardBridge::start(setup.client.clone(), live.osc52_write, live.osc52_read);
+        let clipboard_requests = cx.spawn(async move |this, cx| {
+            while let Ok(request) = requests.recv().await {
+                if this
+                    .update(cx, |_, cx| clipboard_bridge::serve(request, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         let mut this = Self {
             client: setup.client,
             palette: setup.palette,
@@ -248,6 +341,13 @@ impl MainWindow {
             kit: setup.kit,
             colors: setup.colors,
             post_ai: setup.post_ai,
+            overrides: setup.overrides,
+            gnome_blink: setup.gnome_blink,
+            live,
+            // Every window opens opaque; the first frame asks for a transparent one when the opacity wants it.
+            background: WindowBackgroundAppearance::Opaque,
+            clipboard,
+            _clipboard_requests: clipboard_requests,
             exec_tab: setup.exec_tab,
             layout_file: setup.layout_file,
             workspace: Workspace {
@@ -258,6 +358,7 @@ impl MainWindow {
             panes: HashMap::new(),
             status: Status::default(),
             notice: None,
+            finished: None,
             draw_started: None,
             drag: None,
             controls_from: None,
@@ -313,6 +414,8 @@ impl MainWindow {
             .flat_map(|group| group.layout.leaves())
             .collect();
         self.panes.retain(|id, _| leaves.contains(id));
+        // Programs in every pane, shown or not, may use the clipboard.
+        self.clipboard.set_panes(leaves.clone());
         for id in leaves {
             if !self.panes.contains_key(&id) {
                 let pane = self.start_pane(id.clone(), window, cx)?;
@@ -321,6 +424,37 @@ impl MainWindow {
         }
         self.workspace = workspace;
         Ok(())
+    }
+
+    /// Applies the live settings: the clipboard bridge takes the new OSC 52 rules, and the rest is read where it
+    /// is drawn or used. Under the `status-line-not-live` fault the status line keeps what it shows, though the
+    /// file changed.
+    fn apply_live(&mut self, live: LiveSettings) {
+        let mut live = live;
+        if self.kit.record().faults().status_line_not_live() {
+            live.status_line = self.live.status_line;
+        }
+        self.clipboard.set_rules(live.osc52_write, live.osc52_read);
+        self.live = live;
+    }
+
+    /// Writes the applied settings that no pixel of a test window shows on the main window's screen line of the
+    /// control record, each frame: the opacity (a test display has no compositor), the long-command notice's
+    /// threshold, the cursor's blink, and the two fonts.
+    fn record_settings(&self) {
+        let blink_ms = u64::try_from(self.blink.half.as_millis() * 2).unwrap_or(u64::MAX);
+        let fields = json!({
+            "opacity": (f64::from(self.live.opacity) * 100.0).round() / 100.0,
+            "notify_after_seconds": self.live.notify_after_seconds,
+            "cursor_blink": self.blink.enabled,
+            "cursor_blink_time_ms": blink_ms,
+            "cursor_blink_timeout_s": self.blink.timeout.as_secs(),
+            "ui_font": interface_font().as_ref(),
+            "terminal_font": self.text.family.as_ref(),
+        });
+        if let Value::Object(fields) = fields {
+            self.kit.record().set_screen_fields(SCREEN, fields);
+        }
     }
 
     fn start_pane(
@@ -405,7 +539,31 @@ impl MainWindow {
         action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> Result<(), String>,
     ) {
         self.notice = action(self, window, cx).err();
+        self.finished = None;
         self.after_change(window, cx);
+    }
+
+    /// The status line's words for a long command that finished: its pane, as the tools panel names panes, and
+    /// its exit code. The command's own text never reaches the notice.
+    fn finished_notice(&self, finished: &Notification) -> String {
+        let place = self
+            .workspace
+            .groups
+            .iter()
+            .enumerate()
+            .find_map(|(index, group)| {
+                let pane = group
+                    .layout
+                    .leaves()
+                    .iter()
+                    .position(|id| *id == finished.tab_id)?;
+                Some(boltty::calm::pane_label(&self.tab_title(index), pane))
+            })
+            .unwrap_or_else(|| "a closed pane".to_owned());
+        match finished.exit_code {
+            Some(code) => format!("Finished in {place}, exit {code}"),
+            None => format!("Finished in {place}"),
+        }
     }
 
     /// The pane that has the keyboard, else the active tab's focused pane.
@@ -554,10 +712,15 @@ impl MainWindow {
             beside += self.side_width() + hairline;
         }
         let width = f32::from(viewport.width) - beside - 2.0 * PANE_PADDING;
+        let status = if self.live.status_line {
+            t::STATUS_HEIGHT
+        } else {
+            0.0
+        };
         let height = f32::from(viewport.height)
             - t::TITLE_BAR_HEIGHT
             - hairline
-            - t::STATUS_HEIGHT
+            - status
             - 2.0 * PANE_PADDING;
         Rect {
             col: 0,
@@ -822,7 +985,10 @@ impl MainWindow {
                             .flex()
                             .size_full()
                             .overflow_hidden()
-                            .bg(crate::grid_element::colour(self.palette.background))
+                            .bg(crate::grid_element::colour_alpha(
+                                self.palette.background,
+                                self.live.opacity,
+                            ))
                             .flex_col()
                             .child(
                                 div()
@@ -872,7 +1038,16 @@ impl MainWindow {
         }
     }
 
-    fn status_line(&self, scale: f32) -> AnyElement {
+    /// The status line at the window's foot; none while the config's `status_line` hides it, and then its
+    /// landmarks are written absent.
+    fn status_line(&self, scale: f32) -> Option<AnyElement> {
+        if !self.live.status_line {
+            let record = self.kit.record();
+            for landmark in ["status-line", "status-count", "notice"] {
+                record.landmark_absent(landmark, 0);
+            }
+            return None;
+        }
         let colors = &self.colors;
         let tabs = self.workspace.groups.len();
         let word = |text: String| div().flex_none().child(text);
@@ -896,8 +1071,18 @@ impl MainWindow {
                     .child(if tabs == 1 { "tab" } else { "tabs" }),
             )
             .child(word(self.status.uptime.clone()));
-        // The record's `notice` landmark carries the words, so a gate can read what the line says.
-        if let Some(notice) = &self.notice {
+        // The record's `notice` landmark carries the words, so a gate can read what the line says. A failure is
+        // drawn in the error colour and wins over a finished command, which reads as plain status text.
+        let shown = self
+            .notice
+            .as_ref()
+            .map(|notice| (notice, colors.err))
+            .or_else(|| {
+                self.finished
+                    .as_ref()
+                    .map(|finished| (finished, colors.foreground))
+            });
+        if let Some((notice, ink)) = shown {
             left = left.child(
                 div()
                     .relative()
@@ -905,7 +1090,7 @@ impl MainWindow {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_color(paint(colors.err, 1.0))
+                    .text_color(paint(ink, 1.0))
                     .child(notice.clone())
                     .child(
                         self.kit
@@ -952,6 +1137,7 @@ impl MainWindow {
             )
             .child(self.kit.record().landmark("status-line", 0))
             .into_any_element()
+            .into()
     }
 
     /// Placed after everything else: logs the frame, and with a trace how long it took from the start of render to
@@ -979,6 +1165,12 @@ impl Render for MainWindow {
             self.draw_started = Some(Instant::now());
         }
         self.kit.begin_frame();
+        self.record_settings();
+        let background = background_for(self.live.opacity);
+        if background != self.background {
+            window.set_background_appearance(background);
+            self.background = background;
+        }
         self.places.clear();
         self.side_tabs_frame(cx);
         let scale = window.scale_factor();
@@ -1024,20 +1216,30 @@ impl Render for MainWindow {
             .size_full()
             .flex()
             .flex_col()
-            .bg(paint(t::frame(&self.colors), 1.0))
-            .font_family(INTERFACE_FONT_FAMILY)
+            .bg(paint(t::frame(&self.colors), self.live.opacity))
+            .font_family(interface_font())
             .text_color(paint(self.colors.foreground, 1.0))
             .capture_key_down(cx.listener(Self::shortcut))
             .child(title_bar)
             .child(self.hairline(Axis::Rows, scale))
             .child(body)
-            .child(self.status_line(scale))
+            .children(self.status_line(scale))
             .children(self.settings_layer(window, cx))
             .children(self.floating_layer(window, cx))
             .child(crate::popover::shadow_warmup())
             .child(Self::drag_listener(cx))
             .child(self.frame_end())
             .child(self.kit.record().flush())
+    }
+}
+
+/// The window background to ask the platform for: transparent while the config's opacity lets the desktop show
+/// through, opaque otherwise, so a window at full opacity costs the compositor nothing.
+fn background_for(opacity: f32) -> WindowBackgroundAppearance {
+    if opacity < 1.0 {
+        WindowBackgroundAppearance::Transparent
+    } else {
+        WindowBackgroundAppearance::Opaque
     }
 }
 

@@ -45,6 +45,15 @@ impl Editors {
 }
 
 impl MainWindow {
+    /// Gives every editor pane the window's terminal text, after the config changed it.
+    pub(super) fn retext_editors(&self, cx: &mut Context<Self>) {
+        for attached in &self.editors.attached {
+            attached
+                .view
+                .update(cx, |view, cx| view.set_text(&self.text, cx));
+        }
+    }
+
     /// Opens a file in an editor pane beside the focused terminal pane and gives it the keyboard.
     pub(super) fn open_editor(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(beside) = self.focused_pane(window, cx) else {

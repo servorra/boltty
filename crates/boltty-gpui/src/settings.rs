@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 
 use crate::{
     control_look::paint,
-    controls::{Control, Group, INTERFACE_FONT_FAMILY, Kind, Kit},
+    controls::{Control, Group, Kind, Kit, interface_font},
     tokens as t,
 };
 
@@ -111,6 +111,11 @@ impl Page {
 pub struct PageContext<'a> {
     /// The settings as the file holds them now (its defaults where it sets nothing).
     pub config: &'a Config,
+    /// Post-AI mode as the session server applies it, which is what the window draws from: a server started with
+    /// --post-ai keeps it on whatever the file says.
+    pub post_ai: bool,
+    /// The server keeps Post-AI on until it restarts, so the switch cannot turn it off.
+    pub post_ai_locked: bool,
 }
 
 /// One setting of a page, drawn as a card.
@@ -125,6 +130,8 @@ pub struct Row {
     pub control: RowControl,
     /// What choosing a value writes, when not just `key` set to it.
     pub writes: Option<Writes>,
+    /// False for a row whose control shows the setting but cannot change it now; its description says why.
+    pub enabled: bool,
 }
 
 /// A row's control, with its value now.
@@ -170,6 +177,7 @@ impl Row {
             group: None,
             control,
             writes: None,
+            enabled: true,
         }
     }
 
@@ -260,6 +268,13 @@ impl Row {
     #[must_use]
     pub fn in_group(mut self, label: &'static str) -> Self {
         self.group = Some(label);
+        self
+    }
+
+    /// The row's control is drawn disabled and changes nothing.
+    #[must_use]
+    pub fn locked(mut self) -> Self {
+        self.enabled = false;
         self
     }
 
@@ -395,6 +410,12 @@ pub struct SettingsWindow {
     edit: Option<Edit>,
     /// The last change's failure, shown in the banner until the next change succeeds.
     problem: Option<String>,
+    /// Post-AI mode as the window applies it, and whether the server holds it on (see [`PageContext`]).
+    post_ai: bool,
+    post_ai_locked: bool,
+    /// The settings the file sets itself, read again after each change; the rows show this window's defaults for
+    /// the rest.
+    set_keys: Vec<String>,
 }
 
 impl SettingsWindow {
@@ -417,7 +438,29 @@ impl SettingsWindow {
             fields: Vec::new(),
             edit: None,
             problem: None,
+            post_ai: false,
+            post_ai_locked: false,
+            set_keys: Vec::new(),
         }
+        .with_set_keys()
+    }
+
+    /// Reads which settings the file sets, for a window just made.
+    fn with_set_keys(mut self) -> Self {
+        self.set_keys = self.keys_set();
+        self
+    }
+
+    /// Post-AI mode as the window applies it, and whether the server holds it on until it restarts; the General
+    /// page's switch and the Keys page follow it.
+    pub fn set_post_ai(&mut self, applied: bool, locked: bool) {
+        self.post_ai = applied;
+        self.post_ai_locked = locked;
+    }
+
+    /// Whether the server holds Post-AI on until it restarts.
+    pub fn post_ai_locked(&self) -> bool {
+        self.post_ai_locked
     }
 
     pub fn is_open(&self) -> bool {
@@ -454,17 +497,20 @@ impl SettingsWindow {
         }
     }
 
-    /// The rows of the page shown.
+    /// The rows of the page shown. A setting the file leaves out shows this window's own default, which is what
+    /// the window draws with (the terminal's text and the interface font differ from the old window's).
     fn rows(&self) -> Vec<Row> {
-        let defaults;
-        let config = match self.config() {
-            Some(config) => config,
-            None => {
-                defaults = Config::window_defaults();
-                &defaults
-            }
-        };
-        self.page.rows(&PageContext { config })
+        let file = self
+            .config()
+            .cloned()
+            .unwrap_or_else(Config::window_defaults);
+        let config =
+            crate::with_window_defaults(&file, &|name| self.set_keys.iter().any(|set| set == name));
+        self.page.rows(&PageContext {
+            config: &config,
+            post_ai: self.post_ai,
+            post_ai_locked: self.post_ai_locked,
+        })
     }
 
     /// Writes settings to the file; on success the settings before and after, for the window to apply.
@@ -479,8 +525,10 @@ impl SettingsWindow {
         let before = store.config().clone();
         match store.set_many(changes) {
             Ok(after) => {
+                let after = after.clone();
                 self.problem = None;
-                Some((before, after.clone()))
+                self.set_keys = self.keys_set();
+                Some((before, after))
             }
             Err(error) => {
                 self.problem = Some(error);
@@ -504,7 +552,11 @@ impl SettingsWindow {
         let before = store.config().clone();
         let shown = store.error().map(str::to_owned);
         match store.reload() {
-            Ok(true) => (Some((before, store.config().clone())), true),
+            Ok(true) => {
+                let after = store.config().clone();
+                self.set_keys = self.keys_set();
+                (Some((before, after)), true)
+            }
             Ok(false) => (None, false),
             Err(_) => (None, store.error().map(str::to_owned) != shown),
         }
@@ -873,7 +925,7 @@ impl SettingsWindow {
                 spread_radius: px(0.0),
                 inset: false,
             }])
-            .font_family(INTERFACE_FONT_FAMILY)
+            .font_family(interface_font())
             .text_color(paint(colors.foreground, 1.0))
             .child(header)
             .child(body)
@@ -1117,13 +1169,22 @@ impl SettingsWindow {
             RowControl::Switch { on } => {
                 let host = Rc::clone(host);
                 let changes = row.changes(json!(!on));
+                let enabled = row.enabled;
                 let switch = Control::new(Kind::Switch, id, label)
                     .checked(*on)
+                    .enabled(enabled)
                     .scrolls()
-                    .on_click(move |window, cx| host(Request::Store(changes.clone()), window, cx));
+                    .on_click(move |window, cx| {
+                        if enabled {
+                            host(Request::Store(changes.clone()), window, cx);
+                        }
+                    });
                 kit.build(SCREEN, switch, window, cx)
             }
             RowControl::Segments { options, chosen } => {
+                // The tray is the kit's segmented switcher's: the muted colour at the switcher's opacity. In the
+                // card colour it vanished into the card, and the chosen option (drawn in the background colour)
+                // could not be told from the others.
                 let mut tray = div()
                     .flex()
                     .flex_none()
@@ -1132,7 +1193,7 @@ impl SettingsWindow {
                     .h(px(t::SETTINGS_TAB_PILL_HEIGHT))
                     .p(px(t::SPACE_2))
                     .rounded(px(t::SETTINGS_PILL_RADIUS))
-                    .bg(paint(colors.card, 1.0));
+                    .bg(paint(colors.muted, t::SWITCHER_FILL_OPACITY));
                 let group = Group::horizontal(row_group(row.key));
                 for (place, (text, value)) in options.iter().enumerate() {
                     let host = Rc::clone(host);

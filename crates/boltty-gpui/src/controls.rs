@@ -39,8 +39,26 @@ use crate::{
     tokens as t,
 };
 
-/// The interface font, bundled with the window.
-pub const INTERFACE_FONT_FAMILY: &str = "Inter";
+/// The interface font when the config names none: Inter, bundled with the window.
+pub const DEFAULT_INTERFACE_FONT: &str = "Inter";
+
+thread_local! {
+    /// The interface font the window draws its menus, tabs, bars and Settings with. gpui draws on one thread, and
+    /// text in free functions and closures that have no context reads it too, so it lives here rather than in a
+    /// gpui global.
+    static INTERFACE_FONT: RefCell<SharedString> =
+        const { RefCell::new(SharedString::new_static(DEFAULT_INTERFACE_FONT)) };
+}
+
+/// The interface font now: the config's `ui_font_family`, else Inter.
+pub fn interface_font() -> SharedString {
+    INTERFACE_FONT.with(|font| font.borrow().clone())
+}
+
+/// Sets the interface font; the window draws with it from its next frame.
+pub fn set_interface_font(family: SharedString) {
+    INTERFACE_FONT.with(|font| *font.borrow_mut() = family);
+}
 
 /// The direction the arrows move in within a group: menus and lists go down, switchers across.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -794,7 +812,7 @@ impl Kit {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .font_family(INTERFACE_FONT_FAMILY)
+                .font_family(interface_font())
                 .text_size(px(kind.text_size()))
                 .font_weight(FontWeight(f32::from(weight)))
                 .text_color(paint(ink, 1.0))
