@@ -75,6 +75,30 @@ const SHORTCUTS: &[Shortcut] = &[
         Action::ClosePane,
         false,
     ),
+    shortcut(
+        "Pane to the left",
+        "Move to the pane beside the current one.",
+        Action::FocusLeft,
+        false,
+    ),
+    shortcut(
+        "Pane to the right",
+        "Move to the pane beside the current one.",
+        Action::FocusRight,
+        false,
+    ),
+    shortcut(
+        "Pane above",
+        "Move to the pane over the current one.",
+        Action::FocusUp,
+        false,
+    ),
+    shortcut(
+        "Pane below",
+        "Move to the pane under the current one.",
+        Action::FocusDown,
+        false,
+    ),
     shortcut("Copy", "Copy the selected text.", Action::Copy, false),
     shortcut(
         "Paste",

@@ -40,6 +40,8 @@ mod drag;
 mod editors;
 mod find_bar;
 mod floating;
+mod give_way;
+mod pane_focus;
 mod settings_window;
 mod side_tabs;
 #[cfg(feature = "test-popover")]
@@ -215,6 +217,8 @@ pub struct MainWindow {
     tab_groups: TabGroups,
     config_file: Option<PathBuf>,
     side: SideTabs,
+    /// What gives way to the panes in a narrow window, worked out for each frame.
+    give_way: give_way::GiveWay,
     /// The Settings window over this one, open or closed, with the settings file's store.
     settings: SettingsWindow,
     _status: Task<()>,
@@ -376,6 +380,7 @@ impl MainWindow {
             tab_groups: setup.tab_groups,
             config_file: setup.config_file,
             side: SideTabs::new(cx.focus_handle()),
+            give_way: give_way::GiveWay::default(),
             settings,
             _status: status,
             _settings_poll: settings_poll,
@@ -480,16 +485,21 @@ impl MainWindow {
             blink: self.blink,
         };
         let pane = cx.new(|cx| TerminalPane::new(setup, window, cx));
-        let subscription =
-            cx.subscribe_in(
-                &pane,
-                window,
-                move |this, _, event, window, cx| match event {
-                    PaneEvent::Finished => this.pane_finished(&tab, window, cx),
-                    PaneEvent::Menu(at) => this.open_pane_menu(&tab, *at, window, cx),
-                },
-            );
-        Ok((pane, subscription))
+        // A click, a key or the window giving the pane the keyboard makes it its tab's focused pane on the server too.
+        let focused = tab.clone();
+        let focus = pane.read(cx).focus_handle().clone();
+        let focus_in = cx.on_focus_in(&focus, window, move |this, _, _| {
+            this.pane_focused(&focused);
+        });
+        let events = cx.subscribe_in(
+            &pane,
+            window,
+            move |this, _, event, window, cx| match event {
+                PaneEvent::Finished => this.pane_finished(&tab, window, cx),
+                PaneEvent::Menu(at) => this.open_pane_menu(&tab, *at, window, cx),
+            },
+        );
+        Ok((pane, Subscription::join(events, focus_in)))
     }
 
     /// After anything that changed the workspace: read it back, give the keyboard to the active tab's focused pane,
@@ -705,7 +715,7 @@ impl MainWindow {
         // The hairlines under the title bar and beside the tools panel and the side tabs take their own device pixel.
         let hairline = t::hairline(window.scale_factor());
         let mut beside = 0.0;
-        if self.tools.open {
+        if self.tools_shown() {
             beside += t::SIDE_COLUMN_WIDTH + hairline;
         }
         if self.vertical() {
@@ -813,6 +823,10 @@ impl MainWindow {
             }
             Action::ToggleToolsPanel => self.toggle_tools(cx),
             Action::ToggleSettings => self.toggle_settings(window, cx),
+            Action::FocusLeft => self.move_focus(pane_focus::Direction::Left, window, cx),
+            Action::FocusRight => self.move_focus(pane_focus::Direction::Right, window, cx),
+            Action::FocusUp => self.move_focus(pane_focus::Direction::Up, window, cx),
+            Action::FocusDown => self.move_focus(pane_focus::Direction::Down, window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1172,8 +1186,9 @@ impl Render for MainWindow {
             self.background = background;
         }
         self.places.clear();
-        self.side_tabs_frame(cx);
         let scale = window.scale_factor();
+        self.update_give_way(f32::from(window.viewport_size().width), scale, cx);
+        self.side_tabs_frame(cx);
         let title_bar = self.title_bar(window, cx);
         let record = self.kit.record().clone();
         let vertical = self.vertical();

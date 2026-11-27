@@ -27,7 +27,17 @@ impl Mods {
         shift: true,
         alt: false,
     };
+    pub const CTRL_ALT: Self = Self {
+        ctrl: true,
+        shift: false,
+        alt: true,
+    };
 }
+
+/// The modifiers held with an arrow to move the focus to the neighbouring split: Ctrl+arrows and Shift+arrows belong
+/// to the command input (words, selection) and Alt+arrows to programs (readline, editors). Proposed, waiting for the
+/// owner's confirmation; a change is this one line.
+pub const FOCUS_MODS: Mods = Mods::CTRL_ALT;
 
 /// A key, as printed on the keyboard: characters are kept lower case, and Shift is a modifier, so Ctrl+Shift+T is
 /// `Char('t')` with Ctrl and Shift.
@@ -124,6 +134,11 @@ pub enum Action {
     /// Move the keyboard from the pane into the window's controls, at the first in reading order. Plain F6 stays
     /// the program's (mc's Rename, htop's sort).
     EnterControls,
+    /// Move the focus to the split beside the focused one, in that direction; at the tab's edge nothing moves.
+    FocusLeft,
+    FocusRight,
+    FocusUp,
+    FocusDown,
 }
 
 /// One row of the table.
@@ -164,6 +179,10 @@ pub const BINDINGS: &[Binding] = &[
     bind(Mods::CTRL, Key::Char('-'), Action::ZoomOut),
     bind(Mods::CTRL, Key::Char('0'), Action::ZoomReset),
     bind(Mods::CTRL, Key::F(6), Action::EnterControls),
+    bind(FOCUS_MODS, Key::Left, Action::FocusLeft),
+    bind(FOCUS_MODS, Key::Right, Action::FocusRight),
+    bind(FOCUS_MODS, Key::Up, Action::FocusUp),
+    bind(FOCUS_MODS, Key::Down, Action::FocusDown),
 ];
 
 /// The action bound to a chord, if any.
@@ -214,6 +233,12 @@ mod tests {
         // Keyboard into the window's controls (G2's focus rule, 2026-11-17): Ctrl+F6, as GTK and VS Code move
         // between parts of a window; plain F6 belongs to terminal programs.
         ("Ctrl+F6", Action::EnterControls),
+        // Focus to the neighbouring split (usability report M6, 2026-11-25): Ctrl+Alt+arrows, as Warp moves
+        // between panes on Linux; proposed, waiting for the owner's confirmation.
+        ("Ctrl+Alt+Left", Action::FocusLeft),
+        ("Ctrl+Alt+Right", Action::FocusRight),
+        ("Ctrl+Alt+Up", Action::FocusUp),
+        ("Ctrl+Alt+Down", Action::FocusDown),
     ];
 
     #[test]

@@ -21,6 +21,7 @@ until the window's plain-terminal view is connected.
 | `Ctrl+Shift+D` | Split right; with editor focus, prompt for another file |
 | `Ctrl+Shift+E` | Split below; with editor focus, prompt for another file |
 | `Ctrl+Shift+W` | Close focused pane; dirty editor refuses; last terminal closes its server |
+| `Ctrl+Alt+Left` / `Right` / `Up` / `Down` | Move the focus to the split beside the focused one in that direction; nothing moves at the tab's edge (new window) |
 | `Ctrl+Shift+A` | Toggle agent access to the focused terminal |
 | `Ctrl+Shift+G` | Open the [agent picker](agent-pane.md); Enter starts the highlighted tool |
 | `Ctrl+Shift+O` | Open local file prompt |

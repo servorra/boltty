@@ -96,6 +96,21 @@ pub enum Faults {
     BlockHeaderOverText,
     PanelsNeverGiveWay,
     PaneFocusSwapped,
+    ThemeChoiceNotApplied,
+    PreviewSaves,
+    FollowOffForcesDark,
+    ColorResetDead,
+    ExportOverwrites,
+    SchemeNotApplied,
+    ClickFocusUnsaved,
+    TabCompletesNothing,
+    ProgramKeysHeld,
+    ChipsOverflow,
+    StickyWrongBlock,
+    MetaOverflow,
+    SettingsMoves,
+    MiddleClickDead,
+    StartupErrorHidden,
 }
 
 impl Faults {
@@ -124,18 +139,33 @@ impl Faults {
             "block-header-over-text" => Self::BlockHeaderOverText,
             "panels-never-give-way" => Self::PanelsNeverGiveWay,
             "pane-focus-swapped" => Self::PaneFocusSwapped,
+            "theme-choice-not-applied" => Self::ThemeChoiceNotApplied,
+            "preview-saves" => Self::PreviewSaves,
+            "follow-off-forces-dark" => Self::FollowOffForcesDark,
+            "color-reset-dead" => Self::ColorResetDead,
+            "export-overwrites" => Self::ExportOverwrites,
+            "scheme-not-applied" => Self::SchemeNotApplied,
+            "click-focus-unsaved" => Self::ClickFocusUnsaved,
+            "tab-completes-nothing" => Self::TabCompletesNothing,
+            "program-keys-held" => Self::ProgramKeysHeld,
+            "chips-overflow" => Self::ChipsOverflow,
+            "sticky-wrong-block" => Self::StickyWrongBlock,
+            "meta-overflow" => Self::MetaOverflow,
+            "settings-moves" => Self::SettingsMoves,
+            "middle-click-dead" => Self::MiddleClickDead,
+            "startup-error-hidden" => Self::StartupErrorHidden,
             _ => Self::None,
         }
     }
 
     #[cfg(feature = "control-faults")]
-    fn from_environment() -> Self {
+    pub(crate) fn from_environment() -> Self {
         std::env::var(FAULT_VARIABLE)
             .map_or_else(|_| Self::default(), |name| Self::from_name(&name))
     }
 
     #[cfg(not(feature = "control-faults"))]
-    fn from_environment() -> Self {
+    pub(crate) fn from_environment() -> Self {
         Self::default()
     }
 
@@ -253,6 +283,82 @@ impl Faults {
     /// The pane focus keys with left and right swapped: the left key moves to the pane on the right and back.
     pub fn pane_focus_swapped(self) -> bool {
         self == Self::PaneFocusSwapped
+    }
+
+    /// A theme chosen in Settings that is written to the file but not applied: the window keeps its colours.
+    pub fn theme_choice_not_applied(self) -> bool {
+        self == Self::ThemeChoiceNotApplied
+    }
+
+    /// The theme preview keys (Down and Up) that write the highlighted theme to the file instead of only showing it.
+    pub fn preview_saves(self) -> bool {
+        self == Self::PreviewSaves
+    }
+
+    /// Follow the system turned off that writes theme "dark", whatever theme the window shows.
+    pub fn follow_off_forces_dark(self) -> bool {
+        self == Self::FollowOffForcesDark
+    }
+
+    /// A colour's Reset button that is drawn and takes the click but leaves the colour as it is.
+    pub fn color_reset_dead(self) -> bool {
+        self == Self::ColorResetDead
+    }
+
+    /// Theme export that replaces a file already at the destination instead of refusing it.
+    pub fn export_overwrites(self) -> bool {
+        self == Self::ExportOverwrites
+    }
+
+    /// A terminal colour scheme that is written to terminal_colors but not applied: the panes keep their colours.
+    pub fn scheme_not_applied(self) -> bool {
+        self == Self::SchemeNotApplied
+    }
+
+    /// A click that moves the window's focus to a pane without telling the session server, so workspace_get still
+    /// names the pane focused before.
+    pub fn click_focus_unsaved(self) -> bool {
+        self == Self::ClickFocusUnsaved
+    }
+
+    /// Tab in a pane's command input that completes nothing and opens no list.
+    pub fn tab_completes_nothing(self) -> bool {
+        self == Self::TabCompletesNothing
+    }
+
+    /// Keys typed while a command runs kept in the pane's command input instead of going to the program.
+    pub fn program_keys_held(self) -> bool {
+        self == Self::ProgramKeysHeld
+    }
+
+    /// The command input's chips drawn at their full width, pushing the switches after them out of the pane.
+    pub fn chips_overflow(self) -> bool {
+        self == Self::ChipsOverflow
+    }
+
+    /// The sticky line naming the oldest block whose command row is off the top, not the one whose output shows.
+    pub fn sticky_wrong_block(self) -> bool {
+        self == Self::StickyWrongBlock
+    }
+
+    /// A block's meta text laid out at its full width, past its pane's edge.
+    pub fn meta_overflow(self) -> bool {
+        self == Self::MetaOverflow
+    }
+
+    /// Settings placed one header height lower when it is opened from the command palette.
+    pub fn settings_moves(self) -> bool {
+        self == Self::SettingsMoves
+    }
+
+    /// A middle click in a pane's command input that pastes nothing.
+    pub fn middle_click_dead(self) -> bool {
+        self == Self::MiddleClickDead
+    }
+
+    /// A session server that fails to start reported only as a startup timeout, without the server's reason.
+    pub fn startup_error_hidden(self) -> bool {
+        self == Self::StartupErrorHidden
     }
 
     fn hit(self, painted: DeviceBox) -> DeviceBox {

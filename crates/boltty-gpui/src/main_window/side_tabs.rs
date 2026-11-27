@@ -342,11 +342,23 @@ impl MainWindow {
         self.tab_style == boltty::config::TabStyle::Vertical
     }
 
+    /// Whether the side column is drawn folded: by its button, or giving way in a narrow window.
+    pub(super) fn side_folded(&self) -> bool {
+        self.side.folded || self.give_way.side_folded
+    }
+
     /// The side column's width as drawn: folded or not, and wider under the `side-width` planted fault.
     pub(super) fn side_width(&self) -> f32 {
-        if self.side.folded {
+        if self.side_folded() {
             t::SIDE_COLUMN_FOLDED_WIDTH
-        } else if self.kit.record().faults().side_width() {
+        } else {
+            self.side_width_unfolded()
+        }
+    }
+
+    /// The side column's width unfolded, wider under the `side-width` planted fault.
+    pub(super) fn side_width_unfolded(&self) -> f32 {
+        if self.kit.record().faults().side_width() {
             t::SIDE_COLUMN_WIDTH + t::SIDE_COLUMN_FAULT_EXTRA
         } else {
             t::SIDE_COLUMN_WIDTH
@@ -532,7 +544,7 @@ impl MainWindow {
     ) -> (AnyElement, bool) {
         let rows = self.side_rows(cx);
         let animate = self.side_animates(&rows, window);
-        let folded = self.side.folded;
+        let folded = self.side_folded();
         let width = self.side_width();
         let pad_x = if folded {
             t::SPACE_6
@@ -613,7 +625,7 @@ impl MainWindow {
                 this.update(cx, |this, cx| this.act(window, cx, Self::new_tab));
             });
         let mut head = div().flex().flex_none().items_center().gap(px(t::SPACE_4));
-        if self.side.folded {
+        if self.side_folded() {
             head = head.justify_center();
         } else {
             let filter = self.side.filter.clone();
@@ -674,7 +686,7 @@ impl MainWindow {
     ) -> AnyElement {
         let index = row.tab;
         let active = index == self.workspace.active;
-        let folded = self.side.folded;
+        let folded = self.side_folded();
         let id = FIRST_ROW_ID + index as u32;
         let colors = &self.colors;
         let icon = self.session_icon(row, active, animate);

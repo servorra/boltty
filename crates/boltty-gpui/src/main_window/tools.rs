@@ -232,13 +232,18 @@ impl MainWindow {
             }
         }
         ToolsQuery {
-            shown: self.shown_tool().filter(|_| self.tools.open),
+            shown: self.shown_tool().filter(|_| self.tools_shown()),
             focused,
             tree_open: self.tools.tree_open.clone(),
             labels,
             agent_programs: self.tools.agent_programs.clone(),
             post_ai: self.post_ai,
         }
+    }
+
+    /// Whether the tools panel is drawn: open, and not giving way in a narrow window.
+    pub(super) fn tools_shown(&self) -> bool {
+        self.tools.open && !self.give_way.tools_hidden
     }
 
     pub(super) fn toggle_tools(&mut self, cx: &mut Context<Self>) {
@@ -296,13 +301,13 @@ impl MainWindow {
         self.read_now(cx);
     }
 
-    /// The tools panel, or None while it is closed.
+    /// The tools panel, or None while it is closed or gives way to the panes.
     pub(super) fn tools_panel(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.tools.open {
+        if !self.tools_shown() {
             return None;
         }
         let offered = self.offered_tools();
