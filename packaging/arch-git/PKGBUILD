@@ -8,7 +8,7 @@
 # CARGO_TARGET_DIR is honoured when set, so a local build can reuse the project's one build cache.
 pkgname=boltty-git
 _branch=gpui-g3
-pkgver=1.7.0.r158.g133a1d1
+pkgver=1.7.0.r159.gcb10a55
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents (git checkout)'
 arch=('x86_64')
@@ -17,10 +17,9 @@ url='https://git.servorra.com/servorra/boltty'
 license=('MIT OR Apache-2.0' 'OFL-1.1' 'Bitstream-Vera')
 # The windows open libxkbcommon, Vulkan or EGL, and Wayland or X11 at run time.
 depends=('glibc' 'libgcc' 'sqlite' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader' 'wayland'
-         'fontconfig' 'freetype2')
+         'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11')
 makedepends=('cargo' 'git')
 optdepends=('libx11: X11 sessions'
-            'libxkbcommon-x11: keyboard input on X11'
             'libxcursor: mouse cursors on X11'
             'libglvnd: EGL when Vulkan is not available')
 provides=('boltty')
