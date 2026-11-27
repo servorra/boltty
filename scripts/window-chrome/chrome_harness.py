@@ -9,15 +9,18 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from boltty_gate_app import start_xvfb  # scripts/, the harnesses' shared helpers
+
 LOGICAL_W, LOGICAL_H = 1200, 800
 VULKAN_ICD = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
-DISPLAY_FIRST, DISPLAY_LAST = 100, 199
 
 
 class Fail(Exception):
@@ -40,18 +43,6 @@ def private_folder(path):
     path.mkdir(parents=True, exist_ok=True)
     subprocess.run(["chmod", "g-s,u=rwx,go=", str(path)], check=True)
 
-
-def free_display():
-    """A display no X server uses, :100 and up (never :0, the user's desktop). A server in another /tmp (a sandboxed
-    session) shows only as its abstract socket, which X clients try first, so those numbers are taken too."""
-    unix = Path("/proc/net/unix").read_text().split()
-    for number in range(DISPLAY_FIRST, DISPLAY_LAST + 1):
-        if f"@/tmp/.X11-unix/X{number}" not in unix and not any(
-            os.path.lexists(p)
-            for p in (f"/tmp/.X{number}-lock", f"/tmp/.X11-unix/X{number}")
-        ):
-            return str(number)
-    raise Fail(f"no free X display between :{DISPLAY_FIRST} and :{DISPLAY_LAST}")
 
 
 def latest_landmarks(records):
@@ -159,27 +150,8 @@ class RealWindow:
         self.config_path = (
             config  # the file the window edits: the Settings round trip reads it
         )
-        read_end, write_end = os.pipe()
-        xvfb = subprocess.Popen(
-            [
-                "Xvfb",
-                ":" + free_display(),
-                "-displayfd",
-                str(write_end),
-                "-screen",
-                "0",
-                f"{self.pw + 200}x{self.ph + 200}x24",
-                "-nolisten",
-                "tcp",
-            ],
-            pass_fds=(write_end,),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        xvfb, env["DISPLAY"] = start_xvfb(f"{self.pw + 200}x{self.ph + 200}x24")
         self.procs.append(xvfb)
-        os.close(write_end)
-        env["DISPLAY"] = ":" + os.read(read_end, 32).decode().strip()
-        os.close(read_end)
         self.env = env
         sock = self.work / "window.sock"
         error_file = self.work / "window.err"

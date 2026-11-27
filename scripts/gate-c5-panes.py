@@ -164,13 +164,8 @@ def _start(self, cfg, extra_env):
         self.config.write_text(cfg)
     if self.prepare:
         self.prepare(self.w)
-    rd, wr = os.pipe()
-    x = subprocess.Popen(['Xvfb', ':' + t2.free_display(), '-displayfd', str(wr), '-screen', '0', '1600x1000x24',
-                          '-nolisten', 'tcp'], pass_fds=(wr,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    x, env['DISPLAY'] = t2.gate_app.start_xvfb('1600x1000x24')
     self.procs.append(x)
-    os.close(wr)
-    env['DISPLAY'] = ':' + os.read(rd, 32).decode().strip()
-    os.close(rd)
     self.env = env
     self.sock = self.w / 'window.sock'
     self.err = self.w / 'window.err'

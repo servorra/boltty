@@ -6,7 +6,7 @@ R2 Horizontal, R3 yes).
 Usage: gate-q1-look.py [--fault dots|rails|preview|exit|idle|tools]
 A fault changes the run's input on purpose; a correct build must then FAIL.
 
-Every check runs in a real Boltty window on a private Xvfb display from :100 up (the T2 harness's free_display),
+Every check runs in a real Boltty window on a private Xvfb display from :100 up (the T2 harness's start_xvfb),
 1400 x 900 px at scale 1, software Vulkan, IBM Plex Mono 11 pt at cell_height_scale 1.25 (9 x 26 px cells, measured
 from Ptyxis/VTE in the T2 gate), cursor blink off, TZ=UTC, SHELL=/bin/sh. Screenshots leave out the pointer
 (ffmpeg -draw_mouse 0). The window starts with two stacked panes; the gate closes the second one first through the
@@ -219,13 +219,8 @@ class Win(t2.Window):
         self.home = self.w / 'home'
         self.config = self.w / 'config.xml'
         config_xml.write(self.config, cfg)
-        rd, wr = os.pipe()
-        x = subprocess.Popen(['Xvfb', ':' + t2.free_display(), '-displayfd', str(wr), '-screen', '0', '1600x1000x24',
-                              '-nolisten', 'tcp'], pass_fds=(wr,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        x, env['DISPLAY'] = t2.gate_app.start_xvfb('1600x1000x24')
         self.procs.append(x)
-        os.close(wr)
-        env['DISPLAY'] = ':' + os.read(rd, 32).decode().strip()
-        os.close(rd)
         self.env = env
         self.sock = self.w / 'window.sock'
         self.err = self.w / 'window.err'

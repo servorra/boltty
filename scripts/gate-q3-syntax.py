@@ -5,7 +5,7 @@ mockup, section 3 "Editor panes").
 Usage: gate-q3-syntax.py [--fault table|theme|edit|italic|idle|language|oldmap]
 A fault changes the run's input on purpose; the gate must then FAIL.
 
-Runs in real Boltty windows on private Xvfb displays (:100 and up, the T2 harness's Window and free_display), at
+Runs in real Boltty windows on private Xvfb displays (:100 and up, the T2 harness's Window and start_xvfb), at
 1800x1000, default font and size, cursor blink off, rails hidden with Ctrl+Shift+B. The width holds the longest fixture
 line (cursor_blink.rs line 2, 88 columns) in the half-width editor pane at Marc's R1 sizes (2026-11-14): tools panel
 hidden, so the two panes share the window with one 8 px gap; each pane has 14 px of padding on both sides; cells are

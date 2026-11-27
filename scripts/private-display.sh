@@ -1,30 +1,53 @@
 #!/usr/bin/env bash
-# Sourced by the gate wrappers: run_on_private_display GEOMETRY COMMAND [ARGS...] runs COMMAND with DISPLAY set to a
-# private Xvfb, then stops that Xvfb and waits for it to be gone. Returns COMMAND's status.
+# Sourced by the gate wrappers.
 #
-# Why not `xvfb-run -a`: it picks a free display number from the lock files, starts Xvfb and kills it afterwards
-# without waiting, so the next start can pick the number while the old server is still removing its socket, and a
-# window started then fails with "Failed to initialize X11 client". Here the free number is chosen from lock and socket
-# together (from 100 up, never :0, the desktop), and the server has exited, socket and lock removed, before this
-# returns. Callers hold the gate lock, so no other start races for a number.
-run_on_private_display() {
-  local geometry=$1 number=100 waited=0 server status=0
-  shift
-  while [[ -e /tmp/.X11-unix/X$number || -e /tmp/.X$number-lock ]]; do number=$((number + 1)); done
-  Xvfb ":$number" -screen 0 "$geometry" -nolisten tcp >/dev/null 2>&1 &
-  server=$!
-  until [[ -S /tmp/.X11-unix/X$number ]]; do
-    if ! kill -0 "$server" 2>/dev/null || ((waited > 100)); then
-      echo "private-display: Xvfb :$number did not start" >&2
-      kill "$server" 2>/dev/null || true
-      wait "$server" 2>/dev/null || true
-      return 1
+# start_private_xvfb GEOMETRY [LOG] starts a private Xvfb on a free display from :100 up (never :0 to :99, the
+# desktop) and sets xvfb_pid and xvfb_number in the calling shell. Run it directly, not in $(...), so the caller can
+# stop the server by its process ID. It is safe while other gates start displays at the same moment: a number that
+# looks free is only a guess, since another gate may pick it before either server runs. Started with -displayfd, the
+# X server writes no lock file; it claims its number by binding the abstract socket @/tmp/.X11-unix/X<N>, which fails
+# while another server holds it, and writes the number to -displayfd only once it listens. So a number counts as ours
+# only when our Xvfb wrote it; an Xvfb that lost the number exits without writing, and the next number is tried.
+# Waiting for the socket file instead would take another gate's server as ours.
+#
+# run_on_private_display GEOMETRY COMMAND [ARGS...] runs COMMAND with DISPLAY set to such a private Xvfb, then stops
+# that Xvfb and waits for it to be gone, so its socket and lock are removed before this returns. Returns COMMAND's
+# status. (Not `xvfb-run -a`: it kills its server without waiting, and the next start could pick the number while the
+# old server still removes its socket.)
+
+start_private_xvfb() {
+  local geometry=$1 log=${2:-/dev/null} number reply waited
+  reply=$(mktemp)
+  for ((number = 100; number < 200; number++)); do
+    [[ -e /tmp/.X11-unix/X$number || -e /tmp/.X11-unix/X${number}_ || -e /tmp/.X$number-lock ]] && continue
+    grep -q "@/tmp/.X11-unix/X$number\$" /proc/net/unix && continue
+    : >"$reply"
+    Xvfb ":$number" -displayfd 3 -screen 0 "$geometry" -nolisten tcp 3>"$reply" >"$log" 2>&1 9>&- &
+    xvfb_pid=$!
+    waited=0
+    while [[ ! -s $reply ]] && kill -0 "$xvfb_pid" 2>/dev/null && ((waited < 200)); do
+      sleep 0.1
+      waited=$((waited + 1))
+    done
+    if [[ $(tr -d '[:space:]' <"$reply") == "$number" ]]; then
+      xvfb_number=$number
+      rm -f "$reply"
+      return 0
     fi
-    sleep 0.1
-    waited=$((waited + 1))
+    kill "$xvfb_pid" 2>/dev/null || true
+    wait "$xvfb_pid" 2>/dev/null || true
   done
-  env DISPLAY=":$number" "$@" || status=$?
-  kill "$server" 2>/dev/null || true
-  wait "$server" 2>/dev/null || true
+  rm -f "$reply"
+  echo "private-display: no X display between :100 and :199 could be started" >&2
+  return 1
+}
+
+run_on_private_display() {
+  local geometry=$1 status=0 xvfb_pid xvfb_number
+  shift
+  start_private_xvfb "$geometry" || return 1
+  env DISPLAY=":$xvfb_number" "$@" || status=$?
+  kill "$xvfb_pid" 2>/dev/null || true
+  wait "$xvfb_pid" 2>/dev/null || true
   return "$status"
 }

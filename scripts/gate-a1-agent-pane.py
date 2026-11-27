@@ -67,17 +67,6 @@ class Fail(Exception):
     pass
 
 
-def free_display():
-    """A display number no X server uses: 100 and up, with no lock file and no socket file. Never :0: Marc's
-    desktop Xwayland listens there under the socket name X0_, so Xvfb took :0, replaced /tmp/.X11-unix/X0 and
-    deleted it on exit, cutting new X11 apps off his desktop (2026-11-13)."""
-    taken = gate_app.abstract_x_displays()
-    for n in range(100, 200):
-        if not os.path.exists(f'/tmp/.X{n}-lock') and not os.path.lexists(f'/tmp/.X11-unix/X{n}') \
-                and not os.path.lexists(f'/tmp/.X11-unix/X{n}_') and n not in taken:
-            return str(n)
-    raise Fail('no free X display between :100 and :199')
-
 
 PROCS = []
 SERVER_PIDS = []  # real server process IDs (a strace wrapper does not pass SIGTERM on)
@@ -240,14 +229,10 @@ def window(post):
     agents = AGENTS[::-1] if FAULT == 'picker' else AGENTS
     w, env, config = setup('window-postai' if post else 'window', agents=agents,
                            post_ai=post and FAULT != 'window-post-ai')
-    rd, wr = os.pipe()
-    x = subprocess.Popen(['Xvfb', ':' + free_display(), '-displayfd', str(wr), '-screen', '0', '1600x1000x24', '-nolisten', 'tcp'],
-                         pass_fds=(wr,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    x, display = gate_app.start_xvfb('1600x1000x24')
     PROCS.append(x)
-    os.close(wr)
-    env.update(DISPLAY=':' + os.read(rd, 32).decode().strip(), WINIT_UNIX_BACKEND='x11', LP_NUM_THREADS='8',
+    env.update(DISPLAY=display, WINIT_UNIX_BACKEND='x11', LP_NUM_THREADS='8',
                VK_DRIVER_FILES='/usr/share/vulkan/icd.d/lvp_icd.x86_64.json')
-    os.close(rd)
     sock = w / 'window.sock'
     record = w / 'controls.jsonl'
     if GPUI:

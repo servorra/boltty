@@ -164,28 +164,16 @@ else
 fi
 
 # ----------------------------------------------------------------------------------------------- helpers
-free_display() {
-  local number=100
-  while [[ -e /tmp/.X11-unix/X$number || -e /tmp/.X$number-lock ]]; do number=$((number + 1)); done
-  echo "$number"
-}
+# shellcheck source=scripts/private-display.sh
+source "$(dirname "${BASH_SOURCE[0]}")/private-display.sh"
 
-# start_display: starts a private Xvfb and sets display_number. Not run in $(...): the Xvfb's process ID must reach
-# pids in this shell, or the cleanup cannot stop it.
+# start_display: starts a private Xvfb (start_private_xvfb, safe beside other gates starting displays) and sets
+# display_number. Not run in $(...): the Xvfb's process ID must reach pids in this shell, or the cleanup cannot stop
+# it.
 start_display() {
-  local number waited=0
-  number=$(free_display)
-  Xvfb ":$number" -screen 0 "$DISPLAY_SIZE" -nolisten tcp >"$scratch/xvfb-$number.log" 2>&1 9>&- &
-  pids+=($!)
-  until [[ -S /tmp/.X11-unix/X$number ]]; do
-    sleep 0.2
-    waited=$((waited + 1))
-    if ((waited > 50)); then
-      echo "Xvfb :$number did not start" >&2
-      return 1
-    fi
-  done
-  display_number=$number
+  start_private_xvfb "$DISPLAY_SIZE" "$scratch/xvfb.log" || return 1
+  pids+=("$xvfb_pid")
+  display_number=$xvfb_number
 }
 
 # The config sets no terminal colours: the window takes them from its default theme, Graphite dark, the file the

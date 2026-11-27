@@ -10,7 +10,7 @@ A fault changes the run's input on purpose; a correct build must then FAIL, at t
 --scales runs only the scales given (a diagnosis; the gate is the run over all four).
 --live is the separate DP-2 run (native Wayland, scale 1.25); run it only under dp2-lock.
 
-Harness: the Q2 gate's window (scripts/gate-q2-input.py Win, itself the Q1 and T2 harness: free_display from :100 up,
+Harness: the Q2 gate's window (scripts/gate-q2-input.py Win, itself the Q1 and T2 harness: start_xvfb from :100 up,
 the owner API, the frame trace, tesseract), a real Boltty window on a private Xvfb display, software Vulkan, TZ=UTC,
 bash (SHELL=/bin/bash) with Boltty's own OSC 133 integration. Here the window is 1200 x 800 logical px (the size of
 the Ptyxis measurement) at WINIT_X11_SCALE_FACTOR s, so 1200 s x 800 s physical px at (0,0) on a screen 200 px larger.

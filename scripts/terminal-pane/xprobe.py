@@ -7,7 +7,6 @@ pixels, so one damage object sees every frame any client puts on screen.
 """
 
 import ctypes
-import os
 import select
 import time
 from ctypes import POINTER, c_char_p, c_int, c_uint, c_ulong, c_void_p
@@ -185,10 +184,3 @@ class Display:
         finally:
             image.contents.destroy_image(image)
 
-
-def free_display():
-    # The X server's lock files and sockets live at these fixed paths.
-    for number in range(100, 200):
-        if not os.path.exists(f'/tmp/.X{number}-lock') and not os.path.lexists(f'/tmp/.X11-unix/X{number}'):  # noqa: S108
-            return f':{number}'
-    raise RuntimeError('no free X display between :100 and :199')

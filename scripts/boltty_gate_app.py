@@ -9,6 +9,9 @@ desktop session (a Wayland display, the D-Bus session bus) and nothing that look
 """
 
 import os
+import select
+import subprocess
+import time
 from pathlib import Path
 
 DESKTOP = ('WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_SESSION_TYPE')
@@ -36,6 +39,59 @@ def abstract_x_displays():
         if name.startswith('@/tmp/.X11-unix/X') and name[17:].isdigit():
             found.add(int(name[17:]))
     return found
+
+
+DISPLAY_FIRST, DISPLAY_LAST = 100, 199
+XVFB_READY_SECONDS = 20
+
+
+def display_free(number, abstract):
+    """Whether no X server seems to use display `number`: no lock file, no socket file (also not Xwayland's `XN_`),
+    and no abstract socket (`abstract`, from abstract_x_displays()). Never :0 to :99: the user's desktop lives there
+    (Xvfb once took :0 from Marc's Xwayland and cut new X11 apps off his desktop, 2026-11-13)."""
+    return number not in abstract and not any(
+        os.path.lexists(path)
+        for path in (f'/tmp/.X{number}-lock', f'/tmp/.X11-unix/X{number}', f'/tmp/.X11-unix/X{number}_'))
+
+
+def start_xvfb(screen, *extra):
+    """Starts a private Xvfb with one screen of `screen` (WxHxD) and returns (its process, its DISPLAY, ':N').
+
+    Safe when several gates start displays at once. A free-looking number is only a guess: another gate may pick
+    the same one before either Xvfb runs. Started with -displayfd, the X server writes no lock file; it claims the
+    number by binding the abstract socket @/tmp/.X11-unix/X<N>, which fails while another server holds it, and it
+    reports the number on -displayfd only once it listens. So a number counts as ours only when our Xvfb reports
+    it; an Xvfb that lost the number exits without reporting, and the next number is tried."""
+    for number in range(DISPLAY_FIRST, DISPLAY_LAST + 1):
+        if not display_free(number, abstract_x_displays()):
+            continue
+        read_end, write_end = os.pipe()
+        process = subprocess.Popen(
+            ['Xvfb', f':{number}', '-displayfd', str(write_end), '-screen', '0', screen, '-nolisten', 'tcp', *extra],
+            pass_fds=(write_end,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(write_end)
+        reply = _read_reply(read_end)
+        os.close(read_end)
+        if reply == str(number):
+            return process, f':{number}'
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=10)
+    raise RuntimeError(f'no X display between :{DISPLAY_FIRST} and :{DISPLAY_LAST} could be started')
+
+
+def _read_reply(read_end):
+    """What Xvfb wrote on its -displayfd, up to its line end: '' when it exited or stayed silent too long."""
+    reply, deadline = b'', time.monotonic() + XVFB_READY_SECONDS
+    while not reply.endswith(b'\n'):
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([read_end], [], [], left)[0]:
+            return ''
+        chunk = os.read(read_end, 32)
+        if not chunk:  # every writer closed: Xvfb exited without claiming the number
+            return ''
+        reply += chunk
+    return reply.decode().strip()
 
 
 def window_binary(bins):

@@ -6,7 +6,7 @@
 Usage: gate-q2-input.py [--fault colours|ghost|aside|complete|idle|classic]
 A fault changes the run's input on purpose; a correct build must then FAIL.
 
-Harness: the Q1 gate's window (scripts/gate-q1-look.py Win, itself the T2 harness's Window and free_display), a real
+Harness: the Q1 gate's window (scripts/gate-q1-look.py Win, itself the T2 harness's Window and start_xvfb), a real
 Boltty window on a private Xvfb display from :100 up, 1400 x 900 px at scale 1, software Vulkan, IBM Plex Mono 11 pt
 at cell_height_scale 1.25 (9 x 26 px cells [P]), cursor blink off, theme Graphite dark, TZ=UTC, tools panel on
 (the default), history on. The shell is real bash 5.3 (SHELL=/bin/bash) with a home made by the gate whose ~/.bashrc
@@ -247,13 +247,8 @@ class Win(q1.Win):
             env['BOLTTY_CONTROL_RECORD'] = str(self.record)
         self.config = self.w / 'config.xml'
         config_xml.write(self.config, cfg)
-        rd, wr = os.pipe()
-        x = subprocess.Popen(['Xvfb', ':' + t2.free_display(), '-displayfd', str(wr), '-screen', '0', '1600x1000x24',
-                              '-nolisten', 'tcp'], pass_fds=(wr,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        x, env['DISPLAY'] = t2.gate_app.start_xvfb('1600x1000x24')
         self.procs.append(x)
-        os.close(wr)
-        env['DISPLAY'] = ':' + os.read(rd, 32).decode().strip()
-        os.close(rd)
         self.env = env
         self.sock = self.w / 'window.sock'
         self.err = self.w / 'window.err'

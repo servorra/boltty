@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "1.8.0-dev.9"
+version = "1.8.0-dev.10"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "1.8.0-dev.9"
+version = "1.8.0-dev.10"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -759,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "1.8.0-dev.9"
+version = "1.8.0-dev.10"
 dependencies = [
  "base64 0.23.1",
  "boltty-mask",
@@ -773,14 +773,14 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "1.8.0-dev.9"
+version = "1.8.0-dev.10"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "boltty-gpui"
-version = "1.8.0-dev.9"
+version = "1.8.0-dev.10"
 dependencies = [
  "async-channel",
  "boltty",
@@ -796,11 +796,11 @@ dependencies = [
 
 [[package]]
 name = "boltty-mask"
-version = "1.8.0-dev.9"
+version = "1.8.0-dev.10"
 
 [[package]]
 name = "boltty-render"
-version = "1.8.0-dev.9"
+version = "1.8.0-dev.10"
 dependencies = [
  "boltty-core",
  "cosmic-text",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-state"
-version = "1.8.0-dev.9"
+version = "1.8.0-dev.10"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -826,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-syntax"
-version = "1.8.0-dev.9"
+version = "1.8.0-dev.10"
 dependencies = [
  "boltty-edit",
  "tree-sitter",

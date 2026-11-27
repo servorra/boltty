@@ -42,6 +42,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import boltty_config_xml as config_xml  # noqa: E402
+from boltty_gate_app import start_xvfb  # noqa: E402
 import xprobe  # noqa: E402
 
 # The 100 MB sample text is kept between runs in the gates' temp folder.
@@ -236,15 +237,7 @@ class Session:
                 'tools_panel': 'off',
             },
         )
-        self.display = xprobe.free_display()
-        self.xvfb = subprocess.Popen(
-            ['Xvfb', self.display, '-screen', '0', f'{SCREEN[0]}x{SCREEN[1]}x24', '-nolisten', 'tcp'],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        number = self.display[1:]
-        socket = Path(f'/tmp/.X11-unix/X{number}')  # noqa: S108 - the X server's own socket path
-        until(socket.exists, 'Xvfb', 10)
+        self.xvfb, self.display = start_xvfb(f'{SCREEN[0]}x{SCREEN[1]}x24')
         self.x = xprobe.Display(self.display)
         self.env = {
             'PATH': '/usr/bin:/bin',

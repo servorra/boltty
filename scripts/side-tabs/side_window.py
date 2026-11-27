@@ -29,7 +29,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
 import chrome_harness
-from chrome_harness import Conn, Fail, RealWindow, free_display, until
+from chrome_harness import Conn, Fail, RealWindow, start_xvfb, until
 
 SCREEN = "main-window"
 # The untrusted folder name: each character the window must never draw or record raw, once, inside a name long
@@ -158,27 +158,8 @@ class SideWindow(RealWindow):
             config = self.work / "config.json"
             config.write_text(json.dumps(self.config), encoding="utf-8")
         self.config_path = config
-        read_end, write_end = os.pipe()
-        xvfb = subprocess.Popen(
-            [
-                "Xvfb",
-                ":" + free_display(),
-                "-displayfd",
-                str(write_end),
-                "-screen",
-                "0",
-                f"{self.pw + 200}x{self.ph + 200}x24",
-                "-nolisten",
-                "tcp",
-            ],
-            pass_fds=(write_end,),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        xvfb, env["DISPLAY"] = start_xvfb(f"{self.pw + 200}x{self.ph + 200}x24")
         self.procs.append(xvfb)
-        os.close(write_end)
-        env["DISPLAY"] = ":" + os.read(read_end, 32).decode().strip()
-        os.close(read_end)
         self.env = env
         sock = self.work / "window.sock"
         self.error_file = self.work / "window.err"

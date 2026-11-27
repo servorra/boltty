@@ -6,7 +6,7 @@ markup at lines 215-232 and 311).
 Usage: gate-q4-blocks.py [--fault fail|select|alt|naive|idle|classic|osc]
 A fault changes the run's input on purpose; a correct build must then FAIL.
 
-Harness: the Q2 gate's window (scripts/gate-q2-input.py Win, itself the Q1 and T2 harness: free_display from :100 up),
+Harness: the Q2 gate's window (scripts/gate-q2-input.py Win, itself the Q1 and T2 harness: start_xvfb from :100 up),
 a real Boltty window on a private Xvfb display, 1400 x 900 px at scale 1, software Vulkan, IBM Plex Mono 11 pt at
 cell_height_scale 1.25 (9 x 26 px cells [P]), cursor blink off, theme Graphite dark, TZ=UTC, the tools panel on,
 command_input "editor" and block_style "quiet" (the defaults). The shell is real bash (SHELL=/bin/bash) with Boltty's

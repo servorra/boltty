@@ -104,17 +104,6 @@ class Fail(Exception):
     pass
 
 
-def free_display():
-    """A display number no X server uses: 100 and up, with no lock file and no socket file. Never :0: Marc's
-    desktop Xwayland listens there under the socket name X0_, so Xvfb took :0, replaced /tmp/.X11-unix/X0 and
-    deleted it on exit, cutting new X11 apps off his desktop (2026-11-13)."""
-    taken = gate_app.abstract_x_displays()
-    for n in range(100, 200):
-        if not os.path.exists(f'/tmp/.X{n}-lock') and not os.path.lexists(f'/tmp/.X11-unix/X{n}') \
-                and not os.path.lexists(f'/tmp/.X11-unix/X{n}_') and n not in taken:
-            return str(n)
-    raise Fail('no free X display between :100 and :199')
-
 
 def require(ok, label):
     if not ok:
@@ -179,13 +168,8 @@ class Window:
         # default 2) would take the keys from the first.
         config_xml.write(config, dict(dict(restore_layout=False, startup_animation=False, history=False, rails=True,
                                            new_window_panes=1), **cfg))
-        rd, wr = os.pipe()
-        x = subprocess.Popen(['Xvfb', ':' + free_display(), '-displayfd', str(wr), '-screen', '0', SCREEN, '-nolisten', 'tcp'],
-                             pass_fds=(wr,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        x, env['DISPLAY'] = gate_app.start_xvfb(SCREEN)
         self.procs.append(x)
-        os.close(wr)
-        env['DISPLAY'] = ':' + os.read(rd, 32).decode().strip()
-        os.close(rd)
         self.env = env
         self.sock = self.w / 'window.sock'
         self.errors = gate_app.window_log(self.w / 'window.err')

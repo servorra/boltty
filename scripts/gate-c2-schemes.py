@@ -7,7 +7,7 @@ Usage: gate-c2-schemes.py [--fault dots|escape|follow|source|idle|import|bad]
 With BOLTTY_BIN (a one-pane window) only the grid colours run: see pane_colours_story.
 A fault changes the run's input on purpose; a correct build must then FAIL.
 
-Harness: the Q2 gate's window (scripts/gate-q2-input.py Win, itself the Q1 and T2 harness: free_display from :100 up),
+Harness: the Q2 gate's window (scripts/gate-q2-input.py Win, itself the Q1 and T2 harness: start_xvfb from :100 up),
 a real Boltty window on a private Xvfb display, 1400 x 900 px at scale 1, software Vulkan, IBM Plex Mono 11 pt at
 cell_height_scale 1.25, cursor blink off, theme Graphite dark, TZ=UTC, command_input "classic" (bash's own prompt,
 so the terminal's own cursor sits at the prompt and the grid has no block gaps [Q4 C1]). The shell is real bash; the
