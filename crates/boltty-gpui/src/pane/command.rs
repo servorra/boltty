@@ -8,6 +8,7 @@ use boltty_state::{
     command_input::{Highlighter, History},
     keys::Key,
     pane_input::{self, Aside, PaneInput, Step, View},
+    shell_complete::{self, Shell},
 };
 use gpui::{Context, Keystroke};
 use serde_json::json;
@@ -182,22 +183,44 @@ impl TerminalPane {
         }
     }
 
-    /// Tab: completes against the shell's own folder, read from the server now.
+    /// Tab: asks the pane's shell (fish or bash) for its completions, in the shell's folder and with its program, both
+    /// read from the server now; Boltty's own completer answers for the command word and when the shell offers none.
+    /// The planted faults turn the shell off (`shell-completion-off`) or the whole of Tab (`tab-completes-nothing`).
     fn complete_input(&mut self) {
-        let cwd = crate::request_log::exchange(
+        let faults = self.record.faults();
+        if faults.tab_completes_nothing() {
+            return;
+        }
+        let info = crate::request_log::exchange(
             &self.client,
             3,
             "terminal_info",
             &json!({"tab_id": self.tab}),
         )
-        .ok()
-        .and_then(|info| info["cwd"].as_str().map(PathBuf::from));
-        let (Some(cwd), Some(input)) = (cwd, self.input.as_mut()) else {
+        .ok();
+        let Some(cwd) = info
+            .as_ref()
+            .and_then(|info| info["cwd"].as_str().map(PathBuf::from))
+        else {
+            return;
+        };
+        let shell = info
+            .as_ref()
+            .and_then(|info| info["exe"].as_str())
+            .and_then(|exe| Some((Shell::of(exe)?, PathBuf::from(exe))))
+            .filter(|_| !faults.shell_completion_off());
+        let Some(input) = self.input.as_mut() else {
             return;
         };
         let home = boltty_core::platform::home_dir();
         let path = std::env::var_os("PATH");
-        input.model.complete(&cwd, home.as_deref(), path.as_deref());
+        input
+            .model
+            .complete_asking(&cwd, home.as_deref(), path.as_deref(), |line| {
+                shell.map_or_else(Vec::new, |(shell, exe)| {
+                    shell_complete::ask(shell, &exe, line, &cwd)
+                })
+            });
     }
 
     /// Whether the input shows its completion list now (it takes keys and the list is open).

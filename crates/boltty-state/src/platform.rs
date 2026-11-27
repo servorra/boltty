@@ -105,3 +105,46 @@ pub fn gnome_cursor_blink() -> Option<(bool, u32, u32)> {
     }
     #[cfg(not(target_os = "linux"))] { None }
 }
+
+/// Runs `command` (its stdin, stdout and stderr are set here) and returns what it printed, or None when it could not
+/// start, failed, or took longer than `limit`. A command still running at the limit is killed with everything it
+/// started (it runs in a session and process group of its own), so a slow shell completion never outlives the key press.
+pub fn output_within(mut command: std::process::Command, limit: std::time::Duration) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::process::Stdio;
+    // A session of its own: no controlling terminal (an interactive bash in a background group of the window's
+    // terminal would stop for job control), and one process group to kill at the limit.
+    #[cfg(target_os = "linux")]
+    // SAFETY: setsid is async-signal-safe and the closure touches nothing else between fork and exec.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+            if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        });
+    }
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        out
+    });
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(5)),
+            _ => break None,
+        }
+    };
+    if status.is_none() {
+        #[cfg(target_os = "linux")]
+        if let Ok(pid) = i32::try_from(child.id()) {
+            // SAFETY: kill only sends a signal; the negative pid names the child's own process group.
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let out = reader.join().ok()?;
+    status.filter(std::process::ExitStatus::success).map(|_| out)
+}

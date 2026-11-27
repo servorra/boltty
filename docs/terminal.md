@@ -155,9 +155,13 @@ toggles it), then the line you write, with a Shell | Agent switch at the right (
   End at the end of the line takes it, Enter never does. History is this window's commands, the
   commands the panes ran, and the saved [history](history.md) (rows the server masked are left out).
 - Up recalls older commands that start with what you wrote before the first Up; Down goes back.
-- Tab completes the word at the caret: commands from PATH and bash builtins for the first word, git
+- Tab completes the word at the caret. After the command word it asks the pane's own shell, as its
+  prompt would: fish's `complete` rules, or bash's programmable completion (bash-completion, when the
+  system's bashrc or your ~/.bashrc loads it), in a separate shell started for the question, so the
+  pane's shell never sees it. For the first word, and when the shell offers nothing (or takes more than
+  a second), Boltty completes on its own: commands from PATH and bash builtins for the first word, git
   branches after `git checkout` or `git switch`, otherwise files and folders relative to the pane's
-  folder (a folder gets its `/`, other completions a space). One match goes in at once; more open a
+  folder (a folder gets its `/`, an option ending in `=` nothing, other completions a space). One match goes in at once; more open a
   list above the input: Tab or Enter takes the highlighted item (Enter then runs the line), Up and
   Down move, Escape closes it.
 - Enter sends the text to the shell as one bracketed paste and a carriage return, so a multi-line
@@ -169,7 +173,7 @@ The input steps aside, dimmed, and keys go straight to the program while a comma
 (vim, less, mc), and in a shell that sends no OSC 133 marks. It comes back at the shell's next prompt.
 Its rows stay reserved meanwhile, so the terminal is not resized at each command.
 
-Boltty starts bash as `bash --init-file <boltty.bash> -i` and zsh with its own `ZDOTDIR` that reads
+Boltty starts bash as `bash --init-file <boltty.bash> -i` (the script reads /etc/bash.bashrc, then ~/.bashrc) and zsh with its own `ZDOTDIR` that reads
 your `.zshenv` and `.zshrc` first, then adds the marks and OSC 7 folder reports. The scripts live in
 `$XDG_RUNTIME_DIR/boltty/shell-<version>-<uid>/`. In editor mode the prompt prints only the marks
 (the block's meta line shows the folder instead); in classic mode your own `PS1` (or zsh `PROMPT`)

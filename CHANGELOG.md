@@ -47,6 +47,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - Programs in the terminal can copy to and read from the clipboard (OSC 52), following the Clipboard switches.
 - A command that runs longer than Notify after gets a desktop notice and a line in the status line.
 - Middle click in the command input pastes the primary selection.
+- Tab in the command input asks the pane's own shell for its completions (fish's `complete`, bash with
+  bash-completion), so options and custom completions work as at the shell's prompt; Boltty's own completer
+  still completes the command word and steps in when the shell offers nothing.
 - The command palette offers every action that has a shortcut (Find, Open file, Compose, Next session, the pane
   focus keys, Copy, Paste, zoom, Block cards, Window controls, and the agent commands outside Post-AI mode), each
   showing its shortcut and doing exactly what the shortcut does.
@@ -55,6 +58,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 - Settings has no Blocks row until the new window draws card-style blocks; a block_style in the file is kept.
 - A new window opens with one pane unless New windows open with says Two panes; a bad value falls back to one.
+- bash in a pane reads the system's /etc/bash.bashrc before ~/.bashrc, as bash does on its own, so bash-completion
+  and the distribution's settings load there too.
 
 ### Checks
 

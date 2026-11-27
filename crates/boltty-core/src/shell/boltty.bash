@@ -1,8 +1,10 @@
 # Boltty's shell integration for bash, started as: bash --init-file <this file> -i
-# It reads ~/.bashrc as bash itself would, then adds OSC 133 prompt marks (A, B before the
+# It reads the system's /etc/bash.bashrc and ~/.bashrc as bash itself would (--init-file skips the first, which
+# loads bash-completion on Arch), then adds OSC 133 prompt marks (A, B before the
 # command, C as it starts, D;status after it) and OSC 7 folder reports. With the window's
 # command input in editor mode the prompt prints only the marks; in classic mode the
 # user's own PS1 is printed between them. Nothing here forks at a prompt.
+if [[ -r /etc/bash.bashrc ]]; then . /etc/bash.bashrc; fi
 if [[ -r ~/.bashrc ]]; then . ~/.bashrc; fi
 if [[ -z ${__boltty_loaded-} && -n ${BOLTTY_SHELL_DIR-} ]] && (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
 __boltty_loaded=1

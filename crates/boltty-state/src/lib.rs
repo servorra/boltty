@@ -23,6 +23,7 @@ pub mod pane_find;
 pub mod pane_input;
 pub mod platform;
 pub mod settings;
+pub mod shell_complete;
 pub mod terminal_schemes;
 pub mod theme_runtime;
 pub mod theme_store;

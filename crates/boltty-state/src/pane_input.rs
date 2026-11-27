@@ -354,11 +354,35 @@ impl PaneInput {
 
     /// Tab: one candidate goes in at once; more open the list. `cwd` is the shell's folder.
     pub fn complete(&mut self, cwd: &Path, home: Option<&Path>, path: Option<&std::ffi::OsStr>) {
+        self.complete_asking(cwd, home, path, |_| Vec::new());
+    }
+
+    /// Tab with the shell's own completions: for a word after the command, `ask` gets the text up to the caret and
+    /// returns what the pane's shell would offer (`shell_complete::ask`); when it offers nothing, and for the command
+    /// word itself, Boltty's own completer answers (commands, files, git branches).
+    pub fn complete_asking(
+        &mut self,
+        cwd: &Path,
+        home: Option<&Path>,
+        path: Option<&std::ffi::OsStr>,
+        ask: impl FnOnce(&str) -> Vec<String>,
+    ) {
         let (lo, hi) = self.edit.selection();
         if lo != hi {
             return;
         }
-        let (word, items) = command_input::complete(self.edit.text(), hi, cwd, home, path);
+        let text = self.edit.text();
+        let word = command_input::word_at(text, hi);
+        let found = if word.place == command_input::Place::Command {
+            Vec::new()
+        } else {
+            ask(&text[..hi])
+        };
+        let (word, items) = if found.is_empty() {
+            command_input::complete(text, hi, cwd, home, path)
+        } else {
+            (word, crate::shell_complete::candidates(&found, cwd))
+        };
         match items.as_slice() {
             [] => {}
             [only] => {
