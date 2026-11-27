@@ -109,11 +109,11 @@ Planted faults: dots (expects the dots in ansi order 1, 2, 3, 4), escape (Enter 
 background loop prints a counter every 0.3 s during I1), import (the Ghostty import's expected colours parsed from
 ghostty/Kanagawa Wave instead of Kanagawa Dragon), bad (M3 is given a valid Kitty file).
 """
-import configparser, importlib.util, json, os, plistlib, re, shutil, subprocess, sys, time, tomllib
+import configparser, importlib.util, json, os, plistlib, re, shutil, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 from urllib.parse import unquote
 
-ROOT = Path(os.environ.get('BOLTTY_C2_WORK', '/tmp/boltty-c2-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_C2_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-c2-gate-run')
 os.environ['BOLTTY_Q2_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 _argv = sys.argv

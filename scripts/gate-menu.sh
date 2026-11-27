@@ -4,11 +4,10 @@
 # plants a sixth: the window drawing its menu over the pointer that opened it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
 export CARGO_TARGET_DIR
 # With BOLTTY_BIN the window under test is already built; today's boltty is not.
-[[ -n ${BOLTTY_BIN:-} ]] || flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+[[ -n ${BOLTTY_BIN:-} ]] || flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
 faults=(copy shift link reset postai)
 [[ -z ${BOLTTY_BIN:-} ]] || faults+=(over)
 if [[ ${1:-} == --faults ]]; then

@@ -6,7 +6,7 @@ fail() { printf '%s\n' 'FAIL: masking gate setup'; exit 1; }
 case "${CARGO_TARGET_DIR:-}" in /*) ;; *) fail ;; esac
 case "${CARGO_HOME:-}" in /*) ;; *) fail ;; esac
 case "${BOLTTY_GATE_FAULT:-}" in ''|split) ;; *) fail ;; esac
-lock="${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}"
+lock="${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}"
 case "$lock" in /*) ;; *) fail ;; esac
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || fail
 # Source contains no credential values; cargo output is safe, runtime output is not.

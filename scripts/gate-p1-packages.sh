@@ -23,7 +23,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 version=$(python3 scripts/packaging-version.py)
-work=${BOLTTY_P1_WORK:-/tmp/boltty-p1-gate}
+work=${BOLTTY_P1_WORK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-p1-gate}
 fault=${BOLTTY_P1_FAULT:-}
 DEBIAN=docker.io/library/debian:13
 UBUNTU=docker.io/library/ubuntu:26.04

@@ -92,6 +92,8 @@ page); the open page's rows follow as controls. Everything below is new for G4.
   so a gate finds a row by its words; the row's config key is not in the record, the gate has it from `rows.json`.
 - **`field_text`** (kind `field` only): the text in the field now, as typed, before it is committed. Enter commits,
   Escape puts the saved text back.
+- **`keys`** (any control that shows a shortcut beside its label: the palette's rows, the title bar's search box): the
+  shortcut as the key table spells it (`Ctrl+Shift+F`, `Ctrl+,`); left out when the control shows none.
 - **kind `slider`** (Opacity): `value`, `min`, `max` (numbers) next to the usual fields. `box` is the whole control; a
   click at a fraction of its width sets `min + fraction x (max - min)`, arrows move it by a step.
 - **`visible`** (every control of the `settings` screen): true when the control's whole box is inside the body (below

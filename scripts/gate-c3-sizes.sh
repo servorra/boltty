@@ -2,12 +2,11 @@
 # C3 gate (comfortable sizes, HiDPI, the look and feel of Ptyxis): prints "PASS: C3 sizes" or fails.
 # --faults plants seven faults and passes only if each is caught by the check it targets.
 # --live runs the separate DP-2 check (native Wayland, scale 1.25) under dp2-lock.
-# Run under the gate lock: flock /tmp/boltty/.gate.lock scripts/gate-c3-sizes.sh
+# Run under the gate lock: flock "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock" scripts/gate-c3-sizes.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
 if [[ ${1:-} == --live ]]; then
     exec dp2-lock python3 scripts/gate-c3-sizes.py --live
 fi

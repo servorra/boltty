@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # C1 gate (every setting in Settings, config.xml): prints "PASS: C1 every setting in Settings, config.xml" or fails.
 # --faults plants seven faults and passes only if all are caught.
-# Run under the gate lock: flock /tmp/boltty/.gate.lock scripts/gate-c1-config.sh
+# Run under the gate lock: flock "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock" scripts/gate-c1-config.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
 if [[ ${1:-} == --faults ]]; then
     caught=0
     for fault in typo colour agent idle malformed migrate legacy; do

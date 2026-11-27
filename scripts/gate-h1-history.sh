@@ -3,10 +3,9 @@
 # `gate-h1-history.sh --faults` runs each planted fault and must show every one caught.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME="${CARGO_HOME:-/tmp/boltty-cargo}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 mkdir -p "$CARGO_TARGET_DIR"
-flock /tmp/boltty/.build.lock cargo build --offline -j 8 -p boltty --bin boltty
+flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build --offline -j 8 -p boltty --bin boltty
 fail=0
 # Linux links the system SQLite; nothing bundled.
 if ldd "$CARGO_TARGET_DIR/debug/boltty" | grep -q 'libsqlite3\.so\.0 => /'; then

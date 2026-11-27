@@ -140,14 +140,14 @@ Planted faults: colours (expects `wc` as a string), ghost (Left instead of Right
 quit before the keys are sent in R1), complete (C1 runs from ~ instead of ~/alpha), idle (one key typed inside I1's
 quiet window), classic (M1's window is started with command_input "editor"), agent (K4 clicks "Shell", not "Agent").
 """
-import importlib.util, json, os, re, shutil, subprocess, sys, time
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 import importlib.util as _config_xml_util
 _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml', Path(__file__).with_name('boltty_config_xml.py'))
 config_xml = _config_xml_util.module_from_spec(_config_xml_spec)
 _config_xml_spec.loader.exec_module(config_xml)  # config.xml writer and reader shared by the gate harnesses
 
-ROOT = Path(os.environ.get('BOLTTY_Q2_WORK', '/tmp/boltty-q2-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_Q2_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-q2-gate-run')
 os.environ['BOLTTY_Q1_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('q1', Path(__file__).with_name('gate-q1-look.py'))
 q1 = importlib.util.module_from_spec(spec)

@@ -20,15 +20,78 @@ const ZSHRC: &str = include_str!("shell/zshrc");
 static EDITOR: AtomicBool = AtomicBool::new(true);
 static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 static PANES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The shared lock this server holds on its scripts folder's `.in-use` file while it runs, so another server's
+/// cleanup leaves the folder alone.
+static IN_USE: OnceLock<Option<std::fs::File>> = OnceLock::new();
+/// Set by the gates' planted fault `shell-cleanup-ignores-use`: the cleanup removes folders that are in use too.
+static CLEANUP_IGNORES_USE: AtomicBool = AtomicBool::new(false);
 
-/// Where the scripts live: `$XDG_RUNTIME_DIR/boltty/shell-<version>`, else the temporary folder.
+/// The gates' planted fault for the scripts folders' cleanup (see the window's `control_record.rs`): from now on it
+/// removes the folders of other versions even while they are in use. Never called outside a gate.
+pub fn plant_cleanup_ignores_use() {
+    CLEANUP_IGNORES_USE.store(true, Ordering::Release);
+}
+
+/// Where the scripts live: `$XDG_RUNTIME_DIR/boltty/shell-<version>-<uid>`, else the temporary folder. Only the
+/// session server starts shells, so only it gets here: it marks its own folder as in use and removes the folders
+/// of other versions that nothing uses any more.
 fn dir() -> Option<&'static Path> {
     DIR.get_or_init(|| {
         let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute())
             .unwrap_or_else(std::env::temp_dir);
         let dir = base.join("boltty").join(format!("shell-{}-{}", env!("CARGO_PKG_VERSION"), uid()));
-        install(&dir).ok().map(|_| dir)
+        install(&dir).ok()?;
+        IN_USE.get_or_init(|| crate::platform::hold_shared_lock(&dir.join(".in-use")).ok());
+        if let Some(parent) = dir.parent() {
+            remove_unused(parent, &dir);
+        }
+        Some(dir)
     }).as_deref()
+}
+
+/// Removes the scripts folders of other Boltty versions in `parent` that nothing uses: only folders (not links)
+/// of this user named exactly `shell-<version>-<uid>`, never `own`, and none that is in use. A folder is in use when
+/// another server holds its `.in-use` lock, or when a process of this user has it as `BOLTTY_SHELL_DIR`: the shells
+/// of servers from before the lock read their folder at every prompt. Whatever cannot be read is left alone.
+fn remove_unused(parent: &Path, own: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(entries) = std::fs::read_dir(parent) else { return; };
+    let suffix = format!("-{}", uid());
+    let used: BTreeSet<PathBuf> = crate::platform::environment_values("BOLTTY_SHELL_DIR")
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == own || !entry.file_name().to_str().is_some_and(|name| is_scripts_folder(name, &suffix)) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue; };
+        let in_use = used.contains(&path) || crate::platform::lock_is_held(&path.join(".in-use"));
+        if !meta.is_dir() || meta.uid() != uid() || (in_use && !CLEANUP_IGNORES_USE.load(Ordering::Acquire)) {
+            continue;
+        }
+        // remove_dir_all does not follow links inside the folder.
+        let _ = std::fs::remove_dir_all(&path);
+    }
+}
+
+/// Whether `name` is a scripts folder's name for this user: `shell-` and a package version (three numbers, maybe a
+/// pre-release such as `-dev.11`), then `suffix` (`-<uid>`).
+fn is_scripts_folder(name: &str, suffix: &str) -> bool {
+    let Some(version) = name.strip_prefix("shell-").and_then(|rest| rest.strip_suffix(suffix)) else {
+        return false;
+    };
+    let (release, pre) = match version.split_once('-') {
+        Some((release, pre)) => (release, Some(pre)),
+        None => (version, None),
+    };
+    let numbers = release.split('.').collect::<Vec<_>>();
+    numbers.len() == 3
+        && numbers.iter().all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && pre.is_none_or(|pre| {
+            pre.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+        })
 }
 fn uid() -> u32 {
     // SAFETY: getuid has no preconditions and cannot fail.
@@ -95,5 +158,32 @@ pub fn set_editor(editor: bool) {
     let Some(dir) = DIR.get().and_then(|d| d.as_deref()) else { return; };
     if let Ok(panes) = PANES.lock() {
         for key in panes.iter() { write_mode(dir, key, editor); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_scripts_folder_names_of_this_user_are_cleanup_candidates() {
+        let suffix = "-1000";
+        for name in ["shell-1.8.0-1000", "shell-1.8.0-dev.11-1000", "shell-0.0.1-1000", "shell-10.20.30-rc.1-1000"] {
+            assert!(is_scripts_folder(name, suffix), "{name} should be a candidate");
+        }
+        for name in [
+            "shell-1.8.0-1001",
+            "shell-1.8.0",
+            "shell-notes",
+            "shell-1.8-1000",
+            "shell-1.8.0.1-1000",
+            "shell-1.8.0--1000",
+            "shell-1.8.0-dev..1-1000",
+            "shell-a.b.c-1000",
+            "server.sock",
+            "xshell-1.8.0-1000",
+        ] {
+            assert!(!is_scripts_folder(name, suffix), "{name} should not be a candidate");
+        }
     }
 }

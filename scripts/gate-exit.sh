@@ -2,10 +2,9 @@
 # Exit gate: prints "PASS: exit" or fails. --faults plants two faults and passes only if all are caught.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
 # With BOLTTY_BIN the window under test is already built; today's boltty is not.
-[[ -n ${BOLTTY_BIN:-} ]] || flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+[[ -n ${BOLTTY_BIN:-} ]] || flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
 if [[ ${1:-} == --faults ]]; then
     caught=0
     for fault in subshell survivor; do

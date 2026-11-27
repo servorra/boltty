@@ -43,6 +43,7 @@ import math
 import os
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -62,7 +63,7 @@ APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", "")))
 FAULT = arg("--fault")
 SPEED = "--speed" in ARGS
 KEEP = "--keep" in ARGS
-WORK = Path(os.environ.get("BOLTTY_EDITOR_WORK", "/tmp/boltty-editor-gate-run"))
+WORK = Path(os.environ.get("BOLTTY_EDITOR_WORK") or Path(os.environ.get("BOLTTY_GATE_TMP") or tempfile.gettempdir()) / "boltty-editor-gate-run")
 WIDE, TALL = 2000, 1000
 THEME = "graphite-dark"
 BASELINE = REPO / "scripts/terminal-pane/baseline.json"

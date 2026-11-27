@@ -579,6 +579,7 @@ impl Kit {
             primary: control.primary,
             focus: Some(focus.clone()),
             field_text: control.field_text.clone(),
+            keys: control.keys.as_ref().map(ToString::to_string),
             slider: control.slider,
             scrolls: control.scrolls,
         };

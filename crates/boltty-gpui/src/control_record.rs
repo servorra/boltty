@@ -111,6 +111,12 @@ pub enum Faults {
     SettingsMoves,
     MiddleClickDead,
     StartupErrorHidden,
+    ShellCompletionOff,
+    TwoPanesAtStart,
+    IdleNeedsYou,
+    ConfigErrorNoFix,
+    PaletteDropsFind,
+    ShellCleanupIgnoresUse,
 }
 
 impl Faults {
@@ -154,6 +160,12 @@ impl Faults {
             "settings-moves" => Self::SettingsMoves,
             "middle-click-dead" => Self::MiddleClickDead,
             "startup-error-hidden" => Self::StartupErrorHidden,
+            "shell-completion-off" => Self::ShellCompletionOff,
+            "two-panes-at-start" => Self::TwoPanesAtStart,
+            "idle-needs-you" => Self::IdleNeedsYou,
+            "config-error-no-fix" => Self::ConfigErrorNoFix,
+            "palette-drops-find" => Self::PaletteDropsFind,
+            "shell-cleanup-ignores-use" => Self::ShellCleanupIgnoresUse,
             _ => Self::None,
         }
     }
@@ -361,6 +373,36 @@ impl Faults {
         self == Self::StartupErrorHidden
     }
 
+    /// Tab in the command input that completes with Boltty's own completer only, never asking the shell.
+    pub fn shell_completion_off(self) -> bool {
+        self == Self::ShellCompletionOff
+    }
+
+    /// A fresh window with no new_window_panes setting that opens two stacked panes.
+    pub fn two_panes_at_start(self) -> bool {
+        self == Self::TwoPanesAtStart
+    }
+
+    /// A tab whose idle foreground program uses the alternate screen shown as needing you.
+    pub fn idle_needs_you(self) -> bool {
+        self == Self::IdleNeedsYou
+    }
+
+    /// A configuration or runtime folder error printed without the command that fixes it.
+    pub fn config_error_no_fix(self) -> bool {
+        self == Self::ConfigErrorNoFix
+    }
+
+    /// The command palette without its "Find" row.
+    pub fn palette_drops_find(self) -> bool {
+        self == Self::PaletteDropsFind
+    }
+
+    /// A starting session server that removes old shell-integration folders even while a server or a shell uses them.
+    pub fn shell_cleanup_ignores_use(self) -> bool {
+        self == Self::ShellCleanupIgnoresUse
+    }
+
     fn hit(self, painted: DeviceBox) -> DeviceBox {
         if self.hit_larger() {
             let grow = HIT_LARGER_DEVICE_PX;
@@ -421,6 +463,9 @@ pub struct ControlSpec {
     pub focus: Option<FocusHandle>,
     /// A field's text as typed now; written as `field_text` for fields only.
     pub field_text: Option<String>,
+    /// The shortcut the control shows beside its label (a palette row's, the search box's), as the key table spells
+    /// it; written as `keys` when there is one.
+    pub keys: Option<String>,
     /// A slider's `[value, min, max]`, written as `value`, `min` and `max`.
     pub slider: Option<[f64; 3]>,
     /// The control lies in its screen's scrolling body (see [`ControlRecord::screen_body`]).
@@ -941,6 +986,9 @@ impl Writer {
                 if let Some(text) = &spec.field_text {
                     line["field_text"] = json!(text);
                 }
+                if let Some(keys) = &spec.keys {
+                    line["keys"] = json!(keys);
+                }
                 if let Some([value, min, max]) = spec.slider {
                     line["value"] = json!(value);
                     line["min"] = json!(min);
@@ -1093,6 +1141,7 @@ mod tests {
             primary: false,
             focus: None,
             field_text: None,
+            keys: None,
             slider: None,
             scrolls: false,
         }

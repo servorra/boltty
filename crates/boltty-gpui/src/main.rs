@@ -292,7 +292,23 @@ fn startup_message(message: String) -> String {
     if control_record::Faults::from_environment().startup_error_hidden() {
         "cannot connect to session server: server startup timed out".to_owned()
     } else {
-        message
+        without_fix(message)
+    }
+}
+
+/// A refused folder's message as the window gives it. The `config-error-no-fix` fault cuts off the part that says
+/// how to fix it (from "; fix it with" or "; it must be"), as the messages read before they named their fix.
+fn without_fix(message: String) -> String {
+    if !control_record::Faults::from_environment().config_error_no_fix() {
+        return message;
+    }
+    let cut = ["; fix it with", "; it must be"]
+        .iter()
+        .filter_map(|marker| message.find(marker))
+        .min();
+    match cut {
+        Some(at) => message[..at].to_owned(),
+        None => message,
     }
 }
 
@@ -300,7 +316,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let socket = match args.socket {
         Some(path) => path,
         None => boltty_core::platform::default_socket()
-            .map_err(|e| format!("finding the session socket: {e}"))?,
+            .map_err(|e| without_fix(format!("finding the session socket: {e}")))?,
     };
     let config = Config::load(args.config.as_deref())?;
     // With restore_layout on, a fresh session reopens the saved tabs and splits, and the window keeps the file current.
@@ -379,8 +395,17 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         agent_programs: config.agents.clone(),
         agent_pane_access: config.agent_pane_access,
         command_input: args.overrides.editor_mode(&config),
-        // Today's new window: one tab split in two, one pane above the other, unless the config says one pane.
-        opens_with: if opened { config.new_window_panes } else { 1 },
+        // A new window opens with the panes the config asks for (one by default); a restored layout keeps its own.
+        // The `two-panes-at-start` fault opens two when the file does not say, as the default did before.
+        opens_with: if !opened {
+            1
+        } else if control_record::Faults::from_environment().two_panes_at_start()
+            && !named.iter().any(|set| set == "new_window_panes")
+        {
+            2
+        } else {
+            config.new_window_panes
+        },
         layout_file: layout_file.map(|file| (file, socket.clone())),
         syntax: editor_pane::syntax_colors(&theme),
         tab_style: config.tab_style,
@@ -425,6 +450,9 @@ fn main() -> ExitCode {
             // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other
             // thread reads the environment while it changes.
             unsafe { std::env::set_var("fish_handle_reflow", "1") };
+        }
+        if control_record::Faults::from_environment().shell_cleanup_ignores_use() {
+            boltty_core::shell::plant_cleanup_ignores_use();
         }
         return match boltty::session::run_server_configured(
             socket,

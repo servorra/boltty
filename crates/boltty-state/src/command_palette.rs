@@ -28,6 +28,8 @@ pub enum Command {
     GoToTab(usize),
     /// Type this text and Enter into the pane the palette opened over.
     Run(String),
+    /// Do what this action's shortcut does, as if it had been pressed in the pane the palette opened over.
+    Action(Action),
 }
 
 /// One row of the palette.
@@ -48,7 +50,33 @@ pub struct Context {
     pub pane: Option<String>,
     /// Whether the window shows side tabs now, which names the switch's direction.
     pub side_tabs: bool,
+    /// Post-AI mode: the agent commands are not offered, as Settings' Keys page leaves out their shortcuts.
+    pub post_ai: bool,
 }
+
+/// Every other action that has a shortcut, so the palette offers all of them: its name, as Settings' Keys page
+/// names it, and whether it belongs to the agent features that Post-AI mode turns off. The palette's own shortcut is
+/// left out (it would only close the palette), and so are the actions listed above with commands of their own.
+const SHORTCUT_COMMANDS: &[(Action, &str, bool)] = &[
+    (Action::NextTab, "Next session", false),
+    (Action::FocusLeft, "Pane to the left", false),
+    (Action::FocusRight, "Pane to the right", false),
+    (Action::FocusUp, "Pane above", false),
+    (Action::FocusDown, "Pane below", false),
+    (Action::Copy, "Copy", false),
+    (Action::Paste, "Paste", false),
+    (Action::FindInScrollback, "Find", false),
+    (Action::OpenFile, "Open file", false),
+    (Action::OpenCompose, "Compose", false),
+    (Action::ZoomIn, "Larger text", false),
+    (Action::ZoomOut, "Smaller text", false),
+    (Action::ZoomReset, "Reset zoom", false),
+    (Action::CycleCardFocus, "Block cards", false),
+    (Action::EnterControls, "Window controls", false),
+    (Action::ToggleAgentPicker, "Start an agent", true),
+    (Action::ToggleAgentAccess, "Pane agent access", true),
+    (Action::StopAgents, "Stop agents", true),
+];
 
 /// The longest query the palette takes, in bytes; more typing is dropped.
 pub const QUERY_LIMIT: usize = 256;
@@ -78,6 +106,11 @@ fn commands(context: &Context) -> Vec<Entry> {
         },
         entry("Settings", Action::ToggleSettings, Command::OpenSettings),
     ];
+    for &(action, label, agent) in SHORTCUT_COMMANDS {
+        if !(agent && context.post_ai) {
+            out.push(entry(label, action, Command::Action(action)));
+        }
+    }
     for (index, (title, active)) in context.tabs.iter().enumerate() {
         if !active {
             out.push(Entry {
@@ -194,6 +227,7 @@ mod tests {
             tabs: vec![("boltty".into(), true), ("lotus".into(), false)],
             pane: Some("boltty \u{b7} pane 1".into()),
             side_tabs: false,
+            post_ai: false,
         }
     }
 
@@ -211,6 +245,24 @@ mod tests {
                 "Show or hide the tools panel",
                 "Switch to side tabs",
                 "Settings",
+                "Next session",
+                "Pane to the left",
+                "Pane to the right",
+                "Pane above",
+                "Pane below",
+                "Copy",
+                "Paste",
+                "Find",
+                "Open file",
+                "Compose",
+                "Larger text",
+                "Smaller text",
+                "Reset zoom",
+                "Block cards",
+                "Window controls",
+                "Start an agent",
+                "Pane agent access",
+                "Stop agents",
                 "Go to lotus"
             ]
         );
@@ -243,28 +295,45 @@ mod tests {
 
     #[test]
     fn word_starts_come_before_letters_inside_and_ties_keep_the_list_order() {
-        // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs" and "to" start words; "split" and
-        // "settings" only hold one.
+        // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "to"/"the", "text" and "to" start words;
+        // "split", "settings", "next", "paste", "reset", "controls", "start", "agent" and "stop" only hold one.
         assert_eq!(
             labels(&two_tabs(), "t"),
             [
                 "New tab",
                 "Show or hide the tools panel",
                 "Switch to side tabs",
+                "Pane to the left",
+                "Pane to the right",
+                "Larger text",
+                "Smaller text",
                 "Go to lotus",
                 "Split right",
                 "Split down",
                 "Settings",
+                "Next session",
+                "Paste",
+                "Reset zoom",
+                "Window controls",
+                "Start an agent",
+                "Pane agent access",
+                "Stop agents",
                 "Run \u{201c}t\u{201d} in boltty \u{b7} pane 1"
             ]
         );
-        // "ne": "New tab" starts with it; "pane" and "panel" only hold it.
+        // "ne": "New tab" and "Next session" start with it; "pane" and "panel" only hold it.
         assert_eq!(
             labels(&two_tabs(), "NE"),
             [
                 "New tab",
+                "Next session",
                 "Close pane",
                 "Show or hide the tools panel",
+                "Pane to the left",
+                "Pane to the right",
+                "Pane above",
+                "Pane below",
+                "Pane agent access",
                 "Run \u{201c}NE\u{201d} in boltty \u{b7} pane 1"
             ]
         );
@@ -301,7 +370,40 @@ mod tests {
             ..two_tabs()
         };
         assert_eq!(labels(&context, "tab"), ["New tab", "Switch to side tabs"]);
+        assert_eq!(
+            labels(&context, "agent"),
+            ["Start an agent", "Pane agent access", "Stop agents"]
+        );
+    }
+
+    #[test]
+    fn post_ai_mode_offers_no_agent_command() {
+        let context = Context {
+            pane: None,
+            post_ai: true,
+            ..two_tabs()
+        };
         assert_eq!(labels(&context, "agent"), Vec::<String>::new());
+        assert_eq!(labels(&context, "stop"), Vec::<String>::new());
+    }
+
+    /// Every shortcut of the key table but the palette's own is offered, showing that shortcut: a binding added
+    /// without a palette entry fails here.
+    #[test]
+    fn every_shortcut_has_a_command() {
+        let found = entries(&two_tabs(), "");
+        for binding in crate::keys::BINDINGS {
+            if binding.action == Action::ToggleCommandPalette {
+                continue;
+            }
+            let first = chords_for(binding.action).next().map(|chord| chord.label());
+            assert!(
+                found.iter().any(|entry| entry.keys == first),
+                "no palette command shows {:?} ({:?})",
+                first,
+                binding.action
+            );
+        }
     }
 
     #[test]
@@ -318,6 +420,24 @@ mod tests {
                 Some("Ctrl+Shift+B"),
                 None,
                 Some("Ctrl+,"),
+                Some("Ctrl+Tab"),
+                Some("Ctrl+Alt+Left"),
+                Some("Ctrl+Alt+Right"),
+                Some("Ctrl+Alt+Up"),
+                Some("Ctrl+Alt+Down"),
+                Some("Ctrl+Shift+C"),
+                Some("Ctrl+Shift+V"),
+                Some("Ctrl+Shift+F"),
+                Some("Ctrl+Shift+O"),
+                Some("Ctrl+Shift+Enter"),
+                Some("Ctrl+="),
+                Some("Ctrl+-"),
+                Some("Ctrl+0"),
+                Some("Ctrl+Shift+F6"),
+                Some("Ctrl+F6"),
+                Some("Ctrl+Shift+G"),
+                Some("Ctrl+Shift+A"),
+                Some("Ctrl+Shift+Escape"),
                 None
             ]
         );

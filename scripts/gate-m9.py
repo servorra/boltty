@@ -15,7 +15,7 @@ import termios
 import time
 
 binary = pathlib.Path(sys.argv[1]).resolve()
-build = pathlib.Path('/tmp/boltty-pkg')
+build = pathlib.Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir())
 build.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='m9-gate-', dir=build) as directory:
     work = pathlib.Path(directory)

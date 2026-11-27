@@ -8,7 +8,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
 export CARGO_TARGET_DIR
 # The same ssh fetch settings as check_engine_free.sh: our copy of gpui-ce lives on git.servorra.com.
@@ -18,8 +17,8 @@ export GIT_CONFIG_KEY_0=url.git@git.servorra.com:.insteadOf GIT_CONFIG_VALUE_0=h
 CHECK_DIR=scripts/terminal-pane
 # The window's default theme; the terminal's colours come from it.
 THEME_FILE=assets/themes/graphite-dark.json
-BUILD_LOCK=${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}
-GATE_LOCK=${BOLTTY_GATE_LOCK:-/tmp/boltty/.gate.lock}
+BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
+GATE_LOCK=${BOLTTY_GATE_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock}
 SCALES=(1 1.5)
 WINDOW_SIZE=2000x900        # logical pixels, the launch contract's --size
 DISPLAY_SIZE=3200x1400x24   # fits the larger window at scale 1.5 (3000x1350)
@@ -37,7 +36,7 @@ GATE_FAULT=${BOLTTY_GATE_FAULT:-}
 LOCK_WAIT_SECONDS=10
 
 
-scratch=$(mktemp -d /tmp/terminal-pane-gate.XXXXXX)
+scratch=$(mktemp -d "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/terminal-pane-gate.XXXXXX")
 # Nothing this gate starts may reach the user's desktop session: every display goes to a private Xvfb.
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
 pids=()

@@ -9,15 +9,14 @@ case $# in
 esac
 fault=${BOLTTY_GATE_FAULT:-}
 if [[ -n $fault && $fault != rc ]]; then echo 'FAIL: unknown RC fault' >&2; exit 2; fi
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/boltty-pkg/target}
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
-export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
+export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
 export CARGO_BUILD_JOBS=8
 export WGPU_BACKEND=vulkan
 icd=${BOLTTY_SOFTWARE_VULKAN_ICD:-/usr/share/vulkan/icd.d/lvp_icd.x86_64.json}
 export VK_ICD_FILENAMES=$icd VK_DRIVER_FILES=$icd
-mkdir -p /tmp/boltty-pkg "$CARGO_TARGET_DIR" || exit 1
-scratch=$(mktemp -d /tmp/boltty-pkg/rc-gate.XXXXXXXX) || exit 1
+mkdir -p "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}" "$CARGO_TARGET_DIR" || exit 1
+scratch=$(mktemp -d "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/rc-gate.XXXXXXXX") || exit 1
 trap 'rm -rf -- "$scratch"' EXIT
 failed=0
 if [[ ! -f $icd ]]; then

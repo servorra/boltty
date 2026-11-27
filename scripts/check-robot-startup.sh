@@ -2,11 +2,10 @@
 # Focused startup integration check; never runs the milestone/regression suites.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${CARGO_TARGET_DIR:?Set CARGO_TARGET_DIR to the team build directory}"
-export CARGO_HOME="${CARGO_HOME:-/tmp/boltty-cargo}"
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=8
 mkdir -p "$CARGO_TARGET_DIR"
-exec 9>"${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}"
+exec 9>"${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}"
 flock 9
 # With BOLTTY_BIN (no startup robot) only the owner test client is needed; today's boltty is not built.
 if [[ -n ${BOLTTY_BIN:-} ]]; then

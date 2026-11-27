@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 source scripts/parallel-jobs.sh
 
 DIR=scripts/window-chrome
-GATE_LOCK=${BOLTTY_GATE_LOCK:-/tmp/boltty/.gate.lock}
+GATE_LOCK=${BOLTTY_GATE_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock}
 FIXTURE_SCALES=(1 1.5)
 FIXTURE_THEME=graphite-dark
 GOOD_SCREENS=(main-window main-window-recent main-window-agents) # the good run, one process each
@@ -31,7 +31,7 @@ FAULTS=(
   "gate-design-tokens.py:pane-rounded:pane-radius"
 )
 failed=0
-scratch=$(mktemp -d /tmp/window-chrome-gate.XXXXXX)
+scratch=$(mktemp -d "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/window-chrome-gate.XXXXXX")
 trap 'rm -rf -- "${scratch:?}"' EXIT
 
 ok() { echo "ok: $*"; }
@@ -105,9 +105,9 @@ done
 # names in its docstring the steps it runs on boltty-gpui and the ones moved to G3 or G4.
 target=$(realpath -m "$(dirname "$binary")/..")
 BOLTTY_BIN=$(realpath "$binary")
-export BOLTTY_BIN CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
+export BOLTTY_BIN
 if [[ ! -x $target/release/boltty-agent-gate ]]; then
-  CARGO_TARGET_DIR=$target flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" \
+  CARGO_TARGET_DIR=$target flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" \
     cargo build -q --offline --locked --release -j 8 -p boltty --bin boltty-agent-gate
 fi
 # behaviour NAME PASS-TEXT COMMAND...: runs one behaviour gate; ok when it exits 0 and prints PASS-TEXT.

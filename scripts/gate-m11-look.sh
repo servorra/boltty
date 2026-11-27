@@ -2,9 +2,8 @@
 set -euo pipefail
 trap 'rc=$?; if (( rc != 0 )); then echo "FAIL: M11 look" >&2; fi' EXIT
 cd "$(dirname "$0")/.."
-export CARGO_HOME=/tmp/boltty-cargo
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/boltty-pkg/target}
-export BOLTTY_BUILD_LOCK=/tmp/boltty/.build.lock
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
+export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 export VK_ICD_FILENAMES=$VK_DRIVER_FILES
 export LIBGL_ALWAYS_SOFTWARE=1

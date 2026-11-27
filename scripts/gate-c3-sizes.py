@@ -109,10 +109,10 @@ bilinear), line (L1: the scale-2 hairlines are blurred over two rows), idle (I1:
 font_size 13, today's size), noscroll (S1: no wheel notch), nohover (B1: the pointer is not moved onto the buttons),
 scale (D1: the scale-2 window is started at WINIT_X11_SCALE_FACTOR 1).
 """
-import importlib.util, json, math, os, re, shutil, subprocess, sys, time
+import importlib.util, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_C3_WORK', '/tmp/boltty-c3-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_C3_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-c3-gate-run')
 os.environ['BOLTTY_Q2_WORK'] = str(ROOT)
 ARGS = sys.argv[1:]
 FAULT = ARGS[ARGS.index('--fault') + 1] if '--fault' in ARGS else None

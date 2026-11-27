@@ -5,7 +5,8 @@ exit the screen stays like that"; his Ptyxis profile has exit-action 'close', wh
 Usage: gate-exit.py [--fault subshell|survivor]
 A fault changes the run's input on purpose; the gate must then FAIL.
 
-Real Boltty window on a private Xvfb display (the T2 harness). The window starts with one tab of two panes.
+Real Boltty window on a private Xvfb display (the T2 harness). Its config sets new_window_panes 2, so it starts
+with one tab of two panes (a new window opens with one pane by default, Marc 2026-11-25).
 Expected results, fixed before the work (Ptyxis closes the tab whose shell exits; Boltty's own Ctrl+Shift+W already
 closes a pane, its tab when it was the last pane, and the window and server after the last terminal):
   X1 `exit` in the focused pane of two: within 3 s that pane's tab_id is gone from list_tabs, the other pane stays,
@@ -15,10 +16,10 @@ closes a pane, its tab when it was the last pane, and the window and server afte
   X3 `exit` in the last pane: within 5 s the window process exits with status 0 and the window's server exits.
 With BOLTTY_BIN (a one-pane window such as boltty-gpui) only X3 runs: X1 and X2 need two panes and a new tab.
 """
-import importlib.util, os, sys, time
+import importlib.util, os, sys, tempfile, time
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_EXIT_WORK', '/tmp/boltty-exit-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_EXIT_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-exit-gate-run')
 os.environ['BOLTTY_T2_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('t2', Path(__file__).with_name('gate-t2-terminal.py'))
 t2 = importlib.util.module_from_spec(spec)
@@ -68,7 +69,7 @@ def main():
     if ROOT.exists():
         shutil.rmtree(ROOT)
     ROOT.mkdir(parents=True)
-    win = Window('exit', cursor_blink='off')
+    win = Window('exit', cursor_blink='off', new_window_panes=2)
     try:
         window = win.procs[1]
         if t2.ONE_PANE:

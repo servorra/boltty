@@ -38,9 +38,9 @@
    "description": "Applies to the next new window. A restored layout keeps its own panes.",
    "key": "new_window_panes",
    "control": "segments",
-   "initial": 2,
-   "set": "One pane",
-   "expect": 1,
+   "initial": 1,
+   "set": "Two panes",
+   "expect": 2,
    "options": [
     "One pane",
     "Two panes"

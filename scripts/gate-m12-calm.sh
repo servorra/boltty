@@ -2,9 +2,8 @@
 # M12 integration gate; incomplete checks are explicitly fail-closed.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/boltty-pkg/target}
-export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
+export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
 export VK_DRIVER_FILES=${BOLTTY_SOFTWARE_VULKAN_ICD:-/usr/share/vulkan/icd.d/lvp_icd.x86_64.json}
 export VK_ICD_FILENAMES=$VK_DRIVER_FILES LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=vulkan LP_NUM_THREADS=8
 case ${BOLTTY_GATE_FAULT:-} in ''|look|click|idle|robot) ;; *) echo 'FAIL: unknown M12 fault' >&2; exit 1;; esac

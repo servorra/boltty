@@ -3,10 +3,9 @@
 # faults check the agent picker) and passes only if all are caught.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
 export CARGO_TARGET_DIR
-flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
 if [[ ${1:-} == --faults ]]; then
     caught=0
     faults=(missing access post-ai network)

@@ -209,7 +209,7 @@ impl Default for Config {
             cursor_blink_timeout_s: 10,
             agents: default_agents(),
             agent_pane_access: true,
-            new_window_panes: 2,
+            new_window_panes: 1,
         }
     }
 }

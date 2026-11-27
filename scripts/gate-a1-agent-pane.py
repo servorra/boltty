@@ -39,7 +39,7 @@ control record (scripts/window-chrome/RECORD.md) after Ctrl+Shift+G: the screen 
 the config's order, and a popover object. In the Post-AI window no "agent-picker" screen line with controls is
 written within 3 s. Each run's runtime folder is exactly 0700, and the window gets no desktop session variables.
 """
-import base64, json, os, re, shutil, socket, subprocess, sys, time
+import base64, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 import importlib.util as _config_xml_util
 _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml', Path(__file__).with_name('boltty_config_xml.py'))
@@ -56,7 +56,7 @@ GPUI = gate_app.override()
 WINDOW_APP = GPUI or APP  # the servers and windows; the `boltty agent` command line is always today's boltty
 PICKER_ROWS = [('Fake', True, True), ('Missing', False, False)]  # A8: (label, enabled, checked) in config order
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
-ROOT = Path(os.environ.get('BOLTTY_A1_WORK', '/tmp/boltty-a1-gate'))
+ROOT = Path(os.environ.get('BOLTTY_A1_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-a1-gate')
 FAKE = '#!/bin/sh\nprintf "FAKE-AGENT cwd=%s args=%s\\n" "$PWD" "$*"\n'
 LIST_GATE = 'Fake\tfake-agent\tfound\nMissing\tno-such-agent-t9\tnot installed\n'
 LIST_DEFAULT = 'Claude Code\tclaude\tfound\nCodex\tcodex\tnot installed\nPi\tpi\tnot installed\n'
@@ -283,7 +283,7 @@ def picker_screen(record):
 
 def recent_test():
     # A build in the shared target folder: one at a time, under the build lock.
-    lock = os.environ.get('BOLTTY_BUILD_LOCK', '/tmp/boltty/.build.lock')
+    lock = os.environ.get('BOLTTY_BUILD_LOCK') or str(Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-build.lock')
     r = subprocess.run(['flock', lock, 'cargo', 'test', '-q', '--offline', '-j', '8', '-p', 'boltty', '--lib', 'recent_credits_agent'],
                        capture_output=True, text=True, timeout=1800)
     m = re.search(r'test result: ok\. (\d+) passed', r.stdout)

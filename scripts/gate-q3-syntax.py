@@ -114,14 +114,14 @@ Planted faults (each changes only the gate's input; a correct build must FAIL):
             map draws comments at 51% of it, so the first comment line fails the ink check (on a build with the old
             map it fails at the first number instead)
 """
-import importlib.util, json, math, os, shutil, subprocess, sys, time
+import importlib.util, json, math, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 REPO = Path(__file__).resolve().parents[1]
-ROOT = Path(os.environ.get('BOLTTY_Q3_WORK', '/tmp/boltty-q3-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_Q3_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-q3-gate-run')
 os.environ['BOLTTY_T2_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('t2', Path(__file__).with_name('gate-t2-terminal.py'))
 t2 = importlib.util.module_from_spec(spec)

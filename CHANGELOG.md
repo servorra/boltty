@@ -26,6 +26,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
   cell width, cursor blink, command input and new agent pane access.
 - The selected option of a segmented Settings row shows.
 - A failed start of the session server says why, instead of "server startup timed out".
+- A configuration or runtime folder Boltty will not use is named in the error, with the command that fixes it
+  (`chmod go-w PATH` for a folder others can write to; whose it is for a folder of another user; a symbolic link must
+  be a real folder).
+- The session server removes the shell-integration folders (`shell-<version>-<uid>` under the runtime folder) of
+  older Boltty versions once nothing uses them, instead of keeping one for every version that ever ran.
 
 ### Added
 
@@ -42,12 +47,19 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - Programs in the terminal can copy to and read from the clipboard (OSC 52), following the Clipboard switches.
 - A command that runs longer than Notify after gets a desktop notice and a line in the status line.
 - Middle click in the command input pastes the primary selection.
+- The command palette offers every action that has a shortcut (Find, Open file, Compose, Next session, the pane
+  focus keys, Copy, Paste, zoom, Block cards, Window controls, and the agent commands outside Post-AI mode), each
+  showing its shortcut and doing exactly what the shortcut does.
 
 ### Changed
 
 - Settings has no Blocks row until the new window draws card-style blocks; a block_style in the file is kept.
+- A new window opens with one pane unless New windows open with says Two panes; a bad value falls back to one.
 
 ### Checks
 
+- The older gate scripts keep their scratch folders and build locks in the temp folder (BOLTTY_GATE_TMP, else
+  TMPDIR), build into the repository's target/ and use cargo's usual home, instead of folders of a former build
+  machine.
 - The themes gate finds its coloured terminal sample by its pixels, since block headers in Classic input now have
   rows of their own.

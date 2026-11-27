@@ -2,9 +2,8 @@
 # T1 gate: prints "PASS: T1 themes" or fails. --faults plants three faults and passes only if all are caught.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" \
+flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" \
     cargo build -q --offline --locked -j 8 -p boltty --bin boltty-theme-gate
 palettes=$("$CARGO_TARGET_DIR/debug/boltty-theme-gate" --palettes)
 if [[ ${1:-} == --faults ]]; then

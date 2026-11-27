@@ -12,7 +12,6 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 version=$(python3 scripts/packaging-version.py --check)
 image=${BOLTTY_DEB_IMAGE:-docker.io/library/rust:1.98-slim-trixie}
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 build="${BOLTTY_PACKAGE_BUILD_DIR:-${CARGO_TARGET_DIR:-$root/target}/packaging}"
 mkdir -p "$build" "$output"
 destination="$output/boltty_${version}-1_amd64.deb"

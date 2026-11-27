@@ -35,12 +35,40 @@ session server (pane_api.py). Expected results, fixed before the run:
      is longer than a Unix socket allows. The window exits non-zero within 40 s and what it prints holds the
      server's reason, "shorter than SUN_LEN".
 
+Marc's decisions of 2026-11-25:
+  N7 one-pane-start (Y30). A new window opens with one pane unless the config says two: three fresh windows, with no
+     new_window_panes, with <new_window_panes>2</new_window_panes> and with the bad value 7, have 1, 2 and 1 panes
+     (the owner API's workspace) 2 s after they draw.
+  N8 idle-not-needs-you (Y32). An idle full-screen program is not "needs you"; a bell is. Side tabs on (tab_style
+     vertical). `nvim -u NONE -n` run in the pane: from the moment its empty buffer ("~" rows) shows, for 5 s, the
+     first side-tab-row's `state` is never "waiting" (the row's "needs you"). Then, nvim left, `sleep 1; printf
+     '\\a'; sleep 20`: within 6 s that state is "waiting".
+  N9 config-error-fix (Y33). A configuration error says how to fix it. Two plain starts as in N6, each folder made
+     group-writable (mode 0775): (a) XDG_RUNTIME_DIR: the window exits non-zero and what it prints holds the folder's
+     full path and "chmod go-w <that path>"; (b) $XDG_CONFIG_HOME/boltty (the saved layout's folder): within 15 s the
+     window's output, or the text of a "notice" or "error-banner" landmark, holds "chmod go-w <that path>".
+  N10 palette-shortcuts (Y34). The palette lists every action with a shortcut. Ctrl+Shift+P, nothing typed, the list
+     walked with Down to its end: its palette-row controls (group palette-rows) include "Find" with `keys`
+     "Ctrl+Shift+F", "Open file" "Ctrl+Shift+O", "Compose" "Ctrl+Shift+Enter", "Next session" "Ctrl+Tab" and "Start
+     an agent" "Ctrl+Shift+G" (the Keys page's names; the key table's first chord of each action, keys.rs).
+
+Housekeeping of the session server:
+  N11 shell-folder-cleanup. A starting server removes the shell-integration folders no server and no shell uses, and
+     nothing else. A plain start as in N6, whose $XDG_RUNTIME_DIR/boltty/ holds beforehand: shell-0.0.1-<uid>
+     (unused), shell-0.0.2-<uid> (a `sleep 60` of ours runs with BOLTTY_SHELL_DIR naming it: an older server's
+     shell), shell-0.0.3-<uid> (the gate holds a shared flock on its .in-use: a running server), shell-notes and
+     shell-1.0-99999 (other names), shell-0.0.4-<uid> (a symlink to a folder outside) and shell-0.0.5-<uid> (a
+     file). 5 s after the window's first frame: shell-0.0.1-<uid> is gone; every other entry, the symlink's target
+     and each folder's file are untouched; and exactly one new shell-*-<uid> folder exists, the server's own.
+
 Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature, see control_record.rs), each failing its check:
   chips-overflow N1, sticky-wrong-block N2, meta-overflow N3, settings-moves N4, middle-click-dead N5,
-  startup-error-hidden N6.
+  startup-error-hidden N6, two-panes-at-start N7, idle-needs-you N8, config-error-no-fix N9, palette-drops-find N10,
+  shell-cleanup-ignores-use N11.
 """
 
+import fcntl
 import os
 import shutil
 import signal
@@ -56,7 +84,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
 from chrome_harness import VULKAN_ICD, Fail, start_xvfb, until
-from pane_api import blocks, click_output, cursor_row_text, to_shell, wait_for
+from pane_api import blocks, click_output, cursor_row_text, to_shell, view, wait_for
 from side_window import SideWindow
 
 ARGS = sys.argv[1:]
@@ -81,6 +109,20 @@ RUN_SECONDS = 5.0
 LIVE_SECONDS = 2.0
 CHIPS_SECONDS = 3.0
 START_SECONDS = 40.0
+CONFIG_ERROR_SECONDS = 15.0
+IDLE_SECONDS = 5.0
+BELL_SECONDS = 6.0
+CLEANUP_SECONDS = (
+    5.0  # how long after the first frame the old shell folders may take to go
+)
+PALETTE_SCREENFUL = 15  # more rows than the palette shows at once (10 at 1200 x 800)
+PALETTE_SHORTCUTS = {
+    "Find": "Ctrl+Shift+F",
+    "Open file": "Ctrl+Shift+O",
+    "Compose": "Ctrl+Shift+Enter",
+    "Next session": "Ctrl+Tab",
+    "Start an agent": "Ctrl+Shift+G",
+}
 SETTLE_SECONDS = 1.0
 PASTE_LINE, PASTE_OUTPUT = "echo m7-pasted-ok", "m7-pasted-ok"
 
@@ -91,6 +133,11 @@ NAMES = {
     "N4": "settings-place",
     "N5": "middle-click-input",
     "N6": "startup-error",
+    "N7": "one-pane-start",
+    "N8": "idle-not-needs-you",
+    "N9": "config-error-fix",
+    "N10": "palette-shortcuts",
+    "N11": "shell-folder-cleanup",
 }
 
 results = {}
@@ -440,25 +487,341 @@ def stop_started_under(work):
                 pass
 
 
+# ---------------------------------------------------------------- Marc's decisions of 2026-11-25
+
+
+def pane_counts():
+    """N7: the panes of three fresh windows, with no setting, with 2 and with the bad value 7."""
+    got = []
+    for setting, expected in ((None, 1), ("2", 2), ("7", 1)):
+        counted = []
+
+        def count(win, counted=counted):
+            time.sleep(2)
+            counted.append(len(win.panes()))
+
+        if not with_window(config_writer(panes=setting), count):
+            check(
+                "N7", False, f"the window with new_window_panes {setting} did not start"
+            )
+            return
+        got.append((setting, expected, counted[0]))
+    wrong = [(s, e, c) for s, e, c in got if c != e]
+    check(
+        "N7",
+        not wrong,
+        "; ".join(
+            f"new_window_panes {s or '(none)'}: {c} pane(s), expected {e}"
+            for s, e, c in wrong
+        ),
+    )
+
+
+def first_row_state(win):
+    line = win.landmark_lines("side-tab-row").get(0)
+    return line.get("state") if line else None
+
+
+def idle_not_needs_you(win):
+    pane = shell_ready(win)
+    to_shell(win, pane, b"nvim -u NONE -n\r")
+    if not wait_for(lambda: "~" in [row.strip() for row in view(win, pane)], 10):
+        check("N8", False, "nvim's empty buffer did not show")
+        return
+    states = []
+    end = time.monotonic() + IDLE_SECONDS
+    while time.monotonic() < end:
+        states.append(first_row_state(win))
+        time.sleep(0.5)
+    to_shell(win, pane, b"\x1b:q!\r")
+    until(lambda: cursor_row_text(win, pane) == "", "nvim exits", 10)
+    time.sleep(SETTLE_SECONDS)
+    to_shell(win, pane, b"sleep 1; printf '\\a'; sleep 20\r")
+    rang = wait_for(lambda: first_row_state(win) == "waiting", BELL_SECONDS)
+    to_shell(win, pane, b"\x03")
+    problems = []
+    if "waiting" in states:
+        problems.append(
+            f"idle nvim showed as needs you (states over {IDLE_SECONDS:g} s: {sorted(set(map(str, states)))})"
+        )
+    if not rang:
+        problems.append(
+            f"a bell did not show needs you within {BELL_SECONDS:g} s (state {first_row_state(win)!r})"
+        )
+    check("N8", not problems, "; ".join(problems))
+
+
+def plain_start(runtime_mode, config_mode, watch, prepare=None):
+    """Starts the window plainly (no --socket, so it starts its own session server under XDG_RUNTIME_DIR), with the
+    runtime folder and $XDG_CONFIG_HOME/boltty made with the given modes and the control record on. `prepare(work)`
+    runs before the start; `watch(work, window, said, record)` while the window runs (said: the file of everything
+    it prints; record: the control record's file), and its result is returned. The window, its Xvfb and anything
+    started under the work folder are stopped afterwards."""
+    work = Path(tempfile.mkdtemp(prefix="boltty-minor-"))
+    work.chmod(0o700)
+    runtime = work / "runtime"
+    for folder in (runtime, *(work / name for name in FOLDERS), work / "config/boltty"):
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    runtime.chmod(runtime_mode)
+    (work / "config/boltty").chmod(config_mode)
+    if prepare:
+        prepare(work)
+    xvfb, display = start_xvfb("1400x900x24")
+    record, said = work / "record.jsonl", work / "said.txt"
+    env = {
+        "PATH": FIXED_PATH,
+        "HOME": str(work / "home"),
+        "XDG_RUNTIME_DIR": str(runtime),
+        "XDG_CONFIG_HOME": str(work / "config"),
+        "XDG_DATA_HOME": str(work / "data"),
+        "XDG_STATE_HOME": str(work / "state"),
+        "XDG_CACHE_HOME": str(work / "cache"),
+        "DISPLAY": display,
+        "SHELL": "/bin/bash",
+        "VK_DRIVER_FILES": VULKAN_ICD,
+        "BOLTTY_CONTROL_RECORD": str(record),
+    }
+    if FAULT:
+        env["BOLTTY_CONTROL_FAULT"] = FAULT
+    window = None
+    try:
+        with said.open("wb") as out:
+            window = subprocess.Popen(
+                [str(APP), "--size", "800x600"],
+                env=env,
+                cwd=str(work / "home"),
+                stdout=out,
+                stderr=subprocess.STDOUT,
+            )
+        return watch(work, window, said, record)
+    finally:
+        if window is not None and window.poll() is None:
+            window.terminate()
+            window.wait(timeout=10)
+        xvfb.terminate()
+        xvfb.wait(timeout=10)
+        stop_started_under(work)
+        if not KEEP:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def error_watch(wanted, seconds):
+    """A watch for plain_start: waits up to `seconds` for the text `wanted(work)` in what the window prints or in a
+    notice or error-banner landmark, or for the window to exit; returns (exit code or None, what it printed, found,
+    the text)."""
+
+    def watch(work, window, said, record):
+        text = wanted(work)
+
+        def shown():
+            words = said.read_text(errors="replace")
+            if record.exists():
+                words += "\n".join(
+                    line
+                    for line in record.read_text(errors="replace").splitlines()
+                    if '"notice"' in line or '"error-banner"' in line
+                )
+            return text in words
+
+        found = (
+            wait_for(lambda: shown() or window.poll() is not None, seconds) and shown()
+        )
+        return window.poll(), said.read_text(errors="replace").strip(), found, text
+
+    return watch
+
+
+def config_error_fix():
+    problems = []
+    code, said, found, text = plain_start(
+        0o775,
+        0o700,
+        error_watch(lambda work: f"chmod go-w {work / 'runtime'}", START_SECONDS),
+    )
+    if code in (None, 0) or not found:
+        problems.append(
+            f"a group-writable runtime folder: the window should exit non-zero saying {text!r} "
+            f"(exit {code}, it says {said[-160:]!r})"
+        )
+    code, said, found, text = plain_start(
+        0o700,
+        0o775,
+        error_watch(
+            lambda work: f"chmod go-w {work / 'config/boltty'}", CONFIG_ERROR_SECONDS
+        ),
+    )
+    if not found:
+        problems.append(
+            f"a group-writable config folder: the window should say {text!r} within {CONFIG_ERROR_SECONDS:g} s "
+            f"(exit {code}, it says {said[-160:]!r})"
+        )
+    check("N9", not problems, "; ".join(problems))
+
+
+def shell_folder_cleanup():
+    """N11: the server removes the shell folders no server and no shell uses, and nothing else."""
+    uid = os.getuid()
+    held = []
+
+    def prepare(work):
+        boltty = work / "runtime/boltty"
+        boltty.mkdir(mode=0o700)
+        for name in (
+            f"shell-0.0.1-{uid}",
+            f"shell-0.0.2-{uid}",
+            f"shell-0.0.3-{uid}",
+            "shell-notes",
+            "shell-1.0-99999",
+        ):
+            (boltty / name).mkdir(mode=0o700)
+            (boltty / name / "kept.txt").write_text("n11\n", encoding="utf-8")
+        target = work / "link-target"
+        target.mkdir(mode=0o700)
+        (target / "kept.txt").write_text("n11\n", encoding="utf-8")
+        (boltty / f"shell-0.0.4-{uid}").symlink_to(target)
+        (boltty / f"shell-0.0.5-{uid}").write_text(
+            "a file, not a folder\n", encoding="utf-8"
+        )
+        # In use by an older server's shell: a process of ours with BOLTTY_SHELL_DIR naming it.
+        held.append(
+            subprocess.Popen(
+                ["sleep", "60"],
+                env={
+                    "PATH": FIXED_PATH,
+                    "BOLTTY_SHELL_DIR": str(boltty / f"shell-0.0.2-{uid}"),
+                },
+            )
+        )
+        # In use by a running server: a shared lock on its .in-use file.
+        lock = (boltty / f"shell-0.0.3-{uid}" / ".in-use").open("w")
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        held.append(lock)
+
+    def watch(work, window, said, record):
+        boltty = work / "runtime/boltty"
+        drew = wait_for(
+            lambda: (
+                record.exists()
+                and '"main-window"' in record.read_text(errors="replace")
+            ),
+            30,
+        )
+        if not drew:
+            return [
+                f"the window drew no frame (it says {said.read_text(errors='replace').strip()[-160:]!r})"
+            ]
+        time.sleep(CLEANUP_SECONDS)
+        problems = []
+        if (boltty / f"shell-0.0.1-{uid}").exists():
+            problems.append(f"the unused shell-0.0.1-{uid} is still there")
+        for name in (
+            f"shell-0.0.2-{uid}",
+            f"shell-0.0.3-{uid}",
+            "shell-notes",
+            "shell-1.0-99999",
+        ):
+            if not (boltty / name / "kept.txt").is_file():
+                problems.append(f"{name} was touched")
+        link = boltty / f"shell-0.0.4-{uid}"
+        if not link.is_symlink() or not (work / "link-target/kept.txt").is_file():
+            problems.append(f"the symlink shell-0.0.4-{uid} or its target was touched")
+        if not (boltty / f"shell-0.0.5-{uid}").is_file():
+            problems.append(f"the file shell-0.0.5-{uid} was touched")
+        prepared = {f"shell-0.0.{n}-{uid}" for n in range(1, 6)}
+        own = [
+            entry.name
+            for entry in boltty.iterdir()
+            if entry.name.startswith("shell-")
+            and entry.name.endswith(f"-{uid}")
+            and entry.name not in prepared
+            and entry.is_dir()
+            and not entry.is_symlink()
+        ]
+        if len(own) != 1:
+            problems.append(
+                f"the server's own shell folder: expected exactly one new shell-*-{uid}, found {own}"
+            )
+        return problems
+
+    try:
+        problems = plain_start(0o700, 0o700, watch, prepare)
+    finally:
+        for thing in held:
+            if isinstance(thing, subprocess.Popen):
+                thing.terminate()
+                thing.wait(timeout=10)
+            else:
+                thing.close()
+    check("N11", not problems, "; ".join(problems))
+
+
+def palette_shortcuts(win):
+    shell_ready(win)
+    win.key("ctrl+shift+p")
+    if not wait_for(lambda: palette_rows(win), LIVE_SECONDS):
+        check("N10", False, "Ctrl+Shift+P opened no palette rows")
+        return
+    seen, unchanged = {}, 0
+    # Down moves the selection through the rows on screen before the list scrolls, so the walk ends only after more
+    # presses than a screenful (PALETTE_SCREENFUL) bring nothing new.
+    while unchanged <= PALETTE_SCREENFUL and len(seen) < 200:
+        before = len(seen)
+        seen.update(palette_rows(win))
+        unchanged = unchanged + 1 if len(seen) == before else 0
+        win.key("Down")
+        time.sleep(0.2)
+    win.key("Escape")
+    wrong = {
+        label: seen.get(label, "(no row)")
+        for label, keys in PALETTE_SHORTCUTS.items()
+        if seen.get(label) != keys
+    }
+    check(
+        "N10",
+        not wrong,
+        f"rows whose shortcut is not the expected one: {wrong} (expected {PALETTE_SHORTCUTS}; "
+        f"{len(seen)} rows seen)",
+    )
+
+
+def palette_rows(win):
+    """{label: keys} of the palette rows the record holds now."""
+    line = win.screen("palette")
+    return {
+        c.get("label"): c.get("keys")
+        for c in (line.get("controls", []) if line else [])
+        if c.get("kind") == "palette-row" and c.get("group") == "palette-rows"
+    }
+
+
 # ---------------------------------------------------------------- the windows
 
 
-def config_writer(work):
-    work.mkdir(parents=True, exist_ok=True)
-    path = work / "config.xml"
-    path.write_text(
-        '<?xml version="1.0"?>\n<boltty version="1">\n'
-        "  <new_window_panes>1</new_window_panes>\n"
-        "  <restore_layout>false</restore_layout>\n"
-        "  <tools_panel>on</tools_panel>\n"
-        "  <command_input>editor</command_input>\n"
-        "</boltty>\n",
-        encoding="utf-8",
-    )
-    return path
+def config_writer(panes="1", extra=""):
+    """A config.xml writer: new_window_panes `panes` (left out when None) and the lines in `extra`."""
+
+    def write(work):
+        work.mkdir(parents=True, exist_ok=True)
+        path = work / "config.xml"
+        path.write_text(
+            '<?xml version="1.0"?>\n<boltty version="1">\n'
+            + (
+                f"  <new_window_panes>{panes}</new_window_panes>\n"
+                if panes is not None
+                else ""
+            )
+            + "  <restore_layout>false</restore_layout>\n"
+            "  <tools_panel>on</tools_panel>\n"
+            "  <command_input>editor</command_input>\n" + extra + "</boltty>\n",
+            encoding="utf-8",
+        )
+        return path
+
+    return write
 
 
-def run_window(number, step):
+def with_window(config, step):
+    """Runs `step(win)` in a fresh window written by `config`; False when the window did not start."""
     work = Path(tempfile.mkdtemp(prefix="boltty-minor-"))
     try:
         try:
@@ -469,39 +832,56 @@ def run_window(number, step):
                 fault=FAULT,
                 extra_env={"SHELL": "/bin/bash", "PATH": FIXED_PATH},
                 keep=KEEP,
-                config_file=config_writer,
+                config_file=config,
             )
-        except Fail as error:
-            check(number, False, f"the window did not start: {error}")
-            return
+        except Fail:
+            return False
         try:
             until(lambda: win.screen("main-window"), "the window draws", 20)
             time.sleep(SETTLE_SECONDS)
-            try:
-                step(win)
-            except (Fail, KeyError, IndexError, TypeError, ValueError) as error:
-                if number not in results:
-                    check(number, False, f"stopped: {error!r}")
+            step(win)
         finally:
             win.close()
+        return True
     finally:
         if not KEEP:
             shutil.rmtree(work, ignore_errors=True)
 
 
+def run_window(number, step, config=None):
+    try:
+        if not with_window(config or config_writer(), step):
+            check(number, False, "the window did not start")
+    except (Fail, KeyError, IndexError, TypeError, ValueError) as error:
+        if number not in results:
+            check(number, False, f"stopped: {error!r}")
+
+
 def main():
-    steps = {
-        "N1": chips_fit,
-        "N2": sticky_line,
-        "N3": meta_in_pane,
-        "N4": settings_place,
-        "N5": middle_click_input,
+    side_tabs = config_writer(extra="  <tab_style>vertical</tab_style>\n")
+    windows = {
+        "N1": (chips_fit, None),
+        "N2": (sticky_line, None),
+        "N3": (meta_in_pane, None),
+        "N4": (settings_place, None),
+        "N5": (middle_click_input, None),
+        "N8": (idle_not_needs_you, side_tabs),
+        "N10": (palette_shortcuts, None),
     }
-    for number, step in steps.items():
+    for number, (step, config) in windows.items():
         if not ONLY or number == ONLY:
-            run_window(number, step)
+            run_window(number, step, config)
     if not ONLY or ONLY == "N6":
         startup_error()
+    if not ONLY or ONLY == "N7":
+        try:
+            pane_counts()
+        except (Fail, KeyError, IndexError, TypeError, ValueError) as error:
+            check("N7", False, f"stopped: {error!r}")
+    if not ONLY or ONLY == "N9":
+        config_error_fix()
+    if not ONLY or ONLY == "N11":
+        shell_folder_cleanup()
     wanted = [n for n in NAMES if not ONLY or n == ONLY]
     passed = all(results.get(n) for n in wanted)
     print("PASS" if passed else "FAIL")

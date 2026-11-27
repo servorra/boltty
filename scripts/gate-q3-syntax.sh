@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Q3 gate: prints "PASS: Q3 syntax" or fails. --faults plants seven faults and passes only if all are caught.
-# Run it under the window-gate lock: flock /tmp/boltty/.gate.lock scripts/gate-q3-syntax.sh
+# Run it under the window-gate lock: flock "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock" scripts/gate-q3-syntax.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
 if [[ ${1:-} == --faults ]]; then
     caught=0
     for fault in table theme edit italic idle language oldmap; do

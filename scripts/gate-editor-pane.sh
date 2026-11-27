@@ -20,9 +20,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-GATE_LOCK=${BOLTTY_GATE_LOCK:-/tmp/boltty/.gate.lock}
-BUILD_LOCK=${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
+GATE_LOCK=${BOLTTY_GATE_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock}
+BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
 binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}
 WINDOW=scripts/editor-pane/check_editor_pane.py
 ENGINE_CHECK=scripts/terminal-pane/check_engine_free.sh
@@ -75,7 +74,7 @@ fi
 # 1. Today's editor gates, built in debug as gate-m7-panel.sh builds them; the panel gate starts its own server from
 # the boltty binary beside it, in a scratch folder under the target.
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
-scratch=$(mktemp -d /tmp/editor-pane-gate.XXXXXX)
+scratch=$(mktemp -d "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/editor-pane-gate.XXXXXX")
 trap 'rm -rf -- "${scratch:?}"' EXIT
 mkdir -p "$scratch"/{home,config,data,state,cache,runtime}
 chmod g-s,u=rwx,go= "$scratch"/runtime
@@ -99,7 +98,7 @@ if ((status == 0)); then ok "window checks pass"; else fail "window checks"; fi
 # 3. The controls gate with an editor pane open.
 status=0
 # Its own run folder: the controls gate's default one is shared with other runs of it.
-output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS BOLTTY_CONTROLS_WORK="${BOLTTY_CONTROLS_WORK:-/tmp/boltty-editor-controls-run}" \
+output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS BOLTTY_CONTROLS_WORK="${BOLTTY_CONTROLS_WORK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-editor-controls-run}" \
   flock "$GATE_LOCK" python3 scripts/window-chrome/gate-controls.py --editor --screens main-window-editor --app "$binary" --scales 1,1.5 2>&1) || status=$?
 grep -E '^FAIL:' <<<"$output" || true
 if ((status == 0)) && [[ $output == *"PASS: controls"* ]]; then ok "controls gate: $(grep -c '^ok:' <<<"$output") checks pass with the editor's bar"; else fail "controls gate with the editor's bar"; fi

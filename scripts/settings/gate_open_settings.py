@@ -4,8 +4,8 @@
 Usage: gate_open_settings.py [--app PATH] [--fault NAME] [--keep]
 
 Runs boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) under Xvfb at scale 1 in the side
-tabs harness, with a config.xml the gate writes (tab_style horizontal, tab_groups project), and reads the control
-record, the owner API and the file. Expected results, fixed before the run:
+tabs harness, with a config.xml the gate writes (tab_style horizontal, tab_groups project, new_window_panes 2), and
+reads the control record, the owner API and the file. Expected results, fixed before the run:
 
   O1 title-bar-button   the title bar's last control (the rightmost of the main-window controls inside the
                         title-bar landmark) is id 3, kind icon-button, label "Settings", its hit box equal to its
@@ -74,6 +74,8 @@ CONFIG = (
     '<?xml version="1.0"?>\n<boltty version="1">\n'
     "  <tab_style>horizontal</tab_style>\n"
     "  <tab_groups>project</tab_groups>\n"
+    # Two panes: O3 checks that the keyboard returns to the one of two that had it (the default is one pane).
+    "  <new_window_panes>2</new_window_panes>\n"
     "</boltty>\n"
 )
 

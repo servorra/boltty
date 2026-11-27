@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # C5 gate ("New windows open with" One pane | Two panes): prints "PASS: C5 new windows open with one or two panes"
 # or fails. --faults plants five faults (four on boltty-gpui) and passes only if each is caught by the check it targets.
-# Run under the gate lock: flock /tmp/boltty/.gate.lock scripts/gate-c5-panes.sh
+# Run under the gate lock: flock "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock" scripts/gate-c5-panes.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
 # With BOLTTY_BIN (boltty-gpui) the gate drives that binary and today's boltty is not needed.
 if [[ -z ${BOLTTY_BIN:-} ]]; then
-    flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+    flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
 fi
 if [[ ${1:-} == --faults ]]; then
     declare -A want=([nokey]=P2 [noclick]=S1 [badvalue]=E1 [norestore]=R1 [idle]=I1)

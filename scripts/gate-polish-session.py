@@ -11,7 +11,7 @@ import tempfile
 import time
 
 helper, boltty = (str(pathlib.Path(p).resolve()) for p in sys.argv[1:])
-build = pathlib.Path('/tmp/boltty-pkg')
+build = pathlib.Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir())
 build.mkdir(parents=True, exist_ok=True)
 receiver_code = '''\
 import json, os

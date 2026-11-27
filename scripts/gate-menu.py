@@ -63,11 +63,11 @@ Expected results, fixed before the work:
   K20 Post-AI window: Down x7, Enter is Reset and clear (the agent rows are gone), so the screen is cleared. From
       the record, its rows are those of K1 without Start an agent here… and Agent access (Copy greyed, no selection).
 """
-import importlib.util, json, os, re, shlex, shutil, subprocess, sys, time
+import importlib.util, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 from collections import Counter
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_MENU_WORK', '/tmp/boltty-menu-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_MENU_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-menu-gate-run')
 os.environ['BOLTTY_MOUSE_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 # The harness gives the window none of the BOLTTY_ variables, so a wrapper sets the control record (in the window's

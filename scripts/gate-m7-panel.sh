@@ -6,7 +6,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 : "${CARGO_HOME:?set an absolute CARGO_HOME}"
 case "$CARGO_TARGET_DIR" in /*) ;; *) echo 'FAIL: CARGO_TARGET_DIR must be absolute' >&2; exit 1;; esac
 case "$CARGO_HOME" in /*) ;; *) echo 'FAIL: CARGO_HOME must be absolute' >&2; exit 1;; esac
-export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}
+export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
 case "$BOLTTY_BUILD_LOCK" in /*) ;; *) echo 'FAIL: BOLTTY_BUILD_LOCK must be absolute' >&2; exit 1;; esac
 case "${BOLTTY_GATE_FAULT:-}" in ''|editor-save) ;; *) echo 'FAIL: unknown panel fault' >&2; exit 1;; esac
 cd "$ROOT"

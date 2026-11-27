@@ -1182,6 +1182,71 @@ fn open_sidecar(directory: &File, name: &CString, flags: i32) -> io::Result<File
     Ok(file)
 }
 
+/// Why a folder that holds Boltty's private files may not be used, and the command that fixes it; None when it may
+/// be used. The folder must be a folder, belong to this user, and be writable by nobody else: by neither its group
+/// nor other users, whether through its mode bits or an access ACL (which shows in the group bits as its mask).
+fn folder_problem(path: &Path, meta: &fs::Metadata) -> Option<io::Error> {
+    let shown = path.display().to_string();
+    let quoted = shell_quoted(&shown);
+    let message = if !meta.is_dir() {
+        format!("{shown} is not a folder")
+    } else if meta.uid() != uid() {
+        let me = user_name(uid());
+        format!(
+            "{shown} belongs to {}, not to you ({me}); it must be your own folder: sudo chown {me} {quoted}",
+            user_name(meta.uid())
+        )
+    } else if meta.mode() & 0o022 != 0 {
+        let mut message = format!("{shown} is writable by its group or other users; fix it with: chmod go-w {quoted}");
+        if has_access_acl(path) {
+            // chmod lowers the ACL's mask, which already takes the write away; this clears the entries as well.
+            message.push_str(&format!(" (it also has an access ACL: setfacl -b {quoted} removes it)"));
+        }
+        message
+    } else {
+        return None;
+    };
+    Some(io::Error::new(io::ErrorKind::PermissionDenied, message))
+}
+
+/// A path as a shell command takes it: as it is when it holds only plain characters, else in single quotes.
+fn shell_quoted(path: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+,:@%=".contains(c);
+    if !path.is_empty() && path.chars().all(plain) {
+        path.to_owned()
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    }
+}
+
+/// The login name of a user ID, or "user N" when the system has none for it.
+fn user_name(id: u32) -> String {
+    let mut buffer = vec![0 as libc::c_char; 4096];
+    // SAFETY: an all-zero passwd is a valid value for getpwuid_r to fill in.
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: every pointer refers to memory owned above, and the buffer's length is passed with it.
+    let status =
+        unsafe { libc::getpwuid_r(id, &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found) };
+    if status == 0 && !found.is_null() && !entry.pw_name.is_null() {
+        // SAFETY: getpwuid_r succeeded, so pw_name points to a NUL-terminated name inside `buffer`.
+        if let Ok(name) = unsafe { std::ffi::CStr::from_ptr(entry.pw_name) }.to_str() {
+            return name.to_owned();
+        }
+    }
+    format!("user {id}")
+}
+
+/// Whether the folder has an access ACL of its own (beyond its mode bits).
+fn has_access_acl(path: &Path) -> bool {
+    let (Ok(path), Ok(name)) = (CString::new(path.as_os_str().as_bytes()), CString::new("system.posix_acl_access"))
+    else {
+        return false;
+    };
+    // SAFETY: both strings are NUL-terminated; a null buffer of length 0 only asks for the attribute's size.
+    unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) >= 0 }
+}
+
 // Existing configuration directories may be 0755. Require ownership, no
 // group/other write permission, and no symlink; the state file itself is 0600.
 fn config_directory(path: &Path, create: bool) -> io::Result<File> {
@@ -1192,11 +1257,25 @@ fn config_directory(path: &Path, create: bool) -> io::Result<File> {
             Err(e) => return Err(e),
         }
     }
-    let dir = fs::OpenOptions::new().read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+    let dir = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|error| {
+            // O_NOFOLLOW refuses a link with ELOOP (or ENOTDIR with O_DIRECTORY): say what it is and what to do.
+            let link = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+            if link {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{} is a symbolic link; it must be a real folder", path.display()),
+                )
+            } else {
+                error
+            }
+        })?;
     let meta = dir.metadata()?;
-    if !meta.is_dir() || meta.uid() != uid() || meta.mode() & 0o022 != 0 {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unsafe configuration directory"));
+    if let Some(problem) = folder_problem(path, &meta) {
+        return Err(problem);
     }
     Ok(dir)
 }
@@ -1241,6 +1320,63 @@ impl StartupLock {
 }
 
 /// The lock file is permanent; unlinking it could create two lock domains.
+/// Holds a shared lock on the file at `path` (created owner-only, never through a link) for as long as the returned
+/// file lives, so other processes can tell that what it marks is in use.
+pub fn hold_shared_lock(path: &Path) -> io::Result<File> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)?;
+    // SAFETY: the descriptor belongs to `file`, which outlives the call.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+/// Whether some process holds a lock on the file at `path` now: an exclusive lock cannot be taken. A file that does
+/// not exist, or cannot be opened, is not held.
+pub fn lock_is_held(path: &Path) -> bool {
+    let Ok(file) = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+    else {
+        return false;
+    };
+    // SAFETY: the descriptor belongs to `file`, which outlives the call; the lock, if taken, goes with it.
+    let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    !taken
+}
+
+/// The values of the environment variable `name` in every process whose environment this user may read
+/// (`/proc/<pid>/environ`); processes of other users are skipped.
+pub fn environment_values(name: &str) -> Vec<OsString> {
+    let prefix = format!("{name}=");
+    let Ok(processes) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut values = Vec::new();
+    for process in processes.flatten() {
+        let is_pid = process.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+        if !is_pid {
+            continue;
+        }
+        let Ok(environ) = fs::read(process.path().join("environ")) else {
+            continue;
+        };
+        for entry in environ.split(|&byte| byte == 0) {
+            if let Some(value) = entry.strip_prefix(prefix.as_bytes()) {
+                values.push(OsStr::from_bytes(value).to_owned());
+            }
+        }
+    }
+    values
+}
+
 pub struct ServerLock {
     _file: File,
 }
@@ -1322,11 +1458,8 @@ pub fn default_socket() -> io::Result<PathBuf> {
 /// systems) is allowed; Boltty's own directory must still be fully private.
 fn socket_under(runtime: &Path) -> io::Result<PathBuf> {
     let meta = fs::metadata(runtime)?;
-    if !meta.is_dir() || meta.uid() != uid() || meta.mode() & 0o022 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "runtime directory must be owned and not writable by others",
-        ));
+    if let Some(problem) = folder_problem(runtime, &meta) {
+        return Err(problem);
     }
     let directory = runtime.join("boltty");
     private_directory(&directory, true)?;
@@ -1531,6 +1664,25 @@ mod runtime_directory_tests {
         assert_eq!(socket_under(&base).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         assert!(!base.join("boltty").exists());
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_refused_folder_names_itself_and_its_fix() {
+        let base = scratch(0o775);
+        let shown = base.display();
+        assert_eq!(
+            socket_under(&base).unwrap_err().to_string(),
+            format!("{shown} is writable by its group or other users; fix it with: chmod go-w {shown}")
+        );
+        assert_eq!(
+            create_private_directory(&base).unwrap_err().to_string(),
+            format!("{shown} is writable by its group or other users; fix it with: chmod go-w {shown}")
+        );
+        fs::remove_dir_all(&base).unwrap();
+        // A path a shell would split is quoted in the command, a quote in it escaped.
+        assert_eq!(shell_quoted("/tmp/my dir"), "'/tmp/my dir'");
+        assert_eq!(shell_quoted("/tmp/it's"), "'/tmp/it'\\''s'");
+        assert_eq!(shell_quoted("/run/user/1000"), "/run/user/1000");
     }
 }
 

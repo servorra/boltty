@@ -142,14 +142,14 @@ Planted faults: dots (expects ansi 1,2,3,4 order), rails (L1 starts with rails t
 Escape in K1), exit (the failed block exits 0), idle (a running block on screen during I1), tools (the Recent chip
 is not clicked in E1).
 """
-import importlib.util, json, os, re, shutil, subprocess, sys, time
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 import importlib.util as _config_xml_util
 _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml', Path(__file__).with_name('boltty_config_xml.py'))
 config_xml = _config_xml_util.module_from_spec(_config_xml_spec)
 _config_xml_spec.loader.exec_module(config_xml)  # config.xml writer and reader shared by the gate harnesses
 
-ROOT = Path(os.environ.get('BOLTTY_Q1_WORK', '/tmp/boltty-q1-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_Q1_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-q1-gate-run')
 os.environ['BOLTTY_MOUSE_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('gm', Path(__file__).with_name('gate-mouse.py'))
 gm = importlib.util.module_from_spec(spec)

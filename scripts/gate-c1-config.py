@@ -168,12 +168,12 @@ agent (Remove is clicked on the Codex row instead of Pi), idle (a shell loop pri
 malformed (B3 writes a well-formed file instead of the broken one), migrate (M1's window is started with --config on
 an empty config.xml, so no migration happens), legacy (M2's config.json has rails true).
 """
-import importlib.util, json, os, re, shutil, subprocess, sys, time
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from collections import deque
 from difflib import SequenceMatcher
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_C1_WORK', '/tmp/boltty-c1-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_C1_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-c1-gate-run')
 os.environ['BOLTTY_Q1_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 _argv = sys.argv

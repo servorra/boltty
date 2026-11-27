@@ -51,7 +51,7 @@ sidebar check (no sidebar), F1 (its 26 px row is the font's natural height x 1.2
 is font size x cell_height_scale, which its own gate measures), C2 (built-in themes come with the Settings work),
 B1 (no cursor blinking yet) and the surface format lib test (today's renderer).
 """
-import os, re, shutil, socket, json, subprocess, sys, time
+import os, re, shutil, socket, json, subprocess, sys, tempfile, time
 from pathlib import Path
 import importlib.util as _config_xml_util
 _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml', Path(__file__).with_name('boltty_config_xml.py'))
@@ -65,7 +65,7 @@ TARGET = Path(os.environ['CARGO_TARGET_DIR'])
 APP = gate_app.window_binary(TARGET / 'debug')
 ONE_PANE = gate_app.single_pane()
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
-ROOT = Path(os.environ.get('BOLTTY_T2_WORK', '/tmp/boltty-t2-gate'))
+ROOT = Path(os.environ.get('BOLTTY_T2_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-t2-gate')
 RILEY = {'background': '#151a23', 'foreground': '#d6d2c4', 'cursor': '#f0ece0',
          'ansi': ['#151a23', '#e5776a', '#9fc184', '#e3c169', '#7fa7d8', '#bf98d9', '#68bfb5', '#d6d2c4',
                   '#5d687c', '#f29488', '#b8d6a0', '#f0d48c', '#a0c0e8', '#d4b3ea', '#8ad4cb', '#f0ece0']}
@@ -164,8 +164,8 @@ class Window:
                    GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1', LP_NUM_THREADS='8',
                    VK_DRIVER_FILES='/usr/share/vulkan/icd.d/lvp_icd.x86_64.json', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
         config = self.w / 'config.xml'
-        # One pane: every check on this window is about one pane, and a second startup pane (new_window_panes,
-        # default 2) would take the keys from the first.
+        # One pane (also the default since 2026-11-25, written out so the window never depends on it): every check
+        # on this window is about one pane, and a second startup pane would take the keys from the first.
         config_xml.write(config, dict(dict(restore_layout=False, startup_animation=False, history=False, rails=True,
                                            new_window_panes=1), **cfg))
         x, env['DISPLAY'] = gate_app.start_xvfb(SCREEN)

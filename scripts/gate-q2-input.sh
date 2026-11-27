@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Q2 gate (command input): prints "PASS: Q2 command input" or fails. --faults plants six faults (seven with BOLTTY_BIN,
-# whose agent fault checks the agent picker) and passes only if all are caught. Run under the gate lock: flock /tmp/boltty/.gate.lock scripts/gate-q2-input.sh
+# whose agent fault checks the agent picker) and passes only if all are caught. Run under the gate lock: flock "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock" scripts/gate-q2-input.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_HOME=${CARGO_HOME:-/tmp/boltty-cargo}
 CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
 export CARGO_TARGET_DIR
 # With BOLTTY_BIN (boltty-gpui) the gate drives that binary and today's boltty is not needed.
 if [[ -z ${BOLTTY_BIN:-} ]]; then
-    flock "${BOLTTY_BUILD_LOCK:-/tmp/boltty/.build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+    flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
 fi
 if [[ ${1:-} == --faults ]]; then
     caught=0

@@ -3,7 +3,7 @@ set -euo pipefail
 trap 'status=$?; if (( status != 0 )); then echo "FAIL: terminal cwd" >&2; fi' EXIT
 : "${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR}"
 : "${CARGO_HOME:?set CARGO_HOME}"
-: "${BOLTTY_BUILD_LOCK:=/tmp/boltty/.build.lock}"
+: "${BOLTTY_BUILD_LOCK:=${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}"
 case "${BOLTTY_GATE_FAULT:-}" in
     ''|cwd) ;;
     *) echo "FAIL: unknown BOLTTY_GATE_FAULT" >&2; exit 1 ;;

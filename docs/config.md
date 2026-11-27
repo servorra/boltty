@@ -36,7 +36,7 @@ settings plus the change.
 <boltty version="1">
   <post_ai>false</post_ai>
   <restore_layout>true</restore_layout>
-  <new_window_panes>2</new_window_panes>
+  <new_window_panes>1</new_window_panes>
   <startup_animation>true</startup_animation>
   <animations>true</animations>
   <notify_after_seconds>10</notify_after_seconds>
@@ -123,7 +123,7 @@ settings plus the change.
 | `osc52_read` | boolean | false | Explicitly allow clipboard reads, capped at 64 KiB |
 | `notify_after_seconds` | integer | 10 | Nonnegative u64 seconds; 0 disables command-finished notifications. A command that runs longer gets a desktop notice and a "Finished in <pane>, exit N" line in the status line |
 | `restore_layout` | boolean | true | Save/restore local terminal layout and directories; existing server state wins |
-| `new_window_panes` | integer | 2 | `1` or `2`: a new window opens with one pane, or two (one above the other); applies to the next new window, and a restored layout keeps its own panes. A bad value falls back to 2, keeps the other settings, and Settings shows the error with its line |
+| `new_window_panes` | integer | 1 | `1` or `2`: a new window opens with one pane, or two (one above the other); applies to the next new window, and a restored layout keeps its own panes. A bad value falls back to 1, keeps the other settings, and Settings shows the error with its line |
 | `opacity` | number | 1.0 | Finite, 0.5–1.0; window background alpha |
 | `animations` | boolean | true | Enable M11 cursor, panel and scroll motion |
 | `rails` | boolean | true | Legacy: read as `tools_panel` (`true` on, `false` off) when `tools_panel` is absent; Settings removes it the first time it writes `tools_panel` |

@@ -44,10 +44,10 @@ Expected results, fixed before the work from independent sources:
      plain 24x80 pty with xterm's byte format, SGR and X10, 2026-11-13.
   I1 0 frames from 1 s to 4 s after the pointer stops moving over a pane (cursor blink off).
 """
-import importlib.util, json, math, os, re, shutil, subprocess, sys, time
+import importlib.util, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_MOUSE_WORK', '/tmp/boltty-mouse-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_MOUSE_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-mouse-gate-run')
 os.environ['BOLTTY_T2_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('t2', Path(__file__).with_name('gate-t2-terminal.py'))
 t2 = importlib.util.module_from_spec(spec)

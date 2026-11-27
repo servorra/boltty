@@ -7,12 +7,12 @@
 use boltty_core::layout::Axis;
 use boltty_state::{
     command_palette::{Command, Context as PaletteContext, Entry, Query, entries, scroll_to_show},
-    keys::{Action, Key, action_for, chords_for},
+    keys::{Action, Chord, Key, action_for, chords_for},
     list_selection::ListKey,
 };
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Styled, Window, div, px, svg,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, Keystroke,
+    Modifiers, ParentElement, Styled, Window, div, px, svg,
 };
 
 use super::{MainWindow, SCREEN as MAIN_SCREEN, chord_of};
@@ -56,6 +56,47 @@ fn icon_of(command: &Command) -> Icon {
         Command::ToggleToolsPanel | Command::ToggleSideTabs => Icon::Sidebar,
         Command::OpenSettings => Icon::Settings,
         Command::GoToTab(_) | Command::Run(_) => Icon::Terminal,
+        Command::Action(action) => match action {
+            Action::FindInScrollback => Icon::Search,
+            Action::OpenFile => Icon::File,
+            Action::Copy => Icon::Copy,
+            Action::Paste => Icon::Paste,
+            Action::ZoomReset => Icon::Reset,
+            Action::ToggleAgentPicker | Action::ToggleAgentAccess => Icon::Agent,
+            Action::StopAgents => Icon::Shield,
+            _ => Icon::Terminal,
+        },
+    }
+}
+
+/// The key press that a chord stands for, as gpui would report it: a palette command replays its shortcut with it.
+fn keystroke_of(chord: Chord) -> Keystroke {
+    let key = match chord.key {
+        Key::Char(ch) => ch.to_string(),
+        Key::Enter => "enter".into(),
+        Key::Escape => "escape".into(),
+        Key::Tab => "tab".into(),
+        Key::Backspace => "backspace".into(),
+        Key::Delete => "delete".into(),
+        Key::Up => "up".into(),
+        Key::Down => "down".into(),
+        Key::Left => "left".into(),
+        Key::Right => "right".into(),
+        Key::Home => "home".into(),
+        Key::End => "end".into(),
+        Key::PageUp => "pageup".into(),
+        Key::PageDown => "pagedown".into(),
+        Key::F(number) => format!("f{number}"),
+    };
+    Keystroke {
+        modifiers: Modifiers {
+            control: chord.mods.ctrl,
+            alt: chord.mods.alt,
+            shift: chord.mods.shift,
+            ..Modifiers::default()
+        },
+        key,
+        key_char: None,
     }
 }
 
@@ -145,10 +186,14 @@ impl MainWindow {
                 .as_ref()
                 .map(|_| PANE_NAME.to_owned()),
             side_tabs: self.vertical(),
+            post_ai: self.post_ai,
         };
         let mut found = entries(&context, self.palette_state.query.text());
         if self.kit.record().faults().palette_no_run() {
             found.retain(|entry| !matches!(entry.command, Command::Run(_)));
+        }
+        if self.kit.record().faults().palette_drops_find() {
+            found.retain(|entry| entry.command != Command::Action(Action::FindInScrollback));
         }
         found
     }
@@ -224,6 +269,17 @@ impl MainWindow {
                     .input(&pane, format!("{text}\r").as_bytes())
                     .map_err(|e| format!("running the command in the pane: {}", e.message))
             }),
+            // The shortcut itself, pressed once the palette has closed and the pane has its keyboard back: it takes
+            // the same way through the window as the key does, so the command does exactly what its shortcut does
+            // and runs once. Deferred, because the press reaches this window, which is being updated now.
+            Command::Action(action) => {
+                if let Some(chord) = chords_for(action).next() {
+                    let stroke = keystroke_of(chord);
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_keystroke(stroke, cx);
+                    });
+                }
+            }
         }
     }
 

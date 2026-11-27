@@ -114,7 +114,7 @@ def pixels(binary):
 def gate():
     fault = os.environ.get('BOLTTY_GATE_FAULT', '')
     require(fault in ('', 'exitcode'), 'unknown BOLTTY_GATE_FAULT: ' + fault)
-    target = Path(os.environ.get('CARGO_TARGET_DIR', '/tmp/boltty')).resolve()
+    target = Path(os.environ.get('CARGO_TARGET_DIR') or Path(__file__).resolve().parents[1] / 'target').resolve()
     app = target / 'debug' / 'boltty'
     renderer = target / 'debug' / 'boltty-text-gate'
     for binary in (app, renderer):

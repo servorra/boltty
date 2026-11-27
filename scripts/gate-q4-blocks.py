@@ -110,10 +110,10 @@ alternate-screen program is not started, so the blocks' own cells are measured),
 without gaps would have: cmd(K1) + (row - 1) x 26 + 13), idle (a running "sleep 20" during I1), classic (C1's window
 is started with command_input "editor"), osc (N1's window runs bash with Boltty's OSC 133 instead of minish).
 """
-import importlib.util, json, os, re, shutil, subprocess, sys, time
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_Q4_WORK', '/tmp/boltty-q4-gate-run'))
+ROOT = Path(os.environ.get('BOLTTY_Q4_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-q4-gate-run')
 os.environ['BOLTTY_Q2_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 _argv = sys.argv

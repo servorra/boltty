@@ -5,12 +5,14 @@
 
 One real boltty-gpui window per theme, started the way the window chrome gates start it (scripts/window-chrome/
 chrome_harness.py), with the theme named in its settings file. Writes DIR/<theme>.png. Run it under the gate lock
-(`flock /tmp/boltty/.gate.lock`), because it starts a window and a display.
+(`flock "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock"`), because it starts a window and a display.
 """
 
 import argparse
+import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,12 +43,12 @@ def main() -> int:
         "--app", type=Path, default=HERE.parents[1] / "target/release/boltty-gpui"
     )
     parser.add_argument(
-        "--out", type=Path, default=Path("/tmp/boltty-themes")
+        "--out", type=Path, default=Path(os.environ.get("BOLTTY_GATE_TMP") or tempfile.gettempdir()) / "boltty-themes"
     )
     parser.add_argument("--scale", type=float, default=1.0)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    work = Path("/tmp/boltty-themes-work")
+    work = Path(os.environ.get("BOLTTY_GATE_TMP") or tempfile.gettempdir()) / "boltty-themes-work"
     for theme, mode in THEMES:
         config = {**BASE_CONFIG, "theme": mode, f"theme_{mode}": theme}
         shutil.rmtree(work / theme, ignore_errors=True)
