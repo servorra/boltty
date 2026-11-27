@@ -55,7 +55,10 @@ impl Tab {
                 || (settled(*self.last_output.lock().unwrap()) && input_time.is_none_or(settled))
         });
         let waiting = wait.is_some() || prompt;
-        let bracketed_paste = self.terminal.lock().unwrap().bracketed_paste();
+        let (bracketed_paste, bell, alternate) = {
+            let terminal = self.terminal.lock().unwrap();
+            (terminal.bracketed_paste(), terminal.bell_unanswered(), terminal.alternate_screen())
+        };
         let evidence = match wait {
             Some(InputWait::Read) => "pty_read",
             Some(InputWait::Poll) => "pty_poll",
@@ -63,7 +66,7 @@ impl Tab {
             None => "none",
         };
         json!({"state":if exited {"exited"} else if waiting {"waiting"} else {"running"},
-            "waiting":waiting,"bracketed_paste":bracketed_paste,"evidence":evidence,
+            "waiting":waiting,"bracketed_paste":bracketed_paste,"evidence":evidence,"bell":bell,"alternate_screen":alternate,
             "command_id":command.as_ref().map(|c| c.id.clone())})
     }
     pub(super) fn observe_input(&self) -> Value {

@@ -494,10 +494,14 @@ impl Engine {
             .ok_or_else(|| error("not_found", "no active process"))?;
         *t.last_input.lock().unwrap() = Some(Instant::now());
         t.set_actor("you".into());
-        // Only a line break submits: a key the shell edits its line with (Ctrl+U, an arrow) leaves it at its
-        // prompt with no new marks to say so, and the window's command input must not step aside for it.
-        if bytes.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
-            t.terminal.lock().unwrap().input_submitted();
+        {
+            let mut terminal = t.terminal.lock().unwrap();
+            terminal.note_input();
+            // Only a line break submits: a key the shell edits its line with (Ctrl+U, an arrow) leaves it at its
+            // prompt with no new marks to say so, and the window's command input must not step aside for it.
+            if bytes.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+                terminal.input_submitted();
+            }
         }
         let result=p.input(bytes.to_vec()).map_err(|e| error("resource_limit", e.to_string()));
         if result.is_ok(){self.0.1.readiness.activity(tab_id);}

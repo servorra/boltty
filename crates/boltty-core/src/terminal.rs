@@ -15,7 +15,7 @@ use boltty_vt::{
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex, mpsc::{self, Receiver, SyncSender}},
+    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}, mpsc::{self, Receiver, SyncSender}},
     time::Instant,
 };
 #[derive(Clone, Copy)]
@@ -43,13 +43,18 @@ struct ClipboardState {
     queue: VecDeque<(u64, String, ClipboardRequest)>,
     pending: BTreeMap<u64, (String, ClipboardFormatter)>,
 }
+/// The grid's events: replies to the program, clipboard requests, and the bells it rang (a count).
 #[derive(Clone)]
-struct Listener(SyncSender<Vec<u8>>, Arc<Mutex<ClipboardState>>);
+struct Listener(SyncSender<Vec<u8>>, Arc<Mutex<ClipboardState>>, Arc<AtomicU64>);
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         let request = match event {
             Event::PtyWrite(s) => {
                 let _ = self.0.try_send(s.into_bytes());
+                return;
+            }
+            Event::Bell => {
+                self.2.fetch_add(1, Ordering::AcqRel);
                 return;
             }
             Event::ClipboardStore(ClipboardType::Clipboard, s) if s.len() <= 1024 * 1024 => ClipboardRequest::Write(s),
@@ -293,13 +298,17 @@ pub(crate) struct Terminal {
     pub generation: u64,
     responses: Receiver<Vec<u8>>,
     clipboard: Arc<Mutex<ClipboardState>>,
+    /// Bells the program rang, and how many of them had rung at the last input (a key answers a bell).
+    bells: Arc<AtomicU64>,
+    bells_answered: u64,
 }
 impl Terminal {
     pub fn new(rows: usize, cols: usize) -> Self {
         let (tx, responses) = mpsc::sync_channel(64);
         let clipboard = Arc::new(Mutex::new(ClipboardState::default()));
+        let bells = Arc::new(AtomicU64::new(0));
         Self {
-            term: Term::new(Config { osc52: Osc52::CopyPaste, ..Config::default() }, &Size(rows, cols), Listener(tx.clone(), clipboard.clone())),
+            term: Term::new(Config { osc52: Osc52::CopyPaste, ..Config::default() }, &Size(rows, cols), Listener(tx.clone(), clipboard.clone(), bells.clone())),
             processor: ansi::Processor::new(),
             parser: vte::Parser::new(),
             observer: Observer {
@@ -311,7 +320,21 @@ impl Terminal {
             generation: 0,
             responses,
             clipboard,
+            bells,
+            bells_answered: 0,
         }
+    }
+    /// Input reached the program: the bells rung so far count as answered.
+    pub(crate) fn note_input(&mut self) {
+        self.bells_answered = self.bells.load(Ordering::Acquire);
+    }
+    /// The program rang the bell since the last input (it asks for the person at the keyboard).
+    pub(crate) fn bell_unanswered(&self) -> bool {
+        self.bells.load(Ordering::Acquire) > self.bells_answered
+    }
+    /// The program draws on the alternate screen (a full-screen program: an editor, a pager, htop).
+    pub(crate) fn alternate_screen(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
     }
     pub fn clipboard_events(&mut self, current: Option<&str>, write: bool, read: bool,
         mask: &dyn Fn(&str) -> Result<String, String>) -> Result<serde_json::Value, String> {

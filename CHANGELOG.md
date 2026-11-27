@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- A side tab shows "needs you" when its program rings the bell, until a key answers it, and no longer while a
+  full-screen program (vim, less, htop) merely sits idle; a program on the normal screen that waits for input
+  still shows it.
 - Resizing a window, zooming, splitting or hiding a panel no longer leaves broken copies of the prompt behind. fish
   is told the terminal reflows its own lines (fish_handle_reflow=0, unless you set it), and at a bash prompt Boltty
   clears the prompt line before reflowing so readline draws one clean prompt.
