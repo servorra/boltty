@@ -57,6 +57,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -114,7 +115,8 @@ APP = Path(
     arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
 )
 WORK = Path(
-    os.environ.get("BOLTTY_CONTROLS_WORK", "/tmp/boltty-controls-gate-run")
+    os.environ.get("BOLTTY_CONTROLS_WORK")
+    or Path(os.environ.get("BOLTTY_GATE_TMP") or tempfile.gettempdir()) / "boltty-controls-gate-run"
 )
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "floating"))

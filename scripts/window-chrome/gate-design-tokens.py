@@ -43,6 +43,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -102,7 +103,8 @@ APP = Path(
     arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
 )
 WORK = Path(
-    os.environ.get("BOLTTY_DESIGN_WORK", "/tmp/boltty-design-gate-run")
+    os.environ.get("BOLTTY_DESIGN_WORK")
+    or Path(os.environ.get("BOLTTY_GATE_TMP") or tempfile.gettempdir()) / "boltty-design-gate-run"
 )
 CONFIG = dict(
     restore_layout=False,
