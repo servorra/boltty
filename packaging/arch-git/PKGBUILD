@@ -1,0 +1,73 @@
+# Maintainer: Marc Mironescu
+#
+# Builds Boltty from this git checkout instead of a release tarball, for installing a branch before it is
+# released. The version comes from `git describe`, so pacman upgrades cleanly to the next tagged release.
+#
+#   cd packaging/arch-git && makepkg -si
+#
+# CARGO_TARGET_DIR is honoured when set, so a local build can reuse the project's one build cache.
+pkgname=boltty-git
+_branch=gpui-g3
+pkgver=1.7.0.r0.g0000000
+pkgrel=1
+pkgdesc='GPU-rendered terminal for coding agents (git checkout)'
+arch=('x86_64')
+url='https://git.servorra.com/servorra/boltty'
+# Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
+license=('MIT OR Apache-2.0' 'OFL-1.1' 'Bitstream-Vera')
+# The windows open libxkbcommon, Vulkan or EGL, and Wayland or X11 at run time.
+depends=('glibc' 'libgcc' 'sqlite' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader' 'wayland'
+         'fontconfig' 'freetype2')
+makedepends=('cargo' 'git')
+optdepends=('libx11: X11 sessions'
+            'libxkbcommon-x11: keyboard input on X11'
+            'libxcursor: mouse cursors on X11'
+            'libglvnd: EGL when Vulkan is not available')
+provides=('boltty')
+conflicts=('boltty')
+# Release builds carry no debug information, so there is nothing for a split debug package.
+options=('!debug')
+# The checkout this file lives in, two folders up.
+source=("boltty::git+file://$startdir/../..#branch=$_branch")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd boltty
+    git describe --long --tags --abbrev=7 | sed 's/^v//; s/\([^-]*-g\)/r\1/; s/-/./g'
+}
+
+prepare() {
+    cd boltty
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+}
+
+build() {
+    cd boltty
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+    cargo build --frozen --release -j 8 -p boltty --bin boltty -p boltty-gpui --bin boltty-gpui
+}
+
+check() {
+    cd boltty
+    "${CARGO_TARGET_DIR:-target}/release/boltty" --help > /dev/null
+}
+
+package() {
+    cd boltty
+    local out="${CARGO_TARGET_DIR:-target}/release"
+    install -Dm755 "$out/boltty" "$pkgdir/usr/bin/boltty"
+    install -Dm755 "$out/boltty-gpui" "$pkgdir/usr/bin/boltty-gpui"
+    # The launcher opens the gpui-ce window.
+    install -Dm644 packaging/linux/boltty.desktop "$pkgdir/usr/share/applications/boltty.desktop"
+    sed -i 's/^Exec=boltty$/Exec=boltty-gpui/' "$pkgdir/usr/share/applications/boltty.desktop"
+    install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml \
+        "$pkgdir/usr/share/metainfo/com.servorra.Boltty.metainfo.xml"
+    install -Dm644 packaging/linux/com.servorra.Boltty.svg \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/com.servorra.Boltty.svg"
+    install -Dm644 packaging/linux/boltty.1 "$pkgdir/usr/share/man/man1/boltty.1"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE NOTICE \
+        assets/fonts/OFL-Geist.txt assets/fonts/OFL-JetBrainsMono.txt assets/fonts/OFL-Inter.txt \
+        assets/fonts/LICENSE-DejaVu.txt assets/themes/upstream/LICENSE-Catppuccin
+}
