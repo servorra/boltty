@@ -494,7 +494,11 @@ impl Engine {
             .ok_or_else(|| error("not_found", "no active process"))?;
         *t.last_input.lock().unwrap() = Some(Instant::now());
         t.set_actor("you".into());
-        t.terminal.lock().unwrap().input_submitted();
+        // Only a line break submits: a key the shell edits its line with (Ctrl+U, an arrow) leaves it at its
+        // prompt with no new marks to say so, and the window's command input must not step aside for it.
+        if bytes.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+            t.terminal.lock().unwrap().input_submitted();
+        }
         let result=p.input(bytes.to_vec()).map_err(|e| error("resource_limit", e.to_string()));
         if result.is_ok(){self.0.1.readiness.activity(tab_id);}
         result
@@ -503,6 +507,10 @@ impl Engine {
         dimensions(rows, cols)?;
         let t = self.tab(tab_id, true)?;
         let _guard = t.lifecycle.lock().unwrap();
+        // The grid first, then the PTY: the shell's redraw after SIGWINCH must land on the reflowed grid (and on a
+        // prompt line already emptied for it), never be fed before the grid changes size.
+        t.terminal.lock().unwrap().resize(rows, cols);
+        t.safe_terminal.lock().unwrap().resize(rows, cols);
         if let Some(p) = &*t.process.lock().unwrap() {
             match p.tx.try_send(Control::Resize(rows, cols)) {
                 // An exited PTY has no reader, but its retained screen must
@@ -514,8 +522,6 @@ impl Engine {
                 }
             }
         }
-        t.terminal.lock().unwrap().resize(rows, cols);
-        t.safe_terminal.lock().unwrap().resize(rows, cols);
         self.0.1.window_signal.notify();
         Ok(())
     }

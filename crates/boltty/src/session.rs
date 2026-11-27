@@ -33,15 +33,30 @@ fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path>, p
         }
     }
     let exe = std::env::current_exe()?;
-    let mut child = platform::spawn_server_configured(&exe, socket, config, post_ai)?;
+    // The server's stderr goes to a file only this launcher can read (unlinked as soon as the server has it), so a
+    // server that fails before its socket appears can say why instead of the launcher reporting a timeout.
+    let (mut reasons, stderr) = platform::startup_reasons()?;
+    let mut child = platform::spawn_server_configured(&exe, socket, config, post_ai, stderr)?;
     let spawned_pid = child.id();
     // A competing launcher may lose the instance flock and exit. Both
     // launchers connect to the winner, and every launcher child is reaped.
+    let (exited, exit) = std::sync::mpsc::channel();
     thread::spawn(move || {
-        let _ = child.wait();
+        let _ = exited.send(child.wait());
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut deadline = Instant::now() + Duration::from_secs(10);
+    let mut failure: Option<String> = None;
     loop {
+        if failure.is_none() {
+            if let Ok(Ok(status)) = exit.try_recv() {
+                if !status.success() {
+                    // A server that lost the instance lock to another launcher exits too, and the winner's socket
+                    // appears soon after: wait a little longer for it before giving this server's reason.
+                    failure = Some(startup_failure(&mut reasons, status));
+                    deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+                }
+            }
+        }
         match connect(socket) {
             Ok(client) => {
                 if !owner {
@@ -58,15 +73,33 @@ fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path>, p
                 ) =>
             {
                 if Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "server startup timed out",
-                    ));
+                    return Err(match failure {
+                        Some(reason) => io::Error::other(reason),
+                        None => io::Error::new(io::ErrorKind::TimedOut, "server startup timed out"),
+                    });
                 }
                 thread::sleep(Duration::from_millis(20));
             }
             Err(error) => return Err(error),
         }
+    }
+}
+
+/// What a server that exited before its socket appeared said, at most its last 2 KiB, with its exit status. The
+/// server has exited, so moving the file's shared offset to read it disturbs nothing.
+fn startup_failure(reasons: &mut std::fs::File, status: std::process::ExitStatus) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let length = reasons.metadata().map_or(0, |m| m.len());
+    let mut said = Vec::new();
+    if reasons.seek(SeekFrom::Start(length.saturating_sub(2048))).is_ok() {
+        let _ = reasons.take(2048).read_to_end(&mut said);
+    }
+    let text = String::from_utf8_lossy(&said);
+    let text = text.trim();
+    if text.is_empty() {
+        format!("the session server stopped before it was ready ({status})")
+    } else {
+        format!("the session server stopped before it was ready: {text}")
     }
 }
 

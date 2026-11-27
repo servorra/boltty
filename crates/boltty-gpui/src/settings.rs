@@ -26,7 +26,7 @@ use boltty_state::{
     config::Config,
     keys::{Chord, Key},
     settings::Settings,
-    themes::Colors,
+    themes::{Appearance, Colors},
 };
 use gpui::{
     AnyElement, App, Bounds, FocusHandle, FontWeight, InteractiveElement, IntoElement,
@@ -36,8 +36,10 @@ use serde_json::{Value, json};
 
 use crate::{
     control_look::paint,
+    control_record::Faults,
     controls::{Control, Group, Kind, Kit, interface_font},
     tokens as t,
+    window_theme::ThemeLists,
 };
 
 /// The Settings window's name in the control record.
@@ -49,6 +51,13 @@ const FIRST_PAGE_ID: u32 = 10;
 const FIRST_ROW_ID: u32 = 200;
 const FIRST_OPTION_ID: u32 = 400;
 const OPTIONS_PER_ROW: u32 = 10;
+/// A list row's items take ids from here, `ITEMS_PER_LIST` per row of the page.
+const FIRST_ITEM_ID: u32 = 4000;
+const ITEMS_PER_LIST: u32 = 100;
+/// The record's groups of the theme lists and the colour scheme list.
+pub const THEME_DARK_GROUP: &str = "theme-dark";
+pub const THEME_LIGHT_GROUP: &str = "theme-light";
+pub const SCHEMES_GROUP: &str = "terminal-schemes";
 
 /// The settings that one change writes: a key and its new value, or None to take the key out of the file.
 pub type Changes = Vec<(&'static str, Option<Value>)>;
@@ -116,6 +125,66 @@ pub struct PageContext<'a> {
     pub post_ai: bool,
     /// The server keeps Post-AI on until it restarts, so the switch cannot turn it off.
     pub post_ai_locked: bool,
+    /// The themes to choose from, dark and light.
+    pub themes: &'a ThemeLists,
+    /// The window theme's colour tokens now, the file's overrides included.
+    pub theme_colors: &'a Colors,
+    /// The theme row the arrows have highlighted and the window previews, by appearance and place in its list.
+    pub highlight: Option<(Appearance, usize)>,
+    /// The theme file sheet open under the theme file buttons, if any.
+    pub sheet: Option<&'a Sheet>,
+    /// The planted faults the pages' rows carry out.
+    pub faults: Faults,
+}
+
+/// What a theme file sheet does when its Apply is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetKind {
+    /// The window's colours now, as a theme of the user's own, which the window then uses.
+    SaveNew,
+    /// Another theme file, copied into the themes folder and chosen for its appearance.
+    Import,
+    /// The theme in use, written to a new file.
+    Export,
+}
+
+impl SheetKind {
+    /// The sheet's fields, in order: what each asks for.
+    pub fn fields(self) -> &'static [&'static str] {
+        match self {
+            SheetKind::SaveNew => &["Name", "File name"],
+            SheetKind::Import => &["Source file", "File name"],
+            SheetKind::Export => &["Destination file"],
+        }
+    }
+}
+
+/// An open theme file sheet: what it does, and its fields' text as typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sheet {
+    pub kind: SheetKind,
+    pub values: Vec<String>,
+}
+
+/// A button of a row of buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonAction {
+    /// Opens the theme file sheet of that kind.
+    OpenSheet(SheetKind),
+    /// Carries out the open sheet.
+    Apply,
+    /// Closes the open sheet.
+    Cancel,
+}
+
+/// One row of a list: what it shows and the value choosing it stores.
+pub struct ListItem {
+    pub label: SharedString,
+    pub value: Value,
+    /// The row the setting has now (or the one highlighted while the arrows preview).
+    pub checked: bool,
+    /// A colour shown at the row's start: the theme's or scheme's background.
+    pub swatch: Option<[u8; 4]>,
 }
 
 /// One setting of a page, drawn as a card.
@@ -132,6 +201,14 @@ pub struct Row {
     pub writes: Option<Writes>,
     /// False for a row whose control shows the setting but cannot change it now; its description says why.
     pub enabled: bool,
+    /// The record's group for the row's controls, when a gate names them by it (`color:<token>`).
+    pub record_group: Option<&'static str>,
+    /// A colour shown before the control (a colour token's swatch).
+    pub swatch: Option<[u8; 4]>,
+    /// A Reset button after the control, writing these settings: the row's value is changed from the theme's.
+    pub reset: Option<Changes>,
+    /// The field is one of the open theme file sheet's, by place: its text is kept for Apply, not written.
+    pub sheet_field: Option<usize>,
 }
 
 /// A row's control, with its value now.
@@ -159,6 +236,13 @@ pub enum RowControl {
     },
     /// No control: the keys that do the row's command, shown at the card's right end (the Keys page).
     Keys(SharedString),
+    /// A list of rows under the card's title, in the record's group `group`; a click chooses one.
+    List {
+        group: &'static str,
+        items: Vec<ListItem>,
+    },
+    /// Buttons side by side.
+    Buttons(Vec<(SharedString, ButtonAction)>),
 }
 
 // The constructors and parsers below are the pages' kit; each page uses the ones its rows need.
@@ -178,7 +262,59 @@ impl Row {
             control,
             writes: None,
             enabled: true,
+            record_group: None,
+            swatch: None,
+            reset: None,
+            sheet_field: None,
         }
+    }
+
+    /// A list of rows to choose from, each with the value it stores.
+    pub fn list(
+        key: &'static str,
+        label: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+        group: &'static str,
+        items: Vec<ListItem>,
+    ) -> Self {
+        Self::new(key, label, description, RowControl::List { group, items })
+    }
+
+    /// A row of buttons that set nothing themselves.
+    pub fn buttons(
+        label: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+        buttons: Vec<(SharedString, ButtonAction)>,
+    ) -> Self {
+        Self::new("", label, description, RowControl::Buttons(buttons))
+    }
+
+    /// The record's group for the row's controls.
+    #[must_use]
+    pub fn record_group(mut self, group: &'static str) -> Self {
+        self.record_group = Some(group);
+        self
+    }
+
+    /// A colour shown before the control.
+    #[must_use]
+    pub fn swatch(mut self, colour: [u8; 4]) -> Self {
+        self.swatch = Some(colour);
+        self
+    }
+
+    /// A Reset button after the control, writing `changes`.
+    #[must_use]
+    pub fn reset(mut self, changes: Changes) -> Self {
+        self.reset = Some(changes);
+        self
+    }
+
+    /// The field belongs to the open theme file sheet, at this place.
+    #[must_use]
+    pub fn sheet_field(mut self, place: usize) -> Self {
+        self.sheet_field = Some(place);
+        self
     }
 
     /// A switch for a setting that is true or false.
@@ -364,6 +500,10 @@ pub enum Request {
     Slide(usize),
     /// The wheel over the body, in logical px down.
     Scroll(f32),
+    /// A click on item `item` of the list of row `row`.
+    Choose(usize, usize),
+    /// A click on a button of a row of buttons.
+    Button(ButtonAction),
 }
 
 /// How a control's action reaches the window that holds Settings.
@@ -378,6 +518,8 @@ pub enum KeyOutcome {
     Close,
     /// Settings to write (a committed field, a slider's arrow).
     Store(Changes),
+    /// The window shows this theme while its row is highlighted, without saving it; None puts the saved one back.
+    Preview(Option<String>),
 }
 
 /// A field's edit: the row, the text as typed, and whether Ctrl+A selected all of it (typing then replaces it).
@@ -416,6 +558,15 @@ pub struct SettingsWindow {
     /// The settings the file sets itself, read again after each change; the rows show this window's defaults for
     /// the rest.
     set_keys: Vec<String>,
+    /// The themes to choose from, and the window theme's colour tokens now, from the window.
+    themes: ThemeLists,
+    theme_colors: Colors,
+    /// The theme list a click chose in, and the row there the arrows have reached.
+    cursor: Option<(Appearance, usize)>,
+    /// The cursor's row is previewed in the window, not saved.
+    previewing: bool,
+    sheet: Option<Sheet>,
+    faults: Faults,
 }
 
 impl SettingsWindow {
@@ -441,8 +592,112 @@ impl SettingsWindow {
             post_ai: false,
             post_ai_locked: false,
             set_keys: Vec::new(),
+            themes: ThemeLists::default(),
+            theme_colors: boltty_state::themes::builtin("graphite-dark")
+                .map(|theme| theme.colors)
+                .expect("the built-in Graphite theme loads"),
+            cursor: None,
+            previewing: false,
+            sheet: None,
+            faults: Faults::default(),
         }
         .with_set_keys()
+    }
+
+    /// The themes to choose from and the window theme's colours now, after either changed.
+    pub fn set_themes(&mut self, themes: ThemeLists, colors: Colors) {
+        self.themes = themes;
+        self.theme_colors = colors;
+    }
+
+    /// The planted faults the rows carry out.
+    pub fn set_faults(&mut self, faults: Faults) {
+        self.faults = faults;
+    }
+
+    /// A click on an item of a list row: the settings it writes. A theme list's row also becomes the one the arrows
+    /// move from, and ends any preview.
+    pub fn choose(&mut self, row: usize, item: usize) -> Option<Changes> {
+        let rows = self.rows();
+        let row_now = rows.get(row)?;
+        let RowControl::List { group, items } = &row_now.control else {
+            return None;
+        };
+        let value = items.get(item)?.value.clone();
+        self.previewing = false;
+        self.cursor = match *group {
+            THEME_DARK_GROUP => Some((Appearance::Dark, item)),
+            THEME_LIGHT_GROUP => Some((Appearance::Light, item)),
+            _ => None,
+        };
+        Some(row_now.changes(value))
+    }
+
+    /// A theme file button: opens its sheet, empty, or closes the open one.
+    pub fn open_sheet(&mut self, kind: Option<SheetKind>) {
+        self.edit = None;
+        self.sheet = kind.map(|kind| Sheet {
+            kind,
+            values: vec![String::new(); kind.fields().len()],
+        });
+    }
+
+    /// Apply on the open sheet: its kind and its fields' text, the one being typed in included; the sheet closes.
+    pub fn take_sheet(&mut self) -> Option<Sheet> {
+        if self
+            .edit
+            .as_ref()
+            .is_some_and(|edit| self.sheet_place(edit.row).is_some())
+        {
+            self.commit();
+        }
+        self.sheet.take()
+    }
+
+    /// The place among the open sheet's fields of the field of row `row`, if it is one.
+    fn sheet_place(&self, row: usize) -> Option<usize> {
+        self.rows().get(row)?.sheet_field
+    }
+
+    /// The arrows in a theme list: the next or previous row is previewed (or, under the `preview-saves` planted
+    /// fault, written).
+    fn preview_step(&mut self, down: bool) -> Option<KeyOutcome> {
+        let (appearance, at) = self.cursor?;
+        let list = self.themes.list(appearance);
+        let next = if down {
+            (at + 1).min(list.len().checked_sub(1)?)
+        } else {
+            at.saturating_sub(1)
+        };
+        let id = list.get(next)?.id.clone();
+        self.cursor = Some((appearance, next));
+        if self.faults.preview_saves() {
+            return Some(KeyOutcome::Store(self.theme_changes(appearance, &id)));
+        }
+        self.previewing = true;
+        Some(KeyOutcome::Preview(Some(id)))
+    }
+
+    /// Where the theme the file saves for `appearance` sits in its list.
+    fn saved_place(&self, appearance: Appearance) -> Option<usize> {
+        let file = self.config()?;
+        let saved = match appearance {
+            Appearance::Dark => &file.theme_dark,
+            Appearance::Light => &file.theme_light,
+        };
+        self.themes
+            .list(appearance)
+            .iter()
+            .position(|entry| entry.id == *saved)
+    }
+
+    /// What choosing theme `id` of `appearance` writes.
+    fn theme_changes(&self, appearance: Appearance, id: &str) -> Changes {
+        let file = self
+            .config()
+            .cloned()
+            .unwrap_or_else(Config::window_defaults);
+        pages::themes::theme_choice(&file, appearance, id)
     }
 
     /// Reads which settings the file sets, for a window just made.
@@ -492,6 +747,9 @@ impl SettingsWindow {
         }
         self.open = false;
         self.edit = None;
+        self.cursor = None;
+        self.previewing = false;
+        self.sheet = None;
         if let Some(handle) = self.give_back.take() {
             window.focus(&handle, cx);
         }
@@ -510,6 +768,11 @@ impl SettingsWindow {
             config: &config,
             post_ai: self.post_ai,
             post_ai_locked: self.post_ai_locked,
+            themes: &self.themes,
+            theme_colors: &self.theme_colors,
+            highlight: self.cursor.filter(|_| self.previewing),
+            sheet: self.sheet.as_ref(),
+            faults: self.faults,
         })
     }
 
@@ -606,6 +869,14 @@ impl SettingsWindow {
         if self.edit.as_ref().is_some_and(|edit| edit.row == row) {
             return;
         }
+        // A sheet's field keeps what was typed in it when the next field takes over (it writes nothing).
+        if self
+            .edit
+            .as_ref()
+            .is_some_and(|edit| self.sheet_place(edit.row).is_some())
+        {
+            self.commit();
+        }
         if let Some(RowControl::Field { text, .. }) = self.rows().get(row).map(|row| &row.control) {
             self.edit = Some(Edit {
                 row,
@@ -624,6 +895,17 @@ impl SettingsWindow {
         let RowControl::Field { text, parse } = &row.control else {
             return None;
         };
+        // A sheet's field keeps its text for Apply; nothing is written.
+        if let Some(place) = row.sheet_field {
+            if let Some(value) = self
+                .sheet
+                .as_mut()
+                .and_then(|sheet| sheet.values.get_mut(place))
+            {
+                *value = edit.text;
+            }
+            return None;
+        }
         if *text == edit.text {
             return None;
         }
@@ -679,6 +961,14 @@ impl SettingsWindow {
                 if self.edit.take().is_some() {
                     return KeyOutcome::Taken;
                 }
+                // A preview is put back first; Settings stays open.
+                if std::mem::take(&mut self.previewing) {
+                    if let Some((appearance, _)) = self.cursor {
+                        let saved = self.saved_place(appearance);
+                        self.cursor = saved.map(|place| (appearance, place));
+                    }
+                    return KeyOutcome::Preview(None);
+                }
                 return KeyOutcome::Close;
             }
             Key::Tab if plain => {
@@ -696,6 +986,25 @@ impl SettingsWindow {
             .position(|field| field.is_focused(window))
         {
             return self.field_key(row, chord, typed);
+        }
+        // The arrows in a theme list after a click there: Down and Up preview, Enter saves the row reached.
+        if plain && !chord.mods.shift {
+            match chord.key {
+                Key::Down | Key::Up => {
+                    if let Some(outcome) = self.preview_step(chord.key == Key::Down) {
+                        return outcome;
+                    }
+                }
+                Key::Enter if self.previewing => {
+                    self.previewing = false;
+                    if let Some((appearance, place)) = self.cursor
+                        && let Some(entry) = self.themes.list(appearance).get(place)
+                    {
+                        return KeyOutcome::Store(self.theme_changes(appearance, &entry.id));
+                    }
+                }
+                _ => {}
+            }
         }
         if let Some(step) = match chord.key {
             Key::Left | Key::Down if plain => Some(-1.0),
@@ -1128,9 +1437,15 @@ impl SettingsWindow {
                     .child(row.description.clone())
                     .child(record.landmark("settings-card-description", card)),
             );
-        let face = div()
-            .flex()
-            .items_center()
+        // A list sits under the card's words, across the card; every other control at its right end.
+        let stacked = matches!(row.control, RowControl::List { .. });
+        let face = div().flex();
+        let face = if stacked {
+            face.flex_col().items_start()
+        } else {
+            face.items_center()
+        };
+        let face = face
             .gap(px(t::SETTINGS_CONTROL_GAP))
             .w_full()
             .px(px(t::SETTINGS_CARD_PADDING_X))
@@ -1217,15 +1532,84 @@ impl SettingsWindow {
                 let selected = editing.is_some_and(|edit| edit.select_all);
                 let typing = focus.is_focused(window);
                 let inside = field_text(shown, selected, typing, colors, window);
-                let host = Rc::clone(host);
-                let field = Control::new(Kind::Field, id, label)
+                let field_host = Rc::clone(host);
+                let mut field = Control::new(Kind::Field, id, label)
                     .focus(focus)
                     .width(t::SETTINGS_FIELD_WIDTH)
                     .field_text(shown)
                     .content(inside)
                     .scrolls()
-                    .on_click(move |window, cx| host(Request::Edit(index), window, cx));
-                kit.build(SCREEN, field, window, cx)
+                    .on_click(move |window, cx| field_host(Request::Edit(index), window, cx));
+                if let Some(group) = row.record_group {
+                    field = field.group(Group::horizontal(group));
+                }
+                let field = kit.build(SCREEN, field, window, cx);
+                if row.swatch.is_none() && row.reset.is_none() {
+                    return field;
+                }
+                // A colour token: its swatch, its hex field, and Reset while it differs from the theme's.
+                let mut parts = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(t::SPACE_8))
+                    .children(row.swatch.map(|colour| swatch(colour, colors)))
+                    .child(field);
+                if let Some(changes) = row.reset.clone() {
+                    let host = Rc::clone(host);
+                    let dead = self.faults.color_reset_dead();
+                    let mut reset = Control::new(
+                        Kind::Button,
+                        FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32,
+                        "Reset",
+                    )
+                    .scrolls()
+                    .on_click(move |window, cx| {
+                        if !dead {
+                            host(Request::Store(changes.clone()), window, cx);
+                        }
+                    });
+                    if let Some(group) = row.record_group {
+                        reset = reset.group(Group::horizontal(group));
+                    }
+                    parts = parts.child(kit.build(SCREEN, reset, window, cx));
+                }
+                parts.into_any_element()
+            }
+            RowControl::List { group, items } => {
+                let mut list = div().flex().flex_col().w_full().gap(px(t::SPACE_2));
+                for (place, item) in items.iter().enumerate() {
+                    let host = Rc::clone(host);
+                    let item_id = FIRST_ITEM_ID + ITEMS_PER_LIST * index as u32 + place as u32;
+                    let mut entry = Control::new(Kind::ListRow, item_id, item.label.clone())
+                        .checked(item.checked)
+                        .group(Group::vertical(group))
+                        .scrolls()
+                        .on_click(move |window, cx| {
+                            host(Request::Choose(index, place), window, cx);
+                        });
+                    if let Some(colour) = item.swatch {
+                        entry = entry.leading(swatch(colour, colors));
+                    }
+                    list = list.child(kit.build(SCREEN, entry, window, cx));
+                }
+                list.into_any_element()
+            }
+            RowControl::Buttons(buttons) => {
+                let mut tray = div().flex().flex_none().items_center().gap(px(t::SPACE_8));
+                for (place, (text, action)) in buttons.iter().enumerate() {
+                    let host = Rc::clone(host);
+                    let action = *action;
+                    let button_id = FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32 + place as u32;
+                    let mut button = Control::new(Kind::Button, button_id, text.clone())
+                        .scrolls()
+                        .on_click(move |window, cx| host(Request::Button(action), window, cx));
+                    if action == ButtonAction::Apply {
+                        button = button.primary();
+                    }
+                    tray = tray.child(kit.build(SCREEN, button, window, cx));
+                }
+                tray.into_any_element()
             }
             RowControl::Slider {
                 value, min, max, ..
@@ -1246,6 +1630,18 @@ impl SettingsWindow {
                 .into_any_element(),
         }
     }
+}
+
+/// A colour shown as a small square with the border colour round it: a token's value, a theme's background.
+fn swatch(colour: [u8; 4], colors: &Colors) -> AnyElement {
+    div()
+        .flex_none()
+        .size(px(t::SETTINGS_SWATCH))
+        .rounded(px(t::RADIUS_SMALL))
+        .border_1()
+        .border_color(paint(colors.border, 1.0))
+        .bg(paint(colour, 1.0))
+        .into_any_element()
 }
 
 /// A field's inside: its text (all of it on the selection colour after Ctrl+A) and the caret while it is typed in.

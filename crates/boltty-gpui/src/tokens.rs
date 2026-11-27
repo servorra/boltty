@@ -242,6 +242,8 @@ pub const SETTINGS_CARD_RADIUS: f32 = RADIUS_LARGE;
 /// A row's field and slider, at the card's right end.
 pub const SETTINGS_FIELD_WIDTH: f32 = 120.0;
 pub const SETTINGS_SLIDER_WIDTH: f32 = 160.0;
+/// A colour swatch: a colour token's beside its hex field, a theme's or scheme's background on its list row.
+pub const SETTINGS_SWATCH: f32 = 16.0;
 /// One wheel line over the page body; a notch of the wheel is three lines on X11, so a notch scrolls 48.
 pub const SETTINGS_SCROLL_LINE: f32 = 16.0;
 /// The error banner at the dialog's bottom, as tall as the status line.

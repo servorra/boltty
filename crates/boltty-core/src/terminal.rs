@@ -114,6 +114,9 @@ struct Observer {
     /// ends that line is not output.
     after_command: bool,
     prompt_waiting: bool,
+    /// The last prompt's A mark said `redraw=1`: the shell draws its prompt line again after a resize (bash's
+    /// readline and zsh's line editor do, from the row the cursor is on), so a resize clears that line first.
+    prompt_redraws: bool,
     /// An A or B mark came since the last C: a C now starts a new block. bash prints PS0 (and
     /// so C) once per command of a multi-line submission; only the first starts a block.
     prompted: bool,
@@ -266,6 +269,9 @@ impl vte::Perform for Observer {
                 self.seal(code, true);
             }
             Some(mark @ (b"A" | b"B")) => {
+                if mark == b"A" {
+                    self.prompt_redraws = params[2..].iter().any(|param| *param == b"redraw=1");
+                }
                 self.prompted = true;
                 if mark == b"B" {
                     self.prompt_seq += 1;
@@ -431,7 +437,11 @@ impl Terminal {
         let base = self.term.grid().evicted_lines();
         let line = base + row as u64;
         match marker {
-            b'A' => { self.observer.prompt_start = Some(line); self.observer.command_start = None; }
+            b'A' => {
+                self.observer.prompt_start = Some(line);
+                self.observer.command_start = None;
+                self.end_wrap_before_prompt();
+            }
             b'B' => {
                 self.observer.prompt_start.get_or_insert(line);
                 self.observer.command_start = Some((line, byte));
@@ -658,38 +668,96 @@ impl Terminal {
         }
         self.generation += 1;
         // Reflow re-wraps rows but keeps logical lines and the cursor: carry each anchor
-        // as "n logical lines above the cursor's line" and find that line again after.
-        // Anchors that are not at the start of a logical line cannot be carried exactly
-        // and are dropped, as every anchor was before.
+        // as "n logical lines above the cursor's line, k cells into it" and find that cell
+        // again after. An anchor inside a logical line (a prompt after a soft-wrapped line,
+        // the command after the prompt) moves with its cell, not just with the line start.
         let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+        // Before reflow, while the prompt is still drawn where the shell left it.
+        if !alternate && self.observer.prompt_waiting && self.observer.prompt_redraws {
+            self.clear_prompt_line();
+        }
         let before = (!alternate).then(|| self.logical_layout());
+        let old_cols = self.size.1;
         let mut carried = Vec::new();
         if let Some(layout) = &before {
-            let distance = |line: Option<u64>| line.and_then(|line| layout.distance_above_cursor(line));
+            let place = |line: Option<u64>, column: usize| line.and_then(|line| layout.place(line, column, old_cols));
             for block in self.observer.blocks.iter().chain(self.observer.active.iter()) {
-                carried.push([distance(block.prompt_line), distance(block.command_line), distance(block.end_line)]);
+                carried.push([place(block.prompt_line, 0), place(block.command_line, 0), place(block.end_line, 0)]);
             }
-            carried.push([distance(self.observer.prompt_start), distance(self.observer.command_start.map(|(line, _)| line)), None]);
+            carried.push([place(self.observer.prompt_start, 0), None, None]);
         }
-        let command_column = self.observer.command_start.map(|(_, column)| column);
+        // The command's start is on the cursor's line, at or before the cursor (nothing typed yet, or what the shell
+        // echoed of a line being typed): carry it as the cells between it and the cursor. Counted from the line's
+        // start instead, the blanks a shell pads a line with (fish's PROMPT_SP) would throw it off, as reflow does
+        // not keep trailing blanks cell for cell.
+        let cursor_before = self.cursor_cell();
+        let command_back = self.observer.command_start.zip(before.as_ref()).and_then(|((line, column), layout)| {
+            layout.place(line, column, old_cols).filter(|(distance, _)| *distance == 0)?;
+            let (cursor_line, cursor_column) = cursor_before;
+            let cursor = cursor_line.checked_mul(old_cols as u64)? + cursor_column as u64;
+            cursor.checked_sub(line.checked_mul(old_cols as u64)? + column as u64)
+        });
         self.invalidate_anchors();
         self.size = Size(rows, cols);
         self.term.resize(self.size);
         self.observer.viewport = (rows, cols);
         if before.is_some() && !self.term.mode().contains(TermMode::ALT_SCREEN) {
             let after = self.logical_layout();
+            let line = |place: Option<(usize, usize)>| place.and_then(|place| after.find(place, cols)).map(|(line, _)| line);
             let mut carried = carried.into_iter();
             for block in self.observer.blocks.iter_mut().chain(self.observer.active.iter_mut()) {
                 let Some([prompt, command, end]) = carried.next() else { break; };
-                block.prompt_line = prompt.and_then(|d| after.line_above_cursor(d));
-                block.command_line = command.and_then(|d| after.line_above_cursor(d));
-                block.end_line = end.and_then(|d| after.line_above_cursor(d));
+                block.prompt_line = line(prompt);
+                block.command_line = line(command);
+                block.end_line = line(end);
             }
-            if let Some([prompt, command, _]) = carried.next() {
-                self.observer.prompt_start = prompt.and_then(|d| after.line_above_cursor(d));
-                self.observer.command_start = command.and_then(|d| after.line_above_cursor(d)).zip(command_column);
+            if let Some([prompt, _, _]) = carried.next() {
+                self.observer.prompt_start = line(prompt);
+                let (cursor_line, cursor_column) = self.cursor_cell();
+                self.observer.command_start = command_back.and_then(|back| {
+                    let cell = (cursor_line.checked_mul(cols as u64)? + cursor_column as u64).checked_sub(back)?;
+                    Some((cell / cols as u64, usize::try_from(cell % cols as u64).ok()?))
+                });
             }
         }
+    }
+    /// Empties the cursor's logical line and everything below it and puts the cursor at the line's start, for a
+    /// shell that draws its prompt line again after a resize (`redraw=1` on its A mark). Such a shell returns to
+    /// the start of the row the cursor is on and draws from there; left to reflow, a re-wrapped prompt puts the
+    /// cursor on another row of it (or pushes its first rows into the history), and the rest of the old drawing
+    /// stays beside the new one. Emptied first, there is nothing to re-wrap and the shell draws on a clean line.
+    fn clear_prompt_line(&mut self) {
+        let grid = self.term.grid();
+        let last = Column(self.size.1.saturating_sub(1));
+        let oldest = -i32::try_from(grid.history_size()).unwrap_or(i32::MAX);
+        let mut line = grid.cursor.point.line.0;
+        while line > oldest && grid[Point::new(Line(line - 1), last)].flags.contains(Flags::WRAPLINE) {
+            line -= 1;
+        }
+        // A line that began in the history is cleared from the top of the screen down.
+        let row = line.max(0) + 1;
+        self.processor.advance(&mut self.term, format!("\x1b[{row};1H\x1b[J").as_bytes());
+    }
+    /// A prompt that starts at column 0 starts a logical line of its own. After output with no line break, fish
+    /// pads the line with blanks until it wraps and draws its prompt on the wrapped row (PROMPT_SP), which leaves
+    /// that row joined to the output: a reflow would then move the prompt along the output's line, while the shell
+    /// still draws its typed text where the prompt was.
+    fn end_wrap_before_prompt(&mut self) {
+        let cols = self.size.1;
+        let grid = self.term.grid_mut();
+        let point = grid.cursor.point;
+        let oldest = -i32::try_from(grid.history_size()).unwrap_or(i32::MAX);
+        if cols == 0 || point.column.0 != 0 || point.line.0 <= oldest {
+            return;
+        }
+        grid[Point::new(Line(point.line.0 - 1), Column(cols - 1))].flags.remove(Flags::WRAPLINE);
+    }
+    /// The cursor's line, counted as anchors count lines (from the oldest line ever written), and its column.
+    fn cursor_cell(&self) -> (u64, usize) {
+        let grid = self.term.grid();
+        let point = grid.cursor.point;
+        let line = grid.evicted_lines() + grid.history_size() as u64 + u64::try_from(point.line.0.max(0)).unwrap_or(0);
+        (line, point.column.0)
     }
     /// Where logical lines start in the retained grid, and the cursor's logical line.
     fn logical_layout(&self) -> LogicalLayout {
@@ -1060,15 +1128,26 @@ pub fn fixture() -> TerminalSnapshot {
 /// Logical-line view of the retained grid used to carry anchors across a resize.
 struct LogicalLayout { evicted: u64, starts: Vec<u64>, cursor: usize }
 impl LogicalLayout {
-    /// Logical lines between an anchor's line and the cursor's, if the anchor starts a
-    /// logical line that is still retained and not below the cursor.
-    fn distance_above_cursor(&self, line: u64) -> Option<usize> {
+    /// Where an anchor's cell sits, for carrying it across a reflow: its logical line (as a
+    /// distance above the cursor's) and how many cells into that line it is at `cols`
+    /// columns. None for a line no longer retained or below the cursor's.
+    fn place(&self, line: u64, column: usize, cols: usize) -> Option<(usize, usize)> {
         let row = line.checked_sub(self.evicted)?;
-        let index = self.starts.binary_search(&row).ok()?;
-        self.cursor.checked_sub(index)
+        let index = self.starts.partition_point(|start| *start <= row).checked_sub(1)?;
+        let distance = self.cursor.checked_sub(index)?;
+        let rows_in = usize::try_from(row - self.starts[index]).ok()?;
+        Some((distance, rows_in * cols + column))
     }
-    fn line_above_cursor(&self, distance: usize) -> Option<u64> {
+    /// The line and column a placed cell lands on at `cols` columns, if its logical line still
+    /// has that many cells' worth of rows (a cell past the line's last row is not carried).
+    fn find(&self, (distance, cells): (usize, usize), cols: usize) -> Option<(u64, usize)> {
         let index = self.cursor.checked_sub(distance)?;
-        self.starts.get(index).map(|row| self.evicted + row)
+        let start = *self.starts.get(index)?;
+        let row = start + u64::try_from(cells.checked_div(cols)?).ok()?;
+        if self.starts.get(index + 1).is_some_and(|next| row >= *next) {
+            return None;
+        }
+        Some((self.evicted + row, cells % cols))
     }
 }
+

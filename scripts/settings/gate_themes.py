@@ -227,6 +227,54 @@ def terminal_colors(path):
 # ---------------------------------------------------------------- the window
 
 
+class RecordReader:
+    """The control record read as it grows: each look reads only what the window wrote since the last one and keeps
+    the latest screen line per screen and landmark line per name and index. The record of a long run grows to tens
+    of megabytes, and parsing all of it for every look (chrome_harness.RealWindow.records) made one run take hours."""
+
+    def __init__(self, path):
+        self.path, self.offset, self.rest = path, 0, b""
+        self.screens, self.landmarks = {}, {}
+
+    def update(self):
+        try:
+            with open(self.path, "rb") as stream:
+                stream.seek(self.offset)
+                data = stream.read()
+        except OSError:
+            return
+        self.offset += len(data)
+        lines = (self.rest + data).split(b"\n")
+        self.rest = lines.pop()  # a line the window is still writing
+        for raw in lines:
+            try:
+                line = json.loads(raw)
+            except ValueError:
+                continue
+            if line.get("record") == "screen":
+                self.screens[line.get("screen")] = line
+            elif line.get("record") == "landmark":
+                self.landmarks[(line.get("name"), line.get("index", 0))] = line
+
+    def screen(self, name):
+        self.update()
+        return self.screens.get(name)
+
+    def landmark_box(self, name, index=0):
+        self.update()
+        line = self.landmarks.get((name, index))
+        return line.get("box") if line else None
+
+
+def read_incrementally(win):
+    """Points the window's record lookups at a RecordReader."""
+    reader = RecordReader(win.record_path)
+    win.screen = reader.screen
+    win.landmark_box = reader.landmark_box
+
+
+
+
 def landmark(win, name, index=0):
     return win.landmark_box(name, index)
 
@@ -286,33 +334,68 @@ def find_here(win, test):
     return next((c for c in controls(win) if test(c) and c.get("visible", True) is not False), None)
 
 
-def locate(win, test, what):
-    """The Settings control that passes `test`, wherever it is: the page shown first, then every page in turn, each
-    scrolled down with the wheel until the control is listed and in view."""
-    open_settings(win)
-    pages = [c["label"] for c in controls(win) if c.get("group") == "settings-pages"] or [None]
-    order = [settings_line(win).get("page")] + [p for p in pages if p != settings_line(win).get("page")]
-    for page in order:
-        if page is not None and settings_line(win).get("page") != page:
-            tab = next((c for c in controls(win) if c.get("group") == "settings-pages" and c.get("label") == page), None)
-            if tab is None:
-                continue
-            win.click_box(tab["box"])
-            wait_for(lambda: settings_line(win).get("page") == page, LIVE_SECONDS)
-        panel = landmark(win, "settings-panel")
-        for _ in range(40):
+def scroll_top(win):
+    return (settings_line(win).get("scroll") or {}).get("top")
+
+
+def wheel_page(win, notches, down):
+    """Turns the wheel over Settings; returns whether the page moved (its scroll position changed)."""
+    before = scroll_top(win)
+    x, y, w, h = landmark(win, "settings-panel")
+    win.wheel(x + w // 2, y + h // 2, notches, down=down)
+    time.sleep(0.15)
+    return scroll_top(win) != before
+
+
+def to_top(win):
+    for _ in range(200):
+        if not scroll_top(win) or not wheel_page(win, 5, down=False):
+            return
+
+
+def scan(win, test, collect=None):
+    """From the top of the page shown, down to its end: the first control that passes `test` and is in view, or
+    None. With `collect`, every list row that passes `test` is added to it on the way, and the scan goes to the
+    end."""
+    to_top(win)
+    for _ in range(400):
+        if collect is not None:
+            for c in controls(win):
+                if test(c) and c.get("label") not in collect:
+                    collect.append(c.get("label"))
+        else:
             found = find_here(win, test)
             if found is not None:
                 return found
-            before = (settings_line(win).get("scroll") or {}).get("top")
-            x, y, w, h = panel
-            win.wheel(x + w // 2, y + h // 2, 3)
-            time.sleep(0.15)
-            if (settings_line(win).get("scroll") or {}).get("top") == before:
-                found = find_here(win, test)
-                if found is not None:
-                    return found
-                break
+        if not wheel_page(win, 2, down=True):
+            break
+    if collect is None:
+        return find_here(win, test)
+    return None
+
+
+def show_page(win, page):
+    if settings_line(win).get("page") == page:
+        return True
+    tab = next((c for c in controls(win) if c.get("group") == "settings-pages" and c.get("label") == page), None)
+    if tab is None:
+        return False
+    win.click_box(tab["box"])
+    return wait_for(lambda: settings_line(win).get("page") == page, LIVE_SECONDS)
+
+
+def locate(win, test, what):
+    """The Settings control that passes `test`, wherever it is: the page shown first, then every page in turn, each
+    searched from its top to its end, so neither the layout nor where a page was left scrolled matters."""
+    open_settings(win)
+    shown_page = settings_line(win).get("page")
+    pages = [c["label"] for c in controls(win) if c.get("group") == "settings-pages"]
+    for page in [shown_page] + [p for p in pages if p != shown_page]:
+        if page is not None and not show_page(win, page):
+            continue
+        found = scan(win, test)
+        if found is not None:
+            return found
     raise Fail(f"no {what} in Settings")
 
 
@@ -323,24 +406,14 @@ def click(win, test, what):
 
 
 def labels(win, group):
-    """Every label of the list rows of `group`, in record order, collected over every page and scroll position."""
-    open_settings(win)
-    seen = []
+    """Every label of the list rows of `group`, in record order: the page that holds the group, read from its top
+    to its end."""
     try:
         locate(win, lambda c: c.get("group") == group, f"list {group}")
     except Fail:
-        return seen
-    panel = landmark(win, "settings-panel")
-    for _ in range(60):
-        for c in controls(win):
-            if c.get("group") == group and c.get("kind") == "list-row" and c.get("label") not in seen:
-                seen.append(c.get("label"))
-        before = (settings_line(win).get("scroll") or {}).get("top")
-        x, y, w, h = panel
-        win.wheel(x + w // 2, y + h // 2, 3)
-        time.sleep(0.15)
-        if (settings_line(win).get("scroll") or {}).get("top") == before:
-            break
+        return []
+    seen = []
+    scan(win, lambda c: c.get("group") == group and c.get("kind") == "list-row", collect=seen)
     return seen
 
 
@@ -620,6 +693,7 @@ def main():
                     check(number, False, f"the window did not start: {error}")
             return finish()
         try:
+            read_incrementally(win)
             until(lambda: win.screen("main-window"), "the window draws", 20)
             time.sleep(SETTLE)
             path = win.config_path

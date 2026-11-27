@@ -54,6 +54,16 @@ impl MainWindow {
         }
     }
 
+    /// Gives every editor pane the window's colours, after the theme or the terminal colours changed.
+    pub(super) fn recolor_editors(&mut self, syntax: SyntaxColors, cx: &mut Context<Self>) {
+        self.editors.syntax = syntax;
+        for attached in &self.editors.attached {
+            attached.view.update(cx, |view, cx| {
+                view.set_colors(self.palette.clone(), syntax, self.colors.clone(), cx);
+            });
+        }
+    }
+
     /// Opens a file in an editor pane beside the focused terminal pane and gives it the keyboard.
     pub(super) fn open_editor(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(beside) = self.focused_pane(window, cx) else {

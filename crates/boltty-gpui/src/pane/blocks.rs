@@ -1,4 +1,4 @@
-//! The pane's command blocks: what is drawn over the grid, and with the command input on, the space between blocks.
+//! The pane's command blocks: what is drawn over the grid, and the space between blocks.
 //! The space is drawing only: rows keep their places on the program's screen, and the mouse maps through the space
 //! to the rows under it.
 
@@ -64,8 +64,12 @@ impl TerminalPane {
                 });
             }));
         }
-        // Space between blocks comes with the command input, on the normal screen only.
-        if self.input.is_some() && snapshot.modes & MODE_ALT_SCREEN == 0 {
+        // Space between blocks on the normal screen, in both input modes: each block's header gets a row of its own
+        // above the command, so a command as wide as the grid never runs under it. The planted fault draws Classic
+        // input's headers on the command's row again, at its end over blanked cells.
+        let headers_on_command_row =
+            self.input.is_none() && self.record.faults().block_header_over_text();
+        if !headers_on_command_row && snapshot.modes & MODE_ALT_SCREEN == 0 {
             let spacing = spacing(m.scale);
             let pad = (t::PANE_PADDING * m.scale).floor();
             let visible = m.pane_height - 2.0 * pad;
@@ -85,7 +89,23 @@ impl TerminalPane {
                 None => self.lift = 0.0,
             }
         }
+        // The planted fault names another block than the one whose command row is off the top: the oldest block
+        // the server lists, or none when that is the same one.
+        if self.record.faults().sticky_wrong_block()
+            && let Some(sticky) = shown.sticky.take()
+        {
+            let oldest = self.blocks["blocks"]
+                .as_array()
+                .and_then(|blocks| blocks.first())
+                .and_then(|block| block["command"].as_str())
+                .map(str::trim)
+                .filter(|command| *command != sticky.command)
+                .map(str::to_owned);
+            shown.sticky = oldest.map(|command| blocks_view::StickyLine { command, ..sticky });
+        }
         if shown.blocks.is_empty() && shown.sticky.is_none() {
+            blocks_view::sticky_absent(&self.record, self.focus.is_focused(window));
+            self.meta_landmarks_written(Vec::new());
             return Drawn {
                 snapshot: Some(snapshot),
                 tops: None,
@@ -113,28 +133,68 @@ impl TerminalPane {
             text: &self.text,
             record: &self.record,
             landmarks: self.focus.is_focused(window),
+            meta_base: self.record.enabled().then(|| self.meta_base(window)),
             spaced: self
                 .breath
                 .as_ref()
                 .map(|(breath, spacing)| (breath, *spacing)),
         };
+        let (overlay, written) = blocks_view::overlay(&shown, m, &look);
+        let tops = self
+            .breath
+            .as_ref()
+            .map(|(breath, _)| Rc::from(breath.tops.as_slice()));
+        self.meta_landmarks_written(written);
         Drawn {
             snapshot: Some(drawn),
-            tops: self
-                .breath
-                .as_ref()
-                .map(|(breath, _)| Rc::from(breath.tops.as_slice())),
-            overlay: Some(blocks_view::overlay(&shown, m, &look)),
+            tops,
+            overlay: Some(overlay),
         }
     }
 
-    /// The focused pane's first text row, named `pane-text` in the control record for the gate's selection drag.
+    /// The first `meta-text` landmark index of this pane's blocks: 0 in the focused pane (the gates read the focused
+    /// pane's first block there), else a range of a thousand per pane from its tab number, so every pane's meta rows
+    /// are in the record at once and two panes never share an index.
+    fn meta_base(&self, window: &Window) -> u32 {
+        if self.focus.is_focused(window) {
+            return 0;
+        }
+        let number: u32 = self
+            .tab
+            .trim_start_matches(|c: char| !c.is_ascii_digit())
+            .parse()
+            .unwrap_or(0);
+        number.saturating_add(1).saturating_mul(1000)
+    }
+
+    /// Notes the `meta-text` landmarks this frame wrote and marks the ones written last frame and not now as absent,
+    /// so a block that left the pane (or a pane that lost the focus) leaves no box behind in the record.
+    fn meta_landmarks_written(&mut self, written: Vec<u32>) {
+        for index in self
+            .meta_written
+            .iter()
+            .filter(|index| !written.contains(index))
+        {
+            self.record.landmark_absent("meta-text", *index);
+        }
+        self.meta_written = written;
+    }
+
+    /// The focused pane's first text row, named `pane-text` in the control record for the gate's selection drag. Its
+    /// `row_tops` field gives every grid row's top in device pixels below row 0's, as drawn: with space between
+    /// blocks the rows are not evenly spaced.
     pub(super) fn text_landmark(&self, window: &Window) -> Option<AnyElement> {
         let m = self.metrics.get();
         if !self.record.enabled() || !self.focus.is_focused(window) || m.scale <= 0.0 {
             return None;
         }
         let pad = (t::PANE_PADDING * m.scale).floor();
+        let first = self.row_offset(0);
+        let tops: Vec<serde_json::Value> = (0..m.rows)
+            .map(|row| serde_json::json!((self.row_offset(row) - first).round()))
+            .collect();
+        let mut fields = serde_json::Map::new();
+        fields.insert("row_tops".into(), serde_json::Value::Array(tops));
         Some(
             div()
                 .absolute()
@@ -142,7 +202,7 @@ impl TerminalPane {
                 .top(px((pad + self.row_offset(0)) / m.scale))
                 .w(px(m.cols as f32 * m.cell_width / m.scale))
                 .h(px(m.line_height / m.scale))
-                .child(self.record.landmark("pane-text", 0))
+                .child(self.record.landmark_with_fields("pane-text", 0, fields))
                 .into_any_element(),
         )
     }

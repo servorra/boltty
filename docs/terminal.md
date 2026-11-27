@@ -174,7 +174,13 @@ your `.zshenv` and `.zshrc` first, then adds the marks and OSC 7 folder reports.
 `$XDG_RUNTIME_DIR/boltty/shell-<version>-<uid>/`. In editor mode the prompt prints only the marks
 (the block's meta line shows the folder instead); in classic mode your own `PS1` (or zsh `PROMPT`)
 prints between them. `VTE_VERSION` is not passed to programs, so Fedora's `vte.sh` does not add its
-own marks. Agents' commands run as given, without the integration.
+own marks. Agents' commands run as given, without the integration. Shells get `fish_handle_reflow=0`
+unless it is already set: Boltty reflows wrapped lines itself on a resize, and fish's own repaint on top
+of that left a broken copy of the prompt behind at every width change. bash's readline always draws its
+prompt line again after a resize, from the start of the row the cursor is on, so Boltty's bash marks say
+`133;A;redraw=1`: on a resize at such a prompt Boltty empties the prompt's line and puts the cursor at its
+start before reflowing, and readline draws one clean prompt there. A prompt mark at column 0 always starts
+a line of its own, also after fish's padding of output that ended without a line break.
 
 ## Command blocks
 

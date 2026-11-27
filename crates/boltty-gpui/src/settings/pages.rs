@@ -8,3 +8,4 @@ pub mod general;
 pub mod history;
 pub mod keys;
 pub mod terminal;
+pub mod themes;

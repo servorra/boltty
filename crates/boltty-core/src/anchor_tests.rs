@@ -92,3 +92,60 @@ fn anchors_survive_the_alternate_screen() {
     let b = &terminal.blocks().0[0];
     assert_eq!((b.prompt_line, b.command_line, b.end_line), (Some(0), Some(0), Some(1)));
 }
+
+#[test]
+fn a_redrawing_prompt_is_cleared_on_resize() {
+    // A 58-character prompt at 80 columns, then 40: reflow puts it on two rows with the cursor on the second.
+    // With `redraw=1` the line is emptied and the cursor goes to its start, where the shell's own redraw (from the
+    // start of the cursor's row) puts one whole prompt; nothing reaches the history. Without it the prompt stays,
+    // re-wrapped: alacritty's reflow keeps the cursor on its screen row, so the first 40 columns go to the history.
+    let prompt = "p".repeat(58);
+    let mut redrawing = Terminal::new(3, 80);
+    redrawing.feed("shell", format!("\x1b]133;A;redraw=1\x07{prompt}\x1b]133;B\x07").as_bytes());
+    redrawing.resize(3, 40);
+    assert!(redrawing.screen_text().iter().all(|row| row.trim().is_empty()));
+    assert_eq!(redrawing.snapshot().cursor, Some((0, 0)));
+    assert_eq!(redrawing.snapshot().history, 0);
+    let mut kept = Terminal::new(3, 80);
+    kept.feed("shell", format!("\x1b]133;A\x07{prompt}\x1b]133;B\x07").as_bytes());
+    kept.resize(3, 40);
+    let rows: Vec<String> = kept.screen_text().iter().map(|row| row.trim_end().to_owned()).collect();
+    assert_eq!(rows, ["p".repeat(18), String::new(), String::new()]);
+    assert_eq!(kept.snapshot().history, 1);
+    // A command running (the C mark came) is not a prompt: its rows are kept too.
+    let mut running = Terminal::new(3, 80);
+    running.feed("shell", format!("\x1b]133;A;redraw=1\x07{prompt}\x1b]133;B\x07\x1b]133;C\x07").as_bytes());
+    running.resize(3, 40);
+    assert_eq!(running.screen_text()[0].trim_end(), "p".repeat(18));
+}
+
+#[test]
+fn a_prompt_inside_a_wrapped_line_keeps_its_command_across_a_resize() {
+    // Output with no line break (25 cells at 20 columns: a full row, then 5 cells) and the prompt right after it,
+    // as fish leaves it after `printf b2-before`: the prompt and the command's start sit inside a logical line.
+    // Widened to 40 columns the line is one row; by hand the command starts at cell 25 + 2 = 27 of row 0, and the
+    // typed `pwd` is the block's command. Before anchors inside a line were carried, it was lost (None).
+    // `feed` reads no commands (its mask refuses every line); this one lets every line through unmasked.
+    let mask = |_: &mut [String], _: &[bool], _| true;
+    let mut terminal = Terminal::new(3, 20);
+    terminal.feed_masked("shell", format!("{}\x1b]133;A\x07> \x1b]133;B\x07", "x".repeat(25)).as_bytes(), &mask);
+    terminal.resize(3, 40);
+    terminal.feed_masked("shell", b"pwd\x1b]133;C\x07\r\n/home\r\n\x1b]133;D;0\x07", &mask);
+    let blocks = terminal.blocks().0;
+    assert_eq!(blocks.last().and_then(|block| block.command.as_deref()), Some("pwd"));
+}
+
+#[test]
+fn a_prompt_after_padding_keeps_its_column_across_a_resize() {
+    // fish after `printf out` at 20 columns: "out", its mark and blanks until the row wraps (21 cells), a carriage
+    // return, then the prompt on the wrapped row. Narrowed to 15 columns, by hand: the prompt is a line of its own,
+    // so it stays at column 0 with the cursor after it at column 2. Re-wrapped with the output's 20 cells it would
+    // start at column 5 (cursor at 7), and the shell would draw its typed text away from it.
+    let mut terminal = Terminal::new(4, 20);
+    terminal.feed("shell", format!("out%{}\r\x1b]133;A\x07> \x1b]133;B\x07", " ".repeat(17)).as_bytes());
+    terminal.resize(4, 15);
+    let snapshot = terminal.snapshot();
+    let (row, column) = snapshot.cursor.expect("a cursor");
+    assert_eq!(column, 2);
+    assert_eq!(terminal.screen_text()[row].trim_end(), ">");
+}

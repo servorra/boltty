@@ -75,6 +75,13 @@ impl TerminalPane {
         self.input.is_some() && self.input_aside().is_none()
     }
 
+    /// True when the pane has no command input or its input holds no text.
+    pub(super) fn input_is_empty(&self) -> bool {
+        self.input
+            .as_ref()
+            .is_none_or(|input| input.model.is_empty())
+    }
+
     /// The input as drawn, or None in a pane without one (classic input).
     pub fn input_shown(&self) -> Option<InputShown> {
         let input = self.input.as_ref()?;
@@ -132,6 +139,7 @@ impl TerminalPane {
             return;
         }
         cx.stop_propagation();
+        self.return_to_newest();
         let Some(input) = self.input.as_mut() else {
             return;
         };
@@ -149,6 +157,7 @@ impl TerminalPane {
 
     /// Input-method text or a paste, into the input.
     pub(super) fn input_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.return_to_newest();
         if let Some(input) = self.input.as_mut() {
             input.model.insert_text(text);
             cx.notify();

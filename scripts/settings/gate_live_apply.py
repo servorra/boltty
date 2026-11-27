@@ -255,22 +255,51 @@ def close_settings(win):
     win.away()
 
 
+def scroll_top(win):
+    return (settings_line(win).get("scroll") or {}).get("top")
+
+
+def wheel_page(win, notches, down):
+    """Turns the wheel over Settings; returns whether the page moved (its scroll position changed)."""
+    before = scroll_top(win)
+    x, y, w, h = landmark(win, "settings-panel")
+    win.wheel(x + w // 2, y + h // 2, notches, down=down)
+    time.sleep(0.15)
+    return scroll_top(win) != before
+
+
 def find_setting(win, test, scroll=True):
-    """The Settings control that passes `test`, scrolled into view with the wheel when it is out of view."""
-    for notch in range(30):
-        found = next(
-            (c for c in settings_line(win).get("controls", []) if test(c)), None
+    """The Settings control that passes `test`, scrolled into view: the page is wheeled to its top, then down until
+    the control is listed and visible or the page goes no further, so its place on a page of any length is found."""
+
+    def look():
+        return next(
+            (
+                c
+                for c in settings_line(win).get("controls", [])
+                if test(c) and c.get("visible", True) is not False
+            ),
+            None,
         )
-        if found is not None and found.get("visible", True) is not False:
-            return found
-        if not scroll:
+
+    found = look()
+    if found is not None or not scroll:
+        if found is None:
+            raise Fail("no such control on the page")
+        return found
+    for _ in range(200):
+        if not scroll_top(win) or not wheel_page(win, 5, down=False):
             break
-        panel = landmark(win, "settings-panel")
-        x, y, w, h = panel
-        # Down first; once down has not found it, back up from the bottom.
-        win.wheel(x + w // 2, y + h // 2, 2, down=notch < 15)
-        time.sleep(0.2)
-    raise Fail("no such control on the page")
+    for _ in range(400):
+        found = look()
+        if found is not None:
+            return found
+        if not wheel_page(win, 2, down=True):
+            break
+    found = look()
+    if found is None:
+        raise Fail("no such control on the page")
+    return found
 
 
 def segment(win, page, key, label):

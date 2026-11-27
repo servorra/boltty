@@ -1,9 +1,9 @@
 //! Appearance: the window's layout, theme, text and opacity.
 
-use boltty_state::config::{CommandInput, TabGroups, TabStyle, ThemePreference};
-use serde_json::{Value, json};
+use boltty_state::config::{CommandInput, TabGroups, TabStyle};
+use serde_json::json;
 
-use crate::settings::{Changes, PageContext, Row, number, number_text, text};
+use crate::settings::{PageContext, Row, number, number_text, text};
 
 /// The Appearance page's rows.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
@@ -20,8 +20,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         CommandInput::Editor => "editor",
         CommandInput::Classic => "classic",
     };
-    let follow = config.theme == ThemePreference::System;
-    vec![
+    let mut rows = vec![
         Row::segments(
             "tab_style",
             "Tabs",
@@ -63,18 +62,8 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             &[("Show", json!("show")), ("Hide", json!("hide"))],
             &json!(if config.status_line { "show" } else { "hide" }),
         ),
-        // The options stand for following the system or not; what the file stores is a theme preference, so the
-        // row writes `theme` itself. Off keeps the mode the window shows now, which is dark: the window does not
-        // follow the desktop's mode yet and draws a "system" preference with the dark theme.
-        Row::segments(
-            "theme",
-            "Follow the system",
-            "Use one theme in dark mode and another in light mode.",
-            &[("On", json!(true)), ("Off", json!(false))],
-            &json!(follow),
-        )
-        .writes(follow_system)
-        .in_group("Theme"),
+    ];
+    rows.extend([
         Row::field(
             "font_size",
             "Font size",
@@ -122,15 +111,9 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             0.01,
         )
         .in_group("Window"),
-    ]
-}
-
-/// What the "Follow the system" row writes: `theme` "system" when it is on, "dark" when it is off.
-fn follow_system(on: &Value) -> Changes {
-    let theme = if on.as_bool() == Some(true) {
-        "system"
-    } else {
-        "dark"
-    };
-    vec![("theme", Some(json!(theme)))]
+    ]);
+    // The theme rows (Follow the system, the theme lists, the window colours and the theme files) are one piece,
+    // last on the page as it is the longest.
+    rows.extend(super::themes::theme_rows(context));
+    rows
 }

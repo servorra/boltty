@@ -28,9 +28,9 @@ __boltty_prompt() {
     # The user (or a prompt theme) changed PS1 since the last prompt: keep theirs.
     [[ $PS1 != "${__boltty_ps1-}" ]] && __boltty_user_ps1=$PS1
     if [[ -e $BOLTTY_SHELL_DIR/mode-$BOLTTY_TAB ]]; then
-        __boltty_ps1='\[\e]133;A\a\e]133;B\a\]'
+        __boltty_ps1='\[\e]133;A;redraw=1\a\e]133;B\a\]'
     else
-        __boltty_ps1='\[\e]133;A\a\]'"${__boltty_user_ps1-}"'\[\e]133;B\a\]'
+        __boltty_ps1='\[\e]133;A;redraw=1\a\]'"${__boltty_user_ps1-}"'\[\e]133;B\a\]'
     fi
     PS1=$__boltty_ps1
     [[ ${PROMPT_COMMAND[0]} == __boltty_precmd ]] || PROMPT_COMMAND=(__boltty_precmd "${PROMPT_COMMAND[@]}")

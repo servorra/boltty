@@ -175,6 +175,27 @@ impl EditorView {
         &self.focus
     }
 
+    /// New colours from the window's theme: the pane's palette, its token colours and the interface colours.
+    pub fn set_colors(
+        &mut self,
+        palette: Palette,
+        syntax: SyntaxColors,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette = palette;
+        self.syntax = if self.faults.syntax_off_by_one() {
+            SyntaxColors {
+                keyword: syntax.constant,
+                ..syntax
+            }
+        } else {
+            syntax
+        };
+        self.colors = colors;
+        cx.notify();
+    }
+
     /// The config's new terminal text, which editor panes draw with too; the grid is laid out again at the next
     /// frame.
     pub fn set_text(&mut self, text: &TextSettings, cx: &mut Context<Self>) {

@@ -3,25 +3,30 @@
 //! open its keys come first. Every change it writes is applied to the window at once, and the settings file is
 //! looked at every `SETTINGS_POLL_MS` so an edit made outside the window shows too (live reload, as today).
 
-use std::rc::Rc;
+use std::{path::Path, rc::Rc};
 
 use boltty::config::Config;
 use boltty_state::{
     cursor_blink::Blink,
     keys::{Action, action_for},
+    themes::{Appearance, COLOR_TOKENS},
 };
 use gpui::{AnyElement, Context, KeyDownEvent, Window};
 use serde_json::json;
 
-use super::{
-    LiveSettings, MainWindow, SCREEN as MAIN_SCREEN, chord_of, interface_theme, tools::ToolsData,
-};
+use super::{LiveSettings, MainWindow, SCREEN as MAIN_SCREEN, chord_of, tools::ToolsData};
 use crate::{
     controls::{Control, Kind, set_interface_font},
+    editor_pane,
     icons::Icon,
+    palette::Palette,
     pane::SharedInput,
     request_log,
-    settings::{Changes, Host, KeyOutcome, Request},
+    settings::{
+        ButtonAction, Changes, Host, KeyOutcome, Request, Sheet, SheetKind,
+        pages::themes::{colors_without, theme_choice},
+    },
+    window_theme::{ThemeLists, chosen_id, window_theme},
 };
 
 /// The title bar's Settings button, right of the search box.
@@ -54,7 +59,16 @@ impl MainWindow {
 
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.close(window, cx);
+        // A theme previewed and not saved goes away with Settings.
+        self.end_preview(cx);
         cx.notify();
+    }
+
+    /// Puts the saved theme back in the window after a preview, if one shows.
+    fn end_preview(&mut self, cx: &mut Context<Self>) {
+        if self.theme_preview.take().is_some() {
+            self.apply_theme(cx);
+        }
     }
 
     pub(super) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -104,13 +118,23 @@ impl MainWindow {
                 self.store_settings(&changes, cx);
                 true
             }
+            KeyOutcome::Preview(id) => {
+                self.theme_preview = id;
+                self.apply_theme(cx);
+                true
+            }
         }
     }
 
-    /// Writes settings through the store and applies them to the window; a failure goes to Settings' banner.
+    /// Writes settings through the store and applies them to the window; a failure goes to Settings' banner. A
+    /// theme being previewed ends: what is saved shows.
     fn store_settings(&mut self, changes: &Changes, cx: &mut Context<Self>) {
+        let previewed = self.theme_preview.take().is_some();
         if let Some((before, after)) = self.settings.store(changes) {
             self.apply_config(&before, &after, cx);
+        }
+        if previewed {
+            self.apply_theme(cx);
         }
         cx.notify();
     }
@@ -127,6 +151,20 @@ impl MainWindow {
                 }
             }
             Request::Scroll(delta) => self.settings.scroll_by(delta, window.scale_factor()),
+            Request::Choose(row, item) => {
+                if let Some(changes) = self.settings.choose(row, item) {
+                    self.store_settings(&changes, cx);
+                }
+            }
+            Request::Button(ButtonAction::OpenSheet(kind)) => self.settings.open_sheet(Some(kind)),
+            Request::Button(ButtonAction::Cancel) => self.settings.open_sheet(None),
+            Request::Button(ButtonAction::Apply) => {
+                if let Some(sheet) = self.settings.take_sheet()
+                    && let Err(why) = self.theme_file(&sheet, cx)
+                {
+                    self.settings.set_problem(why);
+                }
+            }
         }
         cx.notify();
     }
@@ -156,7 +194,12 @@ impl MainWindow {
         if let Some((before, after)) = &changed {
             self.apply_config(before, after, cx);
         }
-        if changed.is_some() || shown {
+        // A theme file added, changed or taken away in the themes folder shows in the lists and the window.
+        let themes = self.themes.reload().unwrap_or(false);
+        if themes {
+            self.apply_theme(cx);
+        }
+        if changed.is_some() || shown || themes {
             cx.notify();
         }
     }
@@ -189,20 +232,106 @@ impl MainWindow {
         if after.animations != before.animations {
             self.kit.set_motion(after.animations);
         }
-        let theme_changed = after.theme != before.theme
+        // The colours: a theme chosen, a colour token changed, a terminal colour scheme chosen. The planted faults
+        // leave the window's colours as they were for a theme choice or a scheme.
+        let faults = self.kit.record().faults();
+        let chosen = after.theme != before.theme
             || after.theme_dark != before.theme_dark
             || after.theme_light != before.theme_light;
-        if theme_changed {
-            let named = self.settings.keys_set();
-            match interface_theme(after, &|name| named.iter().any(|set| set == name)) {
-                Ok(theme) => {
-                    self.colors = theme.colors.clone();
-                    self.kit.set_colors(theme.colors);
-                }
-                Err(message) => self.notice = Some(message),
-            }
+        let scheme = after.terminal_colors != before.terminal_colors;
+        let tokens = after.colors != before.colors;
+        let ignored = (chosen && faults.theme_choice_not_applied())
+            || (scheme && faults.scheme_not_applied());
+        if (chosen || scheme || tokens) && !ignored {
+            self.apply_theme(cx);
         }
         cx.notify();
+    }
+
+    /// The window's colours from the settings file, the themes folder and any preview: the interface's, every
+    /// pane's and editor pane's, and the theme lists and colour tokens Settings shows.
+    pub(super) fn apply_theme(&mut self, cx: &mut Context<Self>) {
+        let Some(mut config) = self.settings.config().cloned() else {
+            return;
+        };
+        self.overrides.apply(&mut config);
+        let named = self.settings.keys_set();
+        let is_set = |name: &str| named.iter().any(|set| set == name);
+        let theme = match window_theme(
+            &config,
+            &is_set,
+            &self.themes,
+            self.theme_preview.as_deref(),
+        ) {
+            Ok(theme) => theme,
+            Err(message) => {
+                self.notice = Some(message);
+                return;
+            }
+        };
+        self.colors = theme.colors.clone();
+        self.kit.set_colors(theme.colors.clone());
+        self.palette = Palette::from_config(&config, &theme);
+        for (pane, _) in self.panes.values() {
+            pane.update(cx, |pane, cx| {
+                pane.set_colors(self.palette.clone(), self.colors.clone(), cx);
+            });
+        }
+        self.recolor_editors(editor_pane::syntax_colors(&theme), cx);
+        self.settings
+            .set_themes(ThemeLists::of(&self.themes), theme.colors);
+        cx.notify();
+    }
+
+    /// Apply on a theme file sheet: saves the window's colours as a theme of the user's own, imports a theme file,
+    /// or exports the theme in use. A theme saved or imported is chosen for its appearance; saving also takes the
+    /// colour overrides out of the file, as they are the new theme's own now.
+    fn theme_file(&mut self, sheet: &Sheet, cx: &mut Context<Self>) -> Result<(), String> {
+        let file = self
+            .settings
+            .config()
+            .cloned()
+            .ok_or("there is no settings file")?;
+        let named = self.settings.keys_set();
+        let is_set = |name: &str| named.iter().any(|set| set == name);
+        let field = |place: usize| sheet.values.get(place).map_or("", |value| value.trim());
+        let changes = match sheet.kind {
+            SheetKind::SaveNew => {
+                let mut theme = window_theme(&file, &is_set, &self.themes, None)?;
+                if field(0).is_empty() {
+                    return Err("Save as new theme: the theme needs a name".into());
+                }
+                field(0).clone_into(&mut theme.name);
+                let id = self.themes.save_new(field(1), &theme)?;
+                let mut changes = theme_choice(&file, theme.appearance, &id);
+                changes.push(("colors", colors_without(&file, COLOR_TOKENS)));
+                changes
+            }
+            SheetKind::Import => {
+                let id = self.themes.import(Path::new(field(0)), field(1))?;
+                let appearance = self.themes.get(&id)?.appearance;
+                let slot = match appearance {
+                    Appearance::Dark => "theme_dark",
+                    Appearance::Light => "theme_light",
+                };
+                vec![(slot, Some(json!(id)))]
+            }
+            SheetKind::Export => {
+                let id = chosen_id(&file, &is_set);
+                let destination = Path::new(field(0));
+                if self.kit.record().faults().export_overwrites() {
+                    let theme = self.themes.get(&id)?;
+                    std::fs::write(destination, theme.to_json()?)
+                        .map_err(|e| format!("Export: {e}"))?;
+                } else {
+                    self.themes.export(&id, destination)?;
+                }
+                return Ok(());
+            }
+        };
+        self.store_settings(&changes, cx);
+        self.apply_theme(cx);
+        Ok(())
     }
 
     /// The fonts, cell shape, cursor blink and command input from the config, given to every pane and editor pane.

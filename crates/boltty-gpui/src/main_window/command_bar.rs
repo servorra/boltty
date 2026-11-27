@@ -117,6 +117,7 @@ impl MainWindow {
             None => self.text_lines(&shown.view, focused && shown.caret, &pane, cx),
         };
         let focus_pane = pane.clone();
+        let (paste_pane, paste_dead) = (pane.clone(), self.kit.record().faults().middle_click_dead());
         let measured = super::completion_list::Measured::default();
         let bar = div()
             .relative()
@@ -133,6 +134,18 @@ impl MainWindow {
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let handle = focus_pane.read(cx).focus_handle().clone();
                 window.focus(&handle, cx);
+            })
+            // A middle click pastes the primary selection into the text, as on every X11 text field
+            // (docs/shortcuts.md, command input), and gives the pane the keyboard.
+            .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
+                if paste_dead {
+                    return;
+                }
+                // The pane's own middle click (on its output) must not paste a second time.
+                cx.stop_propagation();
+                let handle = paste_pane.read(cx).focus_handle().clone();
+                window.focus(&handle, cx);
+                paste_pane.update(cx, |pane, cx| pane.paste_primary(cx));
             })
             .child(self.chips_row(id, place, &chips, &shown.view, dim, window, cx))
             .child(
@@ -185,8 +198,12 @@ impl MainWindow {
             .items_center()
             .gap(px(t::SPACE_6))
             .h(px(t::CHIP_HEIGHT))
+            .min_w_0()
             .font_family(interface_font())
             .text_size(px(t::TEXT_UI));
+        // The fact chips give way to the controls: a long folder or branch is cut with an ellipsis, so the agent
+        // access switch and the Shell | Agent switch always stay inside the pane.
+        let shrink = !self.kit.record().faults().chips_overflow();
         let mut labels: Vec<String> = Vec::new();
         if !chips.folder.is_empty() {
             labels.push(chips.folder.clone());
@@ -198,7 +215,18 @@ impl MainWindow {
             labels.push(chips.shell.clone());
         }
         for label in labels {
-            row = row.child(self.chip(dim).child(label));
+            let chip = self.chip(dim);
+            row = row.child(if shrink {
+                chip.flex_shrink(1.0).min_w_0().child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(label),
+                )
+            } else {
+                chip.child(label)
+            });
         }
         if !self.post_ai {
             let this = cx.entity();

@@ -141,7 +141,15 @@ pub fn matched_blocks(snapshot: &TerminalSnapshot, view: &Value) -> Vec<BlockCar
         let Some(prompt) = block["prompt_line"].as_u64() else { continue; };
         // Server lines (fish, measured): the command is typed on the line before output
         // starts (command_line), and the finish mark sits on the next prompt's line.
-        let typed = if line > prompt { line - 1 } else { prompt };
+        let mut typed = if line > prompt { line - 1 } else { prompt };
+        // A command too long for its row wraps onto the next one: the block starts where the typed line starts,
+        // not on its last row, or the meta row lands between the prompt and the rest of the command.
+        while typed > prompt
+            && typed > top
+            && usize::try_from(typed - 1 - top).is_ok_and(|row| snapshot.wrapped.contains(&row))
+        {
+            typed -= 1;
+        }
         let Some(first) = typed.checked_sub(top).and_then(|n| usize::try_from(n).ok()).filter(|n| *n < snapshot.rows) else { continue; };
         let complete = block["complete"] == true;
         let end = match block["end_line"].as_u64() { Some(end) if complete => end.saturating_sub(1).max(typed), _ => top + snapshot.rows as u64 - 1 };
@@ -202,6 +210,24 @@ mod tests {
         let cards = matched_blocks(&screen(6, 4, &[]), &view);
         let rows: Vec<_> = cards.iter().map(|c| (c.id.as_str(), c.first_row, c.last_row, c.exit_code, c.running)).collect();
         assert_eq!(rows, [("a", 0, 1, Some(0), false), ("b", 2, 3, Some(3), false), ("c", 4, 5, None, true)]);
+    }
+
+    /// A typed line two rows long in a narrow pane (view row 0 soft-wraps into row 1, output starts on row 2): the
+    /// block starts on the prompt's row, not on the wrapped row, so the meta row does not split the command.
+    #[test]
+    fn a_wrapped_command_starts_on_its_first_row() {
+        let view = json!({"viewport_line": 10, "blocks": [
+            {"block_id": "a", "command": "echo right-pane-wraps", "prompt_line": 10, "command_line": 12,
+             "end_line": 13, "complete": true, "exit_code": 0, "duration_ms": 4}
+        ]});
+        let mut snapshot = screen(6, 4, &[]);
+        snapshot.wrapped = vec![0];
+        let cards = matched_blocks(&snapshot, &view);
+        let rows: Vec<_> = cards.iter().map(|c| (c.id.as_str(), c.first_row, c.last_row)).collect();
+        assert_eq!(rows, [("a", 0, 2)]);
+        // The same block with no soft wrap keeps today's placement: the command on the row before the output.
+        let cards = matched_blocks(&screen(6, 4, &[]), &view);
+        assert_eq!(cards.iter().map(|c| c.first_row).collect::<Vec<_>>(), [1]);
     }
 
     /// The mockup's spacing at scale 1 with 26 px rows: the first block gets 9 + 21 + 2 = 32 px above it, a later

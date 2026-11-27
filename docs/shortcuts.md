@@ -34,6 +34,8 @@ until the window's plain-terminal view is connected.
 | `Ctrl+-` | Zoom out |
 | `Ctrl+0` | Reset zoom |
 | `Ctrl+Tab` | Next terminal tab group |
+| `Shift+PageUp` / `Shift+PageDown` | Scroll a terminal's history a page up or down (on the alternate screen the keys go to the program) |
+| `Shift+Home` / `Shift+End` | Scroll a terminal's history to the oldest or the newest row; in a command input that holds text they select instead |
 | `Ctrl+Shift+F6` | Focus/cycle visible command cards; reveal block actions (plain F6 goes to the program) |
 | `Card:ArrowLeft` | Choose the previous card action |
 | `Card:ArrowRight` | Choose the next card action |
@@ -65,7 +67,8 @@ the program as below.
 | Ctrl+C | Clear the text; on an empty line, interrupt the shell |
 | Ctrl+D | Delete forward; on an empty line, end the shell |
 | Ctrl+L | Clear the screen |
-| Shift+arrows, Shift+Home/End | Select |
+| Shift+arrows, Shift+Home/End | Select (with no text, Shift+Home/End scroll the history) |
+| Shift+PageUp, Shift+PageDown | Scroll the history a page |
 | Click, drag | Place the caret, select |
 | Ctrl+Shift+V, middle click | Paste into the text (a multi-line paste stays one submission) |
 

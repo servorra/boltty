@@ -3,7 +3,7 @@ members = ["crates/boltty-core", "crates/boltty-render", "crates/boltty-api", "c
 resolver = "3"
 
 [workspace.package]
-version = "1.8.0-dev.10"
+version = "1.8.0-dev.11"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["Marc Mironescu (@rustytensor)"]

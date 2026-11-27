@@ -46,6 +46,7 @@ mod settings;
 // The controls and the window chrome use the rest of the table.
 #[allow(dead_code)]
 mod tokens;
+mod window_theme;
 
 use std::{
     borrow::Cow,
@@ -66,7 +67,7 @@ use crate::{
     control_record::ControlRecord,
     controls::Kit,
     grid_element::{PANE_PADDING, TextSettings},
-    main_window::{LiveSettings, MainWindow, WindowSetup, interface_theme, shared_trace},
+    main_window::{LiveSettings, MainWindow, WindowSetup, shared_trace},
     palette::Palette,
 };
 
@@ -285,6 +286,16 @@ fn interface_font_family(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Shar
     with_window_defaults(config, is_set).ui_font_family.into()
 }
 
+/// What the window says when it cannot reach its session server: the server's own reason, which the launcher reads
+/// from what a failed server wrote (`boltty::session`). The `startup-error-hidden` fault puts back the bare timeout.
+fn startup_message(message: String) -> String {
+    if control_record::Faults::from_environment().startup_error_hidden() {
+        "cannot connect to session server: server startup timed out".to_owned()
+    } else {
+        message
+    }
+}
+
 fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let socket = match args.socket {
         Some(path) => path,
@@ -299,7 +310,8 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         layout_file.as_deref(),
         args.config.as_deref(),
         args.overrides,
-    )?;
+    )
+    .map_err(startup_message)?;
     // Post-AI comes from the config or --post-ai, and the session server has the last word, as behind today's window:
     // a server already in Post-AI keeps every window it serves there.
     let policy = client
@@ -332,7 +344,18 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let trace = boltty::frame_trace::FrameTrace::from_env()
         .map_err(|e| format!("opening BOLTTY_FRAME_TRACE: {e}"))?;
     let record = ControlRecord::from_environment().map_err(|e| e.to_string())?;
-    let theme = interface_theme(&config, &|name| named.iter().any(|set| set == name))?;
+    let config_file = args
+        .config
+        .clone()
+        .or_else(boltty_state::platform::settings_path);
+    let themes = window_theme::open_store(config_file.as_deref())
+        .map_err(|e| format!("opening the themes folder: {e}"))?;
+    let theme = window_theme::window_theme(
+        &config,
+        &|name| named.iter().any(|set| set == name),
+        &themes,
+        None,
+    )?;
     let colors = theme.colors.clone();
     let gnome_blink = boltty_state::platform::gnome_cursor_blink();
     let live = LiveSettings::from_config(&config);
@@ -348,6 +371,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         overrides: args.overrides,
         gnome_blink,
         live,
+        themes,
         // A pane started with --exec stays open after its command ends; a shell's pane closes when its shell exits.
         exec_tab: args.exec.is_some().then_some(tab),
         tools_open: config.tools_panel,
@@ -361,10 +385,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         syntax: editor_pane::syntax_colors(&theme),
         tab_style: config.tab_style,
         tab_groups: config.tab_groups,
-        config_file: args
-            .config
-            .clone()
-            .or_else(boltty_state::platform::settings_path),
+        config_file,
     };
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -398,6 +419,13 @@ fn main() -> ExitCode {
             eprintln!("{TITLE}: --server needs --socket PATH");
             return ExitCode::from(2);
         };
+        // The planted resize fault: the shells this server starts repaint their prompt after a resize, on top of
+        // the grid's own reflow, as fish did before `fish_handle_reflow=0` was passed to it.
+        if control_record::Faults::from_environment().resize_junk() {
+            // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other
+            // thread reads the environment while it changes.
+            unsafe { std::env::set_var("fish_handle_reflow", "1") };
+        }
         return match boltty::session::run_server_configured(
             socket,
             args.config.as_deref(),

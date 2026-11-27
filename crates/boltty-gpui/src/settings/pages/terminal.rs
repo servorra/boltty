@@ -54,5 +54,6 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "Programs in the terminal may read what you copied.",
             config.osc52_read,
         ),
+        super::themes::scheme_row(context),
     ]
 }

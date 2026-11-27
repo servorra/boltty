@@ -12,7 +12,7 @@ use std::{
 use boltty::config::Zoom;
 use boltty::mouse::{self, Clicks, Kind, Mods, Pos, Selection};
 use boltty_api::Client;
-use boltty_core::{MODE_BRACKETED_PASTE, TerminalSnapshot};
+use boltty_core::{MODE_ALT_SCREEN, MODE_BRACKETED_PASTE, TerminalSnapshot};
 use boltty_state::{
     context_menu::{Block, Context as MenuContext},
     cursor_blink::Blink,
@@ -102,6 +102,11 @@ pub struct TerminalPane {
     wheel_rest: f32,
     /// Text the input method is composing; it is shown nowhere yet and sent only when committed.
     marked: Option<String>,
+    /// The pane got the keyboard (it opened, or a click went into it) and no text was typed since; the planted
+    /// first-key fault sends that first text to the shell.
+    keys_fresh: bool,
+    /// The `meta-text` landmark indices the last frame wrote, to mark absent the ones a later frame drops.
+    meta_written: Vec<u32>,
     notice: Option<String>,
     /// Boltty's opt-in frame log (`BOLTTY_FRAME_TRACE`), shared by the window's panes: the pane logs its keys, the
     /// window logs its frames.
@@ -146,6 +151,15 @@ pub enum PaneEvent {
 }
 
 impl EventEmitter<PaneEvent> for TerminalPane {}
+
+/// A move through the history from the keyboard.
+#[derive(Clone, Copy)]
+enum HistoryScroll {
+    PageUp,
+    PageDown,
+    Oldest,
+    Newest,
+}
 
 impl TerminalPane {
     pub fn new(setup: PaneSetup, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -204,6 +218,8 @@ impl TerminalPane {
             motion_cell: None,
             wheel_rest: 0.0,
             marked: None,
+            keys_fresh: true,
+            meta_written: Vec::new(),
             notice: None,
             trace: setup.trace,
             blink: setup.blink,
@@ -257,6 +273,13 @@ impl TerminalPane {
             self.breath = None;
             self.lift = 0.0;
         }
+        cx.notify();
+    }
+
+    /// New colours from the window's theme or the config's terminal colours, drawn from the next frame.
+    pub fn set_colors(&mut self, palette: Palette, colors: Colors, cx: &mut Context<Self>) {
+        self.palette = palette;
+        self.colors = colors;
         cx.notify();
     }
 
@@ -337,9 +360,21 @@ impl TerminalPane {
         if bytes.is_empty() {
             return false;
         }
-        // Typing returns the view to the bottom (out of the history and any wheel lift) and ends a selection, as in
-        // VTE's scroll-on-keystroke.
+        // Typing ends a selection and returns the view to the bottom.
         let ended_selection = self.selection.take().is_some();
+        self.return_to_newest();
+        for chunk in bytes.chunks(64 * 1024) {
+            if let Err(error) = self.client.input(&self.tab, chunk) {
+                self.notice = Some(format!("sending input: {}", error.message));
+                return true;
+            }
+        }
+        ended_selection
+    }
+
+    /// Returns the view to the newest rows, out of the history and any wheel lift, as VTE's scroll-on-keystroke
+    /// does for every key typed into the pane, the command input's included.
+    fn return_to_newest(&mut self) {
         self.lift = 0.0;
         let back = self.snapshot.as_ref().map_or(0, |s| s.display_offset);
         if back > 0
@@ -349,13 +384,6 @@ impl TerminalPane {
         {
             self.notice = Some(format!("returning to the newest rows: {}", error.message));
         }
-        for chunk in bytes.chunks(64 * 1024) {
-            if let Err(error) = self.client.input(&self.tab, chunk) {
-                self.notice = Some(format!("sending input: {}", error.message));
-                return true;
-            }
-        }
-        ended_selection
     }
 
     fn modes(&self) -> (u32, bool) {
@@ -423,6 +451,19 @@ impl TerminalPane {
                 return;
             }
         }
+        if m.shift
+            && !m.control
+            && !m.alt
+            && !m.platform
+            && let Some(scroll) = self.history_key(keystroke.key.as_str())
+        {
+            // The planted fault leaves the view where it is, the key used up as before.
+            if !self.record.faults().scroll_keys_dead() {
+                self.scroll_history(scroll, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.input_takes_keys() {
             self.input_key(keystroke, cx);
             return;
@@ -434,6 +475,58 @@ impl TerminalPane {
             }
             cx.stop_propagation();
         }
+    }
+
+    /// The history scroll a Shift key asks for, as in VTE: Shift+Page Up and Page Down move a page, Shift+Home and
+    /// End go to the oldest and newest rows. None leaves the key to the program or the command input: on the
+    /// alternate screen (there is no history; less and vim read these keys), and for Shift+Home and End while the
+    /// command input holds text, where they select to the start or end of the line.
+    fn history_key(&self, key: &str) -> Option<HistoryScroll> {
+        let alternate = self
+            .snapshot
+            .as_ref()
+            .is_none_or(|s| s.modes & MODE_ALT_SCREEN != 0);
+        if alternate {
+            return None;
+        }
+        let editing = self.input_takes_keys() && !self.input_is_empty();
+        match key {
+            "pageup" => Some(HistoryScroll::PageUp),
+            "pagedown" => Some(HistoryScroll::PageDown),
+            "home" if !editing => Some(HistoryScroll::Oldest),
+            "end" if !editing => Some(HistoryScroll::Newest),
+            _ => None,
+        }
+    }
+
+    /// Moves the view through the history, a page at a time (the screen's rows, as VTE pages). In the command input's
+    /// layout the wheel's lift at the top of the history is used
+    /// up first, so a page up there shows the rows the lift held back.
+    fn scroll_history(&mut self, scroll: HistoryScroll, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let page = i32::try_from(snapshot.rows.max(1)).unwrap_or(i32::MAX);
+        let above = i32::try_from(snapshot.history.saturating_sub(snapshot.display_offset))
+            .unwrap_or(i32::MAX);
+        let back = i32::try_from(snapshot.display_offset).unwrap_or(i32::MAX);
+        let delta = match scroll {
+            HistoryScroll::PageUp if self.lift_by_wheel(page as f32) => 0,
+            HistoryScroll::PageUp => page,
+            HistoryScroll::PageDown if self.lift_by_wheel(-(page as f32)) => 0,
+            HistoryScroll::PageDown => -page,
+            HistoryScroll::Oldest => above,
+            HistoryScroll::Newest => {
+                self.lift = 0.0;
+                -back
+            }
+        };
+        if delta != 0
+            && let Err(error) = self.client.scroll(&self.tab, delta)
+        {
+            self.notice = Some(format!("scrolling: {}", error.message));
+        }
+        cx.notify();
     }
 
     fn top_line(&self) -> i64 {
@@ -479,6 +572,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        self.keys_fresh = true;
         self.input_release();
         let (pos, row, col) = self.pos_at(event.position.x, event.position.y);
         let button = match event.button {
@@ -532,6 +626,15 @@ impl TerminalPane {
     /// Ctrl+Shift+V: the clipboard to the program, or to the command input while it takes keys.
     pub fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.paste(&text, cx);
+        }
+        cx.notify();
+    }
+
+    /// A middle click in the command input: the primary selection into the input, as a middle click on the output
+    /// pastes it.
+    pub fn paste_primary(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_primary().and_then(|item| item.text()) {
             self.paste(&text, cx);
         }
         cx.notify();
@@ -874,7 +977,8 @@ impl EntityInputHandler for TerminalPane {
         // Committed text from the input method (or a plain key): the command input takes it while it takes keys,
         // else the program reads it as typed.
         let had_marked = self.marked.take().is_some();
-        if self.input_takes_keys() {
+        let first = std::mem::take(&mut self.keys_fresh);
+        if self.input_takes_keys() && !(first && self.record.faults().first_key_to_shell()) {
             self.input_text(text, cx);
             return;
         }

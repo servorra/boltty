@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use boltty::config::{Config, StartupOverrides, TabGroups, TabStyle, ThemePreference};
+use boltty::config::{Config, StartupOverrides, TabGroups, TabStyle};
 use boltty_api::Client;
 use boltty_core::{
     Workspace,
@@ -22,7 +22,8 @@ use boltty_state::{
     cursor_blink::Blink,
     keys::{Action, Chord, Key, Mods, action_for},
     notifications::{Notification, NotificationTracker},
-    themes::{Colors, Theme},
+    theme_store::ThemeStore,
+    themes::Colors,
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
@@ -116,6 +117,8 @@ pub struct WindowSetup {
     pub gnome_blink: Option<(bool, u32, u32)>,
     /// The settings the window applies at start and again whenever the file changes.
     pub live: LiveSettings,
+    /// The user's own themes, in the themes folder beside the settings file, with the built-ins.
+    pub themes: ThemeStore,
     /// The tab started with --exec: it stays open after its command ends.
     pub exec_tab: Option<String>,
     /// The tools panel open at start, the tools the config lists, and its agent tools (for Recent's labels).
@@ -177,6 +180,10 @@ pub struct MainWindow {
     overrides: StartupOverrides,
     gnome_blink: Option<(bool, u32, u32)>,
     live: LiveSettings,
+    /// The themes Settings offers and the window draws with, read again with the settings file.
+    themes: ThemeStore,
+    /// A theme Settings shows while its row is highlighted with the arrows, not yet saved.
+    theme_preview: Option<String>,
     /// The window background last asked of the platform: transparent while the opacity is below 1.
     background: WindowBackgroundAppearance,
     /// Carries programs' OSC 52 clipboard writes and reads between the panes and the desktop, as the config
@@ -323,6 +330,11 @@ impl MainWindow {
         setup.kit.record().declare_screen(settings::SCREEN);
         let mut settings = SettingsWindow::new(setup.config_file.clone(), cx);
         settings.set_post_ai(setup.post_ai, setup.overrides.post_ai);
+        settings.set_themes(
+            crate::window_theme::ThemeLists::of(&setup.themes),
+            setup.colors.clone(),
+        );
+        settings.set_faults(setup.kit.record().faults());
         let live = setup.live;
         let (clipboard, requests) =
             ClipboardBridge::start(setup.client.clone(), live.osc52_write, live.osc52_read);
@@ -348,6 +360,8 @@ impl MainWindow {
             overrides: setup.overrides,
             gnome_blink: setup.gnome_blink,
             live,
+            themes: setup.themes,
+            theme_preview: None,
             // Every window opens opaque; the first frame asks for a transparent one when the opacity wants it.
             background: WindowBackgroundAppearance::Opaque,
             clipboard,
@@ -1297,21 +1311,6 @@ pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
     ))
 }
 
-/// The window's theme, for the interface and the terminal alike: the settings file's light theme when it asks for
-/// light, its dark theme otherwise (the window does not yet follow the desktop's mode), and Graphite, the rulebook's
-/// default, where the file names none.
-pub fn interface_theme(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Result<Theme, String> {
-    let (key, saved, default) = if config.theme == ThemePreference::Light {
-        ("theme_light", config.theme_light.as_str(), "graphite-light")
-    } else {
-        ("theme_dark", config.theme_dark.as_str(), "graphite-dark")
-    };
-    let id = if is_set(key) { saved } else { default };
-    boltty_state::themes::builtin(id)
-        .or_else(|_| boltty_state::themes::builtin(default))
-        .map_err(|e| format!("loading the interface theme: {e}"))
-}
-
 /// One look at the server for the status line and the tab titles. A failed request leaves its part empty: the
 /// window keeps working, and the status line says only what it knows.
 fn read_status(
@@ -1393,40 +1392,6 @@ mod tests {
 
     fn stroke(text: &str) -> Keystroke {
         Keystroke::parse(text).expect("a valid keystroke")
-    }
-
-    #[test]
-    fn the_interface_theme_follows_the_saved_preference() {
-        let named = |config: &Config| {
-            interface_theme(config, &|_| true)
-                .expect("a built-in theme")
-                .name
-        };
-        let unset = Config::window_from_json("{}").expect("an empty config is valid");
-        assert_eq!(
-            interface_theme(&unset, &|_| false).expect("graphite").name,
-            "Graphite"
-        );
-        let light = Config::window_from_json(
-            r#"{"theme":"light","theme_light":"zinc-light","theme_dark":"neutral-dark"}"#,
-        )
-        .expect("the config is valid");
-        assert_eq!(named(&light), "Zinc");
-        let dark = Config::window_from_json(
-            r#"{"theme":"dark","theme_light":"zinc-light","theme_dark":"neutral-dark"}"#,
-        )
-        .expect("the config is valid");
-        assert_eq!(named(&dark), "Neutral");
-        let system = Config::window_from_json(r#"{"theme":"system","theme_dark":"zinc-dark"}"#)
-            .expect("the config is valid");
-        assert_eq!(named(&system), "Zinc");
-        let light_default =
-            Config::window_from_json(r#"{"theme":"light"}"#).expect("the config is valid");
-        let theme = interface_theme(&light_default, &|_| false).expect("graphite light");
-        assert_eq!(
-            (theme.name.as_str(), theme.appearance),
-            ("Graphite", boltty_state::themes::Appearance::Light)
-        );
     }
 
     #[test]

@@ -588,6 +588,18 @@ fn group_signal(pid: i32, signal: i32) {
         }
     }
 }
+/// Tells fish that the terminal reflows wrapped lines itself on a resize.
+///
+/// fish decides this from the terminal's XTVERSION answer or `$TERM`, and with neither naming a reflowing
+/// terminal it repaints its prompt on every SIGWINCH. That repaint moves the cursor by the rows fish expects,
+/// which no longer match the rows the grid holds once it has reflowed, so each width change left a broken copy
+/// of the prompt behind. A value the user already set wins.
+fn reflow_env() -> Option<(String, String)> {
+    std::env::var_os("fish_handle_reflow")
+        .is_none()
+        .then(|| ("fish_handle_reflow".into(), "0".into()))
+}
+
 pub(crate) fn spawn(
     argv: &[String],
     cwd: &Path,
@@ -605,7 +617,10 @@ pub(crate) fn spawn(
             ("TERM".into(), "xterm-256color".into()),
             ("COLORTERM".into(), "truecolor".into()),
         ]
-        .into_iter().chain(extra_env.iter().cloned()).collect(),
+        .into_iter()
+        .chain(reflow_env())
+        .chain(extra_env.iter().cloned())
+        .collect(),
         ..Default::default()
     };
     // Reserve registry space before creating any child. Never discard roots:
@@ -1334,9 +1349,16 @@ pub fn exec_program(program: &Path, args: &[String]) -> io::Error {
 }
 
 pub fn spawn_server(exe: &Path, socket: &Path) -> io::Result<Child> {
-    spawn_server_configured(exe, socket, None, false)
+    spawn_server_configured(exe, socket, None, false, Stdio::null())
 }
-pub fn spawn_server_configured(exe: &Path, socket: &Path, config: Option<&Path>, post_ai: bool) -> io::Result<Child> {
+/// Starts a session server in its own session; `stderr` is where it writes what goes wrong (see [`startup_reasons`]).
+pub fn spawn_server_configured(
+    exe: &Path,
+    socket: &Path,
+    config: Option<&Path>,
+    post_ai: bool,
+    stderr: Stdio,
+) -> io::Result<Child> {
     let mut command = HelperCommand::new(exe);
     command
         .arg("--server")
@@ -1344,7 +1366,7 @@ pub fn spawn_server_configured(exe: &Path, socket: &Path, config: Option<&Path>,
         .arg(socket)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr);
     if let Some(path) = config { command.arg("--config").arg(path); }
     if post_ai { command.arg("--post-ai"); }
     unsafe {
@@ -1356,6 +1378,28 @@ pub fn spawn_server_configured(exe: &Path, socket: &Path, config: Option<&Path>,
         });
     }
     command.spawn()
+}
+/// A file for a starting server's stderr, so its launcher can say why it stopped: an unnamed file in the temporary
+/// folder (O_TMPFILE), private to this user and gone with its last handle. Returns the launcher's handle and the
+/// server's end.
+pub fn startup_reasons() -> io::Result<(File, Stdio)> {
+    let folder = CString::new(std::env::temp_dir().as_os_str().as_bytes())
+        .map_err(|_| io::Error::other("the temporary folder's path holds a NUL byte"))?;
+    // SAFETY: `folder` is a valid NUL-terminated path; the returned descriptor is checked and then owned by the File.
+    let fd = unsafe {
+        libc::open(
+            folder.as_ptr(),
+            libc::O_TMPFILE | libc::O_RDWR | libc::O_CLOEXEC,
+            0o600 as libc::c_uint,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just opened above and nothing else owns it.
+    let file = unsafe { File::from_raw_fd(fd) };
+    let server = file.try_clone()?;
+    Ok((file, server.into()))
 }
 pub fn spawn_pipe(program: &OsStr, args: &[OsString]) -> io::Result<Child> {
     HelperCommand::new(program)

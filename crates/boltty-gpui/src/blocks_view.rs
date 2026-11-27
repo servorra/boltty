@@ -237,14 +237,19 @@ pub struct Look<'a> {
     pub palette: &'a Palette,
     pub text: &'a TextSettings,
     pub record: &'a ControlRecord,
-    /// Only the focused pane names its meta text in the control record, so two panes never share a landmark.
+    /// The focused pane names its sticky line in the control record (one `sticky-line` landmark per window).
     pub landmarks: bool,
+    /// The first `meta-text` landmark index of this pane's meta rows, None without a record. The focused pane counts
+    /// from 0; each other pane has a range of its own, so two panes never share a landmark.
+    pub meta_base: Option<u32>,
     /// The rows with space between blocks, and that space; None for the plain grid.
     pub spaced: Option<(&'a Breath, Spacing)>,
 }
 
-/// The hairlines, meta text and sticky line, placed over the grid with the grid's own row geometry.
-pub fn overlay(shown: &Shown, m: Metrics, look: &Look) -> AnyElement {
+/// The hairlines, meta text and sticky line, placed over the grid with the grid's own row geometry, and the
+/// `meta-text` landmark indices it wrote.
+pub fn overlay(shown: &Shown, m: Metrics, look: &Look) -> (AnyElement, Vec<u32>) {
+    let mut written = Vec::new();
     let pad = (t::PANE_PADDING * m.scale).floor();
     // A row's top in device pixels below the pane's top edge.
     let top_of = |row: usize| {
@@ -332,25 +337,31 @@ pub fn overlay(shown: &Shown, m: Metrics, look: &Look) -> AnyElement {
             .text_color(paint(colors.muted_foreground, 1.0));
         meta = if look.spaced.is_some() {
             // A row of its own across the pane, inside the padding the grid has (the hairlines span it the same way).
-            meta.left_0()
-                .w_full()
-                .px(px(t::PANE_PADDING))
-                .child(words(false))
-                .child(div().flex_1())
-                .child(words(true))
+            // The folder on the left gives way to the time and duration on the right in a narrow pane, cut at the
+            // pane's edge. The planted fault sizes the row to its words, so a long folder runs past the pane.
+            let row = if look.record.faults().meta_overflow() {
+                meta.left_0()
+            } else {
+                meta.left_0().w_full().overflow_hidden()
+            };
+            row.px(px(t::PANE_PADDING))
+                .child(words(false).flex_1().min_w_0().overflow_hidden())
+                .child(words(true).flex_none())
         } else {
             meta.right(px(t::PANE_PADDING)).child(words(true))
         };
-        if look.landmarks && look.record.enabled() {
-            let index = u32::try_from(index).unwrap_or(u32::MAX);
+        if let Some(base) = look.meta_base {
+            let index = base.saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
             meta = meta.child(look.record.landmark("meta-text", index));
+            written.push(index);
         }
         layer = layer.child(meta);
     }
-    if let Some(sticky) = &shown.sticky {
-        layer = layer.child(sticky_line(sticky, m, look));
+    match &shown.sticky {
+        Some(sticky) => layer = layer.child(sticky_line(sticky, m, look)),
+        None => sticky_absent(look.record, look.landmarks),
     }
-    layer.into_any_element()
+    (layer.into_any_element(), written)
 }
 
 /// With space between blocks, a block whose command row the rows' lift moved above the pane while its output still
@@ -385,9 +396,21 @@ pub fn lifted_sticky(shown: &mut Shown, breath: &Breath, line_height: f32) {
     }
 }
 
+/// Records that the focused pane shows no sticky line (the `sticky-line` landmark's empty box and text).
+pub fn sticky_absent(record: &ControlRecord, focused: bool) {
+    if focused && record.enabled() {
+        record.landmark_absent("sticky-line", 0);
+        record.set_landmark_text("sticky-line", 0, String::new());
+    }
+}
+
 /// The sticky line covers the pane's top padding and first row, in `card`, with the command in the terminal's bold.
 fn sticky_line(sticky: &StickyLine, m: Metrics, look: &Look) -> AnyElement {
     let pad = (t::PANE_PADDING * m.scale).floor();
+    let landmark = (look.landmarks && look.record.enabled()).then(|| {
+        look.record
+            .landmark_with_text("sticky-line", 0, sticky.command.clone())
+    });
     div()
         .absolute()
         .top_0()
@@ -427,6 +450,7 @@ fn sticky_line(sticky: &StickyLine, m: Metrics, look: &Look) -> AnyElement {
                         .child(sticky.right.clone()),
                 ),
         )
+        .children(landmark)
         .into_any_element()
 }
 

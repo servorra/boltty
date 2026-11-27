@@ -109,6 +109,10 @@ impl MainWindow {
     /// A pane took the keyboard (a click, a key, the window itself): the server's workspace names it as its tab's
     /// focused pane too, so a saved layout, a restore and the agents see the pane the person is in.
     pub(super) fn pane_focused(&mut self, id: &str) {
+        // The planted fault keeps the focus to the window, as before this was sent.
+        if self.kit.record().faults().click_focus_unsaved() {
+            return;
+        }
         let known = self
             .workspace
             .groups
