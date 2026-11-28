@@ -37,6 +37,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- A program can send a notification (OSC 9 or OSC 777): it becomes a desktop notice, masked like the screen, and
+  marks its side tab "needs you" until a key is typed into the pane. Notify after 0 turns the desktop notice off.
 - Shift+PageUp and Shift+PageDown scroll the history a screen at a time; Shift+Home and Shift+End go to the top and
   the bottom (in the command input they still select while it holds text). Typing in the command input jumps back
   to the bottom.

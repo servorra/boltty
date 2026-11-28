@@ -244,8 +244,8 @@ impl MainWindow {
             // The first look runs at once, so the status line, chips and tools are filled in with the window's
             // startup frames rather than a second later, when the window would otherwise be idle.
             loop {
-                let Ok((client, ids, query, inputs, (panes, notify_after))) =
-                    this.update_in(cx, |this, window, cx| {
+                let Ok((client, ids, query, inputs, (panes, notify_after, program_notices))) = this
+                    .update_in(cx, |this, window, cx| {
                         let focused = this.focused_pane(window, cx);
                         let inputs: Vec<String> = if this.inputs.is_some() {
                             this.panes.keys().cloned().collect()
@@ -260,6 +260,7 @@ impl MainWindow {
                             (
                                 this.panes.keys().cloned().collect::<Vec<_>>(),
                                 this.live.notify_after_seconds,
+                                !this.kit.record().faults().program_notice_ignored(),
                             ),
                         )
                     })
@@ -274,6 +275,11 @@ impl MainWindow {
                         // that ran long enough has sent its desktop notice by the time this returns.
                         let finished =
                             notifications.poll_client(&client, &panes, notify_after, false, None);
+                        // Programs' own notifications (OSC 9 and 777) go to the desktop unless Notify after is 0;
+                        // the planted fault drops them.
+                        if program_notices {
+                            let _ = notifications.poll_program_notices(&client, notify_after > 0);
+                        }
                         (status, notifications, finished)
                     })
                     .await;
@@ -511,6 +517,8 @@ impl MainWindow {
             move |this, _, event, window, cx| match event {
                 PaneEvent::Finished => this.pane_finished(&tab, window, cx),
                 PaneEvent::Menu(at) => this.open_pane_menu(&tab, *at, window, cx),
+                // A key answered the pane's bell or notification: the side tab's "needs you" goes.
+                PaneEvent::Answered => cx.notify(),
             },
         );
         Ok((pane, Subscription::join(events, focus_in)))

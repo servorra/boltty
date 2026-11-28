@@ -268,6 +268,13 @@ A newly completed block must meet the threshold and have been unfocused at its
 completion marker. Retained completions are not replayed on attachment; notices
 contain exit status, not command text/output. See [getting started](getting-started.md).
 
+A program in a pane can ask for a notification itself, with OSC 9 (`ESC ] 9 ; body BEL`) or OSC 777
+(`ESC ] 777 ; notify ; title ; body BEL`). Boltty shows it as a desktop notice (unless `notify_after_seconds` is 0)
+and marks the pane's side tab "needs you" until a key is typed into the pane, as a bell does. Its title and body
+are terminal text, so they are masked like the screen, cleaned of control and bidirectional characters and cut
+to 200 characters; a payload over 1000 bytes, or one that is not UTF-8, is dropped. OSC 9;4 progress reports and
+OSC 9's other numbered subcommands are not notifications.
+
 OSC 52 is handled by attached owner windows using `wl-copy`/`wl-paste` or `xclip`;
 headless servers do not touch a desktop clipboard. Only the clipboard selection
 is supported. With several windows, the first to drain an event applies its policy.

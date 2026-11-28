@@ -107,6 +107,9 @@ pub struct TerminalPane {
     keys_fresh: bool,
     /// The `meta-text` landmark indices the last frame wrote, to mark absent the ones a later frame drops.
     meta_written: Vec<u32>,
+    /// The program's attention count (bells and notifications) as the side tabs last read it, and the count the last
+    /// key typed into the pane answered (None until the first read, which answers whatever came before).
+    attention: std::cell::Cell<(u64, Option<u64>)>,
     notice: Option<String>,
     /// Boltty's opt-in frame log (`BOLTTY_FRAME_TRACE`), shared by the window's panes: the pane logs its keys, the
     /// window logs its frames.
@@ -148,6 +151,8 @@ pub enum PaneEvent {
     Finished,
     /// A right-click the program does not take asks for the pane's menu, at this point in the window.
     Menu(Point<Pixels>),
+    /// A key typed into the pane answered the bell or notification its program sent.
+    Answered,
 }
 
 impl EventEmitter<PaneEvent> for TerminalPane {}
@@ -220,6 +225,7 @@ impl TerminalPane {
             marked: None,
             keys_fresh: true,
             meta_written: Vec::new(),
+            attention: std::cell::Cell::new((0, None)),
             notice: None,
             trace: setup.trace,
             blink: setup.blink,
@@ -281,6 +287,15 @@ impl TerminalPane {
         self.palette = palette;
         self.colors = colors;
         cx.notify();
+    }
+
+    /// Whether the program's bells and notifications, `attention` of them so far (the server's count), include one no
+    /// key typed into the pane has answered yet. The first count read is taken as answered.
+    pub fn attention_unanswered(&self, attention: u64) -> bool {
+        let (_, answered) = self.attention.get();
+        let answered = answered.unwrap_or(attention);
+        self.attention.set((attention, Some(answered)));
+        attention > answered
     }
 
     /// The grid size last sent to the server.
@@ -421,6 +436,13 @@ impl TerminalPane {
         // A key press restarts the blink, as in VTE.
         self.blink_start = Instant::now();
         self.blink_task = None;
+        // Any key typed into the pane answers its program's bell or notification, whether the key goes to the
+        // program or stays in the command input.
+        let (seen, answered) = self.attention.get();
+        if answered != Some(seen) {
+            self.attention.set((seen, Some(seen)));
+            cx.emit(PaneEvent::Answered);
+        }
         let keystroke = &event.keystroke;
         let m = &keystroke.modifiers;
         if m.control && m.shift && !m.alt {

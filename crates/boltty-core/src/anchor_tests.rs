@@ -165,3 +165,21 @@ fn readline_redraws_a_two_row_prompt_without_touching_the_output() {
     let rows: Vec<String> = terminal.screen_text().iter().map(|row| row.trim_end().to_owned()).collect();
     assert_eq!(rows, ["out".to_owned(), prompt, String::new(), String::new(), String::new()]);
 }
+
+#[test]
+fn programs_send_notifications_with_osc_9_and_777() {
+    // Worked out by hand from the formats: OSC 9 is a body with no title, OSC 777 notify a title and a body (a ";"
+    // in the body is kept); OSC 9;4 is a progress report, not a notification; control and bidirectional characters
+    // are taken out; a payload over 1000 bytes and text that is not UTF-8 are dropped whole.
+    let mut terminal = Terminal::new(3, 80);
+    terminal.feed("shell", b"\x1b]9;n12-hello\x07\x1b]777;notify;n12-title;n12;body\x1b\\");
+    terminal.feed("shell", b"\x1b]9;4;1;50\x07");
+    terminal.feed("shell", "\x1b]9;a\u{202e}b\u{2066}c\x07".as_bytes());
+    terminal.feed("shell", format!("\x1b]9;{}\x07", "x".repeat(1200)).as_bytes());
+    terminal.feed("shell", b"\x1b]9;\xff\xfe\x07");
+    let notices = terminal.take_notices();
+    let expected = [("", "n12-hello"), ("n12-title", "n12;body"), ("", "abc")];
+    let notices: Vec<(&str, &str)> = notices.iter().map(|(t, b)| (t.as_str(), b.as_str())).collect();
+    assert_eq!(notices, expected);
+    assert_eq!(terminal.attention(), 3);
+}

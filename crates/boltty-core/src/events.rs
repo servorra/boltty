@@ -50,6 +50,8 @@ pub(super) struct Safety {
     pub readiness: readiness::ReadinessSchedule,
     audit: Mutex<Audits>,
     pub history: std::sync::OnceLock<crate::history::History>,
+    /// Programs' notifications (OSC 9 and 777), masked, numbered from 1, the newest 64 kept for the window.
+    notices: Mutex<(u64, std::collections::VecDeque<Value>)>,
 }
 impl Safety {
     pub fn new() -> Self {
@@ -70,7 +72,26 @@ impl Safety {
             readiness: readiness::ReadinessSchedule::new(),
             audit: Mutex::new(Audits::default()),
             history: std::sync::OnceLock::new(),
+            notices: Mutex::new((0, std::collections::VecDeque::new())),
         }
+    }
+    /// Keeps a program's notification for the window: its title and body already masked, as the screen shows them.
+    pub fn record_notice(&self, tab_id: &str, title: String, body: String) {
+        let mut notices = self.notices.lock().unwrap();
+        notices.0 += 1;
+        let seq = notices.0;
+        notices.1.push_back(json!({"seq": seq, "tab_id": tab_id, "title": title, "body": body}));
+        while notices.1.len() > 64 {
+            notices.1.pop_front();
+        }
+        drop(notices);
+        self.window_signal.notify();
+    }
+    /// The notifications numbered after `after`, oldest first, and the newest number so far.
+    pub fn notices_after(&self, after: u64) -> Value {
+        let notices = self.notices.lock().unwrap();
+        let items: Vec<&Value> = notices.1.iter().filter(|notice| notice["seq"].as_u64().is_some_and(|seq| seq > after)).collect();
+        json!({"notices": items, "last": notices.0})
     }
     /// Project only protocol metadata; never clone output or other event payloads.
     pub fn look_events(&self) -> Vec<Value> {

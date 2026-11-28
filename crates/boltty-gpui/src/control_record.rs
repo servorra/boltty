@@ -117,6 +117,14 @@ pub enum Faults {
     ConfigErrorNoFix,
     PaletteDropsFind,
     ShellCleanupIgnoresUse,
+    NavDropsPage,
+    CloseButtonDead,
+    RowsNoDividers,
+    OpenSettingsFileDead,
+    ScrimClickIgnored,
+    DescriptionsCut,
+    SettingsFixedSize,
+    ProgramNoticeIgnored,
 }
 
 impl Faults {
@@ -166,6 +174,14 @@ impl Faults {
             "config-error-no-fix" => Self::ConfigErrorNoFix,
             "palette-drops-find" => Self::PaletteDropsFind,
             "shell-cleanup-ignores-use" => Self::ShellCleanupIgnoresUse,
+            "nav-drops-page" => Self::NavDropsPage,
+            "close-button-dead" => Self::CloseButtonDead,
+            "rows-no-dividers" => Self::RowsNoDividers,
+            "open-settings-file-dead" => Self::OpenSettingsFileDead,
+            "scrim-click-ignored" => Self::ScrimClickIgnored,
+            "descriptions-cut" => Self::DescriptionsCut,
+            "settings-fixed-size" => Self::SettingsFixedSize,
+            "program-notice-ignored" => Self::ProgramNoticeIgnored,
             _ => Self::None,
         }
     }
@@ -401,6 +417,46 @@ impl Faults {
     /// A starting session server that removes old shell-integration folders even while a server or a shell uses them.
     pub fn shell_cleanup_ignores_use(self) -> bool {
         self == Self::ShellCleanupIgnoresUse
+    }
+
+    /// Settings' section list without its History item.
+    pub fn nav_drops_page(self) -> bool {
+        self == Self::NavDropsPage
+    }
+
+    /// Settings' Close button that draws as always but does nothing when clicked.
+    pub fn close_button_dead(self) -> bool {
+        self == Self::CloseButtonDead
+    }
+
+    /// Settings' rows drawn without the dividers between them.
+    pub fn rows_no_dividers(self) -> bool {
+        self == Self::RowsNoDividers
+    }
+
+    /// Settings' "Open settings file" button that opens nothing.
+    pub fn open_settings_file_dead(self) -> bool {
+        self == Self::OpenSettingsFileDead
+    }
+
+    /// A click on the dim layer behind Settings that leaves Settings open.
+    pub fn scrim_click_ignored(self) -> bool {
+        self == Self::ScrimClickIgnored
+    }
+
+    /// Settings' descriptions kept to one line and cut at the row's edge instead of wrapping.
+    pub fn descriptions_cut(self) -> bool {
+        self == Self::DescriptionsCut
+    }
+
+    /// The Settings panel kept at its full size in a narrow window.
+    pub fn settings_fixed_size(self) -> bool {
+        self == Self::SettingsFixedSize
+    }
+
+    /// A program's own notification (OSC 9, OSC 777) that neither marks its tab nor reaches the desktop.
+    pub fn program_notice_ignored(self) -> bool {
+        self == Self::ProgramNoticeIgnored
     }
 
     fn hit(self, painted: DeviceBox) -> DeviceBox {

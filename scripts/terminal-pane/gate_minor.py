@@ -61,14 +61,38 @@ Housekeeping of the session server:
      file). 5 s after the window's first frame: shell-0.0.1-<uid> is gone; every other entry, the symlink's target
      and each folder's file are untouched; and exactly one new shell-*-<uid> folder exists, the server's own.
 
+Programs' own notifications (Marc's Y32, "a notification"):
+  N12 program-notice. Bash in Editor input, side tabs on, the window on a private session D-Bus whose
+     org.freedesktop.Notifications is a receiver of the gate's that logs every Notify call (the path notify-send
+     takes, as gate-polish-session does). Each line below is sent to the shell through the owner API from an idle
+     prompt; "waiting" is the first side-tab-row's state (the row's "needs you"):
+     a  `printf '\\e]9;n12-hello\\a'`: within 2 s "waiting", and exactly one notice whose body is "n12-hello"; then
+        a key typed into the pane's input (x, then BackSpace): not "waiting" within 3 s.
+     b  `printf '\\e]777;notify;n12-title;n12-body\\a'`: within 2 s "waiting" and one notice, summary "n12-title",
+        body "n12-body"; a key clears it as in a.
+     c  `printf '\\e]9;4;1;50\\a'` (a progress report, not a notification): for 4 s no notice and never "waiting".
+     d  malformed and oversized: an OSC 9 whose body is not UTF-8 (bytes ff fe), and one whose body is 5000 x's:
+        for 4 s no notice and never "waiting"; the window still runs, and `echo n12-alive` then prints n12-alive.
+     e  cleaned: an OSC 9 body "n12-clean" followed by U+202E and U+2066 (an ESC would end the OSC string itself):
+        one notice whose body holds "n12-clean" and no character below U+0020, no U+007F and none of U+202A..U+202E
+        or U+2066..U+2069.
+     f  masked, as the screen is (the server's masking policy, crates/boltty-core/src/masking.rs): (f1) the window
+        starts with N12_TEST_TOKEN set to a synthetic 40-character value (a name holding TOKEN, so the server masks
+        its value) and an OSC 9 body of "$N12_TEST_TOKEN": one notice whose body is 40 "*"; (f2) an OSC 9 body
+        "ghp_" and 36 A's (a known secret pattern, the anchor tests' fixture): one notice whose body is 40 "*".
+        Neither notice holds the plain value.
+     g  a second window with <notify_after_seconds>0</notify_after_seconds>: `printf '\\e]9;n12-quiet\\a'` gives
+        "waiting" within 2 s and no notice for 3 s (the setting turns desktop notices off, not the tab's state).
+
 Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature, see control_record.rs), each failing its check:
   chips-overflow N1, sticky-wrong-block N2, meta-overflow N3, settings-moves N4, middle-click-dead N5,
   startup-error-hidden N6, two-panes-at-start N7, idle-needs-you N8, config-error-no-fix N9, palette-drops-find N10,
-  shell-cleanup-ignores-use N11.
+  shell-cleanup-ignores-use N11, program-notice-ignored N12.
 """
 
 import fcntl
+import json
 import os
 import shutil
 import signal
@@ -115,6 +139,44 @@ BELL_SECONDS = 6.0
 CLEANUP_SECONDS = (
     5.0  # how long after the first frame the old shell folders may take to go
 )
+NOTICE_SECONDS = (
+    2.0  # how long a program's notification may take to reach the tab and the desktop
+)
+CLEAR_SECONDS = 3.0
+QUIET_SECONDS = 4.0
+# Made-up values, never real credentials: a 40-character value under a name holding TOKEN, and the shape of a
+# GitHub token (the anchor tests' fixture).
+N12_ENV_SECRET = "n12-synthetic-" + "q" * 26
+PATTERN_SECRET = "ghp_" + "A" * 36
+# A stand-in for the desktop's notification daemon on the gate's private bus: it owns
+# org.freedesktop.Notifications and appends each Notify call to the file named by argv[1] as one JSON line.
+RECEIVER = r"""
+import json, sys
+import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+name = dbus.service.BusName("org.freedesktop.Notifications", bus)
+log = open(sys.argv[1], "a", encoding="utf-8")
+class Receiver(dbus.service.Object):
+    count = 0
+    @dbus.service.method("org.freedesktop.Notifications", in_signature="", out_signature="ssss")
+    def GetServerInformation(self):
+        return ("gate", "boltty", "1", "1.2")
+    @dbus.service.method("org.freedesktop.Notifications", in_signature="", out_signature="as")
+    def GetCapabilities(self):
+        return ["body"]
+    @dbus.service.method("org.freedesktop.Notifications", in_signature="susssasa{sv}i", out_signature="u")
+    def Notify(self, app, replace, icon, summary, body, actions, hints, timeout):
+        Receiver.count += 1
+        log.write(json.dumps({"app": str(app), "summary": str(summary), "body": str(body)}) + "\n")
+        log.flush()
+        return Receiver.count
+Receiver(bus, "/org/freedesktop/Notifications")
+print("ready", flush=True)
+GLib.MainLoop().run()
+"""
 PALETTE_SCREENFUL = 15  # more rows than the palette shows at once (10 at 1200 x 800)
 PALETTE_SHORTCUTS = {
     "Find": "Ctrl+Shift+F",
@@ -138,6 +200,7 @@ NAMES = {
     "N9": "config-error-fix",
     "N10": "palette-shortcuts",
     "N11": "shell-folder-cleanup",
+    "N12": "program-notice",
 }
 
 results = {}
@@ -794,6 +857,214 @@ def palette_rows(win):
     }
 
 
+class NoticeBus:
+    """A private session D-Bus with the gate's notification receiver (RECEIVER) on it."""
+
+    def __init__(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="boltty-minor-bus-"))
+        self.log = self.folder / "notices.jsonl"
+        self.log.touch()
+        self.daemon = subprocess.Popen(
+            ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        self.address = self.daemon.stdout.readline().strip()
+        self.receiver = subprocess.Popen(
+            [sys.executable, "-c", RECEIVER, str(self.log)],
+            env={"PATH": FIXED_PATH, "DBUS_SESSION_BUS_ADDRESS": self.address},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        if self.receiver.stdout.readline().strip() != "ready":
+            self.close()
+            raise Fail("the notification receiver did not start")
+
+    def notices(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines() if line]
+
+    def close(self):
+        for process in (self.receiver, self.daemon):
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+BIDI = {chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))}
+
+
+def clean(text):
+    return not any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch in BIDI for ch in text)
+
+
+def program_notice(bus):
+    def run(win):
+        pane = shell_ready(win)
+        click_output(win, 0)
+        problems = []
+
+        def waiting():
+            return first_row_state(win) == "waiting"
+
+        def send(script):
+            to_shell(win, pane, script.encode() + b"\r")
+
+        def answer(label):
+            win.type("x")
+            win.key("BackSpace")
+            if not wait_for(lambda: not waiting(), CLEAR_SECONDS):
+                problems.append(
+                    f"{label}: a key typed into the pane did not clear needs you within {CLEAR_SECONDS:g} s"
+                )
+
+        def notified(label, script, good):
+            """Sends `script`; wants "waiting" and exactly one new notice that `good(notice)` accepts."""
+            count = len(bus.notices())
+            send(script)
+            shown = wait_for(waiting, NOTICE_SECONDS)
+            wait_for(lambda: len(bus.notices()) > count, NOTICE_SECONDS)
+            time.sleep(0.5)
+            new = bus.notices()[count:]
+            if not shown:
+                problems.append(
+                    f"{label}: the side tab did not show needs you within {NOTICE_SECONDS:g} s (state {first_row_state(win)!r})"
+                )
+            if len(new) != 1 or not good(new[0]):
+                problems.append(
+                    f"{label}: expected one matching desktop notice, got {new}"
+                )
+            answer(label)
+
+        def quiet(label, script):
+            """Sends `script`; wants no notice and never "waiting" for QUIET_SECONDS."""
+            count = len(bus.notices())
+            send(script)
+            states = []
+            end = time.monotonic() + QUIET_SECONDS
+            while time.monotonic() < end:
+                states.append(first_row_state(win))
+                time.sleep(0.3)
+            new = bus.notices()[count:]
+            if "waiting" in states or new:
+                problems.append(
+                    f"{label}: expected nothing shown, got states {sorted(set(map(str, states)))} and notices {new}"
+                )
+
+        notified(
+            "a OSC 9", r"printf '\e]9;n12-hello\a'", lambda n: n["body"] == "n12-hello"
+        )
+        notified(
+            "b OSC 777",
+            r"printf '\e]777;notify;n12-title;n12-body\a'",
+            lambda n: n["summary"] == "n12-title" and n["body"] == "n12-body",
+        )
+        quiet("c progress", r"printf '\e]9;4;1;50\a'")
+        quiet("d not UTF-8", r"printf '\e]9;\xff\xfe\a'")
+        quiet("d oversized", r"""printf '\e]9;%s\a' "$(printf 'x%.0s' $(seq 5000))" """)
+        if win.process.poll() is not None:
+            problems.append("d: the window exited")
+        else:
+            count = len(blocks(win, pane))
+            send("echo n12-alive")
+            ran = wait_for(
+                lambda: any(
+                    (b.get("output") or "").strip() == "n12-alive"
+                    for b in blocks(win, pane)[count:]
+                ),
+                RUN_SECONDS,
+            )
+            if not ran:
+                problems.append(
+                    "d: after them `echo n12-alive` did not print n12-alive"
+                )
+        notified(
+            "e cleaned",
+            r"printf '\e]9;n12-clean\342\200\256\342\201\246\a'",
+            lambda n: (
+                "n12-clean" in n["body"] and clean(n["body"]) and clean(n["summary"])
+            ),
+        )
+        notified(
+            "f1 masked environment secret",
+            "printf '\\e]9;%s\\a' \"$N12_TEST_TOKEN\"",
+            lambda n: (
+                n["body"] == "*" * len(N12_ENV_SECRET)
+                and N12_ENV_SECRET not in json.dumps(n)
+            ),
+        )
+        notified(
+            "f2 masked secret pattern",
+            r"printf '\e]9;" + PATTERN_SECRET + r"\a'",
+            lambda n: (
+                n["body"] == "*" * len(PATTERN_SECRET)
+                and PATTERN_SECRET not in json.dumps(n)
+            ),
+        )
+        check_n12(problems)
+
+    return run
+
+
+def program_notice_quiet(bus):
+    """N12 g: with notify_after_seconds 0 the tab still shows needs you, and no desktop notice goes out."""
+
+    def run(win):
+        pane = shell_ready(win)
+        count = len(bus.notices())
+        to_shell(win, pane, rb"printf '\e]9;n12-quiet\a'" + b"\r")
+        shown = wait_for(lambda: first_row_state(win) == "waiting", NOTICE_SECONDS)
+        time.sleep(CLEAR_SECONDS)
+        new = bus.notices()[count:]
+        problems = []
+        if not shown:
+            problems.append(
+                f"g: with notify_after_seconds 0 the side tab should still show needs you (state {first_row_state(win)!r})"
+            )
+        if new:
+            problems.append(
+                f"g: with notify_after_seconds 0 no desktop notice should go out (got {new})"
+            )
+        GATHERED.extend(problems)
+
+    return run
+
+
+GATHERED = []
+
+
+def check_n12(problems):
+    GATHERED.extend(problems)
+
+
+def program_notices():
+    try:
+        bus = NoticeBus()
+    except (Fail, OSError) as error:
+        check("N12", False, f"the private notification bus did not start: {error}")
+        return
+    try:
+        env = {
+            "DBUS_SESSION_BUS_ADDRESS": bus.address,
+            "N12_TEST_TOKEN": N12_ENV_SECRET,
+        }
+        side_tabs = config_writer(extra="  <tab_style>vertical</tab_style>\n")
+        quiet = config_writer(
+            extra="  <tab_style>vertical</tab_style>\n  <notify_after_seconds>0</notify_after_seconds>\n"
+        )
+        for config, step in (
+            (side_tabs, program_notice(bus)),
+            (quiet, program_notice_quiet(bus)),
+        ):
+            if not with_window(config, step, env):
+                GATHERED.append("a window did not start")
+    finally:
+        bus.close()
+    check("N12", not GATHERED, "; ".join(GATHERED))
+
+
 # ---------------------------------------------------------------- the windows
 
 
@@ -820,8 +1091,9 @@ def config_writer(panes="1", extra=""):
     return write
 
 
-def with_window(config, step):
-    """Runs `step(win)` in a fresh window written by `config`; False when the window did not start."""
+def with_window(config, step, extra_env=None):
+    """Runs `step(win)` in a fresh window written by `config` (and `extra_env` added to its environment); False when
+    the window did not start."""
     work = Path(tempfile.mkdtemp(prefix="boltty-minor-"))
     try:
         try:
@@ -830,7 +1102,11 @@ def with_window(config, step):
                 APP,
                 {},
                 fault=FAULT,
-                extra_env={"SHELL": "/bin/bash", "PATH": FIXED_PATH},
+                extra_env={
+                    "SHELL": "/bin/bash",
+                    "PATH": FIXED_PATH,
+                    **(extra_env or {}),
+                },
                 keep=KEEP,
                 config_file=config,
             )
@@ -882,6 +1158,11 @@ def main():
         config_error_fix()
     if not ONLY or ONLY == "N11":
         shell_folder_cleanup()
+    if not ONLY or ONLY == "N12":
+        try:
+            program_notices()
+        except (Fail, KeyError, IndexError, TypeError, ValueError) as error:
+            check("N12", False, f"stopped: {error!r}")
     wanted = [n for n in NAMES if not ONLY or n == ONLY]
     passed = all(results.get(n) for n in wanted)
     print("PASS" if passed else "FAIL")

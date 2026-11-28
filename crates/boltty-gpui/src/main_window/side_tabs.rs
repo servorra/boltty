@@ -103,6 +103,8 @@ pub(super) struct PaneLook {
     bell: bool,
     /// The program draws on the alternate screen (an editor, a pager, htop).
     alternate: bool,
+    /// Bells rung and notifications sent by the program so far (the server's count).
+    attention: u64,
 }
 
 /// Replaces every control character, and every bidirectional embedding, override or isolate, by U+FFFD: text from a
@@ -175,6 +177,10 @@ pub(super) fn read_pane_look(
         alternate: input
             .as_ref()
             .is_some_and(|reply| reply["alternate_screen"] == true),
+        attention: input
+            .as_ref()
+            .and_then(|reply| reply["attention"].as_u64())
+            .unwrap_or(0),
     }
 }
 
@@ -241,7 +247,7 @@ fn agent_tool<'a>(program: &str, tools: &'a [AgentTool]) -> Option<&'a AgentTool
 }
 
 /// A tab's state from its pane's look and its newest finished command block. "Needs you" (waiting) is a bell the
-/// program rang and no key has answered yet, or a program on the normal screen that waits for input (`cat`, a
+/// program rang or a notification it sent (OSC 9 or 777) that no key has answered yet (`called`), or a program on the normal screen that waits for input (`cat`, a
 /// question, an agent's prompt). A full-screen program sits waiting for keys whenever it is idle (vim in normal
 /// mode, less, htop), so it needs you only when it rings the bell; the planted fault `idle-needs-you` counts its
 /// idle wait as before.
@@ -250,11 +256,12 @@ pub(super) fn state_of(
     last: Option<&(String, i64)>,
     tools: &[AgentTool],
     idle_needs_you: bool,
+    called: bool,
 ) -> RowState {
     if look.input.as_deref() == Some("exited") {
         return RowState::Quiet;
     }
-    if look.bell {
+    if called {
         return RowState::Waiting;
     }
     if !look.at_shell {
@@ -421,15 +428,23 @@ impl MainWindow {
         let Some(look) = self.status.side.get(&group.focus) else {
             return RowState::Quiet;
         };
-        let last = self
-            .panes
-            .get(&group.focus)
-            .and_then(|pane| pane.0.read(cx).last_finished());
+        let pane = self.panes.get(&group.focus).map(|pane| pane.0.read(cx));
+        let last = pane.and_then(|pane| pane.last_finished());
+        let faults = self.kit.record().faults();
+        // A bell or notification no key typed into the pane has answered. The planted fault ignores notifications:
+        // only the server's own bell flag counts then.
+        let called = match pane {
+            Some(pane) if !faults.program_notice_ignored() => {
+                pane.attention_unanswered(look.attention)
+            }
+            _ => look.bell,
+        };
         state_of(
             look,
             last.as_ref(),
             &self.agent_programs,
-            self.kit.record().faults().idle_needs_you(),
+            faults.idle_needs_you(),
+            called,
         )
     }
 
@@ -1026,39 +1041,57 @@ mod tests {
     fn states_follow_the_program_and_the_last_block() {
         let tools = [tool("pi", "/tmp/fake/pi")];
         let at_prompt = look(Some("bash"), true, "waiting", true);
-        assert_eq!(state_of(&at_prompt, None, &tools, false), RowState::Quiet);
         assert_eq!(
-            state_of(&at_prompt, Some(&("false".into(), 1)), &tools, false),
+            state_of(&at_prompt, None, &tools, false, false),
+            RowState::Quiet
+        );
+        assert_eq!(
+            state_of(&at_prompt, Some(&("false".into(), 1)), &tools, false, false),
             RowState::Failed(1)
         );
         assert_eq!(RowState::Failed(1).label(), "exit 1");
         assert_eq!(
-            state_of(&at_prompt, Some(&("true".into(), 0)), &tools, false),
+            state_of(&at_prompt, Some(&("true".into(), 0)), &tools, false, false),
             RowState::Quiet
         );
         assert_eq!(
-            state_of(&at_prompt, Some(&("pi --run x".into(), 0)), &tools, false),
+            state_of(
+                &at_prompt,
+                Some(&("pi --run x".into(), 0)),
+                &tools,
+                false,
+                false
+            ),
             RowState::Done
         );
         let cat = look(Some("cat"), false, "waiting", true);
-        assert_eq!(state_of(&cat, None, &tools, false), RowState::Waiting);
+        assert_eq!(
+            state_of(&cat, None, &tools, false, false),
+            RowState::Waiting
+        );
         assert_eq!(RowState::Waiting.label(), "needs you");
         // A full-screen program waiting for keys is idle, not asking; its bell asks.
         let vim = PaneLook {
             alternate: true,
             ..look(Some("nvim"), false, "waiting", true)
         };
-        assert_eq!(state_of(&vim, None, &tools, false), RowState::Working);
-        assert_eq!(state_of(&vim, None, &tools, true), RowState::Waiting);
-        let rang = PaneLook {
-            bell: true,
-            ..look(Some("sleep"), false, "running", false)
-        };
-        assert_eq!(state_of(&rang, None, &tools, false), RowState::Waiting);
+        assert_eq!(
+            state_of(&vim, None, &tools, false, false),
+            RowState::Working
+        );
+        assert_eq!(state_of(&vim, None, &tools, true, false), RowState::Waiting);
+        let rang = look(Some("sleep"), false, "running", false);
+        assert_eq!(
+            state_of(&rang, None, &tools, false, true),
+            RowState::Waiting
+        );
         let busy = look(Some("sleep"), false, "running", false);
-        assert_eq!(state_of(&busy, None, &tools, false), RowState::Working);
+        assert_eq!(
+            state_of(&busy, None, &tools, false, false),
+            RowState::Working
+        );
         let gone = look(Some("sleep"), false, "exited", false);
-        assert_eq!(state_of(&gone, None, &tools, false), RowState::Quiet);
+        assert_eq!(state_of(&gone, None, &tools, false, false), RowState::Quiet);
     }
 
     #[test]

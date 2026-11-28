@@ -1,0 +1,639 @@
+#!/usr/bin/env python3
+"""Gate for the Settings window's layout after Marc's Y26 (2026-11-25): the structure of the approved mockup
+(mockups/settings-approved-2026-11-04.html) with today's seven pages, dimmed
+behind (Y31), and scaled down in narrow windows.
+
+Usage: gate_settings_layout.py [--app PATH] [--fault NAME] [--keep] [--only L1|L2|...]
+
+Runs boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) under Xvfb at scale 1 (device px =
+logical px) in the side tabs harness, window 1200 x 800, one pane, top tabs. Boxes come from the control record
+(scripts/window-chrome/RECORD.md); pixels from a screenshot.
+
+Sources of the numbers, in this order (the maintainer's rule: the mockup only where the rulebook gives no value):
+  [R]  the design rulebook, ~/git/agent-briefs/2026-11-16-boltty-design-rulebook.md: margin 12 around the panel
+       (amendments, "Settings window sizes"); h_dialog_header 44; icons 16 in rows; hairline one device pixel.
+  [M]  the approved mockup: the panel 780 x 600; the left section list 200 wide with the heading "Settings", its
+       items 32 high; a title bar with the page's name and a Close button; one setting per row, at least 64 high, a 1 px divider between rows of a group; a
+       footer "Changes apply and save as you go." with an "Open settings file" button.
+  [Y]  Marc's decisions: Y26 the mockup's structure, Y31 a dim layer over the window behind Settings that closes it
+       on a click outside; the plan: descriptions wrap rather than being cut, the panel scales down. Y36
+       (decided 2026-11-25 on Marc's instruction): the mockup's 780 x 600 panel and 32 px section items,
+       since the rulebook's 704 and 24 were made for the earlier card layout.
+
+Record contract (the window writes these; to go into RECORD.md with the rebuild). Screen "settings" as today, plus:
+  - each page in the section list: a control, kind list-row, group "settings-pages", axis vertical, label the page's
+    name, checked on the open page, with its icon measured ("icon" not null);
+  - landmarks: settings-nav (the section list's column), settings-nav-heading (with "text"), settings-title (the
+    title bar's page name, with "text"), settings-row (each setting's row, index in reading order on the open page),
+    settings-divider (each divider line, index in reading order), settings-row-description (each row's description
+    text box, index as its row), settings-footer (with "text"), settings-scrim (the dim layer; [0,0,0,0] while
+    Settings is closed); settings-panel and settings-header as today;
+  - controls: the Close button, kind icon-button, label "Close", in the header; the footer's button, kind button,
+    label "Open settings file".
+
+Expected results, fixed before the run (W x H the window's size):
+  L1 panel-place [M][R][Y36]: from the gear, with Ctrl+, and from the palette, and on each of the 7 pages,
+     settings-panel is the same box: 780 wide, min(600, H - 24) high, centred (left = (W - 780) / 2, top =
+     (H - height) / 2, each rounded either way).
+  L2 section-list [M]: settings-nav is 200 wide (+-1) at the panel's left edge, as high as the panel; it holds
+     settings-nav-heading with text "Settings" above 7 list-row items labelled General, Appearance, Terminal, Editor,
+     Agents, History, Keys, top to bottom, each 32 high [M][Y36], each with a 16 x 16 icon [R], the open page's checked;
+     a click on "Keys" opens that page within 2 s (the settings line's "page" is "Keys", its item checked).
+  L3 title-close [M]: settings-title's text is the open page's name (General when opened, Keys after L2's click);
+     settings-header is 44 high [R]; an icon-button "Close" lies inside it; a click on it closes Settings within 2 s.
+  L4 rows [M]: on General, at least 3 settings-row boxes, each at least 64 high, inside the panel right of the
+     section list; between each two rows of a group (no settings-group-label between them) exactly one
+     settings-divider, 1 high [R], at least 90 % of the row's width.
+  L5 footer [M]: settings-footer lies at the bottom of the content column, its text "Changes apply and save as you
+     go.", and a button "Open settings file" inside it; a click on it shows an editor pane (an "editor-pane"
+     landmark with an area) within 3 s.
+  L6 scrim [Y31]: with Settings open, settings-scrim covers the window ([0, 0, W, H]); the mean brightness of a
+     100 x 100 patch outside the panel (the pane filled with white lines first) is at most 85 % of what it was with
+     Settings closed; a click on the scrim 40 px left of the panel closes Settings within 2 s, and the scrim's box
+     is then [0,0,0,0].
+  L7 descriptions-wrap [Y]: every settings-row-description on General lies wholly inside its row; after the window
+     is made 640 x 480, every one still does, and at least one is taller than before (it wrapped, not cut).
+  L8 narrow-window [R][Y]: in a 640 x 480 window settings-panel lies wholly inside the window at least 12 from
+     every edge [R margin], is narrower than 780, and the section list is still 200 wide; the 7 items still show.
+
+Prints one "PASS Ln name" or "FAIL Ln name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
+(a boltty-gpui built with the control-faults feature, see control_record.rs), each failing its check:
+  settings-moves L1, nav-drops-page L2, close-button-dead L3, rows-no-dividers L4, open-settings-file-dead L5,
+  scrim-click-ignored L6, descriptions-cut L7, settings-fixed-size L8.
+"""
+
+import itertools
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent / "side-tabs"))
+sys.path.insert(0, str(HERE.parent / "window-chrome"))
+from chrome_harness import Fail, until
+from side_window import SideWindow
+
+ARGS = sys.argv[1:]
+
+
+def arg(name, default=None):
+    return ARGS[ARGS.index(name) + 1] if name in ARGS else default
+
+
+APP = Path(
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+).resolve()
+FAULT = arg("--fault")
+KEEP = "--keep" in ARGS
+ONLY = arg("--only")
+
+PANEL_WIDTH, PANEL_MAX_HEIGHT = 780, 600  # [M], Y36
+PANEL_MARGIN = 12  # [R]
+HEADER_HEIGHT = 44  # [R] h_dialog_header
+NAV_WIDTH = 200  # [M]
+NAV_ITEM_HEIGHT = 32  # [M], Y36
+ICON = 16  # [R] icons in rows
+ROW_MIN_HEIGHT = 64  # [M]
+HAIRLINE = 1  # [R] at scale 1
+PAGES = ["General", "Appearance", "Terminal", "Editor", "Agents", "History", "Keys"]
+FOOTER_TEXT = "Changes apply and save as you go."  # [M]
+OPEN_FILE = "Open settings file"  # [M]
+DIM_MAX = 0.85  # [Y31] the patch's brightness with Settings open, at most this share of it closed
+NARROW = (640, 480)
+LIVE_SECONDS = 2.0
+EDITOR_SECONDS = 3.0
+SETTLE_SECONDS = 1.0
+
+NAMES = {
+    "L1": "panel-place",
+    "L2": "section-list",
+    "L3": "title-close",
+    "L4": "rows",
+    "L5": "footer",
+    "L6": "scrim",
+    "L7": "descriptions-wrap",
+    "L8": "narrow-window",
+}
+
+results = {}
+
+
+def check(number, passed, why=""):
+    results[number] = passed
+    print(
+        f"PASS {number} {NAMES[number]}"
+        if passed
+        else f"FAIL {number} {NAMES[number]}: {why}",
+        flush=True,
+    )
+
+
+def wait_for(test, seconds):
+    try:
+        until(test, "condition", timeout=seconds)
+        return True
+    except Fail:
+        return False
+
+
+# ---------------------------------------------------------------- reading the record
+
+
+def shown(box):
+    return bool(box) and box[2] > 0 and box[3] > 0
+
+
+def inside(box, area, margin=0):
+    return (
+        box[0] >= area[0] + margin
+        and box[1] >= area[1] + margin
+        and box[0] + box[2] <= area[0] + area[2] - margin
+        and box[1] + box[3] <= area[1] + area[3] - margin
+    )
+
+
+def near(a, b, tolerance=1):
+    return abs(a - b) <= tolerance
+
+
+def settings_line(win):
+    return win.screen("settings")
+
+
+def is_open(win):
+    line = settings_line(win)
+    return bool(line and line.get("controls"))
+
+
+def page(win):
+    line = settings_line(win)
+    return line.get("page") if line and line.get("controls") else None
+
+
+def controls(win):
+    line = settings_line(win)
+    return line.get("controls", []) if line else []
+
+
+def control(win, kind, label, group=None):
+    return next(
+        (
+            c
+            for c in controls(win)
+            if c.get("kind") == kind
+            and c.get("label") == label
+            and (group is None or c.get("group") == group)
+        ),
+        None,
+    )
+
+
+def nav_items(win):
+    """The section list's items, top to bottom."""
+    items = [
+        c
+        for c in controls(win)
+        if c.get("kind") == "list-row" and c.get("group") == "settings-pages"
+    ]
+    return sorted(items, key=lambda c: c["box"][1])
+
+
+def landmark(win, name, index=0):
+    return win.landmark_lines(name).get(index) or {}
+
+
+def landmarks(win, name):
+    """{index: line} of landmark `name` with an area, in index order."""
+    return {
+        index: line
+        for index, line in sorted(win.landmark_lines(name).items())
+        if shown(line.get("box"))
+    }
+
+
+def panel(win):
+    return landmark(win, "settings-panel").get("box")
+
+
+# ---------------------------------------------------------------- acting
+
+
+def open_with_gear(win):
+    gear = next(
+        (c for c in win.screen("main-window")["controls"] if c.get("id") == 3), None
+    )
+    if gear is None:
+        raise Fail("no gear (main-window control 3)")
+    win.click_box(gear["box"])
+    win.away()
+    if not wait_for(lambda: is_open(win), LIVE_SECONDS):
+        raise Fail("the gear did not open Settings")
+    time.sleep(0.5)
+
+
+def close(win):
+    for _ in range(2):
+        if not is_open(win):
+            break
+        win.key("Escape")
+        wait_for(lambda: not is_open(win), LIVE_SECONDS)
+    win.away()
+
+
+def go_to(win, name):
+    """Opens page `name` from the section list (or, while there is none, from today's page segments)."""
+    item = next((c for c in nav_items(win) if c.get("label") == name), None) or control(
+        win, "segment", name, "settings-pages"
+    )
+    if item is None:
+        raise Fail(f"no section-list item {name!r}")
+    win.click_box(item["box"])
+    win.away()
+    if not wait_for(lambda: page(win) == name, LIVE_SECONDS):
+        raise Fail(f"a click on {name!r} did not open that page (page {page(win)!r})")
+    time.sleep(0.4)
+
+
+def expected_panel(width, height):
+    panel_height = min(PANEL_MAX_HEIGHT, height - 2 * PANEL_MARGIN)
+    return (
+        (width - PANEL_WIDTH) / 2,
+        (height - panel_height) / 2,
+        PANEL_WIDTH,
+        panel_height,
+    )
+
+
+def resize(win, width, height):
+    win.x("windowsize", "--sync", win.wid, str(width), str(height))
+    time.sleep(SETTLE_SECONDS)
+
+
+def brightness(win, box):
+    x, y, w, h = (int(v) for v in box)
+    return float(np.asarray(win.shot("patch"))[y : y + h, x : x + w].mean())
+
+
+# ---------------------------------------------------------------- the checks
+
+
+def panel_place(win):
+    seen = []
+    open_with_gear(win)
+    seen.append(("the gear", panel(win)))
+    for name in PAGES:
+        go_to(win, name)
+        seen.append((f"page {name}", panel(win)))
+    close(win)
+    win.key("ctrl+comma")
+    wait_for(lambda: is_open(win), LIVE_SECONDS)
+    time.sleep(0.5)
+    seen.append(("Ctrl+,", panel(win)))
+    close(win)
+    win.key("ctrl+shift+p")
+    time.sleep(0.5)
+    win.type("settings")
+    time.sleep(0.5)
+    win.key("Return")
+    wait_for(lambda: is_open(win), LIVE_SECONDS)
+    time.sleep(0.5)
+    seen.append(("the palette", panel(win)))
+    close(win)
+    want = expected_panel(win.pw, win.ph)
+    wrong = [
+        (how, box)
+        for how, box in seen
+        if not box or not all(near(a, b) for a, b in zip(box, want))
+    ]
+    check(
+        "L1",
+        not wrong,
+        f"the panel should be {[round(v, 1) for v in want]} each time; different: {wrong}",
+    )
+
+
+def section_list(win):
+    open_with_gear(win)
+    problems = []
+    box, nav = panel(win), landmark(win, "settings-nav").get("box")
+    if not shown(nav):
+        problems.append("no settings-nav landmark")
+    elif not (
+        near(nav[2], NAV_WIDTH) and near(nav[0], box[0]) and near(nav[3], box[3], 2)
+    ):
+        problems.append(
+            f"settings-nav {nav} should be {NAV_WIDTH} wide at the panel's left edge, panel high (panel {box})"
+        )
+    heading = landmark(win, "settings-nav-heading")
+    if heading.get("text") != "Settings":
+        problems.append(
+            f"the section list's heading should be 'Settings' (observed {heading.get('text')!r})"
+        )
+    items = nav_items(win)
+    labels = [c.get("label") for c in items]
+    if labels != PAGES:
+        problems.append(
+            f"the section list should hold {PAGES} top to bottom (observed {labels})"
+        )
+    for item in items:
+        icon = item.get("icon")
+        if not near(item["box"][3], NAV_ITEM_HEIGHT) or not (
+            icon and near(icon[2], ICON) and near(icon[3], ICON)
+        ):
+            problems.append(
+                f"item {item.get('label')!r}: box {item['box']} should be {NAV_ITEM_HEIGHT} high with a "
+                f"{ICON} x {ICON} icon (icon {icon})"
+            )
+    checked = [c.get("label") for c in items if c.get("checked")]
+    if items and checked != [page(win)]:
+        problems.append(
+            f"the checked item should be the open page {page(win)!r} (checked {checked})"
+        )
+    if items and not problems:
+        keys = next(c for c in items if c.get("label") == "Keys")
+        win.click_box(keys["box"])
+        win.away()
+        if not wait_for(
+            lambda: (
+                page(win) == "Keys"
+                and [c.get("label") for c in nav_items(win) if c.get("checked")]
+                == ["Keys"]
+            ),
+            LIVE_SECONDS,
+        ):
+            problems.append(f"a click on 'Keys' should open Keys (page {page(win)!r})")
+    close(win)
+    check("L2", not problems, "; ".join(problems))
+
+
+def title_close(win):
+    open_with_gear(win)
+    problems = []
+    title = landmark(win, "settings-title")
+    if title.get("text") != page(win):
+        problems.append(
+            f"the title should be the page's name {page(win)!r} (observed {title.get('text')!r})"
+        )
+    header = landmark(win, "settings-header").get("box")
+    if not header or not near(header[3], HEADER_HEIGHT):
+        problems.append(
+            f"settings-header should be {HEADER_HEIGHT} high (observed {header})"
+        )
+    button = control(win, "icon-button", "Close")
+    if button is None or not header or not inside(button["box"], header):
+        problems.append(
+            f"an icon-button 'Close' should lie in the header (observed {button and button['box']})"
+        )
+    else:
+        win.click_box(button["box"])
+        win.away()
+        if not wait_for(lambda: not is_open(win), LIVE_SECONDS):
+            problems.append(
+                f"a click on Close did not close Settings within {LIVE_SECONDS:g} s"
+            )
+    close(win)
+    check("L3", not problems, "; ".join(problems))
+
+
+def rows(win):
+    open_with_gear(win)
+    go_to(win, "General")
+    problems = []
+    box, nav = panel(win), landmark(win, "settings-nav").get("box")
+    content = (
+        [nav[0] + nav[2], box[1], box[0] + box[2] - nav[0] - nav[2], box[3]]
+        if shown(nav)
+        else box
+    )
+    found = [line["box"] for line in landmarks(win, "settings-row").values()]
+    if len(found) < 3:
+        problems.append(
+            f"{len(found)} settings-row landmarks on General (want 3 or more)"
+        )
+    for row in found:
+        if row[3] < ROW_MIN_HEIGHT or not inside(row, content):
+            problems.append(
+                f"row {row} should be at least {ROW_MIN_HEIGHT} high and inside the content {content}"
+            )
+    labels = [line["box"] for line in landmarks(win, "settings-group-label").values()]
+    dividers = [line["box"] for line in landmarks(win, "settings-divider").values()]
+    ordered = sorted(found, key=lambda b: b[1])
+    for upper, lower in itertools.pairwise(ordered):
+        if any(upper[1] < label[1] < lower[1] for label in labels):
+            continue
+        between = [
+            d
+            for d in dividers
+            if upper[1] < d[1] <= lower[1]
+            and d[3] == HAIRLINE
+            and d[2] >= 0.9 * upper[2]
+        ]
+        if len(between) != 1:
+            problems.append(
+                f"between rows {upper} and {lower}: {len(between)} dividers 1 high and 90 % wide (want 1)"
+            )
+    close(win)
+    check("L4", not problems, "; ".join(problems[:4]))
+
+
+def footer(win):
+    open_with_gear(win)
+    problems = []
+    foot = landmark(win, "settings-footer")
+    box = panel(win)
+    if foot.get("text") != FOOTER_TEXT:
+        problems.append(
+            f"settings-footer's text should be {FOOTER_TEXT!r} (observed {foot.get('text')!r})"
+        )
+    elif not near(foot["box"][1] + foot["box"][3], box[1] + box[3], 2):
+        problems.append(
+            f"the footer {foot['box']} should end at the panel's bottom {box}"
+        )
+    button = control(win, "button", OPEN_FILE)
+    if (
+        button is None
+        or not shown(foot.get("box"))
+        or not inside(button["box"], foot["box"])
+    ):
+        problems.append(
+            f"a button {OPEN_FILE!r} should lie in the footer (observed {button and button['box']})"
+        )
+    else:
+        win.click_box(button["box"])
+        win.away()
+        if not wait_for(lambda: landmarks(win, "editor-pane"), EDITOR_SECONDS):
+            problems.append(
+                f"{OPEN_FILE!r} showed no editor pane within {EDITOR_SECONDS:g} s"
+            )
+    close(win)
+    check("L5", not problems, "; ".join(problems))
+
+
+def scrim(win):
+    win.send(
+        0,
+        "clear; for i in $(seq 40); do printf '\\033[107m%200s\\033[0m\\n' ''; done\r",
+    )
+    time.sleep(1.5)
+    want = expected_panel(win.pw, win.ph)
+    patch = [int(want[0]) - 140, int(win.ph / 2) - 50, 100, 100]
+    before = brightness(win, patch)
+    open_with_gear(win)
+    problems = []
+    layer = landmark(win, "settings-scrim").get("box")
+    if layer != [0, 0, win.pw, win.ph]:
+        problems.append(
+            f"settings-scrim should be [0, 0, {win.pw}, {win.ph}] (observed {layer})"
+        )
+    after = brightness(win, patch)
+    if not after <= DIM_MAX * before:
+        problems.append(
+            f"the patch {patch} outside the panel should dim to at most {DIM_MAX:.0%} (brightness {before:.0f} -> {after:.0f})"
+        )
+    box = panel(win)
+    win.move(box[0] - 40, box[1] + box[3] / 2)
+    time.sleep(0.15)
+    win.x("click", "1")
+    time.sleep(0.3)
+    win.away()
+    if not wait_for(lambda: not is_open(win), LIVE_SECONDS):
+        problems.append(
+            f"a click on the scrim did not close Settings within {LIVE_SECONDS:g} s"
+        )
+    elif shown(landmark(win, "settings-scrim").get("box")):
+        problems.append(
+            f"the scrim stays after Settings closed ({landmark(win, 'settings-scrim').get('box')})"
+        )
+    close(win)
+    check("L6", not problems, "; ".join(problems))
+
+
+def descriptions(win):
+    """{index: (description box, row box)} on the open page."""
+    rows_by_index = {
+        i: line["box"] for i, line in landmarks(win, "settings-row").items()
+    }
+    return {
+        i: (line["box"], rows_by_index.get(i))
+        for i, line in landmarks(win, "settings-row-description").items()
+    }
+
+
+def descriptions_wrap(win):
+    open_with_gear(win)
+    go_to(win, "General")
+    problems = []
+    wide = descriptions(win)
+    if not wide:
+        problems.append("no settings-row-description landmarks on General")
+    resize(win, *NARROW)
+    narrow = descriptions(win)
+    for label, found in (("wide", wide), ("narrow", narrow)):
+        for i, (text, row) in found.items():
+            if not row or not inside(text, row):
+                problems.append(
+                    f"{label}: description {i} {text} is not inside its row {row}"
+                )
+    if wide and not any(i in wide and narrow[i][0][3] > wide[i][0][3] for i in narrow):
+        problems.append("in the narrow window no description grew taller: none wrapped")
+    resize(win, win.pw, win.ph)
+    close(win)
+    check("L7", not problems, "; ".join(problems[:4]))
+
+
+def narrow_window(win):
+    resize(win, *NARROW)
+    open_with_gear(win)
+    problems = []
+    box = panel(win)
+    area = [0, 0, *NARROW]
+    if not box or not inside(box, area, PANEL_MARGIN) or box[2] >= PANEL_WIDTH:
+        problems.append(
+            f"in a {NARROW[0]} x {NARROW[1]} window the panel {box} should lie {PANEL_MARGIN} or more inside every "
+            f"edge and be narrower than {PANEL_WIDTH}"
+        )
+    nav = landmark(win, "settings-nav").get("box")
+    if not shown(nav) or not near(nav[2], NAV_WIDTH):
+        problems.append(
+            f"the section list should stay {NAV_WIDTH} wide (observed {nav})"
+        )
+    labels = [c.get("label") for c in nav_items(win)]
+    if labels != PAGES:
+        problems.append(
+            f"the section list should still hold the 7 pages (observed {labels})"
+        )
+    close(win)
+    resize(win, win.pw, win.ph)
+    check("L8", not problems, "; ".join(problems))
+
+
+# ---------------------------------------------------------------- the windows
+
+
+def write_config(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "config.xml"
+    path.write_text(
+        '<?xml version="1.0"?>\n<boltty version="1">\n'
+        "  <new_window_panes>1</new_window_panes>\n"
+        "  <restore_layout>false</restore_layout>\n"
+        "  <tab_style>horizontal</tab_style>\n"
+        "</boltty>\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def run_window(number, step):
+    work = Path(tempfile.mkdtemp(prefix="boltty-settings-layout-"))
+    try:
+        try:
+            win = SideWindow(
+                work, APP, {}, fault=FAULT, keep=KEEP, config_file=write_config
+            )
+        except Fail as error:
+            check(number, False, f"the window did not start: {error}")
+            return
+        try:
+            until(lambda: win.screen("main-window"), "the window draws", 20)
+            time.sleep(SETTLE_SECONDS)
+            try:
+                step(win)
+            except (Fail, KeyError, IndexError, TypeError, ValueError) as error:
+                if number not in results:
+                    check(number, False, f"stopped: {error!r}")
+        finally:
+            win.close()
+    finally:
+        if not KEEP:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def main():
+    steps = {
+        "L1": panel_place,
+        "L2": section_list,
+        "L3": title_close,
+        "L4": rows,
+        "L5": footer,
+        "L6": scrim,
+        "L7": descriptions_wrap,
+        "L8": narrow_window,
+    }
+    for number, step in steps.items():
+        if not ONLY or number == ONLY:
+            run_window(number, step)
+    wanted = [n for n in NAMES if not ONLY or n == ONLY]
+    passed = all(results.get(n) for n in wanted)
+    print("PASS" if passed else "FAIL")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

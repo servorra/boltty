@@ -119,6 +119,8 @@ struct Observer {
     /// ends that line is not output.
     after_command: bool,
     prompt_waiting: bool,
+    /// Notifications the program sent (OSC 9 or OSC 777 notify), title and body, not yet taken by the tab.
+    notices: Vec<(String, String)>,
     /// The last prompt's A mark said `redraw=1`: the shell draws its prompt line again after a resize (bash's
     /// readline and zsh's line editor do, from the row the cursor is on), so a resize clears that line first.
     prompt_redraws: bool,
@@ -214,6 +216,12 @@ impl vte::Perform for Observer {
         }
     }
     fn osc_dispatch(&mut self, params: &[&[u8]], _: bool) {
+        if let Some(notice) = program_notice(params) {
+            if self.notices.len() < MAX_PENDING_NOTICES {
+                self.notices.push(notice);
+            }
+            return;
+        }
         if params.first() == Some(&b"7".as_slice()) {
             // vte splits OSC parameters at semicolons, which can also occur
             // literally in a file URL path. Reassemble only this OSC payload.
@@ -301,6 +309,8 @@ pub(crate) struct Terminal {
     /// Bells the program rang, and how many of them had rung at the last input (a key answers a bell).
     bells: Arc<AtomicU64>,
     bells_answered: u64,
+    /// Notifications the program sent since it started.
+    notices_sent: u64,
 }
 impl Terminal {
     pub fn new(rows: usize, cols: usize) -> Self {
@@ -322,7 +332,19 @@ impl Terminal {
             clipboard,
             bells,
             bells_answered: 0,
+            notices_sent: 0,
         }
+    }
+    /// The notifications the program sent since the last call, title and body, unmasked: the caller masks them.
+    pub(crate) fn take_notices(&mut self) -> Vec<(String, String)> {
+        let taken = std::mem::take(&mut self.observer.notices);
+        self.notices_sent += taken.len() as u64;
+        taken
+    }
+    /// Bells rung and notifications sent since the program started: each asks for the person at the keyboard, and
+    /// the window counts one as answered by a key typed into the pane after it.
+    pub(crate) fn attention(&self) -> u64 {
+        self.bells.load(Ordering::Acquire) + self.notices_sent
     }
     /// Input reached the program: the bells rung so far count as answered.
     pub(crate) fn note_input(&mut self) {
@@ -1148,6 +1170,40 @@ pub fn fixture() -> TerminalSnapshot {
     let mut t = Terminal::new(24, 80);
     t.feed("", "\x1b[31m█\x1b[?25l".as_bytes());
     t.snapshot()
+}
+
+/// Notifications a program may queue before the tab takes them (it takes them after every read of output).
+const MAX_PENDING_NOTICES: usize = 16;
+/// A notification's OSC payload longer than this is dropped whole: real ones are a line or two.
+const MAX_NOTICE_PAYLOAD: usize = 1000;
+/// A title or body is cut to this many characters.
+const MAX_NOTICE_CHARS: usize = 200;
+
+/// The notification an OSC sequence carries, as (title, body): OSC 9 (`9;BODY`, the title left empty) or OSC 777
+/// (`777;notify;TITLE;BODY`). None for any other OSC, for OSC 9's numbered subcommands (`9;4;...` is a progress
+/// report, and ConEmu numbers its others the same way), for text that is not UTF-8, for an oversized payload and for
+/// an empty body. Control characters and bidirectional marks are taken out, so the text cannot reorder or move what
+/// is drawn around it, and each part is cut to MAX_NOTICE_CHARS.
+fn program_notice(params: &[&[u8]]) -> Option<(String, String)> {
+    if params.iter().map(|param| param.len() + 1).sum::<usize>() > MAX_NOTICE_PAYLOAD {
+        return None;
+    }
+    let text = |parts: &[&[u8]]| -> Option<String> {
+        let joined = std::str::from_utf8(&parts.join(&b';')).ok()?.to_owned();
+        let clean: String = joined
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+            .take(MAX_NOTICE_CHARS)
+            .collect();
+        Some(clean.trim().to_owned())
+    };
+    let (title, body) = match params {
+        [b"9", first, ..] if !first.is_empty() && first.iter().all(u8::is_ascii_digit) => return None,
+        [b"9", rest @ ..] => (String::new(), text(rest)?),
+        [b"777", b"notify", title, rest @ ..] => (text(&[*title])?, text(rest)?),
+        _ => return None,
+    };
+    (!body.is_empty()).then_some((title, body))
 }
 
 /// Logical-line view of the retained grid used to carry anchors across a resize.

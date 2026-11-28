@@ -181,11 +181,23 @@ impl Drop for NotificationSlot {
     }
 }
 
-/// Best-effort desktop notification. Never includes command text or output.
-/// At most eight helpers run concurrently; excess notifications are dropped.
-/// Spawning and waiting happen off the caller's thread. Helpers get two seconds
-/// before being killed and reaped; missing helpers/session buses are nonfatal.
+/// Best-effort desktop notification for a command that ran long. Never includes command text or output.
 pub fn send_command_finished_notification(exit_code: Option<i32>) {
+    let code = exit_code.map_or_else(|| "unknown".into(), |code| code.to_string());
+    desktop_notice("Boltty".into(), format!("Command finished (exit {code})"));
+}
+
+/// Best-effort desktop notification a program in a pane asked for (OSC 9 or OSC 777). The caller passes text the
+/// server has already cleaned of control characters and masked; an empty title becomes "Boltty".
+pub fn send_program_notification(title: &str, body: &str) {
+    let title = if title.is_empty() { "Boltty" } else { title };
+    desktop_notice(title.to_owned(), body.to_owned());
+}
+
+/// Runs `notify-send`. At most eight helpers run concurrently; excess notifications are dropped. Spawning and
+/// waiting happen off the caller's thread. Helpers get two seconds before being killed and reaped; missing
+/// helpers/session buses are nonfatal. "--" ends the options, so a text starting with "-" is never one.
+fn desktop_notice(summary: String, body: String) {
     if NOTIFICATION_WORKERS
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
             (n < 8).then_some(n + 1)
@@ -199,11 +211,11 @@ pub fn send_command_finished_notification(exit_code: Option<i32>) {
         .name("boltty-notification".into())
         .spawn(move || {
             let _slot = slot;
-            let code = exit_code.map_or_else(|| "unknown".into(), |code| code.to_string());
             let Ok(mut child) = HelperCommand::new("notify-send")
                 .arg("--app-name=Boltty")
-                .arg("Boltty")
-                .arg(format!("Command finished (exit {code})"))
+                .arg("--")
+                .arg(summary)
+                .arg(body)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

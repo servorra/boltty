@@ -302,12 +302,20 @@ impl Tab {
     }
     pub fn feed(&self, command: &str, bytes: &[u8]) {
         *self.last_output.lock().unwrap() = Instant::now();
-        let (responses,starts)={
+        let (responses,starts,notices)={
             let mut terminal=self.terminal.lock().unwrap();
             let responses=terminal.feed_masked(command,bytes,&|lines,wraps,cursor|self.safety.policy.mask_lines(lines,wraps,cursor).is_ok());
-            (responses,terminal.take_command_starts())
+            (responses,terminal.take_command_starts(),terminal.take_notices())
         };
         for command in starts{self.safety.record_recent("command_run",&self.id,json!({"program":command}));}
+        // A program's notification is terminal text: masked as the screen is before the window sees it.
+        for (title, body) in notices {
+            let mask = |text: &str| if text.is_empty() { String::new() } else { self.safety.policy.text(text, true).unwrap_or_default() };
+            let body = mask(&body);
+            if !body.is_empty() {
+                self.safety.record_notice(&self.id, mask(&title), body);
+            }
+        }
         self.save_history();
         if !bytes.is_empty() {
             *self.last_output.lock().unwrap()=Instant::now();
@@ -575,6 +583,7 @@ impl Engine {
             "resize" => &["tab_id", "rows", "cols"],
             "reset" => &["tab_id", "clear"],
             "permission_get" | "terminal_cwd" | "terminal_info" => &["tab_id"],
+            "notices" => &["after"],
             "block_events" => &["tab_id", "after", "limit"],
             "permission_set" => &["tab_id", "allow_agent"],
             "agent_tool_set" => &["tab_id", "name"],
@@ -592,6 +601,9 @@ impl Engine {
         }
         if op == "look_state" {
             return Ok(self.look_state());
+        }
+        if op == "notices" {
+            return Ok(self.0.1.notices_after(optional_number(args, "after", 0, u64::MAX, 0)?));
         }
         if op == "finished_shells" {
             // Tabs whose window-started process has exited and been read to the end.

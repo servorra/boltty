@@ -41,6 +41,8 @@ struct TabObservation {
 #[derive(Default)]
 pub struct NotificationTracker {
     tabs: HashMap<String, TabObservation>,
+    /// The last program notification (OSC 9 or 777) seen, by the server's number; None before the first look.
+    notices_seen: Option<u64>,
 }
 
 impl NotificationTracker {
@@ -91,6 +93,32 @@ impl NotificationTracker {
             }
         }
         Ok(sent)
+    }
+
+    /// Reads the programs' notifications (OSC 9 and 777) the server kept since the last call and, with `send`, gives
+    /// each a desktop notice; returns how many were new. The server masked their text. The first call only notes the
+    /// newest number, so notifications sent before the window attached are not shown again.
+    pub fn poll_program_notices(&mut self, client: &boltty_api::Client, send: bool) -> Result<usize, String> {
+        let after = self.notices_seen.unwrap_or(u64::MAX);
+        let reply = client
+            .request("v3.notices", &serde_json::json!({"after": after.min(i64::MAX as u64)}), true)
+            .map_err(|e| e.message)?;
+        let last = reply["last"].as_u64().ok_or("invalid notices reply")?;
+        let first = self.notices_seen.is_none();
+        self.notices_seen = Some(last);
+        if first {
+            return Ok(0);
+        }
+        let notices = reply["notices"].as_array().map_or(&[][..], Vec::as_slice);
+        if send {
+            for notice in notices {
+                boltty_core::platform::send_program_notification(
+                    notice["title"].as_str().unwrap_or_default(),
+                    notice["body"].as_str().unwrap_or_default(),
+                );
+            }
+        }
+        Ok(notices.len())
     }
 
     /// Pure deterministic decision: does not spawn helpers or read a clock.
