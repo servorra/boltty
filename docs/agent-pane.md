@@ -43,7 +43,10 @@ its terminal screen. A strip over the pane names the tool, the pane's branch or 
   never takes the keyboard from the prompt box under the rows.
 - The prompt box holds several lines: Shift+Enter starts a new one, Enter sends. A prompt sent while the agent's turn
   runs waits and goes out when the turn ends.
-- **Terminal** shows the whole transcript as plain text.
+- **Terminal** shows the whole transcript as plain text. Select it with the mouse and copy with Ctrl+Shift+C, or
+  copy all of it with **Copy all**.
+- An open tool row shows the tool's output in the terminal font, masked like everything else an agent shows: the
+  first 200 lines, then **Show N more lines**.
 - Post-AI mode shows the pane's terminal and nothing of the agent.
 
 ## Questions from an agent's permission hook

@@ -904,8 +904,13 @@ def b11():
 
 
 def read_clipboard(view, name):
-    """What the window's clipboard holds, pasted into `cat` in the harness's second tab: Ctrl+Tab to it, `cat >
-    ~/<name>` typed through the owner API, Ctrl+Shift+V, two Ctrl+D. None when nothing was written."""
+    """What the window's clipboard holds, pasted into `cat` in the harness's second tab: Ctrl+Tab to it, the reader
+    typed through the owner API, Ctrl+Shift+V. None when nothing was written.
+
+    The reader turns ICANON and echo off, because the Editor input takes a paste meant for a cooked read with echo
+    on, and steps aside for a raw reader whose program is not on `line_input_programs`. With MIN 0 and TIME 30, a
+    read that waits 3 s for a byte returns nothing, so `cat` ends 3 s after the paste. The tty is restored and a
+    second file marks that the reader finished."""
     path = view.win.work / "home" / name
     path.unlink(missing_ok=True)
     tabs = [t["tab_id"] for t in view.win.owner.call(1, "list_tabs")["tabs"]]
@@ -918,13 +923,12 @@ def read_clipboard(view, name):
     def send(data):
         view.win.owner.call(3, "input", tab_id=other, data=base64.b64encode(data).decode())
 
-    send(f"cat > ~/{name}\r".encode())
+    done = path.with_name(name + ".done")
+    done.unlink(missing_ok=True)
+    send(f"stty -icanon -echo min 0 time 30; cat > ~/{name}; stty sane; touch ~/{name}.done\r".encode())
     time.sleep(0.8)
     view.win.key("ctrl+shift+v")
-    time.sleep(0.6)
-    send(b"\x04\x04")
-    wait_for(lambda: path.exists() and path.stat().st_size > 0, 3)
-    time.sleep(0.3)
+    wait_for(done.exists, 10)
     view.win.key("ctrl+Tab")
     time.sleep(0.8)
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else None

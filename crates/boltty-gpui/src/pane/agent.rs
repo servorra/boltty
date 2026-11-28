@@ -14,7 +14,7 @@
 //! In Post-AI mode the pane shows its terminal again and nothing of the agent.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicU32, Ordering},
 };
 
@@ -24,7 +24,8 @@ use boltty_state::{
     command_input::LineEdit,
 };
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use serde_json::json;
@@ -34,6 +35,7 @@ use crate::{
     agent_link::AgentUpdate,
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
+    grid_element::colour,
     tokens as t,
 };
 
@@ -42,6 +44,7 @@ const SCREEN: &str = "main-window";
 const TURN_GROUP: Group = Group::vertical("agent-turn");
 const ASK_GROUP: Group = Group::horizontal("agent-ask");
 pub const STRIP_GROUP: Group = Group::horizontal("agent-strip");
+const TERMINAL_GROUP: Group = Group::horizontal("agent-terminal");
 /// Control ids: each agent pane takes a block of its own, so two agent panes never share one.
 const IDS_PER_PANE: u32 = 1000;
 static NEXT_IDS: AtomicU32 = AtomicU32::new(30_000);
@@ -50,6 +53,7 @@ const FIRST_TOOL_ID: u32 = 1;
 const FIRST_OPTION_ID: u32 = 900;
 pub const BLOCKS_ID: u32 = 990;
 pub const TERMINAL_ID: u32 = 991;
+const COPY_ALL_ID: u32 = 992;
 /// The most lines of an agent's message or a tool's output a row draws: the newest ones. A longer text says how many
 /// lines above it are left out, so a streaming flood stays cheap to draw.
 const ROW_LINES: usize = 200;
@@ -90,7 +94,23 @@ pub struct AgentState {
     turn: bool,
     /// Prompts typed during a turn, sent together as one prompt when it ends.
     queued: Vec<String>,
+    /// Tool-output landmark indices the last frame wrote (one per tool row), to write absent the ones it drops.
+    tools_written: u32,
+    /// Each tool's output as the agent sent it, kept only for the planted `tool-output-raw` fault.
+    raw_outputs: BTreeMap<String, String>,
+    /// The Terminal side's text area: its scroll, its lines as last drawn, and its line height and column width
+    /// (logical px), which map the pointer to a line and a column.
+    terminal_scroll: ScrollHandle,
+    terminal_lines: Vec<String>,
+    terminal_metrics: (f32, f32),
+    /// The Terminal side's selection, from where the drag started to where it is now, as (line, column) in
+    /// characters; `selecting` while the button is down.
+    selection: Option<(Spot, Spot)>,
+    selecting: bool,
 }
+
+/// A place in the Terminal side's text: its line and the column in characters.
+type Spot = (usize, usize);
 
 impl AgentState {
     fn new(name: String) -> Self {
@@ -111,6 +131,13 @@ impl AgentState {
             card_went: false,
             turn: false,
             queued: Vec::new(),
+            tools_written: 0,
+            raw_outputs: BTreeMap::new(),
+            terminal_scroll: ScrollHandle::new(),
+            terminal_lines: Vec::new(),
+            terminal_metrics: (t::AGENT_PROMPT_LINE, t::TEXT_UI),
+            selection: None,
+            selecting: false,
         }
     }
 
@@ -180,6 +207,20 @@ impl TerminalPane {
 
     /// An update from the agent link.
     pub(super) fn agent_update(&mut self, update: AgentUpdate, cx: &mut Context<Self>) {
+        if self.record.faults().tool_output_raw()
+            && let Some(agent) = &mut self.agent
+        {
+            let entries: Vec<&Entry> = match &update {
+                AgentUpdate::Transcript(entries, ..) => entries.iter().collect(),
+                AgentUpdate::Changed(changes) => changes.iter().map(|(_, entry)| entry).collect(),
+                AgentUpdate::Gone => Vec::new(),
+            };
+            for entry in entries {
+                if let Entry::Tool { id, output, .. } = entry {
+                    agent.raw_outputs.insert(id.clone(), output.clone());
+                }
+            }
+        }
         match update {
             AgentUpdate::Transcript(entries, running, name) => {
                 let agent = self
@@ -384,7 +425,13 @@ impl TerminalPane {
         let Some(agent) = &mut self.agent else {
             return true;
         };
-        if agent.side != Side::Blocks {
+        if agent.side == Side::Terminal {
+            if m.control && m.shift && !m.alt && key == "c"
+                && let Some(selection) = agent.selection
+            {
+                let text = selected_text(&agent.terminal_lines, selection);
+                self.agent_clip(text, cx);
+            }
             return true;
         }
         let edit = &mut agent.prompt;
@@ -455,10 +502,14 @@ impl TerminalPane {
             self.record.landmark_absent("agent-card", index);
             self.record.landmark_absent("agent-card-header", index);
         }
+        for index in 0..agent.tools_written {
+            self.record.landmark_absent("agent-tool-output", index);
+        }
         self.record.landmark_absent("agent-prompt", 0);
         self.record.landmark_absent("agent-terminal", 0);
         agent.rows_written = 0;
         agent.cards_written = 0;
+        agent.tools_written = 0;
         agent.marked = false;
     }
 
@@ -489,7 +540,7 @@ impl TerminalPane {
         let side = self.agent.as_ref().map_or(Side::Blocks, |agent| agent.side);
         let body = match side {
             Side::Blocks => self.agent_blocks(window, cx),
-            Side::Terminal => self.agent_terminal(window),
+            Side::Terminal => self.agent_terminal(window, cx),
         };
         div()
             .id(SharedString::from(format!("agent-{}", self.tab)))
@@ -542,7 +593,7 @@ impl TerminalPane {
                 row,
                 &name,
                 ids,
-                (&mut tool_place, &mut option_place, card_index),
+                (&mut tool_place, &mut option_place, card_index, index),
                 window,
                 cx,
             );
@@ -621,8 +672,12 @@ impl TerminalPane {
                 record.landmark_absent("agent-card", index);
                 record.landmark_absent("agent-card-header", index);
             }
+            for index in tool_place..agent.tools_written {
+                record.landmark_absent("agent-tool-output", index);
+            }
             agent.rows_written = shown_rows;
             agent.cards_written = card_index;
+            agent.tools_written = tool_place;
             record.landmark_absent("agent-terminal", 0);
         }
         // The planted `approval-on-focus` fault answers a waiting card as soon as one of its buttons has the keyboard.
@@ -676,11 +731,11 @@ impl TerminalPane {
         row: &Row,
         name: &str,
         ids: u32,
-        places: (&mut u32, &mut u32, u32),
+        places: (&mut u32, &mut u32, u32, usize),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, bool) {
-        let (tool_place, option_place, card_index) = places;
+        let (tool_place, option_place, card_index, row_index) = places;
         let colors = self.colors.clone();
         let muted = paint(colors.muted_foreground, 1.0);
         let hair = t::hairline(window.scale_factor());
@@ -741,16 +796,15 @@ impl TerminalPane {
                     .flex()
                     .flex_col()
                     .child(self.kit.build(SCREEN, control, window, cx));
-                if *open && !output.is_empty() {
-                    holder = holder.child(
-                        div()
-                            .px(px(t::SPACE_12))
-                            .py(px(t::SPACE_8))
-                            .font_family(self.text.family.clone())
-                            .text_size(px(t::TEXT_UI))
-                            .text_color(paint(colors.foreground, 1.0))
-                            .child(mono_lines(output, uncapped)),
-                    );
+                let output = if *open && !output.is_empty() {
+                    self.tool_output(row, id, row_index, place, window)
+                } else {
+                    None
+                };
+                match output {
+                    Some(output) => holder = holder.child(output),
+                    None if self.primary => self.record.landmark_absent("agent-tool-output", place),
+                    None => {}
                 }
                 (holder.into_any_element(), false)
             }
@@ -904,6 +958,148 @@ impl TerminalPane {
         }
     }
 
+    /// An open tool row's output under its control: the first `DIFF_ROWS` lines (masked by the view, control bytes as
+    /// pictures) in the terminal's font and colour on the pane's own ground, and a row for the rest, as a long diff is
+    /// cut. Under the planted `tool-output-raw` fault the output as the agent sent it, whole.
+    fn tool_output(
+        &self,
+        row: &Row,
+        id: &str,
+        row_index: usize,
+        place: u32,
+        window: &mut Window,
+    ) -> Option<AnyElement> {
+        let (lines, more): (Vec<String>, Option<String>) = if self.record.faults().tool_output_raw() {
+            let raw = self.agent.as_ref()?.raw_outputs.get(id)?;
+            let raw = raw.strip_suffix('\n').unwrap_or(raw);
+            (raw.split('\n').map(str::to_owned).collect(), None)
+        } else {
+            let lines = row.output_lines().into_iter().map(str::to_owned).collect();
+            (lines, row.more())
+        };
+        if lines.is_empty() {
+            return None;
+        }
+        let line = t::AGENT_PROMPT_LINE;
+        let mut area = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .py(px(t::SPACE_6))
+            .font_family(self.text.family.clone())
+            .text_size(px(t::TEXT_UI))
+            .line_height(px(line))
+            .text_color(colour(self.palette.foreground));
+        for text in &lines {
+            area = area.child(
+                div()
+                    .flex_none()
+                    .h(px(line))
+                    .px(px(t::SPACE_12))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .child(text.clone()),
+            );
+        }
+        if let Some(more) = &more {
+            area = area.child(
+                div()
+                    .flex_none()
+                    .h(px(line))
+                    .px(px(t::SPACE_12))
+                    .font_family(interface_font())
+                    .text_color(paint(self.colors.muted_foreground, 1.0))
+                    .child(more.clone()),
+            );
+        }
+        if !self.primary {
+            return Some(area.into_any_element());
+        }
+        // The lines in view: where the row was laid out last frame, against the list's viewport. Before the first
+        // layout every line counts as in view.
+        let scroll = &self.agent.as_ref()?.scroll;
+        let viewport = scroll.bounds();
+        let area_top = scroll
+            .bounds_for_item(row_index)
+            .filter(|_| viewport.size.height > px(0.0))
+            .map(|item| f32::from(item.origin.y) + t::AGENT_TOOL_ROW_HEIGHT);
+        let scale = window.scale_factor();
+        let row_tops: Vec<i64> = (0..lines.len())
+            .filter_map(|i| {
+                let top = t::SPACE_6 + i as f32 * line;
+                let shown = area_top.is_none_or(|area_top| {
+                    let y = area_top + top;
+                    y + line > f32::from(viewport.origin.y)
+                        && y < f32::from(viewport.origin.y + viewport.size.height)
+                });
+                shown.then(|| (top * scale).round() as i64)
+            })
+            .collect();
+        let mut fields = serde_json::Map::new();
+        fields.insert("lines".into(), json!(lines));
+        fields.insert("more".into(), json!(more.unwrap_or_default()));
+        fields.insert("row_tops".into(), json!(row_tops));
+        Some(
+            area.child(self.record.landmark_with_fields("agent-tool-output", place, fields))
+                .into_any_element(),
+        )
+    }
+
+    /// Puts `text` on the clipboard from the Terminal side; the planted `terminal-copy-wrong` fault leaves out its
+    /// last line.
+    fn agent_clip(&self, text: String, cx: &mut Context<Self>) {
+        let text = if self.record.faults().terminal_copy_wrong() {
+            without_last_line(&text)
+        } else {
+            text
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    /// The Terminal side's line and column under the pointer at `position`, clamped to the text.
+    fn terminal_spot(&self, position: Point<Pixels>) -> Option<Spot> {
+        let agent = self.agent.as_ref()?;
+        let (line, advance) = agent.terminal_metrics;
+        let bounds = agent.terminal_scroll.bounds();
+        let offset = agent.terminal_scroll.offset();
+        let y = f32::from(position.y - bounds.origin.y - offset.y) - t::PANE_PADDING;
+        let x = f32::from(position.x - bounds.origin.x - offset.x) - t::PANE_PADDING;
+        let last = agent.terminal_lines.len().checked_sub(1)?;
+        let row = ((y / line).floor().max(0.0) as usize).min(last);
+        let length = agent.terminal_lines[row].chars().count();
+        let column = ((x / advance.max(1.0)).round().max(0.0) as usize).min(length);
+        Some((row, column))
+    }
+
+    /// A press on the Terminal side's text: the pane takes the keyboard (for Ctrl+Shift+C) and a selection starts.
+    fn terminal_press(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let spot = self.terminal_spot(position);
+        if let Some(agent) = &mut self.agent {
+            agent.selection = spot.map(|spot| (spot, spot));
+            agent.selecting = spot.is_some();
+        }
+        cx.notify();
+    }
+
+    /// The pointer moved with the button down, or let go: the selection's end follows it.
+    fn terminal_drag(&mut self, position: Point<Pixels>, done: bool, cx: &mut Context<Self>) {
+        let spot = self.terminal_spot(position);
+        let Some(agent) = &mut self.agent else {
+            return;
+        };
+        if !agent.selecting {
+            return;
+        }
+        if let (Some(spot), Some((anchor, _))) = (spot, agent.selection) {
+            agent.selection = Some((anchor, spot));
+        }
+        if done {
+            agent.selecting = false;
+        }
+        cx.notify();
+    }
+
     /// A card: its header band (the `agent-card-header` landmark of the card's index, set by the caller's holder)
     /// and its body, framed with the large radius.
     fn card(&self, header: gpui::Div, body: AnyElement, hair: f32, index: u32) -> AnyElement {
@@ -1007,12 +1203,26 @@ impl TerminalPane {
         boxed.into_any_element()
     }
 
-    /// The Terminal side: the whole transcript as plain text (Y45 A).
-    fn agent_terminal(&mut self, _window: &mut Window) -> AnyElement {
+    /// The Terminal side: the whole transcript as plain text (Y45 A), one line per row in the terminal's font, with a
+    /// "Copy all" button over it. A drag over the text selects it and Ctrl+Shift+C copies the selection.
+    fn agent_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let empty = self.record.faults().terminal_side_empty();
+        let scale = window.scale_factor();
+        // The grid's line height, whole device px, and the font's advance of 'm', as the grid measures its cells.
+        let line = (self.text.size * self.text.line_height * scale).round().max(1.0) / scale;
+        let mut font = gpui::font(self.text.family.clone());
+        font.features = gpui::FontFeatures::disable_ligatures();
+        let font_id = window.text_system().resolve_font(&font);
+        let advance = window
+            .text_system()
+            .advance(font_id, px(self.text.size), 'm')
+            .map_or(self.text.size, |advance| f32::from(advance.width));
+        let primary = self.primary;
+        let record = self.record.clone();
         let Some(agent) = self.agent.as_mut() else {
             return div().into_any_element();
         };
-        let text = if self.record.faults().terminal_side_empty() {
+        let text = if empty {
             String::new()
         } else {
             let mut text = transcript_text(agent.view.rows(), &agent.name);
@@ -1021,32 +1231,144 @@ impl TerminalPane {
             }
             text
         };
-        if self.primary {
+        if primary {
             for index in 0..agent.rows_written {
-                self.record.landmark_absent("agent-row", index);
+                record.landmark_absent("agent-row", index);
             }
             for index in 0..agent.cards_written {
-                self.record.landmark_absent("agent-card", index);
-                self.record.landmark_absent("agent-card-header", index);
+                record.landmark_absent("agent-card", index);
+                record.landmark_absent("agent-card-header", index);
+            }
+            for index in 0..agent.tools_written {
+                record.landmark_absent("agent-tool-output", index);
             }
             agent.rows_written = 0;
             agent.cards_written = 0;
-            self.record.landmark_absent("agent-prompt", 0);
+            agent.tools_written = 0;
+            record.landmark_absent("agent-prompt", 0);
         }
-        let mut area = div()
+        let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+        if agent.terminal_lines != lines {
+            agent.selection = None;
+            agent.selecting = false;
+        }
+        agent.terminal_lines = lines.clone();
+        agent.terminal_metrics = (line, advance);
+        let selection = agent.selection.map(|(a, b)| if b < a { (b, a) } else { (a, b) });
+        let scroll = agent.terminal_scroll.clone();
+        let ids = agent.ids;
+        let highlight = colour(self.palette.selection);
+        let mut column = div().flex().flex_col();
+        for (index, text) in lines.iter().enumerate() {
+            let mut row = div()
+                .relative()
+                .flex_none()
+                .h(px(line))
+                .line_height(px(line))
+                .whitespace_nowrap();
+            if let Some((start, end)) = selection
+                && (start.0..=end.0).contains(&index)
+            {
+                let from = if index == start.0 { start.1 } else { 0 };
+                let to = if index == end.0 { end.1 } else { text.chars().count() };
+                if to > from {
+                    row = row.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(from as f32 * advance))
+                            .w(px((to - from) as f32 * advance))
+                            .bg(highlight),
+                    );
+                }
+            }
+            column = column.child(row.child(div().relative().child(text.clone())));
+        }
+        let area = div()
             .id(SharedString::from(format!("agent-terminal-{}", self.tab)))
-            .relative()
+            // The prompt box holds the pane's focus on the Blocks side; here the text does, so its keys (Ctrl+Shift+C,
+            // and the window's own shortcuts) have an element to reach.
+            .track_focus(&self.focus)
             .size_full()
             .p(px(t::PANE_PADDING))
             .overflow_y_scroll()
-            .track_scroll(&agent.scroll)
-            .font_family(self.text.family.clone())
+            .track_scroll(&scroll)
+            .font(font)
             .text_size(px(self.text.size))
-            .child(mono_lines(&text, true));
-        if self.primary {
-            area = area.child(self.record.landmark_with_text("agent-terminal", 0, text));
+            .text_color(colour(self.palette.foreground))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|pane, event: &MouseDownEvent, window, cx| {
+                    pane.terminal_press(event.position, window, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|pane, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    pane.terminal_drag(event.position, false, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|pane, event: &MouseUpEvent, _, cx| {
+                    pane.terminal_drag(event.position, true, cx);
+                }),
+            )
+            .child(column);
+        let this = cx.entity();
+        let copy_all = Control::new(Kind::ButtonSmall, ids + COPY_ALL_ID, "Copy all")
+            .group(TERMINAL_GROUP)
+            .on_click(move |_, cx| {
+                this.update(cx, |pane, cx| {
+                    if let Some(agent) = &pane.agent {
+                        let text = agent.terminal_lines.join("\n");
+                        pane.agent_clip(text, cx);
+                    }
+                });
+            });
+        let bar = div()
+            .flex_none()
+            .flex()
+            .justify_end()
+            .px(px(t::PANE_PADDING))
+            .pt(px(t::SPACE_8))
+            .child(self.kit.build(SCREEN, copy_all, window, cx));
+        let mut holder = div().relative().flex_1().min_h_0().child(area);
+        if primary {
+            // Where each line in view is: the area's layout of the last frame, its scroll and the line height. Until
+            // the area has been laid out once, one more frame is asked for.
+            let bounds = scroll.bounds();
+            let height = f32::from(bounds.size.height);
+            if height <= 0.0 {
+                window.request_animation_frame();
+            }
+            let top = t::PANE_PADDING + f32::from(scroll.offset().y);
+            let mut first = None;
+            let mut row_tops = Vec::new();
+            for index in 0..lines.len() {
+                let y = top + index as f32 * line;
+                if height <= 0.0 || (y >= 0.0 && y + line <= height + 0.5) {
+                    first.get_or_insert(index);
+                    row_tops.push((y * scale).round() as i64);
+                }
+            }
+            let mut fields = serde_json::Map::new();
+            fields.insert("row_tops".into(), json!(row_tops));
+            fields.insert("first".into(), json!(first.unwrap_or(0)));
+            fields.insert(
+                "left".into(),
+                json!(((f32::from(bounds.origin.x) + t::PANE_PADDING) * scale).round() as i64),
+            );
+            record.set_landmark_fields("agent-terminal", 0, fields);
+            holder = holder.child(record.landmark_with_text("agent-terminal", 0, text));
         }
-        area.into_any_element()
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar)
+            .child(holder)
+            .into_any_element()
     }
 }
 
@@ -1193,6 +1515,28 @@ fn transcript_text(rows: &[Row], name: &str) -> String {
     out
 }
 
+/// The text from one place to another of `lines` (in either order), its lines joined by newlines.
+fn selected_text(lines: &[String], (a, b): (Spot, Spot)) -> String {
+    let (start, end) = if b < a { (b, a) } else { (a, b) };
+    let mut out = String::new();
+    for index in start.0..=end.0.min(lines.len().saturating_sub(1)) {
+        let line = &lines[index];
+        let from = if index == start.0 { start.1 } else { 0 };
+        let to = if index == end.0 { end.1 } else { line.chars().count() };
+        if index > start.0 {
+            out.push('\n');
+        }
+        out.extend(line.chars().skip(from).take(to.saturating_sub(from)));
+    }
+    out
+}
+
+/// `text` without its last line (a final newline ends that line), for the planted `terminal-copy-wrong` fault.
+fn without_last_line(text: &str) -> String {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    body.rfind('\n').map_or_else(String::new, |at| text[..=at].to_owned())
+}
+
 /// The newest `ROW_LINES` lines of `text` (all of them when `all`), with a line saying how many are left out.
 fn last_lines(text: &str, all: bool) -> (Option<String>, Vec<String>) {
     let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
@@ -1215,24 +1559,6 @@ fn text_lines(text: &str, all: bool) -> AnyElement {
     }
     for line in lines {
         column = column.child(div().min_h(px(t::AGENT_PROMPT_LINE)).child(line));
-    }
-    column.into_any_element()
-}
-
-/// Lines in the terminal font, not wrapping.
-fn mono_lines(text: &str, all: bool) -> AnyElement {
-    let (left_out, lines) = last_lines(text, all);
-    let mut column = div().flex().flex_col();
-    if let Some(left_out) = left_out {
-        column = column.child(div().opacity(t::DISABLED_OPACITY).child(left_out));
-    }
-    for line in lines {
-        column = column.child(
-            div()
-                .whitespace_nowrap()
-                .min_h(px(t::AGENT_PROMPT_LINE))
-                .child(line),
-        );
     }
     column.into_any_element()
 }

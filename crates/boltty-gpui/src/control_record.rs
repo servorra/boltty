@@ -174,6 +174,8 @@ pub enum Faults {
     CrashKeepsCard,
     ShiftEnterSends,
     QueuedPromptSentAtOnce,
+    TerminalCopyWrong,
+    ToolOutputRaw,
     FallbackStrip39,
     StartInNewPane,
     AltEnterSamePane,
@@ -304,6 +306,8 @@ impl Faults {
             "crash-keeps-card" => Self::CrashKeepsCard,
             "shift-enter-sends" => Self::ShiftEnterSends,
             "queued-prompt-sent-at-once" => Self::QueuedPromptSentAtOnce,
+            "terminal-copy-wrong" => Self::TerminalCopyWrong,
+            "tool-output-raw" => Self::ToolOutputRaw,
             "fallback-strip-39" => Self::FallbackStrip39,
             "start-in-new-pane" => Self::StartInNewPane,
             "alt-enter-same-pane" => Self::AltEnterSamePane,
@@ -838,6 +842,16 @@ impl Faults {
     /// A prompt typed during an agent's turn sent at once instead of waiting for the turn's end.
     pub fn queued_prompt_sent_at_once(self) -> bool {
         self == Self::QueuedPromptSentAtOnce
+    }
+
+    /// The agent view's Terminal side copying a selection, and the whole text, without its last line.
+    pub fn terminal_copy_wrong(self) -> bool {
+        self == Self::TerminalCopyWrong
+    }
+
+    /// An open agent tool row drawing its output as the agent sent it: unmasked, control bytes kept, uncut.
+    pub fn tool_output_raw(self) -> bool {
+        self == Self::ToolOutputRaw
     }
 
     /// An agent strip drawn 39 px high, a pixel short of its 40.

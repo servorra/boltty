@@ -1628,6 +1628,17 @@ class Screen:
                 continue
             time.sleep(0.15)
             a = self.win.shot(f"{self.name}-focus-{last}")
+            hidden = self.out_of_view(a, c)
+            if hidden:
+                # Focus that leaves its control out of view is a failure of its own; its pixels are not there to read.
+                self.ok(
+                    "focus-colour",
+                    False,
+                    name_of(c) + " after Tab",
+                    "its box inside the window and its scroll body",
+                    hidden,
+                )
+                continue
             self.focus_look(a, c)
         names = {c["id"]: c["label"] for c in self.all_at_open}
         self.ok(
@@ -1654,6 +1665,20 @@ class Screen:
             [names.get(i) for i in want_back],
             [names.get(i) for i in back],
         )
+
+    def out_of_view(self, a, c):
+        """Why control `c` cannot be seen in screenshot `a`, or None when it can: its box reaches outside the window,
+        or the record marks it scrolled out of its body (`visible` false), or it straddles the Settings body's edge
+        under the title bar or the footer."""
+        x, y, w, h = c["box"]
+        top, bottom = self.body_edges()
+        straddles = top is not None and (y < top < y + h or y < bottom < y + h)
+        if not c.get("visible", True) or straddles:
+            return f"box outside the visible body (y={y})"
+        height, width = a.shape[:2]
+        if x < 0 or y < 0 or x + w > width or y + h > height:
+            return f"box outside the window ({width}x{height} px): box {c['box']}"
+        return None
 
     def focus_look(self, a, c):
         bg = self.container(a, c)

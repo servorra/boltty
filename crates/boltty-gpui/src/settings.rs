@@ -1249,6 +1249,8 @@ impl SettingsWindow {
 
     /// Scrolls the body so the row of the control with the keyboard is wholly in view, from the boxes of the last
     /// frame: the control's own box at the body's edge would leave its focus ring under the header or the footer.
+    /// A row taller than the body (the colour scheme list) cannot be wholly in view, so then only the control and its
+    /// focus ring are brought in: aligning such a row by its top and its bottom by turns hid every other control.
     fn scroll_to_focus(&mut self, kit: &Kit, window: &Window) {
         let (Some((SCREEN, id, control)), Some(body)) =
             (kit.focused_control(window), self.body.get())
@@ -1271,10 +1273,15 @@ impl SettingsWindow {
             })
             .copied()
             .unwrap_or(control);
-        let top = f32::from(shown.origin.y);
-        let bottom = top + f32::from(shown.size.height);
         let body_top = f32::from(body.origin.y);
         let body_bottom = body_top + f32::from(body.size.height);
+        let (top, bottom) = if shown.size.height > body.size.height {
+            let top = f32::from(control.origin.y) - t::FOCUS_RING_WIDTH;
+            (top, top + f32::from(control.size.height) + 2.0 * t::FOCUS_RING_WIDTH)
+        } else {
+            let top = f32::from(shown.origin.y);
+            (top, top + f32::from(shown.size.height))
+        };
         let delta = if top < body_top {
             top - body_top
         } else if bottom > body_bottom {

@@ -36,7 +36,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - Post-AI mode applies as soon as it is switched in Settings: the agent controls go and the server's policy
   changes, without a restart.
 - Moving the keyboard to a Settings control at the bottom of the page scrolls its whole row into view, so its focus
-  ring is no longer hidden under the footer.
+  ring is no longer hidden under the footer. In a row taller than the page (Terminal's colour schemes) only the
+  focused control is scrolled into view, so Tab through the schemes no longer jumps to the list's end every other
+  step.
 - Every Settings row takes effect at once: status line, opacity, interface and terminal font, size, line height,
   cell width, cursor blink, command input and new agent pane access.
 - The selected option of a segmented control shows clearly: it is raised off the switcher, lighter than it, with its
@@ -55,6 +57,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
   permission request with a button per option) with a multi-line prompt box under them, and a strip with the
   Blocks | Terminal switch over the pane. Only a card's own button answers; a prompt sent during a turn waits for
   the turn's end. The controls gate knows the tool row as its own kind, `agent-row`.
+- The Terminal side of Blocks lets you select the transcript with the mouse and copy it with Ctrl+Shift+C, or take
+  all of it with Copy all. An open tool row shows the tool's output in the terminal font, masked like everything
+  else an agent shows, at most 200 lines with "Show N more lines" under them.
 - Settings > Agents lists each agent tool, says whether it starts in Blocks or shows its own screen, and lets you set
   or clear its `acp_command` in place; a tool without one says which adapter to install (text only: Boltty installs
   nothing). A change applies to the open window at once.
@@ -159,8 +164,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
   refused in Post-AI mode, answers from the owner only, never answered by themselves, masked prompts and transcripts
   for agents, the stop key, agents that outlive the window, transcript updates as events); the Blocks view (the
   mockup's sizes, every control through the controls gate, cards answered only by a click or a key on the card, Enter
-  in the prompt box never answering, no allow list of Boltty's own, nothing in Post-AI mode, the Terminal side, a
-  flood of updates, a crash, a multi-line prompt); and the Agent mode of the input (Enter in this pane, Alt+Enter in
+  in the prompt box never answering, no allow list of Boltty's own, nothing in Post-AI mode, the Terminal side, copying
+  from it, an open tool row's output (masked, control bytes as text, cut at 200 lines), a flood of updates, a crash, a multi-line prompt); and the Agent mode of the input (Enter in this pane, Alt+Enter in
   a split, Shell mode untouched, the picker, nothing in Post-AI mode).
 - `scripts/gate-agent-view.sh` runs every agent view gate and then the window, floating and Settings gates, which
   must still pass; with `--faults` it also plants each of the agent view's 74 faults and checks that the check aimed

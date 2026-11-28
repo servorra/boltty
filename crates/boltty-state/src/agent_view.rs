@@ -73,10 +73,23 @@ impl Row {
         }
     }
 
-    /// The text of the row under a cut diff, `Show 4 800 more lines`, or `None` when the whole diff shows.
+    /// The output lines an open tool row shows: all of them up to [`DIFF_ROWS`], else the first [`DIFF_ROWS`], as a
+    /// long diff is cut. A final newline ends the last line and starts none. Empty for every other row.
+    pub fn output_lines(&self) -> Vec<&str> {
+        match self {
+            Row::Tool { output, .. } => {
+                let lines = output_lines(output);
+                lines.into_iter().take(DIFF_ROWS).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The text of the row under a cut diff or tool output, `Show 4 800 more lines`, or `None` when all of it shows.
     pub fn more(&self) -> Option<String> {
         let hidden = match self {
             Row::Edit { diff, .. } => diff.len() - self.shown_lines().len(),
+            Row::Tool { output, .. } => output_lines(output).len().saturating_sub(DIFF_ROWS),
             _ => 0,
         };
         (hidden > 0).then(|| format!("Show {} more lines", group_thousands(hidden)))
@@ -348,7 +361,7 @@ fn row_of(entry: &Entry) -> Option<Row> {
             tool: *tool,
             title: text(title),
             status: *status,
-            output: text(output),
+            output: text(&masked(output)),
             open: fault("view-tools-open"),
         },
         Entry::Edit {
@@ -430,6 +443,36 @@ pub fn display_text(raw: &str) -> String {
         column += 1;
     }
     out
+}
+
+/// The lines of a tool's output; a final newline ends the last line and starts none.
+fn output_lines(output: &str) -> Vec<&str> {
+    if output.is_empty() {
+        return Vec::new();
+    }
+    output.strip_suffix('\n').unwrap_or(output).split('\n').collect()
+}
+
+/// What a tool row shows in place of output the masker could not read: nothing of the output itself.
+const UNMASKABLE: &str = "(output hidden: it could not be checked for secrets)";
+
+/// A tool's output with its secrets masked as the window masks a copied block's output: the values of environment
+/// variables named like secrets (KEY, TOKEN, SECRET, PASSWORD, PASSWD) and the masker's token patterns, one star per
+/// byte. Output the masker fails on is hidden rather than shown unmasked.
+fn masked(output: &str) -> String {
+    let secrets: Vec<(String, String)> = std::env::vars()
+        .filter(|(name, _)| {
+            let upper = name.to_ascii_uppercase();
+            ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD"]
+                .iter()
+                .any(|word| upper.contains(word))
+        })
+        .collect();
+    let env: Vec<(&str, &str)> = secrets.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    match boltty_mask::Masker::mask_display(&env, &[], output.as_bytes()) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => UNMASKABLE.to_owned(),
+    }
 }
 
 /// `n` with its digits grouped in threes from the right by a no-break space (U+00A0), which never lets the number
