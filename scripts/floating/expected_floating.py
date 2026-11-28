@@ -22,6 +22,54 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR.parent / "window-chrome"))
 import expected as chrome  # noqa: E402
 
+# The command palette's commands, in its list's order (boltty_state::command_palette, `commands` and
+# `SHORTCUT_COMMANDS`): the window's own commands, then every other action with a shortcut (Marc, Y34: the palette lists
+# every action that has a shortcut), the agent ones flagged because Post-AI mode leaves them out; then a "Go to" entry
+# for each tab but the active one.
+PALETTE_OWN_COMMANDS = (
+    "New tab",
+    "Split right",
+    "Split down",
+    "Close pane",
+    "Show or hide the tools panel",
+)
+PALETTE_SETTINGS = "Settings"
+PALETTE_SHORTCUT_COMMANDS = (
+    ("Next session", False),
+    ("Pane to the left", False),
+    ("Pane to the right", False),
+    ("Pane above", False),
+    ("Pane below", False),
+    ("Copy", False),
+    ("Paste", False),
+    ("Find", False),
+    ("Open file", False),
+    ("Compose", False),
+    ("Larger text", False),
+    ("Smaller text", False),
+    ("Reset zoom", False),
+    ("Block cards", False),
+    ("Window controls", False),
+    ("Start an agent", True),
+    ("Pane agent access", True),
+    ("Stop agents", True),
+)
+# The most rows the palette shows at once (crates/boltty-gpui/src/tokens.rs, PALETTE_VISIBLE_ROWS).
+PALETTE_VISIBLE_ROWS = 10
+
+
+def palette_commands(other_tabs=(), side_tabs=False, post_ai=False):
+    """The palette's full list for a window whose inactive tabs are titled `other_tabs`."""
+    switch = "Switch to top tabs" if side_tabs else "Switch to side tabs"
+    shortcuts = [label for label, agent in PALETTE_SHORTCUT_COMMANDS if not (agent and post_ai)]
+    return (
+        list(PALETTE_OWN_COMMANDS)
+        + [switch, PALETTE_SETTINGS]
+        + shortcuts
+        + [f"Go to {title}" for title in other_tabs]
+    )
+
+
 SHADOW_SAMPLE_STEP_DEVICE_PX = 2
 SHADOW_TOLERANCE_LEVELS = 3  # the same as the colour tolerance of the chrome gates
 

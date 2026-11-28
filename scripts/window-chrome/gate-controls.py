@@ -125,6 +125,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "floating"))
 sys.path.insert(0, str(HERE.parent / "settings"))
 import expected as expected_values  # noqa: E402
+import expected_floating  # noqa: E402
 from chrome_harness import Fail, RealWindow, until  # noqa: E402
 from simulated_window import SimWindow  # noqa: E402
 import chrome_pixels  # noqa: E402
@@ -2050,7 +2051,11 @@ class Screen:
         self.win.type(prefix)
         want = [label for label in labels if prefix in label.lower()]
         if self.spec.get("filter") == "ranked":
-            want = ranked_matches(labels, prefix)
+            # The palette shows only its first rows, so the expected list comes from its whole command list (its
+            # source's order, expected_floating.py) for the harness's window: two tabs named after the HIH folder, the
+            # first active, top tabs, Post-AI off.
+            master = expected_floating.palette_commands(other_tabs=("HIH",))
+            want = ranked_matches(master, prefix)
         try:
             until(lambda: [c["label"] for c in self.controls()] == want, "", 3)
         except Fail:

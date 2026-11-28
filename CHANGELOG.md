@@ -105,5 +105,7 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - The controls gate expects the raised look of a selected segment, reads Settings a column at a time (the section
   list, then the page, then the footer's button), and measures a control's surroundings only where the scrolling
   Settings body shows them; each run gets a work folder of its own, so two runs at once no longer clash.
+- The palette's filter check takes its expected rows from the palette's whole command list and ranking rule,
+  not from the rows visible when it opens, so actions past the tenth row count too.
 - The Settings gates know the Blocks row again: it is back with card blocks, and choosing Cards is checked to apply
   at once.

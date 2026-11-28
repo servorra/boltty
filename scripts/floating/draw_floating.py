@@ -22,15 +22,8 @@ box_of = chrome_draw.box_of
 
 POPOVER_PADDING = 4  # logical px between a popover's edge and its rows
 FIRST_ID = 100
-PALETTE_COMMANDS = (
-    "Split right",
-    "Split down",
-    "New tab",
-    "Close pane",
-    "Show or hide the tools panel",
-    "Open settings",
-    "Go to HIH",
-)
+# The real palette's list for the harness's window: two tabs named after the HIH folder, the first active.
+PALETTE_COMMANDS = tuple(expected_floating.palette_commands(other_tabs=("HIH",)))
 AGENTS = ("Fake Tool", "Codex", "Claude")
 COMPLETIONS = ("scripts/gate-menu.sh", "scripts/gate-mouse.sh")
 PALETTE_FOOTER = "Enter runs · Esc closes"
@@ -120,6 +113,8 @@ def list_popover(
     shown = filtered(master, query)
     if screen == "palette" and query.strip():
         shown = palette_matches(master, query)
+    if screen == "palette":
+        shown = shown[: expected_floating.PALETTE_VISIBLE_ROWS]
     x = round_half_up(left * s)
     y = round_half_up(top * s)
     w = round_half_up(width * s)

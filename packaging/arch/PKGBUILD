@@ -1,6 +1,6 @@
 # Maintainer: Marc Mironescu
 pkgname=boltty
-pkgver=1.8.0dev.25
+pkgver=1.8.0dev.26
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
