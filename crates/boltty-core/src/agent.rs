@@ -109,6 +109,7 @@ impl Engine {
                 self.revoke_agents_locked();
                 let tabs = self.0.0.lock().unwrap().tabs.clone();
                 self.end_agent_sessions(&tabs);
+                self.cancel_ai_streams(&tabs, true);
             }
             // Open questions are withdrawn: their requests wake and answer nothing.
             self.0.1.questions.wake();
@@ -129,6 +130,10 @@ impl Engine {
         self.0.1.deny_retained_events();
         self.0.1.changed.notify_all();
         self.cancel_agent_sessions(&state.tabs);
+        // Post-AI mode closes the streams itself, after this revoke.
+        if !self.post_ai() {
+            self.cancel_ai_streams(&state.tabs, false);
+        }
         json!({"revoked":revoked,"epoch":epoch})
     }
     pub(super) fn lease(&self, tab: &Tab) -> (u64, u64) {
@@ -201,6 +206,12 @@ impl Engine {
         }
         if op.starts_with("agent_") {
             return self.agent_session_request(op, args, trusted);
+        }
+        if op.starts_with("ai_") {
+            if !trusted && !crate::faults::planted("ai-any-client") {
+                return Err(error("permission_denied", "owner operation"));
+            }
+            return self.ai_help_request(op, args);
         }
         match op {
             "post_ai" => {

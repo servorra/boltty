@@ -9,6 +9,12 @@ authors.workspace = true
 boltty-mask = { path = "../boltty-mask" }
 # The Agent Client Protocol client for the agents the server runs for panes.
 boltty-acp = { path = "../boltty-acp" }
+# AI help's model client; the session server asks the models.
+boltty-model = { path = "../boltty-model" }
+# The system keyring (Secret Service) for cloud models' keys: the copy and features gpui-ce already uses. MIT.
+oo7 = { version = "=0.7.1", default-features = false, features = ["async-std", "native_crypto"] }
+# Drives oo7's async calls on the server's own threads.
+futures = { version = "=0.3.34", default-features = false, features = ["std", "executor"] }
 png = "=0.18.1"
 # JPEG and GIF (first frame) for iTerm2 inline images; PNG keeps the png crate. MIT OR Apache-2.0.
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif"] }

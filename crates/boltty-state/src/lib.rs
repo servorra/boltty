@@ -4,6 +4,7 @@
 //! split tree live in `boltty-core`. The selection of a list the arrow keys move through is here too, with the find
 //! bar's model and the command palette's list and its matching rule.
 pub mod agent_picker;
+pub mod ai_config;
 pub mod agent_view;
 pub mod blocks;
 pub mod clipboard;
@@ -12,6 +13,7 @@ pub mod command_input;
 pub mod config;
 pub mod config_xml;
 pub mod context_menu;
+mod faults;
 pub mod files_tree;
 pub mod cursor_blink;
 pub mod layout_store;

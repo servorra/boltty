@@ -53,8 +53,8 @@ as JSON text; seconds are the longest wait):
   H6  masked block   The same printf run as a block (v1 run, /bin/sh -c) and attached (attach = its command_id): the
                      same three results through the block path. Fault ai-block-unmasked.
   H7  what is sent   ai_context_lines 50; the pane clears, prints line-001 ... line-120 and holds (`exec sleep 600`):
-                     the body holds line-071 to line-120 and no line-0NN below 071. With ai_context_lines 0: the body
-                     holds no "<terminal_output>". With ai_send_shell_folder off: the body holds neither the pane's
+                     the body holds line-071 to line-120 and no line-0NN below 071. With ai_context_lines 0: no message
+                     but the system prompt holds "<terminal_output>" (the fixed prompt names the section). With ai_send_shell_folder off: the body holds neither the pane's
                      folder nor "bash"; with it on (the control) it holds both. Fault context-off-by-one.
   H8  one            An ask (feature ask), then one with feature panel: ai_conversation gives 4 turns, in order user
      conversation    ask, assistant ask, user panel, assistant panel; the second request's body holds the first
@@ -290,8 +290,16 @@ def models_set(owner, server, **settings):
     )
 
 
-def pane(owner, allow_agent=False):
-    return owner.call(1, "open_tab", rows=24, cols=80, allow_agent=allow_agent)["tab_id"]
+def pane(owner, allow_agent=False, shell=True):
+    """A new pane running an interactive bash in the server's HOME, as the window starts a pane's shell (v1 run);
+    with shell=False, a pane with no process yet, for a command run with v1 run."""
+    tab = owner.call(1, "open_tab", rows=24, cols=80, allow_agent=allow_agent)["tab_id"]
+    if not shell:
+        return tab
+    home = owner.call(3, "shell_defaults").get("home")
+    owner.call(1, "run", tab_id=tab, argv=["/bin/bash", "-i"], cwd=home)
+    time.sleep(0.5)
+    return tab
 
 
 def type_in(owner, tab, text):
@@ -460,7 +468,7 @@ def h6():
     with Server() as server:
         owner = server.owner()
         models_set(owner, server)
-        tab = pane(owner)
+        tab = pane(owner, shell=False)
         command = owner.call(1, "run", tab_id=tab, argv=["/bin/sh", "-c", PRINT_SECRET], cwd=str(server.home))[
             "command_id"
         ]
@@ -497,9 +505,10 @@ def h7():
             wrong.append(f"50 lines sent line numbers {got[:3]}...{got[-3:]} ({len(got)})")
         models_set(owner, server, ai_context_lines=0)
         ask(owner, tab, "again")
-        body = (bodies(server) or [""])[-1]
-        if "<terminal_output>" in body:
-            wrong.append("0 lines still sent a <terminal_output> section")
+        posts = server.fake.log.completions()
+        sent = [m for m in (posts[-1]["body"].get("messages", []) if posts else []) if m.get("role") != "system"]
+        if "<terminal_output>" in json.dumps(sent):
+            wrong.append("0 lines still sent a <terminal_output> section (outside the system prompt)")
         folder = str(server.home)
         models_set(owner, server, ai_context_lines=0, ai_send_shell_folder=True)
         ask(owner, tab, "with folder")

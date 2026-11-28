@@ -6,6 +6,10 @@ license.workspace = true
 authors.workspace = true
 description = "Boltty's window-side state: settings, themes, the command-input model, mouse selection and key bindings, free of any drawing library."
 
+[features]
+# Planted faults for the gates, chosen with BOLTTY_STATE_FAULT. A build without it ignores the variable.
+faults = []
+
 [dependencies]
 libc = "=0.2.191"
 base64 = "=0.23.1"

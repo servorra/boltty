@@ -64,6 +64,8 @@ pub struct Config {
     pub agents: Vec<AgentTool>,
     /// Whether a pane started for an agent gets agent access (read + run) or none.
     pub agent_pane_access: bool,
+    /// AI help's models and settings (docs/config.md, "AI help").
+    pub ai: crate::ai_config::AiConfig,
     /// How many panes a new window opens with when no saved layout is restored: 1, or 2 (one above the other).
     pub new_window_panes: u8,
 }
@@ -280,6 +282,7 @@ impl Default for Config {
             agents: default_agents(),
             agent_pane_access: true,
             new_window_panes: 1,
+            ai: crate::ai_config::AiConfig::default(),
         }
     }
 }
@@ -685,9 +688,11 @@ impl Config {
                     config.new_window_panes = value.as_u64().filter(|n| (1..=2).contains(n))
                         .ok_or("new_window_panes must be 1 or 2")? as u8;
                 }
+                key if crate::ai_config::AiConfig::owns(key) => config.ai.apply(key, value)?,
                 _ => return Err(format!("unknown config field: {key}")),
             }
         }
+        config.ai.check()?;
         // The old rails key reads into tools_panel; tools_panel wins when both are present.
         if !object.contains_key("tools_panel") { if let Some(rails) = legacy_rails { config.tools_panel = rails; } }
         // The new logical-pixel key wins independent of JSON key order.

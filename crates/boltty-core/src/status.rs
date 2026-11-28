@@ -113,6 +113,7 @@ impl Engine {
     pub fn agent_connection_closed(&self, connection_id: u64) {
         self.0.1.status.connections.lock().unwrap().remove(&connection_id);
         self.agent_connection_gone(connection_id);
+        self.ai_connection_gone();
     }
 
     /// Transport request activity, not an inference from the audit log.

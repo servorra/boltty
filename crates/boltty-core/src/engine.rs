@@ -4,6 +4,8 @@ mod actions;
 mod agent;
 #[path = "agent_session.rs"]
 mod agent_session;
+#[path = "ai_help.rs"]
+mod ai_help;
 #[path = "events.rs"]
 mod events;
 #[path = "masking.rs"]
@@ -238,6 +240,8 @@ pub(crate) struct Tab {
     agent_tool: Mutex<Option<String>>,
     /// The coding agent the owner started for this pane over the Agent Client Protocol.
     agent: Mutex<Option<Arc<agent_session::AgentSession>>>,
+    /// The pane's AI help conversation, shared by Ask and the help panel.
+    ai: Mutex<ai_help::Conversation>,
 }
 impl Tab {
     fn new(
@@ -272,6 +276,7 @@ impl Tab {
             last_actor: Mutex::new("you".into()),
             agent_tool: Mutex::new(None),
             agent: Mutex::new(None),
+            ai: Mutex::new(ai_help::Conversation::default()),
         }
     }
     pub(crate) fn set_actor(&self, actor: String) {

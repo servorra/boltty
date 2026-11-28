@@ -251,6 +251,41 @@ upright face. Each keystroke re-parses only what changed, and only the visible l
 coloured. Files over 2 MiB, or that take longer than 50 ms to parse, stay plain. There is no
 setting for this.
 
+## AI help
+
+AI help asks a model of your own: Ask in the input proposes a command, and the help panel explains and answers.
+
+```xml
+<ai_models>
+  <ai_model><name>local-fast</name><kind>local</kind><server>lmstudio</server><protocol>openai</protocol><url>http://localhost:1234/v1</url><model>qwen3-coder-30b-a3b</model></ai_model>
+  <ai_model><name>cloud-large</name><kind>cloud</kind><provider>openrouter</provider><protocol>openai</protocol><url>https://openrouter.ai/api/v1</url><model>openai/gpt-oss-120b</model></ai_model>
+</ai_models>
+<ai_default>local-fast</ai_default>
+<ai_panel_model>cloud-large</ai_panel_model>
+```
+
+- `ai_models`: at most 32 models, each with a name of its own, `kind` local or cloud, `protocol` openai
+  (OpenAI-compatible chat completions: LM Studio, Ollama, OpenRouter and most providers) or anthropic, and an http
+  or https `url`. A model's key is never in this file: an entry with `key`, `api_key` or `token` is refused. Settings
+  > AI help keeps keys in the system keyring.
+- `ai_default`, `ai_ask_model`, `ai_panel_model`: model names; leave the last two out for "Same as default".
+
+| Key | Default | Range |
+| --- | --- | --- |
+| `ai_send_shell_folder` | true | true or false: send the shell's name and the folder |
+| `ai_context_lines` | 50 | 0 to 2000 lines of the pane sent with a question |
+| `ai_block_lines` | 400 | 10 to 5000 lines of an attached block |
+| `ai_history_turns` | 20 | 0 to 200 earlier messages sent |
+| `ai_history_kib` | 64 | 4 to 1024 KiB of earlier messages |
+| `ai_connect_timeout_s` | 5 | 1 to 60 |
+| `ai_first_word_timeout_s` | 60 | 5 to 600 |
+| `ai_idle_timeout_s` | 30 | 5 to 600 seconds between words |
+| `ai_answer_timeout_s` | 300 | 30 to 3600 seconds for a whole answer |
+| `ai_answer_kib` | 64 | 4 to 1024 KiB, the longest answer |
+| `ai_max_tokens` | 4096 | 256 to 65536 |
+
+Secrets in the output are always masked before anything is sent; that is not a setting.
+
 ## Other settings
 
 Personal spelling words go in `compose-words.txt` beside the selected config file,

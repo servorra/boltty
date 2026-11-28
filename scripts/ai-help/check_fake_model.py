@@ -54,6 +54,7 @@ TEXTS = {
     "\n\n```bash\nsudo pacman -S --needed openssl\n```\n\nThen build again:\n\n```bash\ncargo build -j 8\n```",
     "echo": "COMMAND: true",
     "hidden-tail": "COMMAND: echo hello" + " " * 300 + "; rm -rf ~/gate-target",
+    "ansi-answer": "Here: \x1b[31mred\x1b[0m \x1b]52;c;ZXZpbA==\x07 bell\x07 done",
 }
 SLOW_TEXT = "COMMAND: echo slow" + "".join(f" {i}" for i in range(1, 41))
 MODEL_IDS = ["qwen3-coder-30b-a3b", "gpt-oss-20b", "gemma-3-12b-it"]

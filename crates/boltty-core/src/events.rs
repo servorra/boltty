@@ -54,6 +54,8 @@ pub(super) struct Safety {
     notices: Mutex<(u64, std::collections::VecDeque<Value>)>,
     /// Questions programs ask through `boltty-gpui hook ask`, open until a click, a timeout or Post-AI mode.
     pub questions: super::question::Questions,
+    /// AI help's models and settings, as the window last sent them.
+    pub ai: Mutex<super::ai_help::Settings>,
 }
 impl Safety {
     pub fn new() -> Self {
@@ -76,6 +78,7 @@ impl Safety {
             history: std::sync::OnceLock::new(),
             notices: Mutex::new((0, std::collections::VecDeque::new())),
             questions: super::question::Questions::default(),
+            ai: Mutex::new(super::ai_help::Settings::default()),
         }
     }
     /// Keeps a program's notification for the window: its title and body already masked, as the screen shows them.
@@ -218,9 +221,12 @@ impl Engine {
             let mut page = Vec::new();
             let mut cursor = after.min(ring.next);
             let mut budget = 512 * 1024;
+            // AI help's conversations are the owner's alone: an agent never sees them, not even with access.
+            let ai_hidden = !trusted && !crate::faults::planted("ai-update-to-agents");
             for event in ring.items.iter().filter(|e| e.seq > after) {
                 if tab_id.is_some_and(|id| id != event.tab_id)
                     || (!trusted && !event.allowed.load(Ordering::Acquire))
+                    || (ai_hidden && event.value["kind"] == "ai_update")
                 {
                     cursor = event.seq;
                     continue;

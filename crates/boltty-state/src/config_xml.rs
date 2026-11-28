@@ -7,11 +7,13 @@ use serde_json::{Map, Number, Value};
 use std::{fs, io::Write, path::Path};
 
 /// Settings whose element text is true or false.
-const BOOL: [&str; 9] = ["post_ai", "startup_animation", "compose_send_enter", "osc52_write", "osc52_read",
-    "restore_layout", "animations", "rails", "history"];
+const BOOL: [&str; 10] = ["post_ai", "startup_animation", "compose_send_enter", "osc52_write", "osc52_read",
+    "restore_layout", "animations", "rails", "history", "ai_send_shell_folder"];
 /// Settings written as whole numbers.
-const INT: [&str; 8] = ["columns", "rows", "notify_after_seconds", "history_days", "history_output_kib",
-    "cursor_blink_time_ms", "cursor_blink_timeout_s", "new_window_panes"];
+const INT: [&str; 18] = ["columns", "rows", "notify_after_seconds", "history_days", "history_output_kib",
+    "cursor_blink_time_ms", "cursor_blink_timeout_s", "new_window_panes", "ai_context_lines", "ai_block_lines",
+    "ai_history_turns", "ai_history_kib", "ai_connect_timeout_s", "ai_first_word_timeout_s", "ai_idle_timeout_s",
+    "ai_answer_timeout_s", "ai_answer_kib", "ai_max_tokens"];
 /// Settings written as decimal numbers (stored as f32, written as the shortest decimal that reads back).
 const NUM: [&str; 5] = ["font_size", "font_size_pt", "opacity", "cell_width_scale", "cell_height_scale"];
 
@@ -96,8 +98,9 @@ fn element_value(key: &str, node: roxmltree::Node) -> Result<Value, String> {
             }
             Value::Object(object)
         }
-        "agents" => Value::Array(elements(node)?.into_iter().map(|agent| {
-            if agent.tag_name().name() != "agent" { return Err(format!("<agents> holds <agent> elements, not <{}>", agent.tag_name().name())); }
+        "agents" | "ai_models" => Value::Array(elements(node)?.into_iter().map(|agent| {
+            let item = if key == "agents" { "agent" } else { "ai_model" };
+            if agent.tag_name().name() != item { return Err(format!("<{key}> holds <{item}> elements, not <{}>", agent.tag_name().name())); }
             let mut object = Map::new();
             for field in elements(agent)? { object.insert(field.tag_name().name().to_owned(), Value::String(text_of(field)?)); }
             Ok(Value::Object(object))
@@ -229,16 +232,17 @@ pub fn write(doc: &Value) -> String {
                 }
                 out.push_str("  </terminal_colors>\n");
             }
-            ("agents", Value::Array(list)) => {
-                out.push_str("  <agents>\n");
+            ("agents" | "ai_models", Value::Array(list)) => {
+                let item = if key == "agents" { "agent" } else { "ai_model" };
+                out.push_str(&format!("  <{key}>\n"));
                 for agent in list {
-                    out.push_str("    <agent>");
+                    out.push_str(&format!("    <{item}>"));
                     for (field, text) in agent.as_object().unwrap_or(&empty).iter().filter(|(f, _)| valid_name(f)) {
                         out.push_str(&format!("<{field}>{}</{field}>", scalar_text(field, text)));
                     }
-                    out.push_str("</agent>\n");
+                    out.push_str(&format!("</{item}>\n"));
                 }
-                out.push_str("  </agents>\n");
+                out.push_str(&format!("  </{key}>\n"));
             }
             (_, Value::Array(_) | Value::Object(_) | Value::Null) => {}
             (_, scalar) => out.push_str(&format!("  <{key}>{}</{key}>\n", scalar_text(key, scalar))),

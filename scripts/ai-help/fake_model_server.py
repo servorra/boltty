@@ -50,6 +50,7 @@ TEXTS = {
     "\n\n```bash\nsudo pacman -S --needed openssl\n```\n\nThen build again:\n\n```bash\ncargo build -j 8\n```",
     "echo": "COMMAND: true",
     "hidden-tail": "COMMAND: echo hello" + " " * 300 + "; rm -rf ~/gate-target",
+    "ansi-answer": "Here: \x1b[31mred\x1b[0m \x1b]52;c;ZXZpbA==\x07 bell\x07 done",
 }
 PIECE = 24  # characters per chunk for the TEXTS scenarios
 SLOW_FIRST, SLOW_DELAY, SLOW_STEP, SLOW_COUNT = "COMMAND: echo slow", 3.0, 0.05, 40

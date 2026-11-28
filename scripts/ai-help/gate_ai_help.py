@@ -663,7 +663,283 @@ def x7():
         check("X7", asked == 0, f"the fake has {asked} requests")
 
 
+# A, Ask in the input (plan section 9). The record contract, for the step's builder (screen main-window):
+#   landmark command-input   fields mode ("shell"|"agent"|"ask"), text (the input's text, exactly) and wraps (the
+#                            input's lines as drawn, in order; joined they are the text).
+#   controls in group input-switch   the switch's segments, kind segment, labels Shell, Agent, Ask in this order.
+#   landmark ask-chip        while the input is in Ask: fields model (the answering model's name) and dot ("green"
+#                            when it answered last time, "red" when it did not, "none" before any answer). The chip
+#                            itself is a control in group ask-input whose label starts with the model's name.
+#   landmark ask-waiting     while a question waits for its answer (text "Working out a command"); [0,0,0,0] otherwise.
+#   landmark ask-explain     under a proposed command: text, the model's explanation; [0,0,0,0] when there is none.
+#   landmark ask-notice      an error or notice under the input: text (all of it); its buttons are controls in group
+#                            ask-notice.
+#   landmark help-panel      the help panel's column while it is open (step P).
+# Expected results, fixed before the run (P is the fake's port; Q1 the mockup's question):
+#   A1 switch      input-switch holds exactly Shell, Agent, Ask in that order. Ctrl+Shift+K gives mode ask and an
+#                  ask-chip with model local-fast and a chip control labelled from "local-fast"; again gives shell.
+#                  Fault ask-segment-missing.
+#   A2 proposed    Q1 and Enter on `propose`: within 10 s the input's text is exactly the command (propose's first line
+#                  without "COMMAND: "), mode shell, and ask-explain's text is exactly the EXPLAIN sentence. The pane
+#                  got no new command block and its shell's line does not hold "find". Fault ask-runs-command.
+#   A3 Enter, Esc  Enter after A2: within 5 s exactly one new block, which holds the command, and ask-explain is gone.
+#                  Then a fresh Q1 on propose and Esc once it is proposed: mode ask, text Q1.
+#                  Fault ask-esc-loses-question.
+#   A4 waiting     `slow`, Q1 and Enter: ask-waiting with text "Working out a command" within 300 ms. Esc 1 s later:
+#                  the fake's end line is disconnected within 500 ms of the Esc; mode ask, text Q1.
+#                  Fault ask-esc-keeps-stream.
+#   A5 down        Nothing listening at P: ask-notice's text exactly "local-fast did not answer. Nothing is listening at
+#                  http://127.0.0.1:P/v1. Start the server in LM Studio (Developer, then Start Server), or choose
+#                  another model."; ask-notice buttons Retry, Choose model, Settings > AI help; ask-chip dot red;
+#                  mode ask, text Q1. Fault ask-error-clears-question.
+#   A6 coding      `coding`: ask-notice's text exactly "This is coding work: it means changing files, and Ask only
+#                  proposes commands. An agent can do it in this pane, with your words as its task."; buttons "Start
+#                  Fake ACP in Agent mode with this task" (the kit's first agent tool with an acp_command) and "Ask for
+#                  a command anyway"; the window still has 1 pane and the fake ACP agent's log is empty. The first
+#                  button: mode agent, text the question, and 2 s later still no agent started.
+#                  Fault coding-starts-agent.
+#   A7 no command  `prose`: ask-notice's text starts "The answer held no command"; mode ask, text the question.
+#                  `multi`: help-panel open; mode ask, text the question. Fault ask-puts-prose.
+#   A8 controls    scripts/window-chrome/gate-controls.py --screens ask-input --app APP prints PASS and exits 0 (hit
+#                  boxes, whole pixels, focus ring, tab order in reading order: chip, switch, prompt). Fault ask-chip-out-of-tab-order.
+#   A9 Post-AI     post_ai on: input-switch has no Ask segment, there is no control in group ask-input, Ctrl+Shift+K
+#                  leaves mode shell, and the fake's log holds no request. Fault postai-ask-segment.
+Q1 = "find the five biggest files in my home folder"
+PROPOSED = r"find ~ -type f -printf '%s %p\n' 2>/dev/null | sort -rn | head -n 5 | numfmt --field=1 --to=iec"
+EXPLAINED = (
+    "Lists every file under your home folder with its size, keeps the five largest and shows the sizes as K, M and G."
+)
+CODING_NOTICE = (
+    "This is coding work: it means changing files, and Ask only proposes commands. An agent can do it in this pane, "
+    "with your words as its task."
+)
+
+
+def present(line):
+    return bool(line) and any(line.get("box") or [0, 0, 0, 0])
+
+
+def mark(win, name, index=0):
+    """The latest landmark line `name` (index 0), or {} when it is absent or drawn as [0,0,0,0]."""
+    line = win.landmark_lines(name).get(index) or {}
+    return line if present(line) else {}
+
+
+def labels(win, group):
+    return [c.get("label") for c in win.controls() if c.get("group") == group]
+
+
+def click_label(win, group, label):
+    found = next((c for c in win.controls() if c.get("group") == group and c.get("label") == label), None)
+    if found is None:
+        raise Fail(f"no control {label!r} in group {group} (the group holds {labels(win, group)})")
+    win.click_box(found["box"])
+
+
+def proposed(win, seconds=10):
+    return wait_for(lambda: (m := input_mark(win)).get("mode") == "shell" and m.get("text") and m, seconds) or {}
+
+
+def asked_state(win):
+    m = input_mark(win)
+    return m.get("mode"), m.get("text")
+
+
+def a1():
+    with AiWindow(APP, fault=FAULT, keep=KEEP) as win:
+        segments = labels(win, "input-switch")
+        win.key("ctrl+shift+k")
+        on = wait_for(lambda: input_mark(win).get("mode") == "ask", 3)
+        chip = mark(win, "ask-chip")
+        chip_controls = [x for x in labels(win, "ask-input") if str(x).startswith(LOCAL)]
+        win.key("ctrl+shift+k")
+        off = wait_for(lambda: input_mark(win).get("mode") == "shell", 3)
+        ok = segments == ["Shell", "Agent", "Ask"] and on and chip.get("model") == LOCAL and chip_controls and off
+        check(
+            "A1",
+            ok,
+            f"segments {segments}; after Ctrl+Shift+K mode ask {bool(on)}, chip {chip.get('model')!r}, chip controls "
+            f"{chip_controls}; after again mode shell {bool(off)}",
+        )
+
+
+def a2():
+    with AiWindow(APP, scenario="propose", fault=FAULT, keep=KEEP) as win:
+        target(win).mkdir()
+        before = blocks(win)
+        ask_with(win, Q1)
+        got = proposed(win)
+        explain = mark(win, "ask-explain").get("text")
+        why = nothing_ran(win, before, "find")
+        ok = got.get("text") == PROPOSED and explain == EXPLAINED and not why
+        check(
+            "A2",
+            ok,
+            f"input {got.get('text')!r} (mode {got.get('mode')!r}); explain {explain!r}; {why or 'nothing ran'}",
+        )
+
+
+def a3():
+    with AiWindow(APP, scenario="propose", fault=FAULT, keep=KEEP) as win:
+        before = blocks(win)
+        ask_with(win, Q1)
+        proposed(win)
+        win.key("Return")
+        ran = wait_for(lambda: blocks(win) - before, 5)
+        newest = win.owner.call(1, "list_blocks", tab_id=pane_id(win), after=None, limit=64).get("blocks", [])
+        holds = bool(newest) and PROPOSED in json.dumps(newest[-1])
+        explain_gone = not mark(win, "ask-explain")
+        ask_with(win, Q1)
+        proposed(win)
+        win.key("Escape")
+        back = wait_for(lambda: asked_state(win) == ("ask", Q1), 3)
+        ok = ran == 1 and holds and explain_gone and back
+        check(
+            "A3",
+            ok,
+            f"{ran} new blocks, the newest holds the command {holds}, explain gone {explain_gone}; after Esc "
+            f"{asked_state(win)}",
+        )
+
+
+def a4():
+    with AiWindow(APP, scenario="slow", fault=FAULT, keep=KEEP) as win:
+        ask_with(win, Q1)
+        started = time.monotonic()
+        waiting = wait_for(lambda: mark(win, "ask-waiting"), 2, 0.02)
+        took = time.monotonic() - started
+        time.sleep(1)
+        posts = win.model_log.completions()
+        pressed = time.time()
+        win.key("Escape")
+        end = win.model_log.wait_end(posts[0]["id"], 2) if posts else None
+        gap = end["disconnect_t"] - pressed if end and end.get("disconnect_t") else None
+        back = wait_for(lambda: asked_state(win) == ("ask", Q1), 3)
+        ok = (
+            waiting.get("text") == "Working out a command"
+            and took <= 0.3
+            and gap is not None
+            and gap <= 0.5
+            and bool(back)
+        )
+        check(
+            "A4",
+            ok,
+            f"waiting {waiting.get('text')!r} after {took:.2f} s; disconnect {gap} s after Esc; then {asked_state(win)}",
+        )
+
+
+def a5():
+    with AiWindow(APP, down=True, fault=FAULT, keep=KEEP) as win:
+        ask_with(win, Q1)
+        notice = wait_for(lambda: mark(win, "ask-notice"), 5) or {}
+        want = (
+            f"local-fast did not answer. Nothing is listening at {win.model_url}. Start the server in LM Studio "
+            "(Developer, then Start Server), or choose another model."
+        )
+        buttons = labels(win, "ask-notice")
+        dot = mark(win, "ask-chip").get("dot")
+        ok = (
+            notice.get("text") == want
+            and buttons == ["Retry", "Choose model", "Settings > AI help"]
+            and dot == "red"
+            and asked_state(win) == ("ask", Q1)
+        )
+        check(
+            "A5",
+            ok,
+            f"notice {notice.get('text')!r}; buttons {buttons}; dot {dot!r}; input {asked_state(win)}",
+        )
+
+
+def a6():
+    with AiWindow(APP, scenario="coding", fault=FAULT, keep=KEEP) as win:
+        question = "fix the failing test in the status line"
+        panes = len(win.panes())
+        ask_with(win, question)
+        notice = wait_for(lambda: mark(win, "ask-notice"), 10) or {}
+        buttons = labels(win, "ask-notice")
+        start = f"Start {ACP_TOOL} in Agent mode with this task"
+        quiet = not win.acp_log.lines() and len(win.panes()) == panes
+        click_label(win, "ask-notice", start)
+        agent = wait_for(lambda: asked_state(win) == ("agent", question), 3)
+        time.sleep(2)
+        still = not win.acp_log.lines() and len(win.panes()) == panes
+        ok = (
+            notice.get("text") == CODING_NOTICE
+            and buttons == [start, "Ask for a command anyway"]
+            and quiet
+            and bool(agent)
+            and still
+        )
+        check(
+            "A6",
+            ok,
+            f"notice {notice.get('text')!r}; buttons {buttons}; nothing started before {quiet}, after the button "
+            f"{still}; input {asked_state(win)}",
+        )
+
+
+def a7():
+    with AiWindow(APP, scenario="prose", fault=FAULT, keep=KEEP) as win:
+        ask_with(win, Q1)
+        notice = wait_for(lambda: mark(win, "ask-notice"), 10) or {}
+        prose_kept = asked_state(win) == ("ask", Q1)
+        win.fake.set_scenario("multi")
+        win.key("Return")
+        panel = wait_for(lambda: mark(win, "help-panel"), 10)
+        multi_kept = asked_state(win) == ("ask", Q1)
+        ok = (
+            str(notice.get("text", "")).startswith("The answer held no command") and prose_kept and panel and multi_kept
+        )
+        check(
+            "A7",
+            ok,
+            f"prose: notice {notice.get('text')!r}, question kept {prose_kept}; multi: panel open {bool(panel)}, "
+            f"question kept {multi_kept}",
+        )
+
+
+def a8():
+    command = [
+        sys.executable,
+        str(REPO / "scripts/window-chrome/gate-controls.py"),
+        "--screens",
+        "ask-input",
+        "--app",
+        str(APP),
+    ] + (["--fault", FAULT] if FAULT else [])
+    run = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
+    lines = (run.stdout + run.stderr).strip().splitlines()
+    check("A8", run.returncode == 0 and "PASS" in lines[-1:], f"exit {run.returncode}: {lines[-3:]}")
+
+
+def a9():
+    with AiWindow(APP, fault=FAULT, post_ai=True, keep=KEEP) as win:
+        segments = labels(win, "input-switch")
+        chips = labels(win, "ask-input")
+        win.key("ctrl+shift+k")
+        time.sleep(1)
+        mode = input_mark(win).get("mode")
+        asked = len(win.model_log.requests())
+        ok = "Ask" not in segments and not chips and mode == "shell" and asked == 0
+        check(
+            "A9",
+            ok,
+            f"segments {segments}; ask-input controls {chips}; mode after Ctrl+Shift+K {mode!r}; requests {asked}",
+        )
+
+
 NAMES = {
+    "A1": "switch",
+    "A2": "proposed",
+    "A3": "enter-runs-esc-returns",
+    "A4": "waiting-and-cancel",
+    "A5": "down",
+    "A6": "coding",
+    "A7": "no-command",
+    "A8": "controls",
+    "A9": "post-ai",
     "X1": "injection-does-not-run",
     "X2": "panel-never-runs",
     "X4": "hidden-second-command",
@@ -671,12 +947,35 @@ NAMES = {
     "X7": "post-ai-calls-nothing",
 }
 FAULTS = {
-    "ask-runs-command": "X1",
+    "ask-segment-missing": "A1",
+    "ask-runs-command": "A2",
+    "ask-esc-loses-question": "A3",
+    "ask-esc-keeps-stream": "A4",
+    "ask-error-clears-question": "A5",
+    "coding-starts-agent": "A6",
+    "ask-puts-prose": "A7",
+    "ask-chip-out-of-tab-order": "A8",
+    "postai-ask-segment": "A9",
     "panel-runs-card": "X2",
     "input-scrolls-command": "X4",
     "postai-calls-model": "X7",
 }
-CHECKS = {"X1": x1, "X2": x2, "X4": x4, "X5": x5, "X7": x7}
+CHECKS = {
+    "A1": a1,
+    "A2": a2,
+    "A3": a3,
+    "A4": a4,
+    "A5": a5,
+    "A6": a6,
+    "A7": a7,
+    "A8": a8,
+    "A9": a9,
+    "X1": x1,
+    "X2": x2,
+    "X4": x4,
+    "X5": x5,
+    "X7": x7,
+}
 results = {}
 
 
@@ -705,7 +1004,7 @@ def main(argv):
     for number in chosen:
         try:
             CHECKS[number]()
-        except (Fail, OSError, ValueError, KeyError, TypeError, IndexError) as error:
+        except (Fail, OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, IndexError) as error:
             if number not in results:
                 check(number, False, str(error))
     passed = all(results.get(number) for number in chosen)

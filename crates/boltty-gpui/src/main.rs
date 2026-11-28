@@ -365,6 +365,10 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let post_ai = policy["post_ai"]
         .as_bool()
         .ok_or("the session server's Post-AI reply has no post_ai flag")?;
+    // AI help's models and settings go to the session server, which asks the models; keys stay in the keyring.
+    if !post_ai && let Err(error) = client.exchange(4, "ai_models_set", &config.ai.to_json()) {
+        eprintln!("boltty: AI help settings: {}", error.message);
+    }
     // Grayscale anti-aliasing, as today's window draws text: sub-pixel colour fringes would tint every glyph edge.
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
     cx.text_system()

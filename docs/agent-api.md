@@ -143,7 +143,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.3","executable":"64768:1234567"},"row_delta":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.4","executable":"64768:1234567"},"row_delta":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -354,6 +354,32 @@ use ACP's names. Every change publishes an `agent_update` event {tab_id, index, 
 transcript, added or replaced; agent connections get it masked. revoke_all also cancels every agent's turn and
 answers its permission requests "cancelled"; turning Post-AI mode on cancels every turn and ends every agent
 process. Closing the pane ends its agent.
+
+#### AI help
+
+The session server answers AI help's questions (Ask in the input and the help panel) through a model the user
+configured, one conversation per pane, kept in memory while the server runs. Every operation is the owner's: an
+agent connection gets permission_denied "owner operation", and never receives `ai_update` events. In Post-AI mode
+every one fails with permission_denied "ai help is off (Post-AI mode)" and no model is asked; turning the mode on, or
+revoke_all, closes every open answer.
+
+| Operation | Arguments and result |
+| --- | --- |
+| ai_models_set | The window's settings: ai_models (name, kind, server or provider, protocol, url, model; never a key), ai_default, ai_ask_model, ai_panel_model, and the [config](config.md#ai-help)'s other ai_* keys. Sent at start and on every change |
+| ai_ask | tab_id, feature (ask or panel), text, attach (a command_id of the pane, or null), branch, model (null for the feature's own). Returns {turn}, the answer's index, at once; the answer streams |
+| ai_cancel | tab_id; the answer stops and its turn becomes cancelled |
+| ai_conversation | tab_id; {turns: [{role, feature, text, sent, model, state, error}]}. A user turn's sent is {shell, folder, branch, lines, block, secrets_hidden}; state is streaming, done, failed, cancelled or cut |
+| ai_clear | tab_id; empties the conversation |
+| ai_test | model; {ms, models} from the model's server, or the error |
+| ai_key_status | model; {stored, keyring}, keyring being available or missing. Never the key |
+
+What a request sends is built by the server and masked: the shell's name and the pane's folder (unless
+ai_send_shell_folder is off), the last ai_context_lines lines of the pane through the strict projection agents get,
+or an attached block's masked output instead, the earlier turns, and the question. Terminal text goes inside
+`<terminal_output>` so the model can tell it from the question. A cloud model's key is read from the system keyring
+(the item with url `boltty-ai:<name>@<endpoint>`), masked from then on like any secret, and sent only to that
+endpoint, over https unless the server is on this machine. Each change to an answer publishes `ai_update` {tab_id,
+turn, text, state}, at most every 50 ms while it streams.
 
 Audit is memory-only: 512 records per terminal, bounded history of at most 64
 terminal rings plus an _connection ring. Records identify connection/peer ancestry,

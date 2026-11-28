@@ -56,6 +56,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- AI help's settings and the session server's side of it: the `ai_*` config keys (models, the model for each
+  feature, what is sent and the limits; a key in the file is refused), and the owner-only `ai_*` operations that ask
+  the model with the pane's masked context, keep one conversation per pane, read a cloud model's key from the system
+  keyring and send it only to its endpoint. Post-AI mode and the stop key close every answer. The window's Ask and
+  help panel come next.
 - boltty-model, the model client for AI help: one streamed answer over OpenAI-compatible chat completions (LM Studio,
   Ollama, most providers) or Anthropic Messages, with the first-word, between-words and whole-answer limits, a cut
   at the longest answer and a cancel that closes the connection at once. Its small HTTP/1.1 client caps everything

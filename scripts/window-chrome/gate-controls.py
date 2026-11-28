@@ -680,6 +680,102 @@ if "--test-popover" in ARGS:
 if "--editor" in ARGS:
     SCREENS.update(EDITOR_SCREENS)
 
+
+def open_ask_input(win):
+    """The main window (as open_main_window leaves it) with its input switched to Ask by Ctrl+Shift+K: the input
+    switch, the model chip and the prompt."""
+    open_main_window(win)
+    win.key("ctrl+shift+k")
+    until(
+        lambda: any(
+            c["kind"] == "segment" and c["label"] == "Ask" and c["checked"]
+            for c in (win.screen("main-window") or {}).get("controls", [])
+        ),
+        "the input in Ask",
+        3,
+    )
+
+
+# Ask in the input (AI help, plan step A), named on its own (--screens ask-input) because it needs a model in the
+# config: one local model, with nothing listening at its endpoint, since no check here sends a question. The Ask
+# segment is the harmless control: firing the segment already chosen changes nothing.
+if "ask-input" in arg("--screens", ""):
+    CONFIG["ai_models"] = [
+        {
+            "name": "local-fast",
+            "kind": "local",
+            "server": "lmstudio",
+            "protocol": "openai",
+            "url": "http://127.0.0.1:9/v1",
+            "model": "qwen3-coder-30b-a3b",
+        },
+    ]
+    CONFIG["ai_default"] = "local-fast"
+    SCREENS["ask-input"] = {
+        "record": "main-window",
+        "open": open_ask_input,
+        "close": open_by_keys("ctrl+shift+k"),
+        "container": None,
+        "harmless": "Ask",
+    }
+
+
+def open_help_panel(win):
+    """The main window (as open_main_window leaves it) with the help panel open (Ctrl+Shift+H) and one answer in it on
+    the fake model's `explain` scenario, so its two command cards are among the controls."""
+    open_main_window(win)
+    win.key("ctrl+shift+h")
+    until(
+        lambda: (win.landmark_box("help-panel") or [0, 0, 0, 0])[2] > 0,
+        "the help panel",
+        3,
+    )
+    win.type("why did the build fail?")
+    win.key("Return")
+    until(
+        lambda: (
+            sum(
+                1
+                for c in (win.screen("main-window") or {}).get("controls", [])
+                if str(c.get("group", "")).startswith("help-card:")
+            )
+            >= 4
+        ),
+        "the answer's two command cards",
+        10,
+    )
+
+
+# The help panel (AI help, plan step P), named on its own (--screens help-panel): a fake model server on `explain`
+# (scripts/ai-help, never a real model) answers the screen's question with two command cards. A card's Copy is the
+# harmless control: it only changes the clipboard.
+if "help-panel" in arg("--screens", ""):
+    sys.path.insert(0, str(REPO / "scripts/ai-help"))
+    import atexit
+
+    from gate_ai_help import FakeModel
+
+    HELP_FAKE = FakeModel("explain").__enter__()
+    atexit.register(HELP_FAKE.__exit__)
+    CONFIG["ai_models"] = [
+        {
+            "name": "local-fast",
+            "kind": "local",
+            "server": "lmstudio",
+            "protocol": "openai",
+            "url": HELP_FAKE.url,
+            "model": "qwen3-coder-30b-a3b",
+        },
+    ]
+    CONFIG["ai_default"] = "local-fast"
+    SCREENS["help-panel"] = {
+        "record": "main-window",
+        "open": open_help_panel,
+        "close": open_by_keys("ctrl+shift+h"),
+        "container": None,
+        "harmless": "Copy",
+    }
+
 RECORD_FIELDS = {
     "id",
     "kind",

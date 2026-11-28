@@ -245,6 +245,12 @@ impl MainWindow {
             self.apply_post_ai(after.post_ai, cx);
         }
         self.apply_live(LiveSettings::from_config(after), cx);
+        // AI help's settings follow the file to the session server, and again once Post-AI mode is off.
+        if (after.ai != before.ai || (before.post_ai && !after.post_ai)) && !self.post_ai
+            && let Err(error) = request_log::exchange(&self.client, 4, "ai_models_set", &after.ai.to_json())
+        {
+            eprintln!("boltty: AI help settings: {}", error.message);
+        }
         self.agent_tools.set_access(after.agent_pane_access);
         // Agent tools changed in Settings (an acp_command set or taken out) start the new way at once; the planted
         // fault `acp-command-not-applied` leaves the window's tools as they were.

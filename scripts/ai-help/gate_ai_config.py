@@ -453,7 +453,16 @@ def main():
         work = Path(tempfile.mkdtemp(prefix="boltty-ai-config-"))
         try:
             CHECKS[number](work)
-        except (GateError, kit.Fail, KeyError, IndexError, TypeError, ValueError, OSError) as error:
+        except (
+            GateError,
+            kit.Fail,
+            KeyError,
+            IndexError,
+            TypeError,
+            ValueError,
+            OSError,
+            subprocess.CalledProcessError,
+        ) as error:
             if number not in results:
                 check(number, False, str(error))
         finally:
