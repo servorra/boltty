@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Expected values for G4's Settings window, in device pixels, from the rulebook and the font files only.
+"""Expected values for G4's Settings window, in device pixels, from the rulebook, the mockup and the font files only.
 
 Usage: python3 scripts/settings/expected_settings.py --scale S --theme graphite-dark > expected-settings-S.json
 
-It extends floating/expected_floating.py (itself window-chrome/expected.py) with the Settings window's sizes (the `settings` section of
-rulebook-tokens.json: the panel, header, section switcher, column, paddings, cards and gaps) and with where the first
-card's title and the first group label start, worked out from the Inter files' own metrics: the line box puts a
-glyph's top (ascender minus the glyph's top) below the box's top, and a glyph's ink starts its left side bearing in.
-Nothing here reads the program under test.
+It extends floating/expected_floating.py (itself window-chrome/expected.py) with the Settings window's sizes (the
+`settings` section of rulebook-tokens.json: the panel and its scrim, the section list, the title bar, the rows and
+their groups, the footer) and with where the measured text's ink starts, worked out from the Inter files' own
+metrics: a line box puts a glyph's top (ascender minus the glyph's top) below the box's top, and a glyph's ink starts
+its left side bearing in. Nothing here reads the program under test.
 """
 
 import argparse
@@ -22,8 +22,6 @@ sys.path.insert(0, str(SCRIPT_DIR.parent / "window-chrome"))
 sys.path.insert(0, str(SCRIPT_DIR.parent / "floating"))
 import expected as chrome
 import expected_floating
-
-BORDER_WIDTH_DEVICE_PX = 1  # a border is one whole device pixel (rulebook amendments)
 
 
 def glyph_offsets(weight, char, px):
@@ -48,40 +46,92 @@ def settings_values(tokens, scale):
 
 
 def offsets(tokens, scale):
-    """Where the first card's title ink and the first group label ink start, in device px."""
-    text = tokens["text"]
+    """Where the measured ink starts, in device px, each from the edge its rule names.
+
+    The checks measure on the Appearance page: its first row is "Tabs" (a T), its group labels "Layout" and "Theme"
+    (an L and a T, both flat-topped capitals at the cap height); the title is measured on the Terminal page (a T);
+    the footer's text starts with "C" and the section list's heading with "S"."""
     settings = tokens["settings"]
-    title = text["text_title"]
-    group = text["text_ui"]
-    bearing, drop = glyph_offsets(title["weight"], "T", title["px"] * scale)
-    _, label_drop = glyph_offsets(500, "L", group["px"] * scale)
-    border = BORDER_WIDTH_DEVICE_PX
+    title = tokens["text"]["text_title"]
+    footer = tokens["text"]["text_ui"]
+    heading_weight = settings["heading_weight"]["value"]
+    heading_px = settings["nav_heading_size"]["px"] * scale
+    label_weight = settings["group_label_weight"]["value"]
+    label_px = settings["group_label_size"]["px"] * scale
+    title_bearing, title_drop = glyph_offsets(title["weight"], "T", title["px"] * scale)
+    _, label_drop = glyph_offsets(label_weight, "L", label_px)
+    _, label_t_drop = glyph_offsets(label_weight, "T", label_px)
+    page_bearing, _ = glyph_offsets(
+        heading_weight, "T", settings["title_size"]["px"] * scale
+    )
+    footer_bearing, _ = glyph_offsets(footer["weight"], "C", footer["px"] * scale)
+    heading_bearing, heading_drop = glyph_offsets(heading_weight, "S", heading_px)
+
+    def px(name):
+        return settings[name]["px"] * scale
+
     return {
-        "card_padding_x": {
-            "device": border + settings["card_padding_x"]["px"] * scale + bearing,
-            "rule": "1 + 12 x scale + the left side bearing of T (Inter Medium, 12.5 px)",
+        "row_title_x": {
+            "device": px("padding_side") + title_bearing,
+            "rule": "from the page column's left: 28 x scale + the left side bearing of T (Inter Medium, 12.5 px)",
         },
-        "card_padding_y": {
-            "device": border + settings["card_padding_y"]["px"] * scale + drop,
-            "rule": "1 + 10 x scale + (ascender - top of T) at 12.5 px",
+        "row_title_y": {
+            "device": px("row_padding_y") + title_drop,
+            "rule": "from the row's top: 14 x scale + (ascender - top of T) at 12.5 px",
         },
-        "top_padding": {
-            "device": settings["padding_top"]["px"] * scale + label_drop,
-            "rule": "24 x scale + (ascender - top of L) of the first group label (Inter Medium, 12 px)",
+        "group_label_first": {
+            "device": px("padding_top") + label_drop,
+            "rule": "from the title bar's bottom: 8 x scale (0 above the first label) + (ascender - top of L), "
+            "Inter Medium 12 px",
+        },
+        "group_label_above": {
+            "device": px("group_gap") + label_t_drop,
+            "rule": "from the bottom of the row above: 20 x scale + (ascender - top of T), Inter Medium 12 px",
+        },
+        "group_label_under": {
+            "device": px("group_label_gap"),
+            "rule": "from the label's line box to the next row's top: 4 x scale",
+        },
+        "group_label_cap": {
+            "device": chrome.cap_height_px(
+                label_weight, settings["group_label_size"]["px"]
+            )
+            * scale,
+            "rule": "the cap height of Inter Medium at 12 px",
+        },
+        "title_x": {
+            "device": px("title_inset") + page_bearing,
+            "rule": "from the page column's left: 28 x scale + the left side bearing of T (Inter SemiBold, 16 px)",
+        },
+        "title_centre": {
+            "device": px("header_height") / 2,
+            "rule": "from the title bar's top: the middle of its 44 x scale, where the cap's middle sits",
+        },
+        "footer_text_x": {
+            "device": px("footer_inset") + footer_bearing,
+            "rule": "from the page column's left: 28 x scale + the left side bearing of C (Inter Regular, 12 px)",
+        },
+        "nav_heading_y": {
+            "device": px("nav_padding_y") + heading_drop,
+            "rule": "from the section list's top: 16 x scale + (ascender - top of S), Inter SemiBold 16 px",
+        },
+        "nav_heading_x": {
+            "device": px("nav_padding_x") + px("nav_heading_inset") + heading_bearing,
+            "rule": "from the section list's left: (8 + 8) x scale + the left side bearing of S",
+        },
+        "nav_padding_x": {
+            "device": px("nav_padding_x"),
+            "rule": "from the section list's left to the open page's item: 8 x scale",
+        },
+        "nav_item_pitch": {
+            "device": px("nav_item_height") + px("nav_gap"),
+            "rule": "from one item's top to the next one's: (32 + 2) x scale",
+        },
+        "scrim_share": {
+            "value": 1 - settings["scrim_black_alpha"]["value"],
+            "rule": "what is left of a colour under black at 45 %: each channel x 0.55",
         },
     }
-
-
-def card_border_share(tokens, theme):
-    """The card's border as a share of the theme's border colour laid over its fill: 60 % of the 9 % border."""
-    border = tokens["themes"][theme]["border"]["alpha"]
-    return border * tokens["settings"]["card_border_opacity"]["value"]
-
-
-def card_border_over(tokens, theme):
-    """The colour the border is laid over the fill with: white on a dark theme, black on a light one."""
-    hex_colour = tokens["themes"][theme]["border"]["over"]
-    return tuple(int(hex_colour[i : i + 2], 16) for i in (1, 3, 5))
 
 
 def build(scale, theme):
@@ -91,8 +141,6 @@ def build(scale, theme):
     )  # the chrome's values and the floating shadow, the panel's too
     values["settings"] = settings_values(tokens, scale)
     values["settings_offsets"] = offsets(tokens, scale)
-    values["settings_card_border_share"] = card_border_share(tokens, theme)
-    values["settings_card_border_over"] = card_border_over(tokens, theme)
     return values
 
 

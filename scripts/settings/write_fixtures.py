@@ -23,14 +23,14 @@ BASELINE = SCRIPT_DIR.parent / "terminal-pane/baseline.json"
 
 
 def open_page(window, page):
-    """Opens Settings with its shortcut and picks the page through the switcher, as a person would."""
+    """Opens Settings with its shortcut and picks the page in the section list, as a person would."""
     window.key("ctrl+comma")
-    segment = next(
+    item = next(
         control
         for control in window.screen("settings")["controls"]
         if control["group"] == "settings-pages" and control["label"] == page
     )
-    x, y, width, height = segment["box"]
+    x, y, width, height = item["box"]
     window.move(x + width // 2, y + height // 2)
     window.x("mousedown", "1")
     window.x("mouseup", "1")

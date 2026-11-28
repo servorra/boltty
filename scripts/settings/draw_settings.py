@@ -1,15 +1,18 @@
-"""Lays out and draws G4's Settings window from expected_settings.py's values: the panel, its header with the section
-switcher, and a page of cards, one per setting.
+"""Lays out and draws G4's Settings window in the layout of Y26 from expected_settings.py's values: a scrim over the
+whole window, the panel with its section list on the left, the open page's title bar with its Close button, the
+page's rows with dividers between the rows of a group, the footer with its button, and the font menu.
 
-Used by simulated_settings.py to give the gates a window to run on before the real one exists, and by gate-settings.sh
-to write the committed fixtures. The layout is a stand-in with the right sizes: every size, radius, padding and gap
-comes from the expected values, the positions are this file's choice. Nothing here reads the program under test.
+Used by simulated_settings.py to give the gates a window to run on, and by gate-settings.sh to write the committed
+fixtures. The layout is a stand-in with the right sizes: every size, padding and gap comes from the expected values,
+the positions and the line boxes of the text are this file's choice. Nothing here reads the program under test.
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 
+import numpy as np
 from fontTools.ttLib import TTFont
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -19,18 +22,32 @@ sys.path.insert(0, str(SCRIPT_DIR.parent / "floating"))
 import config_model
 import draw_chrome_reference as chrome_draw
 import draw_floating
+import expected as chrome_expected
+
+# The page's title and the section list's heading are set in SemiBold; the chrome drawing only knows Regular and
+# Medium, so the SemiBold file is added to its table.
+chrome_draw.FONTS.setdefault(600, chrome_expected.FONT_FILES[600])
 
 round_half_up = chrome_draw.round_half_up
 ROWS = json.loads((SCRIPT_DIR / "rows.json").read_text(encoding="utf-8"))
 PAGES = ROWS["pages"]
-TITLE_LINE, DESCRIPTION_LINE, LABEL_LINE = (
-    16,
-    14,
-    16,
-)  # logical px: the line boxes of the card's texts and a label
+# Logical px: the line boxes of a row's title and description, a group label, a heading (16 px) and the footer's text.
+TITLE_LINE, DESCRIPTION_LINE, LABEL_LINE, HEADING_LINE, FOOTER_LINE = 16, 14, 16, 20, 16
 FIRST_PAGE_ID, FIRST_ROW_ID, FIRST_OPTION_ID = 10, 200, 400
-FIELD_WIDTH, SLIDER_WIDTH, SWITCH_WIDTH = 120, 160, 40
+CLOSE_ID, OPEN_FILE_ID, FIRST_MENU_ID = 900, 901, 1500
+# Logical px: the widths of the row controls, the simulation's own choice.
+FIELD_WIDTH, SLIDER_WIDTH, SWITCH_WIDTH, MENU_BUTTON_WIDTH = 120, 160, 40, 180
+STEPPER_VALUE_WIDTH, STEPPER_GAP = 44, 4
 SEGMENT_PAD, TRAY_PAD, SEGMENT_GAP = 12, 2, 2
+MENU_OFFSET = 4  # logical px between the font menu's opener and the menu
+FOOTER_TEXT = "Changes apply and save as you go."
+OPEN_FILE = "Open settings file"
+# The font menu's families. The simulation has no fontconfig to ask, so it shows a fixed list: the two families
+# Boltty bundles and Liberation Mono, which stands in for an installed one; sorted without regard to case, as the real
+# menu is.
+FONT_FAMILIES = tuple(
+    sorted(("JetBrains Mono", "Geist Mono", "Liberation Mono"), key=str.casefold)
+)
 GROUPS = {  # the group label above a row, where one starts a group
     "Post-AI mode": "Startup",
     "Tabs": "Layout",
@@ -43,19 +60,21 @@ GROUPS = {  # the group label above a row, where one starts a group
     "New agent panes": "New panes",
     "Save history": "History",
 }
-CARD_SHIFT_PX = (
-    2  # the planted fault: every card's text this far to the right (device px)
-)
-FONT_ASCENT = {}
+ROW_SHIFT_PX = 2  # the planted fault row-padding: every row's text this far to the right (device px)
+TRAY_HEIGHT = chrome_expected.load_tokens()["switcher_pill"]["height"]["px"]
+_FONT_METRICS = {}
 
 
-def ascent(weight, px):
-    """The font's ascender in px: the distance from a line box's top down to its baseline."""
-    if weight not in FONT_ASCENT:
-        FONT_ASCENT[weight] = (
-            TTFont(str(chrome_draw.FONTS[weight]))["hhea"].ascent / 2048
-        )
-    return FONT_ASCENT[weight] * px
+def metrics(weight):
+    """(ascender, cap height) of the Inter file of a weight, as shares of the em."""
+    if weight not in _FONT_METRICS:
+        font = TTFont(str(chrome_draw.FONTS[weight]))
+        glyf = font["glyf"]
+        glyph = glyf[font.getBestCmap()[ord("H")]]
+        glyph.recalcBounds(glyf)
+        em = font["head"].unitsPerEm
+        _FONT_METRICS[weight] = (font["hhea"].ascent / em, glyph.yMax / em)
+    return _FONT_METRICS[weight]
 
 
 def option_width(label, px):
@@ -77,10 +96,17 @@ def device(expected, name, key="device_rounded"):
     return expected["settings"][name][key]
 
 
-class Settings:
-    """One Settings page at one scroll position, in device pixels: boxes, controls, landmarks, scrolling."""
+def shifted(box, dy):
+    return [box[0], box[1] + dy, box[2], box[3]]
 
-    def __init__(self, expected, window, page, values, scroll=0, fault=None):
+
+class Settings:
+    """One Settings page at one scroll position, in device pixels: boxes, controls, landmarks, scrolling, and the
+    font menu while it is open."""
+
+    def __init__(
+        self, expected, window, page, values, scroll=0, fault=None, menu_open=False
+    ):
         self.e, self.s, self.page, self.values, self.fault = (
             expected,
             expected["scale"],
@@ -89,62 +115,117 @@ class Settings:
             fault,
         )
         self.window = window
-        self.controls, self.cards, self.labels = [], [], []
+        self.controls, self.rows, self.labels, self.dividers = [], [], [], []
+        self.menu = None
         self._build_frame()
+        self._build_nav()
+        self._build_bars()
         self.content = self._build_page()
         self.max_scroll = max(0, self.content - self.body[3])
         self.scroll = min(max(scroll, 0), self.max_scroll)
         self._apply_scroll()
+        if menu_open:
+            self._build_menu()
+
+    def px(self, logical):
+        return round_half_up(logical * self.s)
 
     # -- frame -------------------------------------------------------------------------------------------------
 
     def _build_frame(self):
         s, e = self.s, self.e
-        width = device(e, "panel_width")
+        width_px, height_px = self.window
+        margin = e["settings"]["panel_margin"]["logical"]
+        width = round_half_up(
+            min(width_px / s - 2 * margin, e["settings"]["panel_width"]["logical"]) * s
+        )
         height = round_half_up(
             min(
-                self.window[1] / s - 2 * e["settings"]["panel_margin"]["logical"],
-                e["settings"]["panel_height_max"]["logical"],
+                height_px / s - 2 * margin, e["settings"]["panel_height_max"]["logical"]
             )
             * s
         )
-        x, y = (self.window[0] - width) // 2, (self.window[1] - height) // 2
+        x, y = (width_px - width) // 2, (height_px - height) // 2
         self.panel = [x, y, width, height]
-        header = device(e, "header_height")
-        self.header = [x, y, width, header]
-        self.body = [x, y + header, width, height - header]
-        self.side = device(e, "padding_side")
-        self.column = [x + self.side, 0, width - 2 * self.side, 0]
-        self._build_pill()
+        self.scrim = [0, 0, width_px, height_px]
+        nav_w = device(e, "nav_width")
+        self.nav = [x, y, nav_w, height]
+        left = x + nav_w
+        self.column = [left, y, x + width - left, height]
+        header_h, footer_h = device(e, "header_height"), device(e, "footer_height")
+        self.header = [left, y, self.column[2], header_h]
+        self.footer = [left, y + height - footer_h, self.column[2], footer_h]
+        self.body = [left, y + header_h, self.column[2], height - header_h - footer_h]
 
-    def _build_pill(self):
-        s, e = self.s, self.e
-        pill_h, seg_h = (
-            device(e, "tab_pill_height"),
-            e["controls"]["segment"]["height"]["device_rounded"],
-        )
-        px = e["controls"]["segment"]["text_px"] * s
-        pad = round_half_up(TRAY_PAD * s)
-        left = self.column[0]
-        top = self.header[1] + (self.header[3] - pill_h) // 2
-        widths = [option_width(name, px) for name in PAGES]
-        total = (
-            sum(widths) + (len(PAGES) - 1) * round_half_up(SEGMENT_GAP * s) + 2 * pad
-        )
-        self.pill = [left, top, total, pill_h]
-        at = left + pad
-        for index, (name, w) in enumerate(zip(PAGES, widths)):
+    def _build_nav(self):
+        e = self.e
+        settings = e["settings"]
+        x, y, nav_w, _ = self.nav
+        pad_x = device(e, "nav_padding_x")
+        pad_y = settings["nav_padding_y"]["logical"]
+        inset = settings["nav_heading_inset"]["logical"]
+        self.heading = [
+            x + self.px(settings["nav_padding_x"]["logical"] + inset),
+            y + self.px(pad_y),
+            nav_w - 2 * self.px(settings["nav_padding_x"]["logical"] + inset),
+            self.px(HEADING_LINE),
+        ]
+        first = pad_y + HEADING_LINE + settings["nav_heading_gap"]["logical"]
+        pitch = settings["nav_item_height"]["logical"] + settings["nav_gap"]["logical"]
+        height = device(e, "nav_item_height")
+        for index, name in enumerate(PAGES):
             self._add(
-                "segment",
+                "list-row",
                 name,
-                [at, top + (pill_h - seg_h) // 2, w, seg_h],
+                [
+                    x + pad_x,
+                    y + self.px(first + index * pitch),
+                    nav_w - 2 * pad_x,
+                    height,
+                ],
                 FIRST_PAGE_ID + index,
-                group="settings-pages",
-                axis="horizontal",
-                checked=name == self.page,
                 header=True,
+                group="settings-pages",
+                axis="vertical",
+                checked=name == self.page,
+                icon_logical=True,
             )
-            at += w + round_half_up(SEGMENT_GAP * s)
+
+    def _build_bars(self):
+        """The title bar's Close button and the footer's button; neither scrolls."""
+        e = self.e
+        left, top, width, header_h = self.header
+        size = e["controls"]["icon-button"]["height"]["device_rounded"]
+        self._add(
+            "icon-button",
+            "Close",
+            [
+                left + width - device(e, "close_inset") - size,
+                top + (header_h - size) // 2,
+                size,
+                size,
+            ],
+            CLOSE_ID,
+            header=True,
+        )
+        _, foot_top, _, footer_h = self.footer
+        height = e["controls"]["button"]["height"]["device_rounded"]
+        px = e["controls"]["button"]["text_px"] * self.s
+        button_w = round_half_up(
+            chrome_draw.text_width(OPEN_FILE, 400, px) + 2 * 12 * self.s
+        )
+        self._add(
+            "button",
+            OPEN_FILE,
+            [
+                left + width - device(e, "footer_button_inset") - button_w,
+                foot_top + (footer_h - height) // 2,
+                button_w,
+                height,
+            ],
+            OPEN_FILE_ID,
+            header=True,
+        )
 
     # -- page --------------------------------------------------------------------------------------------------
 
@@ -173,69 +254,64 @@ class Settings:
         return control
 
     def _build_page(self):
-        """Cards of the page's rows below the header; returns the page's height in device px."""
-        s, e = self.s, self.e
+        """The page's group labels, rows and dividers below the title bar; returns the page's height in device px."""
+        e = self.e
+        left = self.body[0] + device(e, "padding_side")
+        width = self.body[2] - 2 * device(e, "padding_side")
         y = self.body[1] + device(e, "padding_top")
-        gap, group_gap = device(e, "card_gap"), device(e, "group_gap")
-        card_h = self._card_height()
         rows = [(i, r) for i, r in enumerate(ROWS["rows"]) if r["page"] == self.page]
         first = True
         for index, row in rows:
             label = GROUPS.get(row["label"])
             if label:
-                y += 0 if first else group_gap
+                y += 0 if first else device(e, "group_gap")
                 self.labels.append(
-                    {
-                        "text": label,
-                        "box": [
-                            self.column[0],
-                            y,
-                            self.column[2],
-                            round_half_up(LABEL_LINE * s),
-                        ],
-                    }
+                    {"text": label, "box": [left, y, width, self.px(LABEL_LINE)]}
                 )
-                y += round_half_up(LABEL_LINE * s) + gap
+                y += self.px(LABEL_LINE) + device(e, "group_label_gap")
+            elif not first:
+                # Between two rows of one group: one device pixel in the border colour.
+                self.dividers.append([left, y, width, 1])
+                y += 1
             first = False
-            lines = self._description_lines(row)
-            height = card_h + (len(lines) - 1) * round_half_up(DESCRIPTION_LINE * s)
-            self._card(index, row, y, height, lines)
-            y += height + gap
-        if self.page == "Keys":
-            self.keys_rows = True
-        return y - gap + device(e, "padding_bottom") - self.body[1]
-
-    def _card_height(self):
-        s, e = self.s, self.e
-        pad = device(e, "card_padding_y")
-        lines = (
-            round_half_up(TITLE_LINE * s)
-            + device(e, "title_gap")
-            + round_half_up(DESCRIPTION_LINE * s)
-        )
-        return 2 * (1 + pad) + lines
+            lines = self._description_lines(row, width)
+            height = max(
+                device(e, "row_min_height"),
+                2 * device(e, "row_padding_y")
+                + self.px(TITLE_LINE)
+                + device(e, "title_gap")
+                + len(lines) * self.px(DESCRIPTION_LINE),
+            )
+            self._row(index, row, [left, y, width, height], lines)
+            y += height
+        return y + device(e, "padding_bottom") - self.body[1]
 
     def _control_width(self, row):
-        """The device px the row's control takes at the card's right, a segmented row's tray included."""
+        """The device px the row's control takes at the row's right, a segmented row's tray included."""
         s, e = self.s, self.e
-        fixed = {"switch": SWITCH_WIDTH, "field": FIELD_WIDTH, "slider": SLIDER_WIDTH}
+        fixed = {
+            "switch": SWITCH_WIDTH,
+            "field": FIELD_WIDTH,
+            "slider": SLIDER_WIDTH,
+            "menu": MENU_BUTTON_WIDTH,
+        }
         if row["control"] in fixed:
-            return round_half_up(fixed[row["control"]] * s)
+            return self.px(fixed[row["control"]])
+        if row["control"] == "stepper":
+            button = e["controls"]["button"]["height"]["device_rounded"]
+            return 2 * button + self.px(STEPPER_VALUE_WIDTH) + 2 * self.px(STEPPER_GAP)
         px = e["controls"]["segment"]["text_px"] * s
         widths = [option_width(name, px) for name in row["options"]]
-        gap, pad = round_half_up(SEGMENT_GAP * s), round_half_up(TRAY_PAD * s)
+        gap, pad = self.px(SEGMENT_GAP), self.px(TRAY_PAD)
         return sum(widths) + (len(widths) - 1) * gap + 2 * pad
 
-    def _description_lines(self, row):
-        """The description broken into lines at spaces, each fitting between the card's text edge and the gap
-        before its control: a description too long for one line wraps and makes its card taller, never runs
-        under the control."""
-        s, e = self.s, self.e
-        pad_x = device(e, "card_padding_x")
-        left = self.column[0] + 1 + pad_x
-        right = self.column[0] + self.column[2] - 1 - pad_x
-        room = right - self._control_width(row) - device(e, "control_gap") - left
-        px = e["cap_heights"]["text_desc"]["size_px"] * s
+    def _description_lines(self, row, width):
+        """The description broken into lines at spaces, each fitting between the row's left edge and the gap before
+        its control: a description too long for one line wraps and makes its row taller, never runs under the
+        control."""
+        e = self.e
+        room = width - self._control_width(row) - device(e, "control_gap")
+        px = e["cap_heights"]["text_desc"]["size_px"] * self.s
         lines = []
         for word in row["description"].split():
             if lines and chrome_draw.text_width(f"{lines[-1]} {word}", 400, px) <= room:
@@ -244,72 +320,89 @@ class Settings:
                 lines.append(word)
         return lines or [""]
 
-    def _card(self, index, row, y, height, lines):
-        s, e = self.s, self.e
-        box = [self.column[0], y, self.column[2], height]
-        pad_x = device(e, "card_padding_x")
-        self.cards.append(
+    def _row(self, index, row, box, lines):
+        e = self.e
+        words = box[2] - self._control_width(row) - device(e, "control_gap")
+        self.rows.append(
             {
                 "row": row,
                 "index": index,
                 "box": box,
                 "lines": lines,
+                "words": words,
                 "text_left": box[0]
-                + 1
-                + pad_x
-                + (CARD_SHIFT_PX if self.fault == "card-padding" else 0),
+                + (ROW_SHIFT_PX if self.fault == "row-padding" else 0),
             }
         )
-        right = box[0] + box[2] - 1 - pad_x
-        mid = y + height // 2
+        right = box[0] + box[2]
+        mid = box[1] + box[3] // 2
         value = self.values.get(row["key"], row["initial"])
         kind = row["control"]
-        if kind == "switch":
-            h = e["controls"]["switch"]["height"]["device_rounded"]
-            w = round_half_up(SWITCH_WIDTH * s)
+        ident = FIRST_ROW_ID + index
+        if kind in ("switch", "field", "slider"):
+            h = e["controls"][kind]["height"]["device_rounded"]
+            w = self._control_width(row)
+            if kind == "switch":
+                extra = {"checked": bool(value)}
+            elif kind == "field":
+                extra = {"field_text": config_model.display_text(value)}
+            else:
+                extra = {"value": float(value), "min": 0.5, "max": 1.0}
             self._add(
-                "switch",
-                row["label"],
-                [right - w, mid - h // 2, w, h],
-                FIRST_ROW_ID + index,
-                checked=bool(value),
+                kind, row["label"], [right - w, mid - h // 2, w, h], ident, **extra
             )
-        elif kind == "field":
-            h = e["controls"]["field"]["height"]["device_rounded"]
-            w = round_half_up(FIELD_WIDTH * s)
+        elif kind == "menu":
+            h = e["controls"]["button"]["height"]["device_rounded"]
+            w = self._control_width(row)
             self._add(
-                "field",
-                row["label"],
+                "button",
+                str(value),
                 [right - w, mid - h // 2, w, h],
-                FIRST_ROW_ID + index,
-                field_text=config_model.display_text(value),
+                ident,
+                group=f"row:{row['key']}",
             )
-        elif kind == "slider":
-            h = e["controls"]["slider"]["height"]["device_rounded"]
-            w = round_half_up(SLIDER_WIDTH * s)
-            self._add(
-                "slider",
-                row["label"],
-                [right - w, mid - h // 2, w, h],
-                FIRST_ROW_ID + index,
-                value=float(value),
-                min=0.5,
-                max=1.0,
-            )
+        elif kind == "stepper":
+            self._stepper(index, row, value, right, mid)
         else:
             self._segments(index, row, value, right, mid)
 
+    def _stepper(self, index, row, value, right, mid):
+        """Two buttons, "−" and "+", with the value between them; both carry the value they show."""
+        e = self.e
+        size = e["controls"]["button"]["height"]["device_rounded"]
+        left = right - self._control_width(row)
+        between = self.px(STEPPER_VALUE_WIDTH) + 2 * self.px(STEPPER_GAP)
+        for place, (label, x) in enumerate((("−", left), ("+", left + size + between))):
+            self._add(
+                "button",
+                label,
+                [x, mid - size // 2, size, size],
+                FIRST_OPTION_ID + 10 * index + place,
+                group=f"row:{row['key']}",
+                axis="horizontal",
+                value=value,
+            )
+        self.rows[-1]["stepper_value"] = (
+            [
+                left + size + self.px(STEPPER_GAP),
+                mid - size // 2,
+                self.px(STEPPER_VALUE_WIDTH),
+                size,
+            ],
+            config_model.display_text(value),
+        )
+
     def _segments(self, index, row, value, right, mid):
-        s, e = self.s, self.e
-        px = e["controls"]["segment"]["text_px"] * s
+        e = self.e
+        px = e["controls"]["segment"]["text_px"] * self.s
         seg_h = e["controls"]["segment"]["height"]["device_rounded"]
-        pill_h = device(e, "tab_pill_height")
-        pad, gap = round_half_up(TRAY_PAD * s), round_half_up(SEGMENT_GAP * s)
+        tray_h = self.px(TRAY_HEIGHT)
+        pad, gap = self.px(TRAY_PAD), self.px(SEGMENT_GAP)
         widths = [option_width(name, px) for name in row["options"]]
         total = sum(widths) + (len(widths) - 1) * gap + 2 * pad
         left = right - total
-        self.cards[-1]["tray"] = [left, mid - pill_h // 2, total, pill_h]
-        chosen = self._chosen(row, value)
+        self.rows[-1]["tray"] = [left, mid - tray_h // 2, total, tray_h]
+        chosen = config_model.option_for(row, value)
         at = left + pad
         for place, (name, w) in enumerate(zip(row["options"], widths)):
             self._add(
@@ -323,89 +416,124 @@ class Settings:
             )
             at += w + gap
 
-    @staticmethod
-    def _chosen(row, value):
-        """The option a stored value stands for: the option whose set-value maps to it."""
-        return config_model.option_for(row, value)
+    # -- the font menu -----------------------------------------------------------------------------------------
+
+    def menu_opener(self):
+        return next((c for c in self.controls if c["group"] == "row:font_family"), None)
+
+    def _build_menu(self):
+        """The font menu under its opener (above it where the window has no room below), one item per family, the
+        one in use checked."""
+        e = self.e
+        opener = self.menu_opener()
+        if opener is None:
+            return
+        pad = self.px(draw_floating.POPOVER_PADDING)
+        item_h = e["controls"]["menu-item"]["height"]["device_rounded"]
+        x, y, w, h = opener["box"]
+        height = 2 * pad + len(FONT_FAMILIES) * item_h
+        top = y + h + self.px(MENU_OFFSET)
+        if top + height > self.window[1] - self.px(MENU_OFFSET):
+            top = y - self.px(MENU_OFFSET) - height
+        items = []
+        for place, family in enumerate(FONT_FAMILIES):
+            item = {
+                "id": FIRST_MENU_ID + place,
+                "kind": "menu-item",
+                "label": family,
+                "box": [x + pad, top + pad + place * item_h, w - 2 * pad, item_h],
+                "enabled": True,
+                "group": "font-menu-rows",
+                "axis": "vertical",
+                "checked": family == opener["label"],
+                "primary": False,
+                "label_box": None,
+                "icon": None,
+                "header": True,
+                "visible": True,
+            }
+            Placer(e)._place_content(item)
+            items.append(item)
+        self.menu = {
+            "box": [x, top, w, height],
+            "opener": list(opener["box"]),
+            "items": items,
+        }
 
     # -- scrolling ---------------------------------------------------------------------------------------------
 
     def _apply_scroll(self):
+        dy = -self.scroll
         for control in self.controls:
             if not control["header"]:
-                control["box"] = [
-                    control["box"][0],
-                    control["box"][1] - self.scroll,
-                    control["box"][2],
-                    control["box"][3],
-                ]
-                self._shift_content(control)
-        for card in self.cards:
-            card["box"] = [
-                card["box"][0],
-                card["box"][1] - self.scroll,
-                card["box"][2],
-                card["box"][3],
-            ]
-            if "tray" in card:
-                card["tray"] = [
-                    card["tray"][0],
-                    card["tray"][1] - self.scroll,
-                    card["tray"][2],
-                    card["tray"][3],
-                ]
+                control["box"] = shifted(control["box"], dy)
+                for key in ("label_box", "icon"):
+                    if control[key]:
+                        control[key] = shifted(control[key], dy)
+        for row in self.rows:
+            row["box"] = shifted(row["box"], dy)
+            if "tray" in row:
+                row["tray"] = shifted(row["tray"], dy)
+            if "stepper_value" in row:
+                box, text = row["stepper_value"]
+                row["stepper_value"] = (shifted(box, dy), text)
         for label in self.labels:
-            label["box"] = [
-                label["box"][0],
-                label["box"][1] - self.scroll,
-                label["box"][2],
-                label["box"][3],
-            ]
+            label["box"] = shifted(label["box"], dy)
+        self.dividers = [shifted(box, dy) for box in self.dividers]
+        top, bottom = self.body[1], self.body[1] + self.body[3]
         for control in self.controls:
             _, y, _, h = control["box"]
-            control["visible"] = control["header"] or (
-                y >= self.body[1] and y + h <= self.body[1] + self.body[3]
-            )
-
-    def _shift_content(self, control):
-        for key in ("label_box", "icon"):
-            if control[key]:
-                box = control[key]
-                control[key] = [box[0], box[1] - self.scroll, box[2], box[3]]
+            control["visible"] = control["header"] or (y >= top and y + h <= bottom)
 
     # -- landmarks ---------------------------------------------------------------------------------------------
 
-    def landmarks(self):
-        marks = [
-            ("settings-panel", self.panel),
-            ("settings-header", self.header),
-            ("settings-tab-pill", self.pill),
+    def title_box(self):
+        line = self.px(HEADING_LINE)
+        px = self.e["settings"]["title_size"]["device"]
+        left = self.header[0] + device(self.e, "title_inset")
+        return [
+            left,
+            self.header[1] + (self.header[3] - line) // 2,
+            round_half_up(chrome_draw.text_width(self.page, 600, px)),
+            line,
         ]
-        marks += [("settings-group-label", label["box"]) for label in self.labels]
-        s, e = self.s, self.e
-        pad = device(e, "card_padding_y")
-        for card in self.cards:
-            marks.append(("settings-card", card["box"]))
-        for card in self.cards:
-            top = card["box"][1] + 1 + pad
-            left = card["text_left"]
-            title_h, desc_h = (
-                round_half_up(TITLE_LINE * s),
-                round_half_up(DESCRIPTION_LINE * s),
-            )
-            width = card["box"][0] + card["box"][2] - left - 1
-            marks.append(("settings-card-title", [left, top, width, title_h]))
-            marks.append(
-                (
-                    "settings-card-description",
-                    [
-                        left,
-                        top + title_h + device(e, "title_gap"),
-                        width,
-                        desc_h * len(card["lines"]),
-                    ],
-                )
-            )
+
+    def text_boxes(self, row):
+        """(title box, description box) of a row: the title's line box and the description's lines."""
+        e = self.e
+        x, y, _, _ = row["box"]
+        left = row["text_left"]
+        top = y + device(e, "row_padding_y")
+        title_h, desc_h = self.px(TITLE_LINE), self.px(DESCRIPTION_LINE)
+        width = row["words"] - (left - x)
+        return (
+            [left, top, width, title_h],
+            [
+                left,
+                top + title_h + device(e, "title_gap"),
+                width,
+                desc_h * len(row["lines"]),
+            ],
+        )
+
+    def landmarks(self):
+        """(name, box, text) of every landmark, in the record's order; text is None where the landmark has none."""
+        marks = [
+            ("settings-scrim", self.scrim, None),
+            ("settings-panel", self.panel, None),
+            ("settings-nav", self.nav, None),
+            ("settings-nav-heading", self.heading, "Settings"),
+            ("settings-header", self.header, None),
+            ("settings-title", self.title_box(), self.page),
+            ("settings-footer", self.footer, FOOTER_TEXT),
+        ]
+        marks += [("settings-group-label", label["box"], None) for label in self.labels]
+        marks += [("settings-row", row["box"], None) for row in self.rows]
+        for row in self.rows:
+            title, description = self.text_boxes(row)
+            marks.append(("settings-row-title", title, None))
+            marks.append(("settings-row-description", description, None))
+        marks += [("settings-divider", box, None) for box in self.dividers]
         return marks
 
 
@@ -415,7 +543,7 @@ class Settings:
 class ClippedCanvas(chrome_draw.Canvas):
     """A canvas that drops the part of a drawing that lies outside it.
 
-    A scrolled page has cards and text past the window's edge; the base canvas would fail on them, and a real window
+    A scrolled page has rows and text past the window's edge; the base canvas would fail on them, and a real window
     simply does not show them.
     """
 
@@ -435,119 +563,179 @@ class ClippedCanvas(chrome_draw.Canvas):
         )
 
 
-def draw_text(canvas, colour, left, top, text, role, expected, weight, muted=False):
-    px = expected["cap_heights"][role]["size_px"] * expected["scale"]
-    canvas.text(left, top + ascent(weight, px), text, weight, px, colour)
+def draw_text(canvas, colour, left, top, text, px, weight):
+    """Text whose line box starts at top: the baseline lies the font's ascender below it."""
+    canvas.text(left, top + metrics(weight)[0] * px, text, weight, px, colour)
+
+
+def draw_centred_text(canvas, colour, left, box, text, px, weight):
+    """Text whose cap height is centred in the box."""
+    baseline = box[1] + box[3] / 2 + metrics(weight)[1] * px / 2
+    canvas.text(left, baseline, text, weight, px, colour)
 
 
 def draw_page(canvas, theme, expected, settings, states, keyboard):
-    """The panel, the page's cards and controls (clipped to the body) and then the header, over a canvas that holds the window."""
+    """The scrim, the panel, the page's rows and controls (clipped to the body), then the title bar, the section list
+    and the footer, and the font menu over all, on a canvas that holds the window."""
     s, e = settings.s, expected
-    panel, body, header = settings.panel, settings.body, settings.header
-    draw_floating.shadow(canvas, e, panel)
-    radius = round_half_up(12 * s)
-    canvas.rounded(panel, radius, theme.rgb["background"])
-    canvas.rounded(panel, radius, theme.border[0], theme.border[1], outline=1)
-    bottom = body[1] + body[3] - 1
-    below = canvas.array[bottom:, :].copy()
-    for label in settings.labels:
-        if label["box"][1] >= bottom:
-            continue
-        draw_text(
-            canvas,
-            theme.rgb["muted_foreground"],
-            label["box"][0],
-            label["box"][1],
-            label["text"],
-            "text_ui",
-            e,
-            500,
-        )
-    pill_radius = e["controls"]["button"]["radius"]["device"]
-    card_fill = chrome_draw.blend(
-        theme.rgb["background"],
-        theme.rgb["card"],
-        e["settings"]["card_opacity"]["value"],
+    hair = 1
+    border, border_alpha = theme.border
+    panel, body = settings.panel, settings.body
+    canvas.rect(
+        settings.scrim, np.zeros(3), e["settings"]["scrim_black_alpha"]["value"]
     )
-    card_radius = e["settings"]["card_radius"]["device"]
-    for card in settings.cards:
-        box = card["box"]
-        if box[1] >= bottom:
+    draw_floating.shadow(canvas, e, panel)
+    radius = e["settings"]["panel_radius"]["device"]
+    canvas.rounded(panel, radius, theme.rgb["background"])
+    # The section list takes the panel's left corners: a rounded box past its right edge, whose overhang the page
+    # column's ground covers again.
+    nav = settings.nav
+    reach = int(math.ceil(radius))
+    canvas.rounded([nav[0], nav[1], nav[2] + reach, nav[3]], radius, theme.rgb["card"])
+    canvas.rect([nav[0] + nav[2], nav[1], reach, nav[3]], theme.rgb["background"])
+    canvas.rect([nav[0] + nav[2] - hair, nav[1], hair, nav[3]], border, border_alpha)
+    frame = canvas.array.copy()
+
+    # The body: everything drawn here is clipped to it by putting the frame back around it afterwards.
+    top, bottom = body[1], body[1] + body[3]
+    muted, ink = theme.rgb["muted_foreground"], theme.rgb["foreground"]
+    label_px = e["settings"]["group_label_size"]["device"]
+    label_weight = e["settings"]["group_label_weight"]["value"]
+    for label in settings.labels:
+        if label["box"][1] < bottom and label["box"][1] + label["box"][3] > top:
+            draw_text(
+                canvas, muted, *label["box"][:2], label["text"], label_px, label_weight
+            )
+    for box in settings.dividers:
+        if top <= box[1] < bottom:
+            canvas.rect(box, border, border_alpha)
+    title_px = e["cap_heights"]["text_title"]["size_px"] * s
+    desc_px = e["cap_heights"]["text_desc"]["size_px"] * s
+    pill_radius = e["controls"]["button"]["radius"]["device"]
+    for row in settings.rows:
+        box = row["box"]
+        if box[1] >= bottom or box[1] + box[3] <= top:
             continue
-        canvas.rounded(box, card_radius, card_fill)
-        canvas.rounded(
-            box,
-            card_radius,
-            theme.border[0],
-            e["settings_card_border_share"],
-            outline=1,
-        )
-        title_top = box[1] + 1 + device(e, "card_padding_y")
-        draw_text(
-            canvas,
-            theme.rgb["foreground"],
-            card["text_left"],
-            title_top,
-            card["row"]["label"],
-            "text_title",
-            e,
-            500,
-        )
-        desc_top = title_top + round_half_up(TITLE_LINE * s) + device(e, "title_gap")
-        for number, line in enumerate(card["lines"]):
+        title, description = settings.text_boxes(row)
+        draw_text(canvas, ink, title[0], title[1], row["row"]["label"], title_px, 500)
+        for number, line in enumerate(row["lines"]):
             draw_text(
                 canvas,
-                theme.rgb["muted_foreground"],
-                card["text_left"],
-                desc_top + number * round_half_up(DESCRIPTION_LINE * s),
+                muted,
+                description[0],
+                description[1] + number * settings.px(DESCRIPTION_LINE),
                 line,
-                "text_desc",
-                e,
+                desc_px,
                 400,
             )
-        if "tray" in card:
-            canvas.rounded(card["tray"], pill_radius, theme.rgb["card"])
+        if "tray" in row:
+            canvas.rounded(row["tray"], pill_radius, theme.rgb["card"])
+        if "stepper_value" in row:
+            value_box, text = row["stepper_value"]
+            px = e["controls"]["button"]["text_px"] * s
+            width = chrome_draw.text_width(text, 400, px)
+            draw_centred_text(
+                canvas,
+                ink,
+                value_box[0] + (value_box[2] - width) / 2,
+                value_box,
+                text,
+                px,
+                400,
+            )
     draw_controls(canvas, theme, e, settings, states, keyboard, header=False)
-    canvas.array[bottom:, :] = below
+    outside = np.ones(canvas.array.shape[:2], dtype=bool)
+    outside[top:bottom, body[0] : body[0] + body[2]] = False
+    canvas.array[outside] = frame[outside]
+
+    # The title bar, the footer and the section list's heading, which do not scroll.
+    header, footer = settings.header, settings.footer
     canvas.rect(
-        [header[0] + 1, header[1] + 1, header[2] - 2, header[3] - 1],
-        theme.rgb["background"],
+        [header[0], header[1] + header[3] - hair, header[2] - hair, hair],
+        border,
+        border_alpha,
     )
-    canvas.rect(
-        [header[0] + 1, header[1] + header[3] - 1, header[2] - 2, 1],
-        theme.border[0],
-        theme.border[1],
+    canvas.rect([footer[0], footer[1], footer[2] - hair, hair], border, border_alpha)
+    heading_px = e["settings"]["nav_heading_size"]["device"]
+    heading_weight = e["settings"]["heading_weight"]["value"]
+    draw_text(
+        canvas, ink, *settings.heading[:2], "Settings", heading_px, heading_weight
     )
-    canvas.rounded(settings.pill, pill_radius, theme.rgb["card"])
+    draw_centred_text(
+        canvas,
+        ink,
+        header[0] + e["settings"]["title_inset"]["device"],
+        [header[0], header[1], header[2], header[3]],
+        settings.page,
+        e["settings"]["title_size"]["device"],
+        heading_weight,
+    )
+    footer_px = e["cap_heights"]["text_ui"]["size_px"] * s
+    draw_centred_text(
+        canvas,
+        muted,
+        footer[0] + e["settings"]["footer_inset"]["device"],
+        footer,
+        FOOTER_TEXT,
+        footer_px,
+        400,
+    )
     draw_controls(canvas, theme, e, settings, states, keyboard, header=True)
+    canvas.rounded(panel, radius, border, border_alpha, outline=hair)
+    if settings.menu:
+        draw_menu(canvas, theme, e, settings.menu, states, keyboard)
     return canvas
+
+
+def draw_one(canvas, theme, e, control, state, keyboard):
+    """One control as the chrome draws it, a list's checked row first filled with accent as a selected row is."""
+    x, y, w, h = control["box"]
+    s = e["scale"]
+    container = canvas.array[
+        y + h // 2, max(x - 1 - round_half_up(2 * s) - 2, 0)
+    ].copy()
+    if (
+        control["kind"] in chrome_draw.ROW_KINDS
+        and control["checked"]
+        and state not in ("hover", "pressed")
+        and not (state == "focus" and keyboard)
+    ):
+        canvas.rounded(
+            control["box"],
+            e["controls"][control["kind"]]["radius"]["device"],
+            theme.rgb["accent"],
+        )
+    chrome_draw.draw_control(canvas, theme, e, control, state, keyboard, container)
 
 
 def draw_controls(canvas, theme, e, settings, states, keyboard, header):
     s = settings.s
     for control in settings.controls:
-        if control["header"] != header or (
-            not header and control["box"][1] >= settings.body[1] + settings.body[3] - 1
+        if control["header"] != header:
+            continue
+        box = control["box"]
+        if not header and (
+            box[1] >= settings.body[1] + settings.body[3]
+            or box[1] + box[3] <= settings.body[1]
         ):
             continue
-        x, y = control["box"][:2]
-        state = states.get(control["id"], "rest")
-        container = canvas.array[
-            y + control["box"][3] // 2, max(x - 1 - round_half_up(2 * s) - 2, 0)
-        ].copy()
-        chrome_draw.draw_control(canvas, theme, e, control, state, keyboard, container)
+        draw_one(canvas, theme, e, control, states.get(control["id"], "rest"), keyboard)
         if control["kind"] == "field":
             px = e["controls"]["field"]["text_px"] * s
-            baseline = (
-                y
-                + control["box"][3] / 2
-                + chrome_draw.INTER_CAP / chrome_draw.INTER_UNITS * px / 2
-            )
-            canvas.text(
-                x + round_half_up(8 * s),
-                baseline,
-                control["field_text"],
-                400,
-                px,
+            draw_centred_text(
+                canvas,
                 theme.rgb["foreground"],
+                box[0] + round_half_up(8 * s),
+                box,
+                control["field_text"],
+                px,
+                400,
             )
+
+
+def draw_menu(canvas, theme, e, menu, states, keyboard):
+    """The font menu: the popover's shadow and card, then its items."""
+    draw_floating.shadow(canvas, e, menu["box"])
+    draw_floating.draw_card(canvas, theme, e, menu["box"])
+    for item in menu["items"]:
+        draw_one(canvas, theme, e, item, states.get(item["id"], "rest"), keyboard)

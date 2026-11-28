@@ -25,7 +25,7 @@ THEMES=(graphite-dark graphite-light)
 SCREENS=settings-general,settings-appearance,settings-terminal,settings-editor,settings-agents,settings-history,settings-keys
 # gate:fault:screens:check — a planted fault, the screens it runs on, and the check that must fail because of it.
 FAULTS=(
-  "gate-design-tokens.py:card-padding:-:settings-card-padding-x"
+  "gate-design-tokens.py:row-padding:-:settings-row-title-x"
   "gate-controls.py:setting-not-written:settings-general:config-roundtrip"
   "gate-controls.py:switch-hit-larger:settings-general:hit-box"
   "gate-controls.py:page-control-out-of-tab-order:settings-general:tab-order"
@@ -124,11 +124,10 @@ if ! grep -rqs '"error-banner"' crates/boltty-gpui/src; then
   exit 1
 fi
 binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}
-# The controls and design gates' Settings checks still describe the card layout with a section switcher, which
-# Marc's Y26 replaced (the approved mockup's structure: a section list, a title bar, rows with dividers, a footer).
-# Until scripts/settings is rebuilt for that layout they are skipped here, not failed, and
-# scripts/settings/gate_settings_layout.py is the Settings layout gate on the real window.
-SETTINGS_KIT_REBUILT=0
+# The controls and design gates' Settings checks describe the layout of Marc's Y26 (the approved mockup's structure:
+# a section list, a title bar, rows with dividers, a footer), as scripts/settings/gate_settings_layout.py does. Set
+# this to 0 to skip them, with a note, while the window's Settings layout and these checks are out of step.
+SETTINGS_KIT_REBUILT=1
 if ((SETTINGS_KIT_REBUILT)); then
   # The controls gate runs one page at one scale per window: one window driven through every page slows down
   # until a run takes hours.

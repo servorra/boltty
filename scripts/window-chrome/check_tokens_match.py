@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Prints every value where rulebook-tokens.json and the design-tokens branch disagree. It reports; it fixes neither side.
+"""Prints every value where rulebook-tokens.json and the window's token module disagree. It reports; it fixes neither side.
 
-Usage: python3 scripts/window-chrome/check_tokens_match.py [--branch design-tokens]
+Usage: python3 scripts/window-chrome/check_tokens_match.py [--branch HEAD]
 
-Reads crates/boltty/src/calm/tokens.rs and assets/themes/graphite-{dark,light}.json from the branch with `git show`.
+Reads crates/boltty-gpui/src/tokens.rs and assets/themes/graphite-{dark,light}.json from the branch (or any commit)
+with `git show`, HEAD unless --branch names another; the old window's module, which it was written for, is gone.
 Lines are "DIFFERENT", "ONLY IN TOKENS" (the token module has a value the rulebook table does not) or "ONLY IN
 RULEBOOK". Exit status is always 0: this is information for the maintainer.
 """
@@ -16,7 +17,7 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
-TOKENS_PATH = "crates/boltty/src/calm/tokens.rs"
+TOKENS_PATH = "crates/boltty-gpui/src/tokens.rs"
 THEME_PATHS = {
     "graphite-dark": "assets/themes/graphite-dark.json",
     "graphite-light": "assets/themes/graphite-light.json",
@@ -251,9 +252,9 @@ def rulebook_pairs(book):
             "DISABLED_OPACITY",
         ),
         (
-            "settings card opacity",
-            book["settings"]["card_opacity"],
-            "SETTINGS_CARD_OPACITY",
+            "settings scrim opacity",
+            book["settings"]["scrim_black_alpha"],
+            "SETTINGS_SCRIM_OPACITY",
         ),
         (
             "frame mix",
@@ -278,37 +279,35 @@ def rulebook_pairs(book):
         (label, entry["value"], entry["src"], name) for label, entry, name in opacities
     ]
     settings = book["settings"]
+    # The Settings window of Y26 A: each size the window takes from its own token.
+    settings_sizes = (
+        ("panel width", "panel_width", "SETTINGS_PANEL_WIDTH"),
+        ("panel height", "panel_height_max", "SETTINGS_PANEL_MAX_HEIGHT"),
+        ("panel margin", "panel_margin", "SETTINGS_PANEL_MARGIN"),
+        ("section list width", "nav_width", "SETTINGS_NAV_WIDTH"),
+        ("section list padding y", "nav_padding_y", "SETTINGS_NAV_PADDING_Y"),
+        ("section list padding x", "nav_padding_x", "SETTINGS_NAV_PADDING_X"),
+        ("section item height", "nav_item_height", "SETTINGS_NAV_ITEM_HEIGHT"),
+        ("section item gap", "nav_gap", "SETTINGS_NAV_GAP"),
+        ("section heading size", "nav_heading_size", "SETTINGS_NAV_HEADING_SIZE"),
+        ("section heading inset", "nav_heading_inset", "SETTINGS_NAV_HEADING_INSET"),
+        ("section heading gap", "nav_heading_gap", "SETTINGS_NAV_HEADING_GAP"),
+        ("side padding", "padding_side", "SETTINGS_PADDING_SIDE"),
+        ("top padding", "padding_top", "SETTINGS_PADDING_TOP"),
+        ("bottom padding", "padding_bottom", "SETTINGS_PADDING_BOTTOM"),
+        ("title size", "title_size", "SETTINGS_TITLE_SIZE"),
+        ("row min height", "row_min_height", "SETTINGS_ROW_MIN_HEIGHT"),
+        ("row padding y", "row_padding_y", "SETTINGS_ROW_PADDING_Y"),
+        ("control gap", "control_gap", "SETTINGS_CONTROL_GAP"),
+        ("title gap", "title_gap", "SETTINGS_TITLE_GAP"),
+        ("group gap", "group_gap", "SETTINGS_GROUP_GAP"),
+        ("group label gap", "group_label_gap", "SETTINGS_GROUP_LABEL_GAP"),
+        ("footer height", "footer_height", "SETTINGS_FOOTER_HEIGHT"),
+        ("header height", "header_height", "SETTINGS_HEADER_HEIGHT"),
+    )
     pairs += [
-        (
-            "settings column max",
-            settings["column_max"]["px"],
-            settings["column_max"]["src"],
-            "SETTINGS_COLUMN_MAX_WIDTH",
-        ),
-        (
-            "settings side padding",
-            settings["padding_side"]["px"],
-            settings["padding_side"]["src"],
-            "SETTINGS_PADDING_SIDE",
-        ),
-        (
-            "settings top padding",
-            settings["padding_top"]["px"],
-            settings["padding_top"]["src"],
-            "SETTINGS_PADDING_TOP",
-        ),
-        (
-            "settings card padding x",
-            settings["card_padding_x"]["px"],
-            settings["card_padding_x"]["src"],
-            "SETTINGS_CARD_PADDING_X",
-        ),
-        (
-            "settings card padding y",
-            settings["card_padding_y"]["px"],
-            settings["card_padding_y"]["src"],
-            "SETTINGS_CARD_PADDING_Y",
-        ),
+        (f"settings {label}", settings[key]["px"], settings[key]["src"], constant)
+        for label, key, constant in settings_sizes
     ]
     for name, shadow in book["shadows"].items():
         constant = "SHADOW_" + name.upper()
@@ -446,7 +445,7 @@ def compare_themes(book, branch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--branch", default="design-tokens")
+    parser.add_argument("--branch", default="HEAD")
     arguments = parser.parse_args()
     book = json.loads((SCRIPT_DIR / "rulebook-tokens.json").read_text(encoding="utf-8"))
     source = git_show(arguments.branch, TOKENS_PATH)

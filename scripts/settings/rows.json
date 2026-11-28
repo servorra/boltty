@@ -1,5 +1,5 @@
 {
- "about": "Settings pages and rows from the answers file (2026-11-17-g4-g5-answers.md), config.xml keys as the C1 gate fixes them. initial is the config value before the run, set is what the control is given, expect is the config value after. values, where a segmented row has it, is the config value each option stores, in the order of options. The Keys page has no control.",
+ "about": "Settings pages and rows from the answers file (2026-11-17-g4-g5-answers.md), config.xml keys as the C1 gate fixes them. initial is the config value before the run, set is what the control is given, expect is the config value after. values, where a segmented row has it, is the config value each option stores, in the order of options. A stepper row (Font size) is two buttons labelled \u2212 and + with the value between them: set is the buttons pressed in turn, each a step to the next whole number, so 16 and + + give 18. A menu row (Terminal font) is a button labelled with the family in use that opens the popover screen font-menu: set is the menu item picked. The Keys page has no control.",
  "pages": [
   "General",
   "Appearance",
@@ -206,10 +206,13 @@
    "label": "Font size",
    "description": "Ctrl + and Ctrl - change it for one window.",
    "key": "font_size",
-   "control": "field",
-   "initial": 14.67,
-   "set": "15",
-   "expect": 15,
+   "control": "stepper",
+   "initial": 16,
+   "set": [
+    "+",
+    "+"
+   ],
+   "expect": 18,
    "options": null
   },
   {
@@ -217,8 +220,8 @@
    "label": "Terminal font",
    "description": "Used in every terminal pane.",
    "key": "font_family",
-   "control": "field",
-   "initial": "Geist Mono",
+   "control": "menu",
+   "initial": "Liberation Mono",
    "set": "JetBrains Mono",
    "expect": "JetBrains Mono",
    "options": null

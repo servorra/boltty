@@ -3,7 +3,8 @@
 The stored value of a row comes from rows.json (the answers file's key list). `value_for` and `option_for` are the
 two directions of a segmented row (a row's `values` list, where it has one, names what each option stores);
 `coerce` turns the text of a field into the stored value; `read_config` reads the config file the window writes,
-JSON or the XML of today's config.xml (one element per setting), with a parser of its own.
+JSON or the XML of today's config.xml (one element per setting), with a parser of its own. A stepper row and a menu
+row store what rows.json's `expect` names directly: a number, and the family picked.
 """
 
 import json

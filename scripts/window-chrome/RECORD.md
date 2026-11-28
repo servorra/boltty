@@ -93,7 +93,8 @@ page's rows follow as controls. Everything below is new for G4 unless marked Y26
   so a gate finds a row by its words; the row's config key is not in the record, the gate has it from `rows.json`.
   Y26 adds: the Terminal font row's `button` (group `row:font_family`, `label` the family in use), which opens the
   popover screen `font-menu` (its `menu-item` controls the families, `checked` on the one in use); the Font size row's
-  stepper, two `button`s labelled `−` (U+2212) and `+` (group `row:font_size`); theme lists, colour tokens, theme file
+  stepper, two `button`s labelled `−` (U+2212) and `+` (group `row:font_size`), each with `value` the size shown between
+  them as a number (and `min` and `max`, the stepper's range); theme lists, colour tokens, theme file
   buttons and colour schemes as in the themes contract (`scripts/settings/gate_themes.py`).
 - **Y26 title bar and footer controls**: `icon-button` `Close` in the title bar; `button` `Open settings file` in the
   footer.

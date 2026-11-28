@@ -73,7 +73,7 @@ FAULTS = {
     "palette-row-short": "palette-row-height",  # G3: a palette row 2 px short (--floating)
     "palette-text-big": "palette-row-cap-height",  # G3: palette row text 2 px too large (--floating)
     "find-field-short": "find-bar-field-height",  # G3: the find bar's field 2 px short (--floating)
-    "card-padding": "settings-card-padding-x",  # G4: every card's text 2 px too far right (--settings)
+    "row-padding": "settings-row-title-x",  # G4: every row's text 2 px too far right (--settings)
 }
 SIMULATE = "--simulate" in ARGS
 if (
@@ -1041,8 +1041,8 @@ def floating_checks(win, e):
 
 # ---------------------------------------------------------------- G4: the Settings window
 
-SETTINGS_PAGE = "Appearance"  # its first group label starts with a flat-topped letter, as the expected offset assumes
-BORDER_LEVEL_TOLERANCE = 3  # colour levels, for the card's border pixel
+SETTINGS_PAGE = "Appearance"  # its first row is "Tabs", its group labels "Layout" and "Theme": flat-topped capitals, as the expected offsets assume
+TITLE_PAGE = "Terminal"  # the page whose name the title check measures: a T, as the expected offset assumes
 
 
 def ink_left(a, box, bg):
@@ -1109,41 +1109,45 @@ def first_line(a, region, bg):
     return (x0, y0 + max(start - 1, 0), x1, min(y0 + end + 1, y1))
 
 
-def card_corner_radius(a, card, inside, body, reach):
-    """The radius of the first card's top-left corner: a circle fitted to the coverage of the card's edge colour
-    over the page, the card's inside counted whole. The border is brighter than the fill, so an area measure would
-    count it twice."""
+def ink_rows(a, box, bg):
+    """(top edge, bottom edge) of the ink in box, in window rows, the first and last inked rows counted by how much
+    of full ink they hold; None without ink."""
     import numpy as np
 
-    mid, y_mid = card[0] + card[2] // 2, card[1] + card[3] // 2
-    left, _ = pixels.walk(a, card[0] + 4, y_mid, -1, 0, inside)
-    _, top = pixels.walk(a, mid, card[1] + 4, 0, -1, inside)
-    edge = tuple(int(v) for v in a[y_mid, left])
-    k = int(np.argmax([abs(p - q) for p, q in zip(edge, body)]))
-    coverage = np.clip((a[..., k] - body[k]) / (edge[k] - body[k]), 0, 1)
-    coverage = np.where(np.abs(a - np.array(inside)).max(axis=2) <= 2, 1.0, coverage)
-    return pixels.circle_fit_radius(coverage, left, top, y_mid, mid, 3 * reach, reach)
+    x0, y0, x1, y1 = box
+    d = np.abs(a[y0:y1, x0:x1] - np.array(bg)).max(axis=2).astype(float)
+    if d.max() < 12:
+        return None
+    cov = d / d.max()
+    rows = np.where(cov.max(axis=1) > 0.03)[0]
+    first, last = int(rows.min()), int(rows.max())
+    top = y0 + first + 1 - min(1.0, float(cov[first].max()))
+    return top, y0 + last + min(1.0, float(cov[last].max()))
+
+
+def colour_at(a, x, y):
+    return tuple(int(v) for v in a[int(y), int(x)])
 
 
 def open_settings_appearance(win):
-    """Opens Settings with Ctrl+, and shows the Appearance page by clicking its switcher segment, then moves the
-    pointer away so that no hover colours the measurements."""
+    """Opens Settings with Ctrl+, and shows the Appearance page by clicking its item in the section list, then
+    moves the pointer away so that no hover colours the measurements."""
     win.away()
     win.key("ctrl+comma")
     until(lambda: (win.screen("settings") or {}).get("controls"), "Settings opens", 5)
-    segment = next(
+    item = next(
         (
             c
             for c in win.screen("settings")["controls"]
-            if c["kind"] == "segment"
+            if c["kind"] == "list-row"
             and c["group"] == "settings-pages"
             and c["label"] == SETTINGS_PAGE
         ),
         None,
     )
-    if segment is None:
+    if item is None:
         raise Fail(f"no Settings page {SETTINGS_PAGE} in the record")
-    x, y, w, h = segment["box"]
+    x, y, w, h = item["box"]
     win.move(x + w // 2, y + h // 2)
     win.x("mousedown", "1")
     win.x("mouseup", "1")
@@ -1157,26 +1161,55 @@ def open_settings_appearance(win):
 
 
 def settings_checks(win, e):
-    """The 12 Settings rows of the old design gate, on the Appearance page: geometry from the record's landmarks
-    (the panel's edges and the divider from the pixels), fills, corners, border and text from the screenshot."""
+    """The Settings window of Y26, on the Appearance page at the top (the title's place on Terminal): what scripts/settings/gate_settings_layout.py
+    does not measure. Edges come from the record's landmarks, ink and fills from the screenshot; every expected value
+    is expected_settings.py's (the rulebook, the mockup and the Inter files):
+      settings-header-height        44 x scale, the title bar from the panel's top edge to its divider, in pixels
+      settings-title-position       on the Terminal page, the page name's ink 28 x scale + the bearing of T in,
+                                    its cap's middle on the title bar's middle
+      settings-row-title-x          the first row's title ink 28 x scale + the bearing of T from the page column
+      settings-row-title-y          its top 14 x scale + (ascender - top of T) below the row's top
+      settings-row-title-cap-height, settings-row-description-cap-height  text_title and text_desc
+      settings-group-label-cap-height  Inter Medium 12 px
+      settings-group-label-spacing  the first label 8 x scale (+ the drop of L) under the title bar, the second
+                                    20 x scale (+ the drop of T) under the row above, 4 x scale from a label's line
+                                    box to its row
+      settings-footer-height        44 x scale, from the footer's top hairline to the panel's bottom edge, in pixels
+      settings-footer-text-x        the footer's text 28 x scale + the bearing of C from the page column
+      settings-nav-padding          the heading's ink 16 x scale (+ the drop of S) down and (8 + 8) x scale (+ the
+                                    bearing of S) across; the open page's item 8 x scale in
+      settings-nav-item-pitch       items (32 + 2) x scale apart, the open page's fill 32 x scale high
+      settings-divider-colour       one row of the border colour over the page's ground between two rows
+      settings-scrim                a pixel left of the panel at 55 % of what it was with Settings closed (black at 45 %)
+    Tolerances: 1 device px for edges, 0.5 px for cap heights, 3 colour levels (rulebook-tokens.json tolerance)."""
     import numpy as np
 
+    win.away()
+    time.sleep(0.3)
+    closed = win.shot("settings-closed")
     open_settings_appearance(win)
     try:
         a = win.shot("settings")
-        settings = e["settings"]
+        settings, offsets = e["settings"], e["settings_offsets"]
         tol = settings["header_height"]["tolerance_px"]
+        levels = e["colour_tolerance_levels"]["value"]
+        s = e["scale"]
+        panel = landmark(win, "settings-panel")
+        nav = landmark(win, "settings-nav")
         header = landmark(win, "settings-header")
-        pill = landmark(win, "settings-tab-pill")
-        card = landmark(win, "settings-card", 0)
-        card_rgb = e_rgb(e, "card")
+        footer = landmark(win, "settings-footer")
+        column = nav[0] + nav[2]
+        column_w = panel[0] + panel[2] - column
 
-        # The header: from the panel's top border down to the divider, in a column left of the pill.
-        probe = pill[0] - 6
-        header_row = header[1] + header[3] // 2
-        header_colour = tuple(int(v) for v in a[header_row, probe])
-        _, top = pixels.walk(a, probe, header_row, 0, -1, header_colour)
-        _, divider = pixels.walk(a, probe, header_row, 0, 1, header_colour)
+        def near(observed, key):
+            return abs(observed - offsets[key]["device"]) <= tol
+
+        # The title bar: from the panel's top edge down to its divider, in a column left of the page's name.
+        probe = column + round(14 * s)
+        middle = header[1] + header[3] // 2
+        ground = colour_at(a, probe, middle)
+        _, top = pixels.walk(a, probe, middle, 0, -1, ground)
+        _, divider = pixels.walk(a, probe, middle, 0, 1, ground)
         height = divider - top + 1
         want = settings["header_height"]["device"]
         record(
@@ -1186,144 +1219,49 @@ def settings_checks(win, e):
             f"{height} (landmark {header[3]})",
         )
 
-        # The pill: the height of its fill in the tray colour.
-        want = settings["tab_pill_height"]["device"]
-        pill_height = pixels.fill_height(
-            a,
-            pill,
-            sum(card_rgb) / 3,
-            e["controls"]["button"]["radius"]["device"],
-        )
-        record(
-            "settings-tab-pill-height",
-            abs(pill_height - want) <= tol,
-            f"{want:g}",
-            pill_height,
-        )
+        # The first row: its title's ink from the page column and the row's top, both cap heights.
+        row = landmark(win, "settings-row", 0)
+        row_title = landmark(win, "settings-row-title", 0)
+        description = landmark(win, "settings-row-description", 0)
+        page = colour_at(a, column + 4, row[1] + 2)
 
-        history = next(
-            c
-            for c in win.screen("settings")["controls"]
-            if c["group"] == "settings-pages" and c["label"] == "History"
-        )
-        hx, hy, hw, hh = history["box"]
-        tray = tuple(int(v) for v in a[hy + hh // 2, hx + 1])
-        stem = pixels.first_stem_box(
-            a, (hx + 2, hy + 2, hx + hw - 2, hy + hh - 2), tray
-        )
-        role = e["cap_heights"]["text_tab_switch"]
-        text_check(
-            "settings-tab-cap-height",
-            role["device"],
-            None if stem is None else pixels.ink_height(a, stem, tray),
-            role["tolerance_px"],
-        )
-
-        # The first card's sides, along a row just below its corners' arcs.
-        radius = settings["card_radius"]["device"]
-        side_row = card[1] + int(np.ceil(radius)) + 1
-        inside = tuple(int(v) for v in a[side_row, card[0] + 4])
-        card_left, _ = pixels.walk(a, card[0] + card[2] // 2, side_row, -1, 0, inside)
-        card_right, _ = pixels.walk(a, card[0] + card[2] // 2, side_row, 1, 0, inside)
-        width = card_right - card_left + 1
-        want = settings["column_max"]["device"]
-        record(
-            "settings-column-width",
-            width <= want + settings["column_max"]["tolerance_px"],
-            f"<={want:g}",
-            width,
-        )
-        body = tuple(int(v) for v in a[side_row, card_left - 3])
-        panel_left, _ = pixels.walk(a, card_left - 3, side_row, -1, 0, body)
-        panel_right, _ = pixels.walk(a, card_right + 3, side_row, 1, 0, body)
-        sides = (card_left - panel_left, panel_right - card_right)
-        want = settings["padding_side"]["device"]
-        record(
-            "settings-side-padding",
-            all(abs(v - want) <= tol for v in sides),
-            f"{want:g}",
-            f"{sides[0]} left, {sides[1]} right",
-        )
-
-        lx, ly, lw, lh = landmark(win, "settings-group-label", 0)
-        label = pixels.first_stem_box(a, (lx, ly, lx + 60, ly + lh - 1), body)
-        span = None if label is None else pixels.ink_span(a, label, body)
-        header_bottom = header[1] + header[3]
-        want = e["settings_offsets"]["top_padding"]["device"]
-        record(
-            "settings-top-padding",
-            span is not None and abs(span[0] - header_bottom - want) <= tol,
-            f"{want:.2f}",
-            "no ink" if span is None else f"{span[0] - header_bottom:.2f}",
-        )
-
-        radius_observed = card_corner_radius(
-            a, card, inside, body, int(np.ceil(radius))
-        )
-        record(
-            "settings-card-radius",
-            abs(radius_observed - radius) <= tol,
-            f"{radius:g}",
-            f"{radius_observed:.2f}",
-        )
-
-        y_mid = card[1] + card[3] // 2
-        edge = tuple(int(v) for v in a[y_mid, card[0]])
-        interior = tuple(int(v) for v in a[y_mid, card[0] + 3])
-        share = e["settings_card_border_share"]
-        over = e["settings_card_border_over"]
-        want_edge = tuple(f + share * (o - f) for f, o in zip(interior, over))
-        record(
-            "settings-card-border-alpha",
-            all(abs(p - q) <= BORDER_LEVEL_TOLERANCE for p, q in zip(edge, want_edge)),
-            f"{share:.3f} (rgb {tuple(round(v) for v in want_edge)})",
-            f"rgb {edge} over {interior}",
-        )
-
-        # The title and the description, from their landmarks: the title's ink left and cap top, both cap heights.
-        title = landmark(win, "settings-card-title", 0)
-        description = landmark(win, "settings-card-description", 0)
-
-        def region(box):
+        def text_region(box):
             x, y, w, h = box
-            return (card[0] + 3, y - 1, min(x + w, card[0] + card[2] // 2), y + h)
+            return (column + 2, y - 1, min(x + w, column + column_w // 2), y + h)
 
-        title_region = region(title)
-        text_px = e["cap_heights"]["text_title"]["size_px"] * e["scale"]
-        title_glyph = first_glyph(a, title_region, interior, text_px)
+        title_region = text_region(row_title)
+        text_px = e["cap_heights"]["text_title"]["size_px"] * s
+        title_glyph = first_glyph(a, title_region, page, text_px)
         title_extent = (
-            None if title_glyph is None else glyph_extent(a, title_glyph, interior)
+            None if title_glyph is None else glyph_extent(a, title_glyph, page)
         )
-        top = None if title_extent is None else title_extent[0]
-        padding_x = ink_left(a, title_region, interior) - card[0]
-        want = e["settings_offsets"]["card_padding_x"]["device"]
+        inset = ink_left(a, title_region, page) - column
         record(
-            "settings-card-padding-x",
-            abs(padding_x - want) <= tol,
-            f"{want:.2f}",
-            f"{padding_x:.2f}",
+            "settings-row-title-x",
+            near(inset, "row_title_x"),
+            f"{offsets['row_title_x']['device']:.2f}",
+            f"{inset:.2f}",
         )
-        want = e["settings_offsets"]["card_padding_y"]["device"]
         record(
-            "settings-card-padding-y",
-            top is not None and abs(top - card[1] - want) <= tol,
-            f"{want:.2f}",
-            "no ink" if top is None else f"{top - card[1]:.2f}",
+            "settings-row-title-y",
+            title_extent is not None and near(title_extent[0] - row[1], "row_title_y"),
+            f"{offsets['row_title_y']['device']:.2f}",
+            "no ink" if title_extent is None else f"{title_extent[0] - row[1]:.2f}",
         )
         description_glyph = first_glyph(
             a,
-            first_line(a, region(description), interior),
-            interior,
-            e["cap_heights"]["text_desc"]["size_px"] * e["scale"],
+            first_line(a, text_region(description), page),
+            page,
+            e["cap_heights"]["text_desc"]["size_px"] * s,
         )
         description_extent = (
             None
             if description_glyph is None
-            else glyph_extent(a, description_glyph, interior)
+            else glyph_extent(a, description_glyph, page)
         )
         for check, extent, role in (
-            ("settings-title-cap-height", title_extent, "text_title"),
-            ("settings-description-cap-height", description_extent, "text_desc"),
+            ("settings-row-title-cap-height", title_extent, "text_title"),
+            ("settings-row-description-cap-height", description_extent, "text_desc"),
         ):
             text_check(
                 check,
@@ -1331,6 +1269,208 @@ def settings_checks(win, e):
                 None if extent is None else extent[1],
                 e["cap_heights"][role]["tolerance_px"],
             )
+
+        # The group labels: the first one's cap height, and the room above and under the labels.
+        rows_now = win.landmarks().get("settings-row", [])
+        labels = win.landmarks().get("settings-group-label", [])
+        if len(labels) < 2:
+            raise Fail(
+                f"{len(labels)} settings-group-label landmarks on {SETTINGS_PAGE} (want 2 or more)"
+            )
+
+        def label_span(box):
+            x, y, w, h = box
+            stem = pixels.first_stem_box(a, (x, y, x + round(60 * s), y + h - 1), page)
+            return None if stem is None else pixels.ink_span(a, stem, page)
+
+        first_span, second_span = label_span(labels[0]), label_span(labels[1])
+        text_check(
+            "settings-group-label-cap-height",
+            offsets["group_label_cap"]["device"],
+            None if first_span is None else first_span[1],
+            e["cap_heights"]["text_ui"]["tolerance_px"],
+        )
+        above = max(
+            (r[1] + r[3] for r in rows_now if r[3] and r[1] + r[3] <= labels[1][1]),
+            default=None,
+        )
+        under = min(
+            (r[1] for r in rows_now if r[3] and r[1] >= labels[0][1] + labels[0][3]),
+            default=None,
+        )
+        header_bottom = header[1] + header[3]
+        observed = (
+            None
+            if None in (first_span, second_span, above, under)
+            else (
+                first_span[0] - header_bottom,
+                second_span[0] - above,
+                under - labels[0][1] - labels[0][3],
+            )
+        )
+        record(
+            "settings-group-label-spacing",
+            observed is not None
+            and near(observed[0], "group_label_first")
+            and near(observed[1], "group_label_above")
+            and near(observed[2], "group_label_under"),
+            f"first {offsets['group_label_first']['device']:.2f}, "
+            f"above {offsets['group_label_above']['device']:.2f}, "
+            f"under {offsets['group_label_under']['device']:.2f}",
+            "not measurable"
+            if observed is None
+            else f"first {observed[0]:.2f}, above {observed[1]:.2f}, under {observed[2]:.2f}",
+        )
+
+        # The footer: from its top hairline to the panel's bottom edge, and where its text starts.
+        middle = footer[1] + footer[3] // 2
+        ground = colour_at(a, probe, middle)
+        _, hairline = pixels.walk(a, probe, middle, 0, -1, ground)
+        _, bottom = pixels.walk(a, probe, middle, 0, 1, ground)
+        height = bottom - hairline + 1
+        want = settings["footer_height"]["device"]
+        record(
+            "settings-footer-height",
+            abs(height - want) <= tol and abs(footer[3] - want) <= tol,
+            f"{want:g}",
+            f"{height} (landmark {footer[3]})",
+        )
+        region = (
+            column + 2,
+            footer[1] + 2,
+            column + column_w // 2,
+            footer[1] + footer[3] - 3,
+        )
+        inset = ink_left(a, region, ground) - column
+        record(
+            "settings-footer-text-x",
+            near(inset, "footer_text_x"),
+            f"{offsets['footer_text_x']['device']:.2f}",
+            f"{inset:.2f}",
+        )
+
+        # The section list: the heading's place, the open page's item, and the items' pitch.
+        side = colour_at(a, nav[0] + 3, nav[1] + nav[3] // 2)
+        heading = landmark(win, "settings-nav-heading")
+        region = (
+            nav[0] + 2,
+            heading[1] - 2,
+            nav[0] + nav[2] - 4,
+            heading[1] + heading[3] + 2,
+        )
+        glyph = first_glyph(a, region, side, settings["nav_heading_size"]["device"])
+        rows = None if glyph is None else ink_rows(a, glyph, side)
+        across = ink_left(a, region, side) - nav[0]
+        items = sorted(
+            (
+                c
+                for c in win.screen("settings")["controls"]
+                if c["kind"] == "list-row" and c["group"] == "settings-pages"
+            ),
+            key=lambda c: c["box"][1],
+        )
+        open_item = next(c for c in items if c["checked"])
+        ix, iy, iw, ih = open_item["box"]
+        accent = e_rgb(e, "accent")
+        edge, _ = pixels.walk(a, ix + 3, iy + ih // 2, -1, 0, accent)
+        item_in = edge + 1 - nav[0]
+        record(
+            "settings-nav-padding",
+            rows is not None
+            and near(rows[0] - nav[1], "nav_heading_y")
+            and near(across, "nav_heading_x")
+            and near(item_in, "nav_padding_x"),
+            f"heading {offsets['nav_heading_y']['device']:.2f} down, {offsets['nav_heading_x']['device']:.2f} "
+            f"across; item {offsets['nav_padding_x']['device']:.2f} in",
+            "no ink"
+            if rows is None
+            else f"heading {rows[0] - nav[1]:.2f} down, {across:.2f} across; item {item_in} in",
+        )
+        pitches = [b["box"][1] - t["box"][1] for t, b in zip(items, items[1:])]
+        radius = e["controls"]["list-row"]["radius"]["device"]
+        fill = pixels.fill_height(a, open_item["box"], sum(accent) / 3, radius)
+        want = settings["nav_item_height"]["device"]
+        record(
+            "settings-nav-item-pitch",
+            len(items) > 1
+            and all(near(p, "nav_item_pitch") for p in pitches)
+            and abs(fill - want) <= tol,
+            f"{offsets['nav_item_pitch']['device']:g} apart, the open item {want:g} high",
+            f"{pitches} apart, the open item {fill} high",
+        )
+
+        # The first divider: one row of the border colour over the page's ground.
+        dx, dy, dw, _ = landmark(win, "settings-divider", 0)
+        xm = dx + dw // 2
+        line = colour_at(a, xm, dy)
+        want = e_rgb(e, "border_over_background")
+        one_row = all(
+            pixels.cdist(colour_at(a, xm, y), page) <= levels for y in (dy - 1, dy + 1)
+        )
+        record(
+            "settings-divider-colour",
+            one_row and pixels.cdist(line, want) <= levels,
+            f"rgb {want}, one row",
+            f"rgb {line}, {'one row' if one_row else 'not one row'}",
+        )
+
+        # The scrim: the brightest pixel left of the panel (clear of its shadow) with Settings closed, read again.
+        clear = panel[0] - round(80 * s)
+        strip = np.asarray(closed)[:, : max(clear, 1)].mean(axis=2)
+        y, x = np.unravel_index(int(strip.argmax()), strip.shape)
+        share = offsets["scrim_share"]["value"]
+        before, after = colour_at(closed, x, y), colour_at(a, x, y)
+        want = tuple(round(v * share) for v in before)
+        record(
+            "settings-scrim",
+            max(before) >= 100 and pixels.cdist(after, want) <= levels,
+            f"rgb {want} (rgb {before} at {share:.2f}, a bright pixel)",
+            f"rgb {after} at {x},{y}",
+        )
+        # The page's name in the title bar, on the Terminal page (a T, whose bar gives a sharp left edge): its ink's
+        # left and its cap's middle.
+        item = next(
+            c
+            for c in win.screen("settings")["controls"]
+            if c["kind"] == "list-row"
+            and c["group"] == "settings-pages"
+            and c["label"] == TITLE_PAGE
+        )
+        win.move(*(v + d // 2 for v, d in zip(item["box"][:2], item["box"][2:])))
+        win.x("mousedown", "1")
+        win.x("mouseup", "1")
+        until(
+            lambda: (win.screen("settings") or {}).get("page") == TITLE_PAGE,
+            f"the {TITLE_PAGE} page is shown",
+            3,
+        )
+        win.away()
+        time.sleep(0.3)
+        b = win.shot("settings-title")
+        header = landmark(win, "settings-header")
+        title = landmark(win, "settings-title")
+        probe = column + round(14 * s)
+        ground = colour_at(b, probe, header[1] + header[3] // 2)
+        region = (
+            column + 2,
+            header[1] + 2,
+            column + column_w // 2,
+            header[1] + header[3] - 3,
+        )
+        glyph = first_glyph(b, region, ground, settings["title_size"]["device"])
+        rows = None if glyph is None else ink_rows(b, glyph, ground)
+        left = ink_left(b, region, ground) - column
+        centre = None if rows is None else (rows[0] + rows[1]) / 2 - header[1]
+        record(
+            "settings-title-position",
+            centre is not None
+            and near(left, "title_x")
+            and near(centre, "title_centre"),
+            f"{offsets['title_x']['device']:.2f} in, middle {offsets['title_centre']['device']:.2f} down",
+            "no ink"
+            if centre is None
+            else f"{left:.2f} in, middle {centre:.2f} down (title box {title})",
+        )
     finally:
         win.key("Escape")
         time.sleep(0.3)

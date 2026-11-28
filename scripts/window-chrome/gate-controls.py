@@ -90,7 +90,7 @@ FAULTS = {
     "active-tab-grows": "tab-stable",
     "selected-segment-hover": "hover-colour",
     "palette-no-run": "filter",  # the palette drops its offer to run the typed text (real window)
-    # G4's faults, planted in the Settings simulation (--settings). card-padding is the design gate's.
+    # G4's faults, planted in the Settings simulation (--settings). row-padding is the design gate's.
     "setting-not-written": "config-roundtrip",
     "switch-hit-larger": "hit-box",
     "page-control-out-of-tab-order": "tab-order",
@@ -172,6 +172,9 @@ RING_ALPHA = DISABLED_ALPHA = TAB_ACTIVE_FILL = TAB_RING_ALPHA = INPUT_OVER = (
 COLOUR_TOL = EDGE_TOL = CENTRE_TOL = MIN_HIT = 0
 INTER_UPM = INTER_CAP = 0
 EXPECTED = {}
+# The Settings section list's items are taller than the rulebook's list rows: the approved mockup's 32 px items
+# (Y36), from the "settings" section of the tokens.
+SECTION_ITEM_HEIGHT = None
 
 
 def grey_of(expected, role):
@@ -206,9 +209,11 @@ def use_expected(scale, theme):
         MIN_HIT, \
         INTER_UPM, \
         INTER_CAP, \
-        EXPECTED
+        EXPECTED, \
+        SECTION_ITEM_HEIGHT
     EXPECTED = expected_values.build(scale, theme)
     tokens = expected_values.load_tokens()
+    SECTION_ITEM_HEIGHT = tokens["settings"]["nav_item_height"]["px"]
     KINDS = {}
     for kind, spec in EXPECTED["controls"].items():
         radius = None if kind in ("switch", "slider") else spec["radius"]["logical"]
@@ -469,8 +474,8 @@ ROWS_FILE = HERE.parent / "settings/rows.json"
 
 
 def open_settings_page(label):
-    """Opens Settings with Ctrl+, and shows one page through its switcher segment, as a person would.
-    TODO(G4): the shortcut and the switcher's labels are Today's Boltty's until G4's window has its own."""
+    """Opens Settings with Ctrl+, and shows one page through its item in the section list (a list-row of group
+    settings-pages, RECORD.md), as a person would."""
 
     def open_it(win):
         win.away()
@@ -478,20 +483,20 @@ def open_settings_page(label):
         until(
             lambda: (win.screen("settings") or {}).get("controls"), "Settings opens", 5
         )
-        segment = next(
+        item = next(
             (
                 c
                 for c in win.screen("settings")["controls"]
-                if c["kind"] == "segment"
+                if c["kind"] == "list-row"
                 and c["group"] == "settings-pages"
                 and c["label"] == label
             ),
             None,
         )
-        if segment is None:
+        if item is None:
             raise Fail(f"no Settings page {label} in the record")
-        if not segment["checked"]:
-            win.move(*centre(segment["box"]))
+        if not item["checked"]:
+            win.move(*centre(item["box"]))
             win.x("mousedown", "1")
             win.x("mouseup", "1")
             until(
@@ -1034,7 +1039,9 @@ class Screen:
 
     def height_of(self, c):
         """A control's height in device px: its kind's, or for an icon button inside another control (a tab's close,
-        a row's action) the rulebook's in-row height."""
+        a row's action) the rulebook's in-row height, or for an item of the Settings section list its own (Y36)."""
+        if c["kind"] == "list-row" and c.get("group") == "settings-pages":
+            return SECTION_ITEM_HEIGHT * self.s
         in_rows = EXPECTED["controls"][c["kind"]].get("height_in_rows")
         if in_rows and any(
             o is not c and contains(o["box"], c["box"]) for o in self.record["controls"]
@@ -2291,6 +2298,9 @@ class Screen:
         self.file_edit_reload(rows, path, config_model)
 
     def roundtrip_row(self, row, path, config_model):
+        if row["control"] in ("stepper", "menu"):
+            self.roundtrip_button_row(row, path, config_model)
+            return
         kind = {
             "switch": "switch",
             "segments": "segment",
@@ -2372,9 +2382,7 @@ class Screen:
         # The file is written in the click's handler; the record shows the change only once the next frame is
         # drawn, so the window gets the same 2.5 s the file got.
         try:
-            until(
-                lambda: values_match(shown_now(), want, tolerance) or None, "", 2.5
-            )
+            until(lambda: values_match(shown_now(), want, tolerance) or None, "", 2.5)
         except Fail:
             pass
         shown_value = shown_now()
@@ -2384,6 +2392,139 @@ class Screen:
             f"{row['label']} after the change",
             f"the window shows {want!r}",
             f"{shown_value!r}",
+        )
+
+    def roundtrip_button_row(self, row, path, config_model):
+        """A row whose control is buttons in the row's group (RECORD.md, Y26): the Font size stepper, whose "−" and
+        "+" step the value and carry the value shown between them as `value`; the Terminal font menu, a button
+        labelled with the family in use that opens the popover screen font-menu, whose menu-item is picked."""
+        group = f"row:{row['key']}"
+
+        def stored():
+            return config_model.read_config(path).get(row["key"], "missing")
+
+        def wait_stored(test):
+            try:
+                until(lambda: test(stored()) or None, "", 2.5)
+            except Fail:
+                pass
+
+        def in_group(label=None):
+            r = self.current() or {}
+            return next(
+                (
+                    c
+                    for c in r.get("controls", [])
+                    if c["kind"] == "button"
+                    and c["group"] == group
+                    and (label is None or c["label"] == label)
+                ),
+                None,
+            )
+
+        def press(control):
+            self.win.move(*centre(control["box"]))
+            self.win.x("mousedown", "1")
+            self.win.x("mouseup", "1")
+
+        if row["control"] == "stepper":
+            for label in row["set"]:
+                control = self.bring_into_view(label, "button", group)
+                if control is None:
+                    self.ok(
+                        "config-roundtrip",
+                        False,
+                        row["label"],
+                        f"a button {label!r} in group {group}",
+                        "not in the record",
+                    )
+                    return
+                before = stored()
+                press(control)
+                wait_stored(lambda got, b=before: got != b)
+        else:
+            opener = in_group()
+            opener = opener and self.bring_into_view(opener["label"], "button", group)
+            if opener is None:
+                self.ok(
+                    "config-roundtrip",
+                    False,
+                    row["label"],
+                    f"a button in group {group}",
+                    "not in the record",
+                )
+                return
+            press(opener)
+
+            def menu_items():
+                line = self.win.screen("font-menu") or {}
+                return [c for c in line.get("controls", []) if c["kind"] == "menu-item"]
+
+            try:
+                until(lambda: menu_items() or None, "", 2.5)
+            except Fail:
+                pass
+            item = next((c for c in menu_items() if c["label"] == row["set"]), None)
+            if item is None:
+                self.ok(
+                    "config-roundtrip",
+                    False,
+                    row["label"],
+                    f"a menu-item {row['set']!r} in the font-menu screen",
+                    [c["label"] for c in menu_items()],
+                )
+                self.win.key("Escape")
+                return
+            if item.get("visible", True):
+                press(item)
+            else:
+                # A long menu shows part of its families: walk to the item with Down and pick it with Enter.
+                for _ in range(len(menu_items()) + 1):
+                    if (self.win.screen("font-menu") or {}).get("focus") == item["id"]:
+                        break
+                    self.win.key("Down")
+                self.win.key("Return")
+        wait_stored(lambda got: values_match(got, row["expect"], 1e-6))
+        got = stored()
+        self.ok(
+            "config-roundtrip",
+            values_match(got, row["expect"], 1e-6),
+            f"{row['label']} ({row['key']}) set to {row['set']}",
+            f"config holds {row['expect']!r}",
+            f"{got!r}",
+        )
+
+        def shown_now():
+            if row["control"] == "stepper":
+                r = self.current() or {}
+                return [
+                    c.get("value")
+                    for c in r.get("controls", [])
+                    if c["kind"] == "button" and c["group"] == group
+                ]
+            return (in_group() or {}).get("label")
+
+        want = [row["expect"]] * 2 if row["control"] == "stepper" else row["expect"]
+
+        def shows():
+            got = shown_now()
+            if row["control"] == "stepper":
+                return len(got) == 2 and all(
+                    values_match(v, row["expect"], 1e-6) for v in got
+                )
+            return got == want
+
+        # As for the other rows, the record shows the change once the next frame is drawn.
+        try:
+            until(lambda: shows() or None, "", 2.5)
+        except Fail:
+            pass
+        self.ok(
+            "config-live",
+            shows(),
+            f"{row['label']} after the change",
+            f"the window shows {want!r}",
+            f"{shown_now()!r}",
         )
 
     def file_edit_reload(self, rows, path, config_model):
