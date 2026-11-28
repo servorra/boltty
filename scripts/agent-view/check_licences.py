@@ -89,7 +89,8 @@ def parse(listing):
             continue
         package, licence = line.split("\t", 1)
         fields = package.split()
-        if len(fields) >= 2:
+        # cargo tree prints a crate it has listed before as "(*)" in place of its fields; the first line has them.
+        if len(fields) >= 2 and licence.strip() != "(*)":
             crates[(fields[0], fields[1])] = licence.strip()
     return crates
 

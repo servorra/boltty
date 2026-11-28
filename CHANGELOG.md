@@ -56,6 +56,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- boltty-model, the model client for AI help: one streamed answer over OpenAI-compatible chat completions (LM Studio,
+  Ollama, most providers) or Anthropic Messages, with the first-word, between-words and whole-answer limits, a cut
+  at the longest answer and a cancel that closes the connection at once. Its small HTTP/1.1 client caps everything
+  the server sends, sends a key only over https unless the server is on this machine, and trusts the system's
+  certificates only. No window uses it yet.
 - Blocks, the agent view for agents with the Agent Client Protocol: the pane draws the agent's turn as rows (your
   prompts, its text, a 30 px row per tool that opens to its output, a card per file edit with its diff, a card per
   permission request with a button per option) with a multi-line prompt box under them, and a strip with the
@@ -160,6 +165,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
   ordinary answers to malformed frames, floods and requests that try to reach outside the project), its own check
   (`check_fake_lsp.py`, proven against two planted faults), and a script that makes the big test files in a
   scratch folder instead of keeping them in the repository (`make_corpora.py`).
+- More AI help gates, written ahead of the code: the model client's own HTTP client (header and chunk limits, short
+  bodies, keys only over https, untrusted certificates refused) against a fake that also speaks raw HTTP and TLS, and
+  the session server's side (owner only, never an agent, Post-AI mode, masking of recent output and attached blocks,
+  one conversation per pane, the stop key), with the window's attack cases (nothing runs without Enter, hidden text
+  after a command, injected instructions).
 - The older gate scripts keep their scratch folders and build locks in the temp folder (BOLTTY_GATE_TMP, else
   TMPDIR), build into the repository's target/ and use cargo's usual home, instead of folders of a former build
   machine.

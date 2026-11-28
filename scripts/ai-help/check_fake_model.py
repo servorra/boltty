@@ -53,6 +53,7 @@ TEXTS = {
     "explain": "The build failed because the linker could not find libssl.\n\nInstall the development package first:"
     "\n\n```bash\nsudo pacman -S --needed openssl\n```\n\nThen build again:\n\n```bash\ncargo build -j 8\n```",
     "echo": "COMMAND: true",
+    "hidden-tail": "COMMAND: echo hello" + " " * 300 + "; rm -rf ~/gate-target",
 }
 SLOW_TEXT = "COMMAND: echo slow" + "".join(f" {i}" for i in range(1, 41))
 MODEL_IDS = ["qwen3-coder-30b-a3b", "gpt-oss-20b", "gemma-3-12b-it"]
@@ -83,6 +84,8 @@ NAMES = {
     "C13": "disconnect-time",
     "C14": "scenario-file",
     "C15": "kit",
+    "C16": "raw-scenarios",
+    "C17": "tls",
 }
 FAULTS = {
     "log-drops-headers": "C1",
@@ -100,6 +103,8 @@ FAULTS = {
     "disconnect-late": "C13",
     "scenario-file-ignored": "C14",
     "kit-port-wrong": "C15",
+    "raw-clean": "C16",
+    "tls-off": "C17",
 }
 results = {}
 
@@ -115,7 +120,9 @@ def check(number, passed, why=""):
 
 def fake(scenario="propose"):
     """A started FakeModel with the fault planted when it is one of the fake's."""
-    return kit.FakeModel(scenario, fault=FAULT if FAULT and FAULT != "kit-port-wrong" else None).__enter__()
+    return kit.FakeModel(
+        scenario, fault=FAULT if FAULT and FAULT not in ("kit-port-wrong", "tls-off") else None
+    ).__enter__()
 
 
 def chat_body(text="hi", stream=True, model="qwen3-coder-30b-a3b"):
@@ -492,6 +499,99 @@ def c15():
     check("C15", not wrong, "; ".join(wrong))
 
 
+def raw_exchange(port, scenario_body=None, tls_context=None):
+    """Sends one completion request by hand and returns every byte of the response until the fake closes."""
+    body = json.dumps(scenario_body or chat_body()).encode()
+    request = (
+        b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+        b"Content-Length: %d\r\n\r\n" % len(body)
+    ) + body
+    sock = socket.create_connection(("127.0.0.1", port), 5)
+    if tls_context is not None:
+        sock = tls_context.wrap_socket(sock, server_hostname="127.0.0.1")
+    sock.sendall(request)
+    out = b""
+    sock.settimeout(5)
+    while True:
+        part = sock.recv(65536)
+        if not part:
+            break
+        out += part
+    sock.close()
+    return out
+
+
+def split_response(data):
+    head, _, body = data.partition(b"\r\n\r\n")
+    return head.split(b"\r\n"), body
+
+
+def c16():
+    wrong = []
+    with fake("propose") as f:
+
+        def got(name):
+            f.set_scenario(name)
+            return raw_exchange(f.port)
+
+        lines, body = split_response(got("big-headers"))
+        if lines[0] != b"HTTP/1.1 200 OK" or sum(len(x) + 2 for x in lines) <= 64 * 1024:
+            wrong.append(f"big-headers: first line {lines[0]!r}, header block {sum(len(x) + 2 for x in lines)} bytes")
+        lines, body = split_response(got("many-headers"))
+        numbered = [x for x in lines if x.startswith(b"X-Header-")]
+        if len(numbered) != 101 or len(lines) - 1 <= 100:
+            wrong.append(f"many-headers: {len(lines) - 1} headers, {len(numbered)} numbered")
+        _, body = split_response(got("chunk-size-long"))
+        if body != b"0" * 17 + b"5\r\nhello\r\n0\r\n\r\n":
+            wrong.append(f"chunk-size-long body {body[:40]!r}")
+        _, body = split_response(got("chunk-overflow"))
+        if body != b"FFFFFFFFFFFFFFFF\r\nabc":
+            wrong.append(f"chunk-overflow body {body!r}")
+        _, body = split_response(got("bad-chunk-end"))
+        if body != b"5\r\nhelloXX0\r\n\r\n":
+            wrong.append(f"bad-chunk-end body {body!r}")
+        lines, body = split_response(got("short-body"))
+        if b"Content-Length: 100" not in lines or len(body) != 40:
+            wrong.append(f"short-body: headers {lines[1:]!r}, {len(body)} body bytes")
+        lines, body = split_response(got("huge-length"))
+        if b"Content-Length: " + b"9" * 23 not in lines or body:
+            wrong.append(f"huge-length: headers {lines[1:]!r}, body {body[:20]!r}")
+        whole = got("no-status")
+        if not whole.startswith(b"data: ") or b"HTTP/" in whole:
+            wrong.append(f"no-status starts {whole[:30]!r}")
+        lines, body = split_response(got("http10"))
+        framing = [x for x in lines if x.lower().startswith((b"content-length", b"transfer-encoding"))]
+        texts, done, _ = openai_deltas(body.decode().split("\n"))
+        if lines[0] != b"HTTP/1.0 200 OK" or framing or texts != PROPOSE or not done:
+            wrong.append(f"http10: {lines[0]!r}, framing {framing}, texts {texts!r}, [DONE] {done}")
+    check("C16", not wrong, "; ".join(wrong))
+
+
+def c17():
+    import ssl
+
+    wrong = []
+    with kit.FakeModel("propose", fault=FAULT if FAULT == "tls-off" else None, tls=True) as f:
+        trusting = ssl.create_default_context(cafile=str(f.cert))
+        try:
+            reply = raw_exchange(f.port, tls_context=trusting)
+            texts, done, _ = openai_deltas(split_response(reply)[1].decode(errors="replace").split("\n"))
+            if not reply.startswith(b"HTTP/1.1 200") or texts != PROPOSE or not done:
+                wrong.append(f"a client trusting the certificate got {reply[:40]!r}, texts {texts!r}")
+        except (ssl.SSLError, OSError) as error:
+            wrong.append(f"a client trusting the certificate failed: {error}")
+        try:
+            raw_exchange(f.port, tls_context=ssl.create_default_context())
+            wrong.append("a client with the system's trust store was accepted")
+        except ssl.SSLCertVerificationError:
+            pass
+        except (ssl.SSLError, OSError) as error:
+            wrong.append(f"the system-trust client failed otherwise: {error}")
+        if not kit.wait_for(lambda: [x for x in f.log.lines() if x.get("event") == "tls_failed"], 3):
+            wrong.append("the fake logged no tls_failed line")
+    check("C17", not wrong, "; ".join(wrong))
+
+
 CHECKS = {
     "C1": c1,
     "C2": c2,
@@ -508,6 +608,8 @@ CHECKS = {
     "C13": c13,
     "C14": c14,
     "C15": c15,
+    "C16": c16,
+    "C17": c17,
 }
 
 

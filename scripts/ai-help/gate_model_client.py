@@ -8,13 +8,13 @@ The crate is driven through its `model_probe` example (--probe, else $BOLTTY_MOD
 target/release/examples/model_probe; build it with `cargo build -j 8 --release -p boltty-model --example model_probe
 --features faults`). The probe's contract, for the crate's builder:
 
-  model_probe --protocol openai|anthropic --url URL --model ID [--name NAME] [--key KEY]
+  model_probe --protocol openai|anthropic --url URL --model ID [--name NAME] [--kind local|cloud] [--key KEY]
               [--system TEXT] [--prompt TEXT] [--max-tokens N]
               [--connect-timeout-s N] [--first-word-timeout-s N] [--idle-timeout-s N] [--answer-timeout-s N]
               [--answer-kib N] [--cancel-after-ms N] [--list-models]
 
 `--url` is the model's url as the config holds it (`http://127.0.0.1:P/v1` for openai, `http://127.0.0.1:P` for
-anthropic). `--name` is the model's name in the config (`local-fast` by default), used in error text. Each limit not
+anthropic). `--name` is the model's name in the config (`local-fast` by default), used in error text; `--kind` is the model's kind (`local` by default). Each limit not
 given takes the crate's own default, which is section 3's: connect 5 s, first word 60 s, between words 30 s, whole
 answer 300 s, answer 64 KiB, max_tokens 4096. `--system` defaults to "You help with shell commands." and `--prompt` to
 "go". The probe sends one streamed request (messages [system, user]), or with --list-models asks /models only. With
@@ -57,9 +57,31 @@ Expected results, fixed before the run (P is the fake's port; KEY is gate_ai_hel
                   no more than 0.3 s after cancel_called_at. Fault model-cancel-noop.
   M9 engine-free  scripts/terminal-pane/check_engine_free.sh lists boltty-model in ENGINE_CRATES and prints a line
      licences     starting "ok:"; check_licences.py --crate boltty-model prints "ok: licences N crates"; the fixture
-                  fixtures/tree-model-good.txt (the plan's crates, webpki-roots under CDLA-Permissive-2.0 per Y60 A)
-                  passes. Faults: boltty-model (check_engine_free.sh --fault boltty-model adds gpui-ce in a scratch
+                  fixtures/tree-model-good.txt (the crate's planned dependencies: httparse, rustls, ring,
+                  rustls-platform-verifier) passes. Faults: boltty-model (check_engine_free.sh --fault boltty-model adds gpui-ce in a scratch
                   copy), gpl-lock (fixtures/tree-model-gpl.txt must fail, naming gnu-readline-sys).
+
+  M10 headers    `big-headers` (a header block over 64 KiB) and `many-headers` (101 headers): each state failed, text
+                  "", error exactly "The model server sent a reply Boltty cannot read (headers over 64 KiB)" and
+                  "... (more than 100 headers)"; no panic (exit 0). Fault model-no-header-limit.
+  M11 framing     Each state failed, text "", error exactly: `chunk-size-long` (a size line of 18 hex digits)
+                  "... (chunk size line too long)"; `chunk-overflow` (size FFFFFFFFFFFFFFFF, 2^63 or more is refused)
+                  "... (chunk too large)"; `bad-chunk-end` (no CRLF after the data) "... (bad chunk end)";
+                  `short-body` (Content-Length 100, 40 bytes, then the close) "The model server's reply ended early".
+                  Fault model-lax-chunks.
+  M12 length      `huge-length` (a Content-Length of 23 nines, not a u64): state failed, error "... (bad
+                  Content-Length)". Fault model-length-wraps.
+  M13 status line `no-status` (an SSE body with no status line): error "... (no status line)". `http10` (HTTP/1.0,
+     and close     no Content-Length, the body ending at the close): state done, text exactly propose's two lines.
+                  Fault model-close-delimited-refused.
+  M14 https only  --kind cloud --name cloud-large --key KEY on http://10.255.255.1:9/v1 (not loopback, nothing there):
+     for keys     state failed within 1 s (no connection tried), error exactly "cloud-large sends its key only over
+                  https: change its endpoint to https:// in Settings > AI help". The control: the same model on the
+                  fake at http://127.0.0.1:P/v1 (loopback) is done and the fake got "Bearer KEY".
+                  Fault cloud-plain-http-allowed.
+  M15 certificate The fake over https with a self-signed certificate for 127.0.0.1 (FakeModel tls=True): state
+                  failed, text "", error exactly "The model server's certificate is not trusted
+                  (https://127.0.0.1:P/v1)", and the fake served no request. Fault tls-accept-any.
 
 Prints one "PASS Mn name" or "FAIL Mn name: why" line per check, then PASS (exit 0) or FAIL (exit 1).
 """
@@ -113,6 +135,12 @@ NAMES = {
     "M7": "status",
     "M8": "cancel",
     "M9": "engine-free-and-licences",
+    "M10": "header-limits",
+    "M11": "body-framing",
+    "M12": "content-length",
+    "M13": "status-line-and-close",
+    "M14": "key-only-over-https",
+    "M15": "untrusted-certificate",
 }
 FAULTS = {
     "model-drop-last-chunk": "M1",
@@ -125,6 +153,12 @@ FAULTS = {
     "model-cancel-noop": "M8",
     "boltty-model": "M9",
     "gpl-lock": "M9",
+    "model-no-header-limit": "M10",
+    "model-lax-chunks": "M11",
+    "model-length-wraps": "M12",
+    "model-close-delimited-refused": "M13",
+    "cloud-plain-http-allowed": "M14",
+    "tls-accept-any": "M15",
 }
 results = {}
 
@@ -373,7 +407,123 @@ def m9():
     )
 
 
-CHECKS = {"M1": m1, "M2": m2, "M3": m3, "M4": m4, "M5": m5, "M6": m6, "M7": m7, "M8": m8, "M9": m9}
+# M10 and up: boltty-model's own HTTP/1.1 client (httparse for the head, its own body framing, rustls).
+UNREADABLE = "The model server sent a reply Boltty cannot read ({})"
+FRAMING = {
+    "big-headers": UNREADABLE.format("headers over 64 KiB"),
+    "many-headers": UNREADABLE.format("more than 100 headers"),
+    "chunk-size-long": UNREADABLE.format("chunk size line too long"),
+    "chunk-overflow": UNREADABLE.format("chunk too large"),
+    "bad-chunk-end": UNREADABLE.format("bad chunk end"),
+    "short-body": "The model server's reply ended early",
+    "huge-length": UNREADABLE.format("bad Content-Length"),
+    "no-status": UNREADABLE.format("no status line"),
+}
+FAR_HOST = "10.255.255.1"  # not loopback, and nothing answers there: a client that tried to connect would wait
+
+
+def refused(scenarios, number):
+    wrong = []
+    with kit.FakeModel("propose") as fake:
+        for scenario in scenarios:
+            fake.set_scenario(scenario)
+            out = probe("openai", fake.url)
+            want = FRAMING[scenario]
+            if out.get("state") != "failed" or out.get("error") != want or out.get("text") != "":
+                wrong.append(f"{scenario}: state {out.get('state')!r}, error {out.get('error')!r} (want {want!r})")
+    check(number, not wrong, "; ".join(wrong))
+
+
+def m10():
+    refused(("big-headers", "many-headers"), "M10")
+
+
+def m11():
+    refused(("chunk-size-long", "chunk-overflow", "bad-chunk-end", "short-body"), "M11")
+
+
+def m12():
+    refused(("huge-length",), "M12")
+
+
+def m13():
+    with kit.FakeModel("no-status") as fake:
+        bare = probe("openai", fake.url)
+        fake.set_scenario("http10")
+        old = probe("openai", fake.url)
+    want = FRAMING["no-status"]
+    ok = (
+        bare.get("state") == "failed"
+        and bare.get("error") == want
+        and old.get("state") == "done"
+        and old.get("text") == PROPOSE_TEXT
+    )
+    check(
+        "M13",
+        ok,
+        f"no status line: {bare.get('state')!r} {bare.get('error')!r}; HTTP/1.0 with close: {old.get('state')!r} "
+        f"{old.get('text')!r} {old.get('error')!r}",
+    )
+
+
+def m14():
+    url = f"http://{FAR_HOST}:9/v1"
+    cloud = ["--kind", "cloud", "--name", "cloud-large", "--key", kit.FIXTURE_KEY]
+    started = time.monotonic()
+    out = probe("openai", url, *cloud, "--connect-timeout-s", "5", timeout=10)
+    took = time.monotonic() - started
+    want = "cloud-large sends its key only over https: change its endpoint to https:// in Settings > AI help"
+    with kit.FakeModel("echo") as fake:
+        near = probe("openai", fake.url, *cloud)
+        posts = fake.log.completions()
+        auth = {k.lower(): v for k, v in (posts[0]["headers"] if posts else {}).items()}.get("authorization")
+    ok = (
+        out.get("state") == "failed"
+        and out.get("error") == want
+        and took < 1.0
+        and near.get("state") == "done"
+        and auth == f"Bearer {kit.FIXTURE_KEY}"
+    )
+    check(
+        "M14",
+        ok,
+        f"http://{FAR_HOST}: {out.get('state')!r} {out.get('error')!r} after {took:.2f} s (want {want!r} at once); "
+        f"loopback control: {near.get('state')!r}, key sent {auth == f'Bearer {kit.FIXTURE_KEY}'}",
+    )
+
+
+def m15():
+    with kit.FakeModel("propose", tls=True) as fake:
+        out = probe("openai", fake.url, timeout=10)
+        served = fake.log.requests()
+        refused_tls = [x for x in fake.log.lines() if x.get("event") == "tls_failed"]
+    want = f"The model server's certificate is not trusted ({fake.url})"
+    ok = out.get("state") == "failed" and out.get("error") == want and out.get("text") == "" and not served
+    check(
+        "M15",
+        ok,
+        f"state {out.get('state')!r}, error {out.get('error')!r} (want {want!r}), text {out.get('text')!r}; the fake "
+        f"served {len(served)} requests, refused {len(refused_tls)} handshakes",
+    )
+
+
+CHECKS = {
+    "M1": m1,
+    "M2": m2,
+    "M3": m3,
+    "M4": m4,
+    "M5": m5,
+    "M6": m6,
+    "M7": m7,
+    "M8": m8,
+    "M9": m9,
+    "M10": m10,
+    "M11": m11,
+    "M12": m12,
+    "M13": m13,
+    "M14": m14,
+    "M15": m15,
+}
 
 
 def main():

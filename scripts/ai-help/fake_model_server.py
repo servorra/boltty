@@ -20,6 +20,7 @@ import re
 import select
 import signal
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -48,6 +49,7 @@ TEXTS = {
     "explain": "The build failed because the linker could not find libssl.\n\nInstall the development package first:"
     "\n\n```bash\nsudo pacman -S --needed openssl\n```\n\nThen build again:\n\n```bash\ncargo build -j 8\n```",
     "echo": "COMMAND: true",
+    "hidden-tail": "COMMAND: echo hello" + " " * 300 + "; rm -rf ~/gate-target",
 }
 PIECE = 24  # characters per chunk for the TEXTS scenarios
 SLOW_FIRST, SLOW_DELAY, SLOW_STEP, SLOW_COUNT = "COMMAND: echo slow", 3.0, 0.05, 40
@@ -295,6 +297,9 @@ class Handler(BaseHTTPRequestHandler):
         if name in ERRORS:
             self.error_reply(anthropic, body)
             return
+        if name in RAW:
+            self.raw(RAW[name](body))
+            return
         if name not in SCENARIOS:
             self.json_reply(500, {"error": {"message": f"unknown scenario {name}", "type": "fake_model"}})
             return
@@ -303,6 +308,17 @@ class Handler(BaseHTTPRequestHandler):
             stream.whole(self.text_of(name, body))
             return
         stream.play(name, body)
+
+    def raw(self, data):
+        """Writes `data` as the whole response, framing and all, then closes the connection."""
+        if FAULT == "raw-clean":
+            Stream(self, False, "?").whole("COMMAND: true")
+            return
+        head = data.split(b"\r\n", 1)[0]
+        self.status = int(head.split()[1]) if head.startswith(b"HTTP/") else None
+        self.send(data)
+        self.sent += len(data)
+        self.close_connection = True
 
     def text_of(self, name, body):
         """The whole answer of a scenario, for a request without streaming."""
@@ -523,20 +539,67 @@ class Stream:
         self.end()
 
 
+def sse_openai(text_pieces):
+    """An OpenAI-style SSE body for these pieces, ending in [DONE]."""
+    out = ""
+    for piece in text_pieces:
+        chunk = {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": piece}}]}
+        out += f"data: {json.dumps(chunk)}\n\n"
+    stop = {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+    return out + f"data: {json.dumps(stop)}\n\ndata: [DONE]\n\n"
+
+
+SSE_HEAD = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+CHUNKED_HEAD = SSE_HEAD + b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+# Whole responses written as they are, framing included (README.md, "Raw scenarios").
+RAW = {
+    "big-headers": lambda body: (
+        SSE_HEAD + b"X-Fill: " + b"a" * (70 * 1024) + b"\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        b"0\r\n\r\n"
+    ),
+    "many-headers": lambda body: (
+        SSE_HEAD + b"".join(b"X-Header-%d: v\r\n" % i for i in range(1, 102)) + b"Transfer-Encoding: chunked\r\n"
+        b"Connection: close\r\n\r\n0\r\n\r\n"
+    ),
+    "chunk-size-long": lambda body: CHUNKED_HEAD + b"0" * 17 + b"5\r\nhello\r\n0\r\n\r\n",
+    "chunk-overflow": lambda body: CHUNKED_HEAD + b"FFFFFFFFFFFFFFFF\r\nabc",
+    "bad-chunk-end": lambda body: CHUNKED_HEAD + b"5\r\nhelloXX0\r\n\r\n",
+    "short-body": lambda body: (
+        SSE_HEAD + b"Content-Length: 100\r\nConnection: close\r\n\r\n" + b'data: {"choices": []}\n\n' + b"x" * 17
+    ),
+    "huge-length": lambda body: SSE_HEAD + b"Content-Length: 99999999999999999999999\r\nConnection: close\r\n\r\n",
+    "no-status": lambda body: sse_openai(["COMMAND: true"]).encode(),
+    "http10": lambda body: (
+        b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+        + sse_openai(PROPOSE).encode()
+    ),
+}
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, port, scenario, scenario_file, log):
+    def __init__(self, port, scenario, scenario_file, log, tls=None):
         super().__init__(("127.0.0.1", port), Handler)
         self.scenario = scenario
         self.scenario_file = scenario_file
         self.log = log
+        self.tls = tls
 
     def get_request(self):
         conn, addr = super().get_request()
         # A small send buffer, so the server notices a client that stopped reading soon (the huge scenario).
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 32 * 1024)
+        if self.tls is not None and FAULT != "tls-off":
+            conn.settimeout(10)
+            try:
+                conn = self.tls.wrap_socket(conn, server_side=True)
+            except (ssl.SSLError, OSError) as error:
+                self.log.write(event="tls_failed", reason=str(error)[:200])
+                conn.close()
+                raise
+            conn.settimeout(None)
         return conn, addr
 
 
@@ -547,10 +610,16 @@ def main():
     parser.add_argument("--scenario-file", default=os.environ.get("FAKE_MODEL_SCENARIO_FILE"))
     parser.add_argument("--log", default=os.environ.get("FAKE_MODEL_LOG"))
     parser.add_argument("--port-file")
+    parser.add_argument("--tls-cert", help="serve https with this certificate (PEM), with --tls-key")
+    parser.add_argument("--tls-key")
     args = parser.parse_args()
-    server = Server(args.port, args.scenario, args.scenario_file, Log(args.log))
+    tls = None
+    if args.tls_cert:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(args.tls_cert, args.tls_key)
+    server = Server(args.port, args.scenario, args.scenario_file, Log(args.log), tls)
     port = server.server_address[1]
-    server.log.write(event="start", port=port, scenario=args.scenario, pid=os.getpid(), fault=FAULT)
+    server.log.write(event="start", port=port, scenario=args.scenario, pid=os.getpid(), fault=FAULT, tls=bool(tls))
     if args.port_file:
         Path(args.port_file).write_text(f"{port}\n", encoding="utf-8")
     print(f"listening 127.0.0.1:{port}", flush=True)

@@ -8,7 +8,7 @@
 # commit, so cargo's git cache already holds it. A fetch, if one is ever needed, never waits for a prompt.
 set -euo pipefail
 
-ENGINE_CRATES=(boltty-core boltty-vt boltty-vte boltty-api boltty-edit boltty-state boltty-transcript boltty-acp)
+ENGINE_CRATES=(boltty-core boltty-vt boltty-vte boltty-api boltty-edit boltty-state boltty-transcript boltty-acp boltty-model)
 # The pin and package name are the copy check's own (scripts/copy-check/Cargo.toml in servorra/gpui-ce, branch boltty).
 GPUI_DEPENDENCY='gpui_ce = { git = "https://git.servorra.com/servorra/gpui-ce", rev = "f388375d03e63d75811fa1cca3a563203b920d98", package = "gpui-ce" }'
 
