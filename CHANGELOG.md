@@ -6,6 +6,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- A Kitty image no longer has text printed over it: the cursor moves past the image as Kitty's does (unless
+  C=1), and an image stays with its line when the text scrolls instead of staying on its screen row.
 - A side tab shows "needs you" when its program rings the bell, until a key answers it, and no longer while a
   full-screen program (vim, less, htop) merely sits idle; a program on the normal screen that waits for input
   still shows it.
@@ -37,6 +39,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Inline images in the new window: Kitty graphics (RGB, RGBA, PNG) and iTerm2 inline images (PNG, JPEG, a GIF's first
+  frame, sized in cells, pixels, percent or auto), drawn at their cells, moving with the text and kept in the
+  scrollback, within the same size limits for both. New panes get PI_IMAGE_PROTOCOL=kitty unless it is set.
 - A program can send a notification (OSC 9 or OSC 777): it becomes a desktop notice, masked like the screen, and
   marks its side tab "needs you" until a key is typed into the pane. Notify after 0 turns the desktop notice off.
 - Shift+PageUp and Shift+PageDown scroll the history a screen at a time; Shift+Home and Shift+End go to the top and

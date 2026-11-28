@@ -103,6 +103,8 @@ pub struct GridElement<V: GridOwner = TerminalPane> {
     /// Each row's top in device pixels below the grid's origin, when rows have space between command blocks;
     /// None for the plain grid.
     pub tops: Option<Rc<[f32]>>,
+    /// The pane's inline images and how to draw them; None where a grid has none (the editor).
+    pub images: Option<crate::images::ImageLook>,
 }
 
 struct SnapshotCell<'a> {
@@ -261,12 +263,73 @@ impl<V: GridOwner> Element for GridElement<V> {
             }),
             |window| {
                 self.paint_grid(layout, m, window, cx);
+                self.paint_images(m, window);
             },
         );
     }
 }
 
 impl<V: GridOwner> GridElement<V> {
+    /// The snapshot's images over the grid, each at its cells (or its own size in pixels, for an iTerm2 image sized
+    /// so), an image whose top rows are above the view cut at the grid's top. Images no placement shows any more
+    /// leave the window's sprite atlas.
+    fn paint_images(&self, m: Metrics, window: &mut Window) {
+        let Some(look) = &self.images else {
+            return;
+        };
+        let placements = if look.hidden {
+            &[][..]
+        } else {
+            self.snapshot
+                .as_ref()
+                .map_or(&[][..], |snapshot| snapshot.images.as_slice())
+        };
+        let mut cache = look.cache.borrow_mut();
+        let mut shown = std::collections::HashSet::new();
+        let grid = Bounds::new(
+            point(m.logical(m.origin_x), m.logical(m.origin_y)),
+            size(
+                m.logical(m.x(m.cols) - m.origin_x),
+                m.logical(self.row_top(m, m.rows.saturating_sub(1)) + m.line_height - m.origin_y),
+            ),
+        );
+        for placement in placements {
+            let col = placement.x + usize::from(look.offset);
+            let left = m.x(col);
+            let top = self.row_top(m, placement.y) - placement.clip_y as f32 * m.line_height;
+            let width = if placement.px_width > 0.0 {
+                placement.px_width * m.scale
+            } else {
+                m.x(col + placement.cols) - left
+            };
+            let height = if placement.px_height > 0.0 {
+                placement.px_height * m.scale
+            } else {
+                placement.rows as f32 * m.line_height
+            };
+            // Whole device pixels, so the image made for this size covers exactly what is drawn.
+            let (left, top) = (left.round(), top.round());
+            let (width, height) = (width.round().max(1.0), height.round().max(1.0));
+            let image = Bounds::new(
+                point(m.logical(left), m.logical(top)),
+                size(m.logical(width), m.logical(height)),
+            );
+            let drawn = (width as u32, height as u32);
+            let Some(data) = cache.image(placement, drawn, look.swapped) else {
+                continue;
+            };
+            shown.insert((placement.image_key, drawn.0.min(4096), drawn.1.min(4096)));
+            let _ = window.paint_image(grid, image, gpui::Corners::default(), 0.0, data, 0, false);
+        }
+        cache.keep(&shown);
+        for image in cache.take_dropped() {
+            let _ = window.drop_image(image);
+        }
+        if look.idle_redraw && !placements.is_empty() {
+            window.request_animation_frame();
+        }
+    }
+
     /// A row's top in device pixels.
     fn row_top(&self, m: Metrics, row: usize) -> f32 {
         m.origin_y

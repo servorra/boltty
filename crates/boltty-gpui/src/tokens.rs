@@ -201,45 +201,58 @@ pub fn hairline(scale: f32) -> f32 {
     1.0 / scale.max(1.0)
 }
 
-// Settings window layout. Settings is a dialog over the window: a header with the section switcher,
-// one narrow column of setting cards, and a footer.
+// Settings window layout (the approved mockup's structure, Y26; its sizes where the rulebook gives none, Y36).
+// Settings is a dialog over the dimmed window: a section list on the left under the heading "Settings", and beside it
+// a title bar with the page's name and Close, the page's rows (one setting per row, a hairline between rows of a
+// group), and a footer.
 
-pub const SETTINGS_COLUMN_MAX_WIDTH: f32 = 640.0;
-pub const SETTINGS_PADDING_SIDE: f32 = SPACE_32;
-pub const SETTINGS_PADDING_TOP: f32 = SPACE_24;
-pub const SETTINGS_PADDING_BOTTOM: f32 = SPACE_24;
-/// The dialog is exactly the column and its side padding wide.
-pub const SETTINGS_PANEL_WIDTH: f32 = SETTINGS_COLUMN_MAX_WIDTH + 2.0 * SETTINGS_PADDING_SIDE;
-/// Its height: this tall where the window has room, never shorter than the minimum (the page scrolls).
+/// The dialog's size where the window has room for it, and the room kept between it and the window's edges in a
+/// window too small for it: it then shrinks to fit, the section list keeping its width.
+pub const SETTINGS_PANEL_WIDTH: f32 = 780.0;
 pub const SETTINGS_PANEL_MAX_HEIGHT: f32 = 600.0;
-pub const SETTINGS_PANEL_MIN_HEIGHT: f32 = 300.0;
-/// The room kept between the dialog and the window's edges.
 pub const SETTINGS_PANEL_MARGIN: f32 = SPACE_12;
-/// Each setting is a card: its padding across and down, inside its 1 px border.
-pub const SETTINGS_CARD_PADDING_X: f32 = SPACE_12;
-pub const SETTINGS_CARD_PADDING_Y: f32 = 10.0;
-/// The setting card's fill and border are the card and border colours at this opacity. The dialog's
-/// header uses the same fill and divider.
-pub const SETTINGS_CARD_OPACITY: f32 = 0.6;
-/// Between cards of one group, between a group's label and its first card, and between groups.
-pub const SETTINGS_CARD_GAP: f32 = SPACE_8;
-pub const SETTINGS_GROUP_GAP: f32 = SPACE_24;
-/// Between a card's title and its description, and between its text and its control.
-pub const SETTINGS_TITLE_GAP: f32 = SPACE_2;
-pub const SETTINGS_CONTROL_GAP: f32 = SPACE_16;
+/// The section list: its width, its padding (down, across), its items' height, and the heading above them.
+pub const SETTINGS_NAV_WIDTH: f32 = 200.0;
+pub const SETTINGS_NAV_PADDING_Y: f32 = SPACE_16;
+pub const SETTINGS_NAV_PADDING_X: f32 = SPACE_8;
+pub const SETTINGS_NAV_ITEM_HEIGHT: f32 = 32.0;
+pub const SETTINGS_NAV_GAP: f32 = SPACE_2;
+pub const SETTINGS_NAV_HEADING_SIZE: f32 = 16.0;
+/// The heading's own inset (from the items' edge) and the room under it.
+pub const SETTINGS_NAV_HEADING_INSET: f32 = SPACE_8;
+pub const SETTINGS_NAV_HEADING_GAP: f32 = SPACE_12;
+/// The page column: its side padding, and its padding above the first row and under the last.
+pub const SETTINGS_PADDING_SIDE: f32 = 28.0;
+pub const SETTINGS_PADDING_TOP: f32 = SPACE_8;
+pub const SETTINGS_PADDING_BOTTOM: f32 = SPACE_24;
+/// The title bar's page name.
+pub const SETTINGS_TITLE_SIZE: f32 = 16.0;
+/// A setting's row: at least this tall, this much padding above and below its words, and the room between its
+/// words and its control.
+pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 64.0;
+pub const SETTINGS_ROW_PADDING_Y: f32 = 14.0;
+pub const SETTINGS_CONTROL_GAP: f32 = SPACE_24;
+/// Between a row's title and its description.
+pub const SETTINGS_TITLE_GAP: f32 = 3.0;
+/// A group's label: the room above it (after the previous group) and under it.
+pub const SETTINGS_GROUP_GAP: f32 = 20.0;
+pub const SETTINGS_GROUP_LABEL_GAP: f32 = SPACE_4;
+/// The footer: as tall as the header, saying that changes apply as they are made.
+pub const SETTINGS_FOOTER_HEIGHT: f32 = DIALOG_HEADER_HEIGHT;
+pub const SETTINGS_FOOTER_TEXT: &str = "Changes apply and save as you go.";
+/// The window behind an open Settings is dimmed: black at this opacity over all of it.
+pub const SETTINGS_SCRIM_OPACITY: f32 = 0.4;
 /// The section switcher and segmented controls: a pill of the muted colour at this opacity, holding
 /// small buttons inset by `SPACE_2`.
 pub const SWITCHER_FILL_OPACITY: f32 = 0.4;
 /// The dialog's corner: the window's own radius, as the dialog is a window of its own over the main one.
 pub const SETTINGS_PANEL_RADIUS: f32 = RADIUS_WINDOW;
-/// The header holding the section switcher, its bottom divider included.
+/// The title bar over the page, its bottom divider included.
 pub const SETTINGS_HEADER_HEIGHT: f32 = DIALOG_HEADER_HEIGHT;
-/// The section switcher's pill and a row's segment tray: tab high, the button radius, in the card colour.
+/// A row's segment tray: tab high, the button radius.
 pub const SETTINGS_TAB_PILL_HEIGHT: f32 = TAB_HEIGHT;
 pub const SETTINGS_PILL_RADIUS: f32 = RADIUS_BUTTON;
-/// A setting card's corner.
-pub const SETTINGS_CARD_RADIUS: f32 = RADIUS_LARGE;
-/// A row's field and slider, at the card's right end.
+/// A row's field and slider, at the row's right end.
 pub const SETTINGS_FIELD_WIDTH: f32 = 120.0;
 pub const SETTINGS_SLIDER_WIDTH: f32 = 160.0;
 /// A colour swatch: a colour token's beside its hex field, a theme's or scheme's background on its list row.

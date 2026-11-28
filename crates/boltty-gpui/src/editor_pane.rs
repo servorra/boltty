@@ -516,6 +516,7 @@ impl Render for EditorView {
             metrics: self.metrics.clone(),
             show_cursor: true,
             tops: None,
+            images: None,
         };
         let bar = self.bar(&status, window, cx);
         div()

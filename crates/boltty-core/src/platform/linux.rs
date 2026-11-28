@@ -612,6 +612,13 @@ fn reflow_env() -> Option<(String, String)> {
         .then(|| ("fish_handle_reflow".into(), "0".into()))
 }
 
+/// Tells programs that read it (pi and its agents) that the pane draws Kitty graphics. A value the user already set
+/// wins; the planted fault `pi-protocol-overwritten` replaces it.
+fn image_protocol_env() -> Option<(String, String)> {
+    (std::env::var_os("PI_IMAGE_PROTOCOL").is_none() || crate::faults::planted("pi-protocol-overwritten"))
+        .then(|| ("PI_IMAGE_PROTOCOL".into(), "kitty".into()))
+}
+
 pub(crate) fn spawn(
     argv: &[String],
     cwd: &Path,
@@ -631,6 +638,7 @@ pub(crate) fn spawn(
         ]
         .into_iter()
         .chain(reflow_env())
+        .chain(image_protocol_env())
         .chain(extra_env.iter().cloned())
         .collect(),
         ..Default::default()

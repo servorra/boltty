@@ -125,6 +125,20 @@ pub enum Faults {
     DescriptionsCut,
     SettingsFixedSize,
     ProgramNoticeIgnored,
+    KittyImageHidden,
+    ImageOffsetByOne,
+    ImageStaysOnScroll,
+    ImageDeleteIgnored,
+    ImagePixelsPerPlacement,
+    ImageChannelsSwapped,
+    ImageLimitsOff,
+    ImageIdleRedraw,
+    PiProtocolOverwritten,
+    Iterm2CursorStays,
+    Iterm2HeightIgnored,
+    Iterm2DownloadDrawn,
+    Iterm2BadInputDrawn,
+    Iterm2GifLastFrame,
 }
 
 impl Faults {
@@ -182,6 +196,20 @@ impl Faults {
             "descriptions-cut" => Self::DescriptionsCut,
             "settings-fixed-size" => Self::SettingsFixedSize,
             "program-notice-ignored" => Self::ProgramNoticeIgnored,
+            "kitty-image-hidden" => Self::KittyImageHidden,
+            "image-offset-by-one" => Self::ImageOffsetByOne,
+            "image-stays-on-scroll" => Self::ImageStaysOnScroll,
+            "image-delete-ignored" => Self::ImageDeleteIgnored,
+            "image-pixels-per-placement" => Self::ImagePixelsPerPlacement,
+            "image-channels-swapped" => Self::ImageChannelsSwapped,
+            "image-limits-off" => Self::ImageLimitsOff,
+            "image-idle-redraw" => Self::ImageIdleRedraw,
+            "pi-protocol-overwritten" => Self::PiProtocolOverwritten,
+            "iterm2-cursor-stays" => Self::Iterm2CursorStays,
+            "iterm2-height-ignored" => Self::Iterm2HeightIgnored,
+            "iterm2-download-drawn" => Self::Iterm2DownloadDrawn,
+            "iterm2-bad-input-drawn" => Self::Iterm2BadInputDrawn,
+            "iterm2-gif-last-frame" => Self::Iterm2GifLastFrame,
             _ => Self::None,
         }
     }
@@ -457,6 +485,76 @@ impl Faults {
     /// A program's own notification (OSC 9, OSC 777) that neither marks its tab nor reaches the desktop.
     pub fn program_notice_ignored(self) -> bool {
         self == Self::ProgramNoticeIgnored
+    }
+
+    /// Kitty images received but never drawn.
+    pub fn kitty_image_hidden(self) -> bool {
+        self == Self::KittyImageHidden
+    }
+
+    /// An image drawn one cell right of its placement.
+    pub fn image_offset_by_one(self) -> bool {
+        self == Self::ImageOffsetByOne
+    }
+
+    /// An image that stays where it was drawn when its text scrolls.
+    pub fn image_stays_on_scroll(self) -> bool {
+        self == Self::ImageStaysOnScroll
+    }
+
+    /// A Kitty delete (a=d) that leaves the image drawn.
+    pub fn image_delete_ignored(self) -> bool {
+        self == Self::ImageDeleteIgnored
+    }
+
+    /// An image's pixels fetched again for each of its placements.
+    pub fn image_pixels_per_placement(self) -> bool {
+        self == Self::ImagePixelsPerPlacement
+    }
+
+    /// Images drawn with their red and blue channels swapped.
+    pub fn image_channels_swapped(self) -> bool {
+        self == Self::ImageChannelsSwapped
+    }
+
+    /// Images over the size limits drawn instead of refused.
+    pub fn image_limits_off(self) -> bool {
+        self == Self::ImageLimitsOff
+    }
+
+    /// A window that draws a frame every tick while an image shows.
+    pub fn image_idle_redraw(self) -> bool {
+        self == Self::ImageIdleRedraw
+    }
+
+    /// PI_IMAGE_PROTOCOL set to kitty in panes even when the user set it.
+    pub fn pi_protocol_overwritten(self) -> bool {
+        self == Self::PiProtocolOverwritten
+    }
+
+    /// An iTerm2 inline image that leaves the cursor where it was.
+    pub fn iterm2_cursor_stays(self) -> bool {
+        self == Self::Iterm2CursorStays
+    }
+
+    /// An iTerm2 image's height argument ignored.
+    pub fn iterm2_height_ignored(self) -> bool {
+        self == Self::Iterm2HeightIgnored
+    }
+
+    /// An iTerm2 file sent with inline=0 drawn as an image.
+    pub fn iterm2_download_drawn(self) -> bool {
+        self == Self::Iterm2DownloadDrawn
+    }
+
+    /// A truncated iTerm2 image drawn with what arrived.
+    pub fn iterm2_bad_input_drawn(self) -> bool {
+        self == Self::Iterm2BadInputDrawn
+    }
+
+    /// An animated GIF drawn with its last frame instead of its first.
+    pub fn iterm2_gif_last_frame(self) -> bool {
+        self == Self::Iterm2GifLastFrame
     }
 
     fn hit(self, painted: DeviceBox) -> DeviceBox {

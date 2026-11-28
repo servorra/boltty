@@ -26,6 +26,7 @@ mod clipboard_bridge;
 #[allow(dead_code)]
 mod control_look;
 mod control_record;
+mod images;
 #[allow(dead_code)]
 mod controls;
 mod editor_pane;
@@ -446,6 +447,11 @@ fn main() -> ExitCode {
         };
         // The planted resize fault: the shells this server starts repaint their prompt after a resize, on top of
         // the grid's own reflow, as fish did before `fish_handle_reflow=0` was passed to it.
+        // The server's own planted faults (images, notifications read in boltty-core) come from the same variable.
+        #[cfg(feature = "control-faults")]
+        if let Ok(name) = std::env::var("BOLTTY_CONTROL_FAULT") {
+            boltty_core::faults::plant(&name);
+        }
         if control_record::Faults::from_environment().resize_junk() {
             // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other
             // thread reads the environment while it changes.

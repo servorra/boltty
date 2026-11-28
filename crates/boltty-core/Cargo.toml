@@ -8,6 +8,8 @@ authors.workspace = true
 [dependencies]
 boltty-mask = { path = "../boltty-mask" }
 png = "=0.18.1"
+# JPEG and GIF (first frame) for iTerm2 inline images; PNG keeps the png crate. MIT OR Apache-2.0.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif"] }
 boltty-vt = { path = "../boltty-vt" }
 libc = "=0.2.191"
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -15,6 +17,10 @@ serde_json = "=1.0.154"
 base64 = "=0.23.1"
 
 # Linux links the system libsqlite3 (Fedora rule); other platforms bundle it.
+[features]
+# Planted faults for the gates (see boltty-gpui's control_record.rs); release builds leave this off.
+control-faults = []
+
 [target.'cfg(target_os = "linux")'.dependencies]
 rusqlite = "=0.41.1"
 

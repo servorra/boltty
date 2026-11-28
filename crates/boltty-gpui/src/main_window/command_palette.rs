@@ -261,7 +261,7 @@ impl MainWindow {
             Command::ClosePane => self.act(window, cx, Self::close_pane),
             Command::ToggleToolsPanel => self.toggle_tools(cx),
             Command::ToggleSideTabs => self.toggle_side_tabs(cx),
-            Command::OpenSettings => self.open_settings(window, cx),
+            Command::OpenSettings => self.open_settings_from_palette(window, cx),
             Command::GoToTab(tab) => self.act(window, cx, move |this, _, _| this.select_tab(tab)),
             Command::Run(text) => self.act(window, cx, move |this, _, _| {
                 let pane = pane.ok_or("no pane had the keyboard to run the command in")?;

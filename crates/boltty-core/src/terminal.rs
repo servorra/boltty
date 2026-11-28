@@ -135,6 +135,8 @@ struct Observer {
     command_start: Option<(u64, usize)>,
     command_starts: VecDeque<String>,
     kitty: crate::kitty::Kitty,
+    /// Where the terminal stands for an image command: the screen's top line, the screen, the window's cell size.
+    at: crate::kitty::At,
     cursor: (usize, usize),
     viewport: (usize, usize),
     responses: Option<SyncSender<Vec<u8>>>,
@@ -183,7 +185,7 @@ impl Observer {
 }
 impl vte::Perform for Observer {
     fn apc_dispatch(&mut self, bytes: &[u8]) {
-        if let Some(reply) = self.kitty.dispatch(bytes, self.cursor, self.viewport) {
+        if let Some(reply) = self.kitty.dispatch(bytes, self.cursor, self.viewport, self.at) {
             if let Some(tx) = &self.responses {
                 let _ = tx.try_send(reply);
             }
@@ -216,6 +218,13 @@ impl vte::Perform for Observer {
         }
     }
     fn osc_dispatch(&mut self, params: &[&[u8]], _: bool) {
+        if params.first() == Some(&b"1337".as_slice()) {
+            // An image that does not decode, or does not fit the store's limits, draws nothing.
+            if let Some(inline) = crate::iterm::parse(params) {
+                let _ = self.kitty.place_inline(inline, self.cursor, self.viewport, self.at);
+            }
+            return;
+        }
         if let Some(notice) = program_notice(params) {
             if self.notices.len() < MAX_PENDING_NOTICES {
                 self.notices.push(notice);
@@ -324,6 +333,7 @@ impl Terminal {
             observer: Observer {
                 responses: Some(tx),
                 viewport: (rows, cols),
+                at: crate::kitty::At { line_base: 0, alt: false, cell: DEFAULT_CELL },
                 ..Observer::default()
             },
             size: Size(rows, cols),
@@ -345,6 +355,10 @@ impl Terminal {
     /// the window counts one as answered by a key typed into the pane after it.
     pub(crate) fn attention(&self) -> u64 {
         self.bells.load(Ordering::Acquire) + self.notices_sent
+    }
+    /// The window's cell size in logical pixels, for laying out images sized in pixels or percent.
+    pub(crate) fn set_cell_size(&mut self, width: f32, height: f32) {
+        self.observer.at.cell = (width, height);
     }
     /// Input reached the program: the bells rung so far count as answered.
     pub(crate) fn note_input(&mut self) {
@@ -437,11 +451,34 @@ impl Terminal {
             }
             let point = self.term.grid().cursor.point;
             self.observer.cursor = (point.line.0.max(0) as usize, point.column.0);
+            let now_alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+            if alternate && !now_alternate {
+                self.observer.kitty.leave_alternate();
+            }
+            let grid = self.term.grid();
+            self.observer.at.line_base = grid.evicted_lines() + grid.history_size() as u64;
+            self.observer.at.alt = now_alternate;
             self.parser.advance(&mut self.observer, byte);
+            // An image placement moves the cursor past the image, as the terminal's own text would.
+            match self.observer.kitty.take_move() {
+                Some(crate::kitty::Move::After { down, right }) => {
+                    let mut moves = "\n".repeat(down);
+                    if right > 0 {
+                        moves.push_str(&format!("\x1b[{right}C"));
+                    }
+                    self.processor.advance(&mut self.term, moves.as_bytes());
+                }
+                Some(crate::kitty::Move::Below { down }) => {
+                    let moves = format!("{}\r", "\n".repeat(down));
+                    self.processor.advance(&mut self.term, moves.as_bytes());
+                }
+                None => {}
+            }
             if let Some(marker) = self.observer.marker.take() {
                 self.record_marker(marker, mask);
             }
         }
+        self.observer.kitty.prune(self.term.grid().evicted_lines());
         self.responses.try_iter().collect()
     }
     /// The window's Reset terminal and Reset and clear, as VTE's vte_terminal_reset.
@@ -731,6 +768,11 @@ impl Terminal {
             }
             carried.push([place(self.observer.prompt_start, 0), None, None]);
         }
+        // Images on the normal screen keep their cell in their logical line, as the block anchors do.
+        let images: Vec<Option<(usize, usize)>> = match &before {
+            Some(layout) => self.observer.kitty.anchors_mut().map(|(line, column)| layout.place(*line, column, old_cols)).collect(),
+            None => Vec::new(),
+        };
         // The command's start is on the cursor's line, at or before the cursor (nothing typed yet, or what the shell
         // echoed of a line being typed): carry it as the cells between it and the cursor. Counted from the line's
         // start instead, the blanks a shell pads a line with (fish's PROMPT_SP) would throw it off, as reflow does
@@ -748,6 +790,11 @@ impl Terminal {
         self.observer.viewport = (rows, cols);
         if before.is_some() && !self.term.mode().contains(TermMode::ALT_SCREEN) {
             let after = self.logical_layout();
+            for ((line, _), place) in self.observer.kitty.anchors_mut().zip(&images) {
+                if let Some((moved, _)) = place.and_then(|place| after.find(place, cols)) {
+                    *line = moved;
+                }
+            }
             let line = |place: Option<(usize, usize)>| place.and_then(|place| after.find(place, cols)).map(|(line, _)| line);
             let mut carried = carried.into_iter();
             for block in self.observer.blocks.iter_mut().chain(self.observer.active.iter_mut()) {
@@ -1013,10 +1060,11 @@ impl Terminal {
             cols: self.size.1,
             cells,
             cursor,
-            images: if offset == 0 {
-                self.observer.kitty.snapshot(self.size.0, self.size.1)
-            } else {
-                Vec::new()
+            images: {
+                let grid = self.term.grid();
+                let top = grid.evicted_lines() + (grid.history_size() - offset) as u64;
+                let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+                self.observer.kitty.snapshot(self.size.0, self.size.1, top, alternate)
             },
             app_cursor: self.term.mode().contains(TermMode::APP_CURSOR),
             cursor_shape: match self.term.cursor_style().shape {
@@ -1172,6 +1220,8 @@ pub fn fixture() -> TerminalSnapshot {
     t.snapshot()
 }
 
+/// The cell size images are laid out with until the window sends its own, in logical pixels (Kitty's default).
+const DEFAULT_CELL: (f32, f32) = (10.0, 20.0);
 /// Notifications a program may queue before the tab takes them (it takes them after every read of output).
 const MAX_PENDING_NOTICES: usize = 16;
 /// A notification's OSC payload longer than this is dropped whole: real ones are a line or two.

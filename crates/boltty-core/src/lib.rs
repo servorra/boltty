@@ -1,5 +1,7 @@
 //! Terminal state, command transcripts, and Linux platform lifecycle.
 mod engine;
+pub mod faults;
+mod iterm;
 pub mod history;
 mod kitty;
 pub mod layout;
@@ -153,6 +155,11 @@ pub struct ImagePlacement {
     pub clip_y: usize,
     pub clip_cols: usize,
     pub clip_rows: usize,
+    /// The drawn size in logical pixels, for an image sized in pixels (iTerm2); zero fills its cells.
+    #[serde(default)]
+    pub px_width: f32,
+    #[serde(default)]
+    pub px_height: f32,
 }
 
 /// Feed real terminal/parser state without a PTY, preserving chunk boundaries.

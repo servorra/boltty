@@ -68,6 +68,8 @@ struct Cache {
     snapshots: HashMap<String, (u64, TerminalSnapshot)>,
     block_anchors: HashMap<String, Value>,
     pixels: HashMap<u64, Arc<Vec<u8>>>,
+    /// Images whose pixels the server has sent this client so far (each image once, while it stays cached).
+    pixels_received: u64,
 }
 #[derive(Clone)]
 enum OwnerEndpoint { Local(std::path::PathBuf), Ssh(String) }
@@ -369,6 +371,15 @@ impl Client {
         self.exchange(3, "resize", &json!({"tab_id":tab,"rows":rows,"cols":cols}))
             .map(|_| ())
     }
+    /// Resizes the tab's grid and tells the server the window's cell size in logical pixels.
+    pub fn resize_cells(&self, tab: &str, rows: usize, cols: usize, cell: (f32, f32)) -> Result<(), CoreError> {
+        self.exchange(
+            3,
+            "resize",
+            &json!({"tab_id":tab,"rows":rows,"cols":cols,"cell_width":cell.0,"cell_height":cell.1}),
+        )
+        .map(|_| ())
+    }
     pub fn scroll(&self, tab: &str, delta: i32) -> Result<(), CoreError> {
         self.exchange(3, "scroll", &json!({"tab_id":tab,"delta":delta}))
             .map(|_| ())
@@ -411,6 +422,16 @@ impl Client {
     }
     pub fn snapshot(&self, tab: &str) -> Result<TerminalSnapshot, CoreError> {
         self.snapshot_with_blocks(tab).map(|(snapshot, _)| snapshot)
+    }
+    /// How many images' pixels the server has sent this client: each image once, however often it is placed.
+    pub fn pixels_received(&self) -> u64 {
+        self.0.cache.lock().unwrap().pixels_received
+    }
+    /// Forgets the cached pixels (and the snapshots that hold them), so the next snapshot fetches them again.
+    pub fn forget_pixels(&self) {
+        let mut cache = self.0.cache.lock().unwrap();
+        cache.pixels.clear();
+        cache.snapshots.clear();
     }
     /// Cards and pixels always come from one server generation.
     pub fn snapshot_with_blocks(&self, tab: &str) -> Result<(TerminalSnapshot, Value), CoreError> {
@@ -525,6 +546,7 @@ impl Client {
             }
             incoming.insert(key, Arc::new(bytes));
         }
+        cache.pixels_received += incoming.len() as u64;
         let mut used = HashMap::new();
         for image in &mut snapshot.images {
             let expected = (image.width as usize)

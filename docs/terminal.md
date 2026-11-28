@@ -96,6 +96,26 @@ Delete that file to take it off the list.
 `boltty terminal-colors import FILE.palette` still prints a Ptyxis palette's `[Dark]` section as
 `terminal_colors` JSON.
 
+## Images
+
+Programs can draw images in a pane with the Kitty graphics protocol (`ESC _ G ... ESC \`) or iTerm2's inline
+images (`ESC ] 1337 ; File=... : <base64> BEL`, as `imgcat` sends them). An image is drawn at its cells, moves with
+the text when it scrolls, shows in the scrollback while its lines are kept, and goes when they are gone or when the
+program deletes it. Images on the alternate screen go when the program leaves it.
+
+- Kitty: direct transmission of RGB, RGBA and PNG, in chunks, stored images placed by ID, and deletion; `c` and
+  `r` give the size in cells, otherwise the image's own size in the pane's cells. The cursor then moves to the cell
+  after the image's last row, unless `C=1`.
+- iTerm2: PNG, JPEG and the first frame of a GIF; `width` and `height` in cells, `px`, `%` of the grid or `auto`,
+  and `preserveAspectRatio` (kept by default: the image fits the box at its top left). Only `inline=1` is drawn;
+  a download (`inline=0`) is ignored and no file is ever written. The cursor then moves to the start of the line
+  below the image.
+- Limits, for both: at most 4096 pixels per side and 64 MiB of decoded pixels per image, at most 4096 images and
+  4096 placements, a Kitty transfer of at most 16 MiB and an iTerm2 image of at most 1 MiB. The size is read
+  before an image is decoded; anything over a limit, malformed or cut short draws nothing.
+- New panes get `PI_IMAGE_PROTOCOL=kitty` (unless you set it), so programs that read it, such as pi, send Kitty
+  images.
+
 ## Mouse
 
 When a program asks for the mouse (mc, vim with `mouse=a`, htop), clicks, drags and the

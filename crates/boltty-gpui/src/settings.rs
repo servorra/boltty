@@ -30,7 +30,8 @@ use boltty_state::{
 };
 use gpui::{
     AnyElement, App, Bounds, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, ScrollWheelEvent, SharedString, Styled, Window, canvas, div, point, px,
+    MouseButton, ParentElement, Pixels, ScrollWheelEvent, SharedString, Styled, Window, canvas,
+    div, point, px,
 };
 use serde_json::{Value, json};
 
@@ -38,6 +39,7 @@ use crate::{
     control_look::paint,
     control_record::Faults,
     controls::{Control, Group, Kind, Kit, interface_font},
+    icons::Icon,
     tokens as t,
     window_theme::ThemeLists,
 };
@@ -45,7 +47,49 @@ use crate::{
 /// The Settings window's name in the control record.
 pub const SCREEN: &str = "settings";
 /// The section switcher's segments, in the record's group `settings-pages`.
-const PAGES_GROUP: Group = Group::horizontal("settings-pages");
+const PAGES_GROUP: Group = Group::vertical("settings-pages");
+/// Control ids of the title bar's Close and the footer's Open settings file.
+const CLOSE_ID: u32 = 2;
+const OPEN_FILE_ID: u32 = 3;
+
+/// How many rows, group labels and dividers a frame drew.
+#[derive(Clone, Copy, Debug, Default)]
+struct Drawn {
+    rows: u32,
+    labels: u32,
+    dividers: u32,
+}
+
+/// Where the panel sits in the window, in logical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PanelPlace {
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+/// The panel's place in a window `width` x `height`: its own size where the window has room, else as large as
+/// keeps the margin on every side (the section list keeps its width), centred on whole device pixels. The planted
+/// `settings-fixed-size` fault keeps its own size whatever the window.
+fn panel_place(width: f32, height: f32, scale: f32, fixed: bool) -> PanelPlace {
+    let room = |side: f32| side - 2.0 * t::SETTINGS_PANEL_MARGIN;
+    let (panel_width, panel_height) = if fixed {
+        (t::SETTINGS_PANEL_WIDTH, t::SETTINGS_PANEL_MAX_HEIGHT)
+    } else {
+        (
+            t::SETTINGS_PANEL_WIDTH.min(room(width)).max(t::SETTINGS_NAV_WIDTH),
+            t::SETTINGS_PANEL_MAX_HEIGHT.min(room(height)).max(t::SETTINGS_HEADER_HEIGHT),
+        )
+    };
+    let whole = |value: f32| (value * scale).round() / scale;
+    PanelPlace {
+        left: whole((width - panel_width) / 2.0),
+        top: whole((height - panel_height) / 2.0),
+        width: panel_width,
+        height: panel_height,
+    }
+}
 /// Control ids: the page segments, then one per row of the page shown, and each segmented row's options.
 const FIRST_PAGE_ID: u32 = 10;
 const FIRST_ROW_ID: u32 = 200;
@@ -99,6 +143,19 @@ impl Page {
             Page::Agents => "Agents",
             Page::History => "History",
             Page::Keys => "Keys",
+        }
+    }
+
+    /// The page's icon in the section list.
+    pub fn icon(self) -> Icon {
+        match self {
+            Page::General => Icon::Settings,
+            Page::Appearance => Icon::Palette,
+            Page::Terminal => Icon::Terminal,
+            Page::Editor => Icon::Edit,
+            Page::Agents => Icon::Agent,
+            Page::History => Icon::Clock,
+            Page::Keys => Icon::Keyboard,
         }
     }
 
@@ -504,6 +561,10 @@ pub enum Request {
     Choose(usize, usize),
     /// A click on a button of a row of buttons.
     Button(ButtonAction),
+    /// Close, or a click on the dim layer outside the panel.
+    Close,
+    /// Open settings file: the settings file in an editor pane.
+    OpenFile,
 }
 
 /// How a control's action reaches the window that holds Settings.
@@ -540,9 +601,11 @@ pub struct SettingsWindow {
     /// The body's box and the page's height as last laid out, for the most the body scrolls.
     body: Rc<Cell<Option<Bounds<Pixels>>>>,
     content_height: Rc<Cell<f32>>,
-    /// How many cards and group labels the last frame drew: their landmarks are written absent when a page with
-    /// fewer of them, or none, takes their place.
-    drawn: (u32, u32),
+    /// How many rows, group labels and dividers the last frame drew: their landmarks are written absent when a page
+    /// with fewer of them, or none, takes their place.
+    drawn: Drawn,
+    /// The palette opened Settings this time (only the `settings-moves` planted fault tells it apart).
+    from_palette: bool,
     /// The panel's own focus, which holds the keyboard while no control of it does.
     focus: FocusHandle,
     /// What had the keyboard when Settings opened.
@@ -583,7 +646,8 @@ impl SettingsWindow {
             scroll: 0.0,
             body: Rc::default(),
             content_height: Rc::default(),
-            drawn: (0, 0),
+            drawn: Drawn::default(),
+            from_palette: false,
             focus: cx.focus_handle(),
             give_back: None,
             fields: Vec::new(),
@@ -727,13 +791,15 @@ impl SettingsWindow {
         self.store.as_ref().ok().map(Settings::config)
     }
 
-    /// Opens on the General page with the keyboard, remembering what had it.
-    pub fn open(&mut self, window: &mut Window, cx: &mut App) {
+    /// Opens on the General page with the keyboard, remembering what had it; `from_palette` when the palette's
+    /// Settings opened it.
+    pub fn open(&mut self, from_palette: bool, window: &mut Window, cx: &mut App) {
         if self.open {
             return;
         }
         self.give_back = window.focused(cx);
         self.open = true;
+        self.from_palette = from_palette;
         self.page = Page::General;
         self.scroll = 0.0;
         self.edit = None;
@@ -1155,21 +1221,32 @@ impl SettingsWindow {
         let record = kit.record().clone();
         record.landmark_absent("error-banner", 0);
         record.set_landmark_text("error-banner", 0, String::new());
-        for name in ["settings-panel", "settings-header", "settings-tab-pill"] {
+        for name in [
+            "settings-panel",
+            "settings-header",
+            "settings-nav",
+            "settings-nav-heading",
+            "settings-title",
+            "settings-footer",
+            "settings-scrim",
+        ] {
             record.landmark_absent(name, 0);
         }
-        let (cards, labels) = std::mem::take(&mut self.drawn);
-        for index in 0..cards {
+        let drawn = std::mem::take(&mut self.drawn);
+        for index in 0..drawn.rows {
             for name in [
-                "settings-card",
-                "settings-card-title",
-                "settings-card-description",
+                "settings-row",
+                "settings-row-title",
+                "settings-row-description",
             ] {
                 record.landmark_absent(name, index);
             }
         }
-        for index in 0..labels {
+        for index in 0..drawn.labels {
             record.landmark_absent("settings-group-label", index);
+        }
+        for index in 0..drawn.dividers {
+            record.landmark_absent("settings-divider", index);
         }
         if !self.open {
             return None;
@@ -1189,14 +1266,22 @@ impl SettingsWindow {
         record.set_screen_fields(SCREEN, fields);
         let hair = t::hairline(scale);
         let viewport = window.viewport_size();
-        let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
-        let panel_height = (height - 2.0 * t::SETTINGS_PANEL_MARGIN)
-            .clamp(t::SETTINGS_PANEL_MIN_HEIGHT, t::SETTINGS_PANEL_MAX_HEIGHT);
-        let whole = |value: f32| (value * scale).round() / scale;
-        let left = whole((width - t::SETTINGS_PANEL_WIDTH) / 2.0);
-        let top = whole((height - panel_height) / 2.0);
+        let place = panel_place(
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+            scale,
+            self.faults.settings_fixed_size(),
+        );
+        // The planted fault puts the panel one header lower when the palette opened it.
+        let top = if self.from_palette && self.faults.settings_moves() {
+            place.top + t::SETTINGS_HEADER_HEIGHT
+        } else {
+            place.top
+        };
+        let nav = self.nav(kit, colors, host, hair, window, cx);
         let header = self.header(kit, colors, host, hair, window, cx);
         let body = self.body(kit, colors, host, hair, window, cx);
+        let footer = self.footer(kit, colors, host, hair, window, cx);
         let banner = self.banner().map(|text| {
             div()
                 .relative()
@@ -1216,10 +1301,19 @@ impl SettingsWindow {
                 .child(record.landmark_with_text("error-banner", 0, text))
         });
         let shadow = t::SHADOW_POPOVER;
+        // The page column: the title bar, the rows, the banner while there is a problem, and the footer.
+        let page = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(header)
+            .child(body)
+            .children(banner)
+            .child(footer);
         let panel = div()
             .size_full()
             .flex()
-            .flex_col()
             .overflow_hidden()
             .track_focus(&self.focus)
             .occlude()
@@ -1236,24 +1330,145 @@ impl SettingsWindow {
             }])
             .font_family(interface_font())
             .text_color(paint(colors.foreground, 1.0))
-            .child(header)
-            .child(body)
-            .children(banner);
+            .child(nav)
+            .child(page);
+        // The dim layer over the whole window: a click on it closes Settings, and nothing under it takes the
+        // pointer (the planted fault leaves the click unanswered).
+        let close = Rc::clone(host);
+        let ignored = self.faults.scrim_click_ignored();
+        let scrim = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(paint([0, 0, 0, 255], t::SETTINGS_SCRIM_OPACITY))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                if !ignored {
+                    close(Request::Close, window, cx);
+                }
+            })
+            .child(record.landmark("settings-scrim", 0));
         // The measuring child is the wrapper's, which has no edge of its own, so it measures the panel's outer box.
+        let placed = div()
+            .absolute()
+            .left(px(place.left))
+            .top(px(top))
+            .w(px(place.width))
+            .h(px(place.height))
+            .child(panel)
+            .child(record.landmark("settings-panel", 0));
         Some(
             div()
                 .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(t::SETTINGS_PANEL_WIDTH))
-                .h(px(panel_height))
-                .child(panel)
-                .child(record.landmark("settings-panel", 0))
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(scrim)
+                .child(placed)
                 .into_any_element(),
         )
     }
 
-    /// The header: the section switcher in its pill, at the column's left edge, over the divider.
+    /// The section list: the heading "Settings" over one item per page, each with its icon, the open page's checked
+    /// (the planted fault leaves the last page out).
+    fn nav(
+        &self,
+        kit: &Kit,
+        colors: &Colors,
+        host: &Host,
+        hair: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let record = kit.record();
+        let mut list = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(t::SETTINGS_NAV_WIDTH))
+            .h_full()
+            .py(px(t::SETTINGS_NAV_PADDING_Y))
+            .px(px(t::SETTINGS_NAV_PADDING_X))
+            .gap(px(t::SETTINGS_NAV_GAP))
+            .border_r(px(hair))
+            .border_color(paint(colors.border, 1.0))
+            .bg(paint(colors.sidebar, 1.0))
+            .child(
+                div()
+                    .relative()
+                    .mx(px(t::SETTINGS_NAV_HEADING_INSET))
+                    .mb(px(t::SETTINGS_NAV_HEADING_GAP))
+                    .text_size(px(t::SETTINGS_NAV_HEADING_SIZE))
+                    .font_weight(FontWeight(f32::from(t::WEIGHT_DIALOG_TITLE)))
+                    .child("Settings")
+                    .child(record.landmark_with_text("settings-nav-heading", 0, "Settings".into())),
+            );
+        let shown = if self.faults.nav_drops_page() {
+            &Page::ALL[..Page::ALL.len() - 1]
+        } else {
+            &Page::ALL[..]
+        };
+        for (index, page) in shown.iter().copied().enumerate() {
+            let host = Rc::clone(host);
+            let item = Control::new(Kind::ListRow, FIRST_PAGE_ID + index as u32, page.label())
+                .icon(page.icon())
+                .height(t::SETTINGS_NAV_ITEM_HEIGHT)
+                .checked(page == self.page)
+                .group(PAGES_GROUP)
+                .on_click(move |window, cx| host(Request::Page(page), window, cx));
+            list = list.child(kit.build(SCREEN, item, window, cx));
+        }
+        list.child(record.landmark("settings-nav", 0))
+            .into_any_element()
+    }
+
+    /// The footer: that changes apply as they are made, and the button that opens the settings file in an editor
+    /// pane (the planted fault leaves it doing nothing).
+    fn footer(
+        &self,
+        kit: &Kit,
+        colors: &Colors,
+        host: &Host,
+        hair: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let host = Rc::clone(host);
+        let dead = self.faults.open_settings_file_dead();
+        let open = Control::new(Kind::Button, OPEN_FILE_ID, "Open settings file").on_click(
+            move |window, cx| {
+                if !dead {
+                    host(Request::OpenFile, window, cx);
+                }
+            },
+        );
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(t::SPACE_8))
+            .h(px(t::SETTINGS_FOOTER_HEIGHT))
+            .pl(px(t::SETTINGS_PADDING_SIDE))
+            .pr(px(t::SPACE_12))
+            .border_t(px(hair))
+            .border_color(paint(colors.border, 1.0))
+            .text_size(px(t::TEXT_UI))
+            .text_color(paint(colors.muted_foreground, 1.0))
+            .child(div().flex_1().min_w_0().child(t::SETTINGS_FOOTER_TEXT))
+            .child(kit.build(SCREEN, open, window, cx))
+            .child(kit.record().landmark_with_text(
+                "settings-footer",
+                0,
+                t::SETTINGS_FOOTER_TEXT.into(),
+            ))
+            .into_any_element()
+    }
+
+    /// The title bar: the open page's name, and Close at its right end (the planted fault leaves Close doing
+    /// nothing), over the divider.
     fn header(
         &self,
         kit: &Kit,
@@ -1263,34 +1478,41 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let mut pill = div()
+        let host = Rc::clone(host);
+        let dead = self.faults.close_button_dead();
+        let close = Control::new(Kind::IconButton, CLOSE_ID, "Close")
+            .icon(Icon::Close)
+            .on_click(move |window, cx| {
+                if !dead {
+                    host(Request::Close, window, cx);
+                }
+            });
+        let title = div()
             .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(t::SPACE_2))
-            .h(px(t::SETTINGS_TAB_PILL_HEIGHT))
-            .p(px(t::SPACE_2))
-            .rounded(px(t::SETTINGS_PILL_RADIUS))
-            .bg(paint(colors.card, 1.0));
-        for (index, page) in Page::ALL.into_iter().enumerate() {
-            let host = Rc::clone(host);
-            let segment = Control::new(Kind::Segment, FIRST_PAGE_ID + index as u32, page.label())
-                .checked(page == self.page)
-                .group(PAGES_GROUP)
-                .on_click(move |window, cx| host(Request::Page(page), window, cx));
-            pill = pill.child(kit.build(SCREEN, segment, window, cx));
-        }
-        let pill = pill.child(kit.record().landmark("settings-tab-pill", 0));
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(px(t::SETTINGS_TITLE_SIZE))
+            .font_weight(FontWeight(f32::from(t::WEIGHT_DIALOG_TITLE)))
+            .child(self.page.label())
+            .child(kit.record().landmark_with_text(
+                "settings-title",
+                0,
+                self.page.label().into(),
+            ));
         let face = div()
             .flex()
             .items_center()
             .h(px(t::SETTINGS_HEADER_HEIGHT))
-            .px(px(t::SETTINGS_PADDING_SIDE))
+            .pl(px(t::SETTINGS_PADDING_SIDE))
+            .pr(px(t::SPACE_8))
             .border_b(px(hair))
             .border_color(paint(colors.border, 1.0))
             .bg(paint(colors.background, 1.0))
-            .child(pill);
+            .child(title)
+            .child(kit.build(SCREEN, close, window, cx));
         // Measured from a wrapper with no edge, so the box holds the bottom divider too.
         div()
             .relative()
@@ -1300,7 +1522,8 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// The body: the page's cards in one column, scrolled by the wheel.
+    /// The body: the page's rows in one column, a group's label above its first row and a divider between its
+    /// rows (none under the planted fault), scrolled by the wheel.
     fn body(
         &mut self,
         kit: &Kit,
@@ -1323,7 +1546,11 @@ impl SettingsWindow {
             .px(px(t::SETTINGS_PADDING_SIDE))
             .pt(px(t::SETTINGS_PADDING_TOP))
             .pb(px(t::SETTINGS_PADDING_BOTTOM));
-        let mut labels = 0;
+        let mut drawn = Drawn {
+            rows: rows.len() as u32,
+            ..Drawn::default()
+        };
+        let dividers = !self.faults.rows_no_dividers();
         for (index, row) in rows.iter().enumerate() {
             if let Some(group) = row.group {
                 let gap = if index == 0 {
@@ -1335,24 +1562,30 @@ impl SettingsWindow {
                     div()
                         .relative()
                         .mt(px(gap))
+                        .mb(px(t::SETTINGS_GROUP_LABEL_GAP))
                         .line_height(px(t::TEXT_UI * t::INTER_LINE_SPAN))
                         .text_size(px(t::TEXT_UI))
                         .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
                         .text_color(paint(colors.muted_foreground, 1.0))
                         .child(group)
-                        .child(kit.record().landmark("settings-group-label", labels)),
+                        .child(kit.record().landmark("settings-group-label", drawn.labels)),
                 );
-                labels += 1;
+                drawn.labels += 1;
+            } else if index > 0 && dividers {
+                column = column.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w_full()
+                        .h(px(hair))
+                        .bg(paint(colors.border, 1.0))
+                        .child(kit.record().landmark("settings-divider", drawn.dividers)),
+                );
+                drawn.dividers += 1;
             }
-            let gap = if index == 0 && row.group.is_none() {
-                0.0
-            } else {
-                t::SETTINGS_CARD_GAP
-            };
-            let card = self.card(index, row, kit, colors, host, hair, window, cx);
-            column = column.child(div().mt(px(gap)).child(card));
+            column = column.child(self.row_element(index, row, kit, colors, host, window, cx));
         }
-        self.drawn = (rows.len() as u32, labels);
+        self.drawn = drawn;
         let height = Rc::clone(&self.content_height);
         let column = column.child(
             canvas(
@@ -1390,21 +1623,38 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// One setting's card: its title and description, and its control at the right end.
+    /// One setting's row: its title and description (which wraps; the planted fault cuts it), and its control at
+    /// the right end, or under the words across the row for a list.
     #[allow(clippy::too_many_arguments)]
-    fn card(
+    fn row_element(
         &self,
         index: usize,
         row: &Row,
         kit: &Kit,
         colors: &Colors,
         host: &Host,
-        hair: f32,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let record = kit.record();
-        let card = index as u32;
+        let place = index as u32;
+        let description = div()
+            .relative()
+            .mt(px(t::SETTINGS_TITLE_GAP))
+            .line_height(px(t::TEXT_DESCRIPTION * t::INTER_LINE_SPAN))
+            .text_size(px(t::TEXT_DESCRIPTION))
+            .font_weight(FontWeight(f32::from(t::WEIGHT_REGULAR)))
+            .text_color(paint(colors.muted_foreground, 1.0))
+            .child(row.description.clone())
+            .child(record.landmark("settings-row-description", place));
+        let description = if self.faults.descriptions_cut() {
+            description
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+        } else {
+            description
+        };
         let words = div()
             .flex()
             .flex_col()
@@ -1421,48 +1671,23 @@ impl SettingsWindow {
                     .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
                     .text_color(paint(colors.foreground, 1.0))
                     .child(row.label.clone())
-                    .child(record.landmark("settings-card-title", card)),
+                    .child(record.landmark("settings-row-title", place)),
             )
-            .child(
-                div()
-                    .relative()
-                    .mt(px(t::SETTINGS_TITLE_GAP))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .line_height(px(t::TEXT_DESCRIPTION * t::INTER_LINE_SPAN))
-                    .text_size(px(t::TEXT_DESCRIPTION))
-                    .font_weight(FontWeight(f32::from(t::WEIGHT_REGULAR)))
-                    .text_color(paint(colors.muted_foreground, 1.0))
-                    .child(row.description.clone())
-                    .child(record.landmark("settings-card-description", card)),
-            );
-        // A list sits under the card's words, across the card; every other control at its right end.
+            .child(description);
         let stacked = matches!(row.control, RowControl::List { .. });
-        let face = div().flex();
+        let face = div().relative().flex();
         let face = if stacked {
             face.flex_col().items_start()
         } else {
             face.items_center()
         };
-        let face = face
-            .gap(px(t::SETTINGS_CONTROL_GAP))
+        face.gap(px(t::SETTINGS_CONTROL_GAP))
             .w_full()
-            .px(px(t::SETTINGS_CARD_PADDING_X))
-            .py(px(t::SETTINGS_CARD_PADDING_Y))
-            .rounded(px(t::SETTINGS_CARD_RADIUS))
-            .border(px(hair))
-            .border_color(paint(colors.border, t::SETTINGS_CARD_OPACITY))
-            .bg(paint(colors.card, t::SETTINGS_CARD_OPACITY))
+            .min_h(px(t::SETTINGS_ROW_MIN_HEIGHT))
+            .py(px(t::SETTINGS_ROW_PADDING_Y))
             .child(words)
-            .child(self.control(index, row, kit, colors, host, window, cx));
-        // The measuring child is the wrapper's, which has no edge of its own, so it measures the card's outer box
-        // (an absolute child of the card itself would sit inside its border).
-        div()
-            .relative()
-            .w_full()
-            .child(face)
-            .child(record.landmark("settings-card", card))
+            .child(self.control(index, row, kit, colors, host, window, cx))
+            .child(record.landmark("settings-row", place))
             .into_any_element()
     }
 

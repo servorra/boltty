@@ -59,6 +59,12 @@ pub enum Icon {
     Eraser,
     /// A git branch, in a side tab's sub line.
     Branch,
+    /// Settings' Appearance page.
+    Palette,
+    /// Settings' Editor page.
+    Edit,
+    /// Settings' Keys page.
+    Keyboard,
 }
 
 impl Icon {
@@ -92,9 +98,19 @@ impl Icon {
             Icon::Reset => RESET,
             Icon::Eraser => ERASER,
             Icon::Branch => BRANCH,
+            Icon::Palette => PALETTE,
+            Icon::Edit => EDIT,
+            Icon::Keyboard => KEYBOARD,
         }
     }
 }
+
+/// Lucide `palette`.
+const PALETTE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" /><circle cx="13.5" cy="6.5" r=".5" fill="#000" /><circle cx="17.5" cy="10.5" r=".5" fill="#000" /><circle cx="6.5" cy="12.5" r=".5" fill="#000" /><circle cx="8.5" cy="7.5" r=".5" fill="#000" /></svg>"##;
+/// Lucide `square-pen`.
+const EDIT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" /></svg>"##;
+/// Lucide `keyboard`.
+const KEYBOARD: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8h.01" /><path d="M12 12h.01" /><path d="M14 8h.01" /><path d="M16 12h.01" /><path d="M18 8h.01" /><path d="M6 8h.01" /><path d="M7 16h10" /><path d="M8 12h.01" /><rect width="20" height="16" x="2" y="4" rx="2" /></svg>"##;
 
 /// Lucide `plus`.
 const PLUS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14" /><path d="M12 5v14" /></svg>"##;

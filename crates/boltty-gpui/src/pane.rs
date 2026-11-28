@@ -107,6 +107,10 @@ pub struct TerminalPane {
     keys_fresh: bool,
     /// The `meta-text` landmark indices the last frame wrote, to mark absent the ones a later frame drops.
     meta_written: Vec<u32>,
+    /// The pane's inline images on the GPU, kept across frames.
+    images: Rc<std::cell::RefCell<crate::images::ImageCache>>,
+    /// The cell size last sent to the server with a resize, in logical pixels.
+    cell_sent: (f32, f32),
     /// The program's attention count (bells and notifications) as the side tabs last read it, and the count the last
     /// key typed into the pane answered (None until the first read, which answers whatever came before).
     attention: std::cell::Cell<(u64, Option<u64>)>,
@@ -225,6 +229,8 @@ impl TerminalPane {
             marked: None,
             keys_fresh: true,
             meta_written: Vec::new(),
+            images: Rc::default(),
+            cell_sent: (0.0, 0.0),
             attention: std::cell::Cell::new((0, None)),
             notice: None,
             trace: setup.trace,
@@ -360,12 +366,33 @@ impl TerminalPane {
 
     /// Called while laying out: tells the server the grid's size when it changed.
     pub fn fit(&mut self, rows: usize, cols: usize) {
-        if self.size_sent == (rows, cols) {
+        // The cell size goes with the grid size, so images sized in pixels or percent are laid out in this pane's
+        // cells; a zoom changes it without changing the grid.
+        let cell = self.cell_size().unwrap_or((0.0, 0.0));
+        if self.size_sent == (rows, cols) && self.cell_sent == cell {
             return;
         }
         self.size_sent = (rows, cols);
-        if let Err(error) = self.client.resize(&self.tab, rows, cols) {
+        self.cell_sent = cell;
+        let sent = if cell.0 >= 1.0 && cell.1 >= 1.0 {
+            self.client.resize_cells(&self.tab, rows, cols, cell)
+        } else {
+            self.client.resize(&self.tab, rows, cols)
+        };
+        if let Err(error) = sent {
             self.notice = Some(format!("resizing the pane: {}", error.message));
+        }
+    }
+
+    /// How the grid draws this pane's images, the planted faults included.
+    fn image_look(&self) -> crate::images::ImageLook {
+        let faults = self.record.faults();
+        crate::images::ImageLook {
+            cache: self.images.clone(),
+            hidden: faults.kitty_image_hidden(),
+            offset: faults.image_offset_by_one(),
+            swapped: faults.image_channels_swapped(),
+            idle_redraw: faults.image_idle_redraw(),
         }
     }
 
@@ -912,6 +939,7 @@ impl Render for TerminalPane {
             pane: cx.entity(),
             snapshot: drawn.snapshot,
             tops: drawn.tops,
+            images: Some(self.image_look()),
             palette: self.palette.clone(),
             text: self.text.clone(),
             selection,

@@ -580,7 +580,7 @@ impl Engine {
             "history" => &["tab_id", "offset", "limit"],
             "scroll" => &["tab_id", "delta"],
             "input" => &["tab_id", "data"],
-            "resize" => &["tab_id", "rows", "cols"],
+            "resize" => &["tab_id", "rows", "cols", "cell_width", "cell_height"],
             "reset" => &["tab_id", "clear"],
             "permission_get" | "terminal_cwd" | "terminal_info" => &["tab_id"],
             "notices" => &["after"],
@@ -841,11 +841,25 @@ impl Engine {
                 Ok(json!({}))
             }
             "resize" => {
+                // The window's cell size in logical pixels, when it sends one: images sized in pixels or percent
+                // (iTerm2) are laid out in cells with it.
+                let cell = |key: &str| -> Result<Option<f64>, CoreError> {
+                    match args.get(key) {
+                        None | Some(Value::Null) => Ok(None),
+                        Some(value) => value.as_f64().filter(|v| (1.0..=1000.0).contains(v)).map(Some)
+                            .ok_or_else(|| invalid(&format!("invalid {key}"))),
+                    }
+                };
+                let cell = cell("cell_width")?.zip(cell("cell_height")?);
                 self.resize(
                     tab_id,
                     number(args, "rows", 1, 1000)? as usize,
                     number(args, "cols", 1, 1000)? as usize,
                 )?;
+                if let Some((width, height)) = cell {
+                    let tab = self.tab(tab_id, true)?;
+                    tab.terminal.lock().unwrap().set_cell_size(width as f32, height as f32);
+                }
                 Ok(json!({}))
             }
             "block_events" => {

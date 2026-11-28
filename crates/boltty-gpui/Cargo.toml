@@ -21,6 +21,8 @@ gpui_platform = { package = "gpui_ce_platform", git = "https://git.servorra.com/
 # The same channel gpui-ce itself uses: the session thread hands snapshots to the window's async task.
 async-channel = "=2.5.0"
 serde_json = "=1.0.154"
+# gpui-ce's own image types (RenderImage frames), at the version gpui-ce resolves to. MIT OR Apache-2.0.
+image = { version = "=0.25.10", default-features = false }
 # The same width table boltty-vt uses to decide which characters take two cells.
 unicode-width = "=0.2.0"
 # Key types only: today's key encoder (boltty::input::key_bytes) takes them, so both windows send the same bytes.
@@ -28,6 +30,6 @@ winit = "=0.30.13"
 
 [features]
 # The gates plant faults through BOLTTY_CONTROL_FAULT (see control_record.rs); release builds leave this off.
-control-faults = []
+control-faults = ["boltty-core/control-faults"]
 # A small popover the floating-screen gates open with Ctrl+Shift+F11 and F12; release builds leave this off.
 test-popover = []

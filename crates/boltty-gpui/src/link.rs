@@ -159,13 +159,33 @@ fn watch(
     }
 }
 
-/// The pane's snapshot and blocks, the request noted in the request log.
+/// The pane's snapshot and blocks, the request noted in the request log, and one `image_pixels` line for each image
+/// whose pixels came with it (an image's pixels come once, however often it is placed). The planted fault
+/// `image-pixels-per-placement` fetches them again for every further placement of an image.
 fn fetch_snapshot(
     fetch: &Client,
     tab: &str,
 ) -> Result<(TerminalSnapshot, Value), boltty_core::CoreError> {
     request_log::note("snapshot");
-    fetch.snapshot_with_blocks(tab)
+    let before = fetch.pixels_received();
+    let mut result = fetch.snapshot_with_blocks(tab);
+    if crate::control_record::Faults::from_environment().image_pixels_per_placement()
+        && let Ok((snapshot, _)) = &result
+    {
+        let images: std::collections::HashSet<u64> = snapshot
+            .images
+            .iter()
+            .map(|image| image.image_key)
+            .collect();
+        for _ in images.len()..snapshot.images.len() {
+            fetch.forget_pixels();
+            result = fetch.snapshot_with_blocks(tab);
+        }
+    }
+    for _ in before..fetch.pixels_received() {
+        request_log::note("image_pixels");
+    }
+    result
 }
 
 fn shell_finished(client: &Client, tab: &str) -> bool {

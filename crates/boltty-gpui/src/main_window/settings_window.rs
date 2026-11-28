@@ -53,8 +53,25 @@ impl MainWindow {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.open(window, cx);
+        self.settings.open(false, window, cx);
         cx.notify();
+    }
+
+    /// The palette's Settings: the same panel in the same place as from the gear or Ctrl+,.
+    pub(super) fn open_settings_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.open(true, window, cx);
+        cx.notify();
+    }
+
+    /// Open settings file: Settings closes and the settings file opens in an editor pane beside the focused pane.
+    fn open_settings_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.config_file.clone() else {
+            self.settings
+                .set_problem("there is no settings file to open".into());
+            return;
+        };
+        self.close_settings(window, cx);
+        self.open_editor(&path.to_string_lossy(), window, cx);
     }
 
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -156,6 +173,8 @@ impl MainWindow {
                     self.store_settings(&changes, cx);
                 }
             }
+            Request::Close => self.close_settings(window, cx),
+            Request::OpenFile => self.open_settings_file(window, cx),
             Request::Button(ButtonAction::OpenSheet(kind)) => self.settings.open_sheet(Some(kind)),
             Request::Button(ButtonAction::Cancel) => self.settings.open_sheet(None),
             Request::Button(ButtonAction::Apply) => {
