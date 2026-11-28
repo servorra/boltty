@@ -18,8 +18,9 @@ exit badge sits 6 px inside the frame's right edge, centred in the band; the dur
 "N ms" under a second, "N.N s" under a minute, "N m N s" after.
 
 Record contract (the window writes these with cards on; to go into scripts/window-chrome/RECORD.md): landmark
-block-card (index in reading order on the focused pane) with the card's frame as its box and the fields "command"
-(the block's command), "exit" ("✓ 0" for exit code 0, "✕ N" otherwise, "" while it runs) and "duration" (the
+block-card (index in reading order on the pane that last had the keyboard, so Settings taking the keyboard changes
+nothing) with the card's frame as its box and the fields "command" (the block's command), "exit" ("✓ 0" for exit
+code 0, "✕ N" otherwise, "" while it runs; the badge itself may draw its mark as an icon) and "duration" (the
 duration label, "" while it runs); block-card-header, block-card-exit and block-card-duration with the boxes of the
 header band, the exit badge and the duration text, the same index. A card no longer shown is written absent.
 

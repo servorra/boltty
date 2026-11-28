@@ -130,6 +130,15 @@ impl MainWindow {
             self.notice = Some(message);
         }
     }
+
+    /// A pane took the keyboard: it becomes the pane that names its blocks in the control record, and every other
+    /// pane stops.
+    pub(super) fn mark_primary(&self, id: &str, cx: &mut gpui::App) {
+        for (pane_id, (pane, _)) in &self.panes {
+            let primary = pane_id == id;
+            pane.update(cx, |pane, cx| pane.set_primary(primary, cx));
+        }
+    }
 }
 
 #[cfg(test)]

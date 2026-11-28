@@ -143,6 +143,11 @@ pub enum Faults {
     SegmentFlat,
     FontMenuDropsFamily,
     FontStepperUnbounded,
+    CardsHidden,
+    CardsBreathOn,
+    CardControlsOverText,
+    BlockStyleNotLive,
+    BlocksRowMissing,
 }
 
 impl Faults {
@@ -218,6 +223,11 @@ impl Faults {
             "segment-flat" => Self::SegmentFlat,
             "font-menu-drops-family" => Self::FontMenuDropsFamily,
             "font-stepper-unbounded" => Self::FontStepperUnbounded,
+            "cards-hidden" => Self::CardsHidden,
+            "cards-breath-on" => Self::CardsBreathOn,
+            "card-controls-over-text" => Self::CardControlsOverText,
+            "block-style-not-live" => Self::BlockStyleNotLive,
+            "blocks-row-missing" => Self::BlocksRowMissing,
             _ => Self::None,
         }
     }
@@ -583,6 +593,31 @@ impl Faults {
     /// The font size stepper going past 8 and 32.
     pub fn font_stepper_unbounded(self) -> bool {
         self == Self::FontStepperUnbounded
+    }
+
+    /// With block_style cards, the blocks drawn without their cards.
+    pub fn cards_hidden(self) -> bool {
+        self == Self::CardsHidden
+    }
+
+    /// With block_style cards, the quiet blocks' spacing and sticky line kept.
+    pub fn cards_breath_on(self) -> bool {
+        self == Self::CardsBreathOn
+    }
+
+    /// A card's exit badge and duration drawn at the header's left, over the command.
+    pub fn card_controls_over_text(self) -> bool {
+        self == Self::CardControlsOverText
+    }
+
+    /// A block_style change written to the settings file but not applied to the open window.
+    pub fn block_style_not_live(self) -> bool {
+        self == Self::BlockStyleNotLive
+    }
+
+    /// Settings' Appearance page without its Blocks row.
+    pub fn blocks_row_missing(self) -> bool {
+        self == Self::BlocksRowMissing
     }
 
     fn hit(self, painted: DeviceBox) -> DeviceBox {

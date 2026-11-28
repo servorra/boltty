@@ -55,6 +55,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - Settings > Appearance: dark and light theme lists with preview (Up, Down, Enter, Escape), the window's colour
   tokens with Reset, and Save as new theme, Import and Export.
 - Settings > Terminal: 40 built-in colour schemes.
+- Card-style command blocks in the new window (Settings > Appearance > Blocks: Cards, or `block_style` cards): each
+  command framed, its command row a header band with the exit badge and the duration at its right end; the rows keep
+  their even spacing and there is no sticky line. Switching between Quiet and Cards applies at once.
 - Settings > Appearance: the terminal font is chosen from a menu of the installed monospace fonts and the two bundled
   ones, and the font size with a − and + stepper (8 to 32).
 - Programs in the terminal can copy to and read from the clipboard (OSC 52), following the Clipboard switches.
@@ -69,7 +72,6 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Changed
 
-- Settings has no Blocks row until the new window draws card-style blocks; a block_style in the file is kept.
 - Settings has the approved layout: a section list with icons under "Settings", a title bar with the page's name and
   Close, one setting per row with a line between rows and descriptions that wrap, and a footer with Open settings
   file. The window behind it is dimmed, and a click there closes it; in a narrow window the panel shrinks to fit.

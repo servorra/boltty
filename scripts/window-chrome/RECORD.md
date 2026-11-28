@@ -66,7 +66,12 @@ popover object while it is open.
   the landmark is absent), `pane-text` (the first row of a pane's text, for the selection drag; its field `row_tops`
   lists every grid row's top in device pixels below the first row's, as drawn, since space between command blocks
   makes the rows unevenly spaced), `sticky-line` (index 0: the sticky line at the top of a pane, written by the
-  focused pane, with `"text"` the command it names; `""` and `[0,0,0,0]` while none shows). The find bar adds `find-match` (the current match's
+  focused pane, with `"text"` the command it names; `""` and `[0,0,0,0]` while none shows). With `block_style` cards
+  the focused pane writes no `meta-text` or `sticky-line` but `block-card` (`index` in reading order: the card's
+  frame, with the fields `"command"`, `"exit"` (`"✓ 0"` for exit code 0, `"✕ N"` otherwise, `""` while it runs) and
+  `"duration"` (the duration label, `""` while it runs)), and `block-card-header`, `block-card-exit` and
+  `block-card-duration` (the header band's, exit badge's and duration's boxes, the same `index`); a card no longer
+  shown, and a running card's badge and duration, are written absent. The find bar adds `find-match` (the current match's
   first run of cells in its pane; `[0,0,0,0]` while there is none or the bar is closed) and `find-count` (the count at
   the field's right end, with `"text"`: `""`, `No matches`, `1 match` or `N matches`; `[0,0,0,0]` while closed).
 - Frame: `{"record":"frame","n":N}` is allowed and ignored.

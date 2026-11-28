@@ -144,11 +144,13 @@ pub struct WindowSetup {
     pub config_file: Option<PathBuf>,
 }
 
-/// The config's settings the window follows live beyond its layout and theme: the status line, the window's
-/// opacity, programs' clipboard access (OSC 52) and the long-command notice.
+/// The config's settings the window follows live beyond its layout and theme: the status line, command blocks as
+/// cards or quiet lines, the window's opacity, programs' clipboard access (OSC 52) and the long-command notice.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LiveSettings {
     pub status_line: bool,
+    /// Command blocks drawn as cards (`block_style` cards).
+    pub cards: bool,
     /// From 0.5 to 1; below 1 the desktop shows through the window and its panes.
     pub opacity: f32,
     pub osc52_write: bool,
@@ -161,6 +163,7 @@ impl LiveSettings {
     pub fn from_config(config: &Config) -> Self {
         LiveSettings {
             status_line: config.status_line,
+            cards: config.block_style == boltty::config::BlockStyle::Cards,
             opacity: config.opacity.clamp(0.5, 1.0),
             osc52_write: config.osc52_write,
             osc52_read: config.osc52_read,
@@ -455,15 +458,24 @@ impl MainWindow {
         Ok(())
     }
 
-    /// Applies the live settings: the clipboard bridge takes the new OSC 52 rules, and the rest is read where it
-    /// is drawn or used. Under the `status-line-not-live` fault the status line keeps what it shows, though the
-    /// file changed.
-    fn apply_live(&mut self, live: LiveSettings) {
+    /// Applies the live settings: the clipboard bridge takes the new OSC 52 rules, every pane draws its blocks as
+    /// cards or quiet lines, and the rest is read where it is drawn or used. Under the `status-line-not-live` and
+    /// `block-style-not-live` faults the status line and the blocks keep what they show, though the file changed.
+    fn apply_live(&mut self, live: LiveSettings, cx: &mut Context<Self>) {
         let mut live = live;
-        if self.kit.record().faults().status_line_not_live() {
+        let faults = self.kit.record().faults();
+        if faults.status_line_not_live() {
             live.status_line = self.live.status_line;
         }
+        if faults.block_style_not_live() {
+            live.cards = self.live.cards;
+        }
         self.clipboard.set_rules(live.osc52_write, live.osc52_read);
+        if live.cards != self.live.cards {
+            for (pane, _) in self.panes.values() {
+                pane.update(cx, |pane, cx| pane.set_cards(live.cards, cx));
+            }
+        }
         self.live = live;
     }
 
@@ -507,12 +519,14 @@ impl MainWindow {
             updates,
             trace: Rc::clone(&self.trace),
             blink: self.blink,
+            cards: self.live.cards,
         };
         let pane = cx.new(|cx| TerminalPane::new(setup, window, cx));
         // A click, a key or the window giving the pane the keyboard makes it its tab's focused pane on the server too.
         let focused = tab.clone();
         let focus = pane.read(cx).focus_handle().clone();
-        let focus_in = cx.on_focus_in(&focus, window, move |this, _, _| {
+        let focus_in = cx.on_focus_in(&focus, window, move |this, _, cx| {
+            this.mark_primary(&focused, cx);
             this.pane_focused(&focused);
         });
         let events = cx.subscribe_in(

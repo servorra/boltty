@@ -309,6 +309,28 @@ pub const BLOCK_SPACE_BELOW: f32 = SPACE_12;
 pub const BLOCK_SPACE_ABOVE: f32 = SPACE_8;
 pub const BLOCK_META_ROW_HEIGHT: f32 = 18.0;
 pub const BLOCK_META_GAP: f32 = SPACE_2;
+/// Card-style blocks (`block_style` cards): each command framed, its command row the card's header band. The frame
+/// reaches this far past the grid on either side (kept a pixel inside the pane) and stops this far above the next
+/// block's command row; its corner is the rulebook's radius_md, its edge a hairline in `border` (`err` at
+/// `BLOCK_DIVIDER_FAILED` for a failed command).
+pub const CARD_OUTSET: f32 = 6.0;
+pub const CARD_GAP: f32 = 2.0;
+pub const CARD_RADIUS: f32 = RADIUS_MEDIUM;
+/// The header band: the muted colour at this opacity over the pane's background, under the command's text.
+pub const CARD_HEADER_FILL: f32 = 0.6;
+/// The exit badge: as tall as the block toolbar (h_block_bar), this far inside the frame's right edge, its corner
+/// and its padding across; the duration ends this far left of it. The badge's text, border and fill are `ok` or
+/// `err`, the border and fill at these opacities.
+pub const CARD_BADGE_HEIGHT: f32 = BLOCK_TOOLBAR_HEIGHT;
+pub const CARD_BADGE_INSET: f32 = 6.0;
+pub const CARD_BADGE_RADIUS: f32 = RADIUS_SMALL;
+pub const CARD_BADGE_PADDING: f32 = SPACE_6;
+/// The badge's mark (a check, or a cross for a failure) and the room between it and the exit code.
+pub const CARD_BADGE_ICON: f32 = 10.0;
+pub const CARD_BADGE_ICON_GAP: f32 = 3.0;
+pub const CARD_DURATION_GAP: f32 = SPACE_8;
+pub const CARD_BADGE_BORDER: f32 = 0.35;
+pub const CARD_BADGE_FILL: f32 = 0.1;
 
 /// Keyboard focus: a ring this wide outside the control in the ring colour at this opacity, and the
 /// control's own border in the ring colour.

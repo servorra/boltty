@@ -1,6 +1,6 @@
 //! Appearance: the window's layout, theme, text and opacity.
 
-use boltty_state::config::{CommandInput, TabGroups, TabStyle};
+use boltty_state::config::{BlockStyle, CommandInput, TabGroups, TabStyle};
 use serde_json::json;
 
 use crate::{
@@ -55,17 +55,29 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             &[("Editor", json!("editor")), ("Classic", json!("classic"))],
             &json!(input),
         ),
-        // No Blocks row (`block_style`): this window draws quiet blocks only, and a row that changed nothing would
-        // be a control that lies. A `block_style` the file holds stays there untouched.
-        Row::segments(
-            "status_line",
-            "Status line",
-            "Session, server and masking, in one row at the bottom.",
-            // Spelled "show" and "hide" in the file.
-            &[("Show", json!("show")), ("Hide", json!("hide"))],
-            &json!(if config.status_line { "show" } else { "hide" }),
-        ),
     ];
+    // The planted `blocks-row-missing` fault leaves the Blocks row out.
+    if !context.faults.blocks_row_missing() {
+        let blocks = match config.block_style {
+            BlockStyle::Quiet => "quiet",
+            BlockStyle::Cards => "cards",
+        };
+        rows.push(Row::segments(
+            "block_style",
+            "Blocks",
+            "Quiet lines between commands, or each command framed as a card.",
+            &[("Quiet", json!("quiet")), ("Cards", json!("cards"))],
+            &json!(blocks),
+        ));
+    }
+    rows.push(Row::segments(
+        "status_line",
+        "Status line",
+        "Session, server and masking, in one row at the bottom.",
+        // Spelled "show" and "hide" in the file.
+        &[("Show", json!("show")), ("Hide", json!("hide"))],
+        &json!(if config.status_line { "show" } else { "hide" }),
+    ));
     rows.extend([
         Row::stepper(
             "font_size",

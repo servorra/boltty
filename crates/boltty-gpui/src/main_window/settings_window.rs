@@ -244,7 +244,7 @@ impl MainWindow {
         if after.post_ai != before.post_ai && !self.kit.record().faults().post_ai_ignored() {
             self.apply_post_ai(after.post_ai, cx);
         }
-        self.apply_live(LiveSettings::from_config(after));
+        self.apply_live(LiveSettings::from_config(after), cx);
         self.agent_tools.set_access(after.agent_pane_access);
         self.apply_text(after, cx);
         if after.tab_style != self.tab_style {

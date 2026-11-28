@@ -153,7 +153,7 @@ pub fn shown(snapshot: &TerminalSnapshot, view: &Value, now_ms: i64, home: Optio
     }
 }
 
-fn meta_runs(text: &str, color: gpui::Hsla) -> Vec<TextRun> {
+pub fn meta_runs(text: &str, color: gpui::Hsla) -> Vec<TextRun> {
     let mut face = font(interface_font());
     face.features = tabular_digits();
     vec![TextRun {
@@ -204,6 +204,29 @@ pub fn decorate(
     widths: Option<&[f32]>,
     m: Metrics,
 ) -> TerminalSnapshot {
+    let pad = (t::PANE_PADDING * m.scale).floor();
+    // Device pixels from the pane's left edge: where the meta text starts, less the gap before it. Meta text in a
+    // row of its own (`widths` None) blanks nothing.
+    let clear_from: Vec<f32> = (0..shown.blocks.len())
+        .map(|index| {
+            widths
+                .and_then(|widths| widths.get(index))
+                .map_or(f32::INFINITY, |width| {
+                    m.pane_width - pad - (width + t::SPACE_8) * m.scale
+                })
+        })
+        .collect();
+    blank_from(snapshot, shown, &clear_from, m)
+}
+
+/// The snapshot with each block's command row in bold and its cells blank from `clear_from[block]` (device px from
+/// the pane's left edge) on, where something is drawn over the row's end; a block with no meta text blanks nothing.
+pub fn blank_from(
+    snapshot: &TerminalSnapshot,
+    shown: &Shown,
+    clear_from: &[f32],
+    m: Metrics,
+) -> TerminalSnapshot {
     let mut drawn = snapshot.clone();
     let cols = drawn.cols;
     let pad = (t::PANE_PADDING * m.scale).floor();
@@ -211,13 +234,7 @@ pub fn decorate(
         if block.row >= drawn.rows {
             continue;
         }
-        // Device pixels from the pane's left edge: where the meta text starts, less the gap before it. Meta text
-        // in a row of its own (`widths` None) blanks nothing.
-        let clear_from = widths
-            .and_then(|widths| widths.get(index))
-            .map_or(f32::INFINITY, |width| {
-                m.pane_width - pad - (width + t::SPACE_8) * m.scale
-            });
+        let clear_from = clear_from.get(index).copied().unwrap_or(f32::INFINITY);
         for (col, cell) in drawn.cells[block.row * cols..(block.row + 1) * cols]
             .iter_mut()
             .enumerate()

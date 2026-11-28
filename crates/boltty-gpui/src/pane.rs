@@ -107,6 +107,13 @@ pub struct TerminalPane {
     keys_fresh: bool,
     /// The `meta-text` landmark indices the last frame wrote, to mark absent the ones a later frame drops.
     meta_written: Vec<u32>,
+    /// Command blocks drawn as cards (`block_style` cards) rather than quiet lines.
+    cards: bool,
+    /// How many `block-card` landmarks the last frame wrote.
+    cards_written: u32,
+    /// The window's pane that last had the keyboard: it names its cards in the control record, also while the
+    /// keyboard is in Settings or a popover.
+    primary: bool,
     /// The pane's inline images on the GPU, kept across frames.
     images: Rc<std::cell::RefCell<crate::images::ImageCache>>,
     /// The cell size last sent to the server with a resize, in logical pixels.
@@ -144,6 +151,8 @@ pub struct PaneSetup {
     pub trace: SharedTrace,
     /// The cursor's and the input caret's blink, from the config.
     pub blink: Blink,
+    /// Command blocks drawn as cards (`block_style` cards).
+    pub cards: bool,
 }
 
 /// The window's one frame trace, shared by its panes.
@@ -229,6 +238,9 @@ impl TerminalPane {
             marked: None,
             keys_fresh: true,
             meta_written: Vec::new(),
+            cards: setup.cards,
+            cards_written: 0,
+            primary: false,
             images: Rc::default(),
             cell_sent: (0.0, 0.0),
             attention: std::cell::Cell::new((0, None)),
@@ -286,6 +298,25 @@ impl TerminalPane {
             self.lift = 0.0;
         }
         cx.notify();
+    }
+
+    /// Whether this is the window's pane that last had the keyboard (see `primary`).
+    pub fn set_primary(&mut self, primary: bool, cx: &mut Context<Self>) {
+        if primary != self.primary {
+            self.primary = primary;
+            cx.notify();
+        }
+    }
+
+    /// Command blocks as cards or as quiet lines, after the config changed `block_style`; drawn from the next
+    /// frame. Cards keep the rows evenly spaced, so the space between quiet blocks and its lift go.
+    pub fn set_cards(&mut self, cards: bool, cx: &mut Context<Self>) {
+        if cards != self.cards {
+            self.cards = cards;
+            self.breath = None;
+            self.lift = 0.0;
+            cx.notify();
+        }
     }
 
     /// New colours from the window's theme or the config's terminal colours, drawn from the next frame.
@@ -963,6 +994,8 @@ impl Render for TerminalPane {
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .relative()
+            // Card header bands go under the grid's text (and its images); frames and badges over it.
+            .children(drawn.underlay)
             .child(grid)
             .children(drawn.overlay)
             .children(self.text_landmark(window))

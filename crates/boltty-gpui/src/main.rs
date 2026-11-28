@@ -20,6 +20,7 @@
 )]
 
 mod blocks_view;
+mod cards_view;
 mod cells;
 mod clipboard_bridge;
 // Item by item, the window chrome uses the rest of the control set and the icons.

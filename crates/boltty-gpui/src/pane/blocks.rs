@@ -11,14 +11,15 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div,
 use super::TerminalPane;
 use crate::{
     blocks_view::{self, Look},
-    tokens as t,
+    cards_view, tokens as t,
 };
 
-/// What the pane draws: the snapshot as drawn, each row's top when blocks have space between them, and the blocks
-/// over the grid.
+/// What the pane draws: the snapshot as drawn, each row's top when blocks have space between them, what goes under
+/// the grid (cards' header bands) and the blocks over it.
 pub(super) struct Drawn {
     pub snapshot: Option<Arc<TerminalSnapshot>>,
     pub tops: Option<Rc<[f32]>>,
+    pub underlay: Option<AnyElement>,
     pub overlay: Option<AnyElement>,
 }
 
@@ -42,6 +43,7 @@ impl TerminalPane {
             return Drawn {
                 snapshot: self.snapshot.clone(),
                 tops: None,
+                underlay: None,
                 overlay: None,
             };
         };
@@ -69,7 +71,9 @@ impl TerminalPane {
         // input's headers on the command's row again, at its end over blanked cells.
         let headers_on_command_row =
             self.input.is_none() && self.record.faults().block_header_over_text();
-        if !headers_on_command_row && snapshot.modes & MODE_ALT_SCREEN == 0 {
+        // Cards keep the rows evenly spaced (the planted `cards-breath-on` fault spaces them as quiet blocks).
+        let even_rows = self.cards && !self.record.faults().cards_breath_on();
+        if !headers_on_command_row && !even_rows && snapshot.modes & MODE_ALT_SCREEN == 0 {
             let spacing = spacing(m.scale);
             let pad = (t::PANE_PADDING * m.scale).floor();
             let visible = m.pane_height - 2.0 * pad;
@@ -103,12 +107,17 @@ impl TerminalPane {
                 .map(str::to_owned);
             shown.sticky = oldest.map(|command| blocks_view::StickyLine { command, ..sticky });
         }
+        if self.cards {
+            return self.cards_drawn(&snapshot, &mut shown, window);
+        }
+        self.cards_landmarks_written(0, window);
         if shown.blocks.is_empty() && shown.sticky.is_none() {
             blocks_view::sticky_absent(&self.record, self.focus.is_focused(window));
             self.meta_landmarks_written(Vec::new());
             return Drawn {
                 snapshot: Some(snapshot),
                 tops: None,
+                underlay: None,
                 overlay: None,
             };
         }
@@ -148,8 +157,70 @@ impl TerminalPane {
         Drawn {
             snapshot: Some(drawn),
             tops,
+            underlay: None,
             overlay: Some(overlay),
         }
+    }
+
+    /// The blocks as cards: no sticky line and no meta text, each block framed with its exit badge and duration in
+    /// its header band (`cards_view`). The rows keep their places, unless the planted fault spaced them.
+    fn cards_drawn(
+        &mut self,
+        snapshot: &Arc<TerminalSnapshot>,
+        shown: &mut blocks_view::Shown,
+        window: &Window,
+    ) -> Drawn {
+        let m = self.metrics.get();
+        shown.sticky = None;
+        // The pane that last had the keyboard names its cards in the record, also while Settings holds the keyboard.
+        let focused = self.focus.is_focused(window) || self.primary;
+        blocks_view::sticky_absent(&self.record, focused);
+        self.meta_landmarks_written(Vec::new());
+        let texts = cards_view::card_texts(shown, window);
+        let look = Look {
+            colors: &self.colors,
+            palette: &self.palette,
+            text: &self.text,
+            record: &self.record,
+            landmarks: focused,
+            meta_base: None,
+            spaced: None,
+        };
+        let (drawn, underlay, overlay, written) =
+            cards_view::cards_layers(snapshot, shown, &texts, m, &look);
+        self.cards_landmarks_written(written, window);
+        Drawn {
+            snapshot: Some(Arc::new(drawn)),
+            tops: self
+                .breath
+                .as_ref()
+                .map(|(breath, _)| Rc::from(breath.tops.as_slice())),
+            underlay: Some(underlay),
+            overlay: Some(overlay),
+        }
+    }
+
+    /// Notes how many `block-card` landmarks this frame wrote and marks the ones written last frame and not now as
+    /// absent (all of them when the pane stops drawing cards or loses the focus).
+    fn cards_landmarks_written(&mut self, written: u32, window: &Window) {
+        let written = if self.focus.is_focused(window) || self.primary {
+            written
+        } else {
+            0
+        };
+        if written < self.cards_written {
+            for index in written..self.cards_written {
+                for name in [
+                    "block-card",
+                    "block-card-header",
+                    "block-card-exit",
+                    "block-card-duration",
+                ] {
+                    self.record.landmark_absent(name, index);
+                }
+            }
+        }
+        self.cards_written = written;
     }
 
     /// The first `meta-text` landmark index of this pane's blocks: 0 in the focused pane (the gates read the focused
