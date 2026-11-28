@@ -27,6 +27,7 @@ impl Drop for ConnectionGuard {
         self.engine.clear_window_focus(self.connection);
     }
 }
+pub mod agent;
 mod client;
 pub use client::Client;
 #[cfg(test)]
