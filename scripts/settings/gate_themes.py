@@ -30,7 +30,8 @@ terminal_colors' background where it is set; a cell printed with `printf '\\033[
 background 1) equals the active ANSI colour 1. That sample is found in the pixels, as the lowest run of one colour
 at least eight cells long in the pane, since block headers take rows of their own in Classic mode and a row number
 does not say where the sample is drawn. Every expected colour below comes from assets/themes/*.json,
-assets/terminal-schemes/schemes.json or the theme files the gate writes. "Within 2 s" is LIVE_SECONDS.
+assets/terminal-schemes/schemes.json or the theme files the gate writes. While Settings is open its scrim, black at
+45 %, lies over the pane, so a background read then is expected at 55 % of the colour (pane_shows). "Within 2 s" is LIVE_SECONDS.
 
 The window starts with theme "dark", theme_dark graphite-dark, theme_light graphite-light and one theme of the user's,
 themes/gate-dusk.json ("Gate Dusk", dark, graphite-dark's colours with background #203a30). A second file, gate-dawn.json
@@ -135,6 +136,8 @@ PIXEL_TOLERANCE = 3
 ABSENT = [0, 0, 0, 0]
 DUSK_BACKGROUND = "#203a30"
 DAWN_BACKGROUND = "#f0e0d0"
+# Settings' scrim: black at 45 % over the window behind it (Y31; the strength is the maintainer's call of 2026-11-26).
+SCRIM_DIM = 0.45
 TOKEN_COLOUR = "#405060"
 
 NAMES = {
@@ -285,6 +288,17 @@ def landmark(win, name, index=0):
 
 def shown(box):
     return bool(box) and box != ABSENT
+
+
+def pane_shows(win, hex_colour):
+    """Whether the pane's background shows `hex_colour`. While Settings is open its scrim (black at SCRIM_DIM over
+    the whole window) lies over the pane, so the colour expected there is the theme's darkened by that much; the
+    expected value is scaled, not the reading, so the tolerance stays PIXEL_TOLERANCE."""
+    want = rgb(hex_colour)
+    if shown(landmark(win, "settings-scrim")):
+        want = [round(channel * (1 - SCRIM_DIM)) for channel in want]
+    pixel = pane_background(win)
+    return max(abs(a - b) for a, b in zip(pixel, want)) <= PIXEL_TOLERANCE
 
 
 def pane_background(win):
@@ -467,7 +481,7 @@ def t1(win, path):
 def chosen(win, path, number, group, label, keys, background, extra=""):
     click(win, row(group, label), f"theme row {label!r}")
     done = wait_for(lambda: all(config_text(path, k) == v for k, v in keys.items())
-                    and near(pane_background(win), background), LIVE_SECONDS)
+                    and pane_shows(win, background), LIVE_SECONDS)
     check(number, done, f"after {label!r}: " + ", ".join(f"{k} {config_text(path, k)!r} (want {v!r})" for k, v in keys.items())
           + f"; pane background {pane_background(win)} (want {background}){extra}")
 
@@ -482,7 +496,7 @@ def t3_to_t5(win, path):
     frappe = theme_json("catppuccin-frappe")["colors"]["background"]
     open_settings(win)
     win.key("Down")
-    shows = wait_for(lambda: near(pane_background(win), macchiato), LIVE_SECONDS)
+    shows = wait_for(lambda: pane_shows(win, macchiato), LIVE_SECONDS)
     kept = config_text(path, "theme_dark") == "catppuccin-mocha"
     check("T3", shows and kept, f"after Down the pane background {pane_background(win)} (want Macchiato {macchiato}); "
           f"theme_dark {config_text(path, 'theme_dark')!r} (want 'catppuccin-mocha', unsaved)")
@@ -493,9 +507,9 @@ def t3_to_t5(win, path):
     if wanted("T5"):
         open_settings(win)
         win.key("Down")
-        previewed = wait_for(lambda: near(pane_background(win), frappe), LIVE_SECONDS)
+        previewed = wait_for(lambda: pane_shows(win, frappe), LIVE_SECONDS)
         win.key("Escape")
-        back = wait_for(lambda: near(pane_background(win), macchiato), LIVE_SECONDS)
+        back = wait_for(lambda: pane_shows(win, macchiato), LIVE_SECONDS)
         check("T5", previewed and back and config_text(path, "theme_dark") == "catppuccin-macchiato"
               and settings_open(win),
               f"Down previewed Frappé: {previewed}; after Escape pane background {pane_background(win)} (want "
@@ -507,7 +521,7 @@ def t6(win, path):
     paper = theme_json("paper-light")["colors"]["background"]
     click(win, row("theme-light", "Paper"), "theme row 'Paper' (light)")
     first = wait_for(lambda: config_text(path, "theme") == "light" and config_text(path, "theme_light") == "paper-light"
-                     and near(pane_background(win), paper), LIVE_SECONDS)
+                     and pane_shows(win, paper), LIVE_SECONDS)
     if not first:
         check("T6", False, f"after 'Paper': theme {config_text(path, 'theme')!r} (want 'light'), theme_light "
               f"{config_text(path, 'theme_light')!r} (want 'paper-light'), pane background {pane_background(win)} "
@@ -515,7 +529,7 @@ def t6(win, path):
         return
     click(win, lambda c: c.get("group") == "row:theme" and c.get("label") == "Off", "Follow the system 'Off'")
     time.sleep(LIVE_SECONDS)
-    check("T6", config_text(path, "theme") == "light" and near(pane_background(win), paper),
+    check("T6", config_text(path, "theme") == "light" and pane_shows(win, paper),
           f"after Follow the system Off with Paper light chosen: theme {config_text(path, 'theme')!r} (want 'light'), "
           f"pane background {pane_background(win)} (want {paper})")
 
@@ -528,7 +542,7 @@ def t7(win, path):
 def t8(win, path):
     set_token(win, "background", TOKEN_COLOUR)
     done = wait_for(lambda: config_colour(path, "background") == TOKEN_COLOUR
-                    and near(pane_background(win), TOKEN_COLOUR), LIVE_SECONDS)
+                    and pane_shows(win, TOKEN_COLOUR), LIVE_SECONDS)
     check("T8", done, f"colors/background {config_colour(path, 'background')!r} (want {TOKEN_COLOUR!r}); pane "
           f"background {pane_background(win)} (want {TOKEN_COLOUR})")
 
@@ -537,7 +551,7 @@ def t9(win, path):
     click(win, lambda c: c.get("group") == "color:background" and c.get("kind") == "button"
           and c.get("label") == "Reset", "the background colour's Reset")
     done = wait_for(lambda: config_colour(path, "background") is None
-                    and near(pane_background(win), DUSK_BACKGROUND), LIVE_SECONDS)
+                    and pane_shows(win, DUSK_BACKGROUND), LIVE_SECONDS)
     check("T9", done, f"colors/background {config_colour(path, 'background')!r} (want none); pane background "
           f"{pane_background(win)} (want {DUSK_BACKGROUND})")
 
@@ -560,7 +574,7 @@ def t10(win, path, themes_dir):
                 and str(data.get("colors", {}).get("background", "")).lower() == TOKEN_COLOUR
                 and config_text(path, "theme_dark") == "user:gate-saved"
                 and config_root(path) is not None and config_root(path).find("colors/background") is None
-                and near(pane_background(win), TOKEN_COLOUR))
+                and pane_shows(win, TOKEN_COLOUR))
 
     ok = wait_for(done, LIVE_SECONDS)
     listed = "Gate Saved" in labels(win, "theme-dark") if ok else False
@@ -629,7 +643,7 @@ def t15(win, path):
     written = wait_for(lambda: terminal_colors(path) == want, LIVE_SECONDS)
     close_settings(win)
     shows = wait_for(lambda: near(ansi1_cell(win), dracula["ansi"][1])
-                     and near(pane_background(win), dracula["background"]), LIVE_SECONDS)
+                     and pane_shows(win, dracula["background"]), LIVE_SECONDS)
     check("T15", written and shows, f"terminal_colors {'is' if written else 'is not'} Dracula's 20 colours "
           f"({terminal_colors(path) or 'none'}); ANSI 1 cell {ansi1_cell(win)} (want {dracula['ansi'][1]}); pane "
           f"background {pane_background(win)} (want {dracula['background']})")
