@@ -73,6 +73,9 @@ impl MainWindow {
         if screen == "agent-picker" {
             return self.agent_picker(window, cx);
         }
+        if screen == super::font_menu::SCREEN {
+            return self.font_menu(window, cx);
+        }
         // A screen with no content here would hold the keyboard with nothing drawn: it is closed instead.
         eprintln!("the popover {screen} has nothing to draw; closing it");
         self.close_popover(window, cx);

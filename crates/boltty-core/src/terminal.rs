@@ -185,10 +185,10 @@ impl Observer {
 }
 impl vte::Perform for Observer {
     fn apc_dispatch(&mut self, bytes: &[u8]) {
-        if let Some(reply) = self.kitty.dispatch(bytes, self.cursor, self.viewport, self.at) {
-            if let Some(tx) = &self.responses {
-                let _ = tx.try_send(reply);
-            }
+        if let Some(reply) = self.kitty.dispatch(bytes, self.cursor, self.viewport, self.at)
+            && let Some(tx) = &self.responses
+        {
+            let _ = tx.try_send(reply);
         }
     }
     fn print(&mut self, ch: char) {

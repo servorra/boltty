@@ -41,6 +41,7 @@ mod drag;
 mod editors;
 mod find_bar;
 mod floating;
+mod font_menu;
 mod give_way;
 mod pane_focus;
 mod settings_window;
@@ -224,6 +225,8 @@ pub struct MainWindow {
     tab_groups: TabGroups,
     config_file: Option<PathBuf>,
     side: SideTabs,
+    /// The open font menu's families, in its order.
+    font_families: Vec<String>,
     /// What gives way to the panes in a narrow window, worked out for each frame.
     give_way: give_way::GiveWay,
     /// The Settings window over this one, open or closed, with the settings file's store.
@@ -400,6 +403,7 @@ impl MainWindow {
             tab_groups: setup.tab_groups,
             config_file: setup.config_file,
             side: SideTabs::new(cx.focus_handle()),
+            font_families: Vec::new(),
             give_way: give_way::GiveWay::default(),
             settings,
             _status: status,

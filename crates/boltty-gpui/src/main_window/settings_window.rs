@@ -58,7 +58,11 @@ impl MainWindow {
     }
 
     /// The palette's Settings: the same panel in the same place as from the gear or Ctrl+,.
-    pub(super) fn open_settings_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_settings_from_palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.settings.open(true, window, cx);
         cx.notify();
     }
@@ -145,7 +149,7 @@ impl MainWindow {
 
     /// Writes settings through the store and applies them to the window; a failure goes to Settings' banner. A
     /// theme being previewed ends: what is saved shows.
-    fn store_settings(&mut self, changes: &Changes, cx: &mut Context<Self>) {
+    pub(super) fn store_settings(&mut self, changes: &Changes, cx: &mut Context<Self>) {
         let previewed = self.theme_preview.take().is_some();
         if let Some((before, after)) = self.settings.store(changes) {
             self.apply_config(&before, &after, cx);
@@ -174,6 +178,9 @@ impl MainWindow {
                 }
             }
             Request::Close => self.close_settings(window, cx),
+            Request::Menu(row) => {
+                self.open_font_menu(crate::settings::row_control_id(row), window, cx)
+            }
             Request::OpenFile => self.open_settings_file(window, cx),
             Request::Button(ButtonAction::OpenSheet(kind)) => self.settings.open_sheet(Some(kind)),
             Request::Button(ButtonAction::Cancel) => self.settings.open_sheet(None),

@@ -27,10 +27,12 @@ tool "Pi" running `pi`, a link to cat on the window's PATH, agent_pane_access re
                          pane's centre is printed as a note and not judged.
   L4  interface-font     Appearance, Interface font "Liberation Serif": 50 or more pixels change in the "title-bar"
                          landmark.
-  L5  terminal-font      Appearance, Terminal font "Liberation Mono", with the output of `echo one` in the pane: 50 or
-                         more pixels change in the "pane" landmark 0.
-  L6  font-size          Appearance, Font size 20 (the window's default is the rulebook's 16): the pane's grid has
-                         fewer rows and fewer columns.
+  L5  terminal-font      Appearance, Terminal font: its row's button (group "row:font_family") opens the popover
+                         screen "font-menu", and a click on its menu item "Liberation Mono" chooses it. With the
+                         output of `echo one` in the pane: 50 or more pixels change in the "pane" landmark 0.
+  L6  font-size          Appearance, Font size: its stepper's "+" (group "row:font_size") clicked until the file holds
+                         20, one whole step a click, at most 12 clicks (the window's default is the rulebook's 16): the
+                         pane's grid has fewer rows and fewer columns.
   L7  line-height        Appearance, Line height 1.5: fewer rows, the same columns.
   L8  cell-width         Appearance, Cell width 1.5: fewer columns, the same rows.
   L9  notify-after       General, Notify after 2 (from 10): `sleep 1` gives no notice within 3 s of its end, then
@@ -423,11 +425,54 @@ def l3_opacity(win, path):
     check("L3", passed, f"{why}; main-window opacity {main_line(win).get('opacity')!r}")
 
 
-def font_change(win, path, number, label, key, value, landmark_name):
+def font_menu(win, page, family):
+    """Chooses `family` from the terminal font's menu: the row's button opens the popover screen "font-menu", whose
+    menu items are the families; an item out of the menu's view is wheeled into it first."""
+    open_page(win, page)
+    opener = find_setting(
+        win, lambda c: c.get("group") == "row:font_family" and c.get("kind") == "button"
+    )
+    win.click_box(opener["box"])
+
+    def items():
+        return [
+            c
+            for c in (win.screen("font-menu") or {}).get("controls", [])
+            if c.get("kind") == "menu-item"
+        ]
+
+    if not wait_for(items, LIVE_SECONDS):
+        raise Fail("the terminal font's button did not open the font menu")
+    for _ in range(100):
+        item = next((c for c in items() if c.get("label") == family), None)
+        if item is None:
+            raise Fail(f"the font menu lists no {family!r}")
+        if item.get("visible", True) is not False:
+            win.click_box(item["box"])
+            return
+        shown = next(c for c in items() if c.get("visible", True) is not False)
+        x, y, w, h = shown["box"]
+        win.wheel(x + w // 2, y + h // 2, 2, down=item["box"][1] > y)
+        time.sleep(0.15)
+    raise Fail(f"{family!r} never came into the font menu's view")
+
+
+def step_to(win, path, page, key, value, most):
+    """Clicks the "+" of the stepper in group "row:KEY" until the file holds `value`, at most `most` times."""
+    open_page(win, page)
+    plus = find_setting(win, lambda c: c.get("group") == f"row:{key}" and c.get("label") == "+")
+    for _ in range(most):
+        if file_holds(path, key, value):
+            return
+        win.click_box(plus["box"])
+        time.sleep(0.3)
+
+
+def font_change(win, path, number, act, key, value, landmark_name):
     before = region(win, landmark_name)
     passed, why = change(
         win,
-        lambda: field(win, "Appearance", label, value),
+        act,
         path,
         key,
         value,
@@ -582,13 +627,25 @@ def window_one(win, path):
         (
             "L4",
             lambda: font_change(
-                win, path, "L4", "Interface font", "ui_font_family", "Liberation Serif", "title-bar"
+                win,
+                path,
+                "L4",
+                lambda: field(win, "Appearance", "Interface font", "Liberation Serif"),
+                "ui_font_family",
+                "Liberation Serif",
+                "title-bar",
             ),
         ),
         (
             "L5",
             lambda: font_change(
-                win, path, "L5", "Terminal font", "font_family", "Liberation Mono", "pane"
+                win,
+                path,
+                "L5",
+                lambda: font_menu(win, "Appearance", "Liberation Mono"),
+                "font_family",
+                "Liberation Mono",
+                "pane",
             ),
         ),
         (
@@ -597,7 +654,7 @@ def window_one(win, path):
                 win,
                 path,
                 "L6",
-                lambda: field(win, "Appearance", "Font size", "20"),
+                lambda: step_to(win, path, "Appearance", "font_size", 20, 12),
                 "font_size",
                 20,
                 lambda b, a: a[0] < b[0] and a[1] < b[1],

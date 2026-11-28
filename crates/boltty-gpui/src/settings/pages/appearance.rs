@@ -3,7 +3,10 @@
 use boltty_state::config::{CommandInput, TabGroups, TabStyle};
 use serde_json::json;
 
-use crate::settings::{PageContext, Row, number, number_text, text};
+use crate::{
+    settings::{PageContext, Row, number, number_text, text},
+    tokens as t,
+};
 
 /// The Appearance page's rows.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
@@ -64,21 +67,20 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         ),
     ];
     rows.extend([
-        Row::field(
+        Row::stepper(
             "font_size",
             "Font size",
             "Ctrl + and Ctrl - change it for one window.",
             // The default comes from points (11 pt is 14.666... px); two places are as fine as a size is set.
-            number_text((config.font_size * 100.0).round() / 100.0),
-            number,
+            (config.font_size * 100.0).round() / 100.0,
+            t::FONT_SIZE_RANGE,
         )
         .in_group("Text"),
-        Row::field(
+        Row::menu(
             "font_family",
             "Terminal font",
             "Used in every terminal pane.",
             config.font_family.clone(),
-            text,
         ),
         Row::field(
             "ui_font_family",

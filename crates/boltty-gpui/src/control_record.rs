@@ -139,6 +139,10 @@ pub enum Faults {
     Iterm2DownloadDrawn,
     Iterm2BadInputDrawn,
     Iterm2GifLastFrame,
+    ScrimFaint,
+    SegmentFlat,
+    FontMenuDropsFamily,
+    FontStepperUnbounded,
 }
 
 impl Faults {
@@ -210,6 +214,10 @@ impl Faults {
             "iterm2-download-drawn" => Self::Iterm2DownloadDrawn,
             "iterm2-bad-input-drawn" => Self::Iterm2BadInputDrawn,
             "iterm2-gif-last-frame" => Self::Iterm2GifLastFrame,
+            "scrim-faint" => Self::ScrimFaint,
+            "segment-flat" => Self::SegmentFlat,
+            "font-menu-drops-family" => Self::FontMenuDropsFamily,
+            "font-stepper-unbounded" => Self::FontStepperUnbounded,
             _ => Self::None,
         }
     }
@@ -555,6 +563,26 @@ impl Faults {
     /// An animated GIF drawn with its last frame instead of its first.
     pub fn iterm2_gif_last_frame(self) -> bool {
         self == Self::Iterm2GifLastFrame
+    }
+
+    /// The dim layer behind Settings drawn at a sixth of its strength.
+    pub fn scrim_faint(self) -> bool {
+        self == Self::ScrimFaint
+    }
+
+    /// A selected segment drawn with the tray's own fill, not raised off it.
+    pub fn segment_flat(self) -> bool {
+        self == Self::SegmentFlat
+    }
+
+    /// The font menu without the first installed monospace family.
+    pub fn font_menu_drops_family(self) -> bool {
+        self == Self::FontMenuDropsFamily
+    }
+
+    /// The font size stepper going past 8 and 32.
+    pub fn font_stepper_unbounded(self) -> bool {
+        self == Self::FontStepperUnbounded
     }
 
     fn hit(self, painted: DeviceBox) -> DeviceBox {

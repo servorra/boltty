@@ -219,15 +219,38 @@ pub fn fill(
         // The selected segment stays lifted under the pointer: hover's fill on the switcher's tray would hide which one
         // is selected.
         (_, State::Hover | State::Focus) if kind == Kind::Segment && active => {
-            Some(colors.background)
+            Some(selected_segment(colors))
         }
         (_, State::Hover) => Some(colors.accent),
         (_, State::Focus) if kind.is_row() => Some(colors.accent),
         // A list's selected row, while the keyboard stays in the list's field or popover.
         _ if kind.is_row() && active => Some(colors.accent),
         _ if kind == Kind::Tab && active => Some(with_alpha(colors.foreground, t::ACTIVE_TAB_FILL)),
-        _ if kind == Kind::Segment && active => Some(colors.background),
+        _ if kind == Kind::Segment && active => Some(selected_segment(colors)),
         _ => None,
+    }
+}
+
+/// The selected segment's fill, raised off the switcher's pill (`SEGMENT_SELECTED_LIFT`): lighter than the pill in
+/// a dark theme, the card colour in a light one.
+pub fn selected_segment(colors: &Colors) -> Color {
+    let [red, green, blue, _] = colors.background;
+    let light =
+        0.2126 * f32::from(red) + 0.7152 * f32::from(green) + 0.0722 * f32::from(blue) > 127.5;
+    if light {
+        colors.card
+    } else {
+        let lift = |from: u8, to: u8| {
+            (f32::from(from) + t::SEGMENT_SELECTED_LIFT * (f32::from(to) - f32::from(from))).round()
+                as u8
+        };
+        let (muted, ink) = (colors.muted, colors.foreground);
+        [
+            lift(muted[0], ink[0]),
+            lift(muted[1], ink[1]),
+            lift(muted[2], ink[2]),
+            255,
+        ]
     }
 }
 
@@ -422,10 +445,15 @@ mod tests {
         );
         // A disabled control keeps its rest fill.
         assert_eq!(bar(State::Disabled), None);
-        // The selected segment keeps its lift under the pointer; the others take hover's fill.
+        // The selected segment keeps its lift under the pointer: Graphite's muted #2a2a2a, 12 % of the way to its
+        // foreground #f7f7f7, is #434343. The others take hover's fill.
         assert_eq!(
             fill(Kind::Segment, State::Hover, false, Some(true), &colors),
-            Some(grey(0x14))
+            Some(grey(0x43))
+        );
+        assert_eq!(
+            fill(Kind::Segment, State::Rest, false, Some(true), &colors),
+            Some(grey(0x43))
         );
         assert_eq!(
             fill(Kind::Segment, State::Hover, false, Some(false), &colors),

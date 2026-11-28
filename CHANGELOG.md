@@ -29,7 +29,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
   changes, without a restart.
 - Every Settings row takes effect at once: status line, opacity, interface and terminal font, size, line height,
   cell width, cursor blink, command input and new agent pane access.
-- The selected option of a segmented Settings row shows.
+- The selected option of a segmented control shows clearly: it is raised off the switcher, lighter than it, with its
+  text at full strength and the other options' text muted.
 - A failed start of the session server says why, instead of "server startup timed out".
 - A configuration or runtime folder Boltty will not use is named in the error, with the command that fixes it
   (`chmod go-w PATH` for a folder others can write to; whose it is for a folder of another user; a symbolic link must
@@ -54,6 +55,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - Settings > Appearance: dark and light theme lists with preview (Up, Down, Enter, Escape), the window's colour
   tokens with Reset, and Save as new theme, Import and Export.
 - Settings > Terminal: 40 built-in colour schemes.
+- Settings > Appearance: the terminal font is chosen from a menu of the installed monospace fonts and the two bundled
+  ones, and the font size with a − and + stepper (8 to 32).
 - Programs in the terminal can copy to and read from the clipboard (OSC 52), following the Clipboard switches.
 - A command that runs longer than Notify after gets a desktop notice and a line in the status line.
 - Middle click in the command input pastes the primary selection.
@@ -67,6 +70,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 ### Changed
 
 - Settings has no Blocks row until the new window draws card-style blocks; a block_style in the file is kept.
+- Settings has the approved layout: a section list with icons under "Settings", a title bar with the page's name and
+  Close, one setting per row with a line between rows and descriptions that wrap, and a footer with Open settings
+  file. The window behind it is dimmed, and a click there closes it; in a narrow window the panel shrinks to fit.
 - A new window opens with one pane unless New windows open with says Two panes; a bad value falls back to one.
 - bash in a pane reads the system's /etc/bash.bashrc before ~/.bashrc, as bash does on its own, so bash-completion
   and the distribution's settings load there too.

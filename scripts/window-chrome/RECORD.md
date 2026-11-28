@@ -79,17 +79,24 @@ missing field is a failure of the record, named in the gate's output.
 
 ## G4 contract: the Settings window
 
-The Settings window writes the screen `settings` (one line per change, like every screen) while it is open. Its
-section switcher is a group of `segment` controls (group `settings-pages`, axis `horizontal`, `checked` on the open
-page); the open page's rows follow as controls. Everything below is new for G4.
+The Settings window writes the screen `settings` (one line per change, like every screen) while it is open. It has
+the approved mockup's layout (Y26): its section list is a column of `list-row` controls (group `settings-pages`, axis
+`vertical`, `label` the page's name, `checked` on the open page, each with its 16 px icon measured as `icon`); the open
+page's rows follow as controls. Everything below is new for G4 unless marked Y26.
 
 - **Screen line**: `settings` adds `"page": NAME` (`General`, `Appearance`, `Terminal`, `Editor`, `Agents`, `History`
   or `Keys`) and `"scroll": {"top": N, "max": M}` (device px the body is scrolled, and the most it can scroll).
   `popover` is null; Settings is a window of its own over the main window.
-- **A control per setting**, on a card with the setting's title and description:
+- **A control per setting**, on a row with the setting's title and description:
   `switch` (`checked`), `segment` per option (group `row:KEY`, axis `horizontal`, `checked` on the chosen one, `label`
   the option's text), `field` and `slider`. The control's `label` is the setting's title (a segment's is its option),
   so a gate finds a row by its words; the row's config key is not in the record, the gate has it from `rows.json`.
+  Y26 adds: the Terminal font row's `button` (group `row:font_family`, `label` the family in use), which opens the
+  popover screen `font-menu` (its `menu-item` controls the families, `checked` on the one in use); the Font size row's
+  stepper, two `button`s labelled `−` (U+2212) and `+` (group `row:font_size`); theme lists, colour tokens, theme file
+  buttons and colour schemes as in the themes contract (`scripts/settings/gate_themes.py`).
+- **Y26 title bar and footer controls**: `icon-button` `Close` in the title bar; `button` `Open settings file` in the
+  footer.
 - **`field_text`** (kind `field` only): the text in the field now, as typed, before it is committed. Enter commits,
   Escape puts the saved text back.
 - **`keys`** (any control that shows a shortcut beside its label: the palette's rows, the title bar's search box): the
@@ -102,10 +109,15 @@ page); the open page's rows follow as controls. Everything below is new for G4.
 - **`error-banner` landmark**: `{"record":"landmark","name":"error-banner","index":0,"box":[x,y,w,h],"text":TEXT}`;
   the box is `[0,0,0,0]` and `text` empty when no banner is shown. `text` is the words on screen, such as
   `config.xml line 4: unexpected end of element`. Landmarks may carry `text` from now on.
-- **Landmarks for the design gate**: `settings-panel` (outer box of the Settings window), `settings-header` (the whole
-  header row including its bottom divider), `settings-tab-pill` (the section switcher's fill), `settings-group-label`
-  (the label's text line box, `index` in reading order), `settings-card` (outer box of each card, with its border,
-  `index` in reading order), `settings-card-title` and `settings-card-description` (the text line boxes of card
-  `index`). Cards scrolled out of the body keep their landmark with the box they would have.
-- **Checked by the gates**: `settings-*` rows of `gate-design-tokens.py`, every page in `gate-controls.py`, and the
-  config round trip `config-roundtrip` (`gate-controls.py`, `scripts/settings/rows.json`).
+- **Landmarks for the design gate** (Y26): `settings-panel` (outer box of the Settings window), `settings-scrim` (the
+  dim layer over the whole window; `[0,0,0,0]` while Settings is closed), `settings-nav` (the section list's column),
+  `settings-nav-heading` (with `text` "Settings"), `settings-header` (the title bar over the page, its bottom divider
+  included), `settings-title` (the page's name in it, with `text`), `settings-group-label` (the label's text line box,
+  `index` in reading order), `settings-row` (each setting's row, `index` in reading order on the open page),
+  `settings-row-title` and `settings-row-description` (the row's title line box and its description's box, which
+  wraps; `index` as its row), `settings-divider` (each hairline between two rows of a group, `index` in reading order)
+  and `settings-footer` (with `text` "Changes apply and save as you go."). Rows scrolled out of the body keep their
+  landmarks with the boxes they would have. The card landmarks (`settings-card*`, `settings-tab-pill`) are gone.
+- **Checked by the gates**: `settings-*` rows of `gate-design-tokens.py`, every page in `gate-controls.py`, the
+  config round trip `config-roundtrip` (`gate-controls.py`, `scripts/settings/rows.json`), and the layout in
+  `scripts/settings/gate_settings_layout.py`.

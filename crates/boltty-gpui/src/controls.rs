@@ -651,8 +651,14 @@ impl Kit {
         // The active tab row is the active tab's pill, under the pointer too, so which tab is active never hides.
         let active_tab_row = control.tab_row && control.checked == Some(true);
         let pill = active_tab_row && matches!(state, State::Rest | State::Hover);
+        // The planted `segment-flat` fault draws the selected segment without its raised fill.
+        let flat = kind == Kind::Segment
+            && control.checked == Some(true)
+            && self.record.faults().segment_flat();
         let own_fill = if pill {
             Some(with_alpha(colors.foreground, t::ACTIVE_TAB_FILL))
+        } else if flat {
+            None
         } else {
             fill(kind, state, control.primary, control.checked, colors)
         };
@@ -892,6 +898,9 @@ impl Kit {
             colors.primary_foreground
         } else if kind == Kind::Field {
             // A field without content shows its name as a placeholder.
+            colors.muted_foreground
+        } else if kind == Kind::Segment && control.checked != Some(true) {
+            // Only the selected segment's text is at full strength.
             colors.muted_foreground
         } else {
             colors.foreground

@@ -29,9 +29,8 @@ use boltty_state::{
     themes::{Appearance, Colors},
 };
 use gpui::{
-    AnyElement, App, Bounds, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, ScrollWheelEvent, SharedString, Styled, Window, canvas,
-    div, point, px,
+    AnyElement, App, Bounds, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, ScrollWheelEvent, SharedString, Styled, Window, canvas, div, point, px,
 };
 use serde_json::{Value, json};
 
@@ -51,6 +50,11 @@ const PAGES_GROUP: Group = Group::vertical("settings-pages");
 /// Control ids of the title bar's Close and the footer's Open settings file.
 const CLOSE_ID: u32 = 2;
 const OPEN_FILE_ID: u32 = 3;
+
+/// The record id of the control of row `row` on the page shown (a menu button opens its menu under it).
+pub fn row_control_id(row: usize) -> u32 {
+    FIRST_ROW_ID + row as u32
+}
 
 /// How many rows, group labels and dividers a frame drew.
 #[derive(Clone, Copy, Debug, Default)]
@@ -78,8 +82,12 @@ fn panel_place(width: f32, height: f32, scale: f32, fixed: bool) -> PanelPlace {
         (t::SETTINGS_PANEL_WIDTH, t::SETTINGS_PANEL_MAX_HEIGHT)
     } else {
         (
-            t::SETTINGS_PANEL_WIDTH.min(room(width)).max(t::SETTINGS_NAV_WIDTH),
-            t::SETTINGS_PANEL_MAX_HEIGHT.min(room(height)).max(t::SETTINGS_HEADER_HEIGHT),
+            t::SETTINGS_PANEL_WIDTH
+                .min(room(width))
+                .max(t::SETTINGS_NAV_WIDTH),
+            t::SETTINGS_PANEL_MAX_HEIGHT
+                .min(room(height))
+                .max(t::SETTINGS_HEADER_HEIGHT),
         )
     };
     let whole = |value: f32| (value * scale).round() / scale;
@@ -300,6 +308,10 @@ pub enum RowControl {
     },
     /// Buttons side by side.
     Buttons(Vec<(SharedString, ButtonAction)>),
+    /// A button showing the setting's value that opens a menu of the values to choose from (the terminal font).
+    Menu { text: SharedString },
+    /// A whole number with − and + beside it, a step of one at a time, kept within `min..=max`.
+    Stepper { value: f32, min: f32, max: f32 },
 }
 
 // The constructors and parsers below are the pages' kit; each page uses the ones its rows need.
@@ -344,6 +356,41 @@ impl Row {
         buttons: Vec<(SharedString, ButtonAction)>,
     ) -> Self {
         Self::new("", label, description, RowControl::Buttons(buttons))
+    }
+
+    /// A button with the setting's value now that opens the menu of values to choose from.
+    pub fn menu(
+        key: &'static str,
+        label: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+    ) -> Self {
+        Self::new(
+            key,
+            label,
+            description,
+            RowControl::Menu { text: text.into() },
+        )
+    }
+
+    /// A stepper: the value now with − and + beside it, kept within `range`.
+    pub fn stepper(
+        key: &'static str,
+        label: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+        value: f32,
+        range: (f32, f32),
+    ) -> Self {
+        Self::new(
+            key,
+            label,
+            description,
+            RowControl::Stepper {
+                value,
+                min: range.0,
+                max: range.1,
+            },
+        )
     }
 
     /// The record's group for the row's controls.
@@ -565,6 +612,8 @@ pub enum Request {
     Close,
     /// Open settings file: the settings file in an editor pane.
     OpenFile,
+    /// A click on the menu button of row `row`: the window opens the menu of its values (the terminal fonts).
+    Menu(usize),
 }
 
 /// How a control's action reaches the window that holds Settings.
@@ -1341,7 +1390,15 @@ impl SettingsWindow {
             .top_0()
             .left_0()
             .size_full()
-            .bg(paint([0, 0, 0, 255], t::SETTINGS_SCRIM_OPACITY))
+            .bg(paint(
+                [0, 0, 0, 255],
+                // The planted `scrim-faint` fault dims at a sixth of the strength.
+                if self.faults.scrim_faint() {
+                    t::SETTINGS_SCRIM_OPACITY / 6.0
+                } else {
+                    t::SETTINGS_SCRIM_OPACITY
+                },
+            ))
             .occlude()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 if !ignored {
@@ -1497,11 +1554,10 @@ impl SettingsWindow {
             .text_size(px(t::SETTINGS_TITLE_SIZE))
             .font_weight(FontWeight(f32::from(t::WEIGHT_DIALOG_TITLE)))
             .child(self.page.label())
-            .child(kit.record().landmark_with_text(
-                "settings-title",
-                0,
-                self.page.label().into(),
-            ));
+            .child(
+                kit.record()
+                    .landmark_with_text("settings-title", 0, self.page.label().into()),
+            );
         let face = div()
             .flex()
             .items_center()
@@ -1835,6 +1891,67 @@ impl SettingsWindow {
                     tray = tray.child(kit.build(SCREEN, button, window, cx));
                 }
                 tray.into_any_element()
+            }
+            RowControl::Menu { text } => {
+                let host = Rc::clone(host);
+                let opener = Control::new(Kind::Button, id, text.clone())
+                    .group(Group::horizontal(row_group(row.key)))
+                    .trailing(
+                        gpui::svg()
+                            .data(Icon::ChevronDown.svg())
+                            .size(px(t::ICON_SIZE_BAR))
+                            .text_color(paint(colors.muted_foreground, 1.0)),
+                    )
+                    .scrolls()
+                    .on_click(move |window, cx| host(Request::Menu(index), window, cx));
+                kit.build(SCREEN, opener, window, cx)
+            }
+            RowControl::Stepper { value, min, max } => {
+                let group = Group::horizontal(row_group(row.key));
+                let unbounded = self.faults.font_stepper_unbounded();
+                // One whole step from the value now: 14.67 steps up to 15, down to 14.
+                let step = |up: bool| {
+                    let next = if up {
+                        value.floor() + 1.0
+                    } else {
+                        value.ceil() - 1.0
+                    };
+                    if unbounded {
+                        next
+                    } else {
+                        next.clamp(*min, *max)
+                    }
+                };
+                let mut stepper = div().flex().flex_none().items_center().gap(px(t::SPACE_4));
+                for (place, (text, up)) in
+                    [("\u{2212}", false), ("+", true)].into_iter().enumerate()
+                {
+                    let host = Rc::clone(host);
+                    let changes = row.changes(json!(step(up)));
+                    let button = Control::new(
+                        Kind::Button,
+                        FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32 + place as u32,
+                        text,
+                    )
+                    .group(group)
+                    .scrolls()
+                    .on_click(move |window, cx| host(Request::Store(changes.clone()), window, cx));
+                    let button = kit.build(SCREEN, button, window, cx);
+                    stepper = if up {
+                        stepper.child(button)
+                    } else {
+                        stepper.child(button).child(
+                            div()
+                                .min_w(px(t::SETTINGS_STEPPER_VALUE_WIDTH))
+                                .flex()
+                                .justify_center()
+                                .font_family(t::TERMINAL_FONT_FAMILY)
+                                .text_size(px(t::TEXT_UI))
+                                .child(number_text(*value)),
+                        )
+                    };
+                }
+                stepper.into_any_element()
             }
             RowControl::Slider {
                 value, min, max, ..

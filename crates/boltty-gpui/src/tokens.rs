@@ -240,11 +240,16 @@ pub const SETTINGS_GROUP_LABEL_GAP: f32 = SPACE_4;
 /// The footer: as tall as the header, saying that changes apply as they are made.
 pub const SETTINGS_FOOTER_HEIGHT: f32 = DIALOG_HEADER_HEIGHT;
 pub const SETTINGS_FOOTER_TEXT: &str = "Changes apply and save as you go.";
-/// The window behind an open Settings is dimmed: black at this opacity over all of it.
-pub const SETTINGS_SCRIM_OPACITY: f32 = 0.4;
+/// The window behind an open Settings is dimmed: black at this opacity over all of it (a little stronger than the
+/// mockup's 40 %, so the dim is plain to see).
+pub const SETTINGS_SCRIM_OPACITY: f32 = 0.45;
 /// The section switcher and segmented controls: a pill of the muted colour at this opacity, holding
 /// small buttons inset by `SPACE_2`.
 pub const SWITCHER_FILL_OPACITY: f32 = 0.4;
+/// The selected segment is raised off that pill: in a dark theme the muted colour this share of the way to the
+/// foreground (lighter than the pill), in a light theme the card colour (the lightest surface). Its text is the
+/// foreground; the other segments' text is the muted foreground.
+pub const SEGMENT_SELECTED_LIFT: f32 = 0.12;
 /// The dialog's corner: the window's own radius, as the dialog is a window of its own over the main one.
 pub const SETTINGS_PANEL_RADIUS: f32 = RADIUS_WINDOW;
 /// The title bar over the page, its bottom divider included.
@@ -255,6 +260,10 @@ pub const SETTINGS_PILL_RADIUS: f32 = RADIUS_BUTTON;
 /// A row's field and slider, at the row's right end.
 pub const SETTINGS_FIELD_WIDTH: f32 = 120.0;
 pub const SETTINGS_SLIDER_WIDTH: f32 = 160.0;
+/// The stepper's value between its − and + buttons.
+pub const SETTINGS_STEPPER_VALUE_WIDTH: f32 = 44.0;
+/// The terminal font sizes the stepper keeps to, as the settings file allows them.
+pub const FONT_SIZE_RANGE: (f32, f32) = (8.0, 32.0);
 /// A colour swatch: a colour token's beside its hex field, a theme's or scheme's background on its list row.
 pub const SETTINGS_SWATCH: f32 = 16.0;
 /// One wheel line over the page body; a notch of the wheel is three lines on X11, so a notch scrolls 48.

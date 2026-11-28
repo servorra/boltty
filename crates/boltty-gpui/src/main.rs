@@ -30,6 +30,7 @@ mod images;
 #[allow(dead_code)]
 mod controls;
 mod editor_pane;
+mod fonts;
 mod glyphs;
 mod grid_element;
 #[allow(dead_code)]
