@@ -109,9 +109,19 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // A pane that shows an ACP agent's Blocks view has that view's strip instead.
+        if let Some(strip) = self.agent_blocks_strip(id, index, window, cx) {
+            return Some(strip);
+        }
         let record = self.kit.record();
+        // A tool with an acp_command runs as an agent session (Blocks), not as a program in the terminal.
+        let acp = |name: &str| {
+            self.agent_programs
+                .iter()
+                .any(|tool| tool.name == name && tool.acp_command.is_some())
+        };
         let name = match self.status.agent.panes.get(id) {
-            Some(name) if !self.post_ai => name.clone(),
+            Some(name) if !self.post_ai && !acp(name) => name.clone(),
             None if !self.post_ai && record.faults().strip_on_shell() => "Shell".to_owned(),
             _ => {
                 record.landmark_absent("agent-strip", index);

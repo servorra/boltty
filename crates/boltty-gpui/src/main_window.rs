@@ -32,7 +32,9 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+mod agent_blocks;
 mod agent_fallback;
+mod agent_tabs;
 mod agent_picker;
 mod command_bar;
 mod command_palette;
@@ -135,6 +137,8 @@ pub struct WindowSetup {
     pub command_input: bool,
     /// The config's `line_input_programs`: programs the command input also serves as line editors.
     pub line_input_programs: Vec<String>,
+    /// Why the terminal font is not the configured one (`crate::usable_text`), for the status line at start.
+    pub font_notice: Option<String>,
     /// Panes the window's first tab opens with: 2 splits it down once the window has drawn (a new window, the
     /// config's `new_window_panes`); 1 leaves the tab as it is.
     pub opens_with: u8,
@@ -244,6 +248,8 @@ pub struct MainWindow {
     _settings_poll: Task<()>,
     /// Draws a frame when the window gains or loses focus, which starts or stops the badges' animation.
     _activation: Subscription,
+    /// Agent sessions' states for the side tabs, status line and tools panel (agent_tabs.rs).
+    agent_tabs: agent_tabs::AgentTabs,
 }
 
 impl MainWindow {
@@ -392,7 +398,7 @@ impl MainWindow {
             },
             panes: HashMap::new(),
             status: Status::default(),
-            notice: None,
+            notice: setup.font_notice.clone(),
             finished: None,
             draw_started: None,
             drag: None,
@@ -417,6 +423,7 @@ impl MainWindow {
             _status: status,
             _settings_poll: settings_poll,
             _activation: cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+            agent_tabs: agent_tabs::AgentTabs::start(window, cx),
         };
         this.after_change(window, cx);
         if setup.opens_with >= 2 {
@@ -544,6 +551,9 @@ impl MainWindow {
                 PaneEvent::Menu(at) => this.open_pane_menu(&tab, *at, window, cx),
                 // A key answered the pane's bell or notification: the side tab's "needs you" goes.
                 PaneEvent::Answered => cx.notify(),
+                PaneEvent::StartAgent { text, split } => {
+                    this.start_agent_from_input(&tab, text.clone(), *split, window, cx)
+                }
             },
         );
         Ok((pane, Subscription::join(events, focus_in)))
@@ -974,8 +984,14 @@ impl MainWindow {
             let mut tab = Control::new(Kind::Tab, id, label)
                 .checked(index == self.workspace.active)
                 .trailing(self.kit.build(SCREEN, close, window, cx));
-            if let Some(dot) = self.tab_dot(index, cx) {
-                tab = tab.leading(dot);
+            // The state dot's place is kept on every tab, so a dot that comes or goes never moves a tab (the planted
+            // fault `tab-dot-shifts` takes the room only while a dot shows, as before).
+            match self.tab_dot(index, cx) {
+                Some(dot) => tab = tab.leading(dot),
+                None if !self.kit.record().faults().tab_dot_shifts() => {
+                    tab = tab.leading(div().flex_none().size(px(t::TAB_DOT_SIZE)));
+                }
+                None => {}
             }
             let tab = tab.on_click(move |window, cx| {
                 selecter.update(cx, |this, cx| {
@@ -1074,7 +1090,12 @@ impl MainWindow {
                                     .min_h_0()
                                     .children(self.panes.get(id).map(|pane| pane.0.clone())),
                             )
-                            .children(self.command_bar(id, *index, window, cx)),
+                            // A pane showing an ACP agent's view has its own prompt box instead.
+                            .children(if self.shows_agent(id, cx) {
+                                None
+                            } else {
+                                self.command_bar(id, *index, window, cx)
+                            }),
                     )
                     .child(self.kit.record().landmark("pane", *index));
                 *index += 1;
@@ -1193,6 +1214,7 @@ impl MainWindow {
                 if agents == 1 { "agent" } else { "agents" }
             )));
         }
+        right = right.children(self.status_agents());
         // The landmark measures the whole line, its top line included, so the line is the inner element's border.
         div()
             .relative()

@@ -172,7 +172,7 @@ impl AgentView {
     /// The view of a whole transcript read again (`agent_transcript`), keeping which tools were open, where the
     /// keyboard is and the prompt box's text.
     pub fn reset(&mut self, entries: &[Entry]) {
-        let open: Vec<String> = self
+        let opened: Vec<String> = self
             .rows
             .iter()
             .filter_map(|row| match row {
@@ -187,7 +187,7 @@ impl AgentView {
         }
         for row in &mut self.rows {
             if let Row::Tool { id, open, .. } = row
-                && open_ids_hold(&open, id)
+                && open_ids_hold(&opened, id)
             {
                 *open = true;
             }

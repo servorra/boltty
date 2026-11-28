@@ -122,7 +122,14 @@ def gpui_cell(family, size_pt, height_scale, scale=1.0):
     font_size_pt rule)."""
     import subprocess
     from fontTools.ttLib import TTFont
-    path = subprocess.run(['fc-match', '-f', '%{file}', family], capture_output=True, text=True, check=True).stdout
+    # A font Boltty bundles is read from its own file: fc-match would name whatever the system has under that name
+    # (on the build machine a patched Nerd Font), or another family altogether when the name is not installed.
+    bundled = {'JetBrains Mono': 'JetBrainsMono-Regular.ttf', 'Geist Mono': 'GeistMono-Regular.ttf'}
+    if family in bundled:
+        path = str(Path(__file__).resolve().parents[1] / 'assets/fonts' / bundled[family])
+    else:
+        path = subprocess.run(['fc-match', '-f', '%{file}', family], capture_output=True, text=True,
+                              check=True).stdout
     font = TTFont(path)
     size = size_pt * 4 / 3
     advance = font['hmtx'][font.getBestCmap()[ord('m')]][0] / font['head'].unitsPerEm

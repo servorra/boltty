@@ -449,4 +449,4 @@ fn parse_field(key:&str,text:&str)->Result<serde_json::Value,String>{
     if crate::config_xml::is_number(key){return text.replace(',',".").parse::<f64>().ok().filter(|v|v.is_finite()).map(|v|json!(v)).ok_or_else(||"Enter a number.".into());}
     Ok(json!(text))
 }
-fn agents_json(c:&Config)->Vec<serde_json::Value>{c.agents.iter().map(|a|json!({"name":a.name,"command":a.command})).collect()}
+fn agents_json(c:&Config)->Vec<serde_json::Value>{c.agents.iter().map(|a|{let mut v=json!({"name":a.name,"command":a.command});if let Some(acp)=&a.acp_command{v["acp_command"]=json!(acp);}v}).collect()}

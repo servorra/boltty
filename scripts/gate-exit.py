@@ -19,7 +19,10 @@ With BOLTTY_BIN (a one-pane window such as boltty-gpui) only X3 runs: X1 and X2 
 import importlib.util, os, sys, tempfile, time
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_EXIT_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-exit-gate-run')
+# The run's work folder: $BOLTTY_EXIT_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_EXIT_WORK', 'exit')
 os.environ['BOLTTY_T2_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('t2', Path(__file__).with_name('gate-t2-terminal.py'))
 t2 = importlib.util.module_from_spec(spec)

@@ -164,8 +164,15 @@ rows, as VTE does. Ctrl+wheel zooms.
 
 With `command_input` `editor` (the default) each terminal pane has an input at its bottom, under a
 hairline: chips for the pane's folder, its git branch, the shell and agent access (a switch; a click
-toggles it), then the line you write, with a Shell | Agent switch at the right (Agent opens the
-[agent picker](agent-pane.md); Boltty itself makes no AI calls).
+toggles it), then the line you write, with a Shell | Agent switch at the right. Boltty itself makes no AI
+calls.
+
+Agent puts the input in Agent mode: it takes a task for an agent instead of a command, and a chip at the left of
+the switch names the agent tool it starts (the first in the config's `agents`; a click on the chip takes the next).
+Enter starts that tool in this pane with the text as its first prompt, Alt+Enter in a split to the right. A tool
+with an `acp_command` starts in Blocks, in the pane's folder; any other has its command typed into the shell with
+the text as its argument. Shell puts the input back. Ctrl+Shift+G still opens the [agent picker](agent-pane.md).
+In Post-AI mode there is no switch and no Agent mode.
 
 - Write as in an editor: click to place the caret, drag or Shift+arrows to select, Ctrl+Z and
   Ctrl+Shift+Z to undo and redo, Shift+Enter for another line (up to 8 show; more scroll).
@@ -182,7 +189,7 @@ toggles it), then the line you write, with a Shell | Agent switch at the right (
   a second), Boltty completes on its own: commands from PATH and bash builtins for the first word, git
   branches after `git checkout` or `git switch`, otherwise files and folders relative to the pane's
   folder (a folder gets its `/`, an option ending in `=` nothing, other completions a space). One match goes in at once; more open a
-  list above the input: Tab or Enter takes the highlighted item (Enter then runs the line), Up and
+  list above the input, in name order (as readline lists them, whichever completer found them): Tab or Enter takes the highlighted item (Enter then runs the line), Up and
   Down move, Escape closes it.
 - Enter sends the text to the shell as one bracketed paste and a carriage return, so a multi-line
   text is one submission and one block. Ctrl+C clears the text, or on an empty line goes to the

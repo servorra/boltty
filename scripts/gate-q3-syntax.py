@@ -121,7 +121,10 @@ import numpy as np
 from PIL import Image
 
 REPO = Path(__file__).resolve().parents[1]
-ROOT = Path(os.environ.get('BOLTTY_Q3_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-q3-gate-run')
+# The run's work folder: $BOLTTY_Q3_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_Q3_WORK', 'q3')
 os.environ['BOLTTY_T2_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('t2', Path(__file__).with_name('gate-t2-terminal.py'))
 t2 = importlib.util.module_from_spec(spec)

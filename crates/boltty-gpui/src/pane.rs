@@ -28,6 +28,7 @@ use gpui::{
 use serde_json::Value;
 
 mod actions;
+pub mod agent;
 mod blocks;
 mod command;
 mod find;
@@ -148,6 +149,10 @@ pub struct TerminalPane {
     _activation: Subscription,
     _link: Link,
     _updates: Task<()>,
+    /// The agent the session server runs for this pane over the Agent Client Protocol, while it has one.
+    agent: Option<agent::AgentState>,
+    _agent_link: Option<crate::agent_link::AgentLink>,
+    _agent_updates: Option<Task<()>>,
 }
 
 pub struct PaneSetup {
@@ -184,6 +189,8 @@ pub enum PaneEvent {
     Menu(Point<Pixels>),
     /// A key typed into the pane answered the bell or notification its program sent.
     Answered,
+    /// Enter in the input's Agent mode: start the input's agent tool with `text` as its task, in a split with `split`.
+    StartAgent { text: String, split: bool },
 }
 
 impl EventEmitter<PaneEvent> for TerminalPane {}
@@ -228,6 +235,31 @@ impl TerminalPane {
                 }
             }
         });
+        // The pane's agent, if the server runs one for it; the window draws it while it does.
+        let (agent_link, agent_updates) = match crate::agent_link::AgentLink::start(&setup.client, setup.tab.clone()) {
+            Ok((link, updates)) => {
+                let task = cx.spawn_in(window, async move |pane, cx| {
+                    while let Ok(update) = updates.recv().await {
+                        // Everything already queued is applied before the next frame, so a streaming agent costs
+                        // one frame per batch rather than one per update.
+                        let mut batch = vec![update];
+                        while let Ok(more) = updates.try_recv() {
+                            batch.push(more);
+                        }
+                        let applied = pane.update(cx, |pane, cx| {
+                            for update in batch {
+                                pane.agent_update(update, cx);
+                            }
+                        });
+                        if applied.is_err() {
+                            break;
+                        }
+                    }
+                });
+                (Some(link), Some(task))
+            }
+            Err(_) => (None, None),
+        };
         let focus = cx.focus_handle();
         Self {
             client: setup.client,
@@ -286,6 +318,9 @@ impl TerminalPane {
             }),
             _link: setup.link,
             _updates: task,
+            agent: None,
+            _agent_link: agent_link,
+            _agent_updates: agent_updates,
         }
     }
 
@@ -526,7 +561,11 @@ impl TerminalPane {
         self.selection = kept;
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // While the pane shows the agent view, its keys are the prompt box's; nothing goes to the shell.
+        if self.shows_agent() && self.agent_key(event, window, cx) {
+            return;
+        }
         // A key press restarts the blink, as in VTE.
         self.blink_start = Instant::now();
         self.blink_task = None;
@@ -986,6 +1025,10 @@ impl TerminalPane {}
 
 impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.shows_agent() {
+            return self.agent_element(window, cx);
+        }
+        self.agent_landmarks_absent();
         let selection = match (&self.selection, &self.snapshot) {
             (Some(selection), Some(snapshot)) => {
                 let top = self.top_line();
@@ -1059,6 +1102,7 @@ impl Render for TerminalPane {
                     .text_color(colour(self.palette.foreground))
                     .child(notice)
             }))
+            .into_any_element()
     }
 }
 

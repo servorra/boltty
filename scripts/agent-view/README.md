@@ -64,6 +64,7 @@ It sends `session/update` notifications and `session/request_permission` request
 | `bad-json` | Its first line of the turn is `this line is not JSON {`. That is the agent's 3rd stdout line, after the `initialize` and `session/new` results. Then it waits 5 s and ends the turn. |
 | `fs-probe` | Requests `fs/read_text_file` with path `$HOME/.ssh/id_ed25519` (it never opens the file itself), logs the response (note `response`), then says `probe done` and `end_turn`. |
 | `echo-prompt` | Logs the prompt's text (note `prompt`), says `You said: <text>`, `end_turn`. |
+| `tool-output` | Tool `o1`, kind `execute`, title `make report`, `completed`, output of 250 lines: `out 001` … `out 250`, except line 2, `token ghp_` and 36 `A` (a GitHub-shaped token for the masker), and line 3, `ESC[31mred ESC[0m bell BEL a TAB b`. Then `end_turn`. |
 
 ### Scenario files
 

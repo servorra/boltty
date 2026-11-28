@@ -185,6 +185,16 @@ pub const SIDE_COLUMN_PADDING: f32 = SPACE_8;
 pub const PANE_PADDING: f32 = SPACE_12;
 /// The agent strip over a pane that runs an agent tool (agent-view mockup: "Strip 40 high").
 pub const AGENT_STRIP_HEIGHT: f32 = 40.0;
+/// An ACP agent's tool row in the Blocks view (agent-view mockup: "Tool blocks 30 high, radius 8").
+pub const AGENT_TOOL_ROW_HEIGHT: f32 = 30.0;
+/// A diff or permission card's header band (mockup: "header 36").
+pub const AGENT_CARD_HEADER_HEIGHT: f32 = 36.0;
+/// Between two rows of an agent's turn (mockup: "10 between blocks").
+pub const AGENT_ROW_GAP: f32 = 10.0;
+/// The prompt box's distance from the pane's sides and bottom, and the rows' inset (mockup: 12).
+pub const AGENT_PROMPT_INSET: f32 = SPACE_12;
+/// One line of the prompt box and of an agent's text.
+pub const AGENT_PROMPT_LINE: f32 = 18.0;
 /// A list row: indent per level, chevron, icon, and the gap between them.
 pub const ROW_INDENT: f32 = SPACE_12;
 pub const ROW_CHEVRON_SIZE: f32 = 12.0;

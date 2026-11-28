@@ -6,6 +6,14 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The command input lays its text out on the terminal's cells, as the grid does (wide characters in two cells,
+  combining marks on the character before), so a space is one cell whatever face the font falls back to.
+- A `font_family` that is not installed no longer falls back to a proportional face that breaks the terminal's
+  cells: the window uses the bundled JetBrains Mono and the status line says so and how to fix it.
+- A title-bar tab dragged by a pixel or two no longer swaps places with its neighbour: the drop slot leaves the
+  dragged tab out. Tabs keep room for the needs-you dot, so they no longer change width when it comes and goes.
+- Tab's completion list shows the shell's candidates in name order, as readline lists them, not in the order the
+  folder holds the files.
 - A Kitty image no longer has text printed over it: the cursor moves past the image as Kitty's does (unless
   C=1), and an image stays with its line when the text scrolls instead of staying on its screen row.
 - A side tab shows "needs you" when its program rings the bell, until a key answers it, and no longer while a
@@ -42,6 +50,19 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Blocks, the agent view for agents with the Agent Client Protocol: the pane draws the agent's turn as rows (your
+  prompts, its text, a 30 px row per tool that opens to its output, a card per file edit with its diff, a card per
+  permission request with a button per option) with a multi-line prompt box under them, and a strip with the
+  Blocks | Terminal switch over the pane. Only a card's own button answers; a prompt sent during a turn waits for
+  the turn's end. The controls gate knows the tool row as its own kind, `agent-row`.
+- Settings > Agents lists each agent tool, says whether it starts in Blocks or shows its own screen, and lets you set
+  or clear its `acp_command` in place; a tool without one says which adapter to install (text only: Boltty installs
+  nothing). A change applies to the open window at once.
+- Agents the session server runs show in the window: a side tab says needs you while the agent's permission request
+  waits, working while its turn runs, done after the turn (marked unread until you look) and failed with the exit
+  code when it stops; the status line counts them ("Agents: 1 needs you · 1 working"); the tools panel's Agents tool
+  shows the focused pane's agent, its state and the files it changed with lines added and removed. Post-AI mode
+  shows none of it. The socket API gains the owner's `agent_look`.
 - The terminal fallback of the agent view, for agent tools without the Agent Client Protocol: a strip over a pane
   while its agent tool runs (its name, branch or folder, and state), and a question bar for the agent's permission
   hook. `boltty-gpui hook ask --pane P --text T --options yes,no` shows the question on that pane and prints
@@ -49,6 +70,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
   it never types into the pane. The socket API gains v4 `ask` (from a program in that pane only) and the owner's
   `question_answer`, and `look_state` lists agent panes and open questions. Boltty sets `BOLTTY_SOCKET` for the
   programs in its panes.
+- Agent mode of the input under a pane: the Agent half of the Shell | Agent switch makes the input take an
+  agent's task, with the agent as a chip; Enter starts it in this pane with the text as its first prompt, Alt+Enter
+  in a split. An agent tool may have an `acp_command`, and such a tool starts in Blocks, from the input or the
+  picker.
 - The session server runs a coding agent for a pane over the Agent Client Protocol: socket operations agent_start,
   agent_prompt (with finished commands' output attached, masked), agent_transcript, agent_answer and agent_cancel,
   and an agent_update event. The agent outlives the window, answers come only from the owner, agents read the
@@ -137,3 +162,13 @@ The new window, built on gpui-ce, becomes usable for daily work.
   in the prompt box never answering, no allow list of Boltty's own, nothing in Post-AI mode, the Terminal side, a
   flood of updates, a crash, a multi-line prompt); and the Agent mode of the input (Enter in this pane, Alt+Enter in
   a split, Shell mode untouched, the picker, nothing in Post-AI mode).
+- `scripts/gate-agent-view.sh` runs every agent view gate and then the window, floating and Settings gates, which
+  must still pass; with `--faults` it also plants each of the agent view's 74 faults and checks that the check aimed
+  at it fails. It includes the gate for Settings > Agents: each agent tool's ACP command and the adapter to install.
+- The older window gates (q1 to q4, c1 to c5, a1, t2, exit, menu, mouse, the editor pane's and the design gate) each
+  run in a work folder of their own unless one is named, instead of one fixed folder that two runs at once emptied
+  under each other. The command input and live Settings gates expect the Agent mode: the Agent segment turns the
+  input into the prompt box, and the picker opens with Ctrl+Shift+G. They draw with JetBrains Mono, which Boltty
+  bundles, instead of IBM Plex Mono, which the build machine does not have, and their cell sizes are worked out
+  again from its font file (25 px rows instead of 26 where a gate follows Ptyxis's rule); the config gate switches
+  to Geist Mono and Inter, also bundled.

@@ -12,11 +12,71 @@ use std::sync::{OnceLock, Weak};
 const CANCEL_GRACE: Duration = Duration::from_millis(300);
 /// The most text one prompt may carry, attached blocks included.
 const MAX_PROMPT: usize = 1024 * 1024;
+/// How often a changed entry is published at most while it keeps changing (an agent streaming its text): one frame.
+/// A request for permission, the end of a turn, the agent stopping and the user's own prompt go out at once.
+const UPDATE_EVERY: Duration = Duration::from_millis(16);
 
 /// One pane's agent: its protocol client and the connection that started it.
 pub(super) struct AgentSession {
-    client: boltty_acp::Client,
+    pub(super) client: boltty_acp::Client,
     started_by: Option<u64>,
+    updates: Arc<Updates>,
+}
+
+impl Drop for AgentSession {
+    fn drop(&mut self) {
+        self.updates.stop();
+    }
+}
+
+/// The entries changed since they were last published as `agent_update` events. The client's observer only marks
+/// an entry here, under the client's lock and at the agent's pace; a thread of the session publishes the marked
+/// entries, each read, masked and encoded once per round however often it changed, so a streamed message costs
+/// one publication a frame, not one per chunk.
+#[derive(Default)]
+pub(super) struct Updates {
+    state: Mutex<Marked>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Marked {
+    entries: std::collections::BTreeSet<usize>,
+    urgent: bool,
+    stopped: bool,
+}
+
+impl Updates {
+    fn mark(&self, index: usize, entry: &Entry) {
+        let mut marked = self.state.lock().unwrap();
+        marked.entries.insert(index);
+        marked.urgent |= !matches!(entry, Entry::Text { .. } | Entry::Tool { .. } | Entry::Edit { .. });
+        self.changed.notify_all();
+    }
+
+    fn stop(&self) {
+        self.state.lock().unwrap().stopped = true;
+        self.changed.notify_all();
+    }
+
+    /// Waits for marked entries and takes them: at once when one is urgent, else when `UPDATE_EVERY` has passed
+    /// since `last`. None once the session is gone.
+    fn take(&self, last: Instant) -> Option<Vec<usize>> {
+        let mut marked = self.state.lock().unwrap();
+        loop {
+            if marked.stopped {
+                return None;
+            }
+            let due = last + UPDATE_EVERY;
+            let now = Instant::now();
+            if !marked.entries.is_empty() && (marked.urgent || now >= due) {
+                marked.urgent = false;
+                return Some(std::mem::take(&mut marked.entries).into_iter().collect());
+            }
+            let wait = if marked.entries.is_empty() { Duration::from_secs(60) } else { due - now };
+            marked = self.changed.wait_timeout(marked, wait).unwrap().0;
+        }
+    }
 }
 
 impl Engine {
@@ -120,16 +180,12 @@ impl Engine {
         // The observer runs under the client's lock, so it only publishes; the planted auto-answer needs the
         // client itself and runs on a thread of its own.
         let client_cell: Arc<OnceLock<Weak<AgentSession>>> = Arc::new(OnceLock::new());
+        let updates = Arc::new(Updates::default());
         let observer = {
-            let safety = self.0.1.clone();
-            let (tab_id, allowed) = (tab.id.clone(), tab.allowed.clone());
             let cell = client_cell.clone();
+            let updates = updates.clone();
             move |index: usize, entry: &Entry| {
-                if !crate::faults::planted("no-agent-update-event") {
-                    let masked = mask_entry(&safety.policy, entry);
-                    safety.publish(&tab_id, &allowed, json!({"kind": "agent_update", "index": index,
-                        "entry": masked, "owner_entry": entry_json(entry)}));
-                }
+                updates.mark(index, entry);
                 if crate::faults::planted("approval-auto-allow")
                     && let Entry::Permission { id, options, state: PermissionState::Waiting, .. } = entry
                     && let Some(first) = options.first()
@@ -146,8 +202,18 @@ impl Engine {
         let client = boltty_acp::Client::spawn_observed(&argv, cwd, observer)
             .map_err(|e| error("spawn_failed", e.to_string()))?;
         let pid = client.pid();
-        let session = Arc::new(AgentSession { client, started_by: status::request_connection() });
+        let session = Arc::new(AgentSession {
+            client,
+            started_by: status::request_connection(),
+            updates: updates.clone(),
+        });
         let _ = client_cell.set(Arc::downgrade(&session));
+        let (safety, tab_id, allowed) = (self.0.1.clone(), tab.id.clone(), tab.allowed.clone());
+        let weak = Arc::downgrade(&session);
+        std::thread::Builder::new()
+            .name("agent-updates".into())
+            .spawn(move || publish_updates(&updates, &weak, &safety, &tab_id, &allowed))
+            .map_err(|e| error("spawn_failed", e.to_string()))?;
         *slot = Some(session);
         let program = Path::new(&argv[0]).file_name().and_then(|n| n.to_str()).unwrap_or("agent");
         self.0.1.record_recent("agent_started", &tab.id, json!({"program": self.mask_message(program)}));
@@ -234,6 +300,31 @@ impl Engine {
             if slot.as_ref().is_some_and(|session| session.started_by == Some(connection)) {
                 drop(slot.take());
             }
+        }
+    }
+}
+
+/// The session's publishing thread: each round, every marked entry as it is now, masked for agents and as it is for
+/// the owner, in transcript order. It ends with the session.
+fn publish_updates(
+    updates: &Updates,
+    session: &Weak<AgentSession>,
+    safety: &events::Safety,
+    tab_id: &str,
+    allowed: &Arc<AtomicBool>,
+) {
+    let mut last = Instant::now() - UPDATE_EVERY;
+    while let Some(indices) = updates.take(last) {
+        last = Instant::now();
+        let Some(session) = session.upgrade() else { return };
+        for index in indices {
+            let Some(entry) = session.client.entry(index) else { continue };
+            if crate::faults::planted("no-agent-update-event") {
+                continue;
+            }
+            let masked = mask_entry(&safety.policy, &entry);
+            safety.publish(tab_id, allowed, json!({"kind": "agent_update", "index": index,
+                "entry": masked, "owner_entry": entry_json(&entry)}));
         }
     }
 }

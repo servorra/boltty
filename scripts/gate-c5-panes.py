@@ -74,7 +74,10 @@ import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_C5_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-c5-gate-run')
+# The run's work folder: $BOLTTY_C5_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_C5_WORK', 'c5')
 os.environ['BOLTTY_C1_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 _argv = sys.argv

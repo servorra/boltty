@@ -76,7 +76,10 @@ Expected results, fixed before the run (W x H the window's size):
      only fonts whose character set covers English, so symbol and icon fonts go), together with the bundled families
      JetBrains Mono and Geist Mono, sorted without regard to case. The current family is checked (the window starts
      with font_family Liberation Mono, an installed one); a click on another family writes it as font_family to
-     config.xml within 2 s.
+     config.xml within 2 s. The opener is first brought into view as a person would, by turning the wheel over the
+     page body until it is listed visible (at most 40 turns of 2 notches), and only then clicked: since the Blocks
+     row came back to Appearance (dev.23) the font row starts below the body's fold, and a click on a control out of
+     view lands on the footer instead.
   L11 font-stepper [Y]: on Appearance the "Font size" row has two buttons in group row:font_size, labelled "−"
      (U+2212) and "+". With font_size 16, "+" writes 17 within 2 s, then "−" twice writes 15; in a window started at
      32, "+" leaves 32, and in one started at 8, "−" leaves 8 (the range is 8 to 32). The stepper keeps to the
@@ -731,14 +734,36 @@ def config_value(win, key):
     return (found.text or "").strip() if found is not None else None
 
 
+def into_view(win, test, turns=40):
+    """The Settings control `test` picks, after wheel turns over the page body (towards it, 2 notches at a time)
+    have brought it whole into view ("visible"); None when there is no such control or it never comes into view."""
+    for _ in range(turns):
+        found = next((c for c in controls(win) if test(c)), None)
+        if found is None or found.get("visible", True):
+            return found
+        panel = landmark(win, "settings-panel").get("box")
+        if not shown(panel):
+            return None
+        _, y, _, h = panel
+        before = (win.screen("settings") or {}).get("scroll")
+        win.wheel(found["box"][0], y + h // 2, 2, down=found["box"][1] > y + h // 2)
+        time.sleep(0.2)
+        if (win.screen("settings") or {}).get("scroll") == before:
+            break
+    found = next((c for c in controls(win) if test(c)), None)
+    return found if found is not None and found.get("visible", True) else None
+
+
 def font_menu(win):
     open_with_gear(win)
     go_to(win, "Appearance")
-    opener = next(
-        (c for c in controls(win) if c.get("group") == "row:font_family"), None
-    )
-    if opener is None:
+    if not any(c.get("group") == "row:font_family" for c in controls(win)):
         check("L10", False, "no control in group row:font_family on Appearance")
+        close(win)
+        return
+    opener = into_view(win, lambda c: c.get("group") == "row:font_family")
+    if opener is None:
+        check("L10", False, "the font row's opener did not come into view with the wheel over the page body")
         close(win)
         return
     win.click_box(opener["box"])

@@ -100,7 +100,7 @@ pub fn ask(shell: Shell, exe: &Path, line: &str, cwd: &Path) -> Vec<String> {
 /// The shell's candidates as the input's list shows and inserts them: escaped for the shell, a folder with its slash,
 /// an option that takes a value (ending in "=") or a folder with nothing after it, anything else with a space.
 pub fn candidates(found: &[String], cwd: &Path) -> Vec<Candidate> {
-    found
+    let mut items: Vec<Candidate> = found
         .iter()
         .map(|word| {
             let folder = word.ends_with('/') || (!word.starts_with('-') && cwd.join(word).is_dir());
@@ -121,7 +121,12 @@ pub fn candidates(found: &[String], cwd: &Path) -> Vec<Candidate> {
                 kind,
             }
         })
-        .collect()
+        .collect();
+    // In name order, as readline lists them and as Boltty's own completer does: bash's compgen gives files in the
+    // order the folder holds them.
+    items.sort_by(|a, b| a.shown.cmp(&b.shown));
+    items.dedup_by(|a, b| a.shown == b.shown);
+    items
 }
 
 /// A word escaped for the shell as the input's own completer escapes it, except "=": options such as `--color=`
@@ -133,6 +138,15 @@ fn quote(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shells_candidates_are_listed_in_name_order() {
+        let found: Vec<String> = ["scripts/gate-mouse.sh", "scripts/gate-menu.sh", "scripts/gate-mouse.sh"]
+            .map(str::to_owned)
+            .to_vec();
+        let shown: Vec<String> = candidates(&found, Path::new("/nonexistent")).into_iter().map(|c| c.shown).collect();
+        assert_eq!(shown, ["scripts/gate-menu.sh", "scripts/gate-mouse.sh"]);
+    }
 
     #[test]
     fn the_shell_is_known_by_its_program() {

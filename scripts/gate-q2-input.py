@@ -7,34 +7,37 @@ Usage: gate-q2-input.py [--fault colours|ghost|aside|complete|idle|classic]
 A fault changes the run's input on purpose; a correct build must then FAIL.
 
 Harness: the Q1 gate's window (scripts/gate-q1-look.py Win, itself the T2 harness's Window and start_xvfb), a real
-Boltty window on a private Xvfb display from :100 up, 1400 x 900 px at scale 1, software Vulkan, IBM Plex Mono 11 pt
-at cell_height_scale 1.25 (9 x 26 px cells [P]), cursor blink off, theme Graphite dark, TZ=UTC, tools panel on
-(the default), history on. The shell is real bash 5.3 (SHELL=/bin/bash) with a home made by the gate whose ~/.bashrc
-is Fedora's usual one: it sources /etc/bashrc (so /etc/profile.d/*.sh run, as on Marc's machine), puts ~/bin on
-PATH, then sets PS1='USERPS1> ', exports RCMARK=sourced-rc and defines alias ll2='echo aliasok'. The window is
-started with VTE_VERSION=8400 in its environment, as when Boltty is started from Ptyxis: /etc/profile.d/vte.sh then
-adds its own OSC 133 marks unless Boltty keeps them out (notes/boltty-input.md finding 1). Screenshots leave out the
-pointer (ffmpeg -draw_mouse 0). Keys and text come from xdotool, as a person types them. Outcomes are read from the
-owner API (list_blocks: each block's command, output, exit code; terminal_info rows; permission_get), the screen text,
-files the programs write, pixels sampled at measured places, the frame trace and config.xml.
+Boltty window on a private Xvfb display from :100 up, 1400 x 900 px at scale 1, software Vulkan, JetBrains Mono 11 pt at
+cell_height_scale 1.25 (9 x 25 px cells [P] in today's window), cursor blink off, theme Graphite dark, TZ=UTC, tools
+panel on (the default), history on. The shell is real bash 5.3 (SHELL=/bin/bash) with a home made by the gate whose
+~/.bashrc is Fedora's usual one: it sources /etc/bashrc (so /etc/profile.d/*.sh run, as on Marc's machine), puts ~/bin
+on PATH, then sets PS1='USERPS1> ', exports RCMARK=sourced-rc and defines alias ll2='echo aliasok'. The window is
+started with VTE_VERSION=8400 in its environment, as when Boltty is started from Ptyxis: /etc/profile.d/vte.sh then adds
+its own OSC 133 marks unless Boltty keeps them out (notes/boltty-input.md finding 1). Screenshots leave out the pointer
+(ffmpeg -draw_mouse 0). Keys and text come from xdotool, as a person types them. Outcomes are read from the owner API
+(list_blocks: each block's command, output, exit code; terminal_info rows; permission_get), the screen text, files the
+programs write, pixels sampled at measured places, the frame trace and config.xml.
 
 Interface fixed by this gate: no new config keys. command_input "editor" (default) | "classic", as Q1 fixed it.
 Boltty starts bash and zsh with its own OSC 133 integration (the user's rc file sourced first); no setup in the home.
 
 Sources: [M] the approved mockup's CSS (explicit px and colours), [T] assets/themes/graphite-dark.json, [P] the T2
-gate's Ptyxis/VTE cell measurement, [B] bash 5.3 / readline / GNU coreutils / git behaviour, [S] tree-sitter-bash
-0.25.1's own parse with its upstream highlights query (tree-sitter-highlight 0.27.2, a reference run
-/tmp/boltty-redesign/ts-ref, run 2026-11-13 on the line below; output in TS_CAPS), [X] xterm ctlseqs.
-Graphite [T]: background #111111 (17,17,17), border #ffffff1a over it (41,41,41), foreground #fafafa,
-muted_foreground #a3a3a3, ansi[2] #4ec27a, ansi[4] #5e9cf0, ansi[5] #c586e8, ansi[6] #3fc4c0.
+gate's Ptyxis/VTE cell rule (9 x 25 px for JetBrains Mono 11; JetBrains Mono, which Boltty bundles, replaced IBM Plex
+Mono on 2026-11-26: Plex is not installed on the build machine, so the windows fell back to another face and the cell
+checks measured that one. Its natural height is 20 px to Plex's 21, so rows are 25 px, not 26, and A2's range and M1's
+text follow), [B] bash 5.3 / readline / GNU coreutils / git behaviour, [S] tree-sitter-bash 0.25.1's own parse with its
+upstream highlights query (tree-sitter-highlight 0.27.2, a reference run /tmp/boltty-redesign/ts-ref, run
+2026-11-13 on the line below; output in TS_CAPS), [X] xterm ctlseqs. Graphite [T]: background #111111 (17,17,17), border
+#ffffff1a over it (41,41,41), foreground #fafafa, muted_foreground #a3a3a3, ansi[2] #4ec27a, ansi[4] #5e9cf0, ansi[5]
+#c586e8, ansi[6] #3fc4c0.
 
 Expected results, fixed before the work:
   A1 editor mode (default config): after the first prompt no screen row holds "USERPS1" (the shell's own PS1 is not
      shown; design). Still none after `cd ~/alpha`, `echo $RCMARK`, `ll2`.
   A2 the input sits at the bottom of the pane [M .input]: a hairline (41,41,41) +-6 across >= 90 % of x 300..1300 at
-     a y in 787..803 (status line top hairline 874 [Q1 G2] minus the input's height 1 + 8 + 32 + 7 + line + 10 with
+     a y in 788..803 (status line top hairline 874 [Q1 G2] minus the input's height 1 + 8 + 32 + 7 + line + 10 with
      the chip row 32 px tall (Marc's R1 of 2026-11-14: chips >= 32 px, Ptyxis's chips 32; was the mockup's 21) and a
-     line of 16 [M .caret] to 26 px [P] = 74..84, +-3).
+     line of 16 [M .caret] to 25 px [P] = 74..83, +-3).
   A3 the caret: typing 10 spaces after one "x" moves it 10 cells to the right (cell width 5..14 px measured from the
      move), its rows lie between the hairline + 30 (8 + 21 + 7 [M] - 6) and 873.
   D1 the user's rc was sourced: `echo $RCMARK` prints sourced-rc, `ll2` prints aliasok (an alias, so bash is
@@ -97,8 +100,9 @@ Expected results, fixed before the work:
   K3 with a second pane (palette "Split right"), each pane's input has its own "access" chip; a click on the right
      pane's switch sets allow_agent true for that pane only.
   K4 a click on "Agent" in the Shell | Agent switch opens the agent picker ("Start an agent" on screen within 3 s);
-     Escape closes it. N1: the window and server processes then hold no TCP or UDP socket (/proc/<pid>/fd against
-     /proc/net/{tcp,tcp6,udp,udp6}): Boltty makes no AI calls itself.
+     Escape closes it (the old window; boltty-gpui follows Marc's Y42 B, below). N1: the window and server processes
+     then hold no TCP or UDP socket (/proc/<pid>/fd against /proc/net/{tcp,tcp6,udp,udp6}): Boltty makes no AI calls
+     itself.
   R1 steps aside while a command runs: with a key logger running (the T2 gate's LOGGER, raw mode), the folder chip
      is dimmed (its brightest pixel at most bg + 0.8 x what it was at the prompt [M opacity .55]) or not drawn, and
      the input reads "running" or "keys" [M "A command is running: keys go to it."]; the keys a, b, Up, Tab, Escape,
@@ -111,7 +115,7 @@ Expected results, fixed before the work:
      OSC 133): the input is dimmed or not drawn, and "echo shok" Enter reaches minish as the line "echo shok\\n"
      and prints shok.
   M1 command_input "classic": the screen shows "USERPS1>", no input hairline is drawn, the pane has 2..4 more rows
-     than the editor window (63..73 px / 26 px rows, A2), and readline gets the keys: "echo clok" Enter, Up, Enter
+     than the editor window (63..73 px / 25 px rows, A2), and readline gets the keys: "echo clok" Enter, Up, Enter
      prints clok twice [B].
   M2 Settings > Appearance > Classic in the editor window: config.xml command_input "classic" within 3 s, the pane
      gains 2..4 rows within 3 s (same window process), and after "echo backclassic" Enter the last screen row with
@@ -121,24 +125,27 @@ Expected results, fixed before the work:
   Z1 zsh: /usr/bin/zsh must exist (it is not installed on this machine on 2026-11-13: notes finding 4). With
      SHELL=zsh and ~/.zshrc setting PROMPT='ZUSERPS1> ' and exporting ZRCMARK=sourced-zrc: no "ZUSERPS1" on screen,
      `echo $ZRCMARK` prints sourced-zrc, `false` exits 1, the D3 two-line command is one block.
-On boltty-gpui (BOLTTY_BIN, G2), from the Graphite dark theme file and the rulebook (rulebook-tokens.json), never
-from the binary: background #141414 (20,20,20); the input's hairline is the border role, white at 9 % over it
-(41,41,41) (rulebook:46); status line 32 px (h_status), so its top is at 868; the pane's inside ends at
-868 - 8 (pane margin) - 1 (its edge) = 859. The input above that is 1 + 8 + 28 + 8 + 18 + 12 = 75 px: hairline, the
-8 px step above the chips, chips 28 (h_chip, rulebook:99; today's 32), 8 px between chips and text (today's 7 on the
-rulebook's spacing steps, rulebook:87), the text line of the cell height 18 (IBM Plex Mono 11 pt x 1.25, from the font
-file) and the pane padding 12 (rulebook:103; today's 10). A2: the hairline at 859 - 75 = 784 (+-3). K1: chips are
-outlined, no fill, a border in the input role, white at 13 % over the background (51,51,51) +-6 (rulebook:47, 232);
-28 px tall (+-2), top 9 px below the hairline, left edge at 236 + 8 + 1 + 12 = 257 (side column, pane margin, edge,
-pane padding). K3 splits through the palette (Ctrl+Shift+P, "Split right") in both windows. M1: the input gives back 63..75
-px (its 75 less the pane's bottom padding of 12 it replaces) of 18 px rows, so classic has 3..5 more rows. K4 reads the
-window's control record (scripts/window-chrome/RECORD.md) instead of the screen: the main window's segment "Agent"
-is clicked at its box's centre, and within 3 s the record holds an "agent-picker" screen with rows and a popover
-whose opener pane is the clicked pane; after Escape, within 2 s, the picker's screen lists no rows. N1 runs while the
-picker is open. Moved: M2 (Settings) to G4.
-Planted faults: colours (expects `wc` as a string), ghost (Left instead of Right in G1), aside (the logger is told to
-quit before the keys are sent in R1), complete (C1 runs from ~ instead of ~/alpha), idle (one key typed inside I1's
-quiet window), classic (M1's window is started with command_input "editor"), agent (K4 clicks "Shell", not "Agent").
+On boltty-gpui (BOLTTY_BIN, G2), from the Graphite dark theme file and the rulebook (rulebook-tokens.json), never from
+the binary: background #141414 (20,20,20); the input's hairline is the border role, white at 9 % over it (41,41,41)
+(rulebook:46); status line 32 px (h_status), so its top is at 868; the pane's inside ends at 868 - 8 (pane margin) - 1
+(its edge) = 859. The input above that is 1 + 8 + 28 + 8 + 18 + 12 = 75 px: hairline, the 8 px step above the chips,
+chips 28 (h_chip, rulebook:99; today's 32), 8 px between chips and text (today's 7 on the rulebook's spacing steps,
+rulebook:87), the text line of the cell height 18 (JetBrains Mono 11 pt x 1.25, from the bundled font file) and the pane
+padding 12 (rulebook:103; today's 10). A2: the hairline at 859 - 75 = 784 (+-3). K1: chips are outlined, no fill, a
+border in the input role, white at 13 % over the background (51,51,51) +-6 (rulebook:47, 232); 28 px tall (+-2), top 9
+px below the hairline, left edge at 236 + 8 + 1 + 12 = 257 (side column, pane margin, edge, pane padding). K3 splits
+through the palette (Ctrl+Shift+P, "Split right") in both windows. M1: the input gives back 63..75 px (its 75 less the
+pane's bottom padding of 12 it replaces) of 18 px rows, so classic has 3..5 more rows. K4 reads the window's control
+record (scripts/window-chrome/RECORD.md) instead of the screen, as Marc's Y42 B decided it: the main window's segment
+"Agent" is clicked at its box's centre and within 3 s the command-input landmark's "mode" is "agent" (the input is the
+agent's prompt box); N1 runs then. A click on "Shell" gives "shell" again within 2 s. The picker keeps its key:
+Ctrl+Shift+G gives, within 3 s, an "agent-picker" screen with rows and a popover whose opener pane is the focused pane,
+and after Escape, within 2 s, the picker's screen lists no rows. Before Y42 B the Agent click opened the picker; K4
+follows that change of the spec and checks no less (the picker is still checked, through its key, and the fault below
+still fails K4). Moved: M2 (Settings) to G4. Planted faults: colours (expects `wc` as a string), ghost (Left instead of
+Right in G1), aside (the logger is told to quit before the keys are sent in R1), complete (C1 runs from ~ instead of
+~/alpha), idle (one key typed inside I1's quiet window), classic (M1's window is started with command_input "editor"),
+agent (K4 clicks "Shell", not "Agent").
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -147,7 +154,10 @@ _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml',
 config_xml = _config_xml_util.module_from_spec(_config_xml_spec)
 _config_xml_spec.loader.exec_module(config_xml)  # config.xml writer and reader shared by the gate harnesses
 
-ROOT = Path(os.environ.get('BOLTTY_Q2_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-q2-gate-run')
+# The run's work folder: $BOLTTY_Q2_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_Q2_WORK', 'q2')
 os.environ['BOLTTY_Q1_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('q1', Path(__file__).with_name('gate-q1-look.py'))
 q1 = importlib.util.module_from_spec(spec)
@@ -162,8 +172,8 @@ W, H = 1400, 900
 BG, LINE, STATUS_TOP = (17, 17, 17), (41, 41, 41), 874
 E = '\x1b'
 THEME = json.loads((REPO / 'assets/themes/graphite-dark.json').read_text())
-# Today's window: the hairline 787..803, chips filled, 32 px tall, left at 258; classic gives back 2..4 rows.
-HAIR_RANGE, CHIP_H, CHIP_LEFT, CLASSIC_ROWS = (787, 803), 32, 258, (2, 3, 4)
+# Today's window: the hairline 788..803, chips filled, 32 px tall, left at 258; classic gives back 2..4 rows.
+HAIR_RANGE, CHIP_H, CHIP_LEFT, CLASSIC_ROWS = (788, 803), 32, 258, (2, 3, 4)
 GPUI = t2.gate_app.override() is not None
 if GPUI:
     # boltty-gpui: the theme file's background and border role, the rulebook's heights, steps and padding (see the
@@ -172,7 +182,7 @@ if GPUI:
     _bg = tuple(int(THEME['colors']['background'][i:i + 2], 16) for i in (1, 3, 5))
     _white = lambda a: tuple(round(c + a * (255 - c)) for c in _bg)
     _px = lambda group, name: _tokens[group][name]['px']
-    _cell_h = t2.gate_app.gpui_cell('IBM Plex Mono', 11, 1.25)[1]
+    _cell_h = t2.gate_app.gpui_cell('JetBrains Mono', 11, 1.25)[1]
     BG, LINE = _bg, _white(_tokens['pane']['border_alpha']['value'])
     STATUS_TOP = H - _px('heights', 'h_status')
     _inside_bottom = STATUS_TOP - _px('pane', 'margin') - 1
@@ -880,6 +890,26 @@ def record_screen(win, name):
     return found
 
 
+def record_landmark(win, name, index=0):
+    """The latest landmark line NAME (at INDEX) in the window's control record, or None; a line still being written
+    is skipped."""
+    text = win.record.read_text() if win.record.exists() else ''
+    lines = text.splitlines()
+    if lines and not text.endswith('\n'):
+        lines = lines[:-1]
+    found = None
+    for line in lines:
+        if f'"{name}"' in line:
+            value = json.loads(line)
+            if value.get('record') == 'landmark' and value.get('name') == name and value.get('index', 0) == index:
+                found = value
+    return found
+
+
+def input_mode(win):
+    return (record_landmark(win, 'command-input') or {}).get('mode')
+
+
 def agent_step_gpui(win):
     """K4 on boltty-gpui, from the control record (see the docstring)."""
     label = 'Shell' if FAULT == 'agent' else 'Agent'
@@ -888,14 +918,22 @@ def agent_step_gpui(win):
                     f'K4 the Shell | Agent switch\'s "{label}" segment in the record', 3)
     x, y, w, h = segment['box']
     win.click(x + w // 2, y + h // 2)
-    picker = lambda: (s if (s := record_screen(win, 'agent-picker')) and s.get('controls') else None)
-    opened = until(picker, 'K4 "Agent" opens the agent picker (its rows in the record)', 3)
-    pane = (opened.get('popover') or {}).get('opener_pane')
-    require(pane == win.tab, f'K4 the picker opens from the clicked pane {win.tab} (observed {pane})')
+    until(lambda: input_mode(win) == 'agent', 'K4 "Agent" puts the input in Agent mode (command-input mode "agent")', 3)
     no_network(win)
+    shell = next((c for c in (record_screen(win, 'main-window') or {}).get('controls', [])
+                  if c['kind'] == 'segment' and c['label'] == 'Shell'), None)
+    require(shell is not None, 'K4 the Shell segment in the record')
+    x, y, w, h = shell['box']
+    win.click(x + w // 2, y + h // 2)
+    until(lambda: input_mode(win) == 'shell', 'K4 "Shell" puts the input back in Shell mode', 2)
+    win.key('ctrl+shift+g')
+    picker = lambda: (s if (s := record_screen(win, 'agent-picker')) and s.get('controls') else None)
+    opened = until(picker, 'K4 Ctrl+Shift+G opens the agent picker (its rows in the record)', 3)
+    pane = (opened.get('popover') or {}).get('opener_pane')
+    require(pane == win.tab, f'K4 the picker opens from the focused pane {win.tab} (observed {pane})')
     win.key('Escape')
     until(lambda: not picker(), 'K4 Escape closes the agent picker', 2)
-    print('ok: K4 N1 agent picker, no network')
+    print('ok: K4 N1 Agent mode and agent picker, no network')
 
 
 def no_network(win):

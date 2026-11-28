@@ -7,8 +7,8 @@ Usage: gate-q4-blocks.py [--fault fail|select|alt|naive|idle|classic|osc]
 A fault changes the run's input on purpose; a correct build must then FAIL.
 
 Harness: the Q2 gate's window (scripts/gate-q2-input.py Win, itself the Q1 and T2 harness: start_xvfb from :100 up),
-a real Boltty window on a private Xvfb display, 1400 x 900 px at scale 1, software Vulkan, IBM Plex Mono 11 pt at
-cell_height_scale 1.25 (9 x 26 px cells [P]), cursor blink off, theme Graphite dark, TZ=UTC, the tools panel on,
+a real Boltty window on a private Xvfb display, 1400 x 900 px at scale 1, software Vulkan, JetBrains Mono 11 pt at
+cell_height_scale 1.25 (9 x 25 px cells [P]), cursor blink off, theme Graphite dark, TZ=UTC, the tools panel on,
 command_input "editor" and block_style "quiet" (the defaults). The shell is real bash (SHELL=/bin/bash) with Boltty's
 own OSC 133 integration; the gate's ~/.bashrc sources /etc/bashrc, puts ~/bin first on PATH, sets PS1='$ ' and
 cd's to ~/alpha. Screenshots leave out the pointer. Commands are typed into the command input with xdotool and run
@@ -34,7 +34,10 @@ below the last output row, the hairline in that gap and none above the first blo
 the bold command, 12 px meta text (the window's text floor wins over the mockup's 10.5 px), no gaps on the
 alternate screen, in classic command_input or without OSC 133 ("the plain grid exactly as today"), the mouse maps
 through the gaps, scrolling keeps the gaps, the sticky line still works, 0 idle frames. Bash semantics for echo and
-$?. [P] the T2 gate's Ptyxis/VTE cell measurement, 9 x 26 px. [T] assets/themes/graphite-dark.json: background
+$?. [P] the T2 gate's Ptyxis/VTE cell rule, 9 x 25 px for JetBrains Mono 11 (JetBrains Mono, which Boltty bundles,
+replaced IBM Plex Mono on 2026-11-26: Plex is not installed on the build machine, so the windows fell back to another
+face and the cell checks measured that one. Every row
+figure below is in 25 px rows; with Plex they were 26). [T] assets/themes/graphite-dark.json: background
 #111111 (17,17,17), border #ffffff1a over it (41,41,41) (the mockup's --g-line .08 over #111111 is (36,36,36):
 the tolerance 5 takes both), err #ec8a7c (236,138,124). [X] xterm ctlseqs: SGR mouse (1000 + 1006) press
 ESC[<0;col;rowM, release ESC[<0;col;rowm, 1-based cells of the program's screen; DSR 6 answers ESC[row;colR.
@@ -43,11 +46,11 @@ trailing blanks of each row dropped; Shift with no mouse mode is a plain selecti
 [Q1] the Q1 gate G1: today's grid origin y is 42..70 (title bar 38 px [M], no pane header).
 The failed hairline rgba(236,138,124,.45) over #111111 is (116,72,65) [M, T].
 
-Arithmetic fixed before the work. bottom(Kn) = the pixel row under Kn's output cell (its top + 26); cmd(Kn) = Kn's
-output cell top - 26. Between two blocks: 11 px [M padding-bottom] + 1 px hairline [M border-top] + 9 px
+Arithmetic fixed before the work. bottom(Kn) = the pixel row under Kn's output cell (its top + 25); cmd(Kn) = Kn's
+output cell top - 25. Between two blocks: 11 px [M padding-bottom] + 1 px hairline [M border-top] + 9 px
 [M padding-top] + the meta row + 2 px [M margin-bottom]. The meta row holds 12 px text [B]: its height is 16-23 px
-(line box 1.33-1.92 em; the mockup's own .blocks line-height 1.55 gives 18.6 px, the cell's 26 / 14.7 px = 1.77
-gives 21.3 px). So cmd(Kn+1) - bottom(Kn) is 11 + 1 + 9 + 16..23 + 2 = 39..46 px.
+(line box 1.33-1.92 em; the mockup's own .blocks line-height 1.55 gives 18.6 px, the cell's 25 / 14.7 px = 1.70
+gives 20.5 px). So cmd(Kn+1) - bottom(Kn) is 11 + 1 + 9 + 16..23 + 2 = 39..46 px.
 
 Expected results:
   G1 no hairline above the first block: no pixel row from y 39 to cmd(K1) has >= 90 % of x 300..1300 (step 3)
@@ -78,8 +81,8 @@ Expected results:
      makes PRIMARY exactly "two\\nmark y 0 2.3 kiwi lemon mango\\n  kiwi lemon" [V, B]: the meta row and the gaps add
      nothing. S2 a double-click in column 10 of K3's output row makes PRIMARY "lemon".
   A1 alternate screen: the mouse gate's PROG with ESC[?1049h paints magenta cells at (1,2), (1,9), (1,20) over the
-     blocks: exactly three magenta cells, tops 182 and 468 px below the first (7 and 18 rows of 26 px, +-1), the
-     grid origin (first top - 26) in 42..70 [Q1], and no hairline row (G1's rule) from y 39 to the last cell.
+     blocks: exactly three magenta cells, tops 175 and 450 px below the first (7 and 18 rows of 25 px, +-1), the
+     grid origin (first top - 25) in 42..70 [Q1], and no hairline row (G1's rule) from y 39 to the last cell.
   R1 mouse reporting below a gap: ~/bin/mrep turns on 1000 + 1006, asks DSR 6 for its row R, paints a green cell at
      column 1 of row R and logs what it reads. A click 4 px into column 5 at the green cell's middle sends exactly
      ESC[<0;5;RM ESC[<0;5;Rm; a click 4 px into column 10 at the middle of K3's output cell row sends exactly
@@ -95,10 +98,10 @@ Expected results:
      y 38..84 at the pane top reads "stickyjob" and "running N s"; 3 s later N is 2-5 higher; 2-8 frames in those
      4 s; after the block ends "running" is gone and 0 idle frames (T2).
   C1 classic: a window with command_input "classic" (bash, PS1 '$ '), K1..K3 typed at bash's own prompt: the three
-     output cells' tops are exactly 52 and 104 px below the first (+-1, rows 2, 4, 6 of 26 px), the grid origin
-     (first top - 26) in 42..70; and the three OSC 133 blocks exist (list_blocks, K2 exit 3).
+     output cells' tops are exactly 50 and 100 px below the first (+-1, rows 2, 4, 6 of 25 px), the grid origin
+     (first top - 25) in 42..70; and the three OSC 133 blocks exist (list_blocks, K2 exit 3).
   N1 without OSC 133: a window whose shell is the Q2 gate's minish (no OSC 133), editor mode: the same three
-     commands give output cells 52 and 104 px apart (+-1), origin in 42..70; list_blocks has no block.
+     commands give output cells 50 and 100 px apart (+-1), origin in 42..70; list_blocks has no block.
 On boltty-gpui (BOLTTY_BIN, G2): the same checks and arithmetic on its cell (8.8 x 18 px, from the font file) and its
 colours: background #141414, dividers foreground 8 % (38,38,38) and err 50 % (126,73,73) over it, err #e97e7e (the
 Graphite dark theme file and the rulebook's "block" tokens). Its meta text is the rulebook's text_meta, 10 px (Marc
@@ -107,13 +110,16 @@ Nothing here checks a shadow under the sticky line; boltty-gpui draws none (the 
 things only).
 Planted faults: fail (K2 exits 0, so no red hairline), select (the drag ends in column 6, "kiwi"), alt (the
 alternate-screen program is not started, so the blocks' own cells are measured), naive (R1 clicks at the y a grid
-without gaps would have: cmd(K1) + (row - 1) x 26 + 13), idle (a running "sleep 20" during I1), classic (C1's window
+without gaps would have: cmd(K1) + (row - 1) x 25 + 12), idle (a running "sleep 20" during I1), classic (C1's window
 is started with command_input "editor"), osc (N1's window runs bash with Boltty's OSC 133 instead of minish).
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_Q4_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-q4-gate-run')
+# The run's work folder: $BOLTTY_Q4_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_Q4_WORK', 'q4')
 os.environ['BOLTTY_Q2_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 _argv = sys.argv
@@ -129,14 +135,14 @@ W, H = 1400, 900
 RIGHT, RIGHT_INSET = W, 18
 BG, LINE_BG, FAIL_LINE, ERR = (17, 17, 17), (41, 41, 41), (116, 72, 65), (236, 138, 124)
 MAG, CYAN, YEL, GRN = (255, 0, 255), (0, 255, 255), (255, 255, 0), (0, 255, 0)
-CW, CH = 9, 26
+CW, CH = 9, 25
 # The last row above the pane's text area: today's window ends its 38 px title bar there [M].
 TOP = 38
 GPUI = t2.gate_app.override() is not None
 if GPUI:
-    # boltty-gpui's cell for the same config (IBM Plex Mono 11 pt, cell_height_scale 1.25), from the font file:
+    # boltty-gpui's cell for the same config (JetBrains Mono 11 pt, cell_height_scale 1.25), from the bundled font file:
     # 8.8 x 18 px (its line height is the font size x the scale; today's window scales the font's natural height).
-    CW, CH = t2.gate_app.gpui_cell('IBM Plex Mono', 11, 1.25)
+    CW, CH = t2.gate_app.gpui_cell('JetBrains Mono', 11, 1.25)
     # Its colours: the Graphite dark theme it draws with (the terminal takes the theme's background) and the
     # rulebook's dividers, foreground at 8 % and err at 50 % over the background (rulebook-tokens.json "block").
     _theme = json.loads((q2.REPO / 'assets/themes/graphite-dark.json').read_text())['colors']

@@ -143,7 +143,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"1.8.0-dev.30","executable":"64768:1234567"},"row_delta":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"1.8.0-dev.31","executable":"64768:1234567"},"row_delta":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -176,7 +176,11 @@ agents, command drivers, the last 20 metadata-only events, human `recent` activi
 program other than the pane's shell has the terminal) and `questions` (the open questions of v4 `ask`, oldest
 first: `question_id`, `tab_id`, masked `text`, `options`; empty in Post-AI mode). The owner answers one with
 `{"v":3,"op":"question_answer","question_id":N,"option":NAME}`; an unknown or answered question is `not_found`,
-an option the question does not offer `invalid_request`.
+an option the question does not offer `invalid_request`. Owner `agent_look` (no arguments) sums up every pane's
+agent session, cheap enough for the window to ask four times a second: `{"sessions": [{tab_id, name (the pane's
+agent tool, or null), pid, running, waiting (a permission request waits), turn (a prompt not yet answered by the
+end of a turn, the agent running), turn_ends, stopped, exit (null or the exit code), edits: [{title, added,
+removed}]}]}`.
 `recent` is a separate owner-only history of up to 20 command-run, command-finished,
 agent-connected and pane-closed records; output/readiness notifications cannot evict
 it. Its sequence numbers are not v4 event cursors. Command text is masked. Windows

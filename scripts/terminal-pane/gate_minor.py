@@ -83,12 +83,22 @@ Programs' own notifications (Marc's Y32, "a notification"):
         Neither notice holds the plain value.
      g  a second window with <notify_after_seconds>0</notify_after_seconds>: `printf '\\e]9;n12-quiet\\a'` gives
         "waiting" within 2 s and no notice for 3 s (the setting turns desktop notices off, not the tab's state).
+  N13 missing-font. A window whose config has font_family "No Such Mono Gate" (installed nowhere) and one with
+     "JetBrains Mono" (bundled), both with font_size 16 (px, the window's default, written out so the value does not
+     rest on it): the first prints, on its error
+     output, exactly the sentence `font_family "No Such Mono Gate" is not installed, so the terminal uses JetBrains
+     Mono; install that font, or choose an installed one in Settings > Appearance`, and within 5 s its status line's
+     notice (landmark "notice", as N9 reads it) holds that sentence; the second prints no "is not installed". Both
+     panes' cell width (the pane-text landmark's width over the screen's column count, both whole device px) is
+     JetBrains Mono's, 9.6 px at 16 px (its advance 600 per 1000 em; boltty_gate_app.gpui_cell at 12 pt, from the
+     bundled font file), each within 0.05 px.
 
 Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature, see control_record.rs), each failing its check:
   chips-overflow N1, sticky-wrong-block N2, meta-overflow N3, settings-moves N4, middle-click-dead N5,
   startup-error-hidden N6, two-panes-at-start N7, idle-needs-you N8, config-error-no-fix N9, palette-drops-find N10,
-  shell-cleanup-ignores-use N11, program-notice-ignored N12.
+  shell-cleanup-ignores-use N11, program-notice-ignored N12, missing-font-kept N13 (no sentence, and the system's
+  fallback face instead of JetBrains Mono).
 """
 
 import fcntl
@@ -201,6 +211,7 @@ NAMES = {
     "N10": "palette-shortcuts",
     "N11": "shell-folder-cleanup",
     "N12": "program-notice",
+    "N13": "missing-font",
 }
 
 results = {}
@@ -1133,6 +1144,74 @@ def run_window(number, step, config=None):
             check(number, False, f"stopped: {error!r}")
 
 
+MISSING_FAMILY = "No Such Mono Gate"
+MISSING_SENTENCE = (
+    f'font_family "{MISSING_FAMILY}" is not installed, so the terminal uses JetBrains Mono; install that font, or '
+    "choose an installed one in Settings > Appearance"
+)
+NOTICE_SECONDS_N13 = 5
+
+
+def font_window(family):
+    """(stderr, the notice's text or "", the cell width in device px) of a window whose font_family is `family`."""
+    seen = {}
+
+    def step(win):
+        pane = win.pane_of(0)
+        box = until(
+            lambda: win.landmark_box("pane-text", 0), "the pane-text landmark", 10
+        )
+        cols = win.owner.call(
+            4, "screen", tab_id=pane, history_offset=0, history_limit=1
+        )["cols"]
+        seen["cell"] = box[2] / cols if cols else 0.0
+
+        def notice():
+            line = win.landmark_lines("notice").get(0) or {}
+            return line.get("text") or ""
+
+        if family == MISSING_FAMILY:
+            wait_for(lambda: MISSING_SENTENCE in notice(), NOTICE_SECONDS_N13)
+        seen["notice"] = notice()
+        seen["stderr"] = win.errors()
+
+    config = config_writer(
+        extra=f"  <font_family>{family}</font_family>\n  <font_size>16</font_size>\n"
+    )
+    if not with_window(config, step):
+        raise Fail(f"the window with font_family {family!r} did not start")
+    return seen["stderr"], seen["notice"], seen["cell"]
+
+
+def missing_font():
+    sys.path.insert(0, str(HERE.parent))
+    from boltty_gate_app import gpui_cell
+
+    want = gpui_cell("JetBrains Mono", 12, 1.0)[0]  # 12 pt = 16 px
+    problems = []
+    said, notice, cell = font_window(MISSING_FAMILY)
+    if MISSING_SENTENCE not in said:
+        problems.append(
+            f"the window's error output lacks the sentence (it says {said.strip()[-200:]!r})"
+        )
+    if MISSING_SENTENCE not in notice:
+        problems.append(f"the status line's notice is {notice!r}, not the sentence")
+    if abs(cell - want) > 0.05:
+        problems.append(
+            f"with {MISSING_FAMILY!r} the cell is {cell:.3f} px, JetBrains Mono's is {want:.3f}"
+        )
+    said_jb, _, cell_jb = font_window("JetBrains Mono")
+    if "is not installed" in said_jb:
+        problems.append(
+            f"the JetBrains Mono window says a font is missing: {said_jb.strip()[-200:]!r}"
+        )
+    if abs(cell_jb - want) > 0.05:
+        problems.append(
+            f"the JetBrains Mono window's cell is {cell_jb:.3f} px, want {want:.3f}"
+        )
+    check("N13", not problems, "; ".join(problems))
+
+
 def main():
     side_tabs = config_writer(extra="  <tab_style>vertical</tab_style>\n")
     windows = {
@@ -1158,6 +1237,18 @@ def main():
         config_error_fix()
     if not ONLY or ONLY == "N11":
         shell_folder_cleanup()
+    if not ONLY or ONLY == "N13":
+        try:
+            missing_font()
+        except (
+            Fail,
+            KeyError,
+            IndexError,
+            TypeError,
+            ValueError,
+            ZeroDivisionError,
+        ) as error:
+            check("N13", False, f"stopped: {error!r}")
     if not ONLY or ONLY == "N12":
         try:
             program_notices()

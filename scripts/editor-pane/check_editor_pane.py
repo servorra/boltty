@@ -63,7 +63,11 @@ APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", "")))
 FAULT = arg("--fault")
 SPEED = "--speed" in ARGS
 KEEP = "--keep" in ARGS
-WORK = Path(os.environ.get("BOLTTY_EDITOR_WORK") or Path(os.environ.get("BOLTTY_GATE_TMP") or tempfile.gettempdir()) / "boltty-editor-gate-run")
+# The run's work folder: $BOLTTY_EDITOR_WORK, else a new one of its own (scripts/gate_work.py).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from gate_work import work_folder  # noqa: E402
+
+WORK = work_folder("BOLTTY_EDITOR_WORK", "editor")
 WIDE, TALL = 2000, 1000
 THEME = "graphite-dark"
 BASELINE = REPO / "scripts/terminal-pane/baseline.json"

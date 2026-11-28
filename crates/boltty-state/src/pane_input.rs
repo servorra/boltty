@@ -471,6 +471,17 @@ impl PaneInput {
         self.edit.text()
     }
 
+    /// Takes the text out for another use (an agent's task in Agent mode), leaving the input empty; None when empty.
+    pub fn take_text(&mut self) -> Option<String> {
+        let text = self.edit.text().to_owned();
+        if text.trim().is_empty() {
+            return None;
+        }
+        self.edit = LineEdit::default();
+        self.edited();
+        Some(text)
+    }
+
     /// Shift+Tab in a program: the text to hand to it as typed, without Enter, so its own completion and editing take
     /// over the line; the input is left empty. None when there is no text or it cannot be sent.
     pub fn hand_over(&mut self) -> Option<Vec<u8>> {

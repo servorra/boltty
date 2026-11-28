@@ -147,7 +147,7 @@ impl MainWindow {
                 window.focus(&handle, cx);
                 paste_pane.update(cx, |pane, cx| pane.paste_primary(cx));
             })
-            .child(self.chips_row(id, place, &chips, &shown.view, dim, window, cx))
+            .child(self.chips_row(id, place, &chips, &shown, dim, window, cx))
             .child(
                 div()
                     .flex()
@@ -171,6 +171,8 @@ impl MainWindow {
                     .child(div().flex_1().min_w_0().overflow_hidden().child(line)),
             )
             .child(Self::measure_bar(&measured));
+        // Before any pane has had the keyboard, the first pane's input speaks for the window.
+        let primary = primary || (place == 0 && !self.panes.values().any(|(pane, _)| pane.read(cx).is_primary()));
         let bar = if primary { bar.child(self.input_landmark(&shown)) } else { bar };
         let listed = shown.view.popup.is_some() && shown.aside.is_none();
         self.follow_completion_list(id, listed, focused, &measured, window, cx);
@@ -192,6 +194,8 @@ impl MainWindow {
         fields.insert("aside".into(), aside.map_or(serde_json::Value::Null, |a| serde_json::Value::String(a.into())));
         fields.insert("text".into(), serde_json::Value::String(text.join("\n")));
         fields.insert("ghost".into(), serde_json::Value::String(shown.view.ghost.clone()));
+        let agent = shown.agent && self.agent_mode_offered();
+        fields.insert("mode".into(), serde_json::Value::String(if agent { "agent" } else { "shell" }.into()));
         div()
             .absolute()
             .inset_0()
@@ -210,12 +214,13 @@ impl MainWindow {
         id: &str,
         place: u32,
         chips: &Chips,
-        view: &View,
+        shown: &crate::pane::InputShown,
         dim: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let base = INPUT_IDS + place * 10;
+        let view = &shown.view;
         let mut row = div()
             .flex()
             .items_center()
@@ -279,20 +284,34 @@ impl MainWindow {
             );
         }
         row = row.child(div().flex_1());
-        if !self.post_ai {
-            // Shell | Agent: the pane is a shell; Agent opens the agent picker to start one beside it.
+        let agent = shown.agent && self.agent_mode_offered();
+        if agent && let Some(tool) = self.agent_tool_name(shown.agent_tool) {
+            // The agent Enter starts; a click on it takes the next configured tool.
+            let entity = self.panes.get(id).map(|(entity, ..)| entity.clone());
+            let count = self.agent_tool_count();
+            let chip = Control::new(Kind::Chip, base + 3, tool)
+                .group(Group::horizontal("agent-chip"))
+                .icon(Icon::Agent)
+                .on_click(move |_, cx| {
+                    if let Some(entity) = &entity {
+                        entity.update(cx, |pane, cx| pane.next_agent_tool(count, cx));
+                    }
+                });
+            row = row.child(self.kit.build(SCREEN, chip, window, cx));
+        }
+        if self.agent_mode_offered() {
+            // Shell | Agent (Y42 B): in Agent mode the input takes an agent's task and Enter starts it.
             let segments = [(base + 1, "Shell"), (base + 2, "Agent")];
-            let (this, pane) = (cx.entity(), id.to_owned());
+            let entity = self.panes.get(id).map(|(entity, ..)| entity.clone());
             let switcher = Switcher {
                 group: Group::horizontal("command-mode"),
                 segments: &segments,
-                selected: 0,
+                selected: usize::from(agent),
                 choose: Rc::new(move |index, window, cx: &mut App| {
-                    if index == 1 {
-                        let pane = pane.clone();
-                        this.update(cx, |this, cx| {
-                            this.agent_segment_chosen(base + 2, pane, window, cx);
-                        });
+                    if let Some(entity) = &entity {
+                        entity.update(cx, |pane, cx| pane.set_agent_mode(index == 1, cx));
+                        let handle = entity.read(cx).focus_handle().clone();
+                        window.focus(&handle, cx);
                     }
                 }),
             };
@@ -348,16 +367,29 @@ impl MainWindow {
                     let text = width - 2.0 * t::PANE_PADDING - t::SPACE_8 - cell_width;
                     ((text / cell_width).floor() as usize).max(1)
                 });
-        let left = view.caret.1.saturating_sub(columns - 1);
+        // Cells are counted as the grid counts them (`cells_of`), so wide characters scroll and click as drawn.
+        let caret_line: Vec<char> = view.lines.get(view.caret.0).map_or(Vec::new(), |line| {
+            line.iter().map(|(ch, _, _)| *ch).collect()
+        });
+        let left = scroll_left(&caret_line, view.caret.1, columns);
+        let shown: Vec<Vec<char>> = view
+            .lines
+            .iter()
+            .skip(first)
+            .take(MAX_LINES)
+            .map(|line| line.iter().skip(left).map(|(ch, _, _)| *ch).collect())
+            .collect();
         let measured: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let keep = Rc::clone(&measured);
-        // The text's line and column under a point, from the box measured as the text was drawn.
+        // The text's line and column under a point, from the box measured as the text was drawn: the character
+        // whose cell starts at the cell boundary nearest the point.
         let place = Rc::new(move |position: gpui::Point<Pixels>| {
             let (bounds, (width, height)) = (measured.get()?, cell?);
             let at = position - bounds.origin;
-            let line = first + (f32::from(at.y) / height).max(0.0) as usize;
-            let col = left + (f32::from(at.x) / width).round().max(0.0) as usize;
-            Some((line, col))
+            let row = (f32::from(at.y) / height).max(0.0) as usize;
+            let boundary = (f32::from(at.x) / width).round().max(0.0) as usize;
+            let chars = shown.get(row).map_or(&[][..], Vec::as_slice);
+            Some((first + row, left + column_at(chars, boundary)))
         });
         let (press_pane, drag_pane) = (pane.clone(), pane.clone());
         let drag_place = Rc::clone(&place);
@@ -392,19 +424,24 @@ impl MainWindow {
         for (index, line) in view.lines.iter().enumerate().skip(first).take(MAX_LINES) {
             let caret = (focused && view.caret.0 == index).then_some(view.caret.1 - left);
             let ghost = (index == last_line).then_some(view.ghost.as_str());
-            lines = lines.child(self.text_line(line.get(left..).unwrap_or_default(), caret, ghost));
+            let cell_width = cell.map(|(width, _)| width);
+            lines = lines.child(self.text_line(line.get(left..).unwrap_or_default(), caret, ghost, cell_width));
         }
         lines.into_any_element()
     }
 
-    /// One line of the input as a single shaped text, so every character sits on the terminal font's cell grid:
-    /// bash colours, the selection, the caret as a block over its character, and the ghost text after the line,
-    /// whose first character the caret covers when it rests at the end (as in today's input).
+    /// One line of the input on the terminal's cell grid: bash colours, the selection, the caret as a block over its
+    /// character, and the ghost text after the line, whose first character the caret covers when it rests at the end
+    /// (as in today's input). With the pane's cell width known, each character gets a cell of that width, as the grid
+    /// draws them, so a space is one cell whatever font the family falls back to (a family that is not installed
+    /// falls back to a proportional font, whose space is narrower); before the grid is measured the line is one
+    /// shaped text.
     fn text_line(
         &self,
         line: &[(char, Tok, bool)],
         caret: Option<usize>,
         ghost: Option<&str>,
+        cell_width: Option<f32>,
     ) -> AnyElement {
         let caret_look = HighlightStyle {
             color: Some(colour(self.palette.background)),
@@ -445,12 +482,50 @@ impl MainWindow {
         for ch in ghost {
             push(&mut text, ch, ghost_look);
         }
+        if let Some(width) = cell_width {
+            return self.cell_line(&text, &highlights, width);
+        }
         div()
             .flex()
             .h(px(self.line_height()))
             .items_center()
             .child(StyledText::new(text).with_highlights(highlights))
             .into_any_element()
+    }
+
+    /// `text` on cells of `width`, as the grid lays it out: each character in as many cells as `cells_of` gives it,
+    /// a zero-width one (a combining mark) joined to the character before; each in the colours of its highlight.
+    fn cell_line(&self, text: &str, highlights: &[(Range<usize>, HighlightStyle)], width: f32) -> AnyElement {
+        let mut cells: Vec<(String, usize, Option<HighlightStyle>)> = Vec::new();
+        for (at, ch) in text.char_indices() {
+            let span = cells_of(ch);
+            if span == 0 && let Some(last) = cells.last_mut() {
+                last.0.push(ch);
+                continue;
+            }
+            let look = highlights.iter().find(|(range, _)| range.contains(&at)).map(|(_, look)| *look);
+            cells.push((ch.to_string(), span.max(1), look));
+        }
+        let mut row = div().flex().h(px(self.line_height())).items_center();
+        for (glyph, span, look) in cells {
+            let mut cell = div()
+                .flex_none()
+                .flex()
+                .justify_center()
+                .items_center()
+                .w(px(width * span as f32))
+                .h_full()
+                .overflow_hidden()
+                .child(glyph);
+            if let Some(colour) = look.and_then(|look| look.color) {
+                cell = cell.text_color(colour);
+            }
+            if let Some(fill) = look.and_then(|look| look.background_color) {
+                cell = cell.bg(fill);
+            }
+            row = row.child(cell);
+        }
+        row.into_any_element()
     }
 
     fn token_colour(&self, tok: Tok) -> Hsla {
@@ -472,4 +547,63 @@ fn paint_rgb(rgb: [u8; 3], alpha: f32) -> Hsla {
     let mut colour = colour(rgb);
     colour.alpha *= alpha;
     colour
+}
+
+/// How many terminal cells a character takes, as the grid lays it out: unicode-width's width, 2 for wide characters
+/// and 0 for zero-width ones; a control character, which the input shows as a space, takes 1.
+fn cells_of(ch: char) -> usize {
+    unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1)
+}
+
+/// The first character to show so the caret (before character `caret` of `line`) sits in the last of `columns`
+/// cells at most: as many characters before it as fit, counted in cells.
+fn scroll_left(line: &[char], caret: usize, columns: usize) -> usize {
+    let mut left = caret.min(line.len());
+    let mut used = 1;
+    while left > 0 && used + cells_of(line[left - 1]) <= columns {
+        used += cells_of(line[left - 1]);
+        left -= 1;
+    }
+    left
+}
+
+/// The character of `chars` whose cell starts at cell boundary `boundary` or the first after it; the end of the line
+/// past its last character.
+fn column_at(chars: &[char], boundary: usize) -> usize {
+    let mut start = 0;
+    for (index, ch) in chars.iter().enumerate() {
+        if start >= boundary {
+            return index;
+        }
+        start += cells_of(*ch);
+    }
+    chars.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cells_of, column_at, scroll_left};
+
+    #[test]
+    fn characters_take_the_cells_the_grid_gives_them() {
+        // ASCII 1, CJK and emoji 2, a combining acute accent 0, a control shown as a space 1.
+        let widths: Vec<usize> = ['a', ' ', '漢', '😀', '\u{301}', '\u{7}'].iter().map(|c| cells_of(*c)).collect();
+        assert_eq!(widths, [1, 1, 2, 2, 0, 1]);
+    }
+
+    #[test]
+    fn a_click_finds_the_character_by_cells() {
+        let line: Vec<char> = "a漢b".chars().collect();
+        // Cells: a at 0, 漢 at 1-2, b at 3.
+        let found: Vec<usize> = (0..=5).map(|boundary| column_at(&line, boundary)).collect();
+        assert_eq!(found, [0, 1, 2, 2, 3, 3]);
+    }
+
+    #[test]
+    fn the_line_scrolls_by_cells() {
+        let line: Vec<char> = "漢漢漢漢".chars().collect();
+        // Caret after the 4 wide characters (8 cells) in 5 columns: 2 of them (4 cells) and the caret's cell fit.
+        assert_eq!(scroll_left(&line, 4, 5), 2);
+        assert_eq!(scroll_left(&line, 4, 100), 0);
+    }
 }

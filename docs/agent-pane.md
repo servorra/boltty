@@ -15,7 +15,11 @@ no keys or logins: it starts the tool you installed, the same as typing its name
   focused pane (the default) or a new tab: Tab, Left or Right switches it, or click it.
   The pane opens in the focused pane's folder.
 - The new pane runs your normal shell, and the tool's command is typed into it. When
-  the tool exits you are back at a prompt in the same pane.
+  the tool exits you are back at a prompt in the same pane. A tool with an `acp_command` instead starts in
+  Blocks: the session server runs that command as the pane's agent over the Agent Client Protocol.
+- The input under a pane starts one too: its **Agent** half of the Shell | Agent switch takes a task, Enter
+  starts the tool named in its chip in this pane with the task as its first prompt, Alt+Enter in a split
+  ([command input](terminal.md#command-input)).
 - Agent access is on for the new pane alone (`agent_pane_access`, default
   `read+run`). While the tool runs, the pane is drawn as an agent pane (amber edge and
   chip) and its title starts with the tool's name. Ctrl+Shift+Escape still revokes
@@ -25,6 +29,22 @@ no keys or logins: it starts the tool you installed, the same as typing its name
 - While the tool runs, a strip over the pane names it, with the pane's branch or folder and its state (working,
   needs you, done).
 - [Post-AI mode](post-ai.md) removes the button, the palette entries, the shortcut, the strip and the question bar.
+
+## Blocks
+
+A pane whose agent speaks the Agent Client Protocol shows **Blocks**: the agent's turn drawn by Boltty instead of
+its terminal screen. A strip over the pane names the tool, the pane's branch or folder and the agent's state, with a
+**Blocks | Terminal** switch.
+
+- One row for each prompt you sent and for each thing the agent wrote; a 30 px row for each tool it ran, which opens
+  to show its output; a card for each file it edited, with the diff; and a card for a permission request, with one
+  button per option the agent offers. An answered, cancelled or withdrawn request shrinks to one line.
+- Only a click on a card's button, or Enter or Space on the button that has the keyboard, answers the agent. A card
+  never takes the keyboard from the prompt box under the rows.
+- The prompt box holds several lines: Shift+Enter starts a new one, Enter sends. A prompt sent while the agent's turn
+  runs waits and goes out when the turn ends.
+- **Terminal** shows the whole transcript as plain text.
+- Post-AI mode shows the pane's terminal and nothing of the agent.
 
 ## Questions from an agent's permission hook
 

@@ -6,12 +6,12 @@ R2 Horizontal, R3 yes).
 Usage: gate-q1-look.py [--fault dots|rails|preview|exit|idle|tools]
 A fault changes the run's input on purpose; a correct build must then FAIL.
 
-Every check runs in a real Boltty window on a private Xvfb display from :100 up (the T2 harness's start_xvfb),
-1400 x 900 px at scale 1, software Vulkan, IBM Plex Mono 11 pt at cell_height_scale 1.25 (9 x 26 px cells, measured
-from Ptyxis/VTE in the T2 gate), cursor blink off, TZ=UTC, SHELL=/bin/sh. Screenshots leave out the pointer
-(ffmpeg -draw_mouse 0). The window starts with two stacked panes; the gate closes the second one first through the
-owner API, so every window below has one terminal pane unless a step adds more. Cell geometry is measured from two
-magenta cells (the mouse gate's Pane.measure), never assumed. Text on screen is read with tesseract.
+Every check runs in a real Boltty window on a private Xvfb display from :100 up (the T2 harness's start_xvfb), 1400 x
+900 px at scale 1, software Vulkan, JetBrains Mono 11 pt at cell_height_scale 1.25 (9 x 25 px cells, by the rule the T2
+gate measured from Ptyxis/VTE; see F1 there), cursor blink off, TZ=UTC, SHELL=/bin/sh. Screenshots leave out the pointer
+(ffmpeg -draw_mouse 0). The window starts with two stacked panes; the gate closes the second one first through the owner
+API, so every window below has one terminal pane unless a step adds more. Cell geometry is measured from two magenta
+cells (the mouse gate's Pane.measure), never assumed. Text on screen is read with tesseract.
 
 Interface fixed by this gate (config.xml settings; strings, as cursor_blink and agent_pane_access are):
   tab_style      "horizontal" (default, Marc's R2) | "vertical"
@@ -46,7 +46,11 @@ Interface fixed by this gate (config.xml settings; strings, as cursor_blink and 
   OSC 133 blocks: the gate prints the marks itself (A prompt, B command, C output, D;exit), as gate-menu K13 does.
 
 Expected results, fixed before the work. Sources: [M] the approved mockup's CSS (explicit px and colours),
-[T] assets/themes/*.json, [P] the T2 gate's Ptyxis/VTE cell measurement (9 x 26 px), [X] xterm/sh behaviour.
+[T] assets/themes/*.json, [P] the T2 gate's Ptyxis/VTE cell rule worked out for JetBrains Mono
+11 (9 x 25 px; it was 9 x 26 with IBM Plex Mono, whose natural height is 21 px to JetBrains Mono's 20), [X] xterm/sh
+behaviour. JetBrains Mono, which Boltty bundles,
+replaced IBM Plex Mono on 2026-11-26: Plex is not installed on the build machine, so the windows fell back to another
+face and the cell checks measured that one.
 Colours are Graphite dark [T]: sidebar #080808, background #111111, card #111111, muted #1f1f1f,
 border #ffffff1a (over #080808 = (33,33,33), over #111111 = (41,41,41)), ok #7cc48f, err #ec8a7c, agent #dfae74.
 Graphite err equals the mockup's --g-err, so the failed-block hairline rgba(236,138,124,.45) [M] over #111111 is
@@ -122,7 +126,8 @@ Graphite err equals the mockup's --g-err, so the failed-block hairline rgba(236,
      and no "rails" key, 26-27 more columns; On -> as before, still no "rails". Chip Recent -> tools
      ["files","agents"] and no "Recent" in the panel footer; again -> all three. Classic -> command_input
      "classic"; Editor -> default. Cards -> block_style "cards" and the block's pixels change; Quiet -> the same
-     pixels as before. Hide -> status_line "hide", exactly one more row (26 px = one 26 px cell), (700,890) is the
+     pixels as before. Hide -> status_line "hide", exactly one more row (the status line's 26 px hold one 25 px
+     row), (700,890) is the
      pane colour; Show -> rows as before.
   E2 0 frames from 1 s to 3 s after the last Settings click.
   K1 theme picker preview, from {"theme":"dark","theme_dark":"stone-dark","theme_light":"paper-light"}: Down
@@ -149,7 +154,10 @@ _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml',
 config_xml = _config_xml_util.module_from_spec(_config_xml_spec)
 _config_xml_spec.loader.exec_module(config_xml)  # config.xml writer and reader shared by the gate harnesses
 
-ROOT = Path(os.environ.get('BOLTTY_Q1_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-q1-gate-run')
+# The run's work folder: $BOLTTY_Q1_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_Q1_WORK', 'q1')
 os.environ['BOLTTY_MOUSE_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('gm', Path(__file__).with_name('gate-mouse.py'))
 gm = importlib.util.module_from_spec(spec)
@@ -165,7 +173,7 @@ OK, ERR, AGENT, FAIL_LINE = (124, 196, 143), (236, 138, 124), (223, 174, 116), (
 NAV_APPEARANCE = (410, 258)
 TAB_ON = (28, 28, 28)  # white at 8 % over the bar (8,8,8): 8 + 0.08 x 247 = 27.8 (Marc's Y1 2026-11-14)
 BASE = dict(restore_layout=False, startup_animation=False, history=False, animations=False, cursor_blink='off',
-            font_family='IBM Plex Mono', font_size_pt=11, cell_height_scale=1.25)
+            font_family='JetBrains Mono', font_size_pt=11, cell_height_scale=1.25)
 HARBOR = {'background': '#102030', 'foreground': '#d8dee9', 'cursor': '#f0f0f0',
           'ansi': ['#102030', '#d04040', '#40c060', '#e0c040', '#4080e0', '#a060c0', '#40b0b0', '#c0c0c0',
                    '#506070', '#e06060', '#60e080', '#f0d060', '#60a0f0', '#c080e0', '#60d0d0', '#f0f0f0']}
@@ -489,7 +497,7 @@ def make_tree(home):
 
 def geometry(win, p):
     x0, y0, cw, ch = p.geo
-    require(abs(cw - 9) <= .5 and abs(ch - 26) <= .5, f'setup: cells are 9 x 26 px (observed {cw:.2f} x {ch:.2f})')
+    require(abs(cw - 9) <= .5 and abs(ch - 25) <= .5, f'setup: cells are 9 x 25 px (observed {cw:.2f} x {ch:.2f})')
     info = win.info()
     require(abs(x0 - 258) <= 3, f'G1 grid origin x is 236 + 8 + 14 = 258 (observed {x0:.1f})')
     require(42 <= y0 <= 70, f'G1 grid origin y in 42..70, no 40 px pane header (observed {y0:.1f})')

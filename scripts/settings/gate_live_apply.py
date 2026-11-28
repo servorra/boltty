@@ -39,9 +39,11 @@ tool "Pi" running `pi`, a link to cat on the window's PATH, agent_pane_access re
   L9  notify-after       General, Notify after 2 (from 10): `sleep 1` gives no notice within 3 s of its end, then
                          `sleep 3` gives one within 2 s of its end. The notice is the main window's "notice" landmark
                          (a nonzero box). Before the change, `sleep 3` gives none.
-  L10 agent-access       Agents, New agent panes "Off": the pane's "Agent" segment, then Return in the picker, opens a
-                         new pane whose list_tabs entry has allow_agent false. Before the change the same steps give a
-                         pane with allow_agent true, so the steps are shown to work.
+  L10 agent-access       Agents, New agent panes "Off": Ctrl+Shift+G, then Return in the picker, opens a new pane whose
+                         list_tabs entry has allow_agent false. Before the change the same steps give a pane with
+                         allow_agent true, so the steps are shown to work. (The pane's Agent segment opened the
+                         picker until Marc's Y42 B; it now puts the input in Agent mode, and the picker keeps its key.
+                         L10 follows that change of the spec and checks no less.)
   L11 command-input      Appearance, Command input "Classic": no main-window control of group "command-mode" is
                          left, and the pane's grid has more rows.
 
@@ -527,21 +529,14 @@ def l9_notify(win, path):
 
 
 def start_agent(win):
-    """Clicks the first pane's Agent segment and takes the picker's first tool; returns the new pane's allow_agent,
-    or raises Fail."""
+    """Opens the agent picker with Ctrl+Shift+G and takes its first tool; returns the new pane's allow_agent, or raises
+    Fail."""
     before = set(tab_access(win))
-    agent = next(
-        (
-            c
-            for c in main_controls(win)
-            if c.get("group") == "command-mode" and c.get("label") == "Agent"
-        ),
-        None,
-    )
-    if agent is None:
-        raise Fail("no Agent segment on screen")
-    win.click_box(agent["box"])
-    time.sleep(0.5)
+    close_settings(win)
+    win.x("windowfocus", "--sync", win.wid)
+    win.key("ctrl+shift+g")
+    if not wait_for(lambda: (win.screen("agent-picker") or {}).get("controls"), LIVE_SECONDS):
+        raise Fail("Ctrl+Shift+G opened no agent picker")
     win.key("Return")
     try:
         new = until(

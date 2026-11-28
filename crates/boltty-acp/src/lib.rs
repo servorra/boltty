@@ -236,6 +236,11 @@ impl Client {
         sent.map_err(|error| error.to_string())
     }
 
+    /// Entry `index` of the transcript as it is now.
+    pub fn entry(&self, index: usize) -> Option<Entry> {
+        self.shared.lock().entries.get(index).cloned()
+    }
+
     /// The transcript so far.
     pub fn transcript(&self) -> Vec<Entry> {
         self.shared.lock().entries.clone()

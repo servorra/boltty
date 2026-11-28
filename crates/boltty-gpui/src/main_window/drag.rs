@@ -101,11 +101,21 @@ pub(super) fn ratio_at(
     f64::from(first / room)
 }
 
-/// The tab slot under the pointer: the last tab whose middle the pointer has passed, else the first.
-pub(super) fn slot_at(pointer: f32, tabs: &[Bounds<Pixels>]) -> usize {
+/// The slot the dragged tab (at `dragged`) takes for the pointer: one past every other tab whose middle the pointer
+/// has passed. The dragged tab's own middle does not count, so it swaps with a neighbour only once the pointer crosses
+/// that neighbour's middle, leftwards as rightwards; a small move either way leaves it where it is. The planted fault
+/// `tab-slot-own-middle` counts the dragged tab's own middle too, as the rule did before.
+pub(super) fn slot_at(pointer: f32, tabs: &[Bounds<Pixels>], dragged: usize, own_middle: bool) -> usize {
+    if own_middle {
+        return tabs
+            .iter()
+            .rposition(|tab| pointer >= f32::from(tab.origin.x + tab.size.width / 2.0))
+            .unwrap_or(0);
+    }
     tabs.iter()
-        .rposition(|tab| pointer >= f32::from(tab.origin.x + tab.size.width / 2.0))
-        .unwrap_or(0)
+        .enumerate()
+        .filter(|(index, tab)| *index != dragged && pointer >= f32::from(tab.origin.x + tab.size.width / 2.0))
+        .count()
 }
 
 /// The least room a subtree needs along an axis: its minimum cells, each pane's padding, and the dividers between panes.
@@ -286,7 +296,8 @@ impl MainWindow {
                 if !*moved {
                     return;
                 }
-                let slot = slot_at(pointer, &self.places.tabs.borrow());
+                let own_middle = self.kit.record().faults().tab_slot_own_middle();
+                let slot = slot_at(pointer, &self.places.tabs.borrow(), *at, own_middle);
                 if slot != *at && slot < self.workspace.groups.len() {
                     let focus = self.workspace.groups[active].focus.clone();
                     let group = self.workspace.groups.remove(*at);
@@ -385,11 +396,21 @@ mod tests {
     fn a_dragged_tab_takes_the_slot_whose_middle_it_passed() {
         let tab = |x: f32| Bounds::new(point(px(x), px(6.0)), size(px(80.0), px(28.0)));
         let tabs = [tab(8.0), tab(94.0), tab(180.0)];
-        // Middles at 48, 134, 220.
-        assert_eq!(slot_at(20.0, &tabs), 0);
-        assert_eq!(slot_at(133.0, &tabs), 0);
-        assert_eq!(slot_at(134.0, &tabs), 1);
-        assert_eq!(slot_at(500.0, &tabs), 2);
+        // Middles at 48, 134, 220. The middle tab, dragged: it stays in its slot until the pointer crosses a
+        // neighbour's middle, either way.
+        assert_eq!(slot_at(133.0, &tabs, 1, false), 1);
+        assert_eq!(slot_at(49.0, &tabs, 1, false), 1);
+        assert_eq!(slot_at(47.0, &tabs, 1, false), 0);
+        assert_eq!(slot_at(219.0, &tabs, 1, false), 1);
+        assert_eq!(slot_at(220.0, &tabs, 1, false), 2);
+        assert_eq!(slot_at(500.0, &tabs, 1, false), 2);
+        // The first tab dragged right, the last dragged left.
+        assert_eq!(slot_at(133.0, &tabs, 0, false), 0);
+        assert_eq!(slot_at(134.0, &tabs, 0, false), 1);
+        assert_eq!(slot_at(135.0, &tabs, 2, false), 2);
+        assert_eq!(slot_at(133.0, &tabs, 2, false), 1);
+        // The old rule (the planted fault): a move just left of the dragged tab's own middle already swaps it.
+        assert_eq!(slot_at(133.0, &tabs, 1, true), 0);
     }
 
     #[test]

@@ -502,7 +502,7 @@ impl MainWindow {
         list.into_any_element()
     }
 
-    fn section(&self, text: &str) -> AnyElement {
+    pub(super) fn section(&self, text: &str) -> AnyElement {
         div()
             .px(px(t::SPACE_8))
             .pt(px(t::SPACE_8))
@@ -541,6 +541,7 @@ impl MainWindow {
             }
             list = list.child(self.kit.build(SCREEN, control, window, cx));
         }
+        list = list.children(self.pane_agent_rows(window, cx));
         if !self.post_ai {
             list = list.child(self.section("Agent access"));
             for (index, (id, label, allowed)) in data.access.iter().enumerate() {
@@ -552,6 +553,10 @@ impl MainWindow {
                 )
                 .checked(allowed)
                 .on_click(move |_, cx| {
+                    // The planted fault `access-switch-noop`: the click changes nothing.
+                    if this.read(cx).kit.record().faults().access_switch_noop() {
+                        return;
+                    }
                     let id = id.clone();
                     this.update(cx, |this, cx| this.set_access(&id, !allowed, cx));
                 });

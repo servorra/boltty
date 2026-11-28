@@ -17,6 +17,8 @@ mod window_changes;
 mod readiness;
 #[path = "question.rs"]
 mod question;
+#[path = "agent_look.rs"]
+mod agent_look;
 use agent::optional_number;
 #[cfg(test)]
 #[path = "anchor_tests.rs"]
@@ -600,11 +602,15 @@ impl Engine {
             "clipboard_events" => &["tab_id", "write", "read"],
             "clipboard_reply" => &["tab_id", "request_id", "data"],
             "question_answer" => &["question_id", "option"],
+            "agent_look" => &[],
             _ => return Err(error("unknown_operation", "unknown operation")),
         };
         fields(args, allowed)?;
         if op == "question_answer" {
             return self.answer_question(args);
+        }
+        if op == "agent_look" {
+            return Ok(self.agent_look());
         }
         if op == "window_changes" {
             let after=number(args,"after",0,u64::MAX)?;

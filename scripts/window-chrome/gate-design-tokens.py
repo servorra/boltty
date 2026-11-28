@@ -24,7 +24,8 @@ named HIH, so the active tab's label is "HIH", all flat-topped capitals):
   title-bar-height   40 +-1   the top of the first pane's edge in the pixels, less the pane gap
   title-bar-landmark 40 +-1   the record's title-bar box
   tab-height         28 +-1   the active tab's fill, edge rows counted by their border
-  tab-radius          8 +-1   its corners, from the area missing in each corner
+  tab-radius          8 +-1   its corners, from the area missing in each corner (its fill and ring within 3 levels
+                              counting whole)
   status-height      32 +-1   rows from the bottom to the line above the status line, found in the pixels
   pane-radius        14 +-1   a circle fitted to the first pane's top-left corner
   pane-border-alpha   9 %     the pane's left edge pixel against the rulebook's border over background, +-3 levels
@@ -102,10 +103,9 @@ SOURCES = Path(
 APP = Path(
     arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
 )
-WORK = Path(
-    os.environ.get("BOLTTY_DESIGN_WORK")
-    or Path(os.environ.get("BOLTTY_GATE_TMP") or tempfile.gettempdir()) / "boltty-design-gate-run"
-)
+# The run's work folder: $BOLTTY_DESIGN_WORK, else a new one of its own made in main() (scripts/gate_work.py), so
+# a module that only imports this gate (editor-pane/check_loose_numbers.py) makes no folder.
+WORK = None
 CONFIG = dict(
     restore_layout=False,
     # One pane, as the screens are defined: a second startup pane (new_window_panes, default 2, checked by the c5
@@ -539,12 +539,17 @@ def window_checks(win, e):
         )
         want = e["controls"]["tab"]["height"]["device"]
         record("tab-height", abs(height - want) <= tol, f"{want:g}", height)
+        # The fill and its ring, each within PIXEL_TOLERANCE, count whole: the active tab's fill is only 7 % over the
+        # bar, so one level of rounding in it would otherwise count as 7 % of every pixel of the corner square missing
+        # (13.2 px read for a 12 px corner at scale 1.5, 2026-11-26), as tab-height already reads it.
         radius = pixels.corner_area_radius(
             a,
             [x, y, w, h],
             fill,
             container_grey,
             e["controls"]["tab"]["radius"]["device"],
+            ring,
+            PIXEL_TOLERANCE,
         )
         want = e["controls"]["tab"]["radius"]["device"]
         record("tab-radius", abs(radius - want) <= tol, f"{want:g}", f"{radius:.2f}")
@@ -1491,6 +1496,7 @@ def make_window(scale):
 
 
 def main():
+    global WORK
     if FAULT not in (None, *FAULTS):
         print(f"FAIL: unknown fault {FAULT}")
         sys.exit(1)
@@ -1502,6 +1508,10 @@ def main():
             if not shutil.which(tool):
                 record("setup", False, f"{tool} installed", "missing")
                 return
+        sys.path.insert(0, str(HERE.parent))
+        from gate_work import work_folder
+
+        WORK = work_folder("BOLTTY_DESIGN_WORK", "design")
         if WORK.exists():
             shutil.rmtree(WORK)
         WORK.mkdir(mode=0o700, parents=True)

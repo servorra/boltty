@@ -149,17 +149,83 @@ pub fn import_ptyxis_palette(text: &str) -> Result<serde_json::Value, String> {
         "cursor": hex("Cursor").or_else(|_| hex("Foreground"))?, "ansi": ansi}))
 }
 
-/// One agent tool: a display name and the command typed into the new pane's shell.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One agent tool: a display name and the command typed into the new pane's shell, and, for an agent that speaks the
+/// Agent Client Protocol (usually through an adapter the user installs), the command that starts it that way.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AgentTool {
     pub name: String,
     pub command: String,
+    /// With it set, the tool starts in Blocks: the session server runs this command as the pane's ACP agent.
+    pub acp_command: Option<String>,
+}
+
+impl AgentTool {
+    /// `acp_command` as the program and its arguments, split as a shell splits words: on blanks, with 'single' and
+    /// "double" quotes and backslash escapes, and nothing expanded. None without one, or when a quote is not closed.
+    pub fn acp_argv(&self) -> Option<Vec<String>> {
+        let command = self.acp_command.as_deref()?;
+        let (mut words, mut word, mut started) = (Vec::new(), String::new(), false);
+        let mut chars = command.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                ' ' | '\t' => {
+                    if started {
+                        words.push(std::mem::take(&mut word));
+                        started = false;
+                    }
+                }
+                '\'' => {
+                    started = true;
+                    loop {
+                        match chars.next()? {
+                            '\'' => break,
+                            c => word.push(c),
+                        }
+                    }
+                }
+                '"' => {
+                    started = true;
+                    loop {
+                        match chars.next()? {
+                            '"' => break,
+                            '\\' => word.push(chars.next()?),
+                            c => word.push(c),
+                        }
+                    }
+                }
+                '\\' => {
+                    started = true;
+                    word.push(chars.next()?);
+                }
+                c => {
+                    started = true;
+                    word.push(c);
+                }
+            }
+        }
+        if started {
+            words.push(word);
+        }
+        (!words.is_empty()).then_some(words)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn acp_commands_split_into_words() {
+    let tool = |command: &str| AgentTool { acp_command: Some(command.into()), ..AgentTool::default() };
+    assert_eq!(
+        tool(r#"npx  'my agent' --dir "a \"b\" c" x\ y"#).acp_argv().unwrap(),
+        ["npx", "my agent", "--dir", "a \"b\" c", "x y"]
+    );
+    assert_eq!(tool("agent 'open").acp_argv(), None);
+    assert_eq!(AgentTool::default().acp_argv(), None);
 }
 
 pub fn default_agents() -> Vec<AgentTool> {
     [("Claude Code", "claude"), ("Codex", "codex"), ("Pi", "pi")]
         .into_iter()
-        .map(|(name, command)| AgentTool { name: name.into(), command: command.into() })
+        .map(|(name, command)| AgentTool { name: name.into(), command: command.into(), acp_command: None })
         .collect()
 }
 
@@ -572,15 +638,17 @@ impl Config {
                         .ok_or("history_output_kib must be an integer between 1 and 65536")? as u32;
                 }
                 "agents" => {
-                    let list = value.as_array().ok_or("agents must be a list of {\"name\", \"command\"} objects")?;
+                    let list = value.as_array().ok_or("agents must be a list of {\"name\", \"command\", \"acp_command\"} objects")?;
                     if list.len() > 32 { return Err("agents holds at most 32 tools".into()); }
                     let mut agents = Vec::new();
                     for item in list {
-                        let entry = item.as_object().filter(|o| o.len() == 2 && o.contains_key("name") && o.contains_key("command"))
-                            .ok_or("each agents entry must have exactly \"name\" and \"command\"")?;
-                        let text = |field: &str| entry[field].as_str().map(str::trim).filter(|t| !t.is_empty() && t.len() <= 256 && !t.chars().any(char::is_control))
-                            .map(str::to_owned).ok_or_else(|| format!("agents {field} must be a nonempty string of at most 256 bytes without controls"));
-                        agents.push(AgentTool { name: text("name")?, command: text("command")? });
+                        let entry = item.as_object().filter(|o| o.contains_key("name") && o.contains_key("command")
+                                && o.keys().all(|k| matches!(k.as_str(), "name" | "command" | "acp_command")))
+                            .ok_or("each agents entry must have \"name\" and \"command\", and may have \"acp_command\" (the command that starts it over the Agent Client Protocol)")?;
+                        let text = |field: &str, most: usize| entry[field].as_str().map(str::trim).filter(|t| !t.is_empty() && t.len() <= most && !t.chars().any(char::is_control))
+                            .map(str::to_owned).ok_or_else(|| format!("agents {field} must be a nonempty string of at most {most} bytes without controls"));
+                        let acp_command = entry.contains_key("acp_command").then(|| text("acp_command", 4096)).transpose()?;
+                        agents.push(AgentTool { name: text("name", 256)?, command: text("command", 256)?, acp_command });
                     }
                     config.agents = agents;
                 }

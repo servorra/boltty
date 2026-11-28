@@ -23,6 +23,8 @@ pub enum Kind {
     Field,
     MenuItem,
     ListRow,
+    /// A tool row of an agent's turn (agent-view mockup's `.tool`): a row with its own edge, 30 high.
+    AgentRow,
     /// A search-and-pick list's row: the palette's results, the agent picker's tools.
     PaletteRow,
     Segment,
@@ -56,6 +58,7 @@ impl Kind {
             Kind::Field => "field",
             Kind::MenuItem => "menu-item",
             Kind::ListRow => "list-row",
+            Kind::AgentRow => "agent-row",
             Kind::PaletteRow => "palette-row",
             Kind::Segment => "segment",
             Kind::Slider => "slider",
@@ -76,6 +79,7 @@ impl Kind {
             Kind::Field => t::FIELD_HEIGHT,
             Kind::MenuItem => t::MENU_ITEM_HEIGHT,
             Kind::ListRow => t::ROW_HEIGHT,
+            Kind::AgentRow => t::AGENT_TOOL_ROW_HEIGHT,
             Kind::PaletteRow => t::PALETTE_ROW_HEIGHT,
             Kind::Segment => t::SEGMENT_HEIGHT,
             Kind::Slider => t::SLIDER_HEIGHT,
@@ -91,7 +95,7 @@ impl Kind {
             | Kind::IconButton => t::RADIUS_BUTTON,
             Kind::Tab => t::RADIUS_MEDIUM,
             Kind::Field => t::RADIUS_FIELD,
-            Kind::ListRow | Kind::PaletteRow => t::RADIUS_ROW,
+            Kind::ListRow | Kind::PaletteRow | Kind::AgentRow => t::RADIUS_ROW,
             Kind::Chip | Kind::MenuItem | Kind::IconButtonInline => t::RADIUS_SMALL,
             Kind::Segment => t::RADIUS_SEGMENT,
             Kind::Switch => t::RADIUS_SWITCH,
@@ -112,7 +116,7 @@ impl Kind {
 
     /// The icon's box: rows hold the row icon, everything else sits in a bar.
     pub fn icon_size(self) -> f32 {
-        if self.is_row() {
+        if self.is_row() && self != Kind::AgentRow {
             t::ICON_SIZE_ROW
         } else {
             t::ICON_SIZE_BAR
@@ -122,7 +126,10 @@ impl Kind {
     /// The rows of a menu or a list: their content starts at the left, and keyboard focus takes the hover fill too,
     /// so the keyboard's place reads the same as the pointer's.
     pub fn is_row(self) -> bool {
-        matches!(self, Kind::MenuItem | Kind::ListRow | Kind::PaletteRow)
+        matches!(
+            self,
+            Kind::MenuItem | Kind::ListRow | Kind::PaletteRow | Kind::AgentRow
+        )
     }
 
     /// Whether a pointer click gives the control the keyboard. Only a field (to type in) and a menu item or palette
@@ -260,6 +267,9 @@ pub fn border(kind: Kind, state: State, checked: Option<bool>, colors: &Colors) 
         Some(colors.ring)
     } else if kind == Kind::Tab && checked == Some(true) {
         Some(with_alpha(colors.foreground, t::ACTIVE_TAB_RING))
+    } else if kind == Kind::AgentRow {
+        // An agent's tool row keeps its edge in every state, in the border role.
+        Some(colors.border)
     } else if matches!(
         kind.look(),
         Look::Outlined | Look::Field | Look::Switch | Look::Slider
@@ -354,6 +364,7 @@ mod tests {
             (Kind::Field, "field", 32.0, 8.0),
             (Kind::MenuItem, "menu-item", 28.0, 6.0),
             (Kind::ListRow, "list-row", 24.0, 8.0),
+            (Kind::AgentRow, "agent-row", 30.0, 8.0),
             (Kind::PaletteRow, "palette-row", 36.0, 8.0),
             (Kind::Segment, "segment", 24.0, 6.0),
             (Kind::Slider, "slider", 24.0, 12.0),

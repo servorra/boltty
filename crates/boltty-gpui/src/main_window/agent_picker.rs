@@ -50,6 +50,11 @@ pub(super) struct AgentTools {
 }
 
 impl AgentTools {
+    /// The configured agent tools, after Settings changed them.
+    pub(super) fn set_tools(&mut self, tools: Vec<AgentTool>) {
+        self.tools = tools;
+    }
+
     pub(super) fn new(tools: Vec<AgentTool>, access: bool) -> Self {
         AgentTools {
             tools,
@@ -79,6 +84,9 @@ impl MainWindow {
         if action_for(chord) != Some(Action::ToggleAgentPicker) {
             return false;
         }
+        if self.kit.record().faults().picker_unbound() {
+            return true;
+        }
         if self.popover.screen() == Some(SCREEN_NAME) {
             self.close_popover(window, cx);
             return true;
@@ -99,24 +107,20 @@ impl MainWindow {
         true
     }
 
-    /// The Agent segment of pane `pane`'s Shell | Agent switch, control `segment`, opens the picker beside it.
-    pub(super) fn agent_segment_chosen(
-        &mut self,
-        segment: u32,
-        pane: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(opener) = Opener::control(&self.kit, SCREEN, segment) {
-            self.open_agent_picker(
-                Opener {
-                    pane: Some(pane),
-                    ..opener
-                },
-                window,
-                cx,
-            );
-        }
+    /// Whether the input offers Agent mode: not in Post-AI mode (the planted fault `postai-agent-mode` offers it
+    /// there too).
+    pub(super) fn agent_mode_offered(&self) -> bool {
+        !self.post_ai || self.kit.record().faults().postai_agent_mode()
+    }
+
+    /// The name of configured agent tool `index`.
+    pub(super) fn agent_tool_name(&self, index: usize) -> Option<String> {
+        self.agent_tools.tools.get(index).map(|tool| tool.name.clone())
+    }
+
+    /// How many agent tools the config has.
+    pub(super) fn agent_tool_count(&self) -> usize {
+        self.agent_tools.tools.len()
     }
 
     /// Opens the picker with every configured tool, the first installed one selected; nothing with --post-ai.
@@ -222,33 +226,38 @@ impl MainWindow {
         let Some(choice) = self.agent_tools.picker.pick(row) else {
             return;
         };
-        let tool = AgentTool {
-            name: choice.name.clone(),
-            command: choice.command.clone(),
-        };
+        // The configured tool itself, so a tool with acp_command starts in Blocks.
+        let tool = self
+            .agent_tools
+            .tools
+            .iter()
+            .find(|tool| tool.name == choice.name && tool.command == choice.command)
+            .cloned()
+            .unwrap_or_else(|| AgentTool {
+                name: choice.name.clone(),
+                command: choice.command.clone(),
+                acp_command: None,
+            });
         let new_tab = self.agent_tools.picker.new_tab();
         self.close_popover(window, cx);
         self.act(window, cx, |this, window, cx| {
-            this.start_agent(tool, new_tab, window, cx)
+            this.start_agent(tool, new_tab, None, window, cx)
         });
     }
 
-    /// Starts an agent tool in a split to the right of the focused pane, or in a new tab.
+    /// Starts an agent tool in a split to the right of the focused pane, or in a new tab, with `task` as its first
+    /// prompt when there is one. A tool with `acp_command` starts in Blocks (the session server runs it as the new
+    /// pane's ACP agent, in the focused pane's folder); any other has its command typed into the new pane's shell.
     fn start_agent(
         &mut self,
         tool: AgentTool,
         new_tab: bool,
+        task: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let path = std::env::var_os("PATH");
-        if !boltty::agent_launch::installed(&tool.command, path.as_deref()) {
-            return Err(format!(
-                "{} is not installed: {} is not on PATH",
-                tool.name,
-                boltty::agent_launch::program(&tool.command)
-            ));
-        }
+        check_installed(&tool)?;
+        let source = self.focused_pane(window, cx);
         self.agent_tools.pending = Some(tool.clone());
         let result = if new_tab {
             self.new_tab(window, cx)
@@ -257,9 +266,103 @@ impl MainWindow {
         };
         self.agent_tools.pending = None;
         if let Some(id) = self.agent_tools.opened.take() {
-            self.type_agent_command(id, tool, window, cx);
+            if tool.acp_command.is_some() {
+                self.start_acp_agent(id, source.unwrap_or_default(), tool, task, window, cx);
+            } else {
+                self.type_agent_command(id, with_task(tool, task.as_deref()), window, cx);
+            }
         }
         result
+    }
+
+    /// Enter in pane `pane`'s input in Agent mode: its agent tool starts with `text` as the task, in this pane, or in a
+    /// split to the right with Alt held (Y42 B). The planted faults `start-in-new-pane` and `alt-enter-same-pane` swap
+    /// the two.
+    pub(super) fn start_agent_from_input(
+        &mut self,
+        pane: &str,
+        text: String,
+        split: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.post_ai {
+            return;
+        }
+        let faults = self.kit.record().faults();
+        let split = if split { !faults.alt_enter_same_pane() } else { faults.start_in_new_pane() };
+        let Some(entity) = self.panes.get(pane).map(|(entity, ..)| entity.clone()) else {
+            return;
+        };
+        let index = entity.read(cx).input_shown().map_or(0, |shown| shown.agent_tool);
+        let Some(tool) = self.agent_tools.tools.get(index).cloned() else {
+            self.notice = Some("No agent tools in the config (\"agents\").".into());
+            cx.notify();
+            return;
+        };
+        entity.update(cx, |pane, cx| pane.set_agent_mode(false, cx));
+        let pane = pane.to_owned();
+        self.act(window, cx, move |this, window, cx| {
+            if split {
+                return this.start_agent(tool, false, Some(text), window, cx);
+            }
+            check_installed(&tool)?;
+            if tool.acp_command.is_some() {
+                this.start_acp_agent(pane.clone(), pane, tool, Some(text), window, cx);
+            } else {
+                this.type_agent_command(pane, with_task(tool, Some(&text)), window, cx);
+            }
+            Ok(())
+        });
+    }
+
+    /// Starts `tool`'s ACP command as pane `id`'s agent in pane `source`'s folder, then sends `task`, off the window's
+    /// thread. A failure shows in the status line.
+    fn start_acp_agent(
+        &mut self,
+        id: String,
+        source: String,
+        tool: AgentTool,
+        task: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let started = cx
+                .background_executor()
+                .spawn(async move {
+                    let argv = tool
+                        .acp_argv()
+                        .ok_or_else(|| format!("{}: its acp_command has a quote that is not closed", tool.name))?;
+                    let cwd = client
+                        .exchange(3, "terminal_cwd", &json!({"tab_id": source}))
+                        .ok()
+                        .and_then(|reply| reply["cwd"].as_str().map(str::to_owned))
+                        .or_else(|| boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned)))
+                        .unwrap_or_else(|| "/".into());
+                    client
+                        .exchange(3, "agent_tool_set", &json!({"tab_id": id, "name": tool.name}))
+                        .map_err(|e| e.to_string())?;
+                    client
+                        .exchange(4, "agent_start", &json!({"tab_id": id, "argv": argv, "cwd": cwd}))
+                        .map_err(|e| format!("{} did not start: {e}", tool.name))?;
+                    if let Some(task) = task {
+                        client
+                            .exchange(4, "agent_prompt", &json!({"tab_id": id, "text": task}))
+                            .map_err(|e| format!("{} did not get the task: {e}", tool.name))?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+            if let Err(message) = started {
+                let _ = this.update(cx, |this, cx| {
+                    this.notice = Some(message);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Types the tool's command into its new terminal once the shell has drawn its prompt, off the window's thread,
@@ -452,4 +555,26 @@ impl MainWindow {
             window,
         )
     }
+}
+
+/// Whether the tool's program (its ACP command's, when it has one) is installed.
+fn check_installed(tool: &AgentTool) -> Result<(), String> {
+    let command = tool.acp_command.as_deref().unwrap_or(&tool.command);
+    let path = std::env::var_os("PATH");
+    if boltty::agent_launch::installed(command, path.as_deref()) {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is not installed: {} is not on PATH",
+        tool.name,
+        boltty::agent_launch::program(command)
+    ))
+}
+
+/// A terminal agent's command with the task as its argument, quoted for the shell, as `claude "task"` takes it.
+fn with_task(mut tool: AgentTool, task: Option<&str>) -> AgentTool {
+    if let Some(task) = task {
+        tool.command = format!("{} '{}'", tool.command, task.replace('\'', "'\\''"));
+    }
+    tool
 }

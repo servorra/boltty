@@ -6,6 +6,9 @@ Usage: gate-menu.py [--fault copy|shift|link|reset|postai|over]
 A fault changes the run's input on purpose; the gate must then FAIL. `over` needs BOLTTY_BIN built with the
 control-faults feature: it plants the window's own fault that draws the menu over its opener.
 
+The windows use JetBrains Mono 11 pt (JetBrains Mono, which Boltty bundles, replaced IBM Plex Mono on 2026-11-26: Plex
+is not installed on the build machine, so the windows fell back to another face and the cell checks measured that one.)
+
 With BOLTTY_BIN the same stories run against that window (boltty-gpui), which also writes its control record
 (scripts/window-chrome/RECORD.md): K1 and K19 then read the menu's box and its opener from the record's
 "context-menu" screen line instead of a screenshot difference, and K1 and K20 check the menu's rows by label. That
@@ -67,7 +70,10 @@ import importlib.util, json, os, re, shlex, shutil, subprocess, sys, tempfile, t
 from collections import Counter
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_MENU_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-menu-gate-run')
+# The run's work folder: $BOLTTY_MENU_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_MENU_WORK', 'menu')
 os.environ['BOLTTY_MOUSE_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 # The harness gives the window none of the BOLTTY_ variables, so a wrapper sets the control record (in the window's
@@ -415,7 +421,7 @@ def layout_story(win, p):
 
 
 def post_ai_story():
-    win = Window('postai', theme='dark', theme_dark='ink', font_family='IBM Plex Mono', font_size_pt=11,
+    win = Window('postai', theme='dark', theme_dark='ink', font_family='JetBrains Mono', font_size_pt=11,
                  cell_height_scale=1.25, cursor_blink='off', post_ai=FAULT != 'postai')
     try:
         p = Pane(win)
@@ -443,7 +449,7 @@ def main():
     opener.write_text(f'#!/bin/sh\nprintf "%s\\n" "$1" > {OPENED}\n')
     opener.chmod(0o755)
     os.environ['PATH'] = f'{ROOT / "bin"}:{os.environ["PATH"]}'
-    win = Window('menu', theme='dark', theme_dark='ink', font_family='IBM Plex Mono', font_size_pt=11,
+    win = Window('menu', theme='dark', theme_dark='ink', font_family='JetBrains Mono', font_size_pt=11,
                  cell_height_scale=1.25, cursor_blink='off')
     try:
         p = Pane(win)

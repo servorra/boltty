@@ -246,6 +246,12 @@ impl MainWindow {
         }
         self.apply_live(LiveSettings::from_config(after), cx);
         self.agent_tools.set_access(after.agent_pane_access);
+        // Agent tools changed in Settings (an acp_command set or taken out) start the new way at once; the planted
+        // fault `acp-command-not-applied` leaves the window's tools as they were.
+        if after.agents != before.agents && !self.kit.record().faults().acp_command_not_applied() {
+            self.agent_tools.set_tools(after.agents.clone());
+            self.agent_programs = after.agents.clone();
+        }
         self.apply_text(after, cx);
         if after.tab_style != self.tab_style {
             self.tab_style = after.tab_style;
@@ -366,7 +372,12 @@ impl MainWindow {
         let named = self.settings.keys_set();
         let is_set = |name: &str| named.iter().any(|set| set == name);
         set_interface_font(crate::interface_font_family(config, &is_set));
-        self.text = crate::text_settings(config, &is_set);
+        let (text, font_notice) =
+            crate::usable_text(crate::text_settings(config, &is_set), &cx.text_system().all_font_names());
+        self.text = text;
+        if font_notice.is_some() {
+            self.notice = font_notice;
+        }
         self.blink = Blink::from_config(config, self.gnome_blink);
         if self.overrides.editor_mode(config) != self.inputs.is_some() {
             self.inputs = self

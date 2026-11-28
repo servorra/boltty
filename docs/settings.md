@@ -63,6 +63,11 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   each with **Remove**, and **Add agent** (type the name, Tab, the command, Enter); then masking status,
   stop/resume actions and named per-pane access switches. Resume permits new agents but does not restore
   revoked pane permissions.
+  In the gpui-ce window the Agents page shows **New agent panes** and one row per agent tool: it says whether the
+  tool starts in Blocks or shows its own screen, and its field sets or clears the tool's `acp_command` (Enter saves,
+  Escape puts the saved text back, an emptied field takes the command out). A tool without one names the adapter to
+  install; nothing on the page installs anything. The change applies to the open window at once. In Post-AI mode
+  the tool rows are hidden.
 - **History:** **Save history**, **Keep for** (days, 0 keeps everything) and **Output per command** (KiB).
 - **Keys:** current shortcuts as right-aligned key chips; unavailable screens are omitted.
 

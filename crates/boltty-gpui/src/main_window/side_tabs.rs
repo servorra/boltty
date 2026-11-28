@@ -283,6 +283,18 @@ pub(super) fn state_of(
     }
 }
 
+/// The mark of an agent the session server runs: its tool's, or the name's first letter in capitals.
+fn session_mark(name: Option<&str>, tools: &[AgentTool]) -> (String, bool) {
+    match mark_of(name, tools) {
+        (mark, true) => (mark, true),
+        _ => (
+            name.and_then(|name| name.chars().next())
+                .map_or_else(|| "A".to_owned(), |first| first.to_uppercase().collect()),
+            true,
+        ),
+    }
+}
+
 /// The program's mark and whether it is an agent: π for the tool named pi, else the tool name's first letter in
 /// capitals; `shell` for anything that is not an agent tool.
 fn mark_of(program: Option<&str>, tools: &[AgentTool]) -> (String, bool) {
@@ -435,6 +447,10 @@ impl MainWindow {
 
     /// A pane's state as its tab's row shows it; quiet for a pane the window has not looked at.
     pub(super) fn pane_state(&self, id: &str, cx: &App) -> RowState {
+        // An agent the session server runs for the pane (Agent Client Protocol) has a state of its own.
+        if let Some(session) = self.acp_session(id) {
+            return self.acp_state(session);
+        }
         let Some(look) = self.status.side.get(id) else {
             return RowState::Quiet;
         };
@@ -465,12 +481,14 @@ impl MainWindow {
             .groups
             .iter()
             .enumerate()
-            .filter(|(index, _)| *index != self.workspace.active)
-            .filter(|(_, group)| {
+            .filter(|(index, group)| {
                 group.layout.leaves().iter().any(|id| {
-                    self.panes.get(id).is_some_and(|pane| {
-                        pane.0.read(cx).outputs() > self.side.seen.get(id).copied().unwrap_or(0)
-                    })
+                    self.acp_unread(id, *index)
+                        || (*index != self.workspace.active
+                            && self.panes.get(id).is_some_and(|pane| {
+                                pane.0.read(cx).outputs()
+                                    > self.side.seen.get(id).copied().unwrap_or(0)
+                            }))
                 })
             })
             .map(|(index, _)| index)
@@ -486,6 +504,7 @@ impl MainWindow {
                 }
             }
         }
+        self.agent_tabs_frame();
         self.side.unread_shown = self.unread_tabs(cx);
     }
 
@@ -561,7 +580,10 @@ impl MainWindow {
             .map(|index| {
                 let focus = &self.workspace.groups[index].focus;
                 let look = self.status.side.get(focus).cloned().unwrap_or_default();
-                let (mark, agent) = mark_of(look.program.as_deref(), &self.agent_programs);
+                let (mark, agent) = match self.acp_session(focus) {
+                    Some(session) => session_mark(session.name.as_deref(), &self.agent_programs),
+                    None => mark_of(look.program.as_deref(), &self.agent_programs),
+                };
                 Row {
                     tab: index,
                     title: self.tab_title(index),
@@ -1024,6 +1046,7 @@ mod tests {
         AgentTool {
             name: name.into(),
             command: command.into(),
+            acp_command: None,
         }
     }
 

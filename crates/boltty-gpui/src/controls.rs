@@ -681,7 +681,7 @@ impl Kit {
             (Kind::Switch, None) => body.w(px(t::SWITCH_CONTROL_WIDTH)),
             (Kind::Slider, None) => body.w(px(t::SETTINGS_SLIDER_WIDTH)),
             (Kind::IconButton | Kind::IconButtonInline, None) => body.w(px(height)),
-            (Kind::MenuItem | Kind::ListRow | Kind::PaletteRow | Kind::Field, None) => {
+            (Kind::MenuItem | Kind::ListRow | Kind::AgentRow | Kind::PaletteRow | Kind::Field, None) => {
                 body.w_full()
             }
             _ => body,
@@ -890,7 +890,7 @@ impl Kit {
                 )
         } else if matches!(
             kind,
-            Kind::MenuItem | Kind::PaletteRow | Kind::ButtonBar | Kind::ListRow
+            Kind::MenuItem | Kind::PaletteRow | Kind::ButtonBar | Kind::ListRow | Kind::AgentRow
         ) {
             // A menu item's, list or popover row's or bar button's line fills the control, as a tab's does: the
             // control's top is a whole device pixel, and a shorter centred line would put its top, and so the

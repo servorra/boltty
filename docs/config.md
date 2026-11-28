@@ -135,7 +135,7 @@ settings plus the change.
 | `line_input_programs` | string | empty | Program names (as `ps -o comm` shows them, at most 15 characters), separated by spaces, that the command input also serves as line editors when they read with the terminal raw, beyond its own list (python3, node, psql, sqlite3 and the rest). See [the terminal](terminal.md#command-input) |
 | `block_style` | string | `quiet` | `quiet`: space and a hairline between commands, a meta row above each bold command (with the command input on), one hover bar; `cards`: a card around each command (old window only; the new window draws quiet blocks and Settings has no Blocks row yet) |
 | `status_line` | string | `show` | `show` or `hide`: the status line along the bottom of the window |
-| `font_family` | string | `Geist Mono` | Bundled terminal default; otherwise name an installed family |
+| `font_family` | string | `Geist Mono` | Bundled terminal default; otherwise name an installed family. In the window, a family that is not installed gives way to the bundled JetBrains Mono (a system's fallback face is often proportional, which would break the terminal's cells), and the status line says so and how to fix it |
 | `ui_font_family` | string | `Geist` | Bundled UI default; otherwise name an installed family |
 | `history` | boolean | true | Save every command to the [history file](history.md); false creates no file and writes nothing |
 | `history_days` | integer | 90 | 0–3650; saved commands older than this are deleted at server start and daily; 0 keeps everything |
@@ -146,7 +146,7 @@ settings plus the change.
 | `cursor_blink_time_ms` | integer | 1200 | 100–10000; one full on-and-off cycle, for `on` (and `system` without GNOME) |
 | `cursor_blink_timeout_s` | integer | 10 | Seconds after the last key that blinking stops, with the cursor shown |
 | `terminal_colors` | object | `{}` | `background`, `foreground`, `cursor`, `selection` (`#rrggbb`) and `ansi` (16 colours); the terminal's colours only, unset ones follow the theme; a colour scheme or `boltty import-colors` writes all 20; see [the terminal](terminal.md#colour-schemes) |
-| `agents` | list | Claude Code `claude`, Codex `codex`, Pi `pi` | Up to 32 `<agent>` elements, each with a `<name>` and a `<command>`: nonempty text of at most 256 bytes; the tools the [agent picker](agent-pane.md) and `boltty agent` can start |
+| `agents` | list | Claude Code `claude`, Codex `codex`, Pi `pi` | Up to 32 `<agent>` elements, each with a `<name>` and a `<command>`: nonempty text of at most 256 bytes; the tools the [agent picker](agent-pane.md), the input's Agent mode and `boltty agent` can start. An `<agent>` may also have an `<acp_command>` (at most 4096 bytes): the command that starts the tool over the Agent Client Protocol, usually through an adapter you install; with it the tool starts in Blocks, run by the session server, and the command is split into words as a shell splits them (quotes and backslashes, nothing expanded). Boltty never installs or downloads an adapter |
 | `agent_pane_access` | string | `read+run` | `read+run` or `off`: agent access of a pane started for an agent |
 
 Settings load at startup and apply live when the file changes (checked every

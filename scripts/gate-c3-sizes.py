@@ -112,7 +112,10 @@ scale (D1: the scale-2 window is started at WINIT_X11_SCALE_FACTOR 1).
 import importlib.util, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_C3_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-c3-gate-run')
+# The run's work folder: $BOLTTY_C3_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_C3_WORK', 'c3')
 os.environ['BOLTTY_Q2_WORK'] = str(ROOT)
 ARGS = sys.argv[1:]
 FAULT = ARGS[ARGS.index('--fault') + 1] if '--fault' in ARGS else None

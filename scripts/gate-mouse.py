@@ -6,7 +6,9 @@ Usage: gate-mouse.py [--fault encoding|shift|wheel|select|mc]
 With BOLTTY_BIN the same checks run against that window (every check here is about one pane).
 A fault changes the run's input on purpose; the gate must then FAIL.
 
-Runs in a real Boltty window on a private Xvfb display (the T2 gate's harness), IBM Plex Mono 11 pt at 1.25,
+Runs in a real Boltty window on a private Xvfb display (the T2 gate's harness), JetBrains Mono 11 pt at 1.25 (JetBrains
+Mono, which Boltty bundles, replaced IBM Plex Mono on 2026-11-26: Plex is not installed on the build machine, so the
+windows fell back to another face and the cell checks measured that one.),
 cursor blink off. Cell positions are measured, not assumed: a program paints a 24-bit magenta cell at two known
 cells and the gate finds them in a screenshot.
 
@@ -47,7 +49,10 @@ Expected results, fixed before the work from independent sources:
 import importlib.util, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_MOUSE_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-mouse-gate-run')
+# The run's work folder: $BOLTTY_MOUSE_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_MOUSE_WORK', 'mouse')
 os.environ['BOLTTY_T2_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('t2', Path(__file__).with_name('gate-t2-terminal.py'))
 t2 = importlib.util.module_from_spec(spec)
@@ -318,7 +323,8 @@ def main():
     if ROOT.exists():
         shutil.rmtree(ROOT)
     ROOT.mkdir(parents=True)
-    win = Window('mouse', theme='dark', theme_dark='ink', font_family='IBM Plex Mono', font_size_pt=11, cell_height_scale=1.25,
+    win = Window('mouse', theme='dark', theme_dark='ink', font_family='JetBrains Mono', font_size_pt=11,
+                 cell_height_scale=1.25,
                  cursor_blink='off')
     try:
         p = Pane(win)

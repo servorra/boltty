@@ -51,7 +51,9 @@ Expected results, fixed before the run (seconds are the longest wait):
                    1 s tab 0's row is failed / "exit 1" and status-agents is absent (the withdrawn request no longer
                    needs you).
   T5 counts        tab 0 on "ask-run" (prompt "Run the test", waiting as in T1) and tab 1 on T2's scenario (prompt
-                   "Go", text in its transcript): within 1 s status-agents is exactly "Agents: 1 needs you · 1 working".
+                   "Go", text in its transcript): once tab 0's row is waiting / "needs you" and tab 1's working /
+                   "working" (2 s), status-agents reads exactly "Agents: 1 needs you · 1 working" on every look for
+                   1 s (every 50 ms).
   T6 changes       "turn", prompt "Show how many panes need you": once its permission waits (5 s), Ctrl+Shift+B and
                    a click on the "Agents" segment (group tools): within 2 s agent-change 0 is file
                    "main_window/status.rs", added 6, removed 1, text "main_window/status.rs +6 −1", and no
@@ -105,6 +107,8 @@ TOOL = "claude"
 VERTICAL = "  <tab_style>vertical</tab_style>\n"
 SEP = " · "
 MINUS = "−"
+# How long T5's count must stay right once both panes' rows show their states.
+HOLD = 1.0
 
 NAMES = {
     "T1": "needs-you",
@@ -468,12 +472,28 @@ def t5(a):
     a.has_text(second)
     want = f"Agents: 1 needs you{SEP}1 working"
     wrong = []
-    expect(
-        wrong,
-        1,
-        lambda: a.status_text() == want,
-        lambda: f"status-agents {a.status_text()!r}, want {want!r}",
+    # The window must have seen both panes first: a count read before it saw the second could match by chance.
+    settled = wait_for(
+        lambda: (
+            a.row_state(0) == ("waiting", "needs you")
+            and a.row_state(1) == ("working", "working")
+        ),
+        2,
     )
+    if not settled:
+        wrong.append(
+            f"rows tab 0 {a.row_state(0)}, tab 1 {a.row_state(1)}; want waiting/needs you, working/working"
+        )
+    else:
+        seen = []
+        deadline = time.monotonic() + HOLD
+        while time.monotonic() < deadline:
+            seen.append(a.status_text())
+            time.sleep(0.05)
+        if any(text != want for text in seen):
+            wrong.append(
+                f"status-agents over {HOLD} s read {sorted(set(map(str, seen)))}, want only {want!r}"
+            )
     check("T5", not wrong, "; ".join(wrong))
 
 

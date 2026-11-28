@@ -7,7 +7,7 @@ A fault changes the run's input on purpose; the gate must then FAIL.
 Everything runs in a real Boltty window on a private Xvfb display at scale 1, with software Vulkan.
 
 Interface fixed by this gate (config keys the work must accept):
-  font_family "IBM Plex Mono" (any installed system monospace font), font_size_pt 11,
+  font_family "JetBrains Mono" (bundled with Boltty), font_size_pt 11,
   cell_height_scale 1.25 (default 1.0), cell_width_scale (default 1.0),
   cursor_blink "system" (default) | "on" | "off", cursor_blink_time_ms (default 1200),
   cursor_blink_timeout_s (default 10). "system" follows GNOME's org.gnome.desktop.interface cursor-blink,
@@ -29,9 +29,13 @@ Expected results, fixed before the work from independent sources:
      theme's own sidebar colour (terminal colours are independent).
   C2 theme stone-light, no terminal_colors: SGR 41-46 cells are exactly stone-light's ansi[1..6] (within 2).
      Boltty 1.2.2 drew colours brighter (theme red #f0716a shown as #f8b2ac), so this fails before the fix.
-  F1 IBM Plex Mono 11 pt with cell_height_scale 1.25: 14 cells are 126 px wide (within 2) and one cell row is
-     26 px tall (within 1). Measured from Ptyxis 50.1 / VTE 0.84.1 with the same font, size and scale:
-     9 x 26 px cells (/tmp/ref/ptyxis-run/ptyxis.png).
+  F1 JetBrains Mono 11 pt with cell_height_scale 1.25: 14 cells are 126 px wide (within 2) and one cell row is
+     25 px tall (within 1). The rule is the one measured from Ptyxis 50.1 / VTE 0.84.1 with IBM Plex Mono at that
+     size and scale (9 x 26 px cells, /tmp/ref/ptyxis-run/ptyxis.png): the advance of 'm' (8.8 px for
+     both fonts) to whole pixels, 9, and floor(natural height x 1.25), the natural height being ceil(hhea ascent) +
+     ceil(-hhea descent) at 14.67 px: 21 for Plex (26 px rows), 20 for JetBrains Mono's file (1020 / -300 per 1000),
+     so 25. JetBrains Mono, which Boltty bundles, replaced IBM Plex Mono on 2026-11-26: Plex is not installed on the
+     build machine, so the windows fell back to another face and the cell checks measured that one.
   F2 bold (SGR 1) text has at least 1.3 times the ink pixels of the same text in regular (Ptyxis measured 1.57).
   B1 default config (cursor_blink "system", no GNOME settings readable in the test): after one key press the
      window draws at least 14 frames in the next 10 s (a 600 ms half-cycle gives 16-17) and 0 frames from
@@ -47,7 +51,7 @@ Expected results, fixed before the work from independent sources:
 
 With BOLTTY_BIN (a one-pane window such as boltty-gpui) the pane's checks run: K1-K3, C1's cell colours and empty
 pane background, F2, B2. Left out, and listed in the output: I1 (a command of today's boltty, not the window), C1's
-sidebar check (no sidebar), F1 (its 26 px row is the font's natural height x 1.25; the one-pane window's line height
+sidebar check (no sidebar), F1 (its 25 px row is the font's natural height x 1.25; the one-pane window's line height
 is font size x cell_height_scale, which its own gate measures), C2 (built-in themes come with the Settings work),
 B1 (no cursor blinking yet) and the surface format lib test (today's renderer).
 """
@@ -65,7 +69,10 @@ TARGET = Path(os.environ['CARGO_TARGET_DIR'])
 APP = gate_app.window_binary(TARGET / 'debug')
 ONE_PANE = gate_app.single_pane()
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
-ROOT = Path(os.environ.get('BOLTTY_T2_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-t2-gate')
+# The run's work folder: $BOLTTY_T2_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_T2_WORK', 't2')
 RILEY = {'background': '#151a23', 'foreground': '#d6d2c4', 'cursor': '#f0ece0',
          'ansi': ['#151a23', '#e5776a', '#9fc184', '#e3c169', '#7fa7d8', '#bf98d9', '#68bfb5', '#d6d2c4',
                   '#5d687c', '#f29488', '#b8d6a0', '#f0d48c', '#a0c0e8', '#d4b3ea', '#8ad4cb', '#f0ece0']}
@@ -328,7 +335,7 @@ def colours_and_font(win, ansi, label, check_font, check_independent=None):
         y_end += 1
     height = y_end - y0 + 1
     if not ONE_PANE:
-        require(abs(height - 26) <= 1, f'F1 one cell row is 26 px tall (observed {height})')
+        require(abs(height - 25) <= 1, f'F1 one cell row is 25 px tall (observed {height})')
     bgc = im.getpixel((x0 + 700, y0 + 200))
 
     def ink(y):
@@ -363,7 +370,7 @@ def main():
     scale = 1.0 if FAULT == 'scale' else 1.25
     stories = [
         ('keys', dict(theme='dark', theme_dark='ink'), keys_story),
-        ('riley', dict(theme='dark', theme_dark='stone-dark', font_family='IBM Plex Mono', font_size_pt=11,
+        ('riley', dict(theme='dark', theme_dark='stone-dark', font_family='JetBrains Mono', font_size_pt=11,
                        cell_height_scale=scale, terminal_colors=riley, cursor_blink='off'),
          lambda w: colours_and_font(w, RILEY['ansi'], 'riley', True, (RILEY['background'], None))),
         ('light', dict(theme='light', theme_light='stone-light', cursor_blink='off'),

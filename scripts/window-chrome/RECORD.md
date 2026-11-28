@@ -40,7 +40,7 @@ popover object while it is open.
 | Field | Meaning | gpui-ce source (our copy, branch `boltty`, head 2c9b682a7a) |
 |---|---|---|
 | `id` | number, stable from frame to frame | the app's own |
-| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment`, `slider` (G4) | the app's own |
+| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment`, `slider` (G4), `agent-row` (a tool row of the agent view's Blocks, 30 high as the mockup draws it) | the app's own |
 | `label` | text, empty when none | the app's own |
 | `box` | painted outer box | bounds of an element laid out without a border of its own around the control: `canvas` prepaint bounds (`elements/canvas.rs:10`), already snapped by `LayoutEngine::layout_bounds` (`taffy.rs:630`); multiply by `Window::scale_factor` (`window.rs:3001`) |
 | `hit` | box the pointer hits | `Hitbox.bounds` (`window.rs:971`) from `Window::insert_hitbox` (`window.rs:5558`), rounded to device pixels as `Hitbox::contains_at_scale` does (`window.rs:995`) |
@@ -85,7 +85,19 @@ popover object while it is open.
   (index 0) has the question bar's box and `"text"` the question while a bar shows, absent otherwise; the
   `main-window` screen then lists one `button` per option in group `agent-question`, in the hook's order, labelled
   with the option's first letter in capitals (`Yes`, `No`). `scripts/agent-view/gate_agent_fallback.py` reads
-  them. The find bar adds `find-match` (the current match's
+  them. For panes whose agent the session server runs (Agent Client Protocol), `side-tab-row` gives `state` and
+  `state_label` waiting / `needs you` while a permission request waits, working / `working` while a turn runs,
+  done / `done` after a turn ended, failed / `exit N` once the agent stopped with exit code N other than 0, with
+  `agent` true and `mark` the tool's; `unread` is true from a turn's end in a tab that was not active until it
+  is. Landmark `status-agents` (index 0) has `"text"` `Agents: ` and the non-zero parts of `N needs you` and
+  `N working` joined with ` · `, absent while there are none and in Post-AI mode. In the tools panel's Agents
+  tool, landmark `agent-pane-info` (index 0) has `"agent"` and `"state"` for the focused pane's agent, and
+  `agent-change` one line per edit, index in list order, with `"file"`, `"added"`, `"removed"` and `"text"`
+  `<file> +<added> −<removed>`; both absent otherwise. `scripts/agent-view/gate_agent_tabs.py` reads them. On the `settings` screen's Agents page, landmark
+  `agent-tool-row` (index the tool's place in the config's agents list) has the tool's row box, `"agent"` its name
+  (not `"name"`, which is the landmark's own), `"mode"` `blocks` or `terminal` and `"hint"` the adapter text (`""`
+  in Blocks), absent when not shown; the tool's `field` control is in group `row:agents.N.acp_command`.
+  `scripts/agent-view/gate_agent_settings.py` reads them. The find bar adds `find-match` (the current match's
   first run of cells in its pane; `[0,0,0,0]` while there is none or the bar is closed) and `find-count` (the count at
   the field's right end, with `"text"`: `""`, `No matches`, `1 match` or `N matches`; `[0,0,0,0]` while closed).
 - Frame: `{"record":"frame","n":N}` is allowed and ignored.

@@ -19,6 +19,7 @@
     clippy::cast_possible_wrap
 )]
 
+mod agent_link;
 mod blocks_view;
 mod cards_view;
 mod cells;
@@ -285,6 +286,26 @@ fn text_settings(config: &Config, is_set: &dyn Fn(&str) -> bool) -> TextSettings
     }
 }
 
+/// The terminal's text with a family that is there to draw it: a `font_family` that names no installed (or bundled)
+/// family would fall back to whatever face the system picks, often a proportional one, and then the grid's cells and
+/// the command input's spaces take that face's widths. Such a family is replaced by the window's bundled terminal
+/// font, and the message says so and how to fix it. `installed` is the text system's family names.
+pub(crate) fn usable_text(mut text: TextSettings, installed: &[String]) -> (TextSettings, Option<String>) {
+    let found = installed
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(&text.family));
+    if found || control_record::Faults::from_environment().missing_font_kept() {
+        return (text, None);
+    }
+    let asked = std::mem::replace(&mut text.family, tokens::TERMINAL_FONT_FAMILY.into());
+    let message = format!(
+        "font_family \"{asked}\" is not installed, so the terminal uses {}; install that font, or choose an \
+         installed one in Settings > Appearance",
+        tokens::TERMINAL_FONT_FAMILY
+    );
+    (text, Some(message))
+}
+
 /// The interface font, from the config with this window's defaults ([`with_window_defaults`]).
 fn interface_font_family(config: &Config, is_set: &dyn Fn(&str) -> bool) -> SharedString {
     with_window_defaults(config, is_set).ui_font_family.into()
@@ -351,6 +372,10 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         .map_err(|e| format!("loading the bundled fonts: {e}"))?;
     let named = settings_names(args.config.as_deref());
     let text = text_settings(&config, &|name| named.iter().any(|set| set == name));
+    let (text, font_notice) = usable_text(text, &cx.text_system().all_font_names());
+    if let Some(message) = &font_notice {
+        eprintln!("boltty: {message}");
+    }
     controls::set_interface_font(interface_font_family(&config, &|name| {
         named.iter().any(|set| set == name)
     }));
@@ -400,6 +425,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         agent_pane_access: config.agent_pane_access,
         command_input: args.overrides.editor_mode(&config),
         line_input_programs: config.line_input_programs.clone(),
+        font_notice,
         // A new window opens with the panes the config asks for (one by default); a restored layout keeps its own.
         // The `two-panes-at-start` fault opens two when the file does not say, as the default did before.
         opens_with: if !opened {
@@ -519,6 +545,24 @@ mod tests {
             (all.family.as_ref(), all.size, all.line_height),
             ("IBM Plex Mono", 16.0, 1.3)
         );
+    }
+
+    #[test]
+    fn a_font_family_that_is_not_installed_gives_way_to_the_bundled_one() {
+        let config = Config::window_from_json(r#"{"font_family":"IBM Plex Mono"}"#).expect("the config is valid");
+        let installed = ["Inter".to_owned(), "JetBrains Mono".to_owned()];
+        let (text, message) = usable_text(text_settings(&config, &|_| true), &installed);
+        assert_eq!(text.family.as_ref(), "JetBrains Mono");
+        assert_eq!(
+            message.as_deref(),
+            Some(
+                "font_family \"IBM Plex Mono\" is not installed, so the terminal uses JetBrains Mono; install that \
+                 font, or choose an installed one in Settings > Appearance"
+            )
+        );
+        let config = Config::window_from_json(r#"{"font_family":"jetbrains mono"}"#).expect("the config is valid");
+        let (text, message) = usable_text(text_settings(&config, &|_| true), &installed);
+        assert_eq!((text.family.as_ref(), message), ("jetbrains mono", None));
     }
 
     #[test]

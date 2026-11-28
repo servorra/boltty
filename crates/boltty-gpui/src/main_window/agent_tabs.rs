@@ -1,0 +1,322 @@
+//! Agents that speak the Agent Client Protocol, in the window's side tabs, status line and tools panel (the agent
+//! view's step S6). The session server keeps each pane's agent session; the window asks it four times a second for a
+//! short summary (`agent_look`) and shows from it:
+//!
+//! - on the side tab, the pane's state: needs you while one of its permission requests waits, working while a turn
+//!   runs, done after a turn ended (unread until the pane is seen), failed once the agent stopped with an exit code
+//!   other than 0; the tab's mark is the agent tool's;
+//! - on the status line, how many agent panes need you and how many work;
+//! - in the tools panel's Agents tool, the focused pane's agent and its state, and the edits it made.
+//!
+//! Post-AI mode shows none of it (the server ends every agent session then).
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    time::Duration,
+};
+
+use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Task, Window, div, px};
+use serde_json::{Map, Value, json};
+
+use super::{MainWindow, side_tabs::RowState};
+use crate::{control_look::paint, request_log, tokens as t};
+
+/// How often the window asks the server for the agents' summary: often enough that a state shows within a second.
+const POLL: Duration = Duration::from_millis(250);
+
+/// One pane's agent session, as `agent_look` sums it up.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct AcpSession {
+    /// The agent tool's name the pane was opened for, when the owner named one.
+    pub(super) name: Option<String>,
+    running: bool,
+    waiting: bool,
+    turn: bool,
+    turn_ends: usize,
+    exit: Option<i32>,
+    /// Each edit: its title as the agent named it, lines added, lines removed.
+    edits: Vec<(String, u32, u32)>,
+}
+
+/// What the window keeps of the agents between looks and frames.
+pub(super) struct AgentTabs {
+    sessions: BTreeMap<String, AcpSession>,
+    /// Each pane's count of ended turns when its tab was last the active one.
+    seen: BTreeMap<String, usize>,
+    /// The most Changes rows a frame has drawn: the rest are written absent when fewer are drawn.
+    most_changes: Cell<u32>,
+    /// The planted fault `tools-agent-state-stale`: the state the Agents tool showed when it first showed a pane.
+    frozen: RefCell<Option<(String, String)>>,
+    _poll: Task<()>,
+}
+
+impl AgentTabs {
+    /// Starts asking the server for the agents' summary, for as long as the window lives.
+    pub(super) fn start(window: &mut Window, cx: &mut Context<MainWindow>) -> Self {
+        let poll = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Ok(client) = this.update(cx, |this, _| this.client.clone()) else {
+                    break;
+                };
+                let reply = cx
+                    .background_executor()
+                    .spawn(
+                        async move { request_log::exchange(&client, 3, "agent_look", &json!({})) },
+                    )
+                    .await;
+                let applied = this.update(cx, |this, cx| {
+                    // The planted fault `postai-tab-state` keeps the last look once Post-AI mode is on.
+                    if this.post_ai && this.kit.record().faults().postai_tab_state() {
+                        return;
+                    }
+                    let sessions = match &reply {
+                        Ok(reply) if !this.post_ai => read_sessions(reply),
+                        _ => BTreeMap::new(),
+                    };
+                    if sessions != this.agent_tabs.sessions {
+                        this.agent_tabs.sessions = sessions;
+                        cx.notify();
+                    }
+                });
+                if applied.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(POLL).await;
+            }
+        });
+        AgentTabs {
+            sessions: BTreeMap::new(),
+            seen: BTreeMap::new(),
+            most_changes: Cell::new(0),
+            frozen: RefCell::new(None),
+            _poll: poll,
+        }
+    }
+}
+
+/// The sessions in an `agent_look` reply, by pane id; an unreadable line is left out.
+fn read_sessions(reply: &Value) -> BTreeMap<String, AcpSession> {
+    reply["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|session| {
+            let edits = session["edits"]
+                .as_array()?
+                .iter()
+                .filter_map(|edit| {
+                    Some((
+                        edit["title"].as_str()?.to_owned(),
+                        u32::try_from(edit["added"].as_u64()?).ok()?,
+                        u32::try_from(edit["removed"].as_u64()?).ok()?,
+                    ))
+                })
+                .collect();
+            Some((
+                session["tab_id"].as_str()?.to_owned(),
+                AcpSession {
+                    name: session["name"].as_str().map(str::to_owned),
+                    running: session["running"].as_bool()?,
+                    waiting: session["waiting"].as_bool()?,
+                    turn: session["turn"].as_bool()?,
+                    turn_ends: usize::try_from(session["turn_ends"].as_u64()?).ok()?,
+                    exit: session["exit"]
+                        .as_i64()
+                        .and_then(|code| i32::try_from(code).ok()),
+                    edits,
+                },
+            ))
+        })
+        .collect()
+}
+
+impl MainWindow {
+    /// The pane's agent session; none in Post-AI mode (the planted fault `postai-tab-state` keeps it).
+    pub(super) fn acp_session(&self, pane: &str) -> Option<&AcpSession> {
+        if self.post_ai && !self.kit.record().faults().postai_tab_state() {
+            return None;
+        }
+        self.agent_tabs.sessions.get(pane)
+    }
+
+    /// The side tab's state for an agent session. Each planted fault breaks one rule.
+    pub(super) fn acp_state(&self, session: &AcpSession) -> RowState {
+        let faults = self.kit.record().faults();
+        if let Some(code) = session.exit.filter(|code| *code != 0) {
+            if !faults.crash_not_failed() {
+                return RowState::Failed(i64::from(code));
+            }
+        }
+        if session.waiting {
+            return if faults.pending_not_needs_you() {
+                RowState::Working
+            } else {
+                RowState::Waiting
+            };
+        }
+        if session.turn && session.running && !faults.turn_not_working() {
+            return RowState::Working;
+        }
+        if session.turn_ends > 0 {
+            RowState::Done
+        } else {
+            RowState::Quiet
+        }
+    }
+
+    /// Whether pane `pane` of tab `index` has an ended turn not yet seen: its tab was not the active one when it
+    /// ended. The planted fault `done-stays-unread` never counts a turn as seen, the active tab's either.
+    pub(super) fn acp_unread(&self, pane: &str, index: usize) -> bool {
+        let stays = self.kit.record().faults().done_stays_unread();
+        (index != self.workspace.active || stays)
+            && self.acp_session(pane).is_some_and(|session| {
+                session.turn_ends > self.agent_tabs.seen.get(pane).copied().unwrap_or(0)
+            })
+    }
+
+    /// At the start of every frame: the active tab's ended turns count as seen, and the Agents tool's landmarks are
+    /// written absent (the tools panel measures the ones it draws later in the frame).
+    pub(super) fn agent_tabs_frame(&mut self) {
+        if !self.kit.record().faults().done_stays_unread()
+            && let Some(group) = self.workspace.groups.get(self.workspace.active)
+        {
+            for id in group.layout.leaves() {
+                if let Some(session) = self.agent_tabs.sessions.get(&id) {
+                    self.agent_tabs.seen.insert(id, session.turn_ends);
+                }
+            }
+        }
+        let record = self.kit.record();
+        record.landmark_absent("agent-pane-info", 0);
+        for index in 0..self.agent_tabs.most_changes.get() {
+            record.landmark_absent("agent-change", index);
+        }
+    }
+
+    /// The status line's agent counts, "Agents: N needs you · N working" (the parts that are not 0), over every
+    /// pane of the window; None while no agent needs you or works. The planted fault `status-agents-miscounted`
+    /// counts an agent that needs you as working too.
+    fn status_agents_text(&self) -> Option<String> {
+        let miscounted = self.kit.record().faults().status_agents_miscounted();
+        let (mut needs, mut working) = (0, 0);
+        for group in &self.workspace.groups {
+            for id in group.layout.leaves() {
+                match self.acp_session(&id).map(|session| self.acp_state(session)) {
+                    Some(RowState::Waiting) => {
+                        needs += 1;
+                        if miscounted {
+                            working += 1;
+                        }
+                    }
+                    Some(RowState::Working) => working += 1,
+                    _ => {}
+                }
+            }
+        }
+        let parts: Vec<String> = [(needs, "needs you"), (working, "working")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, words)| format!("{count} {words}"))
+            .collect();
+        (!parts.is_empty()).then(|| format!("Agents: {}", parts.join(" \u{b7} ")))
+    }
+
+    /// The status line's agent counts as drawn, with the `status-agents` landmark; written absent when there are
+    /// none.
+    pub(super) fn status_agents(&self) -> Option<AnyElement> {
+        let record = self.kit.record();
+        let Some(text) = self.status_agents_text() else {
+            record.landmark_absent("status-agents", 0);
+            return None;
+        };
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .text_color(paint(self.colors.agent, 1.0))
+                .child(text.clone())
+                .child(record.landmark_with_text("status-agents", 0, text))
+                .into_any_element(),
+        )
+    }
+
+    /// The Agents tool's part for the focused pane's agent: its name and state ("This pane's agent"), then its edits
+    /// ("Changes"). Nothing when the focused pane has no agent session. The planted fault `changes-miscounted` shows
+    /// one line too few added; `tools-agent-state-stale` keeps the state the tool first showed for the pane.
+    pub(super) fn pane_agent_rows(&self, window: &Window, cx: &App) -> Vec<AnyElement> {
+        let Some(pane) = self.focused_pane(window, cx) else {
+            return Vec::new();
+        };
+        let Some(session) = self.acp_session(&pane) else {
+            return Vec::new();
+        };
+        let faults = self.kit.record().faults();
+        let name = session.name.clone().unwrap_or_else(|| "agent".to_owned());
+        let mut state = self.acp_state(session).label();
+        if faults.tools_agent_state_stale() {
+            let mut frozen = self.agent_tabs.frozen.borrow_mut();
+            match &*frozen {
+                Some((shown, old)) if *shown == pane => state = old.clone(),
+                _ => *frozen = Some((pane.clone(), state.clone())),
+            }
+        }
+        let record = self.kit.record();
+        let muted = paint(self.colors.muted_foreground, 1.0);
+        let line = |text: String| {
+            div()
+                .relative()
+                .px(px(t::SPACE_8))
+                .text_size(px(t::TEXT_TREE))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(text)
+        };
+        let mut info = Map::new();
+        info.insert("agent".into(), json!(name));
+        info.insert("state".into(), json!(state));
+        let shown = if state.is_empty() {
+            name.clone()
+        } else {
+            format!("{name} \u{b7} {state}")
+        };
+        let mut rows = vec![
+            self.section("This pane's agent"),
+            line(shown)
+                .child(record.landmark_with_fields("agent-pane-info", 0, info))
+                .into_any_element(),
+            self.section("Changes"),
+        ];
+        if session.edits.is_empty() {
+            rows.push(
+                line("No changes yet".into())
+                    .text_color(muted)
+                    .into_any_element(),
+            );
+        }
+        for (index, (file, added, removed)) in session.edits.iter().enumerate() {
+            let added = if faults.changes_miscounted() {
+                added.saturating_sub(1)
+            } else {
+                *added
+            };
+            let text = format!("{file} +{added} \u{2212}{removed}");
+            let mut fields = Map::new();
+            fields.insert("file".into(), json!(file));
+            fields.insert("added".into(), json!(added));
+            fields.insert("removed".into(), json!(removed));
+            fields.insert("text".into(), json!(text));
+            let index = index as u32;
+            rows.push(
+                line(text)
+                    .child(record.landmark_with_fields("agent-change", index, fields))
+                    .into_any_element(),
+            );
+            self.agent_tabs
+                .most_changes
+                .set(self.agent_tabs.most_changes.get().max(index + 1));
+        }
+        rows
+    }
+}

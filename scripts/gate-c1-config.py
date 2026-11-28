@@ -85,11 +85,13 @@ agent_pane_access read+run, history true, history_days 90, history_output_kib 25
 cursor_blink_time_ms 1200, cursor_blink_timeout_s 10). [Q1] scripts/gate-q1-look.py: the Layout and theme picker
 interface and its effects (Vertical takes 26-27 columns, Tools panel Off gives them back, Hide gives a row).
 [T] assets/themes/*.json. [X] XML 1.0 as Python's ElementTree reads it. [J] Python's json module reading the
-migrated config.json. [V] xterm SGR: 40-47 paint ANSI 0-7 backgrounds, 100-107 ANSI 8-15. [F] fc-list on this
-machine: DejaVu Sans Mono and IBM Plex Sans are installed.
+migrated config.json. [V] xterm SGR: 40-47 paint ANSI 0-7 backgrounds, 100-107 ANSI 8-15. [F] fonts Boltty bundles
+(assets/fonts), so every machine has them: Geist Mono and Inter. The gate named DejaVu Sans Mono and IBM Plex Sans
+before 2026-11-26; neither is installed on the build machine nor loaded by boltty-gpui, so those changes showed a
+fallback face. The starting font is JetBrains Mono (bundled) instead of IBM Plex Mono for the same reason.
 
 The window's starting config (BASE), written by the gate: startup_animation false, animations false, cursor_blink
-"off", theme "dark", theme_dark graphite-dark, theme_light graphite-light, font_family "IBM Plex Mono", font_size 15,
+"off", theme "dark", theme_dark graphite-dark, theme_light graphite-light, font_family "JetBrains Mono", font_size 15,
 colors {accent #b8327a, err #d2462c} and terminal_colors OLD (all 19 colours distinct, none grey):
   OLD background #1b2a3a foreground #d9c8a9 cursor #f2a541
       ansi #2e1f4d #c23b3b #3bb273 #d9a21b #3b6fd9 #b03bd9 #2bb3b3 #c8b88a #5a4a7a #ff6b6b #6bff9e #ffd76b #6b9eff
@@ -125,8 +127,8 @@ Expected results, fixed before the work.
                Vertical: tab_style "vertical", >= 10 fewer columns [Q1]; Tools panel Off: tools_panel "off", >= 10
                more columns; chip Recent: tools ["files","agents"]; Classic: command_input "classic"; Cards:
                block_style "cards"; Hide: status_line "hide", >= 1 more row. Font size 15 -> 18: font_size 18,
-               columns at most 0.9 x before; Terminal font -> "DejaVu Sans Mono" [F]: font_family, the strip
-               y 40..140 of the pane (above Settings) changes; Interface font -> "IBM Plex Sans" [F]: ui_font_family,
+               columns at most 0.9 x before; Terminal font -> "Geist Mono" [F]: font_family, the strip
+               y 40..140 of the pane (above Settings) changes; Interface font -> "Inter" [F]: ui_font_family,
                the nav column's pixels change; Cell width 1 -> 1.2: at most 0.9 x the columns; Line height 1.25 -> 1.5
                (R1 2026-11-14 made 1.25 the default):
                at most 0.9 x the rows; Window colours: the accent swatch (#b8327a) set to #3a7bd5 gives colors
@@ -173,7 +175,10 @@ from collections import deque
 from difflib import SequenceMatcher
 from pathlib import Path
 
-ROOT = Path(os.environ.get('BOLTTY_C1_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-c1-gate-run')
+# The run's work folder: $BOLTTY_C1_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_C1_WORK', 'c1')
 os.environ['BOLTTY_Q1_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 _argv = sys.argv
@@ -201,7 +206,7 @@ NEW = {'background': '#0f1d14', 'foreground': '#e8e2f0', 'cursor': '#7fd1ff',
                 '#604860', '#ff8080', '#90f090', '#f8e080', '#80b0ff', '#f0a0ff', '#a0f0f0', '#fafae0']}
 ACCENT_OLD, ERR_OLD, ACCENT_NEW = '#b8327a', '#d2462c', '#3a7bd5'
 BASE = dict(startup_animation=False, animations=False, cursor_blink='off', theme='dark', theme_dark='graphite-dark',
-            theme_light='graphite-light', font_family='IBM Plex Mono', font_size=15,
+            theme_light='graphite-light', font_family='JetBrains Mono', font_size=15,
             colors={'accent': ACCENT_OLD, 'err': ERR_OLD}, terminal_colors=OLD)
 NAV = ['general', 'appearance', 'terminal', 'editor', 'agents', 'history', 'keys']
 DEFAULT_AGENTS = [{'name': 'Claude Code', 'command': 'claude'}, {'name': 'Codex', 'command': 'codex'},
@@ -216,7 +221,7 @@ def expect_all(home):
         columns=100, rows=30,
         theme='dark', theme_dark='catppuccin-mocha', theme_light='paper-light', tab_style='vertical',
         tools_panel='off', tools=['files', 'agents'], command_input='classic', block_style='cards',
-        status_line='hide', font_size=18, font_family='DejaVu Sans Mono', ui_font_family='IBM Plex Sans',
+        status_line='hide', font_size=18, font_family='Geist Mono', ui_font_family='Inter',
         opacity=0.85, cell_width_scale=1.2, cell_height_scale=1.5, colors={'accent': ACCENT_NEW},
         cursor_blink='off', cursor_blink_time_ms=800, cursor_blink_timeout_s=5, osc52_write=False, osc52_read=True,
         terminal_colors=NEW,
@@ -863,11 +868,11 @@ def appearance_page(win):
     until(lambda: cols() <= .9 * c2, f'{tag}: font size 18 leaves <= 0.9 x {c2} columns', 3)
     strip = (240, 40, W, 140)
     pane0 = win.shot('pane0').crop(strip).tobytes()
-    field(win, 'Terminal font', text_has('plex'), 'DejaVu Sans Mono', 'font_family', 'DejaVu Sans Mono', tag)
+    field(win, 'Terminal font', text_has('jetbrains'), 'Geist Mono', 'font_family', 'Geist Mono', tag)
     until(lambda: win.shot('pane1').crop(strip).tobytes() != pane0, f'{tag}: the terminal font changes the pane', 3)
     navbox = (win.frame[0], win.frame[1], win.content[0] - 8, win.frame[3])
     nav0 = win.shot('nav0').crop(navbox).tobytes()
-    field(win, 'Interface font', text_has('geist'), 'IBM Plex Sans', 'ui_font_family', 'IBM Plex Sans', tag)
+    field(win, 'Interface font', text_has('geist'), 'Inter', 'ui_font_family', 'Inter', tag)
     until(lambda: win.shot('nav1').crop(navbox).tobytes() != nav0, f'{tag}: the interface font changes Settings', 3)
     close_settings(win)  # the frame and nav may have moved with the new font: measure them again
     open_settings(win, tag)

@@ -445,4 +445,14 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), broken);
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn an_agent_tool_may_carry_an_acp_command() {
+        let text = "<?xml version=\"1.0\"?>\n<boltty version=\"1\">\n  <agents>\n    <agent><name>Claude Code</name><command>claude</command><acp_command>claude-agent-acp --verbose</acp_command></agent>\n    <agent><name>Pi</name><command>pi</command></agent>\n  </agents>\n</boltty>\n";
+        let (config, _) = load(text).unwrap();
+        let acp: Vec<_> = config.agents.iter().map(|tool| tool.acp_command.as_deref()).collect();
+        assert_eq!(acp, [Some("claude-agent-acp --verbose"), None]);
+        let wrong = text.replace("acp_command>", "acp>");
+        assert!(load(&wrong).unwrap_err().contains("may have \"acp_command\""));
+    }
 }

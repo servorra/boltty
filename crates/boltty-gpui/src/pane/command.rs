@@ -81,6 +81,10 @@ pub struct Input {
     sent_at: Option<Instant>,
     /// Shift+Tab handed the line to the program: its keys go there until Enter, Ctrl+C or Ctrl+D ends that line.
     handed: bool,
+    /// Agent mode (the Agent half of the Shell | Agent switch): the text is a task for an agent, and Enter starts one.
+    agent: bool,
+    /// Which configured agent tool Agent mode starts: an index in the config's order.
+    agent_tool: usize,
 }
 
 impl Input {
@@ -93,6 +97,8 @@ impl Input {
             line: None,
             sent_at: None,
             handed: false,
+            agent: false,
+            agent_tool: 0,
         }
     }
 }
@@ -104,6 +110,10 @@ pub struct InputShown {
     pub aside: Option<Aside>,
     /// The caret shows now (the blink's on phase, or it rests).
     pub caret: bool,
+    /// The input is in Agent mode.
+    pub agent: bool,
+    /// The agent tool Agent mode starts, by its place in the config.
+    pub agent_tool: usize,
 }
 
 impl TerminalPane {
@@ -207,7 +217,47 @@ impl TerminalPane {
             view,
             aside: target.err(),
             caret: !self.window_active || self.blink.visible(self.blink_start.elapsed()),
+            agent: input.agent,
+            agent_tool: input.agent_tool,
         })
+    }
+
+    /// The next of `count` agent tools for Agent mode, after the last the first again.
+    pub fn next_agent_tool(&mut self, count: usize, cx: &mut Context<Self>) {
+        if let Some(input) = self.input.as_mut()
+            && count > 0
+        {
+            input.agent_tool = (input.agent_tool + 1) % count;
+            cx.notify();
+        }
+    }
+
+    /// Puts the input in Agent mode or back in Shell mode.
+    pub fn set_agent_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(input) = self.input.as_mut()
+            && input.agent != on
+        {
+            input.agent = on;
+            cx.notify();
+        }
+    }
+
+    /// Enter in Agent mode (or, with the planted fault `shell-mode-starts-agent`, in Shell mode): the text goes to the
+    /// window as an agent's task, `split` with Alt held. True when the key was taken that way.
+    fn agent_enter(&mut self, chord: boltty_state::keys::Chord, cx: &mut Context<Self>) -> bool {
+        let fault = self.record.faults().shell_mode_starts_agent();
+        let Some(input) = self.input.as_mut() else {
+            return false;
+        };
+        let enter = chord.key == Key::Enter && !chord.mods.shift && !chord.mods.ctrl;
+        if !enter || !(input.agent || fault) {
+            return false;
+        }
+        if let Some(text) = input.model.take_text() {
+            cx.emit(super::PaneEvent::StartAgent { text, split: chord.mods.alt });
+        }
+        cx.notify();
+        true
     }
 
     /// Whether the cursor and the input's caret show now, as today's window blinks them: on and off while the window
@@ -259,6 +309,9 @@ impl TerminalPane {
         let Some(Ok(target)) = self.input_target() else {
             return;
         };
+        if matches!(target, Target::Shell) && self.agent_enter(chord, cx) {
+            return;
+        }
         let shared = self.record.faults().shared_history();
         let Some(input) = self.input.as_mut() else {
             return;

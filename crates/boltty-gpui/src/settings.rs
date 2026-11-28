@@ -274,6 +274,8 @@ pub struct Row {
     pub reset: Option<Changes>,
     /// The field is one of the open theme file sheet's, by place: its text is kept for Apply, not written.
     pub sheet_field: Option<usize>,
+    /// A landmark over the row with fields of its own (an agent tool's `agent-tool-row`): name, index, fields.
+    pub landmark: Option<(&'static str, u32, serde_json::Map<String, Value>)>,
 }
 
 /// A row's control, with its value now.
@@ -335,6 +337,7 @@ impl Row {
             swatch: None,
             reset: None,
             sheet_field: None,
+            landmark: None,
         }
     }
 
@@ -502,6 +505,13 @@ impl Row {
         keys: impl Into<SharedString>,
     ) -> Self {
         Self::new("", label, description, RowControl::Keys(keys.into()))
+    }
+
+    /// The row carries the landmark `name` (index `index`) with these fields, measured over the whole row.
+    #[must_use]
+    pub fn landmark(mut self, name: &'static str, index: u32, fields: serde_json::Map<String, Value>) -> Self {
+        self.landmark = Some((name, index, fields));
+        self
     }
 
     /// The row starts a group with this label.
@@ -1305,6 +1315,7 @@ impl SettingsWindow {
                 "settings-row",
                 "settings-row-title",
                 "settings-row-description",
+                "agent-tool-row",
             ] {
                 record.landmark_absent(name, index);
             }
@@ -1763,6 +1774,11 @@ impl SettingsWindow {
             .child(words)
             .child(self.control(index, row, kit, colors, host, window, cx))
             .child(record.landmark("settings-row", place))
+            .children(
+                row.landmark
+                    .clone()
+                    .map(|(name, index, fields)| record.landmark_with_fields(name, index, fields)),
+            )
             .child({
                 let boxes = Rc::clone(&self.row_boxes);
                 canvas(
@@ -1857,6 +1873,10 @@ impl SettingsWindow {
                     .on_click(move |window, cx| field_host(Request::Edit(index), window, cx));
                 if let Some(group) = row.record_group {
                     field = field.group(Group::horizontal(group));
+                }
+                // The planted fault `agent-field-out-of-tab-order`: Tab never reaches an agent tool's field.
+                if self.faults.agent_field_out_of_tab_order() && row.key.starts_with("agents.") {
+                    field = field.inside(false);
                 }
                 let field = kit.build(SCREEN, field, window, cx);
                 if row.swatch.is_none() && row.reset.is_none() {

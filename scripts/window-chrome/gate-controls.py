@@ -34,7 +34,11 @@ Checks, for each screen and scale (the check's name is the first word after FAIL
   hit-box       the record's hit box is its drawn box and at least 24 x 24 logical px; the pointer 1 device px inside
                 each edge hovers the control and 1 device px outside it does not.
   release       pressing a control fires nothing; moving out before the release fires nothing and leaves the screen
-                open; releasing inside fires the control exactly once, by "release".
+                open; releasing inside fires the control exactly once, by "release". On the main window the active
+                tab is the last one, not the first, when the checks start, and a release outside also leaves the
+                session's tabs in their order with the same one active (the owner API's workspace): a press moved
+                2 px out of a tab reordered the tabs once (2026-11-26), unseen in the boxes when the tabs are alike;
+                the first tab has no tab to its left.
   tab-order     from the pane (no control focused), Ctrl+F6 reaches the first enabled control and Tab visits every
                 other once in reading order; Shift+Tab walks back (the rulebook's focus rule, 2026-11-17). Reading
                 order is top to bottom, left to right; Settings' two columns are read one at a time, the section list
@@ -97,6 +101,9 @@ FAULTS = {
     "setting-not-written": "config-roundtrip",
     "switch-hit-larger": "hit-box",
     "page-control-out-of-tab-order": "tab-order",
+    # A window fault (a boltty-gpui built with control-faults, real window only): a press that moves 2 px out of a
+    # tab reorders the tabs, the dragged tab's own middle counted as a slot (the B2 misfire of 2026-11-26).
+    "tab-slot-own-middle": "release",
 }
 SIMULATE = "--simulate" in ARGS
 if (
@@ -167,9 +174,13 @@ GHOST = {
 }
 OUTLINED = {"button-small", "button", "button-large", "chip"}
 ROWS = {"menu-item", "list-row", "palette-row"}
+# The agent view's tool rows (mockups/agent-view.html .tool): no fill at rest, the accent under the pointer, the
+# pressed fill on press, and a 1 px border in the border role, as the rest of the window's dividers.
+BORDERED = {"agent-row"}
 KINDS = {}
 INLINE_FILL_ALPHA = {}  # state -> share of the foreground over the container, for the tab close button
 BACKGROUND = CARD = ACCENT = PRESSED = RING = FOREGROUND = PRIMARY = PRIMARY_PRESSED = 0
+BORDER_OVER = BORDER_ALPHA = 0
 RING_ALPHA = DISABLED_ALPHA = TAB_ACTIVE_FILL = TAB_RING_ALPHA = INPUT_OVER = (
     INPUT_ALPHA
 ) = 0.0
@@ -233,6 +244,8 @@ def use_expected(scale, theme):
         TAB_RING_ALPHA, \
         INPUT_OVER, \
         INPUT_ALPHA, \
+        BORDER_OVER, \
+        BORDER_ALPHA, \
         TAB_ACTIVE_FILL, \
         COLOUR_TOL, \
         EDGE_TOL, \
@@ -277,6 +290,9 @@ def use_expected(scale, theme):
         / 3
     )
     INPUT_ALPHA = EXPECTED["colours"]["input"]["alpha"]
+    border = tokens["themes"][theme]["border"]  # the border role: over, alpha (rulebook:46)
+    BORDER_OVER = round(sum(int(border["over"][i : i + 2], 16) for i in (1, 3, 5)) / 3)
+    BORDER_ALPHA = border["alpha"]
     COLOUR_TOL = EXPECTED["colour_tolerance_levels"]["value"]
     EDGE_TOL = EXPECTED["chrome"]["tab_height"]["tolerance_px"]
     CENTRE_TOL = EXPECTED["controls"]["button"]["centring_tolerance_px"]
@@ -324,6 +340,34 @@ def open_tool_view(label):
         win.away()
 
     return open_it
+
+
+def open_main_window(win):
+    """The main window with the Files tool shown and the last tab active: the harness opens a second tab and keeps
+    the first active, so this clicks the last one (a release inside it, before the checks count anything)."""
+    open_tool_view("Files")(win)
+    tabs = [c for c in (win.screen("main-window") or {}).get("controls", []) if c["kind"] == "tab"]
+    if len(tabs) < 2:
+        raise Fail(f"the main window has {len(tabs)} tab(s); the release check needs a tab that is not the first")
+    last = max(tabs, key=lambda c: c["box"][0])
+    if not last["checked"]:
+        win.move(*centre(last["box"]))
+        win.x("mousedown", "1")
+        win.x("mouseup", "1")
+        try:
+            until(
+                lambda: any(
+                    c["kind"] == "tab" and c["id"] == last["id"] and c["checked"]
+                    for c in (win.screen("main-window") or {}).get("controls", [])
+                ),
+                "the last tab is active",
+                3,
+            )
+        except Fail:
+            # A simulated window with a planted press fault may not switch; its checks then judge it as it is.
+            if win.kind != "simulated":
+                raise
+    win.away()
 
 
 def open_context_menu(win, at=None):
@@ -590,7 +634,7 @@ SCREENS = {
     # The tools panel shows one tool at a time; the main window is checked with each of the three, whose segment is the
     # screen's harmless control (clicking the shown tool's segment changes nothing).
     "main-window": dict(
-        open=open_tool_view("Files"),
+        open=open_main_window,
         close=None,
         container=None,
         harmless="Files",
@@ -870,6 +914,8 @@ def border_blend(ctl, fill):
         over, alpha = INPUT_OVER, INPUT_ALPHA
     elif kind == "tab" and ctl.get("checked"):
         over, alpha = FOREGROUND, TAB_RING_ALPHA
+    elif kind in BORDERED:
+        over, alpha = BORDER_OVER, BORDER_ALPHA
     else:
         return fill
     return blend(fill, over, alpha)
@@ -910,7 +956,7 @@ def expected_fill(ctl, state, container):
         return ACCENT
     if state == "pressed":
         return PRESSED
-    return ACCENT if kind in ROWS else rest
+    return ACCENT if kind in ROWS or kind in BORDERED else rest
 
 
 class Screen:
@@ -1111,7 +1157,7 @@ class Screen:
             return SECTION_ITEM_HEIGHT * self.s
         in_rows = EXPECTED["controls"][c["kind"]].get("height_in_rows")
         if in_rows and any(
-            o is not c and contains(o["box"], c["box"]) for o in self.record["controls"]
+            o["id"] != c["id"] and contains(o["box"], c["box"]) for o in self.record["controls"]
         ):
             return in_rows["logical"] * self.s
         return KINDS[c["kind"]][0] * self.s
@@ -1392,85 +1438,161 @@ class Screen:
                 return bg if want is None else want
         return bg
 
+    def layout(self):
+        """The screen's layout as one string: every control's id, box, checked value and label, and the popover."""
+        r = self.current() or {}
+        return json.dumps(
+            [[c["id"], c["box"], c.get("checked"), c.get("label")] for c in r.get("controls", [])]
+            + [r.get("popover")]
+        )
+
+    def settle_layout(self, quiet=1.2, timeout=10.0):
+        """Waits until the screen's layout has stayed the same for `quiet` s (one status tick: the window takes the
+        server's workspace changes, such as another tab becoming active, at its 1 s tick); True once it has, False
+        when it still changed after `timeout` s."""
+        last, since = self.layout(), time.monotonic()
+        deadline = since + timeout
+        while time.monotonic() < deadline:
+            time.sleep(0.1)
+            now = self.layout()
+            if now != last:
+                last, since = now, time.monotonic()
+            elif time.monotonic() - since >= quiet:
+                return True
+        return False
+
     def press_checks(self):
         """Press each enabled control, the harmless one first: the pressed look and size, nothing fired on press,
-        then a move out and a release outside, which fires nothing."""
+        then a move out and a release outside, which fires nothing. The presses start from a settled layout, and a
+        release is judged only if the pressed control kept its box from the press to the release: when the layout
+        moved meanwhile (a tab growing as it takes the needs-you dot slid one under the release point, 2026-11-26),
+        the press is noted with both boxes and tried once more from the settled layout, and a second move fails."""
         enabled = [
             c for c in self.record["controls"] if c["enabled"] and c["kind"] in KINDS
         ]
         enabled.sort(key=lambda c: c["label"] != self.spec["harmless"])
+        if not self.settle_layout():
+            self.ok(
+                "release",
+                False,
+                "the screen's layout before the presses",
+                "unchanged for 1.2 s",
+                "still changing after 10 s",
+            )
+            return
         for c in enabled:
-            if not self.is_open():
-                self.open()
-            cid = c["id"]
-            self.win.move(*centre(c["box"]))
-            self.wait_state(cid, "hover", 1.5)
-            fired = len(self.win.activations(self.record_name))
-            self.win.x("mousedown", "1")
-            pressed = self.wait_state(cid, "pressed", 2)
-            self.ok(
-                "pressed-colour",
-                pressed,
-                name_of(c) + " state on press",
-                "pressed",
-                (self.control(cid) or {}).get("state")
-                if self.is_open()
-                else "screen closed",
-            )
-            time.sleep(0.15)
-            a = self.win.shot(f"{self.name}-pressed-{cid}")
-            on_press = len(self.win.activations(self.record_name)) - fired
-            ok = self.ok(
-                "release",
-                on_press == 0,
-                name_of(c) + " on press",
-                "fires nothing",
-                f"fired {on_press}",
-            )
-            if pressed:
-                bg = self.container(a, c)
-                want = expected_fill(c, "pressed", bg)
-                if want is not None:
-                    got = fill_sample(a, c, hair(self.s) + 1)
-                    self.ok(
-                        "pressed-colour",
-                        got is not None and near(got, want),
-                        name_of(c),
-                        want,
-                        got,
-                    )
-                if want is not None and want != bg:
-                    rad = radius_px(c["kind"], c["box"], self.s)
-                    hh = fill_height(a, c["box"], want, rad, border_blend(c, want))
-                    self.ok(
-                        "height",
-                        abs(hh - self.height_of(c)) <= EDGE_TOL,
-                        name_of(c) + " drawn",
-                        f"{self.height_of(c):g} px",
-                        f"{hh} px",
-                    )
-                    r = corner_radius(a, c["box"], want, bg, rad, border_blend(c, want))
-                    self.ok(
-                        "radius",
-                        abs(r - rad) <= EDGE_TOL,
-                        name_of(c),
-                        f"{rad:g} px",
-                        f"{r:.2f} px",
-                    )
-            self.win.move(*self.outside_point(c))
-            time.sleep(0.2)
-            self.win.x("mouseup", "1")
-            time.sleep(0.4)
-            after = len(self.win.activations(self.record_name)) - fired
-            self.ok(
-                "release",
-                after == 0 and self.is_open(),
-                name_of(c) + " released outside",
-                "fires nothing, screen stays open",
-                f"fired {after}, open {self.is_open()}",
-            )
+            for attempt in (1, 2):
+                if not self.is_open():
+                    self.open()
+                    self.settle_layout()
+                c = self.control(c["id"]) or c
+                ok, after, moved = self.press_once(c, judge_last=attempt == 2)
+                if moved is None or attempt == 2:
+                    break
+                print(
+                    f"note: {name_of(c)}: layout moved during the press ({moved[0]} then {moved[1]}); "
+                    "pressed again from the settled layout",
+                    flush=True,
+                )
+                self.settle_layout()
             if not ok or after:
                 break  # a control that fires on its own would run every action of the screen
+
+    def tab_order(self):
+        """The session's tabs in order and the active one (the owner API's workspace), or None without an owner API
+        (the simulated window)."""
+        owner = getattr(self.win, "owner", None)
+        if owner is None:
+            return None
+        workspace = owner.call(3, "workspace_get")
+        return [g["focus"] for g in workspace["groups"]], workspace["active"]
+
+    def press_once(self, c, judge_last):
+        """One press of control `c`, a move out and a release outside. Returns (nothing fired on press, the number
+        fired by the release, None or the (press, release) boxes when the control moved in between). A release
+        after a move is judged only when `judge_last`, as a failure naming both boxes."""
+        cid = c["id"]
+        self.win.move(*centre(c["box"]))
+        self.wait_state(cid, "hover", 1.5)
+        fired = len(self.win.activations(self.record_name))
+        order = self.tab_order()
+        self.win.x("mousedown", "1")
+        pressed = self.wait_state(cid, "pressed", 2)
+        self.ok(
+            "pressed-colour",
+            pressed,
+            name_of(c) + " state on press",
+            "pressed",
+            (self.control(cid) or {}).get("state")
+            if self.is_open()
+            else "screen closed",
+        )
+        time.sleep(0.15)
+        a = self.win.shot(f"{self.name}-pressed-{cid}")
+        on_press = len(self.win.activations(self.record_name)) - fired
+        ok = self.ok(
+            "release",
+            on_press == 0,
+            name_of(c) + " on press",
+            "fires nothing",
+            f"fired {on_press}",
+        )
+        if pressed:
+            bg = self.container(a, c)
+            want = expected_fill(c, "pressed", bg)
+            if want is not None:
+                got = fill_sample(a, c, hair(self.s) + 1)
+                self.ok(
+                    "pressed-colour",
+                    got is not None and near(got, want),
+                    name_of(c),
+                    want,
+                    got,
+                )
+            if want is not None and want != bg:
+                rad = radius_px(c["kind"], c["box"], self.s)
+                hh = fill_height(a, c["box"], want, rad, border_blend(c, want))
+                self.ok(
+                    "height",
+                    abs(hh - self.height_of(c)) <= EDGE_TOL,
+                    name_of(c) + " drawn",
+                    f"{self.height_of(c):g} px",
+                    f"{hh} px",
+                )
+                r = corner_radius(a, c["box"], want, bg, rad, border_blend(c, want))
+                self.ok(
+                    "radius",
+                    abs(r - rad) <= EDGE_TOL,
+                    name_of(c),
+                    f"{rad:g} px",
+                    f"{r:.2f} px",
+                )
+        down_box = c["box"]  # the box as it was when the button went down
+        self.win.move(*self.outside_point(c))
+        time.sleep(0.2)
+        up_box = (self.control(cid) or {}).get("box")
+        self.win.x("mouseup", "1")
+        time.sleep(0.4)
+        after = len(self.win.activations(self.record_name)) - fired
+        if down_box != up_box:
+            if judge_last:
+                self.ok(
+                    "release",
+                    False,
+                    name_of(c) + " released outside",
+                    "a layout that stays put from the press to the release",
+                    f"layout moved during the press: box {down_box} then {up_box} (fired {after})",
+                )
+            return ok, 0 if not judge_last else after, (down_box, up_box)
+        order_after = self.tab_order()
+        self.ok(
+            "release",
+            after == 0 and self.is_open() and order_after == order,
+            name_of(c) + " released outside",
+            "fires nothing, screen stays open, the tabs' order and the active tab as before",
+            f"fired {after}, open {self.is_open()}, tabs and active {order} then {order_after}",
+        )
+        return ok, after, None
 
     def tab_checks(self):
         if not self.reopen():
@@ -1825,7 +1947,9 @@ class Screen:
         mark = f"zq-click-{self.s:g}".replace(".", "-")
         self.win.type(f"echo {mark}")
         self.win.key("Return")
-        pane = self.win.first_pane()
+        # The pane the window shows: the active tab's focused pane (main-window opens on the last tab).
+        workspace = self.win.owner.call(3, "workspace_get")
+        pane = workspace["groups"][workspace["active"]]["focus"]
         try:
             until(lambda: self.win.pane_text(pane).count(mark) >= 2, "", 4)
             got = True
@@ -2685,6 +2809,7 @@ class Screen:
                 "setting-not-written": [self.roundtrip_checks],
                 "switch-hit-larger": [self.static_checks, self.hover_checks],
                 "page-control-out-of-tab-order": [self.tab_checks],
+                "tab-slot-own-middle": [self.press_checks, self.tab_stable_checks],
             }[FAULT]
         for step in steps:
             try:

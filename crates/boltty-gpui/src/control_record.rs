@@ -163,7 +163,41 @@ pub enum Faults {
     HookDefaultAllow,
     BarTypesKey,
     PostaiHookBar,
+    AgentStrip39,
+    AgentCardOutOfTabOrder,
+    ApprovalOnFocus,
+    CardStealsFocus,
+    AlwaysAllowPrefixMatch,
+    PostaiShowsAgentStrip,
+    TerminalSideEmpty,
+    AgentRedrawAllRows,
+    CrashKeepsCard,
+    ShiftEnterSends,
+    QueuedPromptSentAtOnce,
     FallbackStrip39,
+    StartInNewPane,
+    AltEnterSamePane,
+    ShellModeStartsAgent,
+    PickerUnbound,
+    PostaiAgentMode,
+    PendingNotNeedsYou,
+    TurnNotWorking,
+    DoneStaysUnread,
+    CrashNotFailed,
+    StatusAgentsMiscounted,
+    ChangesMiscounted,
+    ToolsAgentStateStale,
+    AccessSwitchNoop,
+    PostaiTabState,
+    AgentRowModeSwapped,
+    AdapterInstallButton,
+    AcpCommandNotApplied,
+    MissingFontKept,
+    AcpCommandEmptyKept,
+    AgentFieldOutOfTabOrder,
+    PostaiAgentToolRows,
+    TabSlotOwnMiddle,
+    TabDotShifts,
 }
 
 impl Faults {
@@ -259,7 +293,41 @@ impl Faults {
             "hook-default-allow" => Self::HookDefaultAllow,
             "bar-types-key" => Self::BarTypesKey,
             "postai-hook-bar" => Self::PostaiHookBar,
+            "agent-strip-39" => Self::AgentStrip39,
+            "agent-card-out-of-tab-order" => Self::AgentCardOutOfTabOrder,
+            "approval-on-focus" => Self::ApprovalOnFocus,
+            "card-steals-focus" => Self::CardStealsFocus,
+            "always-allow-prefix-match" => Self::AlwaysAllowPrefixMatch,
+            "postai-shows-agent-strip" => Self::PostaiShowsAgentStrip,
+            "terminal-side-empty" => Self::TerminalSideEmpty,
+            "agent-redraw-all-rows" => Self::AgentRedrawAllRows,
+            "crash-keeps-card" => Self::CrashKeepsCard,
+            "shift-enter-sends" => Self::ShiftEnterSends,
+            "queued-prompt-sent-at-once" => Self::QueuedPromptSentAtOnce,
             "fallback-strip-39" => Self::FallbackStrip39,
+            "start-in-new-pane" => Self::StartInNewPane,
+            "alt-enter-same-pane" => Self::AltEnterSamePane,
+            "shell-mode-starts-agent" => Self::ShellModeStartsAgent,
+            "picker-unbound" => Self::PickerUnbound,
+            "postai-agent-mode" => Self::PostaiAgentMode,
+            "pending-not-needs-you" => Self::PendingNotNeedsYou,
+            "turn-not-working" => Self::TurnNotWorking,
+            "done-stays-unread" => Self::DoneStaysUnread,
+            "crash-not-failed" => Self::CrashNotFailed,
+            "status-agents-miscounted" => Self::StatusAgentsMiscounted,
+            "changes-miscounted" => Self::ChangesMiscounted,
+            "tools-agent-state-stale" => Self::ToolsAgentStateStale,
+            "access-switch-noop" => Self::AccessSwitchNoop,
+            "postai-tab-state" => Self::PostaiTabState,
+            "agent-row-mode-swapped" => Self::AgentRowModeSwapped,
+            "adapter-install-button" => Self::AdapterInstallButton,
+            "acp-command-not-applied" => Self::AcpCommandNotApplied,
+            "missing-font-kept" => Self::MissingFontKept,
+            "acp-command-empty-kept" => Self::AcpCommandEmptyKept,
+            "agent-field-out-of-tab-order" => Self::AgentFieldOutOfTabOrder,
+            "postai-agent-tool-rows" => Self::PostaiAgentToolRows,
+            "tab-slot-own-middle" => Self::TabSlotOwnMiddle,
+            "tab-dot-shifts" => Self::TabDotShifts,
             _ => Self::None,
         }
     }
@@ -717,6 +785,61 @@ impl Faults {
         self == Self::PostaiHookBar
     }
 
+    /// The agent strip a pixel short: 39 high.
+    pub fn agent_strip_39(self) -> bool {
+        self == Self::AgentStrip39
+    }
+
+    /// A permission card's buttons that Tab never reaches.
+    pub fn agent_card_out_of_tab_order(self) -> bool {
+        self == Self::AgentCardOutOfTabOrder
+    }
+
+    /// A permission card that answers as soon as one of its buttons has the keyboard.
+    pub fn approval_on_focus(self) -> bool {
+        self == Self::ApprovalOnFocus
+    }
+
+    /// A permission card that takes the keyboard from the prompt box when it comes.
+    pub fn card_steals_focus(self) -> bool {
+        self == Self::CardStealsFocus
+    }
+
+    /// Boltty answering a request by itself when its command starts as one allowed always.
+    pub fn always_allow_prefix_match(self) -> bool {
+        self == Self::AlwaysAllowPrefixMatch
+    }
+
+    /// The agent strip shown in Post-AI mode.
+    pub fn postai_shows_agent_strip(self) -> bool {
+        self == Self::PostaiShowsAgentStrip
+    }
+
+    /// The agent view's Terminal side without the transcript.
+    pub fn terminal_side_empty(self) -> bool {
+        self == Self::TerminalSideEmpty
+    }
+
+    /// Every line of a long agent message or output drawn, every frame.
+    pub fn agent_redraw_all_rows(self) -> bool {
+        self == Self::AgentRedrawAllRows
+    }
+
+    /// A permission card kept, buttons and all, after its agent stopped.
+    pub fn crash_keeps_card(self) -> bool {
+        self == Self::CrashKeepsCard
+    }
+
+    /// Shift+Enter in the agent's prompt box sends the prompt.
+    pub fn shift_enter_sends(self) -> bool {
+        self == Self::ShiftEnterSends
+    }
+
+    /// A prompt typed during an agent's turn sent at once instead of waiting for the turn's end.
+    pub fn queued_prompt_sent_at_once(self) -> bool {
+        self == Self::QueuedPromptSentAtOnce
+    }
+
     /// An agent strip drawn 39 px high, a pixel short of its 40.
     pub fn fallback_strip_39(self) -> bool {
         self == Self::FallbackStrip39
@@ -730,6 +853,121 @@ impl Faults {
     /// Ctrl+Shift+F6 and the arrows that give no block action the keyboard.
     pub fn card_keys_dead(self) -> bool {
         self == Self::CardKeysDead
+    }
+
+    /// Enter in the input's Agent mode starting the agent in a new pane instead of this one.
+    pub fn start_in_new_pane(self) -> bool {
+        self == Self::StartInNewPane
+    }
+
+    /// Alt+Enter in the input's Agent mode starting the agent in this pane instead of a split.
+    pub fn alt_enter_same_pane(self) -> bool {
+        self == Self::AltEnterSamePane
+    }
+
+    /// Enter in the input's Shell mode starting the first agent tool with the line as its task.
+    pub fn shell_mode_starts_agent(self) -> bool {
+        self == Self::ShellModeStartsAgent
+    }
+
+    /// Ctrl+Shift+G opening nothing.
+    pub fn picker_unbound(self) -> bool {
+        self == Self::PickerUnbound
+    }
+
+    /// The Shell | Agent switch and Agent mode kept in Post-AI mode.
+    pub fn postai_agent_mode(self) -> bool {
+        self == Self::PostaiAgentMode
+    }
+
+    /// An agent whose permission request waits shows as working, not as needing you.
+    pub fn pending_not_needs_you(self) -> bool {
+        self == Self::PendingNotNeedsYou
+    }
+
+    /// An agent's running turn does not show as working.
+    pub fn turn_not_working(self) -> bool {
+        self == Self::TurnNotWorking
+    }
+
+    /// An agent's ended turn stays unread after its pane is seen.
+    pub fn done_stays_unread(self) -> bool {
+        self == Self::DoneStaysUnread
+    }
+
+    /// An agent that stopped with an exit code other than 0 does not show as failed.
+    pub fn crash_not_failed(self) -> bool {
+        self == Self::CrashNotFailed
+    }
+
+    /// The status line counts an agent that needs you as working too.
+    pub fn status_agents_miscounted(self) -> bool {
+        self == Self::StatusAgentsMiscounted
+    }
+
+    /// The Agents tool's Changes rows show one line too few added.
+    pub fn changes_miscounted(self) -> bool {
+        self == Self::ChangesMiscounted
+    }
+
+    /// The Agents tool keeps the state it first showed for a pane's agent.
+    pub fn tools_agent_state_stale(self) -> bool {
+        self == Self::ToolsAgentStateStale
+    }
+
+    /// The Agents tool's access switch does nothing when clicked.
+    pub fn access_switch_noop(self) -> bool {
+        self == Self::AccessSwitchNoop
+    }
+
+    /// Side tabs keep their agents' states in Post-AI mode.
+    pub fn postai_tab_state(self) -> bool {
+        self == Self::PostaiTabState
+    }
+
+    /// Settings names the other mode for each agent tool (Blocks for terminal and back).
+    pub fn agent_row_mode_swapped(self) -> bool {
+        self == Self::AgentRowModeSwapped
+    }
+
+    /// Settings offers a button that installs an agent tool's adapter.
+    pub fn adapter_install_button(self) -> bool {
+        self == Self::AdapterInstallButton
+    }
+
+    /// An acp_command set in Settings reaches the file but not the open window.
+    pub fn acp_command_not_applied(self) -> bool {
+        self == Self::AcpCommandNotApplied
+    }
+
+    /// A font_family that is not installed kept as it is, so the text falls back to whatever face the system offers.
+    pub fn missing_font_kept(self) -> bool {
+        self == Self::MissingFontKept
+    }
+
+    /// An emptied acp_command field writes an empty <acp_command> instead of taking it out.
+    pub fn acp_command_empty_kept(self) -> bool {
+        self == Self::AcpCommandEmptyKept
+    }
+
+    /// Tab never reaches the agent tools' fields in Settings.
+    pub fn agent_field_out_of_tab_order(self) -> bool {
+        self == Self::AgentFieldOutOfTabOrder
+    }
+
+    /// Settings shows the agent tool rows in Post-AI mode.
+    pub fn postai_agent_tool_rows(self) -> bool {
+        self == Self::PostaiAgentToolRows
+    }
+
+    /// A dragged tab swaps as soon as the pointer passes its own middle (a small move left reorders the tabs).
+    pub fn tab_slot_own_middle(self) -> bool {
+        self == Self::TabSlotOwnMiddle
+    }
+
+    /// A title-bar tab takes the state dot's room only while the dot shows, so tabs move when it comes or goes.
+    pub fn tab_dot_shifts(self) -> bool {
+        self == Self::TabDotShifts
     }
 
     fn hit(self, painted: DeviceBox) -> DeviceBox {

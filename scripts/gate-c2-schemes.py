@@ -8,8 +8,10 @@ With BOLTTY_BIN (a one-pane window) only the grid colours run: see pane_colours_
 A fault changes the run's input on purpose; a correct build must then FAIL.
 
 Harness: the Q2 gate's window (scripts/gate-q2-input.py Win, itself the Q1 and T2 harness: start_xvfb from :100 up),
-a real Boltty window on a private Xvfb display, 1400 x 900 px at scale 1, software Vulkan, IBM Plex Mono 11 pt at
-cell_height_scale 1.25, cursor blink off, theme Graphite dark, TZ=UTC, command_input "classic" (bash's own prompt,
+a real Boltty window on a private Xvfb display, 1400 x 900 px at scale 1, software Vulkan, JetBrains Mono 11 pt at
+cell_height_scale 1.25 (JetBrains Mono, which Boltty bundles, replaced IBM Plex Mono on 2026-11-26: Plex is not
+installed on the build machine, so the windows fell back to another face and the cell checks measured that one.), cursor
+blink off, theme Graphite dark, TZ=UTC, command_input "classic" (bash's own prompt,
 so the terminal's own cursor sits at the prompt and the grid has no block gaps [Q4 C1]). The shell is real bash; the
 gate's ~/.bashrc sources /etc/bashrc, puts ~/bin first on PATH and sets PS1='$ '. Screenshots leave out the pointer.
 The config file is the harness's (win.config, read back with win.saved()), whatever its format.
@@ -113,7 +115,10 @@ import configparser, importlib.util, json, os, plistlib, re, shutil, subprocess,
 from pathlib import Path
 from urllib.parse import unquote
 
-ROOT = Path(os.environ.get('BOLTTY_C2_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-c2-gate-run')
+# The run's work folder: $BOLTTY_C2_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_C2_WORK', 'c2')
 os.environ['BOLTTY_Q2_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 _argv = sys.argv

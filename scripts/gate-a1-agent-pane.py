@@ -56,7 +56,10 @@ GPUI = gate_app.override()
 WINDOW_APP = GPUI or APP  # the servers and windows; the `boltty agent` command line is always today's boltty
 PICKER_ROWS = [('Fake', True, True), ('Missing', False, False)]  # A8: (label, enabled, checked) in config order
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
-ROOT = Path(os.environ.get('BOLTTY_A1_WORK') or Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-a1-gate')
+# The run's work folder: $BOLTTY_A1_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_work import work_folder  # noqa: E402
+ROOT = work_folder('BOLTTY_A1_WORK', 'a1')
 FAKE = '#!/bin/sh\nprintf "FAKE-AGENT cwd=%s args=%s\\n" "$PWD" "$*"\n'
 LIST_GATE = 'Fake\tfake-agent\tfound\nMissing\tno-such-agent-t9\tnot installed\n'
 LIST_DEFAULT = 'Claude Code\tclaude\tfound\nCodex\tcodex\tnot installed\nPi\tpi\tnot installed\n'
