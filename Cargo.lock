@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-acp"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "agent-client-protocol",
  "boltty-transcript",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "base64 0.23.1",
  "boltty-acp",
@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "libc",
  "ropey",
@@ -841,7 +841,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-gpui"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "async-channel",
  "boltty",
@@ -858,11 +858,11 @@ dependencies = [
 
 [[package]]
 name = "boltty-mask"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 
 [[package]]
 name = "boltty-model"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "httparse",
  "rustls",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-render"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "boltty-core",
  "cosmic-text",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-state"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-syntax"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "boltty-edit",
  "tree-sitter",
@@ -918,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-transcript"
-version = "2.0.0-dev.4"
+version = "2.0.0-dev.5"
 dependencies = [
  "serde",
  "serde_json",

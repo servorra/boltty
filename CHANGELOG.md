@@ -156,6 +156,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Checks
 
+- The syntax gate's hand-worked colours are redone for the themes as retuned on 2026-11-17 (Graphite's dark
+  background #141414, its light muted text #5f5f5f), and its keystroke-cost check reads the old window's source from
+  the commit as it is named since the history was rewritten.
 - The pointer's shape is checked as the user sees it: the controls gate reads the cursor on show over every control
   it visits (the I-beam over fields, the pointing hand over everything clicked, not-allowed over a disabled
   control), and a new cursor gate checks terminal text, the command input, the editor, split dividers, a dragged tab

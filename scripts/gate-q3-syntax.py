@@ -29,15 +29,20 @@ Interface fixed by this gate:
     (each channel rounded half up). comment and number are Marc's R2 "Mockup look" (2026-11-14, design section
     "Round 2", Q5); they replace comment = muted_foreground and number = ansi[1]. The mockup's own editor colours
     (mockup.html:129, Graphite) are .cm #5c5c5c and .nu #e8a87c; the formulas give these values, worked out by hand
-    from the theme JSON before any build ran:
+    from the theme JSON before any build ran (Graphite as retuned on 2026-11-17: dark background #141414, light
+    muted_foreground #5f5f5f):
       theme           background  muted_foreground  -> comment   ansi[1]   ansi[3]   -> number
       stone-dark      #141210     #a0978d           -> #5b5650   #e2735f   #dcae5e   -> #de965e
       stone-light     #fbfaf8     #6b6259           -> #b2aca7   #a34737   #805e25   -> #8e552c
-      graphite-dark   #111111     #a3a3a3           -> #5b5b5b   #f0716a   #e2b64f   -> #e89a5a
-      graphite-light  #ffffff     #525252           -> #a7a7a7   #a34737   #805e25   -> #8e552c
-    (graphite-dark: 17 + .51 (163 - 17) = 91.46 -> #5b, the mockup's #5c to within 1; .4 (240,113,106) +
-    .6 (226,182,79) = (231.6, 154.4, 89.8) -> #e89a5a, the design's own figure.) An implementation that rounds
-    differently is off by at most 1 per channel, far inside the judging residual of 3.
+      graphite-dark   #141414     #a3a3a3           -> #5d5d5d   #f0716a   #e2b64f   -> #e89a5a
+      graphite-light  #ffffff     #5f5f5f           -> #adadad   #a34737   #805e25   -> #8e552c
+    (graphite-dark: 20 + .51 (163 - 20) = 92.93 -> #5d, the mockup's #5c to within 1; .4 (240,113,106) +
+    .6 (226,182,79) = (231.6, 154.4, 89.8) -> #e89a5a, the design's own figure. graphite-light: 255 + .51 (95 - 255)
+    = 173.4 -> #ad. stone-dark: (20 + .51 x 140, 18 + .51 x 133, 16 + .51 x 125) = (91.4, 85.83, 79.75) -> #5b5650.
+    stone-light: (251 - .51 x 144, 250 - .51 x 152, 248 - .51 x 159) = (177.56, 172.48, 166.91) -> #b2aca7. Both
+    light themes: .4 (163,71,55) + .6 (128,94,37) = (142.0, 84.8, 44.2) -> #8e552c; stone-dark: .4 (226,115,95) +
+    .6 (220,174,94) = (222.4, 150.4, 94.4) -> #de965e.) An implementation that rounds differently is off by at most 1
+    per channel, far inside the judging residual of 3.
   Markdown (the design names the language only; the Q3 design notes): a heading's
   text is keyword, inline code and fenced code are string, prose is plain.
 
@@ -97,7 +102,7 @@ Expected results, fixed before the work:
   I1 0 frames (BOLTTY_FRAME_TRACE "phases" lines) from 1 s to 4 s after the last key of step d (the design's
      "0 idle frames"; cursor blink off).
   P1 keystroke cost: 40 keys typed at 150 ms intervals at the end of line 40 of a 72 KB Rust file (studio.rs as of
-     commit a818fac) and of the same bytes saved as .txt: the median of the frame trace's key-to-present latency is
+     commit 3bfb857, blob 1f6734ca) and of the same bytes saved as .txt: the median of the frame trace's key-to-present latency is
      at most 5 ms higher for .rs (under a third of a 60 Hz frame; the design notes measured 0.43 ms re-parse plus
      0.42 ms viewport query in a release build). The median, not the 95th percentile: on 1.5.0 with software Vulkan
      both files are plain and their 95th percentiles still differed by 15 ms (68 vs 83 ms), while medians are ~50 ms
@@ -136,7 +141,7 @@ W, H = 1800, 1000
 t2.SCREEN = f'{W}x{H}x24'
 BLOCK = '█'
 SLANT_DEG = 9.4
-PERF_COMMIT = 'a818fac'
+PERF_COMMIT = '3bfb857'
 
 
 def theme_colours(name, old=False):
@@ -155,7 +160,7 @@ def theme_colours(name, old=False):
 
 # The values worked out by hand in the docstring; the gate stops if the formulas above ever disagree with them.
 HAND = {'stone-dark': ('#5b5650', '#de965e'), 'stone-light': ('#b2aca7', '#8e552c'),
-        'graphite-dark': ('#5b5b5b', '#e89a5a'), 'graphite-light': ('#a7a7a7', '#8e552c')}
+        'graphite-dark': ('#5d5d5d', '#e89a5a'), 'graphite-light': ('#adadad', '#8e552c')}
 
 
 NAMES = {'k': 'keyword', 'f': 'function', 't': 'type', 's': 'string', 'n': 'number', 'c': 'constant/macro',
