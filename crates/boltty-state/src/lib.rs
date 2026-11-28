@@ -5,6 +5,7 @@
 //! bar's model and the command palette's list and its matching rule.
 pub mod agent_picker;
 pub mod ai_config;
+pub mod ai_help_view;
 pub mod agent_view;
 pub mod blocks;
 pub mod clipboard;

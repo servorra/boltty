@@ -199,7 +199,7 @@ class RealWindow:
         self.server = self.owner.call(3, "hello").get("server_pid")
         until(lambda: self.owner.call(1, "list_tabs")["tabs"], "first pane", 20)
         time.sleep(2)
-        self.x("windowfocus", "--sync", self.wid)
+        self.focus_window()
         # A second tab, so the tab-switching checks have an inactive tab; the first stays active.
         self.key("ctrl+shift+t")
         until(
@@ -217,6 +217,24 @@ class RealWindow:
         subprocess.run(
             ["xdotool", *args], env=self.env, check=True, stdout=subprocess.DEVNULL
         )
+
+    def focus_window(self, tries=3):
+        """Gives the window the keyboard focus at start. On a loaded machine the first attempt can fail while the
+        window is still being mapped, so it tries up to `tries` times, 1 s apart, and says so on stderr each time
+        (the load stays visible in the gate's output)."""
+        for attempt in range(1, tries + 1):
+            try:
+                self.x("windowfocus", "--sync", self.wid)
+                return
+            except subprocess.CalledProcessError:
+                if attempt == tries:
+                    raise
+                print(
+                    f"window focus retry {attempt + 1} of {tries}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(1)
 
     def key(self, *keys):
         for name in keys:

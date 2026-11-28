@@ -56,6 +56,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- AI help's answer reading, for Ask: a model's answer becomes at most one proposed command, from tagged lines, a
+  fenced block or a single line, and is refused when it holds several commands, control or direction characters, or
+  more than 4096 bytes. Nothing in the window uses it yet.
 - AI help's settings and the session server's side of it: the `ai_*` config keys (models, the model for each
   feature, what is sent and the limits; a key in the file is refused), and the owner-only `ai_*` operations that ask
   the model with the pane's masked context, keep one conversation per pane, read a cloud model's key from the system
@@ -156,6 +159,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Checks
 
+- A test window that is slow to take the focus under load gets up to three tries at start, each logged, before its
+  gate fails.
 - The syntax gate's hand-worked colours are redone for the themes as retuned on 2026-11-17 (Graphite's dark
   background #141414, its light muted text #5f5f5f), and its keystroke-cost check reads the old window's source from
   the commit as it is named since the history was rewritten.

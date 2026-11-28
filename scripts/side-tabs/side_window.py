@@ -207,7 +207,7 @@ class SideWindow(RealWindow):
         self.server = self.owner.call(3, "hello").get("server_pid")
         until(lambda: self.owner.call(1, "list_tabs")["tabs"], "first pane", 20)
         time.sleep(2)
-        self.x("windowfocus", "--sync", self.wid)
+        self.focus_window()
         self.away()
 
     # ------------------------------------------------------------ the window's process and the server
