@@ -287,10 +287,8 @@ def close(win):
 
 
 def go_to(win, name):
-    """Opens page `name` from the section list (or, while there is none, from today's page segments)."""
-    item = next((c for c in nav_items(win) if c.get("label") == name), None) or control(
-        win, "segment", name, "settings-pages"
-    )
+    """Opens page `name` from the section list."""
+    item = next((c for c in nav_items(win) if c.get("label") == name), None)
     if item is None:
         raise Fail(f"no section-list item {name!r}")
     win.click_box(item["box"])

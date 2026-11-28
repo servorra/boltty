@@ -426,9 +426,14 @@ def appearance_live(win):
             f"config tab_style {config_value(path, 'tab_style')!r})",
         )
         return
-    page = settings_control(win, "segment", "Appearance", "settings-pages")
+    page = settings_control(win, "list-row", "Appearance", "settings-pages")
     if page is None:
-        check("O5", "appearance-live", False, "no Appearance segment in settings-pages")
+        check(
+            "O5",
+            "appearance-live",
+            False,
+            "no Appearance item in the section list (settings-pages)",
+        )
         return
     win.click_box(page["box"])
     win.away()

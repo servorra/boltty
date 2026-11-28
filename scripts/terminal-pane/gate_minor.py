@@ -22,7 +22,7 @@ session server (pane_api.py). Expected results, fixed before the run:
      wholly inside the left pane's box (pane landmark 0), within 3 s.
   N4 settings-place (m5). Settings is one panel, placed from the window's size only: its `settings-panel` box is the
      same when it is opened from the title bar's gear (control 3), with Ctrl+, and from the palette ("settings",
-     Enter), and on each of its pages (the segments of group settings-pages).
+     Enter), and on each of its pages (the section list's list-row items, group settings-pages).
   N5 middle-click-input (m7). docs/shortcuts.md, command input: "Ctrl+Shift+V, middle click: Paste into the text";
      mouse: "Drag: Select text; selecting copies it to the PRIMARY selection". With `echo m7-pasted-ok` on the
      pane's first row (typed `clear; printf 'echo m7-pasted-ok\\n'`), a triple click on that row (pane-text landmark)
@@ -363,7 +363,7 @@ def settings_place(win):
     pages = [
         c
         for c in line["controls"]
-        if c.get("kind") == "segment" and c.get("group") == "settings-pages"
+        if c.get("kind") == "list-row" and c.get("group") == "settings-pages"
     ]
     for page in pages:
         segment = next(
@@ -401,7 +401,7 @@ def settings_place(win):
         bool(pages) and not differ,
         f"the panel from the gear is {first}; different: {differ}"
         if pages
-        else "no settings-pages segments to visit",
+        else "no section-list items (settings-pages) to visit",
     )
 
 
