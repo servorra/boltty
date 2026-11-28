@@ -265,14 +265,28 @@ class RealWindow:
         return image
 
     def records(self):
-        lines = []
-        if self.record_path.exists():
-            for line in self.record_path.read_text().splitlines():
-                try:
-                    lines.append(json.loads(line))
-                except ValueError:
-                    continue  # the writer is still on this line
-        return lines
+        """Every line of the control record so far, oldest first. The record of a long run grows to tens of
+        megabytes, so each call reads only what the window wrote since the last one and keeps what it parsed; a file
+        that got shorter (a new window writing to the same path) is read again from its start."""
+        if not hasattr(self, "_parsed"):
+            self._parsed, self._offset, self._partial = [], 0, b""
+        try:
+            with self.record_path.open("rb") as stream:
+                if stream.seek(0, os.SEEK_END) < self._offset:
+                    self._parsed, self._offset, self._partial = [], 0, b""
+                stream.seek(self._offset)
+                data = stream.read()
+        except OSError:
+            return list(self._parsed)
+        self._offset += len(data)
+        lines = (self._partial + data).split(b"\n")
+        self._partial = lines.pop()  # the writer is still on this line
+        for line in lines:
+            try:
+                self._parsed.append(json.loads(line))
+            except ValueError:
+                continue
+        return list(self._parsed)
 
     def screen(self, name):
         found = None

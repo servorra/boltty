@@ -1934,6 +1934,9 @@ impl SettingsWindow {
                         text,
                     )
                     .group(group)
+                    // The record writes the size shown between the two buttons as each one's `value` (with the
+                    // range as `min` and `max`); a button draws none of it.
+                    .slider(f64::from(*value), f64::from(*min), f64::from(*max))
                     .scrolls()
                     .on_click(move |window, cx| host(Request::Store(changes.clone()), window, cx));
                     let button = kit.build(SCREEN, button, window, cx);

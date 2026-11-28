@@ -114,10 +114,10 @@ FONTS = REPO / "assets/fonts"
 APP = Path(
     arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
 )
-WORK = Path(
-    os.environ.get("BOLTTY_CONTROLS_WORK")
-    or Path(os.environ.get("BOLTTY_GATE_TMP") or tempfile.gettempdir()) / "boltty-controls-gate-run"
-)
+# The run's work folder: BOLTTY_CONTROLS_WORK, emptied at the start, or else a new folder of its own in the gates'
+# temp folder (made in main), so two runs at once, by two people or two agents, never delete each other's window.
+WORK_OVERRIDE = os.environ.get("BOLTTY_CONTROLS_WORK")
+WORK = Path(WORK_OVERRIDE) if WORK_OVERRIDE else None
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "floating"))
 sys.path.insert(0, str(HERE.parent / "settings"))
@@ -2668,9 +2668,20 @@ def main():
                 FAILED.append(f"FAIL: setup {tool} missing")
                 print(FAILED[-1])
                 return
-        if WORK.exists():
-            shutil.rmtree(WORK)
-        WORK.mkdir(mode=0o700, parents=True)
+        global WORK
+        if WORK_OVERRIDE:
+            if WORK.exists():
+                shutil.rmtree(WORK)
+            WORK.mkdir(mode=0o700, parents=True)
+        else:
+            WORK = Path(
+                tempfile.mkdtemp(
+                    prefix="boltty-controls-gate-run.",
+                    dir=os.environ.get("BOLTTY_GATE_TMP") or None,
+                )
+            )
+        if KEEP:
+            print(f"work folder: {WORK}", flush=True)
     try:
         for s in SCALES:
             use_expected(s, THEME)
