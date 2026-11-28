@@ -56,10 +56,15 @@ enum Command {
     Cancel,
 }
 
+/// Called with the index and new value of every entry added or changed, in the order the changes happen, while
+/// the transcript is locked: it must not call back into the client.
+pub type Observer = Box<dyn Fn(usize, &Entry) + Send + Sync>;
+
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     faults: Faults,
+    observer: Option<Observer>,
 }
 
 #[derive(Default)]
@@ -72,6 +77,28 @@ struct State {
     turn: bool,
     /// Counts every change, so a caller can wait for the next one.
     generation: u64,
+    /// Entries changed since the observer last heard of them.
+    touched: Vec<usize>,
+}
+
+impl State {
+    fn push(&mut self, entry: Entry) {
+        self.entries.push(entry);
+        self.touched.push(self.entries.len() - 1);
+    }
+
+    /// Moves the waiting permission request for tool call `id` to `new`.
+    fn set_permission(&mut self, id: &str, new: PermissionState) {
+        let found = self.entries.iter().rposition(|entry| {
+            matches!(entry, Entry::Permission { id: tool, state: PermissionState::Waiting, .. } if tool == id)
+        });
+        if let Some(index) = found {
+            if let Entry::Permission { state, .. } = &mut self.entries[index] {
+                *state = new;
+            }
+            self.touched.push(index);
+        }
+    }
 }
 
 impl Client {
@@ -79,6 +106,19 @@ impl Client {
     /// capabilities, then `session/new` with `cwd`. The child inherits this process's environment; its stderr is
     /// discarded.
     pub fn spawn(command: &[String], cwd: &Path) -> io::Result<Client> {
+        Client::start(command, cwd, None)
+    }
+
+    /// As [`Client::spawn`], with `observer` told of every entry added or changed.
+    pub fn spawn_observed(
+        command: &[String],
+        cwd: &Path,
+        observer: impl Fn(usize, &Entry) + Send + Sync + 'static,
+    ) -> io::Result<Client> {
+        Client::start(command, cwd, Some(Box::new(observer)))
+    }
+
+    fn start(command: &[String], cwd: &Path, observer: Option<Observer>) -> io::Result<Client> {
         let (program, args) = command.split_first().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "the agent command is empty")
         })?;
@@ -98,6 +138,7 @@ impl Client {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
             faults: Faults::from_env(),
+            observer,
         });
         let (line_tx, line_rx) = unbounded();
         let (out_tx, out_rx) = mpsc::channel();
@@ -141,7 +182,7 @@ impl Client {
         if state.turn {
             return Err("a turn is already running".into());
         }
-        state.entries.push(Entry::User {
+        state.push(Entry::User {
             text: text.to_owned(),
         });
         state.turn = true;
@@ -178,8 +219,7 @@ impl Client {
             return Err(format!("{option} is not an option of the request for {id}"));
         }
         let (_, responder) = state.pending.remove(index);
-        set_permission(
-            &mut state.entries,
+        state.set_permission(
             id,
             PermissionState::Answered {
                 option: option.to_owned(),
@@ -281,17 +321,25 @@ impl Shared {
     }
 
     fn notify(&self, state: &mut State) {
+        let mut touched = std::mem::take(&mut state.touched);
+        touched.dedup();
+        if let Some(observer) = &self.observer {
+            for index in touched {
+                observer(index, &state.entries[index]);
+            }
+        }
         state.generation += 1;
         self.changed.notify_all();
     }
 
     fn on_update(&self, notification: SessionNotification) {
         let mut state = self.lock();
-        if update::apply(
+        if let Some(index) = update::apply(
             &mut state.entries,
             notification.update,
             self.faults.drop_tool_update,
         ) {
+            state.touched.push(index);
             self.notify(&mut state);
         }
     }
@@ -307,9 +355,7 @@ impl Shared {
         }
         let id = request.tool_call.tool_call_id.0.to_string();
         let title = update::tool_title(&state.entries, &id);
-        state
-            .entries
-            .push(update::permission_entry(&request, title));
+        state.push(update::permission_entry(&request, title));
         state.pending.push((id, responder));
         self.notify(&mut state);
     }
@@ -318,7 +364,7 @@ impl Shared {
     fn cancel_pending(&self) {
         let mut state = self.lock();
         for (id, responder) in std::mem::take(&mut state.pending) {
-            set_permission(&mut state.entries, &id, PermissionState::Cancelled);
+            state.set_permission(&id, PermissionState::Cancelled);
             let _ = responder.respond(RequestPermissionResponse::new(
                 RequestPermissionOutcome::Cancelled,
             ));
@@ -331,7 +377,7 @@ impl Shared {
         if state.stopped {
             return;
         }
-        state.entries.push(Entry::TurnEnd {
+        state.push(Entry::TurnEnd {
             stop_reason: update::stop_reason(reason),
         });
         state.turn = false;
@@ -353,28 +399,14 @@ impl Shared {
         if !self.faults.keep_pending_after_exit {
             // The connection is gone, so dropping a responder sends nothing.
             for (id, _responder) in std::mem::take(&mut state.pending) {
-                set_permission(&mut state.entries, &id, PermissionState::Withdrawn);
+                state.set_permission(&id, PermissionState::Withdrawn);
             }
         }
         let error = state.error.clone();
-        state.entries.push(Entry::Stopped { exit, error });
+        state.push(Entry::Stopped { exit, error });
         state.stopped = true;
         state.turn = false;
         self.notify(&mut state);
-    }
-}
-
-fn set_permission(entries: &mut [Entry], id: &str, new: PermissionState) {
-    for entry in entries.iter_mut().rev() {
-        if let Entry::Permission {
-            id: tool, state, ..
-        } = entry
-            && tool == id
-            && *state == PermissionState::Waiting
-        {
-            *state = new;
-            return;
-        }
     }
 }
 

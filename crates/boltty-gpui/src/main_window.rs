@@ -32,6 +32,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+mod agent_fallback;
 mod agent_picker;
 mod command_bar;
 mod command_palette;
@@ -99,6 +100,8 @@ struct Status {
     chips: BTreeMap<String, Chips>,
     /// What the side tabs and the top tabs' dots show of each tab's focused pane, by pane id.
     side: BTreeMap<String, PaneLook>,
+    /// The panes whose agent tool runs now and the questions their hooks ask (agent_fallback.rs).
+    agent: agent_fallback::AgentLook,
 }
 
 pub struct WindowSetup {
@@ -1015,6 +1018,10 @@ impl MainWindow {
         let Some(group) = self.workspace.groups.get(self.workspace.active) else {
             return area.into_any_element();
         };
+        // The question bar is drawn on its pane below; with none to show, its landmark is written absent.
+        if self.shown_question().is_none() {
+            self.kit.record().landmark_absent("agent-question", 0);
+        }
         let mut index = 0;
         area.child(self.layout_element(
             &group.layout,
@@ -1058,6 +1065,8 @@ impl MainWindow {
                                 self.live.opacity,
                             ))
                             .flex_col()
+                            .children(self.agent_strip(id, *index, window, cx))
+                            .children(self.agent_question(id, window, cx))
                             .child(
                                 div()
                                     .flex()
@@ -1403,6 +1412,7 @@ fn read_status(
         tools: read_tools(client, &look, query),
         chips: read_chips(client, inputs, &infos),
         side,
+        agent: agent_fallback::read_agent_look(&look),
     }
 }
 

@@ -22,7 +22,24 @@ no keys or logins: it starts the tool you installed, the same as typing its name
   every agent at once.
 - Recent credits commands an agent ran to the agent by name, not to the pane.
 - The **New git worktree** row is shown as "Coming next".
-- [Post-AI mode](post-ai.md) removes the button, the palette entries and the shortcut.
+- While the tool runs, a strip over the pane names it, with the pane's branch or folder and its state (working,
+  needs you, done).
+- [Post-AI mode](post-ai.md) removes the button, the palette entries, the shortcut, the strip and the question bar.
+
+## Questions from an agent's permission hook
+
+An agent that runs a hook before it acts (a permission hook) can ask through Boltty instead of its own menu:
+
+```sh
+boltty-gpui hook ask --pane "$TAB_ID" --text "Run cargo test?" --options yes,no --timeout 60
+```
+
+The question shows as a bar on that pane, with one button per option. The hook prints one word and exits 0:
+`allow` after a click on Yes, `deny` after a click on No, and `ask` when nobody clicks before the timeout (default
+60 s, at most 600 s), in Post-AI mode, or with no Boltty to ask. `ask` means "leave it to the agent's own menu". The
+hook never answers `allow` without a click, and the bar never types anything into the pane. It finds Boltty through
+`BOLTTY_SOCKET`, which Boltty sets for every program in its panes, and only a program running in that pane can ask
+there. `--pane` is the pane's tab id as the socket API names it.
 
 ## From the command line
 

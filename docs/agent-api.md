@@ -143,7 +143,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"1.8.0-dev.29","executable":"64768:1234567"},"row_delta":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"1.8.0-dev.30","executable":"64768:1234567"},"row_delta":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -171,7 +171,12 @@ without this operation fall back to one-second refresh; update/restart the serve
 for immediate unsolicited-output updates.
 
 For an authenticated owner, look_state returns uptime_ms, masking_ready, connected
-agents, command drivers, the last 20 metadata-only events, human `recent` activity, and activity.
+agents, command drivers, the last 20 metadata-only events, human `recent` activity, and activity,
+`agent_panes` (each pane opened for an agent tool: `tab_id`, the tool's `name`, and `running`, true while a
+program other than the pane's shell has the terminal) and `questions` (the open questions of v4 `ask`, oldest
+first: `question_id`, `tab_id`, masked `text`, `options`; empty in Post-AI mode). The owner answers one with
+`{"v":3,"op":"question_answer","question_id":N,"option":NAME}`; an unknown or answered question is `not_found`,
+an option the question does not offer `invalid_request`.
 `recent` is a separate owner-only history of up to 20 command-run, command-finished,
 agent-connected and pane-closed records; output/readiness notifications cannot evict
 it. Its sequence numbers are not v4 event cursors. Command text is masked. Windows
@@ -296,6 +301,7 @@ Request: `{"v":4,"id":"1","op":"post_ai","enabled":true}` Response: `{"id":"1","
 | revoke_all | Revoke current agent grants, cancel waits and latch agent tab creation; returns revoked count and epoch |
 | resume_agents | Clear creation latch only; returns resumed:true; refused while Post-AI mode is on |
 | post_ai | Required boolean enabled; optional boolean force (default false); returns effective post_ai boolean |
+| ask | tab_id, text (1–500 characters, no control characters), options (1–4 names of lower-case letters, digits, `-` and `_`), timeout_ms 1–600,000. Shows the question on that pane and waits; returns `{"answer": OPTION}` for the option the person clicked, or `{"answer": null}` on timeout, Post-AI mode, the pane closing or the server stopping. Only a program running in that pane may ask (the connection's process descends from the pane's); refused in Post-AI mode. Nothing answers by itself. `boltty-gpui hook ask` is its command-line form |
 
 An authenticated owner setting `enabled:true` receives `{"post_ai":true}`. Enabling
 Post-AI revokes agent grants, cancels waits and disconnects agent sockets; shells and
@@ -319,6 +325,31 @@ The event ring retains 1,024 entries with ordered cursors and kinds such as
 output_appended, command_finished, waiting_for_input and terminal_closed.
 Output events carry base64 data and offset; replay rechecks permissions. A gap
 means lost/invalid cursor history, never silently complete replay.
+
+#### Agents over the Agent Client Protocol
+
+The session server can run a coding agent for a pane as a child process that speaks the Agent Client Protocol
+(ACP) on its stdin and stdout. The server owns the process and its transcript, so the agent keeps running when the
+window that started it closes, as shells do. Boltty offers the agent no file or terminal access (every ACP client
+capability is false) and refuses such requests; the agent uses its own tools, and Boltty only keeps what it reports
+and passes on the person's answers to its permission requests. It never answers one by itself.
+
+| Operation | Who | Arguments and result |
+| --- | --- | --- |
+| agent_start | owner | tab_id, argv (the agent's ACP command, run as given, not through a shell), cwd (an absolute folder). Opens the session there; returns pid. Fails with permission_denied "agents are off (Post-AI mode)" in Post-AI mode, and busy while the pane's agent still runs |
+| agent_prompt | owner | tab_id, text, optional blocks: up to 16 {tab_id, command_id} of finished commands whose output goes into the prompt after the text. The text and the output are masked as for an agent before the agent gets them. Returns once the prompt is sent; fails with permission_denied "agents stopped" after revoke_all until resume_agents |
+| agent_transcript | owner, or an agent connection with access to the pane | tab_id; returns entries, pid (null without an agent) and running. An agent connection reads every string masked; the owner reads the entries as they are |
+| agent_answer | owner | tab_id, permission_id (the tool call the request is about), option_id (one of the options it offered) |
+| agent_cancel | owner | tab_id; sends session/cancel and answers the waiting permission requests "cancelled" |
+
+Entries are `{"kind": ...}` objects in the order they happened: user {text}, text {text} (the agent's message
+chunks joined), tool {id, tool, title, status, output}, edit {id, title, status, path, added, removed, diff},
+permission {id, title, options [{id, kind, label}], state {state: waiting, answered with option, cancelled or
+withdrawn}}, stopped {exit, error} and turn_end {stop_reason}. Tool kinds, statuses, option kinds and stop reasons
+use ACP's names. Every change publishes an `agent_update` event {tab_id, index, entry}: the entry at `index` of the
+transcript, added or replaced; agent connections get it masked. revoke_all also cancels every agent's turn and
+answers its permission requests "cancelled"; turning Post-AI mode on cancels every turn and ends every agent
+process. Closing the pane ends its agent.
 
 Audit is memory-only: 512 records per terminal, bounded history of at most 64
 terminal rings plus an _connection ring. Records identify connection/peer ancestry,

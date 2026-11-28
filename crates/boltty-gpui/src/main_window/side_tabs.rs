@@ -206,8 +206,8 @@ impl RowState {
         }
     }
 
-    /// The words at the row's right end.
-    fn label(self) -> String {
+    /// The words at the row's right end, and in an agent pane's strip.
+    pub(super) fn label(self) -> String {
         match self {
             RowState::Quiet => String::new(),
             RowState::Working => "working".into(),
@@ -422,13 +422,23 @@ impl MainWindow {
 
     /// The state of tab `index`, from the last look and its focused pane's blocks.
     pub(super) fn tab_state(&self, index: usize, cx: &App) -> RowState {
-        let Some(group) = self.workspace.groups.get(index) else {
+        match self.workspace.groups.get(index) {
+            Some(group) => self.pane_state(&group.focus, cx),
+            None => RowState::Quiet,
+        }
+    }
+
+    /// The branch or folder the side tabs show for a pane, when the window has looked at it (each tab's focused pane).
+    pub(super) fn pane_place(&self, id: &str) -> Option<&str> {
+        self.status.side.get(id).map(|look| look.sub.as_str())
+    }
+
+    /// A pane's state as its tab's row shows it; quiet for a pane the window has not looked at.
+    pub(super) fn pane_state(&self, id: &str, cx: &App) -> RowState {
+        let Some(look) = self.status.side.get(id) else {
             return RowState::Quiet;
         };
-        let Some(look) = self.status.side.get(&group.focus) else {
-            return RowState::Quiet;
-        };
-        let pane = self.panes.get(&group.focus).map(|pane| pane.0.read(cx));
+        let pane = self.panes.get(id).map(|pane| pane.0.read(cx));
         let last = pane.and_then(|pane| pane.last_finished());
         let faults = self.kit.record().faults();
         // A bell or notification no key typed into the pane has answered. The planted fault ignores notifications:

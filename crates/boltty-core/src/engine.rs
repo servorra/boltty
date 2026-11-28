@@ -2,6 +2,8 @@
 mod actions;
 #[path = "agent.rs"]
 mod agent;
+#[path = "agent_session.rs"]
+mod agent_session;
 #[path = "events.rs"]
 mod events;
 #[path = "masking.rs"]
@@ -13,6 +15,8 @@ pub use status::set_request_connection;
 mod window_changes;
 #[path = "readiness.rs"]
 mod readiness;
+#[path = "question.rs"]
+mod question;
 use agent::optional_number;
 #[cfg(test)]
 #[path = "anchor_tests.rs"]
@@ -230,6 +234,8 @@ pub(crate) struct Tab {
     last_actor: Mutex<String>,
     /// The configured agent tool this terminal was opened for, named by the owner.
     agent_tool: Mutex<Option<String>>,
+    /// The coding agent the owner started for this pane over the Agent Client Protocol.
+    agent: Mutex<Option<Arc<agent_session::AgentSession>>>,
 }
 impl Tab {
     fn new(
@@ -263,6 +269,7 @@ impl Tab {
             actions: Mutex::new(actions::ActionState::default()),
             last_actor: Mutex::new("you".into()),
             agent_tool: Mutex::new(None),
+            agent: Mutex::new(None),
         }
     }
     pub(crate) fn set_actor(&self, actor: String) {
@@ -355,6 +362,8 @@ impl Tab {
         if let Some(p) = process {
             p.stop();
         }
+        // Ends the pane's agent process.
+        drop(self.agent.lock().unwrap().take());
     }
 }
 struct State {
@@ -590,9 +599,13 @@ impl Engine {
             "window_search" => &["tab_id", "query", "after", "backwards"],
             "clipboard_events" => &["tab_id", "write", "read"],
             "clipboard_reply" => &["tab_id", "request_id", "data"],
+            "question_answer" => &["question_id", "option"],
             _ => return Err(error("unknown_operation", "unknown operation")),
         };
         fields(args, allowed)?;
+        if op == "question_answer" {
+            return self.answer_question(args);
+        }
         if op == "window_changes" {
             let after=number(args,"after",0,u64::MAX)?;
             let timeout=optional_number(args,"timeout_ms",0,1000,1000)?;

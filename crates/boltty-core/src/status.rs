@@ -112,6 +112,7 @@ impl Engine {
     }
     pub fn agent_connection_closed(&self, connection_id: u64) {
         self.0.1.status.connections.lock().unwrap().remove(&connection_id);
+        self.agent_connection_gone(connection_id);
     }
 
     /// Transport request activity, not an inference from the audit log.
@@ -145,6 +146,11 @@ impl Engine {
         }
     }
 
+    /// The pane a connection's process runs in, found from its process ancestry when it connected.
+    pub(super) fn connection_tab(&self, connection_id: u64) -> Option<String> {
+        self.0.1.status.connections.lock().unwrap().get(&connection_id).and_then(|c| c.tab_id.clone())
+    }
+
     pub(super) fn look_state(&self) -> Value {
         // Never hold the connection/event rings while acquiring tab/command locks.
         let connections = self.0.1.status.connections.lock().unwrap().clone();
@@ -155,9 +161,18 @@ impl Engine {
         }).collect();
         let tabs: Vec<_> = self.0.0.lock().unwrap().tabs.values().cloned().collect();
         let mut drivers = Vec::new();
+        let mut agent_panes = Vec::new();
         for tab in tabs {
             let _lifecycle = tab.lifecycle.lock().unwrap();
             if tab.closed.load(Ordering::Acquire) { continue; }
+            // A pane opened for an agent tool, and whether a program other than its shell has the terminal now.
+            if let Some(name) = tab.agent_tool.lock().unwrap().clone() {
+                let running = tab.process.lock().unwrap().as_ref().is_some_and(|process| {
+                    let shell = process.current_exe().ok().and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned()));
+                    process.foreground_program().ok().is_some_and(|program| Some(program) != shell)
+                });
+                agent_panes.push(json!({"tab_id":tab.id,"name":name,"running":running}));
+            }
             let commands = tab.commands.lock().unwrap();
             if let Some(driver) = &commands.driver {
                 let running = commands.current.as_deref() == Some(driver.command_id.as_str())
@@ -167,6 +182,8 @@ impl Engine {
                     "connection_id":driver.connection_id,"peer_pid":driver.peer_pid,"running":running}));
             }
         }
+        // Post-AI mode shows no questions (Y47 A); their requests are being withdrawn.
+        let questions = if self.post_ai() && !self.questions_in_post_ai() { json!([]) } else { self.0.1.questions.open() };
         let activity = {
             let mut activity = self.0.1.status.activity.lock().unwrap();
             activity.advance(self.0.1.status.started.elapsed().as_secs() / 60);
@@ -174,7 +191,8 @@ impl Engine {
         };
         json!({"uptime_ms":self.0.1.status.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
             "masking_ready":self.0.1.policy.stream().is_ok(),
-            "agents":agents,"drivers":drivers,"events":self.0.1.look_events(),"recent":self.0.1.look_recent(),"activity":activity})
+            "agents":agents,"drivers":drivers,"events":self.0.1.look_events(),"recent":self.0.1.look_recent(),"activity":activity,
+            "agent_panes":agent_panes,"questions":questions})
     }
 }
 
@@ -185,6 +203,10 @@ thread_local! {
 /// Called by the transport on each connection's own thread before it handles requests.
 pub fn set_request_connection(connection: Option<u64>) {
     REQUEST_CONNECTION.with(|c| c.set(connection));
+}
+/// The connection whose request this thread is handling.
+pub(super) fn request_connection() -> Option<u64> {
+    REQUEST_CONNECTION.with(std::cell::Cell::get)
 }
 impl Engine {
     /// A connection's display name from its v4 hello, already masked; "agent" without one.

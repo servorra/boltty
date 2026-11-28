@@ -285,12 +285,14 @@ impl Client {
         if encoded_size.saturating_add(op.len()).saturating_add(128) > super::MAX_LINE {
             return Err(fail("invalid_request", "Request exceeds 1 MiB"));
         }
+        // A question (v4 ask) waits for a person's click, up to ten minutes; the other waits up to 30 s.
+        let longest = if version == 4 && op == "ask" { 600_000 } else { 30_000 };
         let deadline = if (version == 1 && op == "wait")
-            || (version == 4 && matches!(op, "wait_input" | "events"))
+            || (version == 4 && matches!(op, "wait_input" | "events" | "ask"))
         {
             args["timeout_ms"]
                 .as_u64()
-                .filter(|n| *n <= 30_000)
+                .filter(|n| *n <= longest)
                 .map(|n| DEADLINE.max(Duration::from_millis(n + 2_000)))
                 .unwrap_or(DEADLINE)
         } else {

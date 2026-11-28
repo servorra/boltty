@@ -34,6 +34,7 @@ mod editor_pane;
 mod fonts;
 mod glyphs;
 mod grid_element;
+mod hook;
 #[allow(dead_code)]
 mod icons;
 mod keys;
@@ -436,6 +437,11 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // `boltty-gpui hook ask ...`: an agent's permission hook, answered by a click in the window (hook.rs).
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if raw.first().map(String::as_str) == Some("hook") {
+        return hook::run(&raw[1..]);
+    }
     let args = match parse_arguments() {
         Ok(args) => args,
         Err(message) => {
@@ -463,6 +469,11 @@ fn main() -> ExitCode {
         if control_record::Faults::from_environment().shell_cleanup_ignores_use() {
             boltty_core::shell::plant_cleanup_ignores_use();
         }
+        // Programs in the panes find this server through BOLTTY_SOCKET (`boltty-gpui hook ask` does), also when it
+        // runs on a socket other than the default one.
+        // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other thread
+        // reads the environment while it changes.
+        unsafe { std::env::set_var("BOLTTY_SOCKET", socket) };
         return match boltty::session::run_server_configured(
             socket,
             args.config.as_deref(),

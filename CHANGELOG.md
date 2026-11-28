@@ -42,6 +42,17 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- The terminal fallback of the agent view, for agent tools without the Agent Client Protocol: a strip over a pane
+  while its agent tool runs (its name, branch or folder, and state), and a question bar for the agent's permission
+  hook. `boltty-gpui hook ask --pane P --text T --options yes,no` shows the question on that pane and prints
+  `allow` after a click on Yes, `deny` after No, and `ask` on a timeout, in Post-AI mode or with no Boltty running;
+  it never types into the pane. The socket API gains v4 `ask` (from a program in that pane only) and the owner's
+  `question_answer`, and `look_state` lists agent panes and open questions. Boltty sets `BOLTTY_SOCKET` for the
+  programs in its panes.
+- The session server runs a coding agent for a pane over the Agent Client Protocol: socket operations agent_start,
+  agent_prompt (with finished commands' output attached, masked), agent_transcript, agent_answer and agent_cancel,
+  and an agent_update event. The agent outlives the window, answers come only from the owner, agents read the
+  transcript masked, the stop key cancels every agent's turn, and Post-AI mode refuses agents and ends running ones.
 - `boltty-acp`, a client for the Agent Client Protocol: it starts an agent as a child process, opens a session and
   keeps the agent's replies, tool calls, edits and permission requests as a transcript. It offers the agent no file
   or terminal access, refuses such requests, never answers a permission request on its own, and ends the session
@@ -118,3 +129,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
   pending questions withdrawn when the agent exits, cancel reaches it, no gpui-ce, permissive licences only) and the
   view's model (rows from a transcript, tool rows closed, a long diff cut at 200 lines, control bytes shown as
   text, nothing in Post-AI mode).
+- More gates for the agent view: the fallback for agents without the protocol (the strip, 40 px high, and a question
+  bar that answers through the agent's permission hook and never types into the pane); the server side (agents
+  refused in Post-AI mode, answers from the owner only, never answered by themselves, masked prompts and transcripts
+  for agents, the stop key, agents that outlive the window, transcript updates as events); the Blocks view (the
+  mockup's sizes, every control through the controls gate, cards answered only by a click or a key on the card, Enter
+  in the prompt box never answering, no allow list of Boltty's own, nothing in Post-AI mode, the Terminal side, a
+  flood of updates, a crash, a multi-line prompt); and the Agent mode of the input (Enter in this pane, Alt+Enter in
+  a split, Shell mode untouched, the picker, nothing in Post-AI mode).

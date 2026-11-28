@@ -183,6 +183,8 @@ pub const DIVIDER_HIT_WIDTH: f32 = SPACE_8;
 pub const SIDE_COLUMN_PADDING: f32 = SPACE_8;
 /// Inside each pane, around the terminal grid.
 pub const PANE_PADDING: f32 = SPACE_12;
+/// The agent strip over a pane that runs an agent tool (agent-view mockup: "Strip 40 high").
+pub const AGENT_STRIP_HEIGHT: f32 = 40.0;
 /// A list row: indent per level, chevron, icon, and the gap between them.
 pub const ROW_INDENT: f32 = SPACE_12;
 pub const ROW_CHEVRON_SIZE: f32 = 12.0;

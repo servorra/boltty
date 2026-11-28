@@ -348,7 +348,8 @@ fn dispatch(
     };
     // Auth is the only unauthenticated operation allowed in Post-AI mode.
     // Owners authenticate before hello; eligibility alone never grants authority.
-    if !*owner && !(version == 3 && op == "auth") && engine.post_ai() {
+    let question = version == 4 && op == "ask";
+    if !*owner && !(version == 3 && op == "auth") && engine.post_ai() && !(question && engine.questions_in_post_ai()) {
         return error(id, "permission_denied", boltty_core::POST_AI_REASON);
     }
     if op == "hello" {
@@ -379,6 +380,13 @@ fn dispatch(
     }
     if op.starts_with("v2.") || op.starts_with("v3.") || op.starts_with("v4.") {
         return error(id, "unknown_operation", "Use an explicit protocol version");
+    }
+    if question {
+        // A program in a pane asks the person (boltty-gpui hook ask); the request waits for a click or a timeout.
+        return match engine.ask_question(connection, request) {
+            Ok(result) => json!({"id":id,"ok":true,"result":result}),
+            Err(err) => error(id, &err.code, &err.message),
+        };
     }
     if version == 4 {
         return match engine.agent_request(op, request, *owner) {

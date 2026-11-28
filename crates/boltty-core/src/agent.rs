@@ -107,7 +107,11 @@ impl Engine {
             if enabled {
                 self.0.1.post_ai_epoch.fetch_add(1, Ordering::AcqRel);
                 self.revoke_agents_locked();
+                let tabs = self.0.0.lock().unwrap().tabs.clone();
+                self.end_agent_sessions(&tabs);
             }
+            // Open questions are withdrawn: their requests wake and answer nothing.
+            self.0.1.questions.wake();
             self.0.1.window_signal.notify();
         }
         enabled
@@ -124,6 +128,7 @@ impl Engine {
         }
         self.0.1.deny_retained_events();
         self.0.1.changed.notify_all();
+        self.cancel_agent_sessions(&state.tabs);
         json!({"revoked":revoked,"epoch":epoch})
     }
     pub(super) fn lease(&self, tab: &Tab) -> (u64, u64) {
@@ -188,8 +193,14 @@ impl Engine {
     /// The transport passes its authenticated role, never a role from request JSON.
     pub fn agent_request(&self, op: &str, args: &Value, trusted: bool) -> Result<Value, CoreError> {
         self.check_agent_mode(trusted)?;
-        if matches!(op, "audit" | "revoke_all" | "resume_agents" | "post_ai") && !trusted {
+        let owner_only = matches!(op, "audit" | "revoke_all" | "resume_agents" | "post_ai"
+            | "agent_start" | "agent_prompt" | "agent_cancel")
+            || (op == "agent_answer" && !crate::faults::planted("answer-any-client"));
+        if owner_only && !trusted {
             return Err(error("permission_denied", "owner operation"));
+        }
+        if op.starts_with("agent_") {
+            return self.agent_session_request(op, args, trusted);
         }
         match op {
             "post_ai" => {

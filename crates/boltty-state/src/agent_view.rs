@@ -106,6 +106,22 @@ pub struct AgentView {
     rows: Vec<Row>,
     keyboard: Keyboard,
     prompt: String,
+    /// For each transcript index [`AgentView::apply`] has seen, the row it draws (none for the end of a turn).
+    entry_rows: Vec<Option<usize>>,
+}
+
+/// What [`AgentView::apply`] did to the rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Applied {
+    /// Row `n` is new, at the end.
+    Added(usize),
+    /// Row `n` changed in place.
+    Replaced(usize),
+    /// Nothing to draw changed (the end of a turn).
+    Unchanged,
+    /// The entry's index is past the end of what the view holds: an update was missed, so the whole transcript is
+    /// to be read again ([`AgentView::reset`]).
+    Missed,
 }
 
 /// What the window draws: [`AgentView::visible`]'s answer.
@@ -146,6 +162,96 @@ impl AgentView {
             }
             None => self.rows.push(row),
         }
+        if let Keyboard::Card(id) = &self.keyboard
+            && !self.waiting(id)
+        {
+            self.keyboard = Keyboard::Prompt;
+        }
+    }
+
+    /// The view of a whole transcript read again (`agent_transcript`), keeping which tools were open, where the
+    /// keyboard is and the prompt box's text.
+    pub fn reset(&mut self, entries: &[Entry]) {
+        let open: Vec<String> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Tool { id, open: true, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        self.rows.clear();
+        self.entry_rows.clear();
+        for (index, entry) in entries.iter().enumerate() {
+            self.apply(index, entry);
+        }
+        for row in &mut self.rows {
+            if let Row::Tool { id, open, .. } = row
+                && open_ids_hold(&open, id)
+            {
+                *open = true;
+            }
+        }
+        self.settle_keyboard();
+    }
+
+    /// Takes the entry at transcript `index`, as an `agent_update` event reports it: a new index adds its row at
+    /// the end, a known one replaces its row in place (a tool keeps whether it was open).
+    pub fn apply(&mut self, index: usize, entry: &Entry) -> Applied {
+        if index > self.entry_rows.len() {
+            return Applied::Missed;
+        }
+        let row = row_of(entry);
+        let applied = if index == self.entry_rows.len() {
+            match row {
+                Some(row) => {
+                    self.rows.push(row);
+                    self.entry_rows.push(Some(self.rows.len() - 1));
+                    Applied::Added(self.rows.len() - 1)
+                }
+                None => {
+                    self.entry_rows.push(None);
+                    Applied::Unchanged
+                }
+            }
+        } else {
+            match (self.entry_rows[index], row) {
+                (Some(at), Some(mut row)) => {
+                    if let (Row::Tool { open: was, .. }, Row::Tool { open, .. }) =
+                        (&self.rows[at], &mut row)
+                    {
+                        *open = *was;
+                    }
+                    self.rows[at] = row;
+                    Applied::Replaced(at)
+                }
+                // An entry that drew no row and now draws one (or the other way round) never happens in a
+                // transcript; reading it all again puts the rows in order.
+                (None, Some(_)) | (Some(_), None) => Applied::Missed,
+                (None, None) => Applied::Unchanged,
+            }
+        };
+        self.settle_keyboard();
+        applied
+    }
+
+    /// How many transcript entries [`AgentView::apply`] has taken.
+    pub fn entries_seen(&self) -> usize {
+        self.entry_rows.len()
+    }
+
+    /// The rows, whatever the mode; [`AgentView::visible`] says what to draw.
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// The prompt box's text.
+    pub fn prompt(&self) -> &str {
+        &self.prompt
+    }
+
+    /// A card that no longer waits gives the keyboard back to the prompt box.
+    fn settle_keyboard(&mut self) {
         if let Keyboard::Card(id) = &self.keyboard
             && !self.waiting(id)
         {
@@ -219,6 +325,10 @@ impl AgentView {
     fn waiting(&self, id: &str) -> bool {
         self.rows.iter().any(|row| matches!(row, Row::Ask { id: ask, state: PermissionState::Waiting, .. } if ask == id))
     }
+}
+
+fn open_ids_hold(open: &[String], id: &str) -> bool {
+    open.iter().any(|open| open == id)
 }
 
 /// The row an entry draws, or `None` for an entry that draws none (the end of a turn).

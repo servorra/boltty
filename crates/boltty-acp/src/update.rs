@@ -12,52 +12,55 @@ use boltty_transcript::{
     Entry, OptionKind, PermissionOption, PermissionState, StopReason, ToolKind, ToolStatus,
 };
 
-/// Applies one `session/update` to the transcript. Returns false when the update shows nothing in the transcript
-/// (plans, mode changes, thoughts and the like).
+/// Applies one `session/update` to the transcript and returns the index of the entry it added or changed, or None
+/// when the update shows nothing in the transcript (plans, mode changes, thoughts and the like).
 pub(crate) fn apply(
     entries: &mut Vec<Entry>,
     update: SessionUpdate,
     drop_tool_updates: bool,
-) -> bool {
+) -> Option<usize> {
     match update {
         SessionUpdate::AgentMessageChunk(chunk) => {
             let ContentBlock::Text(text) = chunk.content else {
-                return false;
+                return None;
             };
             if let Some(Entry::Text { text: last }) = entries.last_mut() {
                 last.push_str(&text.text);
             } else {
                 entries.push(Entry::Text { text: text.text });
             }
-            true
+            Some(entries.len() - 1)
         }
         SessionUpdate::ToolCall(call) => {
             let entry = tool_entry(call);
             let id = entry_id(&entry).map(str::to_owned);
             match entries
-                .iter_mut()
-                .find(|e| id.is_some() && entry_id(e) == id.as_deref() && !is_permission(e))
+                .iter()
+                .position(|e| id.is_some() && entry_id(e) == id.as_deref() && !is_permission(e))
             {
-                Some(slot) => *slot = entry,
-                None => entries.push(entry),
+                Some(index) => {
+                    entries[index] = entry;
+                    Some(index)
+                }
+                None => {
+                    entries.push(entry);
+                    Some(entries.len() - 1)
+                }
             }
-            true
         }
         SessionUpdate::ToolCallUpdate(update) if !drop_tool_updates => {
             apply_tool_update(entries, update)
         }
-        _ => false,
+        _ => None,
     }
 }
 
-fn apply_tool_update(entries: &mut [Entry], update: ToolCallUpdate) -> bool {
+fn apply_tool_update(entries: &mut [Entry], update: ToolCallUpdate) -> Option<usize> {
     let id = update.tool_call_id.0.to_string();
-    let Some(slot) = entries
-        .iter_mut()
-        .find(|e| entry_id(e) == Some(&id) && !is_permission(e))
-    else {
-        return false;
-    };
+    let index = entries
+        .iter()
+        .position(|e| entry_id(e) == Some(&id) && !is_permission(e))?;
+    let slot = &mut entries[index];
     let fields = update.fields;
     // A diff arriving in an update turns the tool into an edit.
     if let Some(diff) = fields.content.as_deref().and_then(find_diff)
@@ -113,7 +116,7 @@ fn apply_tool_update(entries: &mut [Entry], update: ToolCallUpdate) -> bool {
         }
         _ => {}
     }
-    true
+    Some(index)
 }
 
 /// A permission request as a transcript entry, waiting for an answer. Its id is the tool call it asks about.

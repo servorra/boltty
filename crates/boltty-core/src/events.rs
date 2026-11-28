@@ -52,6 +52,8 @@ pub(super) struct Safety {
     pub history: std::sync::OnceLock<crate::history::History>,
     /// Programs' notifications (OSC 9 and 777), masked, numbered from 1, the newest 64 kept for the window.
     notices: Mutex<(u64, std::collections::VecDeque<Value>)>,
+    /// Questions programs ask through `boltty-gpui hook ask`, open until a click, a timeout or Post-AI mode.
+    pub questions: super::question::Questions,
 }
 impl Safety {
     pub fn new() -> Self {
@@ -73,6 +75,7 @@ impl Safety {
             audit: Mutex::new(Audits::default()),
             history: std::sync::OnceLock::new(),
             notices: Mutex::new((0, std::collections::VecDeque::new())),
+            questions: super::question::Questions::default(),
         }
     }
     /// Keeps a program's notification for the window: its title and body already masked, as the screen shows them.
@@ -278,6 +281,15 @@ impl Engine {
                                 event.as_object_mut().unwrap().remove("data");
                                 event["data_unavailable"] = json!(true);
                             }
+                        }
+                    }
+                }
+                // An agent's transcript entry is kept masked and as it is: the owner reads it as it is, others masked.
+                for event in &mut page {
+                    if event["kind"] == "agent_update" {
+                        let raw = event.as_object_mut().and_then(|object| object.remove("owner_entry"));
+                        if let (true, Some(raw)) = (trusted, raw) {
+                            event["entry"] = raw;
                         }
                     }
                 }

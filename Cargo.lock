@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-acp"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "agent-client-protocol",
  "boltty-transcript",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -814,9 +814,10 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "base64 0.23.1",
+ "boltty-acp",
  "boltty-mask",
  "boltty-vt",
  "image",
@@ -829,14 +830,14 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "boltty-gpui"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "async-channel",
  "boltty",
@@ -853,11 +854,11 @@ dependencies = [
 
 [[package]]
 name = "boltty-mask"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 
 [[package]]
 name = "boltty-render"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "boltty-core",
  "cosmic-text",
@@ -869,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-state"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -884,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-syntax"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "boltty-edit",
  "tree-sitter",
@@ -903,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-transcript"
-version = "1.8.0-dev.29"
+version = "1.8.0-dev.30"
 dependencies = [
  "serde",
  "serde_json",

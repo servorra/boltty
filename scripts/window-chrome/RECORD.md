@@ -79,7 +79,13 @@ popover object while it is open.
   had the keyboard) has the input's box and the fields `"takes_keys"` (true while the input takes the keys),
   `"aside"` (null while it takes them, else `"running"`, `"full-screen"`, `"no-marks"` or `"secret"`), `"text"` (the
   input's text, lines joined with `\n`) and `"ghost"` (the grey ghost text after the caret, `""` when there is none);
-  `scripts/repl-input/gate_repl_input.py` reads it. The find bar adds `find-match` (the current match's
+  `scripts/repl-input/gate_repl_input.py` reads it. Landmark `agent-strip`, one per pane that shows a strip over
+  a running agent tool (index the pane's reading-order index, written for every such pane, focused or not), has
+  the strip's box and `"text"` the tool's name; written absent when the strip goes. Landmark `agent-question`
+  (index 0) has the question bar's box and `"text"` the question while a bar shows, absent otherwise; the
+  `main-window` screen then lists one `button` per option in group `agent-question`, in the hook's order, labelled
+  with the option's first letter in capitals (`Yes`, `No`). `scripts/agent-view/gate_agent_fallback.py` reads
+  them. The find bar adds `find-match` (the current match's
   first run of cells in its pane; `[0,0,0,0]` while there is none or the bar is closed) and `find-count` (the count at
   the field's right end, with `"text"`: `""`, `No matches`, `1 match` or `N matches`; `[0,0,0,0]` while closed).
 - Frame: `{"record":"frame","n":N}` is allowed and ignored.

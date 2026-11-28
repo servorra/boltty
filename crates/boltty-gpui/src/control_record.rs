@@ -159,6 +159,11 @@ pub enum Faults {
     NodeAnyArgv,
     NoEnterRecheck,
     SharedHistory,
+    StripOnShell,
+    HookDefaultAllow,
+    BarTypesKey,
+    PostaiHookBar,
+    FallbackStrip39,
 }
 
 impl Faults {
@@ -250,6 +255,11 @@ impl Faults {
             "node-any-argv" => Self::NodeAnyArgv,
             "no-enter-recheck" => Self::NoEnterRecheck,
             "shared-history" => Self::SharedHistory,
+            "strip-on-shell" => Self::StripOnShell,
+            "hook-default-allow" => Self::HookDefaultAllow,
+            "bar-types-key" => Self::BarTypesKey,
+            "postai-hook-bar" => Self::PostaiHookBar,
+            "fallback-strip-39" => Self::FallbackStrip39,
             _ => Self::None,
         }
     }
@@ -685,6 +695,31 @@ impl Faults {
     /// Lines sent to programs join the shell's history instead of the program's own.
     pub fn shared_history(self) -> bool {
         self == Self::SharedHistory
+    }
+
+    /// An agent strip over every pane, a plain shell's too.
+    pub fn strip_on_shell(self) -> bool {
+        self == Self::StripOnShell
+    }
+
+    /// A hook that answers allow when its question times out.
+    pub fn hook_default_allow(self) -> bool {
+        self == Self::HookDefaultAllow
+    }
+
+    /// A question bar that also types the clicked option's first letter into the pane.
+    pub fn bar_types_key(self) -> bool {
+        self == Self::BarTypesKey
+    }
+
+    /// A question bar that shows in Post-AI mode.
+    pub fn postai_hook_bar(self) -> bool {
+        self == Self::PostaiHookBar
+    }
+
+    /// An agent strip drawn 39 px high, a pixel short of its 40.
+    pub fn fallback_strip_39(self) -> bool {
+        self == Self::FallbackStrip39
     }
 
     /// An Ask agent action that queues nothing for the agents.
