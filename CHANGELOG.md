@@ -42,6 +42,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- `boltty-acp`, a client for the Agent Client Protocol: it starts an agent as a child process, opens a session and
+  keeps the agent's replies, tool calls, edits and permission requests as a transcript. It offers the agent no file
+  or terminal access, refuses such requests, never answers a permission request on its own, and ends the session
+  on a line that is not JSON. The transcript types live in `boltty-transcript`, shared with the socket API.
 - The command input works inside REPLs and nested shells: python3, node, psql, sqlite3, irb, a nested fish or zsh,
   `read` in a script. It takes a line when the program reading the terminal is a line editor (or the terminal edits
   the line with echo on), steps aside for agents' TUIs, fzf and menus, and for a password prompt says the program
@@ -109,3 +113,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
   not from the rows visible when it opens, so actions past the tenth row count too.
 - The Settings gates know the Blocks row again: it is back with card blocks, and choosing Cards is checked to apply
   at once.
+- Gates for the agent view, with a stand-in agent that speaks the protocol (no model or network): its own check,
+  the protocol client (every tool update kept, no file access offered or served, a bad line ends the session,
+  pending questions withdrawn when the agent exits, cancel reaches it, no gpui-ce, permissive licences only) and the
+  view's model (rows from a transcript, tool rows closed, a long diff cut at 200 lines, control bytes shown as
+  text, nothing in Post-AI mode).

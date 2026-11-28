@@ -1,0 +1,16 @@
+{
+ "about": "A finished tool call whose output holds ESC (colour), OSC 52 (clipboard) and BEL bytes.",
+ "turns": [
+  [
+   {
+    "tool": {
+     "id": "a1",
+     "kind": "execute",
+     "title": "printf colours",
+     "status": "completed",
+     "output": "\u001b[31mred\u001b[0m \u001b]52;c;ZXZpbA==\u0007 bell\u0007 done\n"
+    }
+   }
+  ]
+ ]
+}

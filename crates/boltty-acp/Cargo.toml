@@ -1,0 +1,20 @@
+[package]
+name = "boltty-acp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+# Planted faults for the gates, chosen with BOLTTY_ACP_FAULT. A build without it ignores the variable.
+faults = []
+
+[dependencies]
+# Default features only: the `process` and `stdio` features bring async runtimes the session server does not use.
+agent-client-protocol = "=5.6.1"
+boltty-transcript = { path = "../boltty-transcript" }
+futures = { version = "=0.3.34", default-features = false, features = ["std", "executor"] }
+serde_json = "=1.0.154"
+
+[dev-dependencies]
+serde = "=1.0.229"

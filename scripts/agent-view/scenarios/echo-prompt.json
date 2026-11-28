@@ -1,0 +1,10 @@
+{
+ "about": "Logs the prompt text (note `prompt`) and says `You said: <text>`.",
+ "turns": [
+  [
+   {
+    "echo_prompt": "You said: "
+   }
+  ]
+ ]
+}

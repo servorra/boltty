@@ -7,6 +7,7 @@ authors.workspace = true
 
 [dependencies]
 boltty-core = { path = "../boltty-core" }
+boltty-transcript = { path = "../boltty-transcript" }
 base64 = "=0.23.1"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"

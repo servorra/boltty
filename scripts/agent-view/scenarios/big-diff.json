@@ -1,0 +1,17 @@
+{
+ "about": "One edit adding 5 000 lines (`line 1` to `line 5000`) to big.txt.",
+ "turns": [
+  [
+   {
+    "diff": {
+     "id": "d1",
+     "title": "big.txt",
+     "path": "{cwd}/big.txt",
+     "status": "completed",
+     "new_count": 5000,
+     "new_line": "line {i}"
+    }
+   }
+  ]
+ ]
+}

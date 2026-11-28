@@ -1,0 +1,8 @@
+boltty-acp v1.8.0-dev.26 (/boltty/crates/boltty-acp)	MIT OR Apache-2.0
+agent-client-protocol v5.6.1	Apache-2.0
+serde v1.0.228	MIT OR Apache-2.0
+serde_json v1.0.145	MIT OR Apache-2.0
+unicode-ident v1.0.19	(MIT OR Apache-2.0) AND Unicode-3.0
+target-lexicon v0.12.16	Apache-2.0 WITH LLVM-exception
+memchr v2.7.6	Unlicense/MIT
+readline-gpl v1.0.0	GPL-3.0-only

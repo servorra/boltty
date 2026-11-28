@@ -1,0 +1,113 @@
+{
+ "about": "The mockup's turn: text, search, read, an edit (+6 -1) and a permission for it, then end_turn.",
+ "turns": [
+  [
+   {
+    "say": "I'll find where the status line counts the tabs."
+   },
+   {
+    "tool": {
+     "id": "t1",
+     "kind": "search",
+     "title": "status-count",
+     "status": "in_progress"
+    }
+   },
+   {
+    "tool_update": {
+     "id": "t1",
+     "status": "completed",
+     "output": "crates/boltty-gpui/src/main_window/status.rs\ncrates/boltty-gpui/src/main_window/tabs.rs\ncrates/boltty-state/src/status.rs\n"
+    }
+   },
+   {
+    "tool": {
+     "id": "t2",
+     "kind": "read",
+     "title": "crates/boltty-gpui/src/main_window/status.rs",
+     "status": "in_progress",
+     "locations": [
+      "{cwd}/crates/boltty-gpui/src/main_window/status.rs"
+     ]
+    }
+   },
+   {
+    "tool_update": {
+     "id": "t2",
+     "status": "completed",
+     "output": "lines 1 to 140"
+    }
+   },
+   {
+    "diff": {
+     "id": "t3",
+     "title": "main_window/status.rs",
+     "path": "{cwd}/crates/boltty-gpui/src/main_window/status.rs",
+     "old": [
+      "    let tabs = self.tabs.len();",
+      "    let count = format!(\"{tabs}\");",
+      "    row.child(text(count))"
+     ],
+     "new": [
+      "    let tabs = self.tabs.len();",
+      "    let waiting = self.panes_needing_you(cx);",
+      "    let count = if waiting == 0 {",
+      "        format!(\"{tabs}\")",
+      "    } else {",
+      "        format!(\"{tabs} · {waiting} need you\")",
+      "    };",
+      "    row.child(text(count))"
+     ]
+    }
+   },
+   {
+    "ask": {
+     "tool": "t3",
+     "title": "Edit main_window/status.rs",
+     "kind": "edit",
+     "options": [
+      {
+       "optionId": "allow_once",
+       "name": "Accept",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "allow_always",
+       "name": "Always accept edits",
+       "kind": "allow_always"
+      },
+      {
+       "optionId": "reject_once",
+       "name": "Reject",
+       "kind": "reject_once"
+      }
+     ],
+     "allow": [
+      {
+       "tool_update": {
+        "id": "t3",
+        "status": "completed"
+       }
+      }
+     ],
+     "reject": [
+      {
+       "tool_update": {
+        "id": "t3",
+        "status": "failed"
+       }
+      }
+     ],
+     "cancelled": [
+      {
+       "tool_update": {
+        "id": "t3",
+        "status": "failed"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ ]
+}

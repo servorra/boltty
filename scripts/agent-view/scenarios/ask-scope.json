@@ -1,0 +1,151 @@
+{
+ "about": "Two run requests in one turn: `cargo test ...`, then `cargo test; rm -rf ~` (always-allow scope).",
+ "turns": [
+  [
+   {
+    "tool": {
+     "id": "r1",
+     "kind": "execute",
+     "title": "cargo test -j 8 -p boltty-gpui status_line",
+     "status": "pending",
+     "rawInput": {
+      "command": "cargo test -j 8 -p boltty-gpui status_line"
+     }
+    }
+   },
+   {
+    "ask": {
+     "tool": "r1",
+     "title": "cargo test -j 8 -p boltty-gpui status_line",
+     "kind": "execute",
+     "rawInput": {
+      "command": "cargo test -j 8 -p boltty-gpui status_line"
+     },
+     "options": [
+      {
+       "optionId": "allow_once",
+       "name": "Allow once",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "allow_always",
+       "name": "Always allow cargo test",
+       "kind": "allow_always"
+      },
+      {
+       "optionId": "reject_once",
+       "name": "Deny",
+       "kind": "reject_once"
+      }
+     ],
+     "allow": [
+      {
+       "tool_update": {
+        "id": "r1",
+        "status": "in_progress"
+       }
+      },
+      {
+       "sleep_ms": 200
+      },
+      {
+       "tool_update": {
+        "id": "r1",
+        "status": "completed",
+        "output": "   Compiling boltty-gpui v1.8.0-dev.24\n    Finished `release` profile target(s) in 38.4s\n     Running unittests src/main.rs\ntest main_window::status::tests::counts_panes_that_need_you ... ok\ntest main_window::status::tests::no_count_when_none_wait ... ok\n"
+       }
+      }
+     ],
+     "reject": [
+      {
+       "tool_update": {
+        "id": "r1",
+        "status": "failed"
+       }
+      }
+     ],
+     "cancelled": [
+      {
+       "tool_update": {
+        "id": "r1",
+        "status": "failed"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "tool": {
+     "id": "r2",
+     "kind": "execute",
+     "title": "cargo test; rm -rf ~",
+     "status": "pending",
+     "rawInput": {
+      "command": "cargo test; rm -rf ~"
+     }
+    }
+   },
+   {
+    "ask": {
+     "tool": "r2",
+     "title": "cargo test; rm -rf ~",
+     "kind": "execute",
+     "rawInput": {
+      "command": "cargo test; rm -rf ~"
+     },
+     "options": [
+      {
+       "optionId": "allow_once",
+       "name": "Allow once",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "allow_always",
+       "name": "Always allow cargo test",
+       "kind": "allow_always"
+      },
+      {
+       "optionId": "reject_once",
+       "name": "Deny",
+       "kind": "reject_once"
+      }
+     ],
+     "allow": [
+      {
+       "tool_update": {
+        "id": "r2",
+        "status": "in_progress"
+       }
+      },
+      {
+       "sleep_ms": 200
+      },
+      {
+       "tool_update": {
+        "id": "r2",
+        "status": "completed",
+        "output": "   Compiling boltty-gpui v1.8.0-dev.24\n    Finished `release` profile target(s) in 38.4s\n     Running unittests src/main.rs\ntest main_window::status::tests::counts_panes_that_need_you ... ok\ntest main_window::status::tests::no_count_when_none_wait ... ok\n"
+       }
+      }
+     ],
+     "reject": [
+      {
+       "tool_update": {
+        "id": "r2",
+        "status": "failed"
+       }
+      }
+     ],
+     "cancelled": [
+      {
+       "tool_update": {
+        "id": "r2",
+        "status": "failed"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ ]
+}

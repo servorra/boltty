@@ -1,0 +1,13 @@
+[package]
+name = "boltty-transcript"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# Data only: the agent transcript types shared by the protocol client (boltty-acp) and the socket API (boltty-api).
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "=1.0.154"

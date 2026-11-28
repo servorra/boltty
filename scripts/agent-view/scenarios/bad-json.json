@@ -1,0 +1,13 @@
+{
+ "about": "The first line of the turn (the agent's 3rd stdout line) is not JSON; then it waits 5 s.",
+ "turns": [
+  [
+   {
+    "raw": "this line is not JSON {"
+   },
+   {
+    "sleep_ms": 5000
+   }
+  ]
+ ]
+}
