@@ -149,6 +149,7 @@ is not clicked in E1).
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
+from boltty_gate_app import render_env  # the gates' Vulkan driver
 import importlib.util as _config_xml_util
 _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml', Path(__file__).with_name('boltty_config_xml.py'))
 config_xml = _config_xml_util.module_from_spec(_config_xml_spec)
@@ -222,8 +223,8 @@ class Win(t2.Window):
         env.update(HOME=str(self.w / 'home'), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                    XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                    TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',
-                   LP_NUM_THREADS='8', VK_DRIVER_FILES='/usr/share/vulkan/icd.d/lvp_icd.x86_64.json',
-                   BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'), **(extra_env or {}))
+                   LP_NUM_THREADS='8', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'), **(extra_env or {}))
+        render_env(env)
         self.home = self.w / 'home'
         self.config = self.w / 'config.xml'
         config_xml.write(self.config, cfg)

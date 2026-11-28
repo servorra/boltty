@@ -4,8 +4,7 @@ trap 'rc=$?; if (( rc != 0 )); then echo "FAIL: M11 look" >&2; fi' EXIT
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
-export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
-export VK_ICD_FILENAMES=$VK_DRIVER_FILES
+. scripts/gate-render-env.sh
 export LIBGL_ALWAYS_SOFTWARE=1
 export WGPU_BACKEND=vulkan
 case ${BOLTTY_GATE_FAULT:-} in ''|look|store|settings|idle) ;; *) echo 'FAIL: unknown look fault' >&2; exit 1;; esac

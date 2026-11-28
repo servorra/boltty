@@ -143,12 +143,12 @@ class SideWindow(RealWindow):
             GSETTINGS_BACKEND="memory",
             GPUI_X11_SCALE_FACTOR="1",
             LP_NUM_THREADS="8",
-            VK_DRIVER_FILES=chrome_harness.VULKAN_ICD,
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL=os.devnull,
             BOLTTY_CONTROL_RECORD=str(self.record_path),
             BOLTTY_FRAME_TRACE=str(self.work / "frames.csv"),
         )
+        chrome_harness.render_env(env)
         env.update(self.extra_env)
         if self.fault:
             env["BOLTTY_CONTROL_FAULT"] = self.fault

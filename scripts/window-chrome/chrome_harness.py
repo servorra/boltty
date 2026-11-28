@@ -17,10 +17,9 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from boltty_gate_app import start_xvfb  # scripts/, the harnesses' shared helpers
+from boltty_gate_app import render_env, start_xvfb  # scripts/, the harnesses' shared helpers
 
 LOGICAL_W, LOGICAL_H = 1200, 800
-VULKAN_ICD = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
 
 
 class Fail(Exception):
@@ -139,10 +138,10 @@ class RealWindow:
             GSETTINGS_BACKEND="memory",
             GPUI_X11_SCALE_FACTOR=f"{self.scale:g}",
             LP_NUM_THREADS="8",
-            VK_DRIVER_FILES=VULKAN_ICD,
             BOLTTY_CONTROL_RECORD=str(self.record_path),
             BOLTTY_FRAME_TRACE=str(self.work / "frames.csv"),
         )
+        render_env(env)
         if self.fault:
             env["BOLTTY_CONTROL_FAULT"] = self.fault
         config = self.work / "config.json"

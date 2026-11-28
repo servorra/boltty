@@ -6,10 +6,12 @@
 set -euo pipefail
 binary=$1 runtime=$2 home=$3 xdg=$4 config=$5
 WINDOW_SECONDS=10
+# shellcheck source=SCRIPTDIR/../gate-render-env.sh
+. "$(dirname "$0")/../gate-render-env.sh"
 
 env -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE=x11 \
   HOME="$home" XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$xdg/config" XDG_STATE_HOME="$xdg/state" \
-  XDG_DATA_HOME="$xdg/data" XDG_CACHE_HOME="$xdg/cache" VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+  XDG_DATA_HOME="$xdg/data" XDG_CACHE_HOME="$xdg/cache" \
   "$binary" --config "$config" >/dev/null 2>&1 &
 app=$!
 trap 'kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true' EXIT

@@ -117,7 +117,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
-from chrome_harness import VULKAN_ICD, Fail, start_xvfb, until
+from chrome_harness import Fail, render_env, start_xvfb, until
 from pane_api import blocks, click_output, cursor_row_text, to_shell, view, wait_for
 from side_window import SideWindow
 
@@ -511,8 +511,8 @@ def startup_error():
         "XDG_CACHE_HOME": str(work / "cache"),
         "DISPLAY": display,
         "SHELL": "/bin/bash",
-        "VK_DRIVER_FILES": VULKAN_ICD,
     }
+    render_env(env)
     if FAULT:
         env["BOLTTY_CONTROL_FAULT"] = FAULT
     try:
@@ -652,9 +652,9 @@ def plain_start(runtime_mode, config_mode, watch, prepare=None):
         "XDG_CACHE_HOME": str(work / "cache"),
         "DISPLAY": display,
         "SHELL": "/bin/bash",
-        "VK_DRIVER_FILES": VULKAN_ICD,
         "BOLTTY_CONTROL_RECORD": str(record),
     }
+    render_env(env)
     if FAULT:
         env["BOLTTY_CONTROL_FAULT"] = FAULT
     window = None

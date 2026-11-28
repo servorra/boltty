@@ -169,7 +169,8 @@ class Window:
         env.update(HOME=str(self.w / 'home'), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                    XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                    GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1', LP_NUM_THREADS='8',
-                   VK_DRIVER_FILES='/usr/share/vulkan/icd.d/lvp_icd.x86_64.json', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
+                   BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
+        gate_app.render_env(env)
         config = self.w / 'config.xml'
         # One pane (also the default since 2026-11-25, written out so the window never depends on it): every check
         # on this window is about one pane, and a second startup pane would take the keys from the first.

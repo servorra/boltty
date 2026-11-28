@@ -13,16 +13,12 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
 export CARGO_BUILD_JOBS=8
 export WGPU_BACKEND=vulkan
-icd=${BOLTTY_SOFTWARE_VULKAN_ICD:-/usr/share/vulkan/icd.d/lvp_icd.x86_64.json}
-export VK_ICD_FILENAMES=$icd VK_DRIVER_FILES=$icd
+. scripts/gate-render-env.sh
 mkdir -p "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}" "$CARGO_TARGET_DIR" || exit 1
 scratch=$(mktemp -d "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/rc-gate.XXXXXXXX") || exit 1
 trap 'rm -rf -- "$scratch"' EXIT
 failed=0
-if [[ ! -f $icd ]]; then
-    echo "FAIL: preparation (software Vulkan driver not found: $icd)"
-    failed=1
-elif env -u BOLTTY_GATE_FAULT flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked --workspace --bins -j 8 >"$scratch/build.log" 2>&1; then
+if env -u BOLTTY_GATE_FAULT flock "$BOLTTY_BUILD_LOCK" cargo build --offline --locked --workspace --bins -j 8 >"$scratch/build.log" 2>&1; then
     echo 'PASS: preparation'
 else
     rc=$?

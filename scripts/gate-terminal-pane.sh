@@ -433,7 +433,7 @@ for name in gate-t2-terminal gate-mouse gate-exit gate-c2-schemes gate-m12-idle 
     command=(bash -c 'source scripts/private-display.sh; run_on_private_display 1600x1000x24 python3 "$0"' "scripts/$name.py")
   fi
   if output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS BOLTTY_BIN="$binary" \
-    VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json flock -o "$GATE_LOCK" "${command[@]}" 2>&1); then
+    flock -o "$GATE_LOCK" "${command[@]}" 2>&1); then
     ok "$name: $(tail -n 1 <<<"$output")"
   else
     # A gate keeps its windows' error output and prints its end as note lines before its FAIL: show them.

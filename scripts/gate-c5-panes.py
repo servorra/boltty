@@ -73,6 +73,7 @@ the layout.json is not copied, so the window opens 1 pane), idle (I1: a shell lo
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from boltty_gate_app import render_env  # the gates' Vulkan driver
 
 # The run's work folder: $BOLTTY_C5_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -158,8 +159,8 @@ def _start(self, cfg, extra_env):
                XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                PATH=f'{b}:{os.environ.get("PATH", "/usr/bin:/bin")}', ENV='',
                TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',
-               LP_NUM_THREADS='8', VK_DRIVER_FILES='/usr/share/vulkan/icd.d/lvp_icd.x86_64.json',
-               BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
+               LP_NUM_THREADS='8', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
+    render_env(env)
     self.config = self.w / 'config.xml'
     if isinstance(cfg, dict):
         config_xml.write(self.config, cfg)

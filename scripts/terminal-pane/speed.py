@@ -42,7 +42,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import boltty_config_xml as config_xml  # noqa: E402
-from boltty_gate_app import start_xvfb  # noqa: E402
+from boltty_gate_app import render_env, start_xvfb  # noqa: E402
 import xprobe  # noqa: E402
 
 # The 100 MB sample text is kept between runs in the gates' temp folder.
@@ -250,11 +250,11 @@ class Session:
             'WINIT_UNIX_BACKEND': 'x11',
             'GPUI_X11_SCALE_FACTOR': f'{scale:g}',
             'WINIT_X11_SCALE_FACTOR': f'{scale:g}',
-            'VK_DRIVER_FILES': '/usr/share/vulkan/icd.d/lvp_icd.x86_64.json',
             'LP_NUM_THREADS': '8',
             # Today's Boltty also writes its own frame log here; other builds may ignore it.
             'BOLTTY_FRAME_TRACE': str(work / 'frames.csv'),
         }
+        render_env(self.env)
         self.config = config
         self.app = None
 

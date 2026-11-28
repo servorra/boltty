@@ -170,6 +170,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
   the session server's side (owner only, never an agent, Post-AI mode, masking of recent output and attached blocks,
   one conversation per pane, the stop key), with the window's attack cases (nothing runs without Enter, hidden text
   after a command, injected instructions).
+- The gates no longer name a software Vulkan driver file that the system does not have: they run on the default
+  Vulkan drivers unless `BOLTTY_LAVAPIPE_ICD` names a lavapipe driver file, and each says which in a `render:` line.
 - The older gate scripts keep their scratch folders and build locks in the temp folder (BOLTTY_GATE_TMP, else
   TMPDIR), build into the repository's target/ and use cargo's usual home, instead of folders of a former build
   machine.

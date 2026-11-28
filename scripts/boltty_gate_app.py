@@ -11,6 +11,7 @@ desktop session (a Wayland display, the D-Bus session bus) and nothing that look
 import os
 import select
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -27,6 +28,28 @@ def override():
     if not (path.is_file() and os.access(path, os.X_OK)):
         raise RuntimeError(f'BOLTTY_BIN={value} is not an executable file')
     return path
+
+
+_RENDER_SAID = False
+
+
+def render_env(env):
+    """Sets the Vulkan driver in a child's environment `env` (a dict, changed in place and returned): the lavapipe ICD
+    file BOLTTY_LAVAPIPE_ICD names, or else the system's default drivers (no VK_DRIVER_FILES or VK_ICD_FILENAMES). The
+    first call in a process prints which on stderr, "render: lavapipe PATH" or "render: default Vulkan drivers", as
+    scripts/gate-render-env.sh does for the shell gates."""
+    global _RENDER_SAID
+    icd = os.environ.get('BOLTTY_LAVAPIPE_ICD')
+    env.pop('VK_DRIVER_FILES', None)
+    env.pop('VK_ICD_FILENAMES', None)
+    if icd:
+        if not Path(icd).is_file():
+            raise RuntimeError(f'BOLTTY_LAVAPIPE_ICD names no file: {icd}')
+        env['VK_DRIVER_FILES'] = icd
+    if not _RENDER_SAID:
+        print(f'render: lavapipe {icd}' if icd else 'render: default Vulkan drivers', file=sys.stderr, flush=True)
+        _RENDER_SAID = True
+    return env
 
 
 def abstract_x_displays():

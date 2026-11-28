@@ -22,6 +22,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=../private-display.sh
 source scripts/private-display.sh
+. scripts/gate-render-env.sh
 
 CHECK_DIR=scripts/terminal-pane
 CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
@@ -212,7 +213,6 @@ launch() {
   env -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XDG_SESSION_TYPE \
     HOME="$scratch/home" WAYLAND_DISPLAY="$2" XDG_RUNTIME_DIR="$1" XDG_CONFIG_HOME="$scratch/xdg/config" \
     XDG_STATE_HOME="$scratch/xdg/state" XDG_DATA_HOME="$scratch/xdg/data" XDG_CACHE_HOME="$scratch/xdg/cache" \
-    VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
     "$binary" --config "$scratch/app-config/config.json" >"$scratch/app.out" 2>"$scratch/app.err" &
   app_pid=$!
   pids+=("$app_pid")

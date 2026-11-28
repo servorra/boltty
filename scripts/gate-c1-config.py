@@ -174,6 +174,7 @@ import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from collections import deque
 from difflib import SequenceMatcher
 from pathlib import Path
+from boltty_gate_app import render_env  # the gates' Vulkan driver
 
 # The run's work folder: $BOLTTY_C1_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -324,8 +325,8 @@ def _start(self, cfg, extra_env):
     env.update(HOME=str(self.w / 'home'), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',
-               LP_NUM_THREADS='8', VK_DRIVER_FILES='/usr/share/vulkan/icd.d/lvp_icd.x86_64.json',
-               BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
+               LP_NUM_THREADS='8', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
+    render_env(env)
     self.home = self.w / 'home'
     (self.home / 'dicts').mkdir()
     self.config = self.w / 'config.xml' if self.explicit else self.w / 'config/boltty/config.xml'

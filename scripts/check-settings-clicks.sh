@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 export CARGO_TARGET_DIR="$(realpath -m "$CARGO_TARGET_DIR")"
-export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=8
+export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=8
+. scripts/gate-render-env.sh
 mkdir -p "$CARGO_TARGET_DIR"
 exec 9>"${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}"
 flock 9

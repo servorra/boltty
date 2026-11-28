@@ -149,6 +149,7 @@ agent (K4 clicks "Shell", not "Agent").
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
+from boltty_gate_app import render_env  # the gates' Vulkan driver
 import importlib.util as _config_xml_util
 _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml', Path(__file__).with_name('boltty_config_xml.py'))
 config_xml = _config_xml_util.module_from_spec(_config_xml_spec)
@@ -249,9 +250,9 @@ class Win(q1.Win):
         env.update(HOME=str(self.home), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                    XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL=shell,
                    TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',
-                   LP_NUM_THREADS='8', VK_DRIVER_FILES='/usr/share/vulkan/icd.d/lvp_icd.x86_64.json',
-                   BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'), VTE_VERSION='8400',
+                   LP_NUM_THREADS='8', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'), VTE_VERSION='8400',
                    PATH=str(self.home / 'bin') + ':' + os.environ.get('PATH', '/usr/bin:/bin'))
+        render_env(env)
         self.record = self.w / 'controls.jsonl'
         if GPUI:
             env['BOLTTY_CONTROL_RECORD'] = str(self.record)
