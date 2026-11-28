@@ -399,6 +399,11 @@ impl MainWindow {
             Err(error) => self.notice = Some(format!("Post-AI mode: {}", error.message)),
         }
         self.settings.set_post_ai(self.post_ai, locked);
+        // The blocks' actions offer Ask agent only outside Post-AI.
+        let post_ai = self.post_ai;
+        for (pane, _) in self.panes.values() {
+            pane.update(cx, |pane, cx| pane.set_post_ai(post_ai, cx));
+        }
         // The panel's data was read for the tools offered before; read it again for the tools offered now.
         self.status.tools = ToolsData::default();
         self.read_now(cx);

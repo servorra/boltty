@@ -27,6 +27,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
   of the pane.
 - Post-AI mode applies as soon as it is switched in Settings: the agent controls go and the server's policy
   changes, without a restart.
+- Moving the keyboard to a Settings control at the bottom of the page scrolls its whole row into view, so its focus
+  ring is no longer hidden under the footer.
 - Every Settings row takes effect at once: status line, opacity, interface and terminal font, size, line height,
   cell width, cursor blink, command input and new agent pane access.
 - The selected option of a segmented control shows clearly: it is raised off the switcher, lighter than it, with its
@@ -58,6 +60,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - Card-style command blocks in the new window (Settings > Appearance > Blocks: Cards, or `block_style` cards): each
   command framed, its command row a header band with the exit badge and the duration at its right end; the rows keep
   their even spacing and there is no sticky line. Switching between Quiet and Cards applies at once.
+- Hovering a command block shows its actions: Copy output, Copy command, Run again, Ask agent (not in Post-AI mode)
+  and ⋯ for the right-click menu on quiet blocks; Copy, Rerun and Ask agent on cards. Copy gives the masked text;
+  Run again runs the command at once, as the menu's row does. Ctrl+Shift+F6 gives the keyboard to the newest
+  block's actions (Left and Right choose one, Enter runs it, Escape goes back to the pane).
 - Settings > Appearance: the terminal font is chosen from a menu of the installed monospace fonts and the two bundled
   ones, and the font size with a − and + stepper (8 to 32).
 - Programs in the terminal can copy to and read from the clipboard (OSC 52), following the Clipboard switches.
@@ -86,3 +92,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
   machine.
 - The themes gate finds its coloured terminal sample by its pixels, since block headers in Classic input now have
   rows of their own.
+- The controls gate expects the raised look of a selected segment, reads Settings a column at a time (the section
+  list, then the page, then the footer's button), and measures a control's surroundings only where the scrolling
+  Settings body shows them; each run gets a work folder of its own, so two runs at once no longer clash.
+- The Settings gates know the Blocks row again: it is back with card blocks, and choosing Cards is checked to apply
+  at once.

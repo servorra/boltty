@@ -148,6 +148,13 @@ pub enum Faults {
     CardControlsOverText,
     BlockStyleNotLive,
     BlocksRowMissing,
+    ActionsStay,
+    ActionsOverText,
+    CopyUnmasked,
+    RunAgainDead,
+    AskAgentInPostAi,
+    AskAgentNotSent,
+    CardKeysDead,
 }
 
 impl Faults {
@@ -228,6 +235,13 @@ impl Faults {
             "card-controls-over-text" => Self::CardControlsOverText,
             "block-style-not-live" => Self::BlockStyleNotLive,
             "blocks-row-missing" => Self::BlocksRowMissing,
+            "actions-stay" => Self::ActionsStay,
+            "actions-over-text" => Self::ActionsOverText,
+            "copy-unmasked" => Self::CopyUnmasked,
+            "run-again-dead" => Self::RunAgainDead,
+            "ask-agent-in-post-ai" => Self::AskAgentInPostAi,
+            "ask-agent-not-sent" => Self::AskAgentNotSent,
+            "card-keys-dead" => Self::CardKeysDead,
             _ => Self::None,
         }
     }
@@ -620,6 +634,41 @@ impl Faults {
         self == Self::BlocksRowMissing
     }
 
+    /// A block's action bar that stays after the pointer leaves the block.
+    pub fn actions_stay(self) -> bool {
+        self == Self::ActionsStay
+    }
+
+    /// A block's action bar drawn at the left of its row, over the text.
+    pub fn actions_over_text(self) -> bool {
+        self == Self::ActionsOverText
+    }
+
+    /// Copy command and Copy output that put the text on the clipboard without masking secrets.
+    pub fn copy_unmasked(self) -> bool {
+        self == Self::CopyUnmasked
+    }
+
+    /// A Run again action that does nothing.
+    pub fn run_again_dead(self) -> bool {
+        self == Self::RunAgainDead
+    }
+
+    /// Ask agent offered in Post-AI mode too.
+    pub fn ask_agent_in_post_ai(self) -> bool {
+        self == Self::AskAgentInPostAi
+    }
+
+    /// An Ask agent action that queues nothing for the agents.
+    pub fn ask_agent_not_sent(self) -> bool {
+        self == Self::AskAgentNotSent
+    }
+
+    /// Ctrl+Shift+F6 and the arrows that give no block action the keyboard.
+    pub fn card_keys_dead(self) -> bool {
+        self == Self::CardKeysDead
+    }
+
     fn hit(self, painted: DeviceBox) -> DeviceBox {
         if self.hit_larger() {
             let grow = HIT_LARGER_DEVICE_PX;
@@ -793,6 +842,17 @@ impl ControlRecord {
 
     /// Wraps a control: the control itself, plus a measuring child over its outer bounds.
     pub fn wrap(&self, spec: ControlSpec, control: impl IntoElement) -> AnyElement {
+        self.wrap_inset(spec, control, None)
+    }
+
+    /// Wraps a control whose hit area is larger than its painted box: `inset` is how far (logical px, x and y) the
+    /// painted box lies inside the hit area on each side; None when the two are the same.
+    pub fn wrap_inset(
+        &self,
+        spec: ControlSpec,
+        control: impl IntoElement,
+        inset: Option<(f32, f32)>,
+    ) -> AnyElement {
         let Some(writer) = self.0.clone() else {
             return control.into_any_element();
         };
@@ -800,8 +860,14 @@ impl ControlRecord {
         let overlay = canvas(
             move |bounds, window, _| {
                 let scale = window.scale_factor();
-                let painted = device_box(logical_of(bounds), scale);
-                let hit = faults.hit(painted);
+                let [x, y, w, h] = logical_of(bounds);
+                let (dx, dy) = inset.unwrap_or_default();
+                let painted = device_box([x + dx, y + dy, w - 2.0 * dx, h - 2.0 * dy], scale);
+                let hit = if inset.is_some() {
+                    faults.hit(device_box([x, y, w, h], scale))
+                } else {
+                    faults.hit(painted)
+                };
                 let hit_bounds = Bounds::new(
                     point(px(hit[0] as f32 / scale), px(hit[1] as f32 / scale)),
                     size(px(hit[2] as f32 / scale), px(hit[3] as f32 / scale)),

@@ -36,7 +36,9 @@ Checks, for each screen and scale (the check's name is the first word after FAIL
   release       pressing a control fires nothing; moving out before the release fires nothing and leaves the screen
                 open; releasing inside fires the control exactly once, by "release".
   tab-order     from the pane (no control focused), Ctrl+F6 reaches the first enabled control and Tab visits every
-                other once in reading order; Shift+Tab walks back (the rulebook's focus rule, 2026-11-17).
+                other once in reading order; Shift+Tab walks back (the rulebook's focus rule, 2026-11-17). Reading
+                order is top to bottom, left to right; Settings' two columns are read one at a time, the section list
+                first, then the page with its title bar, then the footer's button (the maintainer's rule, 2026-11-26).
   arrows        in a group, from its first control (reached as tab-order does), Down reaches the second and Up the
                 first again; in a horizontal group the same with Right and Left. Arrows in a pane are the program's.
   activate-keys Enter, and separately Space, fire the focused control exactly once, by "key".
@@ -52,6 +54,7 @@ Planted faults (--simulate --fault NAME; each must fail the check named):
   border-2px  the focus border drawn two device pixels wide      -> border-width
 """
 
+import json
 import math
 import os
 import re
@@ -175,6 +178,33 @@ EXPECTED = {}
 # The Settings section list's items are taller than the rulebook's list rows: the approved mockup's 32 px items
 # (Y36), from the "settings" section of the tokens.
 SECTION_ITEM_HEIGHT = None
+# How far inside the Settings body a control must lie for its surroundings to be measured (logical px): a segment's
+# tray reaches 2 px past it, and the checks read the pixel beyond that.
+BODY_MARGIN = 4
+# The selected segment's grey: raised off the switcher's pill (see expected_selected_segment).
+SELECTED_SEGMENT = None
+
+
+def expected_selected_segment(theme, lift):
+    """The selected segment's fill as a grey level, from the decided raised look (the tokens' switcher_pill
+    selected_lift): in a dark theme the theme's muted colour `lift` of the way to its foreground, in a light theme its
+    card colour. The colours are the theme file's (assets/themes), the palette the rulebook names for Graphite."""
+    colours = json.loads((REPO / "assets/themes" / f"{theme}.json").read_text(encoding="utf-8"))["colors"]
+
+    def rgb(role):
+        value = colours[role]
+        return [int(value[i : i + 2], 16) for i in (1, 3, 5)]
+
+    background = rgb("background")
+    luminance = 0.2126 * background[0] + 0.7152 * background[1] + 0.0722 * background[2]
+    if luminance > 127.5:
+        fill = rgb("card")
+    else:
+        fill = [
+            round(muted + lift * (ink - muted))
+            for muted, ink in zip(rgb("muted"), rgb("foreground"))
+        ]
+    return round(sum(fill) / 3)
 
 
 def grey_of(expected, role):
@@ -210,10 +240,12 @@ def use_expected(scale, theme):
         INTER_UPM, \
         INTER_CAP, \
         EXPECTED, \
-        SECTION_ITEM_HEIGHT
+        SECTION_ITEM_HEIGHT, \
+        SELECTED_SEGMENT
     EXPECTED = expected_values.build(scale, theme)
     tokens = expected_values.load_tokens()
     SECTION_ITEM_HEIGHT = tokens["settings"]["nav_item_height"]["px"]
+    SELECTED_SEGMENT = expected_selected_segment(theme, tokens["switcher_pill"]["selected_lift"]["value"])
     KINDS = {}
     for kind, spec in EXPECTED["controls"].items():
         radius = None if kind in ("switch", "slider") else spec["radius"]["logical"]
@@ -809,12 +841,21 @@ def centre(box):
 
 
 def reading_order(controls):
-    return [
-        c["id"]
-        for c in sorted(
-            controls, key=lambda c: (round(c["box"][1]), round(c["box"][0]))
-        )
-    ]
+    """The controls' ids in reading order: top to bottom, left to right. A panel of two columns is read a column at
+    a time (the maintainer's rule of 2026-11-26): Settings' section list (its list-rows in group settings-pages) first, then
+    the page beside it top to bottom, its title bar first and every row in the order the page lays them out (rows
+    scrolled out of view included), and last the footer's "Open settings file", which sits below the page."""
+
+    def place(c):
+        if c["kind"] == "list-row" and c.get("group") == "settings-pages":
+            part = 0
+        elif c["kind"] == "button" and c["label"] == "Open settings file":
+            part = 2
+        else:
+            part = 1
+        return (part, round(c["box"][1]), round(c["box"][0]))
+
+    return [c["id"] for c in sorted(controls, key=place)]
 
 
 def name_of(ctl):
@@ -858,8 +899,8 @@ def expected_fill(ctl, state, container):
     if kind == "tab" and ctl.get("checked"):
         rest = round(blend(container, FOREGROUND, TAB_ACTIVE_FILL))
     elif kind == "segment" and ctl.get("checked"):
-        # The selected segment keeps its own fill under the pointer and in focus; only a press changes it.
-        return PRESSED if state == "pressed" and ctl["enabled"] else BACKGROUND
+        # The selected segment keeps its own raised fill under the pointer and in focus; only a press changes it.
+        return PRESSED if state == "pressed" and ctl["enabled"] else SELECTED_SEGMENT
     elif kind in ROWS and ctl.get("checked"):
         rest = ACCENT  # the selected row of a list (rulebook token table: accent is "hover, selected row")
     if state == "rest" or not ctl["enabled"] or kind == "field":
@@ -886,7 +927,7 @@ class Screen:
     def controls(self):
         """The controls in view: a page that scrolls records the others too, with `visible` false."""
         r = self.current()
-        return [c for c in r["controls"] if c.get("visible", True)] if r else []
+        return self.in_view(r)["controls"] if r else []
 
     def control(self, cid):
         r = self.current()
@@ -908,12 +949,37 @@ class Screen:
         self.all_at_open = list(self.current()["controls"])
         return self.record
 
-    @staticmethod
-    def in_view(record):
-        """The record with only the controls in view (the same record when everything is)."""
-        return dict(
-            record, controls=[c for c in record["controls"] if c.get("visible", True)]
-        )
+    def in_view(self, record):
+        """The record with only the controls in view (the same record when everything is). In Settings, whose body
+        scrolls between its title bar and its footer, a control in the body also needs BODY_MARGIN logical px of the
+        body around it: the checks read pixels just outside a control (a segment's tray around it), and at the
+        body's edge those pixels are the title bar's or the footer's, not the control's surroundings."""
+        top, bottom = self.body_edges()
+
+        def shown(c):
+            if not c.get("visible", True):
+                return False
+            if top is None:
+                return True
+            y, h = c["box"][1], c["box"][3]
+            if y < top or y >= bottom:
+                return True  # in the title bar or the footer, not in the body
+            margin = BODY_MARGIN * self.s
+            return y >= top + margin and y + h <= bottom - margin
+
+        return dict(record, controls=[c for c in record["controls"] if shown(c)])
+
+    def body_edges(self):
+        """The Settings body's top and bottom in device px (the title bar's bottom and the footer's top), or
+        (None, None) on a screen without them."""
+        if self.record_name != "settings":
+            return None, None
+        marks = self.win.landmarks()
+        header = (marks.get("settings-header") or [None])[0]
+        footer = (marks.get("settings-footer") or [None])[0]
+        if not header or not footer or not header[3] or not footer[3]:
+            return None, None
+        return header[1] + header[3], footer[1]
 
     def close(self):
         if self.spec["close"] and self.is_open():
@@ -1489,9 +1555,9 @@ class Screen:
         ring_want = blend(bg, RING, RING_ALPHA)
         inner_want = want if want is not None else bg
         if c["kind"] == "segment" and c.get("checked"):
-            # A selected segment keeps its own fill, the theme's background, in every state (rulebook amendment
-            # of 2026-11-17: hover's accent is for unselected segments only).
-            inner_want = grey_of(EXPECTED, "background")
+            # A selected segment keeps its own raised fill in every state (rulebook amendment of 2026-11-17: hover's
+            # accent is for unselected segments only; the raised look is the maintainer's decision of 2026-11-26).
+            inner_want = SELECTED_SEGMENT
         good = (
             all(near(v, ring_want) for v in ring_px)
             and all(near(v, RING) for v in border_px)

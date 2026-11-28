@@ -650,6 +650,9 @@ pub struct SettingsWindow {
     /// The body's box and the page's height as last laid out, for the most the body scrolls.
     body: Rc<Cell<Option<Bounds<Pixels>>>>,
     content_height: Rc<Cell<f32>>,
+    /// Each row's box on the open page as last laid out, so the keyboard scrolls a focused control's whole row into
+    /// view.
+    row_boxes: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
     /// How many rows, group labels and dividers the last frame drew: their landmarks are written absent when a page
     /// with fewer of them, or none, takes their place.
     drawn: Drawn,
@@ -695,6 +698,7 @@ impl SettingsWindow {
             scroll: 0.0,
             body: Rc::default(),
             content_height: Rc::default(),
+            row_boxes: Rc::default(),
             drawn: Drawn::default(),
             from_palette: false,
             focus: cx.focus_handle(),
@@ -1233,7 +1237,8 @@ impl SettingsWindow {
         Some(row.changes(json!(value)))
     }
 
-    /// Scrolls the body so the control with the keyboard is wholly in view, from the boxes of the last frame.
+    /// Scrolls the body so the row of the control with the keyboard is wholly in view, from the boxes of the last
+    /// frame: the control's own box at the body's edge would leave its focus ring under the header or the footer.
     fn scroll_to_focus(&mut self, kit: &Kit, window: &Window) {
         let (Some((SCREEN, id, control)), Some(body)) =
             (kit.focused_control(window), self.body.get())
@@ -1243,8 +1248,21 @@ impl SettingsWindow {
         if id < FIRST_ROW_ID {
             return;
         }
-        let top = f32::from(control.origin.y);
-        let bottom = top + f32::from(control.size.height);
+        // The row holding the control: the one whose box spans the control's vertical centre.
+        let centre = f32::from(control.origin.y) + f32::from(control.size.height) / 2.0;
+        let shown = self
+            .row_boxes
+            .borrow()
+            .iter()
+            .flatten()
+            .find(|row| {
+                let top = f32::from(row.origin.y);
+                (top..=top + f32::from(row.size.height)).contains(&centre)
+            })
+            .copied()
+            .unwrap_or(control);
+        let top = f32::from(shown.origin.y);
+        let bottom = top + f32::from(shown.size.height);
         let body_top = f32::from(body.origin.y);
         let body_bottom = body_top + f32::from(body.size.height);
         let delta = if top < body_top {
@@ -1593,6 +1611,7 @@ impl SettingsWindow {
         while self.fields.len() < rows.len() {
             self.fields.push(cx.focus_handle());
         }
+        *self.row_boxes.borrow_mut() = vec![None; rows.len()];
         let mut column = div()
             .relative()
             .top(px(-self.scroll))
@@ -1744,6 +1763,21 @@ impl SettingsWindow {
             .child(words)
             .child(self.control(index, row, kit, colors, host, window, cx))
             .child(record.landmark("settings-row", place))
+            .child({
+                let boxes = Rc::clone(&self.row_boxes);
+                canvas(
+                    move |bounds, _, _| {
+                        if let Some(slot) = boxes.borrow_mut().get_mut(index) {
+                            *slot = Some(bounds);
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+            })
             .into_any_element()
     }
 

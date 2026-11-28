@@ -22,10 +22,12 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, EventEmitter, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollDelta,
-    ScrollWheelEvent, Styled, Subscription, Task, UTF16Selection, Window, div, point, px, size,
+    ScrollWheelEvent, StatefulInteractiveElement, Styled, Subscription, Task, UTF16Selection,
+    Window, div, point, px, size,
 };
 use serde_json::Value;
 
+mod actions;
 mod blocks;
 mod command;
 mod find;
@@ -34,6 +36,7 @@ pub use command::SharedInput;
 
 use crate::{
     control_record::ControlRecord,
+    controls::Kit,
     grid_element::{GridElement, GridOwner, Metrics, TextSettings, colour},
     keys,
     link::{Link, Update},
@@ -114,6 +117,17 @@ pub struct TerminalPane {
     /// The window's pane that last had the keyboard: it names its cards in the control record, also while the
     /// keyboard is in Settings or a popover.
     primary: bool,
+    /// The window's controls, for the block actions' bar.
+    kit: Kit,
+    /// Post-AI mode, which leaves Ask agent out of the block actions.
+    post_ai: bool,
+    /// Where each block on screen puts its actions' bar, from the last frame.
+    bar_places: Vec<actions::BarPlace>,
+    /// The block under the pointer, whose actions show.
+    hovered_block: Option<String>,
+    /// The block whose actions Ctrl+Shift+F6 gave the keyboard to, and whether the keyboard is still to go there.
+    actions_for: Option<String>,
+    focus_actions: bool,
     /// The pane's inline images on the GPU, kept across frames.
     images: Rc<std::cell::RefCell<crate::images::ImageCache>>,
     /// The cell size last sent to the server with a resize, in logical pixels.
@@ -153,6 +167,10 @@ pub struct PaneSetup {
     pub blink: Blink,
     /// Command blocks drawn as cards (`block_style` cards).
     pub cards: bool,
+    /// The window's controls, for the block actions' bar.
+    pub kit: Kit,
+    /// Post-AI mode at start.
+    pub post_ai: bool,
 }
 
 /// The window's one frame trace, shared by its panes.
@@ -241,6 +259,12 @@ impl TerminalPane {
             cards: setup.cards,
             cards_written: 0,
             primary: false,
+            kit: setup.kit,
+            post_ai: setup.post_ai,
+            bar_places: Vec::new(),
+            hovered_block: None,
+            actions_for: None,
+            focus_actions: false,
             images: Rc::default(),
             cell_sent: (0.0, 0.0),
             attention: std::cell::Cell::new((0, None)),
@@ -298,6 +322,14 @@ impl TerminalPane {
             self.lift = 0.0;
         }
         cx.notify();
+    }
+
+    /// Post-AI mode switched on or off: Ask agent leaves or comes back among the block actions.
+    pub fn set_post_ai(&mut self, post_ai: bool, cx: &mut Context<Self>) {
+        if post_ai != self.post_ai {
+            self.post_ai = post_ai;
+            cx.notify();
+        }
     }
 
     /// Whether this is the window's pane that last had the keyboard (see `primary`).
@@ -790,6 +822,10 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) {
         let (pos, row, col) = self.pos_at(event.position.x, event.position.y);
+        // The block under the pointer shows its actions (not while a button is held for a selection or a report).
+        if event.pressed_button.is_none() {
+            self.hover_row(Some(row), cx);
+        }
         if let Some((button, last)) = self.reporting_button {
             let modes = self.modes().0;
             if last != (row, col) && mouse::reports_motion(modes, true) {
@@ -981,10 +1017,17 @@ impl Render for TerminalPane {
             show_cursor: !self.input_takes_keys() && (!self.focus.is_focused(window) || blink_on),
         };
         div()
+            .id(gpui::SharedString::from(format!("pane-{}", self.tab)))
             .size_full()
             .track_focus(&self.focus)
             .key_context("Terminal")
             .on_key_down(cx.listener(Self::on_key_down))
+            // The pointer leaving the pane hides the block actions it showed.
+            .on_hover(cx.listener(|pane, hovered: &bool, _, cx| {
+                if !*hovered {
+                    pane.hover_left(cx);
+                }
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
@@ -998,6 +1041,7 @@ impl Render for TerminalPane {
             .children(drawn.underlay)
             .child(grid)
             .children(drawn.overlay)
+            .children(self.actions_bar(window, cx))
             .children(self.text_landmark(window))
             .children(self.found_landmark())
             .children(self.notice.clone().map(|notice| {

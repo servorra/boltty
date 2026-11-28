@@ -71,7 +71,11 @@ popover object while it is open.
   frame, with the fields `"command"`, `"exit"` (`"✓ 0"` for exit code 0, `"✕ N"` otherwise, `""` while it runs) and
   `"duration"` (the duration label, `""` while it runs)), and `block-card-header`, `block-card-exit` and
   `block-card-duration` (the header band's, exit badge's and duration's boxes, the same `index`); a card no longer
-  shown, and a running card's badge and duration, are written absent. The find bar adds `find-match` (the current match's
+  shown, and a running card's badge and duration, are written absent. While a block's actions show (the pointer on
+  the block, or Ctrl+Shift+F6), landmark `block-actions` has the bar's box, and the `main-window` screen lists one
+  `icon-button` per action in group `block-actions`: `Copy output`, `Copy command`, `Run again`, `Ask agent` (not in
+  Post-AI mode) and `⋯` on quiet blocks, `Copy`, `Rerun` and `Ask agent` on cards; written only on the pane that last
+  had the keyboard. The find bar adds `find-match` (the current match's
   first run of cells in its pane; `[0,0,0,0]` while there is none or the bar is closed) and `find-count` (the count at
   the field's right end, with `"text"`: `""`, `No matches`, `1 match` or `N matches`; `[0,0,0,0]` while closed).
 - Frame: `{"record":"frame","n":N}` is allowed and ignored.

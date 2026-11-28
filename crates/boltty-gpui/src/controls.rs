@@ -605,12 +605,46 @@ impl Kit {
             field_content,
             (state, hover, scale, show_trailing),
         );
+        // A control drawn narrower than the smallest hit size (the block toolbar's 22 x 18 buttons) is drawn at its
+        // size, centred in a hit area of at least that size each way, which takes the pointer.
+        let hit = control
+            .width
+            .filter(|width| *width < t::MIN_HIT_SIZE)
+            .map(|width| {
+                (
+                    width,
+                    t::MIN_HIT_SIZE,
+                    control.own_height(),
+                    control.own_height().max(t::MIN_HIT_SIZE),
+                )
+            });
+        let (body, inset) = match hit {
+            Some((width, hit_width, height, hit_height)) => (
+                div()
+                    .id(ElementId::NamedChild(
+                        Arc::new(ElementId::NamedInteger(
+                            screen.into(),
+                            u64::from(control.id),
+                        )),
+                        "hit".into(),
+                    ))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(px(hit_width))
+                    .h(px(hit_height))
+                    .child(body),
+                Some(((hit_width - width) / 2.0, (hit_height - height) / 2.0)),
+            ),
+            None => (body, None),
+        };
         let body = if control.enabled {
             self.wire(screen, control, body, &kept, &focus)
         } else {
             body.opacity(t::DISABLED_OPACITY).into_any_element()
         };
-        self.record.wrap(spec, body)
+        self.record.wrap_inset(spec, body, inset)
     }
 
     /// The control's box, fill, border, focus ring and content, for its state.
@@ -636,8 +670,12 @@ impl Kit {
             .flex_none()
             .items_center()
             .h(px(height))
-            .min_w(px(t::MIN_HIT_SIZE))
             .rounded(px(kind.radius()));
+        // A control without a width of its own is at least the smallest hit size wide; one given a narrower width
+        // (the block toolbar's 22 px buttons) is drawn at it, in a hit area of the smallest hit size (see `build`).
+        if control.width.is_none() {
+            body = body.min_w(px(t::MIN_HIT_SIZE));
+        }
         body = match (kind, control.width) {
             (_, Some(width)) => body.w(px(width)),
             (Kind::Switch, None) => body.w(px(t::SWITCH_CONTROL_WIDTH)),
@@ -861,9 +899,18 @@ impl Kit {
                 .line_height(px(control.own_height()))
                 .relative()
                 .child(self.record.part(screen, control.id, Part::Label))
-        } else if matches!(kind, Kind::Field | Kind::Segment) {
-            // A field's or segment's line fills the control inside its two one-device-pixel edges, as a tab's does,
-            // so the line's top, and so the baseline, is not left off centre by the line height it would inherit.
+        } else if matches!(
+            kind,
+            Kind::Field
+                | Kind::Segment
+                | Kind::Button
+                | Kind::ButtonSmall
+                | Kind::ButtonLarge
+                | Kind::Chip
+        ) {
+            // A field's, segment's or outlined button's line fills the control inside its two one-device-pixel edges,
+            // as a tab's does, so the line's top, and so the baseline, is not left off centre by the line height it
+            // would inherit.
             text(weight)
                 .line_height(px(control.own_height() - 2.0 * t::hairline(scale)))
                 .relative()

@@ -520,6 +520,8 @@ impl MainWindow {
             trace: Rc::clone(&self.trace),
             blink: self.blink,
             cards: self.live.cards,
+            kit: self.kit.clone(),
+            post_ai: self.post_ai,
         };
         let pane = cx.new(|cx| TerminalPane::new(setup, window, cx));
         // A click, a key or the window giving the pane the keyboard makes it its tab's focused pane on the server too.
@@ -863,6 +865,16 @@ impl MainWindow {
             }
             Action::ToggleToolsPanel => self.toggle_tools(cx),
             Action::ToggleSettings => self.toggle_settings(window, cx),
+            // Ctrl+Shift+F6: the keyboard goes to the actions of the focused pane's newest block.
+            Action::CycleCardFocus => {
+                if let Some(pane) = self
+                    .focused_pane(window, cx)
+                    .and_then(|id| self.panes.get(&id))
+                    .map(|pane| pane.0.clone())
+                {
+                    pane.update(cx, |pane, cx| pane.show_block_actions(cx));
+                }
+            }
             Action::FocusLeft => self.move_focus(pane_focus::Direction::Left, window, cx),
             Action::FocusRight => self.move_focus(pane_focus::Direction::Right, window, cx),
             Action::FocusUp => self.move_focus(pane_focus::Direction::Up, window, cx),

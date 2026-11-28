@@ -410,17 +410,31 @@ class SimSettingsWindow(SimFloatingWindow):
         )
 
     def _ensure_visible(self):
+        """Scrolls the body so the focused control's whole row is in view, not just the control: a control left
+        flush with the body's edge would have its focus ring and its segment tray cut off by the title bar or the
+        footer."""
         control = self._by_id(self.focus_id)
-        if not control or control["header"] or control["visible"]:
+        if not control or control["header"]:
             return
         body = self.shown.body
         y, h = control["box"][1], control["box"][3]
-        self.scroll += (y + h - (body[1] + body[3])) if y >= body[1] else (y - body[1])
+        middle = y + h // 2
+        row = next(
+            (r["box"] for r in self.shown.rows if r["box"][1] <= middle < r["box"][1] + r["box"][3]),
+            control["box"],
+        )
+        top, bottom = row[1], row[1] + row[3]
+        if top < body[1]:
+            self.scroll += top - body[1]
+        elif bottom > body[1] + body[3]:
+            self.scroll += bottom - (body[1] + body[3])
+        else:
+            return
         self._rebuild()
 
     def _order(self):
-        """Tab order is reading order of the page as laid out, so a scrolled body keeps its order; in the open font
-        menu, its items top to bottom."""
+        """Tab order is reading order, a column at a time: the section list, then the page as laid out (so a
+        scrolled body keeps its order), then the footer's button; in the open font menu, its items top to bottom."""
         if not self.settings_open:
             return super()._order()
         if self.menu_open:
@@ -428,9 +442,17 @@ class SimSettingsWindow(SimFloatingWindow):
                 c["id"] for c in sorted(self._menu_items(), key=lambda c: c["box"][1])
             ]
         enabled = [c for c in self.shown.controls if c["enabled"]]
+        def part(c):
+            if c["kind"] == "list-row" and c.get("group") == "settings-pages":
+                return 0
+            if c["kind"] == "button" and c["label"] == "Open settings file":
+                return 2
+            return 1
+
         ordered = sorted(
             enabled,
             key=lambda c: (
+                part(c),
                 round(c["box"][1] + (0 if c["header"] else self.scroll)),
                 round(c["box"][0]),
             ),

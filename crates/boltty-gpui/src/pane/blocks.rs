@@ -8,7 +8,7 @@ use boltty_core::{MODE_ALT_SCREEN, TerminalSnapshot};
 use boltty_state::blocks::{self, Breath, Spacing};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 
-use super::TerminalPane;
+use super::{TerminalPane, actions};
 use crate::{
     blocks_view::{self, Look},
     cards_view, tokens as t,
@@ -111,6 +111,7 @@ impl TerminalPane {
             return self.cards_drawn(&snapshot, &mut shown, window);
         }
         self.cards_landmarks_written(0, window);
+        self.bar_places = self.quiet_places(&shown, m);
         if shown.blocks.is_empty() && shown.sticky.is_none() {
             blocks_view::sticky_absent(&self.record, self.focus.is_focused(window));
             self.meta_landmarks_written(Vec::new());
@@ -177,6 +178,38 @@ impl TerminalPane {
         blocks_view::sticky_absent(&self.record, focused);
         self.meta_landmarks_written(Vec::new());
         let texts = cards_view::card_texts(shown, window);
+        // Each card's actions bar goes in its header band; the one showing blanks the cells under it.
+        let over_text = self.record.faults().actions_over_text();
+        let width = actions::bar_width(
+            actions::actions(
+                true,
+                self.post_ai,
+                self.record.faults().ask_agent_in_post_ai(),
+            )
+            .len(),
+        );
+        self.bar_places = shown
+            .cards
+            .iter()
+            .zip(&texts)
+            .filter(|(card, _)| card.first_row < snapshot.rows)
+            .map(|(card, text)| {
+                let last_row = card.last_row.min(snapshot.rows - 1).max(card.first_row);
+                let (centre_y, right) =
+                    cards_view::bar_anchor(card.first_row, last_row, text, m, width, over_text);
+                actions::BarPlace {
+                    block: card.id.clone(),
+                    first_row: card.first_row,
+                    last_row,
+                    centre_y,
+                    right,
+                }
+            })
+            .collect();
+        let bar = self
+            .shown_actions()
+            .filter(|_| !over_text)
+            .map(|place| (place.block.clone(), place.right - width * m.scale));
         let look = Look {
             colors: &self.colors,
             palette: &self.palette,
@@ -186,8 +219,14 @@ impl TerminalPane {
             meta_base: None,
             spaced: None,
         };
-        let (drawn, underlay, overlay, written) =
-            cards_view::cards_layers(snapshot, shown, &texts, m, &look);
+        let (drawn, underlay, overlay, written) = cards_view::cards_layers(
+            snapshot,
+            shown,
+            &texts,
+            m,
+            &look,
+            bar.as_ref().map(|(block, left)| (block.as_str(), *left)),
+        );
         self.cards_landmarks_written(written, window);
         Drawn {
             snapshot: Some(Arc::new(drawn)),
@@ -198,6 +237,36 @@ impl TerminalPane {
             underlay: Some(underlay),
             overlay: Some(overlay),
         }
+    }
+
+    /// Where each quiet block's actions bar goes: centred on its meta row (a row of its own with space between
+    /// blocks, else the command row), its right edge the pane's padding in from the pane's right edge.
+    fn quiet_places(
+        &self,
+        shown: &blocks_view::Shown,
+        m: crate::grid_element::Metrics,
+    ) -> Vec<actions::BarPlace> {
+        let pad = (t::PANE_PADDING * m.scale).floor();
+        shown
+            .cards
+            .iter()
+            .zip(&shown.blocks)
+            .map(|(card, block)| {
+                let (top, height) = match &self.breath {
+                    Some((breath, spacing)) => {
+                        (pad + spacing.meta_top(breath, block.row), spacing.meta)
+                    }
+                    None => (pad + block.row as f32 * m.line_height, m.line_height),
+                };
+                actions::BarPlace {
+                    block: card.id.clone(),
+                    first_row: card.first_row,
+                    last_row: card.last_row.max(card.first_row),
+                    centre_y: top + height / 2.0,
+                    right: m.pane_width - pad,
+                }
+            })
+            .collect()
     }
 
     /// Notes how many `block-card` landmarks this frame wrote and marks the ones written last frame and not now as

@@ -155,6 +155,34 @@ fn boxes(
     }
 }
 
+/// Where a card's actions bar goes, in device px from the pane's top-left corner: the header band's vertical centre,
+/// and the bar's right edge, `CARD_DURATION_GAP` left of the duration (of the badge without one, of the frame's
+/// inset while the command runs). Under the planted `actions-over-text` fault the bar sits at the band's left end,
+/// over the command, `bar_width` (logical px) wide.
+pub fn bar_anchor(
+    first_row: usize,
+    last_row: usize,
+    text: &CardText,
+    m: Metrics,
+    bar_width: f32,
+    over_text: bool,
+) -> (f32, f32) {
+    let parts = boxes(first_row, last_row, text, m, false);
+    let s = m.scale;
+    let centre = parts.header[1] + parts.header[3] / 2.0;
+    if over_text {
+        return (
+            centre,
+            parts.frame[0] + t::CARD_BADGE_INSET * s + bar_width * s,
+        );
+    }
+    let end = parts.duration.or(parts.badge).map_or(
+        parts.frame[0] + parts.frame[2] - (t::CARD_BADGE_INSET - t::CARD_DURATION_GAP) * s,
+        |b| b[0],
+    );
+    (centre, end - t::CARD_DURATION_GAP * s)
+}
+
 /// The cards: the snapshot as drawn (command rows bold, the cells under the badge and duration blank), the layer
 /// under the grid (the header bands) and the one over it (frames, badges, durations), and how many `block-card`
 /// landmarks it wrote (the focused pane only).
@@ -164,6 +192,7 @@ pub fn cards_layers(
     texts: &[CardText],
     m: Metrics,
     look: &Look,
+    bar: Option<(&str, f32)>,
 ) -> (TerminalSnapshot, AnyElement, AnyElement, u32) {
     let s = m.scale;
     let logical = |device: f32| px(device / s);
@@ -203,6 +232,10 @@ pub fn cards_layers(
         );
         if let Some(slot) = clear.get_mut(index) {
             *slot = parts.clear_from;
+            // The actions bar showing on this card blanks the cells under it too, and the gap before it.
+            if let Some((_, left)) = bar.filter(|(block, _)| *block == card.id) {
+                *slot = slot.min(left - t::CARD_DURATION_GAP * s);
+            }
         }
         let radius = px(t::CARD_RADIUS);
         // The header band under the text: rounded at the top like the frame, square where the rows go on.
@@ -228,7 +261,11 @@ pub fn cards_layers(
         let mut exit_box = None;
         if let Some(badge) = parts.badge {
             let tone = if text.failed { colors.err } else { colors.ok };
-            let mark = if text.failed { Icon::Close } else { Icon::Check };
+            let mark = if text.failed {
+                Icon::Close
+            } else {
+                Icon::Check
+            };
             over = over.child(
                 at(badge)
                     .flex()
@@ -274,10 +311,12 @@ pub fn cards_layers(
             fields.insert("command".into(), json!(card.command.trim()));
             fields.insert("exit".into(), json!(text.exit));
             fields.insert("duration".into(), json!(text.duration));
-            frame = frame.child(look.record.landmark_with_fields("block-card", written, fields));
-            over = over.child(
-                at(parts.header).child(look.record.landmark("block-card-header", written)),
+            frame = frame.child(
+                look.record
+                    .landmark_with_fields("block-card", written, fields),
             );
+            over = over
+                .child(at(parts.header).child(look.record.landmark("block-card-header", written)));
             match exit_box {
                 Some(badge) => {
                     over = over

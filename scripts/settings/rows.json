@@ -171,6 +171,20 @@
   },
   {
    "page": "Appearance",
+   "label": "Blocks",
+   "description": "Quiet lines between commands, or each command framed as a card.",
+   "key": "block_style",
+   "control": "segments",
+   "initial": "quiet",
+   "set": "Cards",
+   "expect": "cards",
+   "options": [
+    "Quiet",
+    "Cards"
+   ]
+  },
+  {
+   "page": "Appearance",
    "label": "Status line",
    "description": "Session, server and masking, in one row at the bottom.",
    "key": "status_line",

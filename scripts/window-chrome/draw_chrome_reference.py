@@ -80,6 +80,23 @@ class Theme:
         active_tab = expected_values.load_tokens()["active_tab"]
         self.tab_fill_alpha = active_tab["fill_foreground_alpha"]["value"]
         self.tab_ring_alpha = active_tab["inner_ring_foreground_alpha"]["value"]
+        self.selected_segment = selected_segment_fill(
+            expected["theme"],
+            expected_values.load_tokens()["switcher_pill"]["selected_lift"]["value"],
+        )
+
+
+def selected_segment_fill(theme, lift):
+    """The selected segment's fill, raised off the switcher's pill (the maintainer's decision of 2026-11-26): in a dark
+    theme the theme file's muted colour `lift` of the way to its foreground, in a light theme its card colour."""
+    colours = json.loads(
+        (REPO_ROOT / "assets/themes" / f"{theme}.json").read_text(encoding="utf-8")
+    )["colors"]
+    rgb = {role: np.asarray(hex_rgb(colours[role]), dtype=float) for role in ("background", "card", "muted", "foreground")}
+    luminance = 0.2126 * rgb["background"][0] + 0.7152 * rgb["background"][1] + 0.0722 * rgb["background"][2]
+    if luminance > 127.5:
+        return rgb["card"]
+    return np.round(rgb["muted"] + lift * (rgb["foreground"] - rgb["muted"]))
 
 
 class Canvas:
@@ -555,8 +572,8 @@ def draw_control(
     elif kind == "field":
         fill = None
     elif kind == "segment" and control["checked"]:
-        # A selected segment keeps its own fill under the pointer and in focus; only a press changes it.
-        fill = theme.rgb["pressed" if state == "pressed" else "background"]
+        # A selected segment keeps its own raised fill under the pointer and in focus; only a press changes it.
+        fill = theme.rgb["pressed"] if state == "pressed" else theme.selected_segment
         if state == "hover" and fault == "selected-segment-hover":
             fill = theme.rgb["accent"]
     elif state == "pressed":

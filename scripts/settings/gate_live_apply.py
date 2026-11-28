@@ -15,13 +15,14 @@ control record's landmarks and controls, the session server's own size of the pa
 pixels on the display, or what a program in the pane receives. Where no test window can show the effect, the check
 reads the value the window says it applied from its main-window screen line, and the check's line says so.
 
-Window 1 (command input Editor, one pane, cursor blink off, animations off, block_style cards in the file, one agent
+Window 1 (command input Editor, one pane, cursor blink off, animations off, block_style the default quiet, one agent
 tool "Pi" running `pi`, a link to cat on the window's PATH, agent_pane_access read+run):
 
   L1  status-line        Appearance, Status line "Hide": the "status-line" landmark box becomes [0, 0, 0, 0]. The
                          line is then put back with "Show" (not judged), because L9's notice is drawn in it.
-  L2  blocks-row-gone    Appearance shows no segment of group "row:block_style", and the file's block_style "cards"
-                         is still there after L1 changed another row of the same page.
+  L2  blocks-cards       Appearance, Blocks "Cards" (group "row:block_style", back with card blocks): the file holds
+                         block_style "cards", and 50 or more pixels change in the "pane" landmark, whose finished
+                         `echo one` block is now framed (the card's look itself is gate_cards.py K5's).
   L3  opacity            Appearance, Opacity slider clicked at 60 % of its width: the file holds 0.8 and the
                          main-window line's "opacity" is 0.8. Xvfb at depth 24 has no compositor, so the pixel at the
                          pane's centre is printed as a note and not judged.
@@ -106,7 +107,7 @@ BLINK_SPAN = 2.4
 
 NAMES = {
     "L1": "status-line",
-    "L2": "blocks-row-gone",
+    "L2": "blocks-cards",
     "L3": "opacity",
     "L4": "interface-font",
     "L5": "terminal-font",
@@ -383,25 +384,20 @@ def l1_status_line(win, path):
 
 
 def l2_blocks_row(win, path):
-    open_page(win, "Appearance")
-    rows = [
-        c
-        for c in settings_line(win).get("controls", [])
-        if c.get("group") == "row:block_style"
-    ]
-    # Every control of the page is listed whether scrolled into view or not; scroll through once to be sure.
-    try:
-        find_setting(win, lambda c: c.get("group") == "row:block_style")
-        rows = rows or ["found by scrolling"]
-    except Fail:
-        pass
-    close_settings(win)
-    kept = config_text(path, "block_style")
+    before = region(win, "pane")
+    passed, why = change(
+        win,
+        lambda: segment(win, "Appearance", "block_style", "Cards"),
+        path,
+        "block_style",
+        "cards",
+        lambda: changed_pixels(before, region(win, "pane")) >= CHANGED_PIXELS,
+    )
+    count = changed_pixels(before, region(win, "pane"))
     check(
         "L2",
-        not rows and kept == "cards",
-        f"Appearance lists {len(rows)} Blocks control(s) (want none); config.xml block_style {kept!r} after a "
-        f"change to another row (want 'cards')",
+        passed,
+        f"{why}; {count} pixels changed in the pane (want {CHANGED_PIXELS} or more)",
     )
 
 
@@ -889,7 +885,6 @@ COMMON = [
     "<cursor_blink>off</cursor_blink>",
 ]
 WINDOW_ONE = COMMON + [
-    "<block_style>cards</block_style>",
     "<agent_pane_access>read+run</agent_pane_access>",
     "<agents><agent><name>Pi</name><command>pi</command></agent></agents>",
 ]

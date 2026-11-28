@@ -168,7 +168,7 @@
     "palette-row": {"height": {"px": 36, "src": "rulebook:95"}, "radius": {"px": 8, "src": "rulebook:224-225"}, "text": "text_title", "text_src": "rulebook:63", "icon_px": 16, "icon_src": "rulebook:120"},
     "segment": {"height": {"px": 24, "src": "rulebook:222-223"}, "radius": {"px": 6, "src": "rulebook:225"}, "text": "text_tab_switch", "text_src": "rulebook:65,134", "icon_px": 14, "icon_src": "rulebook:120"}
   },
-  "switcher_pill": {"height": {"px": 28, "src": "rulebook:134"}},
+  "switcher_pill": {"height": {"px": 28, "src": "rulebook:134"}, "selected_lift": {"value": 0.12, "src": "the maintainer's decision of 2026-11-26: the selected segment is raised off the pill, a lighter fill and full-strength text; dark themes: the theme's muted colour this share of the way to its foreground, light themes: its card colour (gate_settings_layout.py L9)"}},
   "states": {
     "rest": {"look": "as the table", "src": "rulebook:152"},
     "hover": {"fill": "accent", "primary_fill": "primary_pressed", "applies_to": "bar and ghost controls", "src": "rulebook:153"},
