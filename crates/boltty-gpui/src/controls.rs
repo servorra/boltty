@@ -26,7 +26,7 @@ use std::{
 
 use boltty_state::themes::{Color, Colors};
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, App, Bounds, CursorStyle, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
     Styled, Window, canvas, div, px, svg,
 };
@@ -34,7 +34,7 @@ use gpui::{
 pub use crate::control_look::Kind;
 use crate::{
     control_look::{Pointer, State, border, fill, hover_progress, paint, ring_width, with_alpha},
-    control_record::{ControlRecord, ControlSpec, Part, Via},
+    control_record::{ControlRecord, ControlSpec, Part, Via, cursor_name},
     icons::Icon,
     tokens as t,
 };
@@ -567,6 +567,7 @@ impl Kit {
             _ => 1.0,
         };
         let scale = window.scale_factor();
+        let cursor = self.cursor_of(&control);
         let spec = ControlSpec {
             screen,
             id: control.id,
@@ -582,6 +583,7 @@ impl Kit {
             keys: control.keys.as_ref().map(ToString::to_string),
             slider: control.slider,
             scrolls: control.scrolls,
+            cursor: cursor_name(cursor),
         };
         let mut control = control;
         let field_content = Inside {
@@ -639,6 +641,8 @@ impl Kit {
             ),
             None => (body, None),
         };
+        // On the outermost box, so the whole hit area shows it; a control inside this one sets its own on top.
+        let body = body.cursor(cursor);
         let body = if control.enabled {
             self.wire(screen, control, body, &kept, &focus)
         } else {
@@ -735,6 +739,19 @@ impl Kit {
     }
 
     /// The pointer, the keyboard and the action, on an enabled control's body.
+    /// The pointer's shape over a control: its kind's while it is enabled, not-allowed while it is disabled.
+    fn cursor_of(&self, control: &Control) -> CursorStyle {
+        let faults = self.record.faults();
+        if !control.enabled && !faults.disabled_keeps_cursor() {
+            return CursorStyle::OperationNotAllowed;
+        }
+        match control.kind.cursor() {
+            CursorStyle::IBeam if faults.field_pointer() => CursorStyle::PointingHand,
+            CursorStyle::PointingHand if faults.cursor_arrow_on_controls() => CursorStyle::Arrow,
+            style => style,
+        }
+    }
+
     fn wire(
         &self,
         screen: &'static str,

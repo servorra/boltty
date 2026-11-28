@@ -1,0 +1,10 @@
+boltty-model v1.8.0-dev.40 (/boltty/crates/boltty-model)	MIT OR Apache-2.0
+ureq v3.5.2	MIT OR Apache-2.0
+rustls v0.23.46	Apache-2.0 OR ISC OR MIT
+ring v0.17.14	Apache-2.0 AND ISC
+rustls-platform-verifier v0.7.1	MIT OR Apache-2.0
+webpki-roots v1.0.12	CDLA-Permissive-2.0
+serde v1.0.228	MIT OR Apache-2.0
+serde_json v1.0.145	MIT OR Apache-2.0
+unicode-ident v1.0.19	(MIT OR Apache-2.0) AND Unicode-3.0
+gnu-readline-sys v0.1.0	GPL-3.0-or-later

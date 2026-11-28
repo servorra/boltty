@@ -15,7 +15,7 @@ use boltty_core::{
 };
 use boltty_state::themes::{Color, Colors, Theme};
 use gpui::{
-    AnyElement, App, Bounds, Context, EntityInputHandler, EventEmitter, FocusHandle,
+    AnyElement, App, Bounds, Context, CursorStyle, EntityInputHandler, EventEmitter, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     ParentElement, Pixels, Render, ScrollDelta, ScrollWheelEvent, Styled, UTF16Selection, Window,
     div, px,
@@ -532,6 +532,7 @@ impl Render for EditorView {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .cursor(CursorStyle::IBeam)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_move(cx.listener(Self::on_mouse_move))
                     .on_scroll_wheel(cx.listener(Self::on_scroll))

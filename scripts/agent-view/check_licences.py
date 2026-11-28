@@ -6,9 +6,9 @@ Usage: check_licences.py --crate NAME            (runs cargo tree -p NAME, offli
 
 A licence field is an SPDX expression: "A OR B" passes when either side passes, "A AND B" when both do, "A WITH
 exception" as A; "A/B" is the old spelling of "A OR B". Allowed: the permissive licences the project's policy names (MIT,
-Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, PSF, Unlicense and the like); MPL-2.0 only for spellbook's crates. A crate
-with no licence field fails. Prints "ok: licences N crates" or one "FAIL: licence NAME VERSION: FIELD" line per
-crate, and exits 1 on any failure.
+Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, PSF, Unlicense and the like) and CDLA-Permissive-2.0 (Marc, Y60 A); MPL-2.0
+only for spellbook's crates. A crate with no licence field fails. Prints "ok: licences N crates" or one "FAIL: licence
+NAME VERSION: FIELD" line per crate, and exits 1 on any failure.
 """
 
 import argparse
@@ -32,6 +32,7 @@ ALLOWED = {
     "Unlicense",
     "CC0-1.0",
     "BSL-1.0",  # the Boost Software License, not the Business Source License
+    "CDLA-Permissive-2.0",  # webpki-roots' list of root certificates (Marc, Y60 A)
 }
 SPELLBOOK_ONLY = {"MPL-2.0"}
 

@@ -12,7 +12,7 @@ use boltty_state::{
     pane_input::{self, View},
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, HighlightStyle, Hsla, InteractiveElement,
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, HighlightStyle, Hsla, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Pixels, Styled, StyledText, Window, canvas, div, px,
     svg,
 };
@@ -130,6 +130,8 @@ impl MainWindow {
             .pb(px(t::PANE_PADDING))
             .border_t(px(t::hairline(window.scale_factor())))
             .border_color(paint(self.colors.border, 1.0))
+            // The input is a text field: the I-beam, except over its chips and switch, which set their own.
+            .cursor(CursorStyle::IBeam)
             // A click in the input gives the pane the keyboard.
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let handle = focus_pane.read(cx).focus_handle().clone();

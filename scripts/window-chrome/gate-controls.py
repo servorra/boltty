@@ -49,6 +49,10 @@ Checks, for each screen and scale (the check's name is the first word after FAIL
   switch-space  Space flips a focused switch's checked value.
   escape        Esc closes a popover; the focus goes back to its opener (typed text reaches the pane it opened on).
   popover       a popover lies fully inside the window and does not cover what opened it, also by the corner.
+  cursor        (real window) with the pointer on a control, the pointer shows the shape RECORD.md's "Cursor shapes"
+                gives its kind: the I-beam over a field, the pointing hand over every other kind, not-allowed over a
+                disabled control. Read from the Xvfb with XFixes and matched against the Adwaita theme's own images
+                (cursor_shape.py), so it is what the user sees.
 Firing a control runs its action, so release and activate-keys fire only the screen's harmless control (SCREENS below).
 
 Planted faults (--simulate --fault NAME; each must fail the check named):
@@ -56,6 +60,10 @@ Planted faults (--simulate --fault NAME; each must fail the check named):
   press-fires a control fires on press, not on release           -> release
   tab-skip    the third control in reading order skips Tab       -> tab-order
   border-2px  the focus border drawn two device pixels wide      -> border-width
+Window faults for the pointer's shape (--fault NAME on a boltty-gpui built with control-faults):
+  cursor-arrow-on-controls  the kinds that take the hand show the arrow       -> cursor
+  field-pointer             a field shows the hand, not the I-beam            -> cursor
+  disabled-keeps-cursor     a disabled control keeps its kind's shape         -> cursor
 """
 
 import json
@@ -104,7 +112,14 @@ FAULTS = {
     # A window fault (a boltty-gpui built with control-faults, real window only): a press that moves 2 px out of a
     # tab reorders the tabs, the dragged tab's own middle counted as a slot (the B2 misfire of 2026-11-26).
     "tab-slot-own-middle": "release",
+    # Window faults for the pointer's shape (real window only): the kinds that take the hand show the arrow; a field
+    # shows the hand; a disabled control keeps its kind's shape.
+    "cursor-arrow-on-controls": "cursor",
+    "field-pointer": "cursor",
+    "disabled-keeps-cursor": "cursor",
 }
+# The cursor theme's images (cursor_shape.Shapes), loaded in main for a real window.
+SHAPES = None
 SIMULATE = "--simulate" in ARGS
 if (
     SIMULATE
@@ -136,6 +151,7 @@ import expected_floating  # noqa: E402
 from chrome_harness import Fail, RealWindow, until  # noqa: E402
 from simulated_window import SimWindow  # noqa: E402
 import chrome_pixels  # noqa: E402
+import cursor_shape  # noqa: E402
 from chrome_pixels import blend, grey, interior_mode  # noqa: E402
 from chrome_pixels import corner_area_radius as corner_radius  # noqa: E402
 
@@ -1349,6 +1365,16 @@ class Screen:
                     "stays disabled, nothing hovered",
                     f"{(self.control(cid) or {}).get('state')}, hovered {hovered}",
                 )
+            pointer = getattr(self.win, "cursor_reader", None)
+            if pointer is not None:
+                want = cursor_shape.control_shape(c)
+                self.ok(
+                    "cursor",
+                    (got := pointer.wait(want)) == want,
+                    name_of(c) + " under the pointer",
+                    want,
+                    got,
+                )
             time.sleep(0.15)
             a = self.win.shot(f"{self.name}-hover-{cid}")
             bg = self.container(a, c)
@@ -1972,9 +1998,13 @@ class Screen:
         mark = f"zq-click-{self.s:g}".replace(".", "-")
         self.win.type(f"echo {mark}")
         self.win.key("Return")
-        # The pane the window shows: the active tab's focused pane (main-window opens on the last tab).
-        workspace = self.win.owner.call(3, "workspace_get")
-        pane = workspace["groups"][workspace["active"]]["focus"]
+        # The pane the window shows: the active tab's focused pane (main-window opens on the last tab). The simulated
+        # window has no owner API and one pane.
+        if hasattr(self.win, "owner"):
+            workspace = self.win.owner.call(3, "workspace_get")
+            pane = workspace["groups"][workspace["active"]]["focus"]
+        else:
+            pane = self.win.first_pane()
         try:
             until(lambda: self.win.pane_text(pane).count(mark) >= 2, "", 4)
             got = True
@@ -2835,6 +2865,10 @@ class Screen:
                 "switch-hit-larger": [self.static_checks, self.hover_checks],
                 "page-control-out-of-tab-order": [self.tab_checks],
                 "tab-slot-own-middle": [self.press_checks, self.tab_stable_checks],
+                # The pointer's shape is read in the hover pass.
+                "cursor-arrow-on-controls": [self.hover_checks],
+                "field-pointer": [self.hover_checks],
+                "disabled-keeps-cursor": [self.hover_checks],
             }[FAULT]
         for step in steps:
             try:
@@ -2869,7 +2903,14 @@ def make_window(scale):
         return SimFloatingWindow(scale, THEME, FAULT)
     if SIMULATE:
         return SimWindow(scale, THEME, FAULT)
-    return RealWindow(scale, WORK, APP, CONFIG, FAULT, KEEP)
+    win = RealWindow(scale, WORK, APP, CONFIG, FAULT, KEEP)
+    try:
+        # The pointer's shape as the user sees it, read from the window's Xvfb (cursor_shape.py).
+        win.cursor_reader = cursor_shape.Pointer(win.env["DISPLAY"], SHAPES)
+    except BaseException:
+        win.close()
+        raise
+    return win
 
 
 def main():
@@ -2903,6 +2944,9 @@ def main():
             )
         if KEEP:
             print(f"work folder: {WORK}", flush=True)
+        global SHAPES
+        cursor_shape.pin_theme()
+        SHAPES = cursor_shape.Shapes()
     try:
         for s in SCALES:
             use_expected(s, THEME)
@@ -2911,6 +2955,8 @@ def main():
                 for name in names:
                     Screen(win, name, SCREENS[name]).run()
             finally:
+                if getattr(win, "cursor_reader", None) is not None:
+                    win.cursor_reader.close()
                 win.close()
     finally:
         if not SIMULATE and not KEEP:

@@ -108,6 +108,25 @@ popover object while it is open.
 than 24 logical px either way. A record line that is not valid JSON, a control with a `kind` outside the list, or a
 missing field is a failure of the record, named in the gate's output.
 
+## Cursor shapes
+
+The pointer follows common practice (Marc, 2026-11-27). The gates read the shape on show, from the Xvfb through
+XFixes, and match it against the Adwaita theme's images at size 24 (`cursor_shape.py`); the names are gpui's
+`CursorStyle`s.
+
+| Under the pointer | Shape |
+|---|---|
+| a control of kind `field`; the command input; terminal text while the program does not capture the mouse; an editor pane's text | `IBeam` |
+| a control of any other kind: buttons, icon buttons, chips, tabs, switches, segments, sliders, menu items, list rows, palette rows, agent rows | `PointingHand` |
+| a disabled control, of any kind | `OperationNotAllowed` |
+| the divider of a split right (panes side by side) | `ResizeLeftRight` |
+| the divider of a split down (panes one over the other) | `ResizeUpDown` |
+| a tab being dragged (pressed and moved past the drag threshold, the button held) | `ClosedHand` |
+| terminal text while the program captures the mouse (nvim with `mouse=a`, htop) | `Arrow` |
+
+A panel edge that can be dragged takes the resize shape of its axis; none can be dragged yet, so none is checked.
+Checked by `gate-controls.py` (check `cursor`, every control it visits) and `gate-cursor.py` (the rest).
+
 ## G4 contract: the Settings window
 
 The Settings window writes the screen `settings` (one line per change, like every screen) while it is open. It has

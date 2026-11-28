@@ -124,7 +124,7 @@ wheel go to it as xterm reports them: modes 1000 (buttons), 1002 (motion with a 
 Reports carry Shift, Alt and Ctrl, as VTE sends them; each wheel notch is one report. Nothing is
 reported while the view is scrolled back into the history. The pointer is an arrow while a program
 has the mouse and an I-beam over terminal text otherwise. Hold Shift to select or middle-click
-paste anyway. Programs that ask for focus reports (1004) get `ESC [I` and `ESC [O` when the
+paste anyway; the pointer turns to the I-beam while Shift is held. Programs that ask for focus reports (1004) get `ESC [I` and `ESC [O` when the
 window gains and loses focus.
 
 Otherwise the mouse selects text, as in Ptyxis: drag for characters (Ctrl+drag for a rectangle),

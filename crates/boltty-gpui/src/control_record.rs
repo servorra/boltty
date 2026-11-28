@@ -29,7 +29,7 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, DispatchPhase, FocusHandle, Hitbox, HitboxBehavior,
+    AnyElement, App, Bounds, ClickEvent, CursorStyle, DispatchPhase, FocusHandle, Hitbox, HitboxBehavior,
     IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Styled, Window,
     canvas, deferred, div, point, px, size,
 };
@@ -200,6 +200,12 @@ pub enum Faults {
     PostaiAgentToolRows,
     TabSlotOwnMiddle,
     TabDotShifts,
+    CursorArrowOnControls,
+    FieldPointer,
+    DisabledKeepsCursor,
+    MouseModeIbeam,
+    TabDragArrow,
+    DividerArrow,
 }
 
 impl Faults {
@@ -332,6 +338,12 @@ impl Faults {
             "postai-agent-tool-rows" => Self::PostaiAgentToolRows,
             "tab-slot-own-middle" => Self::TabSlotOwnMiddle,
             "tab-dot-shifts" => Self::TabDotShifts,
+            "cursor-arrow-on-controls" => Self::CursorArrowOnControls,
+            "field-pointer" => Self::FieldPointer,
+            "disabled-keeps-cursor" => Self::DisabledKeepsCursor,
+            "mouse-mode-ibeam" => Self::MouseModeIbeam,
+            "tab-drag-arrow" => Self::TabDragArrow,
+            "divider-arrow" => Self::DividerArrow,
             _ => Self::None,
         }
     }
@@ -974,6 +986,36 @@ impl Faults {
         self == Self::PostaiAgentToolRows
     }
 
+    /// The controls that take the pointing hand show the arrow instead.
+    pub fn cursor_arrow_on_controls(self) -> bool {
+        self == Self::CursorArrowOnControls
+    }
+
+    /// Fields show the pointing hand instead of the I-beam.
+    pub fn field_pointer(self) -> bool {
+        self == Self::FieldPointer
+    }
+
+    /// A disabled control keeps its kind's cursor instead of not-allowed.
+    pub fn disabled_keeps_cursor(self) -> bool {
+        self == Self::DisabledKeepsCursor
+    }
+
+    /// Terminal text keeps the I-beam while the program captures the mouse.
+    pub fn mouse_mode_ibeam(self) -> bool {
+        self == Self::MouseModeIbeam
+    }
+
+    /// A tab drag keeps whatever cursor is under the pointer instead of the closed hand.
+    pub fn tab_drag_arrow(self) -> bool {
+        self == Self::TabDragArrow
+    }
+
+    /// Split dividers show the arrow instead of their resize cursor.
+    pub fn divider_arrow(self) -> bool {
+        self == Self::DividerArrow
+    }
+
     /// A dragged tab swaps as soon as the pointer passes its own middle (a small move left reorders the tabs).
     pub fn tab_slot_own_middle(self) -> bool {
         self == Self::TabSlotOwnMiddle
@@ -1051,6 +1093,21 @@ pub struct ControlSpec {
     pub slider: Option<[f64; 3]>,
     /// The control lies in its screen's scrolling body (see [`ControlRecord::screen_body`]).
     pub scrolls: bool,
+    /// The cursor the window set over the control, as its CSS name (see [`cursor_name`]); written as `cursor`.
+    pub cursor: &'static str,
+}
+
+/// A cursor's name in the record: the CSS cursor value gpui's [`CursorStyle`] corresponds to.
+pub fn cursor_name(style: CursorStyle) -> &'static str {
+    match style {
+        CursorStyle::IBeam => "text",
+        CursorStyle::PointingHand => "pointer",
+        CursorStyle::OperationNotAllowed => "not-allowed",
+        CursorStyle::ClosedHand => "grabbing",
+        CursorStyle::ResizeLeftRight => "ew-resize",
+        CursorStyle::ResizeUpDown => "ns-resize",
+        _ => "default",
+    }
 }
 
 /// One control as measured in the frame being drawn.
@@ -1584,6 +1641,7 @@ impl Writer {
                 if let Some(text) = &spec.field_text {
                     line["field_text"] = json!(text);
                 }
+                line["cursor"] = json!(spec.cursor);
                 if let Some(keys) = &spec.keys {
                     line["keys"] = json!(keys);
                 }
@@ -1742,6 +1800,7 @@ mod tests {
             keys: None,
             slider: None,
             scrolls: false,
+            cursor: "pointer",
         }
     }
 

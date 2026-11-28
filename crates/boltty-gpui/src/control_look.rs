@@ -3,7 +3,7 @@
 //! elements from these.
 
 use boltty_state::themes::{Color, Colors};
-use gpui::{Hsla, rgb_to_hsla, rgba};
+use gpui::{CursorStyle, Hsla, rgb_to_hsla, rgba};
 
 use crate::tokens as t;
 
@@ -62,6 +62,15 @@ impl Kind {
             Kind::PaletteRow => "palette-row",
             Kind::Segment => "segment",
             Kind::Slider => "slider",
+        }
+    }
+
+    /// The pointer's shape over an enabled control of this kind (RECORD.md "Cursor shapes"): the I-beam over a text
+    /// field, the pointing hand over everything else that is clicked.
+    pub fn cursor(self) -> CursorStyle {
+        match self {
+            Kind::Field => CursorStyle::IBeam,
+            _ => CursorStyle::PointingHand,
         }
     }
 

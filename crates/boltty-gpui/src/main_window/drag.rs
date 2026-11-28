@@ -19,6 +19,14 @@ use crate::tokens as t;
 /// How far a tab must move with the button held before it is a drag and not a click.
 const TAB_DRAG_THRESHOLD: f32 = 4.0;
 
+/// The pointer's shape over a divider of this axis, and while it is dragged.
+fn resize_cursor(axis: Axis) -> CursorStyle {
+    match axis {
+        Axis::Columns => CursorStyle::ResizeLeftRight,
+        Axis::Rows => CursorStyle::ResizeUpDown,
+    }
+}
+
 /// What is being dragged.
 pub(super) enum Drag {
     /// The divider of the split at `path` (false for the first child, true for the second, from the root) in the
@@ -183,20 +191,24 @@ impl MainWindow {
     ) -> AnyElement {
         let line = t::hairline(scale);
         let overhang = px(-(t::DIVIDER_HIT_WIDTH - line) / 2.0);
+        let cursor = if self.kit.record().faults().divider_arrow() {
+            CursorStyle::Arrow
+        } else {
+            resize_cursor(axis)
+        };
         let hit = match axis {
             Axis::Columns => div()
                 .top_0()
                 .bottom_0()
                 .left(overhang)
-                .w(px(t::DIVIDER_HIT_WIDTH))
-                .cursor(CursorStyle::ResizeLeftRight),
+                .w(px(t::DIVIDER_HIT_WIDTH)),
             Axis::Rows => div()
                 .left_0()
                 .right_0()
                 .top(overhang)
-                .h(px(t::DIVIDER_HIT_WIDTH))
-                .cursor(CursorStyle::ResizeUpDown),
-        };
+                .h(px(t::DIVIDER_HIT_WIDTH)),
+        }
+        .cursor(cursor);
         let hit = hit
             .absolute()
             .id((
@@ -292,7 +304,11 @@ impl MainWindow {
             }
             Some(Drag::Tab { at, start_x, moved }) => {
                 let pointer = f32::from(position.x);
-                *moved |= (pointer - *start_x).abs() > TAB_DRAG_THRESHOLD;
+                if !*moved && (pointer - *start_x).abs() > TAB_DRAG_THRESHOLD {
+                    // A frame now, so the drag's cursor shows before the tab reaches another slot.
+                    *moved = true;
+                    cx.notify();
+                }
                 if !*moved {
                     return;
                 }
@@ -332,10 +348,24 @@ impl MainWindow {
     /// The window-wide pointer listener for drags. It is in every frame, not only once a drag has begun: a release
     /// that comes before the next frame (a quick click on a tab) must still end the drag.
     pub(super) fn drag_listener(cx: &mut Context<Self>) -> AnyElement {
-        let (moves, release) = (cx.entity(), cx.entity());
+        let (moves, release, shown) = (cx.entity(), cx.entity(), cx.entity());
         canvas(
             |_, _, _| (),
-            move |_, (), window, _| {
+            move |_, (), window, cx| {
+                // While a drag lasts its cursor shows wherever the pointer goes, over panes and tabs alike.
+                let this = shown.read(cx);
+                let cursor = match &this.drag {
+                    Some(Drag::Divider { axis, .. }) if !this.kit.record().faults().divider_arrow() => {
+                        Some(resize_cursor(*axis))
+                    }
+                    Some(Drag::Tab { moved: true, .. }) if !this.kit.record().faults().tab_drag_arrow() => {
+                        Some(CursorStyle::ClosedHand)
+                    }
+                    _ => None,
+                };
+                if let Some(cursor) = cursor {
+                    window.set_window_cursor_style(cursor);
+                }
                 let moves = moves.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx: &mut App| {
                     if phase != DispatchPhase::Capture {

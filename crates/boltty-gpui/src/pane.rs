@@ -19,7 +19,7 @@ use boltty_state::{
     themes::Colors,
 };
 use gpui::{
-    App, Bounds, ClipboardItem, Context, EntityInputHandler, EventEmitter, FocusHandle,
+    App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, EventEmitter, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollDelta,
     ScrollWheelEvent, StatefulInteractiveElement, Styled, Subscription, Task, UTF16Selection,
@@ -1064,9 +1064,23 @@ impl Render for TerminalPane {
             // The command input has the caret while it takes keys; the shell's empty prompt shows none.
             show_cursor: !self.input_takes_keys() && (!self.focus.is_focused(window) || blink_on),
         };
+        // The pointer shows where a click goes: the arrow while the program gets the mouse, the I-beam while a drag
+        // selects text (Shift takes the mouse back for selecting, as `reports` says).
+        let cursor = if self.reports(window.modifiers()) && !self.record.faults().mouse_mode_ibeam() {
+            CursorStyle::Arrow
+        } else {
+            CursorStyle::IBeam
+        };
         div()
             .id(gpui::SharedString::from(format!("pane-{}", self.tab)))
             .size_full()
+            .cursor(cursor)
+            // Shift changes where a click goes, so the pointer's shape follows it at once.
+            .on_modifiers_changed(cx.listener(|pane, _: &gpui::ModifiersChangedEvent, _, cx| {
+                if mouse::reporting(pane.modes().0) {
+                    cx.notify();
+                }
+            }))
             .track_focus(&self.focus)
             .key_context("Terminal")
             .on_key_down(cx.listener(Self::on_key_down))

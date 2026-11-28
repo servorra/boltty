@@ -6,6 +6,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The pointer follows common practice in the new window: an I-beam over text fields, the command input, terminal text
+  and editor text; a pointing hand over buttons, switches, segments, sliders, tabs, chips, menu items and rows;
+  not-allowed over a disabled control; resize arrows on split dividers, kept for the whole drag; a closed hand while a
+  tab is dragged; the arrow over a pane whose program has the mouse (Shift brings the I-beam back).
 - The command input lays its text out on the terminal's cells, as the grid does (wide characters in two cells,
   combining marks on the character before), so a space is one cell whatever face the font falls back to.
 - A `font_family` that is not installed no longer falls back to a proportional face that breaks the terminal's
@@ -142,6 +146,20 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Checks
 
+- The pointer's shape is checked as the user sees it: the controls gate reads the cursor on show over every control
+  it visits (the I-beam over fields, the pointing hand over everything clicked, not-allowed over a disabled
+  control), and a new cursor gate checks terminal text, the command input, the editor, split dividers, a dragged tab
+  and a program that takes the mouse. The shapes are in RECORD.md.
+- AI help's gates have a fake model server (`scripts/ai-help/fake_model_server.py`, speaking OpenAI-style chat and
+  Anthropic Messages with streaming, in seventeen scenarios from ordinary answers to stalls, broken streams, errors
+  and injected instructions), its own check (`check_fake_model.py`, proven against fifteen planted faults), a kit that
+  runs the window against it with a private keyring on a private D-Bus, and the gates for the model client, the
+  view model and the config and keys, written ahead of the code. The licence check accepts CDLA-Permissive-2.0
+  (webpki-roots).
+- The editor's gates have a fake language server (`scripts/editor/fake_lsp_server.py`, seventeen scenarios from
+  ordinary answers to malformed frames, floods and requests that try to reach outside the project), its own check
+  (`check_fake_lsp.py`, proven against two planted faults), and a script that makes the big test files in a
+  scratch folder instead of keeping them in the repository (`make_corpora.py`).
 - The older gate scripts keep their scratch folders and build locks in the temp folder (BOLTTY_GATE_TMP, else
   TMPDIR), build into the repository's target/ and use cargo's usual home, instead of folders of a former build
   machine.
