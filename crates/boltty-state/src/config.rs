@@ -38,6 +38,9 @@ pub struct Config {
     pub command_input: CommandInput,
     /// Quiet hairlines between commands, or the older cards.
     pub block_style: BlockStyle,
+    /// Programs, beyond Boltty's own list, whose raw-mode reads the command input treats as a line editor's (a REPL
+    /// takes a typed line from it): their names as `/proc/<pid>/comm` gives them.
+    pub line_input_programs: Vec<String>,
     /// The status line at the bottom of the window.
     pub status_line: bool,
     pub font_family: String,
@@ -195,6 +198,7 @@ impl Default for Config {
             tools: TOOLS.iter().map(|t| t.0).collect(),
             command_input: CommandInput::Editor,
             block_style: BlockStyle::Quiet,
+            line_input_programs: Vec::new(),
             status_line: true,
             font_family: "JetBrains Mono".into(),
             ui_font_family: "Inter".into(),
@@ -522,6 +526,18 @@ impl Config {
                         Some("classic") => CommandInput::Classic,
                         _ => return Err("command_input must be \"editor\" or \"classic\"".into()),
                     };
+                }
+                "line_input_programs" => {
+                    let names = value.as_str().ok_or("line_input_programs must be program names separated by spaces")?;
+                    let mut list = Vec::new();
+                    for name in names.split_whitespace() {
+                        // A process name is at most 15 bytes (TASK_COMM_LEN less its NUL).
+                        if name.len() > 15 || name.contains('/') || name.chars().any(char::is_control) {
+                            return Err(format!("line_input_programs: \"{name}\" is not a program name (at most 15 characters, no slash), as ps -o comm shows it"));
+                        }
+                        if !list.iter().any(|n: &String| n == name) { list.push(name.to_owned()); }
+                    }
+                    config.line_input_programs = list;
                 }
                 "block_style" => {
                     config.block_style = match value.as_str() {

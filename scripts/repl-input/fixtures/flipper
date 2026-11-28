@@ -1,0 +1,30 @@
+#!/usr/bin/python3
+"""Waits for a line in a cooked, echoing terminal until ~/flip-go exists, then turns the terminal raw, writes
+~/flip-raw, reads whatever arrives for 2 s and writes every byte it got (before and after the flip) to ~/flip-got.
+Its process name is "flipper", which is not a line editor, so once raw the Editor input must not send to it."""
+
+import os
+import select
+import termios
+import time
+import tty
+from pathlib import Path
+
+HOME = Path.home()
+got = b""
+deadline = time.monotonic() + 30
+while not (HOME / "flip-go").exists() and time.monotonic() < deadline:
+    if select.select([0], [], [], 0.2)[0]:
+        got += os.read(0, 4096)
+old = termios.tcgetattr(0)
+tty.setraw(0)
+(HOME / "flip-raw").write_text("raw\n")
+try:
+    end = time.monotonic() + 2.0
+    while (left := end - time.monotonic()) > 0:
+        if select.select([0], [], [], left)[0]:
+            got += os.read(0, 4096)
+finally:
+    termios.tcsetattr(0, termios.TCSADRAIN, old)
+(HOME / "flip-got").write_bytes(got)
+print("flipper done")

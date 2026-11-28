@@ -183,3 +183,46 @@ fn programs_send_notifications_with_osc_9_and_777() {
     assert_eq!(notices, expected);
     assert_eq!(terminal.attention(), 3);
 }
+
+/// A shell started inside a command (marks measured from fish 4.9 in fish, and bash with Boltty's integration): the
+/// command that started it stays open while the inner shell's commands are blocks of their own, its card ending on
+/// the line the inner shell's first prompt starts, and it finishes with the D that ends it.
+#[test]
+fn a_nested_shell_keeps_the_command_that_started_it_open() {
+    let mask = |_: &mut [String], _: &[bool], _| true;
+    let summary = |terminal: &Terminal| -> Vec<(String, bool, Option<i32>, String)> {
+        terminal.blocks().0.iter().map(|b| (b.command.clone().unwrap_or_default(), b.complete, b.exit_code, b.output.clone())).collect()
+    };
+    let owned = |rows: &[(&str, bool, Option<i32>, &str)]| -> Vec<(String, bool, Option<i32>, String)> {
+        rows.iter().map(|(c, done, code, out)| (c.to_string(), *done, *code, out.to_string())).collect()
+    };
+    let prompt = "\x1b]133;A;click_events=1\x07t> \x1b]133;B\x07";
+    let mut fish = Terminal::new(10, 80);
+    let start = format!("{prompt}fish\x1b]133;C;cmdline_url=fish\x07\r\n{prompt}echo inner\x1b]133;C\x07\r\ninner\r\n\x1b]133;D;0\x07{prompt}");
+    fish.feed_masked("shell", start.as_bytes(), &mask);
+    assert_eq!(summary(&fish), owned(&[("fish", false, None, ""), ("echo inner", true, Some(0), "inner")]));
+    let outer = &fish.blocks().0[0];
+    assert_eq!((outer.prompt_line, outer.command_line, outer.end_line), (Some(0), Some(0), Some(1)));
+    // fish ends with a D for its own `exit`, then the outer fish's D for `fish`.
+    let leave = format!("exit\x1b]133;C\x07\r\n\x1b]133;D;0\x07\x1b]133;D;0\x07{prompt}");
+    fish.feed_masked("shell", leave.as_bytes(), &mask);
+    assert_eq!(summary(&fish), owned(&[("fish", true, Some(0), ""), ("echo inner", true, Some(0), "inner"), ("exit", true, Some(0), "")]));
+
+    // bash prints C for `exit` and no D: the outer D closes both, with the nested shell's status.
+    let mut bash = Terminal::new(10, 80);
+    let run = format!("{prompt}bash\x1b]133;C\x07\r\n{prompt}exit 3\x1b]133;C\x07\r\n\x1b]133;D;3\x07{prompt}");
+    bash.feed_masked("shell", run.as_bytes(), &mask);
+    assert_eq!(summary(&bash), owned(&[("bash", true, Some(3), ""), ("exit 3", true, Some(3), "")]));
+
+    // Ctrl+D at the inner prompt runs no command: the outer D ends `fish`.
+    let mut eof = Terminal::new(10, 80);
+    let run = format!("{prompt}fish\x1b]133;C\x07\r\n{prompt}\r\n\x1b]133;D;0\x07{prompt}");
+    eof.feed_masked("shell", run.as_bytes(), &mask);
+    assert_eq!(summary(&eof), owned(&[("fish", true, Some(0), "")]));
+
+    // Without nesting (no inner prompt) nothing changes: one command, one block.
+    let mut plain = Terminal::new(10, 80);
+    let run = format!("{prompt}echo one\x1b]133;C\x07\r\none\r\n\x1b]133;D;0\x07{prompt}");
+    plain.feed_masked("shell", run.as_bytes(), &mask);
+    assert_eq!(summary(&plain), owned(&[("echo one", true, Some(0), "one")]));
+}

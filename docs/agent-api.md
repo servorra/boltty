@@ -143,7 +143,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"1.8.0-dev.24","executable":"64768:1234567"},"row_delta":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"1.8.0-dev.25","executable":"64768:1234567"},"row_delta":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -286,7 +286,7 @@ Request: `{"v":4,"id":"1","op":"post_ai","enabled":true}` Response: `{"id":"1","
 
 | Operation | Successful use / result |
 | --- | --- |
-| input_state | state running/waiting/exited, waiting boolean, evidence pty_read/pty_poll/prompt/none, command_id, bracketed_paste, bell (the program rang the bell since the last input), alternate_screen (a full-screen program) and attention (bells rung and notifications sent since the program started) |
+| input_state | state running/waiting/exited, waiting boolean, evidence pty_read/pty_poll/prompt/none, command_id, bracketed_paste, bell (the program rang the bell since the last input), alternate_screen (a full-screen program), attention (bells rung and notifications sent since the program started) and line_read: null, or while a program waits for input (pty_read or pty_poll), {program: its name from /proc/<pid>/comm, script: it was started with an argument that is not an option, canonical: the terminal's ICANON, echo: its ECHO} |
 | wait_input | Same state plus timed_out; timeout_ms 0–30,000; revocation cancels the wait |
 | screen | lines, cursor, rows, cols and history {total,offset,next_offset,lines}; optional history_offset and history_limit 1–64 |
 | send_key | key: Enter, Ctrl-C, Up, Down, Left, Right, Escape, Tab, Backspace, Home, End, Delete, PageUp or PageDown; returns sent byte count |

@@ -1,0 +1,21 @@
+#!/usr/bin/python3
+"""A stand-in for sudo asking for a password: it turns the terminal raw, reads keys up to Enter and prints what it
+read, so a gate can see that the keys reached it. Its process name is "sudo", which is not a line editor."""
+
+import os
+import termios
+import tty
+
+old = termios.tcgetattr(0)
+tty.setraw(0)
+got = b""
+try:
+    os.write(1, b"[fake sudo] password: ")
+    while True:
+        key = os.read(0, 1)
+        if key in (b"\r", b"\n", b""):
+            break
+        got += key
+finally:
+    termios.tcsetattr(0, termios.TCSADRAIN, old)
+print(f"\nsudo-read {got.decode(errors='replace')}")

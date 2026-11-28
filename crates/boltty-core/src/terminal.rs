@@ -129,6 +129,16 @@ struct Observer {
     prompted: bool,
     /// B marks seen since this program started (the window's command input counts prompts).
     prompt_seq: u64,
+    /// Blocks of shells started inside a command, outermost first: the command that started each one (its block id,
+    /// already in `blocks`, open) and when it started. A prompt mark while a command runs is that program's own shell
+    /// prompting (fish, zsh, a bash with Boltty's integration, an ssh session to an integrated shell); the command
+    /// stays open, its card ending where the inner shell begins, until the D that ends it.
+    nested: Vec<(String, Option<Instant>)>,
+    /// The last D closed a nested shell's command: fish ends with a D for its own `exit` and then the outer shell's
+    /// D for the command that ran fish; the second closes nothing more.
+    nest_closed: bool,
+    /// The A or B mark just opened a nesting level: its line ends the outer command's card.
+    nest_line: bool,
     integrated: bool,
     marker: Option<u8>,
     prompt_start: Option<u64>,
@@ -169,6 +179,41 @@ impl Observer {
             }
         }
         self.cr = false;
+    }
+    /// A prompt mark while a command runs: that command started a shell. Its block goes to `blocks` still open, and
+    /// the inner shell's commands are blocks of their own after it. Eight levels at most; deeper, or with the planted
+    /// fault `nested-depth-off`, the mark ends the command as an interrupted one, as a mark from a shell that sends
+    /// no D does.
+    fn nest(&mut self) -> bool {
+        if self.active.is_none() || self.nested.len() >= 8 || crate::faults::planted("nested-depth-off") {
+            return false;
+        }
+        let started = self.started.take();
+        let Some(mut block) = self.active.take() else { return false; };
+        if block.output.ends_with('\n') {
+            block.output.pop();
+        }
+        self.nested.push((block.block_id.clone(), started));
+        self.blocks.push_back(block);
+        while self.blocks.len() > 1024 {
+            self.blocks.pop_front();
+            self.evicted += 1;
+        }
+        self.nest_line = true;
+        self.cr = false;
+        true
+    }
+    /// The innermost nested shell's command finished with `code`.
+    fn close_nested(&mut self, code: Option<i32>) {
+        let Some((id, started)) = self.nested.pop() else { return; };
+        self.nest_closed = true;
+        let focus = self.focus.as_ref().and_then(|focus| focus.lock().ok().and_then(|v| v.as_ref().map(|(_, tab)| tab.clone())));
+        let Some(block) = self.blocks.iter_mut().rev().find(|block| block.block_id == id) else { return; };
+        block.complete = true;
+        block.exit_code = code;
+        block.focused_tab_at_completion = focus;
+        block.duration_ms = started.map(|start| start.elapsed().as_millis().min(u64::MAX as u128) as u64);
+        if self.history { self.sealed.push(block.clone()); }
     }
     fn push(&mut self, ch: char) {
         if std::mem::take(&mut self.after_command) && ch == '\n' && self.active.as_ref().is_some_and(|b| b.output.is_empty()) {
@@ -254,6 +299,7 @@ impl vte::Perform for Observer {
         }
         match params.get(1).copied() {
             Some(b"C") => {
+                self.nest_closed = false;
                 self.prompted = false;
                 self.prompt_waiting = false;
                 self.seal(None, false);
@@ -288,19 +334,34 @@ impl vte::Perform for Observer {
                     .get(2)
                     .and_then(|p| std::str::from_utf8(p).ok())
                     .and_then(|s| s.parse().ok());
-                self.seal(code, true);
+                if let Some(block) = &self.active {
+                    // A nested shell's `exit` (or `logout`) also ends the command that started it: bash prints C for
+                    // `exit` and no D, so the outer shell's D is the only one, and closes both.
+                    let leaves = block.command.as_deref().and_then(|c| c.split_whitespace().next())
+                        .is_some_and(|word| word == "exit" || word == "logout");
+                    self.seal(code, true);
+                    if leaves && !self.nested.is_empty() {
+                        self.close_nested(code);
+                    }
+                } else if !std::mem::take(&mut self.nest_closed) && !self.nested.is_empty() {
+                    // Ctrl+D at the inner prompt: no command ran, the outer shell's D ends the one that started it.
+                    self.close_nested(code);
+                }
             }
             Some(mark @ (b"A" | b"B")) => {
                 if mark == b"A" {
                     self.prompt_redraws = params[2..].iter().any(|param| *param == b"redraw=1");
                 }
+                self.nest_closed = false;
                 self.prompted = true;
                 if mark == b"B" {
                     self.prompt_seq += 1;
                     self.integrated = true;
                 }
                 self.prompt_waiting = true;
-                self.seal(None, false);
+                if !self.nest() {
+                    self.seal(None, false);
+                }
             }
             _ => (),
         }
@@ -514,6 +575,7 @@ impl Terminal {
     fn record_marker(&mut self, marker: u8,
         mask: &dyn Fn(&mut [String], &[bool], Option<(usize, usize)>) -> bool,
     ) {
+        let nest = std::mem::take(&mut self.observer.nest_line);
         if self.term.mode().contains(TermMode::ALT_SCREEN) { return; }
         let Some((row, byte)) = self.text_cursor() else { return; };
         let base = self.term.grid().evicted_lines();
@@ -571,6 +633,11 @@ impl Terminal {
                 }
             }
             _ => (),
+        }
+        if nest
+            && let Some(block) = self.observer.blocks.back_mut()
+        {
+            block.end_line = block.command_line.map(|_| line);
         }
     }
     pub fn eof(&mut self) {

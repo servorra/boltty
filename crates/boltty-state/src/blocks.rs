@@ -151,8 +151,9 @@ pub fn matched_blocks(snapshot: &TerminalSnapshot, view: &Value) -> Vec<BlockCar
             typed -= 1;
         }
         let Some(first) = typed.checked_sub(top).and_then(|n| usize::try_from(n).ok()).filter(|n| *n < snapshot.rows) else { continue; };
-        let complete = block["complete"] == true;
-        let end = match block["end_line"].as_u64() { Some(end) if complete => end.saturating_sub(1).max(typed), _ => top + snapshot.rows as u64 - 1 };
+        // A finished block ends where its D mark is; a command that started a shell (still running) ends where the
+        // inner shell's first prompt is, its commands being blocks of their own.
+        let end = match block["end_line"].as_u64() { Some(end) => end.saturating_sub(1).max(typed), _ => top + snapshot.rows as u64 - 1 };
         let last = end.saturating_sub(top).min(snapshot.rows.saturating_sub(1) as u64) as usize;
         if last < first || cards.iter().any(|c: &BlockCard| first <= c.last_row && last >= c.first_row) { continue; }
         cards.push(BlockCard { id:id.into(), first_row:first, last_row:last, command:command.into(),

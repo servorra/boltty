@@ -4,6 +4,10 @@
 //! Output floods are batched the way Zed batches its terminal events: the first change after a quiet spell is
 //! fetched at once, for the lowest latency; after that, changes are gathered for 4 ms (or 100 notices) and one
 //! snapshot covers them all.
+//!
+//! While a command runs (no prompt mark waiting) the thread also asks the server who waits for the pane's input,
+//! every [`LINE_POLL`], for the command input inside REPLs (`input_state`'s `line_read`): a program can start or
+//! stop reading a line without writing anything, so no change notice would tell.
 
 use std::{
     sync::{
@@ -32,7 +36,13 @@ pub enum Update {
     Lost(String),
     /// The shell the window started in the pane has exited.
     Finished,
+    /// Who waits for the pane's input while a command runs (`input_state.line_read`, null for nobody, also once the
+    /// shell prompts again), and when the thread asked.
+    Line(Value, Instant),
 }
+
+/// How often the thread asks who waits for input while a command runs.
+const LINE_POLL: Duration = Duration::from_millis(150);
 
 /// How often the thread asks whether the pane's shell has exited.
 const EXIT_CHECK: Duration = Duration::from_millis(250);
@@ -98,9 +108,15 @@ fn watch(
     let mut exit_checked = Instant::now();
     let mut quiet_since = Instant::now();
     let send = |update: Update| sender.send_blocking(update).is_ok();
+    // A command runs (the last blocks showed no prompt waiting): ask who reads, and say so once it stops.
+    let mut running;
+    let mut line_asked = Instant::now();
+    let mut line_said = false;
+    let runs = |blocks: &Value| blocks["prompt"]["integrated"] == true && blocks["prompt"]["at_prompt"] != true;
     // The first screen, before any change.
     match fetch_snapshot(fetch, tab) {
         Ok((snapshot, blocks)) => {
+            running = runs(&blocks);
             if !send(Update::Snapshot(Arc::new(snapshot), Arc::new(blocks))) {
                 return;
             }
@@ -111,6 +127,21 @@ fn watch(
         }
     }
     while !stop.load(Ordering::Acquire) {
+        if running && line_asked.elapsed() >= LINE_POLL {
+            line_asked = Instant::now();
+            let line = request_log::exchange(fetch, 4, "input_state", &json!({"tab_id": tab}))
+                .map(|reply| reply["line_read"].clone())
+                .unwrap_or(Value::Null);
+            line_said = true;
+            if !send(Update::Line(line, line_asked)) {
+                return;
+            }
+        } else if !running && line_said {
+            line_said = false;
+            if !send(Update::Line(Value::Null, Instant::now())) {
+                return;
+            }
+        }
         if watch_exit && exit_checked.elapsed() >= EXIT_CHECK {
             exit_checked = Instant::now();
             if shell_finished(fetch, tab) {
@@ -118,7 +149,9 @@ fn watch(
                 return;
             }
         }
-        let wait_ms = if watch_exit {
+        let wait_ms = if running {
+            u64::try_from(LINE_POLL.as_millis()).unwrap_or(WAIT_MS)
+        } else if watch_exit {
             u64::try_from(EXIT_CHECK.as_millis()).unwrap_or(WAIT_MS)
         } else {
             WAIT_MS
@@ -147,6 +180,7 @@ fn watch(
         match fetch_snapshot(fetch, tab) {
             Ok(_) if held.is_some() && fetch.cached_generation(tab) == held => {}
             Ok((snapshot, blocks)) => {
+                running = runs(&blocks);
                 if !send(Update::Snapshot(Arc::new(snapshot), Arc::new(blocks))) {
                     return;
                 }

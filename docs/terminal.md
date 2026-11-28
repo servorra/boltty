@@ -193,11 +193,55 @@ The input steps aside, dimmed, and keys go straight to the program while a comma
 (vim, less, mc), and in a shell that sends no OSC 133 marks. It comes back at the shell's next prompt.
 Its rows stay reserved meanwhile, so the terminal is not resized at each command.
 
+Inside a command the input also serves a program that reads a line: Python's REPL, node, psql, sqlite3, irb,
+ghci, a nested shell without marks, or `read` in a script. While a command runs, the window asks the session
+server every 150 ms who waits for the pane's input: the process blocked reading the terminal (in `read`, or in a
+`poll`, `select` or epoll wait that watches it), its name, and the terminal's line settings. The input takes the
+keys when:
+
+- the program reads a line with the kernel editing it and echo on (`read`, `cat`, a program without a line
+  editor), whatever the program is;
+- the program reads with the terminal raw, as every line editor does, and it is on Boltty's list (python,
+  python3, ipython, node, deno, bun, psql, mysql, mariadb, sqlite3, irb, ghci, lua, R, bc, bash, sh, dash, zsh,
+  fish, plus the config's `line_input_programs`) and was started without a script or code to run (`python3`,
+  `node`, not `node agent.js` or `python3 -c ...`). So an agent's TUI (Claude Code and Codex run as node scripts),
+  fzf, a menu or a `sudo` started from inside python keep their keys: the name is the reading process's own,
+  not its process group's.
+
+A line read with echo off is a password prompt (getpass, sudo, ssh): the input steps aside and says "The program
+asks for a secret: keys go to it, nothing is kept." Nothing typed there passes through the input.
+
+In a program, Enter sends the line as typed and a carriage return (a multi-line text as one bracketed paste, when
+the program turned bracketed paste on), and an empty line is sent too: it ends a block in Python. Before sending,
+the input asks the server again; if the program no longer reads a line (it went raw, another program reads, echo
+went off), nothing is sent and the text stays in the input. Whenever the evidence changes the input steps aside at
+once; it never forwards what it holds. Lines sent to a program join that program's own history (python3's lines
+ghost and recall only in python3, never at the shell prompt), kept in memory for the window's life and never
+saved; a line holding what the masker hides is not kept. Tab completes the word at the caret from that history and
+the words on the screen; Shift+Tab hands the text to the program without Enter, so its own completion and editing
+take over the line, and its keys go to it until Enter, Ctrl+C or Ctrl+D.
+
+A shell started inside a command (fish, which sends its own marks, zsh, which finds Boltty's integration through
+`ZDOTDIR`, bash with the line below, ssh to a shell that sends marks) prompts with marks of its own: the input
+takes keys at its prompt as at the pane's shell, and its commands are blocks of their own. The block of the command
+that started it (`fish`, `bash -i`, `ssh host`) stays open, its card ending where the inner shell begins, and
+finishes with its exit status when the inner shell exits (`exit`, `logout` or Ctrl+D).
+
 Boltty starts bash as `bash --init-file <boltty.bash> -i` (the script reads /etc/bash.bashrc, then ~/.bashrc) and zsh with its own `ZDOTDIR` that reads
 your `.zshenv` and `.zshrc` first, then adds the marks and OSC 7 folder reports. The scripts live in
 `$XDG_RUNTIME_DIR/boltty/shell-<version>-<uid>/`. In editor mode the prompt prints only the marks
 (the block's meta line shows the folder instead); in classic mode your own `PS1` (or zsh `PROMPT`)
-prints between them. `VTE_VERSION` is not passed to programs, so Fedora's `vte.sh` does not add its
+prints between them. A bash started inside a pane (a nested shell) sends the marks too if you add this
+line to `~/.bashrc`:
+
+```bash
+[ -n "$BOLTTY_SHELL_DIR" ] && . "$BOLTTY_SHELL_DIR/boltty.bash"
+```
+
+It does nothing outside Boltty. In a pane it is safe: the pane's own bash reaches it while Boltty's script reads
+`~/.bashrc`, and sourcing `~/.bashrc` again later reaches it a second time, but the marks are only loaded once and
+the rc files are not read again. `BOLTTY_SHELL_DIR` and `BOLTTY_TAB` are exported, so shells started from the pane
+find the script. `VTE_VERSION` is not passed to programs, so Fedora's `vte.sh` does not add its
 own marks. Agents' commands run as given, without the integration. Shells get `fish_handle_reflow=0`
 unless it is already set: Boltty reflows wrapped lines itself on a resize, and fish's own repaint on top
 of that left a broken copy of the prompt behind at every width change. bash's readline always draws its

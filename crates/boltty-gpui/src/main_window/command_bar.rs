@@ -94,9 +94,9 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let pane = self.panes.get(id)?.0.clone();
-        let (shown, focused) = {
+        let (shown, focused, primary) = {
             let read = pane.read(cx);
-            (read.input_shown()?, read.focus_handle().is_focused(window))
+            (read.input_shown()?, read.focus_handle().is_focused(window), read.is_primary())
         };
         let chips = self.status.chips.get(id).cloned().unwrap_or_default();
         let dim = if shown.aside.is_some() {
@@ -171,9 +171,32 @@ impl MainWindow {
                     .child(div().flex_1().min_w_0().overflow_hidden().child(line)),
             )
             .child(Self::measure_bar(&measured));
+        let bar = if primary { bar.child(self.input_landmark(&shown)) } else { bar };
         let listed = shown.view.popup.is_some() && shown.aside.is_none();
         self.follow_completion_list(id, listed, focused, &measured, window, cx);
         Some(bar.into_any_element())
+    }
+
+    /// The `command-input` landmark of the pane that last had the keyboard (scripts/window-chrome/RECORD.md): whether
+    /// the input takes keys, why it steps aside, its text and its ghost text.
+    fn input_landmark(&self, shown: &crate::pane::InputShown) -> AnyElement {
+        let text: Vec<String> = shown.view.lines.iter().map(|line| line.iter().map(|(ch, _, _)| *ch).collect()).collect();
+        let aside = shown.aside.map(|aside| match aside {
+            pane_input::Aside::Running => "running",
+            pane_input::Aside::FullScreen => "full-screen",
+            pane_input::Aside::NoMarks => "no-marks",
+            pane_input::Aside::Secret => "secret",
+        });
+        let mut fields = serde_json::Map::new();
+        fields.insert("takes_keys".into(), serde_json::Value::Bool(shown.aside.is_none()));
+        fields.insert("aside".into(), aside.map_or(serde_json::Value::Null, |a| serde_json::Value::String(a.into())));
+        fields.insert("text".into(), serde_json::Value::String(text.join("\n")));
+        fields.insert("ghost".into(), serde_json::Value::String(shown.view.ghost.clone()));
+        div()
+            .absolute()
+            .inset_0()
+            .child(self.kit.record().landmark_with_fields("command-input", 0, fields))
+            .into_any_element()
     }
 
     /// One terminal row's height in logical pixels, as the grid draws it.

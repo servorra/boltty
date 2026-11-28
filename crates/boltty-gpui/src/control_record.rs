@@ -155,6 +155,10 @@ pub enum Faults {
     AskAgentInPostAi,
     AskAgentNotSent,
     CardKeysDead,
+    EchoOffTaken,
+    NodeAnyArgv,
+    NoEnterRecheck,
+    SharedHistory,
 }
 
 impl Faults {
@@ -242,6 +246,10 @@ impl Faults {
             "ask-agent-in-post-ai" => Self::AskAgentInPostAi,
             "ask-agent-not-sent" => Self::AskAgentNotSent,
             "card-keys-dead" => Self::CardKeysDead,
+            "echo-off-taken" => Self::EchoOffTaken,
+            "node-any-argv" => Self::NodeAnyArgv,
+            "no-enter-recheck" => Self::NoEnterRecheck,
+            "shared-history" => Self::SharedHistory,
             _ => Self::None,
         }
     }
@@ -657,6 +665,26 @@ impl Faults {
     /// Ask agent offered in Post-AI mode too.
     pub fn ask_agent_in_post_ai(self) -> bool {
         self == Self::AskAgentInPostAi
+    }
+
+    /// The command input takes a program's line read with echo off (a password) as one with echo on.
+    pub fn echo_off_taken(self) -> bool {
+        self == Self::EchoOffTaken
+    }
+
+    /// node counts as a REPL for the command input also when it runs a script (an agent's TUI).
+    pub fn node_any_argv(self) -> bool {
+        self == Self::NodeAnyArgv
+    }
+
+    /// Enter in a program's line sends without asking the server again who reads.
+    pub fn no_enter_recheck(self) -> bool {
+        self == Self::NoEnterRecheck
+    }
+
+    /// Lines sent to programs join the shell's history instead of the program's own.
+    pub fn shared_history(self) -> bool {
+        self == Self::SharedHistory
     }
 
     /// An Ask agent action that queues nothing for the agents.

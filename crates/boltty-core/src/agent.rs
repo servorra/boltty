@@ -44,9 +44,10 @@ impl Tab {
             && input_time.is_none_or(|time| *self.last_output.lock().unwrap() > time);
         // An explicit quiet shell prompt is already sufficient evidence; do not
         // scan every process on the desktop ten times a second to confirm it.
-        let wait = (!prompt && !exited && quiet && after_input)
-            .then(|| self.process.lock().unwrap().as_ref().and_then(Process::waiting_for_input))
+        let reader = (!prompt && !exited && quiet && after_input)
+            .then(|| self.process.lock().unwrap().as_ref().and_then(Process::line_reader))
             .flatten();
+        let wait = reader.as_ref().map(|reader| reader.wait);
         // An event loop sits in the same wait between the frames of a working
         // agent's spinner, so it counts only after a longer quiet spell.
         let settled = |time: Instant| time.elapsed() >= POLL_QUIET;
@@ -55,6 +56,11 @@ impl Tab {
                 || (settled(*self.last_output.lock().unwrap()) && input_time.is_none_or(settled))
         });
         let waiting = wait.is_some() || prompt;
+        // Who waits and how its terminal is set, for the window's command input (docs/agent-api.md, input_state).
+        let line_read = reader.filter(|_| wait.is_some()).map(|reader| json!({
+            "program": reader.program, "script": reader.script,
+            "canonical": reader.canonical, "echo": reader.echo,
+        }));
         let (bracketed_paste, bell, alternate, attention) = {
             let terminal = self.terminal.lock().unwrap();
             (terminal.bracketed_paste(), terminal.bell_unanswered(), terminal.alternate_screen(), terminal.attention())
@@ -66,7 +72,7 @@ impl Tab {
             None => "none",
         };
         json!({"state":if exited {"exited"} else if waiting {"waiting"} else {"running"},
-            "waiting":waiting,"bracketed_paste":bracketed_paste,"evidence":evidence,"bell":bell,"alternate_screen":alternate,"attention":attention,
+            "waiting":waiting,"bracketed_paste":bracketed_paste,"evidence":evidence,"bell":bell,"alternate_screen":alternate,"attention":attention,"line_read":line_read,
             "command_id":command.as_ref().map(|c| c.id.clone())})
     }
     pub(super) fn observe_input(&self) -> Value {

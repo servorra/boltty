@@ -15,6 +15,8 @@ pub enum Aside {
     Running,
     FullScreen,
     NoMarks,
+    /// The program reads a line with echo off: a password. Keys go to it, and the input keeps nothing.
+    Secret,
 }
 
 impl Aside {
@@ -24,6 +26,7 @@ impl Aside {
             Aside::Running => "A command is running: keys go to it. Ctrl+C stops it.",
             Aside::FullScreen => "A full-screen program has the keys.",
             Aside::NoMarks => "No shell marks: keys go to the shell.",
+            Aside::Secret => "The program asks for a secret: keys go to it, nothing is kept.",
         }
     }
 }
@@ -84,18 +87,102 @@ pub struct View {
 /// Why a pane's input steps aside now, from the prompt state the server sends with each snapshot (`prompt` of the
 /// block view), or None when it takes keys.
 pub fn aside(prompt: &Value, alternate_screen: bool, sent_seq: u64) -> Option<Aside> {
+    decide(prompt, alternate_screen, sent_seq, None, &Rules::default()).err()
+}
+
+/// Programs whose reads with the terminal in raw mode are line editors (readline, libedit, Python's REPL, node's,
+/// a shell's own): the input sends them a line as typing it would. The config's `line_input_programs` adds more.
+pub const LINE_EDITORS: &[&str] = &[
+    "python", "python3", "ipython", "ipython3", "node", "deno", "bun", "psql", "mysql", "mariadb", "sqlite3", "irb",
+    "ghci", "lua", "R", "bc", "bash", "sh", "dash", "zsh", "fish",
+];
+
+/// Where the input sends a line, and so which history the line joins: the pane's shell at its prompt (any depth),
+/// or a program reading a line (python3, psql, `read` in bash), by its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Shell,
+    Program(String),
+}
+
+/// What [`decide`] reads a waiting program by: the programs added to [`LINE_EDITORS`] and the planted faults.
+#[derive(Clone, Debug, Default)]
+pub struct Rules {
+    pub programs: Vec<String>,
+    /// `echo-off-taken`: a read with echo off is taken like one with echo on.
+    pub echo_off_taken: bool,
+    /// `node-any-argv`: node counts as a REPL also when it runs a script.
+    pub node_any_argv: bool,
+}
+
+impl Rules {
+    /// The list entry a program's name (`/proc/<pid>/comm`) is, if any: the name itself, or the name and a thread's
+    /// suffix (node's main thread is `node-MainThread`).
+    pub fn line_editor(&self, program: &str) -> Option<String> {
+        LINE_EDITORS
+            .iter()
+            .copied()
+            .chain(self.programs.iter().map(String::as_str))
+            .find(|entry| program == *entry || program.strip_prefix(*entry).is_some_and(|rest| rest.starts_with('-')))
+            .map(str::to_owned)
+    }
+}
+
+/// Whether the input takes keys now, and for whom, or why it steps aside (docs/terminal.md, "Command input"). In
+/// order: a pane without prompt marks and a full-screen program keep the keys; at a prompt mark newer than the last
+/// line sent the shell takes them; otherwise a command runs, and `line` (the server's `input_state.line_read`,
+/// taken after the last line was sent) says who waits for input and how: a read with the kernel editing the line
+/// and echo on takes a line from the input, one with echo off is a secret, and a raw read takes one only from a
+/// line editor on the list that was not started with a script.
+pub fn decide(
+    prompt: &Value,
+    alternate_screen: bool,
+    sent_seq: u64,
+    line: Option<&Value>,
+    rules: &Rules,
+) -> Result<Target, Aside> {
     if prompt["integrated"] != true {
-        return Some(Aside::NoMarks);
+        return Err(Aside::NoMarks);
     }
     if alternate_screen {
-        return Some(Aside::FullScreen);
+        return Err(Aside::FullScreen);
     }
     let seq = prompt["seq"].as_u64().unwrap_or(0);
-    if prompt["at_prompt"] == true && seq > sent_seq {
-        None
-    } else {
-        Some(Aside::Running)
+    if prompt["at_prompt"] == true {
+        return if seq > sent_seq { Ok(Target::Shell) } else { Err(Aside::Running) };
     }
+    let Some(line) = line.filter(|line| line.is_object()) else {
+        return Err(Aside::Running);
+    };
+    let program = line["program"].as_str().unwrap_or_default();
+    if line["canonical"] == true {
+        if line["echo"] == true || rules.echo_off_taken {
+            return Ok(Target::Program(program.to_owned()));
+        }
+        return Err(Aside::Secret);
+    }
+    match rules.line_editor(program) {
+        Some(editor) if line["script"] != true || (editor == "node" && rules.node_any_argv) => {
+            Ok(Target::Program(editor))
+        }
+        _ => Err(Aside::Running),
+    }
+}
+
+/// A line sent to a program joins that program's history unless it holds what the masker hides (a token, a value
+/// from a secret-named environment variable): REPL lines are kept in memory only, never masked text.
+pub fn keep_program_line(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    let secrets: Vec<(String, String)> = std::env::vars()
+        .filter(|(name, _)| {
+            let upper = name.to_ascii_uppercase();
+            ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD"].iter().any(|word| upper.contains(word))
+        })
+        .collect();
+    let env: Vec<(&str, &str)> = secrets.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    boltty_mask::Masker::mask_display(&env, &[], text.as_bytes()).is_ok_and(|masked| masked == text.as_bytes())
 }
 
 /// Commands the pane's finished blocks ran join the history once each (`seen` holds the block ids already taken).
@@ -348,6 +435,94 @@ impl PaneInput {
             Err(why) => {
                 self.notice = Some(why);
                 None
+            }
+        }
+    }
+
+    /// Enter in a program reading a line: the bytes to send, as for the shell, except that an empty line is sent too
+    /// (it ends a block in Python's REPL) and a single line goes as typed, without a bracketed paste (Python's REPL
+    /// reads a pasted line and Enter as the start of a multi-line entry). The line joins `history` when
+    /// [`keep_program_line`] allows it.
+    pub fn submit_line(&mut self, bracketed: bool, history: &mut History) -> Option<Vec<u8>> {
+        let text = self.edit.text().to_owned();
+        let bytes = if text.is_empty() {
+            Ok(b"\r".to_vec())
+        } else {
+            command_input::submit_bytes(&text, bracketed && text.contains('\n'))
+        };
+        match bytes {
+            Ok(bytes) => {
+                self.edit = LineEdit::default();
+                self.edited();
+                if keep_program_line(&text) {
+                    history.push(&text);
+                }
+                Some(bytes)
+            }
+            Err(why) => {
+                self.notice = Some(why);
+                None
+            }
+        }
+    }
+
+    /// The input's text, lines joined with "\n".
+    pub fn text(&self) -> &str {
+        self.edit.text()
+    }
+
+    /// Shift+Tab in a program: the text to hand to it as typed, without Enter, so its own completion and editing take
+    /// over the line; the input is left empty. None when there is no text or it cannot be sent.
+    pub fn hand_over(&mut self) -> Option<Vec<u8>> {
+        let text = self.edit.text().to_owned();
+        if text.is_empty() || text.contains('\n') || text.chars().any(char::is_control) {
+            return None;
+        }
+        self.edit = LineEdit::default();
+        self.edited();
+        Some(text.into_bytes())
+    }
+
+    /// Tab in a program: the word at the caret completed from `words` (the program's history and the words on the
+    /// pane's screen); one match goes in at once, more open the list.
+    pub fn complete_from(&mut self, words: &[String]) {
+        let (lo, hi) = self.edit.selection();
+        if lo != hi {
+            return;
+        }
+        let text = self.edit.text();
+        let start = text[..hi]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !(c.is_alphanumeric() || *c == '_' || *c == '.'))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let prefix = &text[start..hi];
+        if prefix.is_empty() {
+            return;
+        }
+        let mut found: Vec<String> = Vec::new();
+        for word in words {
+            if word.len() > prefix.len() && word.starts_with(prefix) && !found.contains(word) {
+                found.push(word.clone());
+            }
+        }
+        let word = Word { start, end: hi, text: prefix.to_owned(), place: command_input::Place::Argument };
+        match found.as_slice() {
+            [] => {}
+            [only] => {
+                self.edit.replace(start..hi, only);
+                self.edited();
+            }
+            _ => {
+                self.popup = Some(Popup {
+                    word,
+                    items: found
+                        .into_iter()
+                        .take(50)
+                        .map(|w| Candidate { shown: w.clone(), insert: w, kind: command_input::Kind::Command })
+                        .collect(),
+                    selected: 0,
+                })
             }
         }
     }

@@ -1,33 +1,68 @@
 //! The pane's command input: the model from `boltty-state`, fed with this pane's keys, input-method text and
 //! pastes while it takes keys, and the bytes it asks to send. The main window draws it from [`InputShown`].
+//!
+//! Inside a command it also serves a program that reads a line (python3, psql, `read` in bash, a nested shell
+//! without marks): the pane's link asks the server who waits for input while a command runs (`input_state`'s
+//! `line_read`), and `pane_input::decide` says whether the input takes the keys for that program. Its lines join
+//! the program's own history, kept in memory only. At Enter the evidence is asked for again and nothing is sent when
+//! it changed (docs/terminal.md, "Command input").
 
-use std::{cell::RefCell, collections::BTreeSet, path::PathBuf, rc::Rc, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+    rc::Rc,
+    time::Instant,
+};
 
 use boltty_core::{MODE_ALT_SCREEN, MODE_BRACKETED_PASTE};
 use boltty_state::{
     command_input::{Highlighter, History},
     keys::Key,
-    pane_input::{self, Aside, PaneInput, Step, View},
+    pane_input::{self, Aside, PaneInput, Rules, Step, Target, View},
     shell_complete::{self, Shell},
 };
 use gpui::{Context, Keystroke};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::TerminalPane;
 use crate::main_window::chord_of;
 
-/// What every pane's input in a window shares: the history it recalls and suggests from, and the bash colourer.
+/// What every pane's input in a window shares: the history it recalls and suggests from, each program's own history,
+/// the programs the config adds to the line editors, and the bash colourer.
 #[derive(Clone)]
 pub struct SharedInput {
     history: Rc<RefCell<History>>,
+    /// Lines sent to programs reading a line, by program (python3, psql): in memory only, never saved.
+    programs: Rc<RefCell<HashMap<String, History>>>,
+    /// The config's `line_input_programs`.
+    line_editors: Rc<RefCell<Vec<String>>>,
     highlighter: Rc<RefCell<Option<Highlighter>>>,
 }
 
 impl SharedInput {
-    pub fn new() -> Self {
+    pub fn new(line_editors: &[String]) -> Self {
         Self {
             history: Rc::default(),
+            programs: Rc::default(),
+            line_editors: Rc::new(RefCell::new(line_editors.to_vec())),
             highlighter: Rc::new(RefCell::new(Highlighter::new())),
+        }
+    }
+
+    /// The config's `line_input_programs` changed.
+    pub fn set_line_editors(&self, line_editors: &[String]) {
+        *self.line_editors.borrow_mut() = line_editors.to_vec();
+    }
+
+    /// The history for lines sent to `target`: the shell's, or the program's own. The planted fault `shared-history`
+    /// puts every program's lines in the shell's.
+    fn history<R>(&self, target: &Target, shared: bool, use_it: impl FnOnce(&mut History) -> R) -> R {
+        match target {
+            Target::Program(name) if !shared => {
+                use_it(self.programs.borrow_mut().entry(name.clone()).or_default())
+            }
+            _ => use_it(&mut self.history.borrow_mut()),
         }
     }
 }
@@ -39,6 +74,13 @@ pub struct Input {
     seen: BTreeSet<String>,
     /// The left button went down in the text and a drag selects.
     dragging: bool,
+    /// The server's last word on who waits for input while a command runs (`line_read`, null for nobody), and when
+    /// it was asked for.
+    line: Option<(Value, Instant)>,
+    /// When the input last sent a line: evidence asked for before then is stale.
+    sent_at: Option<Instant>,
+    /// Shift+Tab handed the line to the program: its keys go there until Enter, Ctrl+C or Ctrl+D ends that line.
+    handed: bool,
 }
 
 impl Input {
@@ -48,6 +90,9 @@ impl Input {
             shared,
             seen: BTreeSet::new(),
             dragging: false,
+            line: None,
+            sent_at: None,
+            handed: false,
         }
     }
 }
@@ -62,13 +107,72 @@ pub struct InputShown {
 }
 
 impl TerminalPane {
-    fn input_aside(&self) -> Option<Aside> {
+    /// Who the input takes keys for now, or why it steps aside; None in a pane without one.
+    fn input_target(&self) -> Option<Result<Target, Aside>> {
         let input = self.input.as_ref()?;
+        let line = input
+            .line
+            .as_ref()
+            .filter(|(_, asked)| input.sent_at.is_none_or(|sent| *asked > sent))
+            .map(|(line, _)| line);
+        Some(self.decide_with(line).and_then(|target| match target {
+            Target::Program(_) if input.handed => Err(Aside::Running),
+            target => Ok(target),
+        }))
+    }
+
+    /// [`pane_input::decide`] for this pane with the evidence `line`.
+    fn decide_with(&self, line: Option<&Value>) -> Result<Target, Aside> {
+        let faults = self.record.faults();
+        let (sent_seq, programs) = self.input.as_ref().map_or((0, Vec::new()), |input| {
+            (input.model.sent_seq(), input.shared.line_editors.borrow().clone())
+        });
+        let rules = Rules {
+            programs,
+            echo_off_taken: faults.echo_off_taken(),
+            node_any_argv: faults.node_any_argv(),
+        };
         let alternate = self
             .snapshot
             .as_ref()
             .is_some_and(|s| s.modes & MODE_ALT_SCREEN != 0);
-        pane_input::aside(&self.blocks["prompt"], alternate, input.model.sent_seq())
+        pane_input::decide(&self.blocks["prompt"], alternate, sent_seq, line, &rules)
+    }
+
+    fn input_aside(&self) -> Option<Aside> {
+        self.input_target()?.err()
+    }
+
+    /// The link's word on who waits for input (null for nobody), asked for at `asked`; the pane is drawn again when
+    /// that changes where its keys go.
+    pub(super) fn line_update(&mut self, line: Value, asked: Instant, cx: &mut Context<Self>) {
+        let before = self.input_target();
+        let Some(input) = self.input.as_mut() else {
+            return;
+        };
+        input.line = Some((line, asked));
+        if self.blocks["prompt"]["at_prompt"] == true {
+            input.handed = false;
+        }
+        if self.input_target() != before {
+            cx.notify();
+        }
+    }
+
+    /// Keys sent to the program while the input stepped aside: after Shift+Tab handed it the line, Enter, Ctrl+C or
+    /// Ctrl+D ends that line, and the input waits for the program to read again.
+    pub(super) fn program_keys(&mut self, bytes: &[u8]) {
+        if let Some(input) = self.input.as_mut().filter(|input| input.handed)
+            && bytes.iter().any(|byte| matches!(byte, b'\r' | b'\n' | 0x03 | 0x04))
+        {
+            input.handed = false;
+            input.sent_at = Some(Instant::now());
+        }
+    }
+
+    /// Whether this is the window's pane that last had the keyboard.
+    pub fn is_primary(&self) -> bool {
+        self.primary
     }
 
     /// True while the pane's command input takes its keys (it is shown and not stepped aside).
@@ -88,9 +192,20 @@ impl TerminalPane {
         let input = self.input.as_ref()?;
         let history = input.shared.history.borrow();
         let mut highlighter = input.shared.highlighter.borrow_mut();
+        let target = self.input_target()?;
+        let faults = self.record.faults();
+        let view = match &target {
+            Ok(target @ Target::Program(_)) => {
+                drop(history);
+                input.shared.history(target, faults.shared_history(), |history| {
+                    input.model.view(history, highlighter.as_mut())
+                })
+            }
+            _ => input.model.view(&history, highlighter.as_mut()),
+        };
         Some(InputShown {
-            view: input.model.view(&history, highlighter.as_mut()),
-            aside: self.input_aside(),
+            view,
+            aside: target.err(),
             caret: !self.window_active || self.blink.visible(self.blink_start.elapsed()),
         })
     }
@@ -141,19 +256,108 @@ impl TerminalPane {
         }
         cx.stop_propagation();
         self.return_to_newest();
+        let Some(Ok(target)) = self.input_target() else {
+            return;
+        };
+        let shared = self.record.faults().shared_history();
         let Some(input) = self.input.as_mut() else {
             return;
         };
-        let step = input.model.key(chord, None, &input.shared.history.borrow());
+        let program = matches!(target, Target::Program(_));
+        // Shift+Tab in a program hands it the line, so its own completion takes over.
+        if program && chord.key == Key::Tab && chord.mods.shift && !chord.mods.ctrl && !chord.mods.alt {
+            if let Some(bytes) = input.model.hand_over() {
+                input.handed = true;
+                self.send(&bytes);
+            }
+            cx.notify();
+            return;
+        }
+        let step = input
+            .shared
+            .clone()
+            .history(&target, shared, |history| input.model.key(chord, None, history));
         match step {
             Step::Ignored | Step::Done => {}
+            Step::Submit if program => self.submit_line(&target),
             Step::Submit => self.submit_input(),
+            Step::Complete if program => self.complete_line(&target),
             Step::Complete => self.complete_input(),
             Step::Shell(bytes) => {
+                if let Some(input) = self.input.as_mut() {
+                    input.sent_at = Some(Instant::now());
+                }
                 self.send(bytes);
             }
         }
         cx.notify();
+    }
+
+    /// Enter for a program reading a line: the evidence is asked for again first, and when the program no longer
+    /// reads a line from the input (it went raw, another program reads, echo went off) nothing is sent and the text
+    /// stays. The planted fault `no-enter-recheck` sends without asking.
+    fn submit_line(&mut self, target: &Target) {
+        if !self.record.faults().no_enter_recheck() {
+            let asked = Instant::now();
+            let fresh = crate::request_log::exchange(&self.client, 4, "input_state", &json!({"tab_id": self.tab}))
+                .map(|reply| reply["line_read"].clone())
+                .unwrap_or(Value::Null);
+            let still = self.decide_with(Some(&fresh));
+            if let Some(input) = self.input.as_mut() {
+                input.line = Some((fresh, asked));
+            }
+            if still.as_ref() != Ok(target) {
+                return;
+            }
+        }
+        let bracketed = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.modes & MODE_BRACKETED_PASTE != 0);
+        let shared = self.record.faults().shared_history();
+        let Some(input) = self.input.as_mut() else {
+            return;
+        };
+        let bytes = input
+            .shared
+            .clone()
+            .history(target, shared, |history| input.model.submit_line(bracketed, history));
+        if let Some(bytes) = bytes {
+            input.sent_at = Some(Instant::now());
+            self.trace.borrow_mut().key_event();
+            self.send(&bytes);
+        }
+    }
+
+    /// Tab for a program: words from its own history and from the screen.
+    fn complete_line(&mut self, target: &Target) {
+        let shared = self.record.faults().shared_history();
+        let mut words: Vec<String> = Vec::new();
+        if let Some(snapshot) = &self.snapshot {
+            for row in snapshot.cells.chunks(snapshot.cols.max(1)) {
+                let text: String = row.iter().map(|cell| cell.ch).collect();
+                words.extend(
+                    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+                        .filter(|word| word.chars().count() >= 3)
+                        .map(str::to_owned),
+                );
+            }
+        }
+        let Some(input) = self.input.as_mut() else {
+            return;
+        };
+        let mut known: Vec<String> = input.shared.clone().history(target, shared, |history| {
+            history
+                .entries()
+                .iter()
+                .flat_map(|line| line.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')))
+                .filter(|word| word.chars().count() >= 3)
+                .map(str::to_owned)
+                .collect()
+        });
+        known.reverse();
+        known.extend(words);
+        input.model.complete_from(&known);
     }
 
     /// Input-method text or a paste, into the input.
@@ -178,6 +382,7 @@ impl TerminalPane {
             .model
             .submit(bracketed, seq, &mut input.shared.history.borrow_mut());
         if let Some(bytes) = bytes {
+            input.sent_at = Some(Instant::now());
             self.trace.borrow_mut().key_event();
             self.send(&bytes);
         }

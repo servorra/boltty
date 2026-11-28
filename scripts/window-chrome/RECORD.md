@@ -75,7 +75,11 @@ popover object while it is open.
   the block, or Ctrl+Shift+F6), landmark `block-actions` has the bar's box, and the `main-window` screen lists one
   `icon-button` per action in group `block-actions`: `Copy output`, `Copy command`, `Run again`, `Ask agent` (not in
   Post-AI mode) and `⋯` on quiet blocks, `Copy`, `Rerun` and `Ask agent` on cards; written only on the pane that last
-  had the keyboard. The find bar adds `find-match` (the current match's
+  had the keyboard. While the Editor command input shows, landmark `command-input` (index 0, on the pane that last
+  had the keyboard) has the input's box and the fields `"takes_keys"` (true while the input takes the keys),
+  `"aside"` (null while it takes them, else `"running"`, `"full-screen"`, `"no-marks"` or `"secret"`), `"text"` (the
+  input's text, lines joined with `\n`) and `"ghost"` (the grey ghost text after the caret, `""` when there is none);
+  `scripts/repl-input/gate_repl_input.py` reads it. The find bar adds `find-match` (the current match's
   first run of cells in its pane; `[0,0,0,0]` while there is none or the bar is closed) and `find-count` (the count at
   the field's right end, with `"text"`: `""`, `No matches`, `1 match` or `N matches`; `[0,0,0,0]` while closed).
 - Frame: `{"record":"frame","n":N}` is allowed and ignored.

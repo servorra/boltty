@@ -369,7 +369,13 @@ impl MainWindow {
         self.text = crate::text_settings(config, &is_set);
         self.blink = Blink::from_config(config, self.gnome_blink);
         if self.overrides.editor_mode(config) != self.inputs.is_some() {
-            self.inputs = self.overrides.editor_mode(config).then(SharedInput::new);
+            self.inputs = self
+                .overrides
+                .editor_mode(config)
+                .then(|| SharedInput::new(&config.line_input_programs));
+        }
+        if let Some(inputs) = &self.inputs {
+            inputs.set_line_editors(&config.line_input_programs);
         }
         for (pane, _) in self.panes.values() {
             pane.update(cx, |pane, cx| {

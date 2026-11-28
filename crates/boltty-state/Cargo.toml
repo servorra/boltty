@@ -10,6 +10,7 @@ description = "Boltty's window-side state: settings, themes, the command-input m
 libc = "=0.2.191"
 base64 = "=0.23.1"
 boltty-core = { path = "../boltty-core" }
+boltty-mask = { path = "../boltty-mask" }
 boltty-api = { path = "../boltty-api" }
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }
 roxmltree = "=0.20.0"

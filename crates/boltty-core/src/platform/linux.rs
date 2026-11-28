@@ -427,11 +427,43 @@ impl Process {
         self.pid
     }
 
-    /// Evidence only: the caller also applies its output-quiet interval.
-    /// A sleeping read, or an event-loop wait watching for input, must target
-    /// this PTY's slave, in its foreground group and original session.
-    /// Missing procfs access is not input evidence.
-    pub(crate) fn waiting_for_input(&self) -> Option<InputWait> {
+    /// The program waiting for this terminal's input, for the window's command input: how it waits, its name
+    /// (`/proc/<pid>/comm` of the process whose task is blocked on the slave, so a `sudo` run from inside python is
+    /// `sudo`), whether it was started with a script or code to run (any argument that is not an option: `node
+    /// agent.js`, `python3 -c ...`), and the terminal's line discipline (ICANON, ECHO) from the master. The planted
+    /// fault `repl-reader-unchecked` names the foreground group's leader instead of the blocked process.
+    pub(crate) fn line_reader(&self) -> Option<LineReader> {
+        let (wait, pid) = self.waiting_reader()?;
+        let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY: tcgetattr writes only into the termios we own; on a pty master Linux reports the slave's settings.
+        if unsafe { libc::tcgetattr(self.master.as_raw_fd(), &mut termios) } != 0 {
+            return None;
+        }
+        let pid = if crate::faults::planted("repl-reader-unchecked") {
+            // SAFETY: tcgetpgrp only reads the terminal's foreground group.
+            unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) }
+        } else {
+            pid
+        };
+        let comm = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?.trim_end().to_owned();
+        let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let script = cmdline
+            .split(|byte| *byte == 0)
+            .skip(1)
+            .any(|arg| !arg.is_empty() && !arg.starts_with(b"-"));
+        Some(LineReader {
+            wait,
+            program: comm,
+            script,
+            canonical: termios.c_lflag & libc::ICANON != 0,
+            echo: termios.c_lflag & libc::ECHO != 0,
+        })
+    }
+
+    /// How the program waiting for input waits, and its process ID. Evidence only: the caller also applies its
+    /// output-quiet interval. A sleeping read, or an event-loop wait watching for input, must target this PTY's
+    /// slave, in its foreground group and original session. Missing procfs access is not input evidence.
+    fn waiting_reader(&self) -> Option<(InputWait, i32)> {
         let root = self.identity?;
         let device = self.slave_device?;
         if self.stop.load(Ordering::Acquire) {
@@ -447,7 +479,7 @@ impl Process {
             for task in tasks.take(4096).flatten(){
                 if let Some(wait)=blocked_on_slave(&task.path(),device)
                     && process_identity(identity.pid).ok()==Some(identity)
-                    && unsafe{libc::tcgetpgrp(self.master.as_raw_fd())}==foreground {return Some(wait);}
+                    && unsafe{libc::tcgetpgrp(self.master.as_raw_fd())}==foreground {return Some((wait, identity.pid));}
             }
             None
         };
@@ -839,10 +871,24 @@ pub(crate) fn spawn(
     })
 }
 
+/// The program waiting for a terminal's input, as [`Process::line_reader`] finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LineReader {
+    pub wait: InputWait,
+    /// Its name, `/proc/<pid>/comm` (node's main thread names itself `node-MainThread`).
+    pub program: String,
+    /// It was started with something to run: an argument that is not an option.
+    pub script: bool,
+    /// The terminal's line discipline: lines edited by the kernel (ICANON), typed keys echoed (ECHO).
+    pub canonical: bool,
+    pub echo: bool,
+}
+
 /// How a program sleeps while it waits for the terminal's input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputWait {
-    /// A read (or splice) of the slave itself: certain evidence.
+    /// A read (or splice) of the slave itself, or a poll or select whose set holds the slave for reading (the line
+    /// editors wait so: readline in pselect6, fish and Python's REPL in poll): certain evidence.
     Read,
     /// An event-loop wait (epoll) whose set watches the slave for input. Node
     /// programs and Python asyncio wait like this both when idle and between
@@ -851,7 +897,11 @@ pub(crate) enum InputWait {
 }
 
 /// Require a kernel sleeping state and a read syscall on the actual slave
-/// device. In particular, nanosleep, poll, pipe reads and silence do not count.
+/// device. In particular, nanosleep, pipe reads and silence do not count, nor a
+/// poll or select that does not watch the slave for reading (its descriptor set is
+/// read from the waiting task's memory, which needs ptrace access: the server is
+/// the ancestor of every program in its panes; a set-user-ID program cannot be read
+/// and does not count).
 /// `splice` with the slave as its input counts as a read: coreutils `cat` (9.x)
 /// waits for terminal input in `splice`, never in `read`. An epoll wait counts
 /// as `InputWait::Poll` when the epoll set watches the slave for input.
@@ -872,13 +922,40 @@ fn blocked_on_slave(task: &Path, device: u64) -> Option<InputWait> {
             .get(index)
             .and_then(|s| u64::from_str_radix(s.strip_prefix("0x").unwrap_or(s), 16).ok())
     };
-    // The first argument is the descriptor in every call counted here.
+    // The first argument is the descriptor in every call counted here but poll's, where it is the address of the
+    // pollfd array.
+    if number == libc::SYS_poll || number == libc::SYS_ppoll {
+        let address = hex(1).filter(|address| *address != 0)?;
+        let count = hex(2).filter(|n| *n > 0 && *n <= 64)? as usize;
+        let tid = task.file_name()?.to_str()?.parse::<i32>().ok()?;
+        let bytes = read_memory(tid, address, count * 8)?;
+        let watched = bytes.as_chunks::<8>().0.iter().any(|entry| {
+            let descriptor = i32::from_ne_bytes([entry[0], entry[1], entry[2], entry[3]]);
+            let events = i16::from_ne_bytes([entry[4], entry[5]]);
+            descriptor >= 0 && events & libc::POLLIN != 0 && is_slave(task, descriptor as u64, device)
+        });
+        return (watched && fs::read_to_string(task.join("syscall")).ok().as_deref() == Some(syscall.as_str()))
+            .then_some(InputWait::Read);
+    }
     let fd = hex(1).filter(|fd| *fd <= i32::MAX as u64)?;
     let wait = if [libc::SYS_epoll_wait, libc::SYS_epoll_pwait, libc::SYS_epoll_pwait2].contains(&number) {
         if !epoll_watches_slave(task, fd, device) {
             return None;
         }
         InputWait::Poll
+    } else if number == libc::SYS_select || number == libc::SYS_pselect6 {
+        // select(nfds, readfds, ...): `fd` is nfds, the second argument the read set's address.
+        let count = (fd as usize).min(1024);
+        let address = hex(2).filter(|address| *address != 0)?;
+        let tid = task.file_name()?.to_str()?.parse::<i32>().ok()?;
+        let bytes = read_memory(tid, address, count.div_ceil(8))?;
+        let watched = (0..count).any(|descriptor| {
+            bytes[descriptor / 8] & (1 << (descriptor % 8)) != 0 && is_slave(task, descriptor as u64, device)
+        });
+        if !watched {
+            return None;
+        }
+        InputWait::Read
     } else {
         // The field holding the byte (or iovec) count: the third argument of read
         // and readv, the fifth of splice(fd_in, off_in, fd_out, off_out, len, flags).
@@ -898,10 +975,29 @@ fn blocked_on_slave(task: &Path, device: u64) -> Option<InputWait> {
 }
 
 /// Whether descriptor `fd` of the task is the terminal's slave device.
+/// `len` bytes of process `pid`'s memory at `address`, or None when they cannot all be read.
+fn read_memory(pid: i32, address: u64, len: usize) -> Option<Vec<u8>> {
+    let mut buffer = vec![0u8; len];
+    let local = libc::iovec { iov_base: buffer.as_mut_ptr().cast(), iov_len: len };
+    let remote = libc::iovec { iov_base: address as usize as *mut libc::c_void, iov_len: len };
+    // SAFETY: the kernel writes at most `len` bytes into `buffer`, which we own; the remote address is only read
+    // through the kernel's checked access to the other process.
+    let read = unsafe { libc::process_vm_readv(pid, &local, 1, &remote, 1, 0) };
+    (usize::try_from(read).ok() == Some(len)).then_some(buffer)
+}
 fn is_slave(task: &Path, fd: u64, device: u64) -> bool {
     use std::os::unix::fs::FileTypeExt;
-    fs::metadata(task.join(format!("fd/{fd}")))
-        .is_ok_and(|metadata| metadata.file_type().is_char_device() && metadata.rdev() == device)
+    // /dev/tty (5, 0) is the task's controlling terminal: the slave when the task's stat names it (getpass and
+    // password prompts open /dev/tty rather than read standard input).
+    const DEV_TTY: u64 = 5 << 8;
+    let controlled = || {
+        fs::read_to_string(task.join("stat")).ok().and_then(|stat| {
+            stat.rsplit_once(')')?.1.split_whitespace().nth(4)?.parse::<u64>().ok()
+        }) == Some(device)
+    };
+    fs::metadata(task.join(format!("fd/{fd}"))).is_ok_and(|metadata| {
+        metadata.file_type().is_char_device() && (metadata.rdev() == device || (metadata.rdev() == DEV_TTY && controlled()))
+    })
 }
 
 /// Whether the epoll set behind descriptor `epfd` watches the slave for input.

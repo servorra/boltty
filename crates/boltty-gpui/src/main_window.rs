@@ -130,6 +130,8 @@ pub struct WindowSetup {
     pub agent_pane_access: bool,
     /// Each terminal pane shows a command input (the config's editor mode); off, panes show the shell's prompt.
     pub command_input: bool,
+    /// The config's `line_input_programs`: programs the command input also serves as line editors.
+    pub line_input_programs: Vec<String>,
     /// Panes the window's first tab opens with: 2 splits it down once the window has drawn (a new window, the
     /// config's `new_window_panes`); 1 leaves the tab as it is.
     pub opens_with: u8,
@@ -396,7 +398,7 @@ impl MainWindow {
             agent_tools: AgentTools::new(setup.agent_programs.clone(), setup.agent_pane_access),
             agent_programs: setup.agent_programs.clone(),
             tools: Tools::new(setup.tools_open, setup.tools, setup.agent_programs),
-            inputs: setup.command_input.then(SharedInput::new),
+            inputs: setup.command_input.then(|| SharedInput::new(&setup.line_input_programs)),
             popover: Popover::default(),
             find: None,
             palette_state: command_palette::PaletteState::default(),

@@ -42,6 +42,16 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- The command input works inside REPLs and nested shells: python3, node, psql, sqlite3, irb, a nested fish or zsh,
+  `read` in a script. It takes a line when the program reading the terminal is a line editor (or the terminal edits
+  the line with echo on), steps aside for agents' TUIs, fzf and menus, and for a password prompt says the program
+  asks for a secret. Enter checks again before sending, each program keeps its own history in memory, and a nested
+  shell's commands are blocks of their own inside the command that started it. `line_input_programs` adds programs.
+- A bash started inside a pane sends the prompt marks too when `~/.bashrc` holds
+  `[ -n "$BOLTTY_SHELL_DIR" ] && . "$BOLTTY_SHELL_DIR/boltty.bash"`. Boltty's bash script loads its marks only once
+  per shell, does not read the rc files again when sourced from one, and exports `BOLTTY_SHELL_DIR` and `BOLTTY_TAB`
+  to the shells started from it. Its end-of-command mark now follows only a command the shell ran, not a shell's
+  first prompt or an empty line, so a nested bash starting up does not end the command it runs in.
 - Inline images in the new window: Kitty graphics (RGB, RGBA, PNG) and iTerm2 inline images (PNG, JPEG, a GIF's first
   frame, sized in cells, pixels, percent or auto), drawn at their cells, moving with the text and kept in the
   scrollback, within the same size limits for both. New panes get PI_IMAGE_PROTOCOL=kitty unless it is set.

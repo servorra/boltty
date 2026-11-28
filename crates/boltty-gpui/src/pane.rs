@@ -32,7 +32,7 @@ mod blocks;
 mod command;
 mod find;
 
-pub use command::SharedInput;
+pub use command::{InputShown, SharedInput};
 
 use crate::{
     control_record::ControlRecord,
@@ -213,6 +213,10 @@ impl TerminalPane {
                             pane.snapshot = Some(snapshot);
                             pane.blocks = blocks;
                             pane.learn_commands();
+                        }
+                        Update::Line(line, asked) => {
+                            pane.line_update(line, asked, cx);
+                            return;
                         }
                         Update::Lost(message) => pane.notice = Some(message),
                         Update::Finished => cx.emit(PaneEvent::Finished),
@@ -582,6 +586,7 @@ impl TerminalPane {
         }
         if let Some(bytes) = keys::bytes_for(keystroke, self.modes().1) {
             self.trace.borrow_mut().key_event();
+            self.program_keys(&bytes);
             if self.send(&bytes) {
                 cx.notify();
             }
