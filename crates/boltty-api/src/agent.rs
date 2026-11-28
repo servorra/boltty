@@ -25,9 +25,12 @@ pub enum Entry {
         status: ToolStatus,
         output: String,
     },
-    /// A change to a file the agent reported, with its unified diff lines.
+    /// A change to a file the agent reported, with its unified diff lines. It is a tool call with a diff, so it
+    /// has a tool's title and status and can still be running or have failed.
     Edit {
         id: String,
+        title: String,
+        status: ToolStatus,
         path: String,
         added: u32,
         removed: u32,
@@ -145,6 +148,15 @@ mod tests {
                     option: "o1".into(),
                 },
             },
+            Entry::Edit {
+                id: "e1".into(),
+                title: "Edit status.rs".into(),
+                status: ToolStatus::InProgress,
+                path: "status.rs".into(),
+                added: 1,
+                removed: 0,
+                diff: vec!["+x".into()],
+            },
             Entry::Stopped {
                 exit: Some(1),
                 error: None,
@@ -157,6 +169,7 @@ mod tests {
             r#"[{"kind":"user","text":"hi"},"#,
             r#"{"kind":"tool","id":"t1","tool":"search","title":"status-count","status":"completed","output":""},"#,
             r#"{"kind":"permission","id":"p1","title":"Run cargo test?","options":[{"id":"o1","kind":"allow_once","label":"Allow once"}],"state":{"state":"answered","option":"o1"}},"#,
+            r#"{"kind":"edit","id":"e1","title":"Edit status.rs","status":"in_progress","path":"status.rs","added":1,"removed":0,"diff":["+x"]},"#,
             r#"{"kind":"stopped","exit":1,"error":null},"#,
             r#"{"kind":"turn_end","stop_reason":"end_turn"}]"#,
         );
