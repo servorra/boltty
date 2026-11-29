@@ -239,6 +239,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Checks
 
+- The terminal speed harness measures and stops only its own window and server, the processes that name its work
+  folder. It used to add up every boltty-gpui on the machine (other gates' windows included), which made the
+  window look twice its size, and to leave its server running when the binary was rebuilt during a run.
 - A test window that is slow to take the focus under load gets up to three tries at start, each logged, before its
   gate fails.
 - The syntax gate's hand-worked colours are redone for the themes as retuned on 2026-11-17 (Graphite's dark

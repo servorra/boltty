@@ -158,16 +158,12 @@ def until(check, label, seconds):
     raise RuntimeError(f'timed out after {seconds} s waiting for {label}')
 
 
-def resident_mib(binary):
-    """Adds up VmRSS of every process whose executable is `binary`."""
-    target, total = os.path.realpath(binary), 0
-    for entry in Path('/proc').iterdir():
-        if not entry.name.isdigit():
-            continue
+def resident_mib(work):
+    """Adds up VmRSS of the run's own processes (processes_under), the window and the session server it started."""
+    total = 0
+    for pid in processes_under(work):
         try:
-            if os.path.realpath(entry / 'exe') != target:
-                continue
-            for line in (entry / 'status').read_text().splitlines():
+            for line in Path(f'/proc/{pid}/status').read_text().splitlines():
                 if line.startswith('VmRSS:'):
                     total += int(line.split()[1])
         except (FileNotFoundError, PermissionError, ProcessLookupError):
@@ -175,15 +171,20 @@ def resident_mib(binary):
     return total / 1024
 
 
-def processes_of(binary):
-    target, found = os.path.realpath(binary), []
+def processes_under(work):
+    """The processes whose command line names the run's private work folder: the window (its --config) and the
+    session server it started (its --socket under the folder's runtime). Matching the binary's path instead would
+    count and stop every other gate's window of the same build, and would miss these once the binary is rebuilt
+    under them (their exe then reads "(deleted)"), leaving the server running."""
+    folder, found = str(work), []
     for entry in Path('/proc').iterdir():
-        if entry.name.isdigit():
-            try:
-                if os.path.realpath(entry / 'exe') == target:
-                    found.append(int(entry.name))
-            except (FileNotFoundError, PermissionError, ProcessLookupError):
-                continue
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            if folder in (entry / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace'):
+                found.append(int(entry.name))
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            continue
     return found
 
 
@@ -358,7 +359,7 @@ class Session:
         return float(until(took.read_text, 'the cat time', 5))
 
     def close(self):
-        pids = processes_of(self.binary)
+        pids = processes_under(self.work)
         if self.app is not None and self.app.pid not in pids and self.app.poll() is None:
             pids.append(self.app.pid)
         stop_pids(pids)
@@ -402,7 +403,7 @@ def one_run(binary, scale, keys, seed, scene):
             time.sleep(2)
             popover_ms = session.open_scene(scene) if scene else None
             time.sleep(2 if scene else 0)
-            memory = resident_mib(binary)
+            memory = resident_mib(session.work)
             idle_from = trace_frames(session.work)
             idle = session.x.count_damage(IDLE_SECONDS)
             idle_trace = trace_frames(session.work) - idle_from
