@@ -235,11 +235,12 @@ ACTIVE = {}  # folder chip box and its brightest channel at the prompt, measured
 
 
 class Win(q1.Win):
-    """The Q1 window with a chosen shell, the gate's home files, ~/bin first on PATH and VTE_VERSION set."""
+    """The Q1 window with a chosen shell, the gate's home files, ~/bin first on PATH and VTE_VERSION set; extra_env
+    (such as a planted BOLTTY_CONTROL_FAULT) is added last."""
 
-    def __init__(self, name, cfg, shell='/bin/bash'):
+    def __init__(self, name, cfg, shell='/bin/bash', extra_env=None):
         self.shell = shell
-        super().__init__(name, cfg, None)
+        super().__init__(name, cfg, extra_env)
 
     def _start(self, cfg, extra_env):
         self.home = self.w / 'home'
@@ -253,6 +254,7 @@ class Win(q1.Win):
                    LP_NUM_THREADS='8', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'), VTE_VERSION='8400',
                    PATH=str(self.home / 'bin') + ':' + os.environ.get('PATH', '/usr/bin:/bin'))
         render_env(env)
+        env.update(extra_env or {})
         self.record = self.w / 'controls.jsonl'
         if GPUI:
             env['BOLTTY_CONTROL_RECORD'] = str(self.record)

@@ -3,7 +3,7 @@
 /tmp/boltty-redesign/mockup.html section 1, CSS .blocks .blk .blk.fail .meta .cmd .sticky at lines 71-86,
 markup at lines 215-232 and 311).
 
-Usage: gate-q4-blocks.py [--fault fail|select|alt|naive|idle|classic|osc]
+Usage: gate-q4-blocks.py [--fault fail|select|alt|naive|idle|classic|osc|nodot]
 A fault changes the run's input on purpose; a correct build must then FAIL.
 
 Harness: the Q2 gate's window (scripts/gate-q2-input.py Win, itself the Q1 and T2 harness: start_xvfb from :100 up),
@@ -72,7 +72,11 @@ Expected results:
      HH:MM equal to the block's start minute in UTC (or the minute 5 s later) lies right of the folder and left of
      the pane's middle (x 818 = (236 + 1400) / 2). RIGHT: the rightmost word ends at x 1372..1385 (pane right edge
      1400 - 18 [M], +3/-10). K2 reads "exit 3" in the right half, before its duration; K1 and K3 have no "exit";
-     K3's duration reads N.N s with N.N in 2.0..3.5.
+     K3's duration reads N.N s with N.N in 2.0..3.5. OCR often drops the point of the 10 px text ("23s", or "23"
+     then "s"); such a reading counts as N.N only when the pixels show the point where it belongs: in the word's
+     columns of the band (ink: more than 40 from the background), the glyph runs (columns with ink, split at empty
+     columns) are the integer part's digits, then one run at most 3 px wide whose ink lies only in the bottom 2 rows
+     of the runs' ink, then one more digit (then "s" when OCR read it in the same word), and nothing else.
   M2 err colour (within 40 of (236,138,124), red above green by 40): >= 8 pixels in K2's meta band right of x 818,
      none in K1's or K3's meta band, none on K2's command row (the old place of "exit 3").
   I1 0 frames from 1 s to 3.5 s after the blocks settle (the 0-idle-frames rule).
@@ -100,6 +104,10 @@ Expected results:
   C1 classic: a window with command_input "classic" (bash, PS1 '$ '), K1..K3 typed at bash's own prompt: the three
      output cells' tops are exactly 50 and 100 px below the first (+-1, rows 2, 4, 6 of 25 px), the grid origin
      (first top - 25) in 42..70; and the three OSC 133 blocks exist (list_blocks, K2 exit 3).
+     On boltty-gpui C1 expects the space between blocks instead: since 2026-11-25 (2042177, CHANGELOG "Classic input
+     gives every block header a row of its own, so long commands are no longer drawn under it"; guarded by
+     gate_layout_focus.py M3 H2) Classic input spaces its blocks as Editor input does, so for K1 -> K2 and K2 -> K3
+     cmd(Kn+1) - bottom(Kn) is in 39..46 (G2a's arithmetic), and the three OSC 133 blocks exist as above.
   N1 without OSC 133: a window whose shell is the Q2 gate's minish (no OSC 133), editor mode: the same three
      commands give output cells 50 and 100 px apart (+-1), origin in 42..70; list_blocks has no block.
 On boltty-gpui (BOLTTY_BIN, G2): the same checks and arithmetic on its cell (8.8 x 18 px, from the font file) and its
@@ -111,7 +119,10 @@ things only).
 Planted faults: fail (K2 exits 0, so no red hairline), select (the drag ends in column 6, "kiwi"), alt (the
 alternate-screen program is not started, so the blocks' own cells are measured), naive (R1 clicks at the y a grid
 without gaps would have: cmd(K1) + (row - 1) x 25 + 12), idle (a running "sleep 20" during I1), classic (C1's window
-is started with command_input "editor"), osc (N1's window runs bash with Boltty's OSC 133 instead of minish).
+is started with command_input "editor"; on boltty-gpui it keeps "classic" and runs with the planted control fault
+block-header-over-text, which puts the headers back on the command rows without the space between blocks), osc (N1's window runs bash with Boltty's OSC 133 instead of minish), nodot
+(K3's meta band is read from a copy of the screenshot with its point painted out, as a build drawing "23 s" would
+show it: every column right of x 818 whose ink lies only in the band's bottom 2 ink rows takes the background).
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -326,7 +337,66 @@ def readings(im, box):
     return out
 
 
-def meta_fails(words, x1col, stamps, exit_code, dur):
+def glyph_runs(im, band, x0, x1):
+    """The glyph runs of the band's columns x0..x1: (first x, last x, top ink row, bottom ink row) per run of columns
+    with ink (more than 40 from the background), split at columns without ink."""
+    import numpy as np
+    a = np.asarray(im.crop((x0, band[1], x1, band[3]))).astype(int)
+    ink = np.abs(a - np.array(BG)).max(axis=2) > 40
+    runs = []
+    for x in range(ink.shape[1]):
+        rows = np.where(ink[:, x])[0]
+        if not len(rows):
+            continue
+        top, bottom = int(rows[0]), int(rows[-1])
+        if runs and runs[-1][1] == x0 + x - 1:
+            runs[-1] = (runs[-1][0], x0 + x, min(runs[-1][2], top), max(runs[-1][3], bottom))
+        else:
+            runs.append((x0 + x, x0 + x, top, bottom))
+    return runs
+
+
+def dotted_values(words, im, band):
+    """N.N values of the right-half words OCR read without their point ("23s", or "23" followed by "s"), each one only
+    when the pixels show the point in its place (M1): the integer part's digits as glyph runs, then a run at most
+    3 px wide with ink only in the bottom 2 rows of the runs' ink, then one digit, then "s" if it is in the word."""
+    values = []
+    for i, (text, x0, _, x1, _) in enumerate(words):
+        m = re.fullmatch(r'(\d+)(\d)(s?)', text)
+        if x0 <= MID or not m:
+            continue
+        if not m.group(3) and not (i + 1 < len(words) and words[i + 1][0] == 's'):
+            continue
+        runs = glyph_runs(im, band, round(x0) - 2, round(x1) + 3)
+        if not runs:
+            continue
+        bottom = max(r[3] for r in runs)
+        dots = [k for k, r in enumerate(runs) if r[1] - r[0] < 3 and r[2] >= bottom - 1]
+        want = len(m.group(1)) + 2 + (1 if m.group(3) else 0)
+        if dots == [len(m.group(1))] and len(runs) == want:
+            values.append(float(f'{m.group(1)}.{m.group(2)}'))
+    return values
+
+
+def without_point(im, band):
+    """The planted fault nodot: a copy of the screenshot with the point of the band's right half painted out (every
+    column right of the pane's middle whose ink lies only in the band's bottom 2 ink rows takes the background)."""
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(im).copy()
+    part = a[band[1]:band[3], MID:band[2]].astype(int)
+    ink = np.abs(part - np.array(BG)).max(axis=2) > 40
+    rows = np.where(ink.any(axis=1))[0]
+    if len(rows):
+        bottom = int(rows[-1])
+        for x in range(ink.shape[1]):
+            ys = np.where(ink[:, x])[0]
+            if len(ys) and ys[0] >= bottom - 1:
+                a[band[1]:band[3], MID + x] = BG
+    return Image.fromarray(a)
+
+
+def meta_fails(words, x1col, stamps, exit_code, dur, im=None, band=None):
     """The parts of the meta row one OCR reading gets wrong (an empty set: all right)."""
     words = sorted(words, key=lambda w: w[1])
     if not words:
@@ -349,22 +419,26 @@ def meta_fails(words, x1col, stamps, exit_code, dur):
         bad.add('exit')
     if dur:
         vals = [float(v) for v in re.findall(r'(\d+\.\d) ?s\b', right)]
+        if im is not None:
+            vals += dotted_values(words, im, band)
         if not any(dur[0] <= v <= dur[1] for v in vals):
             bad.add('duration')
     return bad
 
 
-def meta_ok(readings_, x1col, stamps, exit_code, dur):
+def meta_ok(readings_, x1col, stamps, exit_code, dur, im=None, band=None):
     """Faint 13 px text: each part must be read right by at least one of the OCR passes ("exit" absent: by all)."""
-    fails = [meta_fails(r, x1col, stamps, exit_code, dur) for r in readings_]
+    fails = [meta_fails(r, x1col, stamps, exit_code, dur, im, band) for r in readings_]
     if exit_code is None and any('exit' in f for f in fails):
         return False
     return bool(fails) and not set.intersection(*fails)
 
 
 def meta_check(im, box, x1col, stamps, exit_code, dur, label):
+    if dur and FAULT == 'nodot':
+        im = without_point(im, box)
     reads = readings(im, box)
-    require(meta_ok(reads, x1col, stamps, exit_code, dur),
+    require(meta_ok(reads, x1col, stamps, exit_code, dur, im, box),
             f'M1 {label} meta row: folder alpha and {"/".join(sorted(stamps))} on the left, '
             f'{"exit " + str(exit_code) + " then " if exit_code else ""}duration'
             f'{" %.1f-%.1f s" % dur if dur else ""} on the right edge (x {RIGHT - RIGHT_INSET - 10}-{RIGHT - RIGHT_INSET + 3}) '
@@ -634,21 +708,37 @@ def plain_rows(win, label):
     require(42 <= tops[0] - CH <= 70, f'{label}: grid origin y in 42..70 (observed {tops[0] - CH})')
 
 
+def spaced_rows(win, label):
+    """C1 on boltty-gpui: Classic input spaces its blocks as Editor input does (2026-11-25, 2042177)."""
+    im = win.shot(label)
+    cells = marker_cells(im, (MAG, CYAN, YEL))
+    found = sorted(cells[MAG] + cells[CYAN] + cells[YEL], key=lambda b: b[1])
+    require(len(found) == 3, f'{label}: three output cells on screen (observed {found})')
+    gaps = [nxt[1] - CH - prev[3] for prev, nxt in zip(found, found[1:])]
+    require(all(39 <= g <= 46 for g in gaps),
+            f'{label}: 39-46 px from each last output row to the next command row, the space between blocks '
+            f'(observed {gaps}, output cell tops {[b[1] for b in found]})')
+
+
 def classic_story():
-    mode = 'editor' if FAULT == 'classic' else 'classic'
-    win = Win('classic', dict(BASE, command_input=mode))
+    mode = 'editor' if FAULT == 'classic' and not GPUI else 'classic'
+    extra = {'BOLTTY_CONTROL_FAULT': 'block-header-over-text'} if FAULT == 'classic' and GPUI else None
+    win = Win('classic', dict(BASE, command_input=mode), extra_env=extra)
     try:
         for text, code in ((K1, 0), (k2(), 3), ('mark y 0 0 kiwi lemon mango', 0)):
             q2.run(win, text, f'setup C1 {text}', timeout=12)
         win.away()
         time.sleep(1)
-        plain_rows(win, 'C1 classic')
+        if GPUI:
+            spaced_rows(win, 'C1 classic')
+        else:
+            plain_rows(win, 'C1 classic')
         bl = q2.blocks(win)
         require(len(bl) >= 3 and [b.get('exit_code') for b in bl[-3:]] == [0, 3, 0],
                 f'C1 classic: the three OSC 133 blocks exist ({[(q2.cmd(b), b.get("exit_code")) for b in bl]})')
     finally:
         win.close()
-    print('ok: C1 classic draws the plain grid')
+    print('ok: C1 classic spaces its blocks' if GPUI else 'ok: C1 classic draws the plain grid')
 
 
 def noosc_story():
@@ -686,7 +776,7 @@ def main():
 
 
 if __name__ == '__main__':
-    known = (None, 'fail', 'select', 'alt', 'naive', 'idle', 'classic', 'osc')
+    known = (None, 'fail', 'select', 'alt', 'naive', 'idle', 'classic', 'osc', 'nodot')
     try:
         require(FAULT in known, f'known fault {FAULT}')
         main()
