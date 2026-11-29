@@ -43,7 +43,7 @@ check_desktop() {
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 lines = path.read_text().splitlines()
-for expected in ('Exec=boltty', 'Icon=com.servorra.Boltty', 'Name=Boltty'):
+for expected in ('Exec=boltty', 'Icon=boltty', 'Name=Boltty'):
     key = expected.split('=', 1)[0] + '='
     observed = [line for line in lines if line.startswith(key)]
     if observed != [expected]:
@@ -97,7 +97,17 @@ PY
 cat > "$work/expected-files" <<'EOF'
 /usr/bin/boltty
 /usr/share/applications/boltty.desktop
-/usr/share/icons/hicolor/scalable/apps/com.servorra.Boltty.svg
+/usr/share/icons/hicolor/128x128/apps/boltty.png
+/usr/share/icons/hicolor/16x16/apps/boltty.png
+/usr/share/icons/hicolor/22x22/apps/boltty.png
+/usr/share/icons/hicolor/24x24/apps/boltty.png
+/usr/share/icons/hicolor/256x256/apps/boltty.png
+/usr/share/icons/hicolor/32x32/apps/boltty.png
+/usr/share/icons/hicolor/48x48/apps/boltty.png
+/usr/share/icons/hicolor/512x512/apps/boltty.png
+/usr/share/icons/hicolor/64x64/apps/boltty.png
+/usr/share/icons/hicolor/scalable/apps/boltty.svg
+/usr/share/icons/hicolor/symbolic/apps/boltty-symbolic.svg
 /usr/share/licenses/boltty
 /usr/share/licenses/boltty/LICENSE-APACHE
 /usr/share/licenses/boltty/LICENSE-Catppuccin

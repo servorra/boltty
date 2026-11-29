@@ -59,6 +59,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Boltty's icon and logo: the robot standing in a terminal window, head tilted and breaking out through the top. The
+  packages install the app icon at every size and the one-colour symbolic icon, the desktop entry and the window's
+  app id both name it, and the README shows the logo.
 - AI help's answer reading, for Ask: a model's answer becomes at most one proposed command, from tagged lines, a
   fenced block or a single line, and is refused when it holds several commands, control or direction characters, or
   more than 4096 bytes. Nothing in the window uses it yet.

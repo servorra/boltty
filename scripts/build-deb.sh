@@ -39,9 +39,12 @@ strip --strip-unneeded --remove-section=.comment --remove-section=.note $pkg/usr
 install -Dm644 packaging/linux/boltty.desktop $pkg/usr/share/applications/boltty.desktop
 install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml \
     $pkg/usr/share/metainfo/com.servorra.Boltty.metainfo.xml
-install -Dm644 packaging/linux/com.servorra.Boltty.svg \
-    $pkg/usr/share/icons/hicolor/scalable/apps/com.servorra.Boltty.svg
-install -d $pkg/usr/share/man/man1 $pkg/usr/share/doc/boltty $pkg/DEBIAN
+install -d $pkg/usr/share/icons/hicolor
+cp -r assets/icons/hicolor/. $pkg/usr/share/icons/hicolor/
+find $pkg/usr/share/icons/hicolor -type f -exec chmod 0644 {} +
+install -Dm755 packaging/debian/postinst $pkg/DEBIAN/postinst
+install -Dm755 packaging/debian/postrm $pkg/DEBIAN/postrm
+install -d $pkg/usr/share/man/man1 $pkg/usr/share/doc/boltty
 gzip -9n < packaging/linux/boltty.1 > $pkg/usr/share/man/man1/boltty.1.gz
 sh packaging/debian/copyright.sh > $pkg/usr/share/doc/boltty/copyright
 chmod 0644 $pkg/usr/share/man/man1/boltty.1.gz $pkg/usr/share/doc/boltty/copyright

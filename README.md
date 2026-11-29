@@ -2,7 +2,9 @@
   <img src="docs/media/robot.webp" width="420" alt="Boltty the robot rolls in, looks around and waves">
 </p>
 
-<h1 align="center">Boltty</h1>
+<h1 align="center">
+  <img src="assets/icons/hicolor/scalable/apps/boltty.svg" height="48" alt="Boltty">
+</h1>
 
 <p align="center">
   <b>A calm, fast Linux terminal for working alongside coding agents.</b><br>
@@ -117,5 +119,6 @@ Boltty is built on forks of Alacritty's terminal and parser, wgpu, cosmic-text a
 Boltty is licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 Copyright (C) 2026 Servorra LLC. Created by Marc Mironescu (@rustytensor).
 Dependencies keep their own licences, including MPL-2.0 for spellbook.
+The Boltty icon (`assets/icons`, `assets/brand`) is under the same licence.
 The bundled Geist, Geist Mono, JetBrains Mono and Inter fonts are under the SIL Open Font License 1.1.
 See [NOTICE](NOTICE) for attributions.

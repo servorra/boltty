@@ -22,7 +22,7 @@ its RPM version and its source-tarball filename against the workspace version.
 
 1. `desktop-file-validate` and `appstreamcli validate --no-net` succeed. Both
    the source desktop file and the desktop file extracted from the RPM contain
-   exactly one each of `Exec=boltty`, `Icon=com.servorra.Boltty`, and
+   exactly one each of `Exec=boltty`, `Icon=boltty`, and
    `Name=Boltty`. Mismatches print the expected and observed lines.
 2. `scripts/vendor-tarball.sh OUTPUT` produces a vendored source archive;
    `rpmbuild -bb` builds it with offline Cargo, at most eight jobs, under
@@ -37,7 +37,17 @@ its RPM version and its source-tarball filename against the workspace version.
 ```
 /usr/bin/boltty
 /usr/share/applications/boltty.desktop
-/usr/share/icons/hicolor/scalable/apps/com.servorra.Boltty.svg
+/usr/share/icons/hicolor/128x128/apps/boltty.png
+/usr/share/icons/hicolor/16x16/apps/boltty.png
+/usr/share/icons/hicolor/22x22/apps/boltty.png
+/usr/share/icons/hicolor/24x24/apps/boltty.png
+/usr/share/icons/hicolor/256x256/apps/boltty.png
+/usr/share/icons/hicolor/32x32/apps/boltty.png
+/usr/share/icons/hicolor/48x48/apps/boltty.png
+/usr/share/icons/hicolor/512x512/apps/boltty.png
+/usr/share/icons/hicolor/64x64/apps/boltty.png
+/usr/share/icons/hicolor/scalable/apps/boltty.svg
+/usr/share/icons/hicolor/symbolic/apps/boltty-symbolic.svg
 /usr/share/licenses/boltty
 /usr/share/licenses/boltty/LICENSE-APACHE
 /usr/share/licenses/boltty/LICENSE-MIT

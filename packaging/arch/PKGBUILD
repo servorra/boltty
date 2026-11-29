@@ -1,6 +1,6 @@
 # Maintainer: Marc Mironescu
 pkgname=boltty
-pkgver=2.0.0dev.7
+pkgver=2.0.0dev.8
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
@@ -41,8 +41,8 @@ package() {
     install -Dm644 packaging/linux/boltty.desktop "$pkgdir/usr/share/applications/boltty.desktop"
     install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml \
         "$pkgdir/usr/share/metainfo/com.servorra.Boltty.metainfo.xml"
-    install -Dm644 packaging/linux/com.servorra.Boltty.svg \
-        "$pkgdir/usr/share/icons/hicolor/scalable/apps/com.servorra.Boltty.svg"
+    # The icon cache is refreshed by pacman's own gtk-update-icon-cache hook, so no install script is needed.
+    (cd assets/icons/hicolor && find . -type f -exec install -Dm644 {} "$pkgdir/usr/share/icons/hicolor/{}" \;)
     install -Dm644 packaging/linux/boltty.1 "$pkgdir/usr/share/man/man1/boltty.1"
     install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE NOTICE \
         assets/fonts/OFL-Geist.txt assets/fonts/OFL-JetBrainsMono.txt assets/fonts/OFL-Inter.txt \

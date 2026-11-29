@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.0.0~dev.7
+Version:        2.0.0~dev.8
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -41,7 +41,9 @@ install -d -m 0755 %{buildroot}%{_prefix} %{buildroot}%{_bindir} \
 install -Dm755 "${CARGO_TARGET_DIR:-target}/release/boltty" %{buildroot}%{_bindir}/boltty
 install -Dm644 packaging/linux/boltty.desktop %{buildroot}%{_datadir}/applications/boltty.desktop
 install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml %{buildroot}%{_metainfodir}/com.servorra.Boltty.metainfo.xml
-install -Dm644 packaging/linux/com.servorra.Boltty.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/com.servorra.Boltty.svg
+# The icon cache is refreshed by RPM's file trigger of gtk-update-icon-cache, so no scriptlet is needed.
+cp -r assets/icons/hicolor/. %{buildroot}%{_datadir}/icons/hicolor/
+find %{buildroot}%{_datadir}/icons/hicolor -type f -exec chmod 0644 {} +
 install -Dm644 packaging/linux/boltty.1 %{buildroot}%{_mandir}/man1/boltty.1
 # A setgid build directory would otherwise pass its setgid bit to every directory here;
 # only a five-digit mode clears it (GNU chmod keeps it for 0755).
@@ -55,11 +57,12 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_bindir}/boltty
 %{_datadir}/applications/boltty.desktop
 %{_metainfodir}/com.servorra.Boltty.metainfo.xml
-%{_datadir}/icons/hicolor/scalable/apps/com.servorra.Boltty.svg
+%{_datadir}/icons/hicolor/*/apps/boltty.*
+%{_datadir}/icons/hicolor/symbolic/apps/boltty-symbolic.svg
 %{_mandir}/man1/boltty.1*
 
 %changelog
-* Fri Nov 27 2026 Marc Mironescu <marcm@servorra.com> - 2.0.0~dev.7-1
+* Fri Nov 27 2026 Marc Mironescu <marcm@servorra.com> - 2.0.0~dev.8-1
 - Development build.
 
 * Sun Nov 15 2026 Marc Mironescu <marcm@servorra.com> - 1.7.0-1
