@@ -3,18 +3,25 @@
 //! Byte ranges are half-open UTF-8 boundaries. Files retain their original line
 //! endings. Edits and accepted proposals remain in memory until explicit save.
 //! See `docs/design-m7-core.md` for persistence guarantees and limitations.
+//!
+//! The text is a rope (ropey), so an edit, an undo or a jump to a line costs O(log n) whatever the file's size.
+//! Rows end at LF only: a CR before it stays at the end of its line's content, and a lone CR is content.
 
 mod disk;
+mod faults;
 #[cfg(target_os = "linux")]
 mod platform;
 #[cfg(not(target_os = "linux"))]
 compile_error!("boltty-edit disk storage currently requires Linux");
 
 use std::{
+    cell::OnceCell,
     fmt,
     ops::Range,
     path::{Path, PathBuf},
 };
+
+pub use ropey::{Rope, RopeSlice};
 
 /// A checked editor operation.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -24,6 +31,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     Io(std::io::Error),
     InvalidUtf8,
+    /// A NUL byte in the file's first 8,000 bytes.
+    Binary,
+    /// The document was opened read-only (its file is not UTF-8) and takes no edits and no save.
+    ReadOnly,
     NoPath,
     InvalidRange,
     InvalidPosition,
@@ -45,6 +56,8 @@ impl fmt::Display for Error {
         match self {
             Self::Io(error) => write!(f, "file operation failed: {error}"),
             Self::InvalidUtf8 => f.write_str("file is not valid UTF-8"),
+            Self::Binary => f.write_str("file is binary and is not opened"),
+            Self::ReadOnly => f.write_str("file is not valid UTF-8, so it is open read-only"),
             Self::NoPath => f.write_str("memory document has no file path"),
             Self::InvalidRange => f.write_str("range is not ordered UTF-8 boundaries"),
             Self::InvalidPosition => f.write_str("line or column is out of range"),
@@ -75,6 +88,21 @@ impl std::error::Error for Error {
 pub struct Selection {
     pub anchor: usize,
     pub cursor: usize,
+}
+
+/// What `Document::open_with` does with a file that is not valid UTF-8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NonUtf8 {
+    /// Open it read-only, with U+FFFD for each byte sequence that is not UTF-8; its bytes are never changed.
+    ReadOnly,
+    /// Refuse it with `Error::InvalidUtf8`, as `Document::open` does.
+    Refuse,
+}
+
+/// How a file is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Open {
+    pub non_utf8: NonUtf8,
 }
 
 /// Review decisions are not reversed by text undo/redo.
@@ -108,11 +136,26 @@ pub struct TextEdit {
 }
 
 /// The (row, byte column) of a byte offset; rows end at LF.
-fn point(text: &str, offset: usize) -> (usize, usize) {
-    let before = &text.as_bytes()[..offset];
-    let row = before.iter().filter(|&&b| b == b'\n').count();
-    let col = before.iter().rposition(|&b| b == b'\n').map_or(offset, |nl| offset - nl - 1);
-    (row, col)
+fn point(text: &Rope, offset: usize) -> (usize, usize) {
+    let row = text.byte_to_line(offset);
+    let start = text.line_to_byte(row);
+    if faults::on("point-counts-cr") {
+        // The planted fault: a CR ends a row too.
+        let before = text.byte_slice(start..offset);
+        let crs = before.bytes().filter(|&b| b == b'\r').count();
+        let last = before.bytes().enumerate().filter(|&(_, b)| b == b'\r').last();
+        return (row + crs, last.map_or(offset - start, |(i, _)| offset - start - i - 1));
+    }
+    (row, offset - start)
+}
+
+/// Whether `offset` is a character boundary of `text` (its length counts).
+fn is_boundary(text: &Rope, offset: usize) -> bool {
+    if offset >= text.len_bytes() {
+        return offset == text.len_bytes();
+    }
+    let (chunk, start, _, _) = text.chunk_at_byte(offset);
+    chunk.is_char_boundary(offset - start)
 }
 
 /// The point reached after writing `inserted` at `start`.
@@ -136,7 +179,10 @@ struct Change {
 /// Selection and history belong to this document, not a renderer.
 pub struct Document {
     disk: Option<disk::Disk>,
-    text: String,
+    text: Rope,
+    /// The whole text as one string, made by `text()` and dropped on every change.
+    flat: OnceCell<String>,
+    read_only: bool,
     selection: Selection,
     undo: Vec<Change>,
     redo: Vec<Change>,
@@ -147,12 +193,19 @@ pub struct Document {
 }
 
 impl Document {
-    /// Open an existing regular UTF-8 file, following and resolving symlinks.
+    /// Open an existing regular UTF-8 file, following and resolving symlinks. A file that is not UTF-8 is
+    /// `Error::InvalidUtf8`, and one with a NUL in its first 8,000 bytes `Error::Binary`.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let (disk, text) = disk::Disk::open(path.as_ref())?;
+        Self::open_with(path, Open { non_utf8: NonUtf8::Refuse })
+    }
+
+    /// Open as `open` does, with `options` deciding what happens to a file that is not UTF-8.
+    pub fn open_with(path: impl AsRef<Path>, options: Open) -> Result<Self> {
+        let opened = disk::Disk::open(path.as_ref(), options.non_utf8)?;
         let mut document = Self::from_text("");
-        document.text = text;
-        document.disk = Some(disk);
+        document.text = opened.text;
+        document.read_only = opened.replaced;
+        document.disk = Some(opened.disk);
         Ok(document)
     }
 
@@ -160,7 +213,9 @@ impl Document {
     pub fn from_text(text: &str) -> Self {
         Self {
             disk: None,
-            text: text.to_owned(),
+            text: Rope::from_str(text),
+            flat: OnceCell::new(),
+            read_only: false,
             selection: Selection::default(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -171,8 +226,40 @@ impl Document {
         }
     }
 
+    /// The whole text as one string. It is made from the rope on the first call after a change, a full copy, so
+    /// it suits small buffers and tests; an editor reads `rope()`, `slice` and `line` instead.
     pub fn text(&self) -> &str {
+        self.flat.get_or_init(|| self.text.to_string())
+    }
+
+    /// The text as a rope. Cloning it is cheap and shares its chunks, for a parse or a save on another thread.
+    pub fn rope(&self) -> &Rope {
         &self.text
+    }
+
+    /// The bytes in `range`, which must be on character boundaries.
+    pub fn slice(&self, range: Range<usize>) -> Result<RopeSlice<'_>> {
+        self.check_range(&range)?;
+        Ok(self.text.byte_slice(range))
+    }
+
+    pub fn len_bytes(&self) -> usize {
+        self.text.len_bytes()
+    }
+
+    /// The number of rows: one more than the number of LFs.
+    pub fn line_count(&self) -> usize {
+        self.text.len_lines()
+    }
+
+    /// Row `index` (from 0) with its line ending, or None past the last row.
+    pub fn line(&self, index: usize) -> Option<RopeSlice<'_>> {
+        (index < self.text.len_lines()).then(|| self.text.line(index))
+    }
+
+    /// True for a file opened with U+FFFD in place of bytes that are not UTF-8: it takes no edits and no save.
+    pub fn read_only(&self) -> bool {
+        self.read_only
     }
     pub fn selection(&self) -> Selection {
         self.selection
@@ -183,9 +270,7 @@ impl Document {
 
     /// Change selection without adding a text undo step. Backwards is allowed.
     pub fn select(&mut self, selection: Selection) -> Result<()> {
-        if !self.text.is_char_boundary(selection.anchor)
-            || !self.text.is_char_boundary(selection.cursor)
-        {
+        if !is_boundary(&self.text, selection.anchor) || !is_boundary(&self.text, selection.cursor) {
             return Err(Error::InvalidRange);
         }
         self.selection = selection;
@@ -194,8 +279,8 @@ impl Document {
 
     fn check_range(&self, range: &Range<usize>) -> Result<()> {
         if range.start > range.end
-            || !self.text.is_char_boundary(range.start)
-            || !self.text.is_char_boundary(range.end)
+            || !is_boundary(&self.text, range.start)
+            || !is_boundary(&self.text, range.end)
         {
             return Err(Error::InvalidRange);
         }
@@ -204,8 +289,11 @@ impl Document {
 
     /// Replace a span as one undo step. A no-op leaves caret and history alone.
     pub fn edit(&mut self, range: Range<usize>, replacement: &str) -> Result<()> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
         self.check_range(&range)?;
-        if &self.text[range.clone()] == replacement {
+        if self.text.byte_slice(range.clone()) == replacement {
             return Ok(());
         }
         let caret = range
@@ -214,7 +302,7 @@ impl Document {
             .ok_or(Error::InvalidRange)?;
         let change = Change {
             start: range.start,
-            removed: self.text[range.clone()].to_owned(),
+            removed: self.text.byte_slice(range.clone()).to_string(),
             inserted: replacement.to_owned(),
             before: self.selection,
             after: Selection {
@@ -260,7 +348,15 @@ impl Document {
             old_end_point,
             new_end_point: advance(start_point, replacement),
         });
-        self.text.replace_range(range, replacement);
+        let start = self.text.byte_to_char(range.start);
+        let end = self.text.byte_to_char(range.end);
+        self.text.remove(start..end);
+        self.text.insert(start, replacement);
+        self.flat = OnceCell::new();
+        if faults::on("doc-reflatten") {
+            // The planted fault: every edit goes through one String, as before the rope.
+            self.text = Rope::from_str(&self.text.to_string());
+        }
     }
 
     /// Text changes since the last call, oldest first (edit, undo, redo and accept).
@@ -339,6 +435,9 @@ impl Document {
     /// Undo history survives save. A failed save conservatively latches conflict;
     /// a post-rename sync error can mean bytes were written but durability failed.
     pub fn save(&mut self) -> Result<()> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
         self.require_current_disk()?;
         let disk = self.disk.as_mut().ok_or(Error::NoPath)?;
         if let Err(error) = disk.save(&self.text) {
@@ -350,6 +449,9 @@ impl Document {
 
     /// Propose against current text, without changing text, selection or disk.
     pub fn propose(&mut self, range: Range<usize>, replacement: &str) -> Result<u64> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
         self.check_range(&range)?;
         self.require_current_disk()?;
         let id = self.next_id;
@@ -403,30 +505,22 @@ impl Document {
     /// One-based line/scalar column to byte offset. CRLF and LF are terminators;
     /// standalone CR is content. The column just past content is allowed.
     pub fn offset(&self, line: usize, column: usize) -> Result<usize> {
-        if line == 0 || column == 0 {
+        if line == 0 || column == 0 || line > self.text.len_lines() {
             return Err(Error::InvalidPosition);
         }
-        let mut start = 0;
-        let mut lines = self.text.split('\n').peekable();
-        for number in 1..=line {
-            let raw = lines.next().ok_or(Error::InvalidPosition)?;
-            if number == line {
-                let content = if lines.peek().is_some() {
-                    raw.strip_suffix('\r').unwrap_or(raw)
-                } else {
-                    raw
-                };
-                return content
-                    .char_indices()
-                    .map(|(i, _)| i)
-                    .chain(std::iter::once(content.len()))
-                    .nth(column - 1)
-                    .map(|i| start + i)
-                    .ok_or(Error::InvalidPosition);
-            }
-            start += raw.len() + 1;
+        let start = self.text.line_to_byte(line - 1);
+        let end = if line < self.text.len_lines() {
+            // Before the LF, and before a CR that precedes it.
+            let lf = self.text.line_to_byte(line) - 1;
+            if lf > start && self.text.byte(lf - 1) == b'\r' { lf - 1 } else { lf }
+        } else {
+            self.text.len_bytes()
+        };
+        let content = self.text.byte_slice(start..end);
+        if column - 1 > content.len_chars() {
+            return Err(Error::InvalidPosition);
         }
-        Err(Error::InvalidPosition)
+        Ok(start + content.char_to_byte(column - 1))
     }
 }
 

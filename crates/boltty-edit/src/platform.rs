@@ -5,7 +5,8 @@ use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-/// Identity and change-sensitive metadata; access time is deliberately excluded.
+/// Identity and change-sensitive metadata. Access time is left out, and so is the status change time: it moves on
+/// every chmod or link count change without the bytes changing, and the bytes are compared exactly anyway.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Stamp {
     device: u64,
@@ -16,7 +17,6 @@ pub(crate) struct Stamp {
     gid: u32,
     size: u64,
     modified: (i64, i64),
-    changed: (i64, i64),
 }
 
 /// Capture Linux identity, permissions and modification metadata.
@@ -30,7 +30,6 @@ pub(crate) fn stamp(meta: &Metadata) -> Stamp {
         gid: meta.gid(),
         size: meta.size(),
         modified: (meta.mtime(), meta.mtime_nsec()),
-        changed: (meta.ctime(), meta.ctime_nsec()),
     }
 }
 

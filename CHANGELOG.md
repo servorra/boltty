@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The editor keeps a file in a rope, so typing, undo and jumping stay well under a millisecond in a 1.5 million line
+  file (a key took 29 ms before) and a 100 MB file takes 119 MB of memory instead of 203. The check that a file
+  changed on disk compares it exactly with what was last read or saved. Files that are not UTF-8 can open read-only.
 - The pointer follows common practice in the new window: an I-beam over text fields, the command input, terminal text
   and editor text; a pointing hand over buttons, switches, segments, sliders, tabs, chips, menu items and rows;
   not-allowed over a disabled control; resize arrows on split dividers, kept for the whole drag; a closed hand while a
@@ -159,6 +162,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Checks
 
+- The editor's Document has gates for speed, memory, edit points, the disk conflict check and opening binary or
+  non-UTF-8 files (`scripts/editor/gate_document.py`), written ahead of its move to a rope.
 - A test window that is slow to take the focus under load gets up to three tries at start, each logged, before its
   gate fails.
 - The syntax gate's hand-worked colours are redone for the themes as retuned on 2026-11-17 (Graphite's dark

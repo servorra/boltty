@@ -7,3 +7,9 @@ authors.workspace = true
 
 [dependencies]
 libc = "=0.2.191"
+# Without its default features ropey breaks lines at LF only, as the Document's rows and Tree-sitter count them.
+ropey = { version = "=1.6.1", default-features = false, features = ["simd"] }
+
+[features]
+# Planted faults for the Document's gates, chosen with BOLTTY_EDIT_FAULT; off in every normal build.
+faults = []
