@@ -5,14 +5,11 @@ is exactly mode 0700, every folder is scratch, and the session server lives in t
 Xvfb are stopped by process ID. The simulated window (simulated_window.py) offers the same methods.
 """
 
-import atexit
 import json
 import os
-import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -20,35 +17,14 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from boltty_gate_app import render_env, start_xvfb  # scripts/, the harnesses' shared helpers
+# scripts/, the harnesses' shared helpers
+from boltty_gate_app import clean_up_on_exit, closed, render_env, start_xvfb, stop_processes, window_servers
 
 LOGICAL_W, LOGICAL_H = 1200, 800
 
 
 class Fail(Exception):
     pass
-
-
-# Windows not yet closed. Those a gate leaves open, however it ends short of SIGKILL, are closed as Python exits.
-OPEN_WINDOWS = []
-
-
-def close_open_windows():
-    for window in list(OPEN_WINDOWS):
-        window.close()
-
-
-atexit.register(close_open_windows)
-
-
-def exit_on_stop_signals():
-    """Makes a stopped gate (a timeout, a closed terminal) leave by SystemExit, as Ctrl+C leaves by
-    KeyboardInterrupt, so its `finally` blocks run and its windows are closed. A gate's own handler stays."""
-    if threading.current_thread() is not threading.main_thread():
-        return
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        if signal.getsignal(number) == signal.SIG_DFL:
-            signal.signal(number, lambda received, _frame: sys.exit(128 + received))
 
 
 def until(condition, label, timeout=5.0):
@@ -128,8 +104,7 @@ class RealWindow:
         (self.work / "home/.bashrc").write_text("PS1='$ '\ncd ~/HIH\n")
         self.record_path = self.work / "controls.jsonl"
         self.procs, self.server = [], None
-        exit_on_stop_signals()
-        OPEN_WINDOWS.append(self)
+        clean_up_on_exit(self)
         try:
             self._start()
         except BaseException:
@@ -381,24 +356,9 @@ class RealWindow:
         ids = [t.get("tab_id", t.get("id")) if isinstance(t, dict) else t for t in tabs]
         return max((self.pane_text(pane).count(text) for pane in ids), default=0)
 
-    def servers(self):
-        """The session servers on this window's own socket. A server runs in a session of its own, so it outlives
-        the window and a signal to the gate's process group; a start that failed before `hello` never learned its pid.
-        Only a command line naming this window's private socket counts."""
-        sock = os.fsencode(self.work / "window.sock")
-        found = []
-        for entry in Path("/proc").iterdir():
-            if entry.name.isdigit():
-                try:
-                    argv = (entry / "cmdline").read_bytes().split(b"\0")
-                except OSError:
-                    continue
-                if b"--server" in argv and sock in argv:
-                    found.append(int(entry.name))
-        return found
-
     def close(self):
-        self.stop_servers({self.server} if self.server else set())
+        if self.server:
+            stop_processes([self.server])
         for process in reversed(self.procs):
             if process.poll() is None:
                 process.terminate()
@@ -408,16 +368,7 @@ class RealWindow:
                     process.kill()
                     process.wait()
         # Last, with the window gone, so none starts after the look.
-        self.stop_servers(set(self.servers()))
+        stop_processes(window_servers(self.work / "window.sock"))
         # A second close signals nothing: by then a stopped process's ID may be another's.
         self.server = None
-        if self in OPEN_WINDOWS:
-            OPEN_WINDOWS.remove(self)
-
-    @staticmethod
-    def stop_servers(pids):
-        for pid in pids:
-            try:
-                os.kill(pid, 15)
-            except ProcessLookupError:
-                pass
+        closed(self)

@@ -211,6 +211,7 @@ class Win(t2.Window):
         for d in ('home', 'config', 'data', 'state', 'runtime'):
             (self.w / d).mkdir(mode=0o700)
         self.procs, self.server, self.p = [], None, None
+        t2.gate_app.clean_up_on_exit(self)
         try:
             self._start(cfg, extra_env)
         except BaseException:

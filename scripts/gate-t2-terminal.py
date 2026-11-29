@@ -156,6 +156,7 @@ class Window:
         for d in ('home', 'config', 'data', 'state', 'runtime'):
             (self.w / d).mkdir(mode=0o700)
         self.procs, self.server, self.errors = [], None, None
+        gate_app.clean_up_on_exit(self)
         try:
             self._start(cfg)
         except BaseException:
@@ -232,10 +233,7 @@ class Window:
 
     def close(self):
         if self.server:
-            try:
-                os.kill(self.server, 15)
-            except ProcessLookupError:
-                pass
+            gate_app.stop_processes([self.server])
         for p in reversed(self.procs):
             if p.poll() is None:
                 p.terminate()
@@ -243,10 +241,16 @@ class Window:
                     p.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     p.kill()
+                    p.wait()
+        # Last, with the window gone, so none starts after the look. Every window's socket is window.sock in self.w.
+        gate_app.stop_processes(gate_app.window_servers(self.w / 'window.sock'))
+        # A second close signals nothing: by then a stopped process's ID may be another's.
+        self.server = None
         # Subclasses with their own start (gate-q1-look's Win) keep their error file themselves.
         errors = getattr(self, 'errors', None)
         if errors:
             errors.close()
+        gate_app.closed(self)
 
 
 def rgb(h):

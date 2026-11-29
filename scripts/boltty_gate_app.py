@@ -8,11 +8,14 @@ isolated_env() is the environment for any window or server a gate starts: no var
 desktop session (a Wayland display, the D-Bus session bus) and nothing that looks like a credential.
 """
 
+import atexit
 import os
 import select
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -135,6 +138,69 @@ def _read_reply(read_end):
             return ''
         reply += chunk
     return reply.decode().strip()
+
+
+# ---------------------------------------------------------------- the window harnesses' cleanup on every exit
+
+# Windows not yet closed.
+_OPEN_WINDOWS = []
+
+
+def clean_up_on_exit(window):
+    """Has `window` closed however the gate ends, short of SIGKILL. SIGTERM and SIGHUP (a timeout, a closed
+    terminal) leave by SystemExit, as Ctrl+C leaves by KeyboardInterrupt, so `finally` blocks run; a window still
+    open as Python exits is closed then. A gate's own signal handler stays. The window's close() ends with
+    closed(window)."""
+    _exit_on_stop_signals()
+    _OPEN_WINDOWS.append(window)
+
+
+def closed(window):
+    """Takes `window` off the list of windows to close at exit."""
+    if window in _OPEN_WINDOWS:
+        _OPEN_WINDOWS.remove(window)
+
+
+def _close_open_windows():
+    for window in list(_OPEN_WINDOWS):
+        window.close()
+
+
+atexit.register(_close_open_windows)
+
+
+def _exit_on_stop_signals():
+    if threading.current_thread() is not threading.main_thread():
+        return
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) == signal.SIG_DFL:
+            signal.signal(number, lambda received, _frame: sys.exit(128 + received))
+
+
+def window_servers(sock):
+    """The session servers on a window's own socket `sock`. A server runs in a session of its own, so it outlives
+    the window and a signal to the gate's process group, and a start that failed before `hello` never learned its
+    pid. Only a command line naming this window's private socket counts."""
+    name = os.fsencode(sock)
+    found = []
+    for entry in Path('/proc').iterdir():
+        if entry.name.isdigit():
+            try:
+                argv = (entry / 'cmdline').read_bytes().split(b'\0')
+            except OSError:
+                continue
+            if b'--server' in argv and name in argv:
+                found.append(int(entry.name))
+    return found
+
+
+def stop_processes(pids):
+    """Sends SIGTERM to each of `pids` still running."""
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
 
 
 def window_binary(bins):
