@@ -546,10 +546,13 @@ impl<V: GridOwner> GridElement<V> {
         // A run whose glyphs all come from the terminal font paints as one line; one that needs another face for
         // some character paints each character in its own cells, so a face of other widths moves nothing.
         let primary = self.primary_id(style.bold, style.italic, &text_run.font, window);
-        let all_primary = line
-            .paint_fragments
-            .iter()
-            .all(|fragment| fragment.font_id == primary && fragment.glyphs.iter().all(|glyph| glyph.id.0 != 0));
+        // A Nerd Font icon in the terminal font itself (a private use area) can be wider than its cell: such a run is
+        // painted cell by cell too, so the icon is fitted and the text after it keeps its cells.
+        let all_primary = !run.text.chars().any(is_private_use)
+            && line
+                .paint_fragments
+                .iter()
+                .all(|fragment| fragment.font_id == primary && fragment.glyphs.iter().all(|glyph| glyph.id.0 != 0));
         if !all_primary {
             self.paint_cells(run, &text_run, m, row_top, window, cx);
         } else {
@@ -660,56 +663,108 @@ impl<V: GridOwner> GridElement<V> {
                     &[TextRun { len: cluster.len(), font, ..text_run.clone() }],
                 )
             };
-            let primary_font = text_run.font.clone();
-            let primary = window.text_system().resolve_font(&primary_font);
-            let mut line = shape(primary_font.clone(), self.text.size, window);
-            let has = line
-                .paint_fragments
-                .iter()
-                .all(|fragment| fragment.font_id == primary && fragment.glyphs.iter().all(|g| g.id.0 != 0));
-            // The glyph's ink, from its left (device px from the pen, at the terminal's size) and how wide it is.
-            let mut ink = (0.0, f32::from(line.width) * m.scale);
-            // The face to draw it with: the first fallback face that has it (the bundled symbols among them), else the
-            // one fontconfig names for it.
             let style = run.style;
             let size = px(self.text.size);
-            let found = (!has)
-                .then(|| {
-                    self.text
-                        .fallbacks
-                        .iter()
-                        .map(|family| self.font_of(family.clone().into(), style.bold, style.italic))
-                        .find(|font| {
-                            let id = window.text_system().resolve_font(font);
-                            window.text_system().typographic_bounds(id, size, ch).is_ok()
-                        })
-                        .or_else(|| {
-                            self.text
-                                .glyph_fallback
-                                .then(|| crate::font_fallback::family_for(ch))
-                                .flatten()
-                                .map(|family| self.font_of(family.into(), style.bold, style.italic))
-                        })
-                })
-                .flatten();
-            if let Some(font) = found {
-                let id = window.text_system().resolve_font(&font);
-                ink = match window.text_system().typographic_bounds(id, px(self.text.size), ch) {
-                    // Icons of a Nerd Font reach past their advance: the ink is what has to fit.
-                    Ok(bounds) => (f32::from(bounds.origin.x) * m.scale, f32::from(bounds.size.width) * m.scale),
-                    Err(_) => (0.0, f32::from(shape(font.clone(), self.text.size, window).width) * m.scale),
-                };
-                let mut size = self.text.size;
-                if ink.1 > room && !unscaled {
-                    let fit = room / ink.1;
-                    size *= fit;
-                    ink = (ink.0 * fit, ink.1 * fit);
-                }
-                line = shape(font, size, window);
+            // Whether the terminal font has the glyph, asked of its own face (no fallback list): shaping one character
+            // alone can come back from a fallback face (a digit's script is Common), and then it would be drawn as
+            // one. A glyph the terminal font has is painted exactly as the all-primary path paints it: its face, its
+            // size, its baseline, at the cell's x.
+            let own = self.font_of(self.text.family.clone(), style.bold, style.italic);
+            let own_id = window.text_system().resolve_font(&own);
+            let own_bounds = window.text_system().typographic_bounds(own_id, size, ch).ok();
+            // The planted `fit-primary-glyphs` brings back the old test: the character shaped alone, and the face the
+            // shaper gave it compared with the terminal font's; a digit (script Common) can come back from a fallback
+            // face that way and then be fitted as one.
+            let has = if faults.fit_primary_glyphs() {
+                let primary = window.text_system().resolve_font(&text_run.font);
+                shape(text_run.font.clone(), self.text.size, window)
+                    .paint_fragments
+                    .iter()
+                    .all(|fragment| fragment.font_id == primary && fragment.glyphs.iter().all(|g| g.id.0 != 0))
+            } else {
+                own_bounds.is_some()
+            };
+            // An icon the terminal font carries itself (a Nerd Font build: private use areas) whose ink, drawn at the
+            // cell's x, would reach outside its cells is fitted as a Symbols Nerd Font icon is; it would spill into the
+            // next cell otherwise.
+            let wide_icon = is_private_use(ch)
+                && own_bounds.is_some_and(|bounds| {
+                    let left = f32::from(bounds.origin.x) * m.scale;
+                    let right = left + f32::from(bounds.size.width) * m.scale;
+                    left < 0.0 || right > room
+                });
+            if has && !wide_icon {
+                let line = shape(own, self.text.size, window);
+                let origin = point(m.logical(m.origin_x + column as f32 * m.cell_width), m.logical(row_top));
+                let _ = line.paint(origin, m.logical(m.line_height), TextAlign::Start, None, window, cx);
+                column += cells;
+                continue;
             }
-            // Centred in its cells: the ink's left at the room left over halved (the pen sits that far before it).
-            let inset = if unscaled { 0.0 } else { (room - ink.1).max(0.0) / 2.0 - ink.0 };
-            let origin = point(m.logical(m.origin_x + column as f32 * m.cell_width + inset), m.logical(row_top));
+            // The face to draw it with: the first fallback face that has it (the bundled symbols among them), else the
+            // one fontconfig names for it; none keeps the terminal font's box.
+            let found = self
+                .text
+                .fallbacks
+                .iter()
+                .map(|family| self.font_of(family.clone().into(), style.bold, style.italic))
+                .find(|font| {
+                    let id = window.text_system().resolve_font(font);
+                    window.text_system().typographic_bounds(id, size, ch).is_ok()
+                })
+                .or_else(|| {
+                    self.text
+                        .glyph_fallback
+                        .then(|| crate::font_fallback::family_for(ch))
+                        .flatten()
+                        .map(|family| self.font_of(family.into(), style.bold, style.italic))
+                });
+            let primary_line = shape(text_run.font.clone(), self.text.size, window);
+            let found = if wide_icon { Some(own.clone()) } else { found.filter(|_| !has) };
+            let Some(font) = found else {
+                // The terminal font's box for a glyph no face has.
+                let origin = point(m.logical(m.origin_x + column as f32 * m.cell_width), m.logical(row_top));
+                let _ = primary_line.paint(origin, m.logical(m.line_height), TextAlign::Start, None, window, cx);
+                column += cells;
+                continue;
+            };
+            let id = window.text_system().resolve_font(&font);
+            let icon = wide_icon
+                || font.family.as_ref() == crate::font_fallback::BUNDLED_SYMBOLS
+                || font.family.as_ref() == "Symbols Nerd Font";
+            // The glyph's ink, from its left (device px from the pen) and how wide it is. Icons of a Nerd Font reach
+            // past their advance, so for them the ink is what has to fit.
+            let mut ink = match window.text_system().typographic_bounds(id, size, ch) {
+                Ok(bounds) if icon => (f32::from(bounds.origin.x) * m.scale, f32::from(bounds.size.width) * m.scale),
+                _ => (0.0, f32::from(shape(font.clone(), self.text.size, window).width) * m.scale),
+            };
+            // Only a glyph wider than its cells is made smaller; none is made larger.
+            let mut glyph_size = self.text.size;
+            let scaled = ink.1 > room && !unscaled;
+            if scaled {
+                let fit = room / ink.1;
+                glyph_size *= fit;
+                ink = (ink.0 * fit, ink.1 * fit);
+            }
+            let line = shape(font, glyph_size, window);
+            // On the terminal font's baseline: gpui centres a line's ascent and descent in the row, so a face of other
+            // metrics moves by half the difference of (ascent - descent). Icons sit centred in their cells instead.
+            let rise = if icon {
+                0.0
+            } else {
+                let own_line = f32::from(primary_line.ascent) - f32::from(primary_line.descent);
+                let theirs = f32::from(line.ascent) - f32::from(line.descent);
+                (own_line - theirs) / 2.0 * m.scale
+            };
+            // Across its cells: centred when it was made smaller or is an icon, else from the cell's left.
+            let inset = if unscaled {
+                0.0
+            } else if scaled || icon {
+                (room - ink.1).max(0.0) / 2.0 - ink.0
+            } else {
+                0.0
+            };
+            let origin =
+                point(m.logical(m.origin_x + column as f32 * m.cell_width + inset), m.logical(row_top + rise));
             let _ = line.paint(origin, m.logical(m.line_height), TextAlign::Start, None, window, cx);
             column += cells;
         }
@@ -780,4 +835,9 @@ impl<V: GridOwner> GridElement<V> {
             }
         }
     }
+}
+
+/// Whether `ch` is in a private use area, where Nerd Fonts put their icons.
+fn is_private_use(ch: char) -> bool {
+    matches!(u32::from(ch), 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)
 }

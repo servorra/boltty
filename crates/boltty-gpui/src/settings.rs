@@ -2252,7 +2252,6 @@ impl SettingsWindow {
                 .filter(|_| !row.user_data)
                 .map_or(Value::Null, |setting| setting.default.json()),
         );
-        let row_control = self.control(index, row, kit, colors, host, window, cx);
         // Reset to default on a changed row (on every row with a default under the planted fault), its tooltip
         // naming the default as the row shows it.
         let reset = state
@@ -2334,7 +2333,7 @@ impl SettingsWindow {
             // Reset sits before the control, so the control keeps its place when Reset comes and goes: a second
             // click on a stepper's + after the first must not land on Reset.
             .children(reset)
-            .child(row_control)
+            .child(self.control(index, row, kit, colors, host, window, cx))
             .child(record.landmark_with_fields("settings-row", place, fields))
             .children(
                 row.landmarks

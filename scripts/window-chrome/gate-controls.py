@@ -124,6 +124,10 @@ FAULTS = {
     # (--screens help-panel) left out of the Tab order.
     "ask-chip-out-of-tab-order": "tab-order",
     "help-card-out-of-tab-order": "tab-order",
+    # A window fault (real window): a disabled control drawn at full opacity, not the rulebook's disabled look; a
+    # locked row's selected segment (Settings > General, Layout) then shows its full raised fill (--screens
+    # settings-general).
+    "disabled-full-opacity": "rest-colour",
 }
 # The cursor theme's images (cursor_shape.Shapes), loaded in main for a real window.
 SHAPES = None
@@ -1034,7 +1038,9 @@ def centre(box):
 
 
 def reading_order(controls):
-    """The controls' ids in reading order: top to bottom, left to right. A panel of two columns is read a column at
+    """The controls' ids in reading order: line by line, top to bottom, and left to right along a line, a line being
+    the controls whose boxes share a centre (a 28 px icon button and a 24 px button side by side in a title bar are
+    one line, read left to right). A panel of two columns is read a column at
     a time (the maintainer's rule of 2026-11-26): Settings' section list (its list-rows in group settings-pages) first, then
     the page beside it top to bottom, its title bar first and every row in the order the page lays them out (rows
     scrolled out of view included), and last the footer's "Open settings file", which sits below the page."""
@@ -1046,7 +1052,7 @@ def reading_order(controls):
             part = 2
         else:
             part = 1
-        return (part, round(c["box"][1]), round(c["box"][0]))
+        return (part, round(c["box"][1] + c["box"][3] / 2), round(c["box"][0]))
 
     return [c["id"] for c in sorted(controls, key=place)]
 
@@ -1070,6 +1076,17 @@ def border_blend(ctl, fill):
 
 
 def expected_fill(ctl, state, container):
+    """The fill a control should show in `state` over `container`. A disabled control is drawn whole at the
+    rulebook's disabled opacity (states.disabled, rulebook:156), so its fill is the enabled one at that opacity over
+    the container: a selected segment of a locked row is half its raised fill over the tray."""
+    fill = enabled_fill(ctl, state, container)
+    if fill is None or ctl["enabled"]:
+        return fill
+    return round(blend(container, fill, DISABLED_ALPHA))
+
+
+def enabled_fill(ctl, state, container):
+    """The fill of an enabled control in `state` over `container` (a disabled one shows its rest fill)."""
     kind = ctl["kind"]
     if kind == "icon-button-inline":
         # No fill at rest; hover and press lay the foreground over whatever is under it (rulebook, Amendments).
@@ -3007,6 +3024,7 @@ class Screen:
                 "disabled-keeps-cursor": [self.hover_checks],
                 "ask-chip-out-of-tab-order": [self.tab_checks],
                 "help-card-out-of-tab-order": [self.tab_checks],
+                "disabled-full-opacity": [self.rest_checks],
             }[FAULT]
         for step in steps:
             try:

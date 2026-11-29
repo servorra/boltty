@@ -679,6 +679,9 @@ impl Kit {
         let body = body.cursor(cursor);
         let body = if control.enabled {
             self.wire(screen, control, body, &kept, &focus)
+        } else if self.record.faults().disabled_full_opacity() {
+            // The planted fault: a disabled control drawn at full opacity, as an enabled one at rest.
+            body.into_any_element()
         } else {
             body.opacity(t::DISABLED_OPACITY).into_any_element()
         };

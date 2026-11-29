@@ -338,11 +338,17 @@ fn text_settings(config: &Config, is_set: &dyn Fn(&str) -> bool) -> TextSettings
 pub(crate) fn usable_text(mut text: TextSettings, installed: &[String]) -> (TextSettings, Option<String>) {
     let faults = control_record::Faults::from_environment();
     let have = |name: &str| installed.iter().any(|known| known.eq_ignore_ascii_case(name));
-    let system = font_fallback::system_monospace().filter(|family| have(family));
+    // The system's monospace is neither the default nor a fallback (Marc, 2026-11-28): a Nerd Font build of a
+    // family can draw digits and letters differently from the font it is named after. The planted
+    // `default-uses-fontconfig` brings back the old default, fontconfig's monospace.
+    let system = faults
+        .default_uses_fontconfig()
+        .then(font_fallback::system_monospace)
+        .flatten()
+        .filter(|family| have(family));
     let mut message = None;
     if text.family.is_empty() {
-        let mono = system.clone().filter(|_| !faults.default_ignores_fontconfig());
-        text.family = mono.unwrap_or_else(|| tokens::TERMINAL_FONT_FAMILY.to_owned()).into();
+        text.family = system.clone().unwrap_or_else(|| tokens::TERMINAL_FONT_FAMILY.to_owned()).into();
     } else if !have(&text.family) && !faults.missing_font_kept() {
         let asked = std::mem::replace(&mut text.family, tokens::TERMINAL_FONT_FAMILY.into());
         message = Some(format!(
@@ -358,7 +364,7 @@ pub(crate) fn usable_text(mut text: TextSettings, installed: &[String]) -> (Text
     // list are still tried.
     let no_lookup = faults.no_glyph_fallback();
     let mut fallbacks: Vec<String> = Vec::new();
-    // The bundled symbols come right after the terminal font (and the system monospace when that is not it).
+    // The bundled symbols come right after the terminal font.
     let bundled = (!faults.bundled_symbols_dropped()).then(|| font_fallback::BUNDLED_SYMBOLS.to_owned());
     let fixed = font_fallback::FIXED_FALLBACKS.iter().map(|f| (*f).to_owned());
     for family in system.into_iter().chain(bundled).chain(fixed) {

@@ -251,7 +251,7 @@ pub enum Faults {
     NoGlyphFallback,
     FallbackUnscaled,
     FallbackAsPrimary,
-    DefaultIgnoresFontconfig,
+    DefaultUsesFontconfig,
     MissingFontNoFallback,
     BundledSymbolsDropped,
     HunkBandMissing,
@@ -271,12 +271,14 @@ pub enum Faults {
     LigaturesDefaultOn,
     RevertWholeFile,
     GitTicksMissing,
+    FitPrimaryGlyphs,
     ResetKeepsValue,
     ResetShownAtDefault,
     PageResetClearsModels,
     ResetPageAll,
     DefaultTwice,
     RowResetWholeList,
+    DisabledFullOpacity,
     AiField120,
     AiSettingNotWritten,
     KeyFieldRecordsText,
@@ -525,7 +527,7 @@ impl Faults {
             "no-glyph-fallback" => Self::NoGlyphFallback,
             "fallback-unscaled" => Self::FallbackUnscaled,
             "fallback-as-primary" => Self::FallbackAsPrimary,
-            "default-ignores-fontconfig" => Self::DefaultIgnoresFontconfig,
+            "default-uses-fontconfig" => Self::DefaultUsesFontconfig,
             "missing-font-no-fallback" => Self::MissingFontNoFallback,
             "bundled-symbols-dropped" => Self::BundledSymbolsDropped,
             "hunk-band-missing" => Self::HunkBandMissing,
@@ -545,6 +547,7 @@ impl Faults {
             "ligatures-default-on" => Self::LigaturesDefaultOn,
             "revert-whole-file" => Self::RevertWholeFile,
             "git-ticks-missing" => Self::GitTicksMissing,
+            "fit-primary-glyphs" => Self::FitPrimaryGlyphs,
             "reset-keeps-value" => Self::ResetKeepsValue,
             "reset-shown-at-default" => Self::ResetShownAtDefault,
             "page-reset-clears-models" => Self::PageResetClearsModels,
@@ -555,6 +558,7 @@ impl Faults {
             "reset-page-all" => Self::ResetPageAll,
             "default-twice" => Self::DefaultTwice,
             "row-reset-whole-list" => Self::RowResetWholeList,
+            "disabled-full-opacity" => Self::DisabledFullOpacity,
             "ai-field-120" => Self::AiField120,
             "ai-setting-not-written" => Self::AiSettingNotWritten,
             "key-field-records-text" => Self::KeyFieldRecordsText,
@@ -1533,9 +1537,9 @@ impl Faults {
         self == Self::FallbackAsPrimary
     }
 
-    /// With no font_family the bundled JetBrains Mono is used, not fontconfig's monospace.
-    pub fn default_ignores_fontconfig(self) -> bool {
-        self == Self::DefaultIgnoresFontconfig
+    /// With no font_family the terminal takes fontconfig's monospace (and lists it as a fallback), as before 2026-11-28.
+    pub fn default_uses_fontconfig(self) -> bool {
+        self == Self::DefaultUsesFontconfig
     }
 
     /// With a named font missing, no fallback face is asked.
@@ -1633,6 +1637,11 @@ impl Faults {
         self == Self::GitTicksMissing
     }
 
+    /// A line with a fallback glyph decides "the terminal font has it" by shaping each character alone, as before the fix.
+    pub fn fit_primary_glyphs(self) -> bool {
+        self == Self::FitPrimaryGlyphs
+    }
+
     /// A row's Reset to default writes the value it shows instead of taking the key out of the file.
     pub fn reset_keeps_value(self) -> bool {
         self == Self::ResetKeepsValue
@@ -1663,6 +1672,11 @@ impl Faults {
     /// A language server row's Reset to default takes the whole `language_servers` list out, not only its language.
     pub fn row_reset_whole_list(self) -> bool {
         self == Self::RowResetWholeList
+    }
+
+    /// A disabled control is drawn at full opacity instead of the rulebook's disabled look (states.disabled).
+    pub fn disabled_full_opacity(self) -> bool {
+        self == Self::DisabledFullOpacity
     }
 
     /// AI help's model editor draws its fields at the Settings field width (120) instead of 280.

@@ -277,3 +277,10 @@ Controls: each tab is a `tab` control (group `editor-tabs`) labelled with the fi
 
 Plain code text is `CODE_TEXT_MIX` (0.94) of the way from the window's background to its foreground, the editor
 mockup's `--term`; comments and line numbers have their own shares (Y70 B).
+
+## Bundled fonts loaded (`scripts/terminal-pane/gate_lazy_fonts.py`)
+
+The `main-window` screen line has the field `fonts_loaded`: the family names of the bundled fonts the window has
+given gpui's text system so far, sorted, each family once (all its faces count as one). At start, with the default
+config, it is `["Inter", "JetBrains Mono", "Symbols Nerd Font Mono"]`; a font chosen later (Settings, the config file)
+joins it when it is loaded, and a per-character fallback never adds a bundled coding font.

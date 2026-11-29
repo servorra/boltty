@@ -6,10 +6,15 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
-- Nerd Font icons (fastfetch's, a prompt's) draw instead of boxes: with no `font_family` the terminal uses
-  fontconfig's monospace, Nerd Fonts' symbols (Symbols Nerd Font Mono, v3.5.1) are bundled and tried right after the
-  terminal font, and any other character the font lacks comes from the face fontconfig names for it, fitted to its
-  cell. The "not installed" notice shows only for a font you named.
+- Lines holding a fallback glyph (a Nerd Font icon in a prompt, fastfetch's logos) no longer draw the rest of the line
+  wrong: the terminal font's own letters and digits are drawn exactly as on any other line, where before they were
+  centred in their cells and digits came out small and raised. Only the fallback glyphs are fitted, on the terminal
+  font's baseline.
+- With no `font_family` the terminal uses the bundled JetBrains Mono again, never the system's monospace, which is no
+  longer a fallback either.
+- Nerd Font icons (fastfetch's, a prompt's) draw instead of boxes: Nerd Fonts' symbols (Symbols Nerd Font Mono,
+  v3.5.1) are bundled and tried right after the terminal font, and any other character the font lacks comes from the
+  face fontconfig names for it, fitted to its cell. The "not installed" notice shows only for a font you named.
 - The editor keeps a file in a rope, so typing, undo and jumping stay well under a millisecond in a 1.5 million line
   file (a key took 29 ms before) and a 100 MB file takes 119 MB of memory instead of 203. The check that a file
   changed on disk compares it exactly with what was last read or saved. Files that are not UTF-8 can open read-only.
