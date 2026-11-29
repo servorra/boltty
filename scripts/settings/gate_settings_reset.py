@@ -172,17 +172,22 @@ class Window:
     def __enter__(self):
         self.work = Path(tempfile.mkdtemp(prefix="boltty-settings-reset-"))
         env = {"SHELL": "/bin/bash", "PATH": f"{FAKE_LSP.parent}:/usr/bin:/bin", **self.extra_env}
-        self.win = SideWindow(
-            self.work,
-            APP,
-            self.config,
-            fault=FAULT,
-            extra_env=env,
-            keep=KEEP,
-            config_file=self.write_xml if self.xml else None,
-        )
-        until(lambda: self.win.screen("main-window"), "the window draws", 20)
-        time.sleep(1.0)
+        # Python calls __exit__ only once __enter__ has returned, so a failure before that cleans up here.
+        try:
+            self.win = SideWindow(
+                self.work,
+                APP,
+                self.config,
+                fault=FAULT,
+                extra_env=env,
+                keep=KEEP,
+                config_file=self.write_xml if self.xml else None,
+            )
+            until(lambda: self.win.screen("main-window"), "the window draws", 20)
+            time.sleep(1.0)
+        except BaseException:
+            self.__exit__()
+            raise
         return self.win
 
     def __exit__(self, *exc):
