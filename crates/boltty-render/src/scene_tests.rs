@@ -48,6 +48,9 @@ fn image(alpha: u8) -> ImagePlacement {
         clip_y: 0,
         clip_cols: 80,
         clip_rows: 24,
+        // Zero: the image fills its cells, as every placement did before iTerm2's pixel sizes.
+        px_width: 0.0,
+        px_height: 0.0,
     }
 }
 fn fixture() -> Scene {

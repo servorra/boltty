@@ -36,6 +36,8 @@ PALETTE_OWN_COMMANDS = (
 PALETTE_SETTINGS = "Settings"
 PALETTE_SHORTCUT_COMMANDS = (
     ("Next session", False),
+    # Grouping per project (Marc 2026-11-27, R3): the user switches between projects.
+    ("Switch project", False),
     ("Pane to the left", False),
     ("Pane to the right", False),
     ("Pane above", False),

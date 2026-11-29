@@ -49,7 +49,7 @@ Expected results, fixed before the run (seconds are the longest wait):
   T4 on          font_family "Fira Code", font_ligatures true: `->` has 1 component and `!=` 1, the ink of each pair
                  lies within its two cells (1 px of slack each side: columns 2 and 5 have no ink), and each of the
                  four cells has at least 20 ink pixels (the ligature spans both cells).
-  T5 cursor      In T4's window, at the prompt, the keys `x`, space, `-`, `>` typed (not run) and Left once: the
+  T5 cursor      In T4's window, at the prompt, `x ->` put on the shell's input (not run) and Left once: the
                  screen's cursor is on the `>` (the column of `-` plus 1), and the drawn block cursor fills that cell
                  alone: at least 60 % of the cell's pixels differ from the background, and at most 40 % of each
                  neighbouring cell's. Left once more: the same for the `-` cell.
@@ -580,15 +580,21 @@ def t4_to_t6(win):
     try:
         win.send(0, "clear\n")
         time.sleep(0.5)
-        for key in ("x", "space", "minus", "greater", "Left"):
-            win.key(key)
-            time.sleep(0.1)
+        # The prompt's place from the screen's cursor ([row, column]): the screen's text is masked for agents and
+        # may not show `->` as typed, so the gate goes by columns.
+        prompt_row, prompt_column = screen(win).get("cursor") or [None, None]
+        if prompt_row is None:
+            raise Fail("the screen has no cursor")
+        # The owner API puts the text on the shell's input, not run (xdotool's type turns "-" into "*" on the gates'
+        # Xvfb keymap); the arrow key is a real key.
+        win.send(0, "x ->")
+        if not wait_for(lambda: (screen(win).get("cursor") or [None, None])[1] == prompt_column + 4, 3):
+            raise Fail(f"after `x ->` the cursor is at {screen(win).get('cursor')}, want column {prompt_column + 4}")
+        win.x("windowfocus", "--sync", win.wid)
+        win.key("Left")
         time.sleep(0.5)
         t5 = []
-        prompt_row = row_holding(win, "x ->")
-        text = (screen(win).get("lines") or [""])[prompt_row]
-        text = text if isinstance(text, str) else text.get("text", "")
-        dash = text.index("x ->") + 2
+        dash = prompt_column + 2
         for want_column, label in ((dash + 1, ">"), (dash, "-")):
             # The screen's cursor is [row, column].
             cursor = screen(win).get("cursor") or [None, None]

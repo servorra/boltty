@@ -84,7 +84,20 @@ pub struct TextSettings {
     pub fallbacks: Arc<Vec<String>>,
     /// Whether a character no face of the list has is looked up in fontconfig (`font_fallback::family_for`).
     pub glyph_fallback: bool,
+    /// Programming ligatures (`font_ligatures`): the font's own `liga` and `calt`. A ligature's glyphs keep one cell
+    /// each, as a monospace font draws them, so the grid and the cursor never move.
+    pub ligatures: bool,
 }
+
+/// The planted faults, read once: the grid asks for them for every run of every frame.
+fn faults() -> crate::control_record::Faults {
+    static FAULTS: std::sync::OnceLock<crate::control_record::Faults> = std::sync::OnceLock::new();
+    *FAULTS.get_or_init(crate::control_record::Faults::from_environment)
+}
+
+/// Character pairs the coding fonts join into one ligature: the planted cursor and selection faults widen to the
+/// whole pair, as a renderer that treats a ligature as one cluster would.
+const LIGATURE_PAIRS: &[[char; 2]] = &[['-', '>'], ['!', '='], ['=', '>'], ['=', '='], ['<', '='], ['>', '='], ['<', '-']];
 
 /// What owns a grid: it takes the keyboard's text through the input handler, and hears the grid's size in cells
 /// each time the grid is laid out.
@@ -379,7 +392,15 @@ impl<V: GridOwner> GridElement<V> {
                 colour(fill),
             ));
         }
+        let widen = faults().ligature_selection_cluster();
         for &(row, start, end) in &self.selection {
+            let (mut start, mut end) = (start, end);
+            if widen && end > start {
+                // The planted fault takes a ligature's whole pair into a selection that holds part of it.
+                start = self.ligature_cluster(row, start).0;
+                let last = self.ligature_cluster(row, end - 1);
+                end = last.0 + last.1;
+            }
             window.paint_quad(filled(
                 device(self.cell_box(m, row, start, end - start)),
                 colour(self.palette.selection),
@@ -448,7 +469,8 @@ impl<V: GridOwner> GridElement<V> {
         self.font_of(self.text.family.clone(), bold, italic)
     }
 
-    /// A face of the terminal's style: bold and italic as the cell asks, without ligatures, with the fallback list.
+    /// A face of the terminal's style: bold and italic as the cell asks, with the fallback list, and ligatures only
+    /// when the setting asks for them.
     fn font_of(&self, family: SharedString, bold: bool, italic: bool) -> Font {
         let mut font = gpui::font(family);
         if !self.text.fallbacks.is_empty() {
@@ -465,9 +487,37 @@ impl<V: GridOwner> GridElement<V> {
         } else {
             FontStyle::Normal
         };
-        // Programming ligatures would merge cells.
-        font.features = gpui::FontFeatures::disable_ligatures();
+        font.features = if self.ligatures_on() {
+            gpui::FontFeatures::default()
+        } else {
+            gpui::FontFeatures::disable_ligatures()
+        };
         font
+    }
+
+    /// Whether ligatures are drawn: the setting, unless a planted fault says otherwise.
+    fn ligatures_on(&self) -> bool {
+        let faults = faults();
+        (self.text.ligatures && !faults.ligatures_never()) || faults.ligatures_always()
+    }
+
+    /// The cells `col` widens to under the planted cluster faults: the whole two-cell ligature it is part of.
+    fn ligature_cluster(&self, row: usize, col: usize) -> (usize, usize) {
+        let Some(snapshot) = &self.snapshot else { return (col, 1) };
+        let at = |c: usize| snapshot.cells.get(row * snapshot.cols + c).map(|cell| cell.ch);
+        let pair = |a: usize| {
+            a + 1 < snapshot.cols
+                && matches!((at(a), at(a + 1)), (Some(x), Some(y)) if LIGATURE_PAIRS.contains(&[x, y]))
+        };
+        if !self.ligatures_on() {
+            (col, 1)
+        } else if pair(col) {
+            (col, 2)
+        } else if col > 0 && pair(col - 1) {
+            (col - 1, 2)
+        } else {
+            (col, 1)
+        }
     }
 
     fn paint_run(&self, run: &cells::TextRun, m: Metrics, window: &mut Window, cx: &mut App) {
@@ -672,7 +722,13 @@ impl<V: GridOwner> GridElement<V> {
         let Some((row, col)) = snapshot.cursor else {
             return;
         };
-        let cell = self.cell_box(m, row, col, 1);
+        // The planted `ligature-cursor-cluster` draws the cursor over the whole ligature it is in.
+        let cell = if faults().ligature_cursor_cluster() {
+            let (start, cells) = self.ligature_cluster(row, col);
+            self.cell_box(m, row, start, cells)
+        } else {
+            self.cell_box(m, row, col, 1)
+        };
         let focused = self.focus.is_focused(window);
         let colour_cursor = colour(self.palette.cursor);
         let stroke = m.scale.round().max(1.0);

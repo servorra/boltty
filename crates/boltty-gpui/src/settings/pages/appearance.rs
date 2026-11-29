@@ -95,6 +95,12 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "Used in every terminal pane.",
             config.font_family.clone(),
         ),
+        Row::switch(
+            "font_ligatures",
+            "Ligatures",
+            "Draw pairs such as -> and != as one glyph, in fonts that have them. Each character keeps its own cell.",
+            config.font_ligatures,
+        ),
         Row::field(
             "ui_font_family",
             "Interface font",

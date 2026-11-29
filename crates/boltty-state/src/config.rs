@@ -46,6 +46,8 @@ pub struct Config {
     /// The status line at the bottom of the window.
     pub status_line: bool,
     pub font_family: String,
+    /// Programming ligatures (`->`, `!=` drawn as one glyph) in the terminal, for fonts that have them; off by default.
+    pub font_ligatures: bool,
     pub ui_font_family: String,
     /// Saved command history (the server's SQLite file).
     pub history: bool,
@@ -277,6 +279,7 @@ impl Default for Config {
             line_input_programs: Vec::new(),
             status_line: true,
             font_family: "JetBrains Mono".into(),
+            font_ligatures: false,
             ui_font_family: "Inter".into(),
             history: true,
             history_days: 90,
@@ -538,6 +541,9 @@ impl Config {
                     let dir = PathBuf::from(value.as_str().ok_or("compose_dictionary_dir must be a string")?);
                     if !dir.is_absolute() { return Err("compose_dictionary_dir must be absolute".into()); }
                     config.compose_dictionary_dir = dir;
+                }
+                "font_ligatures" => {
+                    config.font_ligatures = value.as_bool().ok_or("font_ligatures must be true or false")?;
                 }
                 "osc52_write" => {
                     config.osc52_write = value.as_bool().ok_or("osc52_write must be a boolean")?;
@@ -809,6 +815,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("status_line", Text("show"), Choices(&["show", "hide"])),
         SettingDefault { also: &["font_size_pt"], window: true, ..setting("font_size", Whole(16), Range::Number(8.0, 32.0)) },
         SettingDefault { window: true, ..setting("font_family", Text("JetBrains Mono"), Free) },
+        setting("font_ligatures", Bool(false), Free),
         SettingDefault { window: true, ..setting("ui_font_family", Text("Inter"), Free) },
         setting("cell_width_scale", Number(1.0), Range::Number(1.0, 2.0)),
         SettingDefault { window: true, ..setting("cell_height_scale", Number(1.2), Range::Number(1.0, 2.0)) },

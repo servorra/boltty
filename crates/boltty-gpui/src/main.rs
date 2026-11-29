@@ -88,6 +88,9 @@ const DEFAULT_SIZE: (f32, f32) = (1240.0, 760.0);
 /// The bundled fonts (SIL Open Font License 1.1, assets/fonts/OFL-JetBrainsMono.txt, OFL-Geist.txt and OFL-Inter.txt):
 /// the terminal fonts a config may name, and Inter for the interface, so neither falls back to whatever the system
 /// has; and Nerd Fonts' symbols (assets/fonts/LICENSE-NerdFonts.txt, NOTICE), so icons draw with any terminal font.
+/// Maple Mono's places in [`FONTS`], which the planted `coding-font-dropped` leaves out.
+const MAPLE_FACES: std::ops::Range<usize> = 21..25;
+
 const FONTS: [&[u8]; 33] = [
     include_bytes!("../../../assets/fonts/GeistMono-Regular.ttf"),
     include_bytes!("../../../assets/fonts/GeistMono-Medium.ttf"),
@@ -111,6 +114,7 @@ const FONTS: [&[u8]; 33] = [
     include_bytes!("../../../assets/fonts/MonaspaceNeon-Bold.otf"),
     include_bytes!("../../../assets/fonts/MonaspaceNeon-Italic.otf"),
     include_bytes!("../../../assets/fonts/MonaspaceNeon-BoldItalic.otf"),
+    // MAPLE_FACES: these four.
     include_bytes!("../../../assets/fonts/MapleMono-Regular.ttf"),
     include_bytes!("../../../assets/fonts/MapleMono-Bold.ttf"),
     include_bytes!("../../../assets/fonts/MapleMono-Italic.ttf"),
@@ -173,7 +177,12 @@ fn parse_arguments() -> Result<Arguments, String> {
             }
             // Every Settings row's default as one JSON object {key: default}, the values Reset goes back to.
             "--print-defaults" => {
-                println!("{}", serde_json::Value::Object(boltty::config::defaults_json()));
+                let mut defaults = boltty::config::defaults_json();
+                // The planted `ligatures-default-on`: the table says the setting is on.
+                if control_record::Faults::from_environment().ligatures_default_on() {
+                    defaults.insert("font_ligatures".into(), serde_json::Value::Bool(true));
+                }
+                println!("{}", serde_json::Value::Object(defaults));
                 std::process::exit(0);
             }
             flag if args.overrides.parse_flag(flag) => {}
@@ -316,6 +325,7 @@ fn text_settings(config: &Config, is_set: &dyn Fn(&str) -> bool) -> TextSettings
         family: if named { config.font_family.into() } else { SharedString::default() },
         fallbacks: Arc::default(),
         glyph_fallback: true,
+        ligatures: config.font_ligatures,
         size: config.font_size,
         line_height: config.cell_height_scale,
         width_scale: config.cell_width_scale,
@@ -446,8 +456,17 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     }
     // Grayscale anti-aliasing, as today's window draws text: sub-pixel colour fringes would tint every glyph edge.
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
+    let dropped_maple = crate::control_record::Faults::from_environment().coding_font_dropped();
     cx.text_system()
-        .add_fonts(FONTS.iter().map(|bytes| Cow::Borrowed(*bytes)).collect())
+        .add_fonts(
+            FONTS
+                .iter()
+                .enumerate()
+                // The planted `coding-font-dropped` leaves Maple Mono's four faces out.
+                .filter(|(place, _)| !(dropped_maple && MAPLE_FACES.contains(place)))
+                .map(|(_, bytes)| Cow::Borrowed(*bytes))
+                .collect(),
+        )
         .map_err(|e| format!("loading the bundled fonts: {e}"))?;
     let named = settings_names(args.config.as_deref());
     let text = text_settings(&config, &|name| named.iter().any(|set| set == name));

@@ -8,7 +8,16 @@
 use std::process::{Command, Stdio};
 
 /// The fonts the window carries itself (assets/fonts), offered whether or not fontconfig knows them.
-const BUNDLED: [&str; 2] = ["Geist Mono", "JetBrains Mono"];
+const BUNDLED: [&str; 8] = [
+    "Geist Mono",
+    "JetBrains Mono",
+    "Fira Code",
+    "Cascadia Code",
+    "Monaspace Neon",
+    "Maple Mono",
+    "IBM Plex Mono",
+    "Iosevka",
+];
 /// fontconfig's pattern for monospace text fonts, and the one property printed per font.
 const PATTERN: &str = ":spacing=mono:color=false:lang=en";
 
@@ -26,6 +35,12 @@ pub fn monospace_families() -> Vec<String> {
     families(&listed)
 }
 
+/// The bundled families, less Maple Mono under the planted `coding-font-dropped` (which leaves its faces out).
+fn bundled() -> impl Iterator<Item = &'static str> {
+    let dropped = crate::control_record::Faults::from_environment().coding_font_dropped();
+    BUNDLED.into_iter().filter(move |family| !(dropped && *family == "Maple Mono"))
+}
+
 /// The families in fc-list's output (one font per line, its family names separated by commas: the first is the
 /// family's own name), with the bundled fonts, sorted and without repeats.
 fn families(listed: &str) -> Vec<String> {
@@ -35,7 +50,7 @@ fn families(listed: &str) -> Vec<String> {
         .map(str::trim)
         .filter(|family| !family.is_empty())
         .map(str::to_owned)
-        .chain(BUNDLED.iter().map(|family| (*family).to_owned()))
+        .chain(bundled().map(|family| family.to_owned()))
         .collect();
     families.sort_by_key(|family| family.to_lowercase());
     families.dedup();
@@ -53,16 +68,34 @@ mod tests {
             families(listed),
             [
                 "Adwaita Mono",
+                "Cascadia Code",
+                "Fira Code",
                 "Geist Mono",
                 "iA Writer Mono S",
+                "IBM Plex Mono",
+                "Iosevka",
                 "JetBrains Mono",
                 "Liberation Mono",
+                "Maple Mono",
+                "Monaspace Neon",
             ]
         );
     }
 
     #[test]
     fn without_fontconfig_the_bundled_fonts_remain() {
-        assert_eq!(families(""), ["Geist Mono", "JetBrains Mono"]);
+        assert_eq!(
+            families(""),
+            [
+                "Cascadia Code",
+                "Fira Code",
+                "Geist Mono",
+                "IBM Plex Mono",
+                "Iosevka",
+                "JetBrains Mono",
+                "Maple Mono",
+                "Monaspace Neon",
+            ]
+        );
     }
 }

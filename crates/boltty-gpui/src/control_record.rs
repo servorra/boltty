@@ -249,6 +249,12 @@ pub enum Faults {
     NoReload,
     SaveOverConflict,
     SettingsRowLies,
+    CodingFontDropped,
+    LigaturesAlways,
+    LigaturesNever,
+    LigatureCursorCluster,
+    LigatureSelectionCluster,
+    LigaturesDefaultOn,
     ResetKeepsValue,
     ResetShownAtDefault,
     PageResetClearsModels,
@@ -461,6 +467,12 @@ impl Faults {
             "no-reload" => Self::NoReload,
             "save-over-conflict" => Self::SaveOverConflict,
             "settings-row-lies" => Self::SettingsRowLies,
+            "coding-font-dropped" => Self::CodingFontDropped,
+            "ligatures-always" => Self::LigaturesAlways,
+            "ligatures-never" => Self::LigaturesNever,
+            "ligature-cursor-cluster" => Self::LigatureCursorCluster,
+            "ligature-selection-cluster" => Self::LigatureSelectionCluster,
+            "ligatures-default-on" => Self::LigaturesDefaultOn,
             "reset-keeps-value" => Self::ResetKeepsValue,
             "reset-shown-at-default" => Self::ResetShownAtDefault,
             "page-reset-clears-models" => Self::PageResetClearsModels,
@@ -1411,6 +1423,36 @@ impl Faults {
     /// A Settings > Editor language server row says found for a command that is not on PATH.
     pub fn settings_row_lies(self) -> bool {
         self == Self::SettingsRowLies
+    }
+
+    /// Maple Mono is left out of the bundled fonts.
+    pub fn coding_font_dropped(self) -> bool {
+        self == Self::CodingFontDropped
+    }
+
+    /// Ligatures are drawn with font_ligatures off.
+    pub fn ligatures_always(self) -> bool {
+        self == Self::LigaturesAlways
+    }
+
+    /// Ligatures are not drawn with font_ligatures on.
+    pub fn ligatures_never(self) -> bool {
+        self == Self::LigaturesNever
+    }
+
+    /// The block cursor covers a whole ligature.
+    pub fn ligature_cursor_cluster(self) -> bool {
+        self == Self::LigatureCursorCluster
+    }
+
+    /// A selection inside a ligature takes the whole ligature.
+    pub fn ligature_selection_cluster(self) -> bool {
+        self == Self::LigatureSelectionCluster
+    }
+
+    /// The defaults table says font_ligatures is on.
+    pub fn ligatures_default_on(self) -> bool {
+        self == Self::LigaturesDefaultOn
     }
 
     /// A row's Reset to default writes the value it shows instead of taking the key out of the file.
