@@ -6,6 +6,8 @@ mod agent;
 mod agent_session;
 #[path = "ai_help.rs"]
 mod ai_help;
+#[path = "agent_events.rs"]
+mod agent_events;
 #[path = "events.rs"]
 mod events;
 #[path = "masking.rs"]
@@ -133,6 +135,9 @@ pub(crate) struct Command {
     safe_terminal: Arc<Mutex<Terminal>>,
     /// Started by the window's owner connection: its pane closes when it ends, as in Ptyxis.
     owner: bool,
+    /// The agent tool this command was started as (the first command after `agent_tool_set` marked its pane):
+    /// its end is an agent event.
+    watched: Option<String>,
 }
 impl Command {
     fn new(id: String, tab_id: String, tab: &Tab, owner: bool) -> Result<Self, CoreError> {
@@ -158,6 +163,11 @@ impl Command {
             allowed: tab.allowed.clone(),
             safe_terminal: tab.safe_terminal.clone(),
             owner,
+            watched: if tab.tool_armed.swap(false, Ordering::AcqRel) {
+                tab.agent_tool.lock().unwrap().clone()
+            } else {
+                None
+            },
         })
     }
     fn append_safe(&self, s: &mut ResultState, bytes: &[u8]) {
@@ -196,6 +206,10 @@ impl Command {
         s.signal = signal;
         self.completion(&mut s);
         self.changed.notify_all();
+        drop(s);
+        if let Some(agent) = &self.watched {
+            agent_events::tool_command_ended(&self.safety, &self.tab_id, agent, code, signal);
+        }
     }
     pub fn failed(&self, message: String) {
         self.state.lock().unwrap().failure = Some(message);
@@ -242,6 +256,8 @@ pub(crate) struct Tab {
     agent: Mutex<Option<Arc<agent_session::AgentSession>>>,
     /// The pane's AI help conversation, shared by Ask and the help panel.
     ai: Mutex<ai_help::Conversation>,
+    /// `agent_tool_set` marked the pane: the next command started in it is the agent tool, watched for its end.
+    tool_armed: AtomicBool,
 }
 impl Tab {
     fn new(
@@ -275,6 +291,7 @@ impl Tab {
             actions: Mutex::new(actions::ActionState::default()),
             last_actor: Mutex::new("you".into()),
             agent_tool: Mutex::new(None),
+            tool_armed: AtomicBool::new(false),
             agent: Mutex::new(None),
             ai: Mutex::new(ai_help::Conversation::default()),
         }
@@ -923,6 +940,7 @@ impl Engine {
                     return Err(invalid("name must be 1-256 bytes without control characters"));
                 }
                 *tab.agent_tool.lock().unwrap() = Some(name.to_owned());
+                tab.tool_armed.store(true, Ordering::Release);
                 self.0.1.window_signal.notify();
                 Ok(json!({}))
             }

@@ -1255,7 +1255,10 @@ impl Editor {
         } else {
             self.options.tab_size.max(1)
         };
-        let keep: String = before.chars().take(before.chars().count().saturating_sub(width)).collect();
+        let keep: String = before
+            .chars()
+            .take(before.chars().count().saturating_sub(width))
+            .collect();
         Some(Edit {
             range: start..sel.head,
             text: format!("{keep}{c}"),
@@ -1281,8 +1284,7 @@ impl Editor {
             // One level more after a line that opens a block: a bracket, or a colon in Python and YAML.
             let before = ed.slice(ed.line_start(line)..sel.start());
             let before = before.trim_end();
-            let opens = before.ends_with(['{', '(', '['])
-                || (colon_opens && before.ends_with(':'));
+            let opens = before.ends_with(['{', '(', '[']) || (colon_opens && before.ends_with(':'));
             let extra = if opens { unit.as_str() } else { "" };
             let text = format!("{newline}{indent}{extra}");
             let caret = text.chars().count();

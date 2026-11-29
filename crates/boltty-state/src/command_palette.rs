@@ -59,6 +59,7 @@ pub struct Context {
 /// left out (it would only close the palette), and so are the actions listed above with commands of their own.
 const SHORTCUT_COMMANDS: &[(Action, &str, bool)] = &[
     (Action::NextTab, "Next session", false),
+    (Action::SwitchProject, "Switch project", false),
     (Action::FocusLeft, "Pane to the left", false),
     (Action::FocusRight, "Pane to the right", false),
     (Action::FocusUp, "Pane above", false),
@@ -102,7 +103,12 @@ fn commands(context: &Context) -> Vec<Entry> {
             Command::ToggleToolsPanel,
         ),
         Entry {
-            label: if context.side_tabs { "Switch to top tabs" } else { "Switch to side tabs" }.to_owned(),
+            label: if context.side_tabs {
+                "Switch to top tabs"
+            } else {
+                "Switch to side tabs"
+            }
+            .to_owned(),
             keys: None,
             command: Command::ToggleSideTabs,
         },
@@ -248,6 +254,7 @@ mod tests {
                 "Switch to side tabs",
                 "Settings",
                 "Next session",
+                "Switch project",
                 "Pane to the left",
                 "Pane to the right",
                 "Pane above",
@@ -263,6 +270,8 @@ mod tests {
                 "Block cards",
                 "Window controls",
                 "Start an agent",
+                "Ask for a command",
+                "Help panel",
                 "Pane agent access",
                 "Stop agents",
                 "Go to lotus"
@@ -298,7 +307,8 @@ mod tests {
     #[test]
     fn word_starts_come_before_letters_inside_and_ties_keep_the_list_order() {
         // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "to"/"the", "text" and "to" start words;
-        // "split", "settings", "next", "paste", "reset", "controls", "start", "agent" and "stop" only hold one.
+        // "split", "settings", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent" and "stop"
+        // only hold one.
         assert_eq!(
             labels(&two_tabs(), "t"),
             [
@@ -314,6 +324,7 @@ mod tests {
                 "Split down",
                 "Settings",
                 "Next session",
+                "Switch project",
                 "Paste",
                 "Reset zoom",
                 "Window controls",
@@ -335,6 +346,7 @@ mod tests {
                 "Pane to the right",
                 "Pane above",
                 "Pane below",
+                "Help panel",
                 "Pane agent access",
                 "Run \u{201c}NE\u{201d} in boltty \u{b7} pane 1"
             ]
@@ -353,7 +365,10 @@ mod tests {
             side_tabs: true,
             ..top
         };
-        assert_eq!(labels(&side, "switch"), ["Switch to top tabs"]);
+        assert_eq!(
+            labels(&side, "switch"),
+            ["Switch to top tabs", "Switch project"]
+        );
         assert_eq!(labels(&side, "side"), Vec::<String>::new());
     }
 
@@ -423,6 +438,7 @@ mod tests {
                 None,
                 Some("Ctrl+,"),
                 Some("Ctrl+Tab"),
+                Some("Ctrl+Alt+P"),
                 Some("Ctrl+Alt+Left"),
                 Some("Ctrl+Alt+Right"),
                 Some("Ctrl+Alt+Up"),
@@ -438,6 +454,8 @@ mod tests {
                 Some("Ctrl+Shift+F6"),
                 Some("Ctrl+F6"),
                 Some("Ctrl+Shift+G"),
+                Some("Ctrl+Shift+K"),
+                Some("Ctrl+Shift+H"),
                 Some("Ctrl+Shift+A"),
                 Some("Ctrl+Shift+Escape"),
                 None

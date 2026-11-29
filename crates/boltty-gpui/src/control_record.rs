@@ -240,6 +240,15 @@ pub enum Faults {
     DefaultIgnoresFontconfig,
     MissingFontNoFallback,
     BundledSymbolsDropped,
+    HunkBandMissing,
+    ReviewNotOffered,
+    EnterInTextAccepts,
+    RejectWritesDisk,
+    StaleAccepts,
+    PostaiReview,
+    NoReload,
+    SaveOverConflict,
+    SettingsRowLies,
     ResetKeepsValue,
     ResetShownAtDefault,
     PageResetClearsModels,
@@ -251,6 +260,16 @@ pub enum Faults {
     TestConnectionNoList,
     PostaiAiPage,
     TimeoutIgnoresConfig,
+    GroupByName,
+    TreeIgnoresProject,
+    SwitchFirstTab,
+    FoldedHidesNeeds,
+    OffStillFilters,
+    LabelRaw,
+    TabStuckInGroup,
+    PathClickNoCtrl,
+    PathCwdGuess,
+    OutsideWritable,
 }
 
 impl Faults {
@@ -276,6 +295,16 @@ impl Faults {
             "comments-old-grey" => Self::CommentsOldGrey,
             "side-width" => Self::SideWidth,
             "tab-switch-unsaved" => Self::TabSwitchUnsaved,
+            "group-by-name" => Self::GroupByName,
+            "tree-ignores-project" => Self::TreeIgnoresProject,
+            "switch-first-tab" => Self::SwitchFirstTab,
+            "folded-hides-needs" => Self::FoldedHidesNeeds,
+            "off-still-filters" => Self::OffStillFilters,
+            "label-raw" => Self::LabelRaw,
+            "tab-stuck-in-group" => Self::TabStuckInGroup,
+            "path-click-no-ctrl" => Self::PathClickNoCtrl,
+            "path-cwd-guess" => Self::PathCwdGuess,
+            "outside-writable" => Self::OutsideWritable,
             "settings-button-dead" => Self::SettingsButtonDead,
             "post-ai-ignored" => Self::PostAiIgnored,
             "status-line-not-live" => Self::StatusLineNotLive,
@@ -423,6 +452,15 @@ impl Faults {
             "default-ignores-fontconfig" => Self::DefaultIgnoresFontconfig,
             "missing-font-no-fallback" => Self::MissingFontNoFallback,
             "bundled-symbols-dropped" => Self::BundledSymbolsDropped,
+            "hunk-band-missing" => Self::HunkBandMissing,
+            "review-not-offered" => Self::ReviewNotOffered,
+            "enter-in-text-accepts" => Self::EnterInTextAccepts,
+            "reject-writes-disk" => Self::RejectWritesDisk,
+            "stale-accepts" => Self::StaleAccepts,
+            "postai-review" => Self::PostaiReview,
+            "no-reload" => Self::NoReload,
+            "save-over-conflict" => Self::SaveOverConflict,
+            "settings-row-lies" => Self::SettingsRowLies,
             "reset-keeps-value" => Self::ResetKeepsValue,
             "reset-shown-at-default" => Self::ResetShownAtDefault,
             "page-reset-clears-models" => Self::PageResetClearsModels,
@@ -546,6 +584,56 @@ impl Faults {
     /// The palette's tab switch that switches the window but writes nothing to the settings file.
     pub fn tab_switch_unsaved(self) -> bool {
         self == Self::TabSwitchUnsaved
+    }
+
+    /// Projects keyed by their folder's name, so two repositories of one name share a group.
+    pub fn group_by_name(self) -> bool {
+        self == Self::GroupByName
+    }
+
+    /// The Files tree rooted at the focused pane's folder even when grouping per project.
+    pub fn tree_ignores_project(self) -> bool {
+        self == Self::TreeIgnoresProject
+    }
+
+    /// Choosing a project in the switcher focuses its first tab, not its last-focused one.
+    pub fn switch_first_tab(self) -> bool {
+        self == Self::SwitchFirstTab
+    }
+
+    /// A folded project's group counts no pane as needing you.
+    pub fn folded_hides_needs(self) -> bool {
+        self == Self::FoldedHidesNeeds
+    }
+
+    /// With grouping off the side tabs still draw only the active project's rows.
+    pub fn off_still_filters(self) -> bool {
+        self == Self::OffStillFilters
+    }
+
+    /// Project labels drawn and recorded without escaping.
+    pub fn label_raw(self) -> bool {
+        self == Self::LabelRaw
+    }
+
+    /// A tab keeps the project it was first seen in after its pane changes folder.
+    pub fn tab_stuck_in_group(self) -> bool {
+        self == Self::TabStuckInGroup
+    }
+
+    /// A plain click on a `path:line` opens it, as Ctrl+click does.
+    pub fn path_click_no_ctrl(self) -> bool {
+        self == Self::PathClickNoCtrl
+    }
+
+    /// A relative `path:line` in a pane whose folder is unknown is resolved against the window's own folder.
+    pub fn path_cwd_guess(self) -> bool {
+        self == Self::PathCwdGuess
+    }
+
+    /// A file outside the pane's project opens for editing like any other.
+    pub fn outside_writable(self) -> bool {
+        self == Self::OutsideWritable
     }
 
     /// The title bar's Settings button that draws as always but does nothing when clicked.
@@ -1278,6 +1366,51 @@ impl Faults {
     /// The bundled Nerd Fonts symbols are left out of the fallback faces.
     pub fn bundled_symbols_dropped(self) -> bool {
         self == Self::BundledSymbolsDropped
+    }
+
+    /// A hunk under review gets no band.
+    pub fn hunk_band_missing(self) -> bool {
+        self == Self::HunkBandMissing
+    }
+
+    /// The agent's pane never offers Review N changes.
+    pub fn review_not_offered(self) -> bool {
+        self == Self::ReviewNotOffered
+    }
+
+    /// Enter while the text has the keyboard accepts the first waiting hunk.
+    pub fn enter_in_text_accepts(self) -> bool {
+        self == Self::EnterInTextAccepts
+    }
+
+    /// Rejecting a hunk of an edit already on disk writes the old lines to the file at once.
+    pub fn reject_writes_disk(self) -> bool {
+        self == Self::RejectWritesDisk
+    }
+
+    /// A stale hunk's Accept stays enabled and applies it.
+    pub fn stale_accepts(self) -> bool {
+        self == Self::StaleAccepts
+    }
+
+    /// Post-AI mode keeps the review bar and the hunk bands.
+    pub fn postai_review(self) -> bool {
+        self == Self::PostaiReview
+    }
+
+    /// A clean file changed on disk is not reloaded.
+    pub fn no_reload(self) -> bool {
+        self == Self::NoReload
+    }
+
+    /// After Keep mine, a save writes over the other writer's bytes.
+    pub fn save_over_conflict(self) -> bool {
+        self == Self::SaveOverConflict
+    }
+
+    /// A Settings > Editor language server row says found for a command that is not on PATH.
+    pub fn settings_row_lies(self) -> bool {
+        self == Self::SettingsRowLies
     }
 
     /// A row's Reset to default writes the value it shows instead of taking the key out of the file.

@@ -31,7 +31,7 @@ Expected results, fixed before the run (seconds are the longest wait). A glyph i
 20 ink pixels and is not drawn as the .notdef box every face draws for a character it lacks, the shape of the U+F0000
 cell (same shape: ink cropped to its bounding box the same size within 1 px and overlapping with intersection over
 union above 0.6).
-  F1 nerd-glyph   window A (font_family "JetBrains Mono", monospace -> DejaVu Sans Mono): U+F31A and U+E0B0 are
+  F1 nerd-glyph   window A (font_family "JetBrains Mono", monospace -> JetBrains Mono): U+F31A and U+E0B0 are
                   drawn, from the bundled symbols font and JetBrains Mono, though fontconfig holds no Nerd Font; the
                   U+F0000 cell has ink (the box shows).
   F2 cell-fit     window A: the ink of U+F31A and U+E0B0 lies within their own cell: columns 1, 2, 4 and 5 of that
@@ -45,7 +45,10 @@ union above 0.6).
                   line's notice (landmark "notice") holds exactly `font_family "No Such Mono Gate" is not installed,
                   so the terminal uses JetBrains Mono; install that font, or choose an installed one in Settings >
                   Appearance`; font_family "JetBrains Mono"; and U+F31A is drawn (the fallback works).
-  F6 fontconfig   window A: U+265E is drawn (found through fontconfig, from DejaVu Sans Mono). Window E (font_family
+  F6 fontconfig   window A: U+265E is drawn (found through fontconfig, from DejaVu Sans Mono). Window A's monospace
+                  is its primary face, so the system monospace adds no face to the fallback list and DejaVu Sans Mono
+                  (installed, but neither the primary nor the monospace) can only come through fontconfig's per-glyph
+                  lookup. Window E (font_family
                   "DejaVu Sans Mono", a fontconfig holding DejaVu Sans Mono alone): U+F31A is still drawn, by the
                   bundled symbols font alone.
   F7 notice       NOTICE's bundled fonts list has an entry naming "Symbols Nerd Font Mono" and "Nerd Fonts", the
@@ -391,7 +394,7 @@ def main():
     knight = []
     if any(n in chosen for n in ("F1", "F2", "F3", "F6")):
         def a():
-            knight.extend(window("JetBrains Mono", "DejaVu Sans Mono", window_a) or [])
+            knight.extend(window("JetBrains Mono", "JetBrains Mono", window_a) or [])
             knight.append(None)
         guarded([n for n in ("F1", "F2", "F3", "F6") if n in chosen], a)
     if "F6" in chosen and "F6" not in results:

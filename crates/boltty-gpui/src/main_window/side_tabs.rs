@@ -1,17 +1,22 @@
 //! The side tabs (config `tab_style` vertical): a column on the window's left, under the title bar, listing every tab
-//! as a row with its program's mark, a badge for its state, its title and its git branch or folder, grouped under the
-//! name of the repository each tab's folder is in (`tab_groups` project). A filter field and a new-tab button head
-//! the column; the title bar's first button folds it into a rail of icons. In the horizontal style the same states
-//! show as a dot before each top tab's title.
+//! as a row with its program's mark, a badge for its state, its title and its git branch or folder.
+//!
+//! Grouped per project (`tab_groups` project), a tab belongs to the project of its focused pane's folder now (the git
+//! work tree, keyed by its top folder's path, see `boltty_state::project`), and follows the pane when it changes
+//! folder. Every project has a header with its label and counts; only the active tab's project shows its rows, the
+//! others are folded to their header, which counts the tabs that need you. Tabs in no project are grouped as Other,
+//! last. With grouping off every tab is one list. A filter field and a new-tab button head the column; the title
+//! bar's first button folds it into a rail of icons. In the horizontal style the same states show as a dot before
+//! each top tab's title.
 //!
 //! What a row shows comes from the window's once-a-second look at the server ([`read_pane_look`]: one
 //! `terminal_info` and one `input_state` per tab's focused pane) and from the pane's own command blocks. Titles,
-//! branches, folders and program names come from the file system and from programs, so every piece of them is
-//! escaped ([`escape`]) before it is drawn or recorded.
+//! branches, folders, project labels and program names come from the file system and from programs, so every piece
+//! of them is escaped ([`escape`]) before it is drawn or recorded.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    path::Path,
+    collections::{BTreeSet, HashMap},
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -38,8 +43,8 @@ const FIRST_ROW_ID: u32 = 7000;
 const FIRST_CLOSE_ID: u32 = 8000;
 const ROWS: Group = Group::vertical("side-tabs");
 const FILTER_PLACEHOLDER: &str = "Filter tabs";
-/// The group of tabs whose folder is in no repository; it always comes last.
-const OTHER_GROUP: &str = "Other";
+/// The group of tabs whose folder is in no project; it always comes last.
+pub(super) const OTHER_GROUP: &str = "Other";
 /// The mark of the tool named pi.
 const PI_MARK: &str = "\u{03c0}";
 /// A row's mark when its pane runs no agent.
@@ -65,6 +70,27 @@ pub(super) struct SideTabs {
     /// When the badges' animation started, and the timer that draws its next step.
     epoch: Instant,
     step: Option<Task<()>>,
+    /// The pane last seen focused in the active tab, and for each pane when it last became that (a running count),
+    /// so the project switcher can bring back a project's last-focused tab.
+    active_pane: Option<String>,
+    activations: HashMap<String, u64>,
+    activation: u64,
+    /// The first project each pane was seen in (for the planted fault `tab-stuck-in-group`).
+    first_project: HashMap<String, PathBuf>,
+    /// What is typed in the open project switcher's filter.
+    pub(super) switch_filter: String,
+}
+
+/// One project's group in the side column, in the order drawn: projects in the order of their first tab, Other last.
+pub(super) struct Section {
+    /// The project's top folder; None for Other.
+    pub(super) key: Option<PathBuf>,
+    /// The label as drawn and recorded: the project's label escaped, or "Other".
+    pub(super) label: String,
+    /// The project's tabs, in tab order.
+    pub(super) tabs: Vec<usize>,
+    /// How many of its tabs need you.
+    pub(super) needs_you: usize,
 }
 
 impl SideTabs {
@@ -79,6 +105,11 @@ impl SideTabs {
             most_groups: 0,
             epoch: Instant::now(),
             step: None,
+            active_pane: None,
+            activations: HashMap::new(),
+            activation: 0,
+            first_project: HashMap::new(),
+            switch_filter: String::new(),
         }
     }
 }
@@ -90,8 +121,8 @@ pub(super) struct PaneLook {
     sub: String,
     /// Whether `sub` is a branch.
     branch: bool,
-    /// The name of the repository the folder is in; None outside any repository. Escaped.
-    repository: Option<String>,
+    /// The project the folder is in (its work tree's canonical top folder); None outside any.
+    project: Option<PathBuf>,
     /// The foreground program, when the server could tell.
     program: Option<String>,
     /// The foreground program is the pane's shell (or unknown).
@@ -123,16 +154,6 @@ pub(super) fn escape(text: &str) -> String {
         .collect()
 }
 
-/// The name of the repository holding `dir`: the folder whose `.git` (a folder, or a worktree's file) is found first
-/// going up, as `git rev-parse --show-toplevel` finds it.
-fn repository_name(dir: &Path) -> Option<String> {
-    dir.ancestors()
-        .take(64)
-        .find(|folder| folder.join(".git").exists())
-        .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned())
-}
-
 /// The pane's look for the side column, from its `terminal_info` reply (asked once for the chips and the column)
 /// and one `input_state` request.
 pub(super) fn read_pane_look(
@@ -151,8 +172,8 @@ pub(super) fn read_pane_look(
         None if cwd.is_empty() => String::new(),
         None => home_short(cwd, home),
     };
-    let repository = (!cwd.is_empty())
-        .then(|| repository_name(Path::new(cwd)))
+    let project = (!cwd.is_empty())
+        .then(|| boltty_state::project::project_of(Path::new(cwd)))
         .flatten();
     let program = info["program"].as_str().map(str::to_owned);
     let shell_name = info["exe"]
@@ -166,7 +187,7 @@ pub(super) fn read_pane_look(
     PaneLook {
         sub: escape(&sub),
         branch: branch.is_some(),
-        repository: repository.as_deref().map(escape),
+        project,
         program,
         at_shell,
         input: input
@@ -319,7 +340,7 @@ struct Row {
     title: String,
     sub: String,
     branch: bool,
-    /// The group name shown over the row, `Other` outside a repository; None with tab_groups none.
+    /// The label of the row's project group, `Other` outside any project; None with tab_groups none.
     group: Option<String>,
     mark: String,
     agent: bool,
@@ -340,39 +361,123 @@ impl Row {
     }
 }
 
-/// The rows in the order drawn, each with the group it opens when it is its group's first: groups in the order of
-/// their first tab, `Other` last, tabs in tab order inside a group.
-fn arrange(rows: Vec<Row>, grouped: bool) -> Vec<(Option<String>, Row)> {
-    if !grouped {
-        return rows.into_iter().map(|row| (None, row)).collect();
-    }
-    let mut order: Vec<String> = Vec::new();
-    for row in &rows {
-        let name = row.group.clone().unwrap_or_default();
-        if name != OTHER_GROUP && !order.contains(&name) {
-            order.push(name);
+/// The tabs grouped per project, in the order drawn: projects in the order of their first tab and Other (key None)
+/// last, tabs in tab order inside each. `projects` holds each tab's project, by tab index.
+fn sections_of(projects: &[Option<PathBuf>]) -> Vec<(Option<PathBuf>, Vec<usize>)> {
+    let mut sections: Vec<(Option<PathBuf>, Vec<usize>)> = Vec::new();
+    for (tab, key) in projects.iter().enumerate() {
+        match sections.iter_mut().find(|(other, _)| other == key) {
+            Some((_, tabs)) => tabs.push(tab),
+            None => sections.push((key.clone(), vec![tab])),
         }
     }
-    order.push(OTHER_GROUP.into());
-    let mut by_group: BTreeMap<usize, Vec<Row>> = BTreeMap::new();
-    for row in rows {
-        let name = row.group.clone().unwrap_or_default();
-        let place = order
-            .iter()
-            .position(|group| *group == name)
-            .unwrap_or(order.len() - 1);
-        by_group.entry(place).or_default().push(row);
+    if let Some(place) = sections.iter().position(|(key, _)| key.is_none()) {
+        let other = sections.remove(place);
+        sections.push(other);
     }
-    let mut out = Vec::new();
-    for (place, rows) in by_group {
-        for (index, row) in rows.into_iter().enumerate() {
-            out.push(((index == 0).then(|| order[place].clone()), row));
-        }
-    }
-    out
+    sections
+}
+
+/// A row's fields in its `side-tab-row` landmark line, written alike for a row drawn and for one folded away.
+fn row_fields(row: &Row) -> Map<String, Value> {
+    let mut fields = Map::new();
+    fields.insert("tab".into(), json!(row.tab));
+    fields.insert("text".into(), json!(row.title));
+    fields.insert("sub".into(), json!(row.sub));
+    fields.insert("mark".into(), json!(row.mark));
+    fields.insert("agent".into(), json!(row.agent));
+    fields.insert("state".into(), json!(row.state.name()));
+    fields.insert("state_label".into(), json!(row.state.label()));
+    fields.insert("unread".into(), json!(row.unread));
+    fields.insert("group".into(), json!(row.group));
+    fields
 }
 
 impl MainWindow {
+    /// Whether tabs are grouped per project (`tab_groups` project).
+    pub(super) fn grouped(&self) -> bool {
+        self.tab_groups == TabGroups::Project
+    }
+
+    /// The project tab `index` belongs to: its focused pane's, as the last look found it; None outside any project.
+    /// The planted fault `group-by-name` keys projects by their folder's name, `tab-stuck-in-group` keeps the first
+    /// project the pane was seen in.
+    pub(super) fn tab_project(&self, index: usize) -> Option<PathBuf> {
+        let focus = &self.workspace.groups.get(index)?.focus;
+        let faults = self.kit.record().faults();
+        let mut project = self
+            .status
+            .side
+            .get(focus)
+            .and_then(|look| look.project.clone());
+        if faults.tab_stuck_in_group()
+            && let Some(first) = self.side.first_project.get(focus)
+        {
+            project = Some(first.clone());
+        }
+        if faults.group_by_name() {
+            return project.and_then(|root| root.file_name().map(PathBuf::from));
+        }
+        project
+    }
+
+    /// The window's projects as the side column groups them, with their labels and how many tabs need you.
+    pub(super) fn project_sections(&self, cx: &App) -> Vec<Section> {
+        let projects: Vec<Option<PathBuf>> = (0..self.workspace.groups.len())
+            .map(|index| self.tab_project(index))
+            .collect();
+        let sections = sections_of(&projects);
+        let roots: Vec<PathBuf> = sections.iter().filter_map(|(key, _)| key.clone()).collect();
+        let mut labels = boltty_state::project::labels(&roots).into_iter();
+        let raw = self.kit.record().faults().label_raw();
+        sections
+            .into_iter()
+            .map(|(key, tabs)| {
+                let label = match &key {
+                    Some(_) => {
+                        let label = labels.next().unwrap_or_default();
+                        if raw { label } else { escape(&label) }
+                    }
+                    None => OTHER_GROUP.to_owned(),
+                };
+                let needs_you = tabs
+                    .iter()
+                    .filter(|&&tab| self.tab_state(tab, cx) == RowState::Waiting)
+                    .count();
+                Section {
+                    key,
+                    label,
+                    tabs,
+                    needs_you,
+                }
+            })
+            .collect()
+    }
+
+    /// The active project's top folder while grouping per project; None with grouping off or in Other.
+    pub(super) fn active_project_root(&self) -> Option<PathBuf> {
+        self.grouped()
+            .then(|| self.tab_project(self.workspace.active))
+            .flatten()
+    }
+
+    /// The tab that choosing project `key` brings forward: the one whose focused pane was focused last (its first
+    /// tab under the planted fault `switch-first-tab`); None when no tab is in that project.
+    pub(super) fn project_tab(&self, key: &Option<PathBuf>) -> Option<usize> {
+        let tabs =
+            (0..self.workspace.groups.len()).filter(|&index| self.tab_project(index) == *key);
+        if self.kit.record().faults().switch_first_tab() {
+            return tabs.min();
+        }
+        tabs.max_by_key(|&index| {
+            let focus = &self.workspace.groups[index].focus;
+            (
+                self.side.activations.get(focus).copied().unwrap_or(0),
+                std::cmp::Reverse(index),
+            )
+        })
+    }
+
     /// Whether the window shows side tabs (`tab_style` vertical).
     pub(super) fn vertical(&self) -> bool {
         self.tab_style == boltty::config::TabStyle::Vertical
@@ -503,6 +608,26 @@ impl MainWindow {
                     self.side.seen.insert(id, pane.0.read(cx).outputs());
                 }
             }
+            if self.side.active_pane.as_deref() != Some(group.focus.as_str()) {
+                self.side.activation += 1;
+                self.side
+                    .activations
+                    .insert(group.focus.clone(), self.side.activation);
+                self.side.active_pane = Some(group.focus.clone());
+            }
+        }
+        for group in &self.workspace.groups {
+            if let Some(project) = self
+                .status
+                .side
+                .get(&group.focus)
+                .and_then(|look| look.project.clone())
+            {
+                self.side
+                    .first_project
+                    .entry(group.focus.clone())
+                    .or_insert(project);
+            }
         }
         self.agent_tabs_frame();
         self.side.unread_shown = self.unread_tabs(cx);
@@ -542,10 +667,8 @@ impl MainWindow {
     }
 
     /// Whether any drawn badge moves, and the window lets it: focused, with motion on.
-    fn side_animates(&self, rows: &[(Option<String>, Row)], window: &Window) -> bool {
-        self.kit.motion()
-            && window.is_window_active()
-            && rows.iter().any(|(_, row)| row.state.moves())
+    fn side_animates(&self, rows: &[&Row], window: &Window) -> bool {
+        self.kit.motion() && window.is_window_active() && rows.iter().any(|row| row.state.moves())
     }
 
     /// After a frame that drew a moving badge: the next spinner step is drawn a step's time later. Nothing is
@@ -573,10 +696,10 @@ impl MainWindow {
         }));
     }
 
-    /// The rows for the tabs, filtered, in the order drawn.
-    fn side_rows(&self, cx: &App) -> Vec<(Option<String>, Row)> {
-        let grouped = self.tab_groups == TabGroups::Project;
-        let rows = (0..self.workspace.groups.len())
+    /// A row for every tab, in tab order; `sections` (empty with grouping off) give each row its group's label.
+    fn side_rows(&self, sections: &[Section], cx: &App) -> Vec<Row> {
+        let grouped = self.grouped();
+        (0..self.workspace.groups.len())
             .map(|index| {
                 let focus = &self.workspace.groups[index].focus;
                 let look = self.status.side.get(focus).cloned().unwrap_or_default();
@@ -588,9 +711,10 @@ impl MainWindow {
                     tab: index,
                     title: self.tab_title(index),
                     group: grouped.then(|| {
-                        look.repository
-                            .clone()
-                            .unwrap_or_else(|| OTHER_GROUP.to_owned())
+                        sections
+                            .iter()
+                            .find(|section| section.tabs.contains(&index))
+                            .map_or_else(|| OTHER_GROUP.to_owned(), |section| section.label.clone())
                     }),
                     sub: look.sub.clone(),
                     branch: look.branch,
@@ -600,9 +724,94 @@ impl MainWindow {
                     unread: self.side.unread_shown.contains(&index),
                 }
             })
-            .filter(|row| row.matches(&self.side.filter))
-            .collect();
-        arrange(rows, grouped)
+            .collect()
+    }
+
+    /// What the column shows, in order: each project section (its index in `sections`, None with grouping off) with
+    /// the tabs drawn under it and the tabs folded away. Grouped, only the active tab's project shows its rows; with
+    /// grouping off every tab is drawn (only the active project's under the planted fault `off-still-filters`).
+    fn side_plan(&self, sections: &[Section]) -> Vec<(Option<usize>, Vec<usize>, Vec<usize>)> {
+        let active = self.tab_project(self.workspace.active);
+        if self.grouped() {
+            return sections
+                .iter()
+                .enumerate()
+                .map(|(place, section)| {
+                    let open = section.key == active;
+                    let (drawn, folded): (Vec<usize>, Vec<usize>) =
+                        section.tabs.iter().copied().partition(|_| open);
+                    (Some(place), drawn, folded)
+                })
+                .collect();
+        }
+        let filters = self.kit.record().faults().off_still_filters();
+        let (drawn, folded): (Vec<usize>, Vec<usize>) = (0..self.workspace.groups.len())
+            .partition(|&tab| !filters || self.tab_project(tab) == active);
+        vec![(None, drawn, folded)]
+    }
+
+    /// How many open editor tabs show a file of project `key` (None: Other).
+    fn project_editors(&self, key: &Option<PathBuf>, cx: &App) -> usize {
+        self.editor_files(cx)
+            .iter()
+            .filter(|file| file.parent().and_then(boltty_state::project::project_of) == *key)
+            .count()
+    }
+
+    /// A project's header: its label, and at the right how many of its tabs need you (folded, how many tabs it has
+    /// when none does). Its landmark carries the label and the project's counts.
+    fn side_group_head(&self, section: &Section, folded: bool, index: u32, cx: &App) -> AnyElement {
+        let colors = &self.colors;
+        let needs_you = if folded && self.kit.record().faults().folded_hides_needs() {
+            0
+        } else {
+            section.needs_you
+        };
+        let mut fields = Map::new();
+        fields.insert("project".into(), json!(section.label));
+        fields.insert("folded".into(), json!(folded));
+        fields.insert("terminals".into(), json!(section.tabs.len()));
+        fields.insert(
+            "editors".into(),
+            json!(self.project_editors(&section.key, cx)),
+        );
+        fields.insert("needs_you".into(), json!(needs_you));
+        let record = self.kit.record();
+        record.set_landmark_fields("side-tab-group", index, fields);
+        let count = if needs_you > 0 {
+            Some((format!("{needs_you} needs you"), colors.agent))
+        } else {
+            folded.then(|| (section.tabs.len().to_string(), colors.muted_foreground))
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(t::SPACE_4))
+            .px(px(t::SPACE_8))
+            .pt(px(t::SPACE_8))
+            .pb(px(t::SPACE_4))
+            .text_size(px(t::SIDE_GROUP_TEXT))
+            .text_color(paint(colors.muted_foreground, 1.0))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(section.label.clone()),
+            )
+            .children(count.map(|(text, ink)| {
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_color(paint(ink, 1.0))
+                    .child(text)
+            }))
+            .child(record.landmark_with_text("side-tab-group", index, section.label.clone()))
+            .into_any_element()
     }
 
     /// The side column, and whether one of its badges moves (so the window draws its next step).
@@ -611,8 +820,21 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, bool) {
-        let rows = self.side_rows(cx);
-        let animate = self.side_animates(&rows, window);
+        let sections = if self.grouped() {
+            self.project_sections(cx)
+        } else {
+            Vec::new()
+        };
+        let rows = self.side_rows(&sections, cx);
+        let plan = self.side_plan(&sections);
+        let filter = self.side.filter.clone();
+        let drawn: Vec<&Row> = plan
+            .iter()
+            .flat_map(|(_, drawn, _)| drawn.iter().map(|&tab| &rows[tab]))
+            .filter(|row| row.matches(&filter))
+            .collect();
+        let animate = self.side_animates(&drawn, window);
+        let active = self.tab_project(self.workspace.active);
         let folded = self.side_folded();
         let width = self.side_width();
         let pad_x = if folded {
@@ -634,31 +856,25 @@ impl MainWindow {
             .p(px(t::FOCUS_RING_WIDTH))
             .overflow_y_scroll();
         let (mut row_count, mut group_count) = (0_u32, 0_u32);
-        for (group, row) in &rows {
-            if let Some(name) = group.as_ref().filter(|_| !folded) {
-                list = list.child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .px(px(t::SPACE_8))
-                        .pt(px(t::SPACE_8))
-                        .pb(px(t::SPACE_4))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(t::SIDE_GROUP_TEXT))
-                        .text_color(paint(self.colors.muted_foreground, 1.0))
-                        .child(name.clone())
-                        .child(record.landmark_with_text(
-                            "side-tab-group",
-                            group_count,
-                            name.clone(),
-                        )),
-                );
+        for (section, shown, folded_away) in &plan {
+            if let Some(section) = section.map(|place| &sections[place]).filter(|_| !folded) {
+                let head = self.side_group_head(section, section.key != active, group_count, cx);
+                list = list.child(head);
                 group_count += 1;
             }
-            list = list.child(self.side_row(row, row_count, inner, animate, window, cx));
-            row_count += 1;
+            for row in shown.iter().map(|&tab| &rows[tab]) {
+                if !row.matches(&filter) {
+                    continue;
+                }
+                list = list.child(self.side_row(row, row_count, inner, animate, window, cx));
+                row_count += 1;
+            }
+            // A folded project's rows are written with an empty box, so the record still says where each tab is.
+            for row in folded_away.iter().map(|&tab| &rows[tab]) {
+                record.landmark_absent("side-tab-row", row_count);
+                record.set_landmark_fields("side-tab-row", row_count, row_fields(row));
+                row_count += 1;
+            }
         }
         for index in row_count..self.side.most_rows {
             record.landmark_absent("side-tab-row", index);
@@ -872,16 +1088,7 @@ impl MainWindow {
             });
             control = control.trailing(self.kit.build(SCREEN, close, window, cx));
         }
-        let mut fields = Map::new();
-        fields.insert("tab".into(), json!(index));
-        fields.insert("text".into(), json!(row.title));
-        fields.insert("sub".into(), json!(row.sub));
-        fields.insert("mark".into(), json!(row.mark));
-        fields.insert("agent".into(), json!(row.agent));
-        fields.insert("state".into(), json!(row.state.name()));
-        fields.insert("state_label".into(), json!(row.state.label()));
-        fields.insert("unread".into(), json!(row.unread));
-        fields.insert("group".into(), json!(row.group));
+        let fields = row_fields(row);
         div()
             .relative()
             .flex_none()
@@ -1154,18 +1361,17 @@ mod tests {
     }
 
     #[test]
-    fn groups_come_in_order_of_their_first_tab_with_other_last() {
-        let rows = vec![
-            row(0, OTHER_GROUP),
-            row(1, "alpha"),
-            row(2, "beta"),
-            row(3, "alpha"),
-        ];
-        let arranged = arrange(rows, true);
-        let heads: Vec<_> = arranged.iter().filter_map(|(g, _)| g.clone()).collect();
-        assert_eq!(heads, ["alpha", "beta", "Other"]);
-        let tabs: Vec<_> = arranged.iter().map(|(_, row)| row.tab).collect();
-        assert_eq!(tabs, [1, 3, 2, 0]);
+    fn sections_come_in_order_of_their_first_tab_with_other_last() {
+        let (alpha, beta) = (
+            Some(PathBuf::from("/s/alpha")),
+            Some(PathBuf::from("/s/beta")),
+        );
+        let sections = sections_of(&[None, alpha.clone(), beta.clone(), alpha.clone()]);
+        assert_eq!(
+            sections,
+            [(alpha, vec![1, 3]), (beta, vec![2]), (None, vec![0])]
+        );
+        assert!(sections_of(&[]).is_empty());
     }
 
     #[test]

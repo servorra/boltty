@@ -38,6 +38,9 @@ on `exit`; the project is editor_fixture.py's.
                   null when the client sends it back through workspace/executeCommand). After each didChange it
                   publishes one error for <root>/src/main.rs, LSP 1:4-1:7 (the editor's 2:5-2:8), "unknown name `bta`",
                   source "fake-lsp".
+  fixable         as basic, except that main.rs's diagnostics follow its open text: on didOpen of main.rs and after
+                  each didChange it publishes the one error above while the text's line 2 still holds `bta`, and an
+                  empty list once it does not.
   slow            as basic, each answer 3 s late. $/cancelRequest for a waiting request answers it at once with error
                   -32800 (RequestCancelled) and drops the late answer.
   crash           exits with status 101 on `initialized`.
@@ -63,7 +66,8 @@ on `exit`; the project is editor_fixture.py's.
 Requests the server sends wait up to 10 s for the answer and log it as a note "answer".
 
 Faults ($FAKE_LSP_FAULT), for check_fake_lsp.py to prove its checks: `log-drops-in` (messages read are not logged),
-`ignore-cancel` (a cancel is ignored; the late answer still comes).
+`ignore-cancel` (a cancel is ignored; the late answer still comes), `fixable-stale` (`fixable` keeps the error after
+the fix).
 """
 
 import argparse
@@ -83,6 +87,7 @@ import editor_fixture
 FAULT = os.environ.get("FAKE_LSP_FAULT", "")
 SCENARIOS = (
     "basic",
+    "fixable",
     "slow",
     "crash",
     "crash-on-hover",
@@ -282,6 +287,8 @@ class Server:
         elif method == "textDocument/didOpen":
             doc = params["textDocument"]
             self.docs[doc["uri"]] = doc["text"]
+            if self.scenario == "fixable" and doc["uri"] == path_uri(f"{self.root}/src/main.rs"):
+                self.publish_error()
         elif method == "textDocument/didChange":
             self.did_change(params)
         elif method == "textDocument/didClose":
@@ -459,20 +466,20 @@ class Server:
         self.publish_error()
 
     def publish_error(self):
-        self.notify(
-            "textDocument/publishDiagnostics",
-            {
-                "uri": path_uri(f"{self.root}/src/main.rs"),
-                "diagnostics": [
-                    {
-                        "range": DIAGNOSTIC_RANGE,
-                        "severity": 1,
-                        "source": "fake-lsp",
-                        "message": DIAGNOSTIC_MESSAGE,
-                    }
-                ],
-            },
-        )
+        """The one error in main.rs; in `fixable`, only while the open text's line 2 still holds `bta`."""
+        uri = path_uri(f"{self.root}/src/main.rs")
+        error = {
+            "range": DIAGNOSTIC_RANGE,
+            "severity": 1,
+            "source": "fake-lsp",
+            "message": DIAGNOSTIC_MESSAGE,
+        }
+        diagnostics = [error]
+        if self.scenario == "fixable" and FAULT != "fixable-stale":
+            lines = self.docs.get(uri, editor_fixture.FILES["src/main.rs"]).split("\n")
+            if len(lines) < 2 or "bta" not in lines[1]:
+                diagnostics = []
+        self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": diagnostics})
 
     # ---------------------------------------------------------------- requests
 

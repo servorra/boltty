@@ -19,7 +19,8 @@ slot; boxes and pixel fields in device px.
                     gutter's first `numbers` px, each number right-aligned in it
   editor-text       the text area, fields first, line_height, lines (as drawn), row_tops (device px below the box's
                     top), left (device px in the window), advance, cursors ([line, column], the primary last),
-                    selections, marked (IME), spans ([line, start, end, token]) and frame (+1 per paint)
+                    selections, marked (IME), spans ([line, start, end, token]), frame (+1 per paint) and keys (+1 per
+                    key or committed text the pane takes)
   editor-bar        the 28 px bar, text and fields position, indent, encoding, eol, language, notice
   editor-notice     a notice instead of a pane (a file that is not opened), text
   editor-find       the find widget, 430 wide; its fields are controls of kind field in group editor-find
@@ -40,7 +41,8 @@ Expected results, fixed before the pane was built:
                close:  "y" typed, then Ctrl+Shift+W leaves the pane open with the dot shown and the file unchanged;
                        Ctrl+Z then Ctrl+Shift+W closes it (editor-pane gone).
                idle:   0 frames drawn 1 s to 4 s after the last key.
-               syntax: cursor_blink.rs drawn in the syntax gate's colours (today's check, scripts/gate-q3-syntax.py).
+               syntax: cursor_blink.rs drawn in the syntax gate's class colours (today's check and judging,
+                       scripts/gate-q3-syntax.py), its grid from editor-text, comments at Y70's #737373.
                Also the controls gate on the main window with an editor open at scales 1 and 1.5, no loose numbers
                in the pane's sources, and boltty-edit and boltty-editor free of gpui-ce.
                Faults save-not-written, marker-stays, close-drops-pending.
@@ -50,9 +52,12 @@ Expected results, fixed before the pane was built:
                 Problems sizes are checked by K's gate, the outline's by S's, the review bar's and hunks' by R's.
                 Fault gutter-short.
   W3 Big file  lines.rs: its first line drawn (editor-text first 0, lines[0] the file's first line) within 1 s of the
-                click; Ctrl+End: the first frame after the key draws line 1,500,000 with the cursor on it or after;
-                at line 750,000 (Ctrl+G, 750000, Enter), 50 letters typed one by one, each in editor-text within 50 ms
-                of its key. Fault editor-full-relayout.
+                click; Ctrl+End (Ctrl held and the frames settled first): the first frame drawn after the pane takes
+                End (editor-text `keys` above its count before the key) draws line 1,500,000 with the cursor on it
+                or after;
+                at the end of line 750,000 (Ctrl+G, 750000, Enter, End), 50 letters typed one by one, each shown in
+                editor-text, and each key's frame trace latency (its arrival to the frame presenting it) at most
+                50 ms. Fault editor-full-relayout.
   W4 Escapes   escapes.txt's line 1 is drawn exactly "a␛[2Jb␇c␛]52;c;cGF3bmVk␇d<U+202E>e". The clipboard holds the
                 same text after opening it as before ("kept", copied from a file of the gate's own, pasted into a new
                 one). Fault escapes-raw.
@@ -66,7 +71,8 @@ Expected results, fixed before the pane was built:
                 over 2 s, cursor blink off. Fault blink-redraws-all.
   W8 Colours   in dark and light (the window's default themes), a file of the gate's own (TOKENS_RS, all eight tokens;
                 proj/src/lib.rs has no string and no constant): for each token, the glyph pixel farthest from the
-                row's background, over its letters and digits, within 8 per channel of the mockup's value
+                row's background, over its letters and digits (plain: those no other token's span covers), within 8
+                per channel of the mockup's value
                 (mockups/editor.html); line numbers (not the cursor's line) likewise. Dark: comments #737373 and line
                 numbers #525252 (Y70 B); light: comments #adadad and line numbers #c1c1c1. Fault comments-old-grey.
 
@@ -75,6 +81,7 @@ Prints one "PASS Wn name" or "FAIL Wn name: why" line per check, then PASS (exit
 
 import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -214,13 +221,56 @@ def check(number, passed, why=""):
 # ---------------------------------------------------------------- the window and its record
 
 
+WINDOWS = iter(range(1, 1000))
+
+
 def window(scale=1, **config):
+    """A window in a folder of its own: a second window in the first one's folder would find its socket and locks."""
     chrome_harness.LOGICAL_W, chrome_harness.LOGICAL_H = WIDE, TALL
-    return chrome_harness.RealWindow(scale, WORK, APP, {**CONFIG, **config}, FAULT, KEEP)
+    return chrome_harness.RealWindow(scale, WORK / f"window-{next(WINDOWS)}", APP, {**CONFIG, **config}, FAULT, KEEP)
+
+
+class Reader:
+    """The window's control record read incrementally: an offset into the file, the latest line of each landmark
+    and screen, and every editor-text line in order. A long run's record grows to tens of megabytes, and the speed
+    checks poll it every few milliseconds, so nothing is read twice."""
+
+    def __init__(self, path):
+        self.path, self.offset, self.partial = path, 0, b""
+        self.landmarks, self.screens, self.texts = {}, {}, []
+
+    def update(self):
+        try:
+            with self.path.open("rb") as stream:
+                stream.seek(self.offset)
+                data = stream.read()
+        except OSError:
+            return self
+        self.offset += len(data)
+        lines = (self.partial + data).split(b"\n")
+        self.partial = lines.pop()  # the writer is still on this line
+        for raw in lines:
+            try:
+                line = json.loads(raw)
+            except ValueError:
+                continue
+            if line.get("record") == "landmark":
+                self.landmarks[(line.get("name"), line.get("index", 0))] = line
+                if line.get("name") == "editor-text":
+                    self.texts.append(line)
+            elif line.get("record") == "screen":
+                self.screens[line.get("screen")] = line
+        return self
+
+
+def reader(win):
+    if not hasattr(win, "reader"):
+        win.reader = Reader(win.record_path)
+    return win.reader.update()
 
 
 def controls(win):
-    return (win.screen("main-window") or {}).get("controls", [])
+    return (reader(win).screens.get("main-window") or {}).get("controls", [])
 
 
 def control(win, label, kind=None):
@@ -229,11 +279,7 @@ def control(win, label, kind=None):
 
 def lines_of(win, name):
     """{index: the latest record line} for a landmark."""
-    found = {}
-    for line in win.records():
-        if line.get("record") == "landmark" and line.get("name") == name:
-            found[line.get("index", 0)] = line
-    return found
+    return {index: line for (each, index), line in reader(win).landmarks.items() if each == name}
 
 
 def shown(line):
@@ -304,6 +350,13 @@ def open_and_wait(win, name, timeout=4.0):
         raise Fail(f"{name} clicked in the Files tree: no active tab named {name!r} within {timeout:g} s")
 
 
+def stable_frame(win, quiet=0.5):
+    """True once editor-text's frame has not changed for `quiet` seconds."""
+    frame = text(win).get("frame")
+    time.sleep(quiet)
+    return frame is not None and text(win).get("frame") == frame
+
+
 def text(win):
     return present(win, "editor-text") or {}
 
@@ -338,6 +391,7 @@ def w1_window():
             and abs(editor["box"][1] - pane["box"][1]) <= 1
         )
         close_name = "Close ~/HIH/edit.txt"
+        wait(lambda: control(win, close_name, "icon-button"), 2)
         if not (beside and control(win, close_name, "icon-button") and unsaved_width(win) == 0):
             raise Fail(
                 f"open: editor {editor and editor['box']} beside pane {pane and pane['box']} {beside}, "
@@ -395,7 +449,10 @@ def w1_window():
 
 
 def syntax_story(win, home):
-    """Today's syntax check on the new pane: cursor_blink.rs in the syntax gate's colours, judged by its own code."""
+    """Today's syntax check on the new pane: cursor_blink.rs in the syntax gate's class colours, judged by its own
+    code (scripts/gate-q3-syntax.py). The grid comes from editor-text (left, advance, row_tops, line_height) instead
+    of the fixture's marker blocks, which were found on the old terminal-style grid; the palette is graphite-dark's
+    with comments at #737373, Y70 B's one step lighter (W8 checks the same)."""
     os.environ.setdefault("CARGO_TARGET_DIR", str(WORK / "unused-target"))
     os.environ["BOLTTY_Q3_WORK"] = str(WORK / "q3")
     spec = importlib.util.spec_from_file_location("syntax_gate", REPO / "scripts/gate-q3-syntax.py")
@@ -410,15 +467,17 @@ def syntax_story(win, home):
     win.key("ctrl+shift+b")
     time.sleep(1)
     win.away()
-    geo = wait(lambda: syntax_gate.geometry(win.shot("syntax")), 6)
-    if geo is None:
-        return ["syntax: the fixture's four marker blocks were not found"]
+    area = wait(lambda: text(win).get("first") == 0 and text(win).get("row_tops") and text(win), 4)
+    if not area:
+        return [f"syntax: {name} is not drawn from its first line (editor-text {sorted(text(win))})"]
+    time.sleep(0.5)
+    area = text(win)
+    geo = (area["left"], area["box"][1] + area["row_tops"][0], area["advance"], area["line_height"])
     lines = (syntax_gate.FIX / name).read_text().split("\n")
     theme = "graphite-dark"
+    palette = {**syntax_gate.theme_colours(theme), "m": rgb(COLOURS["dark"]["comment"])}
     try:
-        syntax_gate.check_tokens(
-            win.shot("syntax"), geo, name, lines, syntax_gate.EXPECT[name], syntax_gate.theme_colours(theme), theme
-        )
+        syntax_gate.check_tokens(win.shot("syntax"), geo, name, lines, syntax_gate.EXPECT[name], palette, theme)
     except syntax_gate.Fail as failure:
         return [f"syntax: {failure}"]
     return []
@@ -567,19 +626,26 @@ def w3():
             wrong.append(f"open: first line drawn {bool(drawn)} after {took:.2f} s (limit 1 s)")
         if not drawn:
             raise Fail("; ".join(wrong))
-        before = text(win).get("frame", 0)
-        win.key("ctrl+End")
+        # The window has the keyboard and its frames have settled before the key, so the refresh gpui draws when a
+        # window first gets the keyboard is not taken for the key's frame.
+        # Ctrl goes down first and its own frame (a modifier change) settles too: the frame counted is End's.
+        win.focus_window()
+        win.x("keydown", "ctrl")
+        settled = wait(lambda: stable_frame(win), 3)
+        if settled is None:
+            win.x("keyup", "ctrl")
+            raise Fail("Ctrl+End: the editor kept drawing for 3 s before the key")
+        # The first frame after the key is the first editor-text line whose `keys` (+1 per key the pane takes) is above
+        # the count before End: gpui passes every X key through the input method first, and a window frame that falls
+        # in that gap repaints the pane before the key has reached it.
+        before = text(win).get("keys", 0)
+        seen = len(reader(win).texts)
+        win.x("key", "End")
+        win.x("keyup", "ctrl")
 
         def first_after():
             return next(
-                (
-                    line
-                    for line in win.records()
-                    if line.get("record") == "landmark"
-                    and line.get("name") == "editor-text"
-                    and shown(line)
-                    and line.get("frame", 0) > before
-                ),
+                (line for line in reader(win).texts[seen:] if shown(line) and line.get("keys", 0) > before),
                 None,
             )
 
@@ -597,32 +663,43 @@ def w3():
         win.key("ctrl+g")
         time.sleep(0.4)
         win.type("750000")
-        win.key("Return")
+        # Go to line puts the cursor at column 1, as VS Code does; End takes it to the line's end, where the letters go.
+        win.key("Return", "End")
         if not wait(lambda: (text(win).get("cursors") or [[None]])[-1][0] == 749_999, 3):
             raise Fail(f"Ctrl+G 750000: cursor {text(win).get('cursors')}")
-        slow = []
+        # Each letter must show in editor-text; its time is the window's own, from its frame trace: a "latency" line
+        # per key, from the key's arrival to the frame that presents it (in microseconds, as today's speed check reads
+        # it). Timing from the gate's side would count xdotool's own start-up under load.
+        trace = win.work / "frames.csv"
+        seen_trace = len(trace.read_text().splitlines())
+        missing = []
         for letter in "abcdefghijklmnopqrstuvwxy" * 2:
             line_now = 749_999 - text(win).get("first", 0)
             want = ((text(win).get("lines") or [""])[line_now] if line_now >= 0 else "") + letter
-            start = time.monotonic()
             win.x("key", letter)
 
             def typed(want=want):
                 area = text(win)
                 index = 749_999 - area.get("first", 0)
                 drawn_lines = area.get("lines") or []
-                return (
-                    0 <= index < len(drawn_lines)
-                    and drawn_lines[index].startswith(want[:-1])
-                    and drawn_lines[index][: len(want)] == want
-                )
+                return 0 <= index < len(drawn_lines) and drawn_lines[index][: len(want)] == want
 
-            seen = wait(typed, 1, 0.002)
-            took_ms = (time.monotonic() - start) * 1000
-            if not seen or took_ms > 50:
-                slow.append(f"{letter}: {took_ms:.0f} ms" if seen else f"{letter}: not drawn")
-        if slow:
-            wrong.append(f"{len(slow)} of 50 keys over 50 ms ({', '.join(slow[:5])})")
+            if not wait(typed, 1, 0.002):
+                missing.append(letter)
+        time.sleep(0.5)
+        latencies = {}
+        for row in trace.read_text().splitlines()[seen_trace:]:
+            if row.startswith("latency,"):
+                fields = row.split(",")
+                latencies[fields[1]] = int(fields[4]) / 1000
+        slow = sorted(ms for ms in latencies.values() if ms > 50)
+        if missing:
+            wrong.append(f"{len(missing)} of 50 letters not drawn in editor-text within 1 s ({''.join(missing[:10])})")
+        if len(latencies) < 50 or slow:
+            wrong.append(
+                f"{len(latencies)} keys in the frame trace (want 50), {len(slow)} over 50 ms "
+                f"({', '.join(f'{ms:.0f} ms' for ms in slow[:5])})"
+            )
     except Fail as failure:
         wrong.append(str(failure))
     finally:
@@ -817,14 +894,20 @@ def colour_story(mode):
         if not (tops and isinstance(left, (int, float)) and advance and height):
             raise Fail(f"{mode}: editor-text lacks row_tops, left, advance or line_height ({sorted(area)})")
         expected = COLOURS[mode]
-        by_token = {}
+        by_token, covered = {}, set()
         for line, start, end, token in area["spans"]:
             row = line - first
             if not 0 <= row < len(drawn) or not 0 <= row < len(tops):
                 continue
             columns = [c for c in range(start, min(end, len(drawn[row]))) if drawn[row][c].isalnum()]
+            covered.update((row, c) for c in range(start, end))
             if columns:
                 by_token.setdefault(token, []).append((row, columns))
+        # Plain text is what no other token colours: names and punctuation may carry a plain span or none.
+        for row in range(min(len(drawn), len(tops))):
+            columns = [c for c, ch in enumerate(drawn[row]) if ch.isalnum() and (row, c) not in covered]
+            if columns:
+                by_token.setdefault("plain", []).append((row, columns))
         for token in ("keyword", "function", "type", "string", "number", "constant", "comment", "plain"):
             if token not in by_token:
                 wrong.append(f"{mode}: no {token} span with letters or digits")

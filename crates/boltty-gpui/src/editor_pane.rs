@@ -34,7 +34,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::{
     control_look::paint,
-    control_record::Faults,
+    control_record::{ControlRecord, Faults},
     controls::{Control, Kind, Kit},
     grid_element::{TextSettings, colour},
     icons::Icon,
@@ -57,8 +57,11 @@ const TAB_GROUP: crate::controls::Group = crate::controls::Group::horizontal("ed
 const BAR_ITEM_IDS: u32 = 21_000;
 /// The mockup's sizes, in logical px.
 const TAB_STRIP_HEIGHT: f32 = 40.0;
-const TAB_HEIGHT: f32 = 28.0;
 const TAB_MAX_WIDTH: f32 = 200.0;
+/// The find widget's match count keeps this much room, so the row does not move as the count changes.
+const FIND_COUNT_WIDTH: f32 = 64.0;
+/// The one-line notice under the tabs (a failed save, a refused close).
+const NOTICE_HEIGHT: f32 = 32.0;
 const TAB_END: f32 = 20.0;
 const BREADCRUMB_HEIGHT: f32 = 24.0;
 const BREADCRUMB_TEXT: f32 = 11.5;
@@ -69,6 +72,11 @@ const FOLD_WIDTH: f32 = 18.0;
 const TEXT_INSET: f32 = 4.0;
 const CODE_TOP: f32 = 6.0;
 const MARKS_WIDTH: f32 = 12.0;
+/// A find match's tick in the marks column: the column's right half (6 of its 12 px, 1 px from its edge), 3 high.
+const MARK_LEFT: f32 = 6.0;
+const MARK_RIGHT: f32 = 1.0;
+const MARK_HEIGHT: f32 = 3.0;
+const MARK_RADIUS: f32 = 1.0;
 const BAR_HEIGHT: f32 = 28.0;
 const BAR_ITEM_HEIGHT: f32 = 22.0;
 const CURSOR_WIDTH: f32 = 2.0;
@@ -79,6 +87,8 @@ const FIND_FIELD_HEIGHT: f32 = 28.0;
 /// The find widget's controls: 20 per pane from here.
 const FIND_IDS: u32 = 22_000;
 /// The arrow-key group of the find widget's two fields.
+const GOTO_IDS: u32 = 23_000;
+const GOTO_GROUP: crate::controls::Group = crate::controls::Group::vertical("editor-goto");
 const FIND_GROUP: crate::controls::Group = crate::controls::Group::vertical("editor-find");
 /// Matches shaded on screen and marked in the marks column are looked for only in files up to this size.
 const FIND_MARKS_LIMIT: usize = 8 * 1024 * 1024;
@@ -428,10 +438,16 @@ pub struct EditorView {
     drag_anchor: Option<usize>,
     /// How many times the pane has drawn; the record carries it so a gate can tell when a frame came.
     frames: u64,
+    /// How many keys and committed texts the pane has taken; the record carries it so a gate can find the first
+    /// frame drawn after a key reached the pane.
+    keys: u64,
     find: FindBar,
     /// The find widget's two fields' keyboard handles.
     find_focus: FocusHandle,
     replace_focus: FocusHandle,
+    /// Go to line (Ctrl+G): the number typed so far, while the box is open.
+    goto: Option<String>,
+    goto_focus: FocusHandle,
 }
 
 impl EventEmitter<EditorEvent> for EditorView {}
@@ -460,20 +476,61 @@ impl EditorView {
             marker_shown: false,
             drag_anchor: None,
             frames: 0,
+            keys: 0,
             find: FindBar::default(),
             find_focus: cx.focus_handle(),
             replace_focus: cx.focus_handle(),
+            goto: None,
+            goto_focus: cx.focus_handle(),
         }
     }
 
+    /// The files of the pane's tabs, in tab order.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.tabs.iter().map(|tab| tab.path.clone()).collect()
+    }
+
+    /// The pane's slot and how many tabs it has, for marking its landmarks absent once it has closed.
+    pub fn slot_and_tabs(&self) -> (u32, u32) {
+        (self.slot, self.tabs.len() as u32)
+    }
+}
+
+/// Marks every landmark of a closed pane absent in the record. It must run while the window draws: the record keeps
+/// what the frame being drawn writes.
+pub fn forget_landmarks(record: &ControlRecord, slot: u32, tabs: u32) {
+    {
+        for name in [
+            "editor-pane",
+            "editor-tabs",
+            "editor-unsaved",
+            "editor-breadcrumb",
+            "editor-gutter",
+            "editor-text",
+            "editor-marks",
+            "editor-bar",
+            "editor-notice",
+            "editor-find",
+            "editor-goto",
+        ] {
+            record.landmark_absent(name, slot);
+        }
+        for index in 0..tabs {
+            record.landmark_absent("editor-tab", slot * 100 + index);
+        }
+    }
+}
+
+impl EditorView {
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
     }
 
     /// Whether one of the find widget's fields has the keyboard.
     pub fn find_focused(&self, window: &Window) -> bool {
-        self.find.open
-            && (self.find_focus.is_focused(window) || self.replace_focus.is_focused(window))
+        (self.find.open
+            && (self.find_focus.is_focused(window) || self.replace_focus.is_focused(window)))
+            || (self.goto.is_some() && self.goto_focus.is_focused(window))
     }
 
     fn tab(&self) -> &Tab {
@@ -594,6 +651,10 @@ impl EditorView {
             self.find_key(event, window, cx);
             return;
         }
+        if self.goto.is_some() && self.goto_focus.is_focused(window) {
+            self.goto_key(event, window, cx);
+            return;
+        }
         let keystroke = &event.keystroke;
         let m = &keystroke.modifiers;
         let named = matches!(
@@ -629,11 +690,38 @@ impl EditorView {
         }
         chord.push_str(&keystroke.key);
         self.trace.borrow_mut().key_event();
+        self.keys += 1;
         self.notice = None;
         let taken = match chord.as_str() {
             "ctrl+s" => {
                 self.save(cx);
                 true
+            }
+            "ctrl+g" => {
+                self.goto = Some(String::new());
+                window.focus(&self.goto_focus, cx);
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+            "ctrl+c" | "ctrl+x" => {
+                // The editor works out what is copied (the selection, or the whole line without one); the system
+                // clipboard gets it, so other panes and programs can paste it.
+                let taken = self.tab_mut().editor.key(&chord);
+                let copied = self.tab().editor.clipboard().to_owned();
+                if !copied.is_empty() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied));
+                }
+                taken
+            }
+            "ctrl+v" => {
+                // Text the editor copied itself keeps its whole-line and per-cursor pieces.
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    if text != self.tab().editor.clipboard() {
+                        self.tab_mut().editor.set_clipboard(&text);
+                    }
+                }
+                self.tab_mut().editor.key(&chord)
             }
             "ctrl+f" | "ctrl+h" => {
                 self.open_find(chord == "ctrl+h", window, cx);
@@ -771,6 +859,104 @@ impl EditorView {
         self.find.replace = false;
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// A key while the Go to line box has the keyboard: digits, Backspace, Enter to go, Escape to close.
+    fn goto_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let m = &keystroke.modifiers;
+        let Some(typed) = self.goto.as_mut() else {
+            return;
+        };
+        match (m.control || m.alt, keystroke.key.as_str()) {
+            (false, "escape") => self.close_goto(window, cx),
+            (false, "enter") => {
+                let wanted = typed.parse::<usize>().ok();
+                self.close_goto(window, cx);
+                if let Some(line) = wanted {
+                    let rope = self.tab().editor.document().rope();
+                    let line = line.clamp(1, rope.len_lines()) - 1;
+                    let at = rope.line_to_char(line);
+                    self.tab_mut().editor.set_selections(&[(at, at)]);
+                    self.changed(cx);
+                }
+            }
+            (false, "backspace") => {
+                typed.pop();
+            }
+            (false, _) => match keystroke.key_char.as_deref() {
+                Some(digits) if digits.chars().all(|c| c.is_ascii_digit()) => {
+                    typed.push_str(digits)
+                }
+                _ => {}
+            },
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn close_goto(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.goto = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// The Go to line box, over the code's top edge where the find widget sits.
+    fn goto_widget(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let record = self.kit.record();
+        let Some(typed) = &self.goto else {
+            record.landmark_absent("editor-goto", self.slot);
+            return None;
+        };
+        let lines = self.tab().editor.document().line_count();
+        let caret = paint(self.colors.foreground, 1.0);
+        let label = format!("Go to line (1 to {lines})");
+        let mut field = Control::new(Kind::Field, GOTO_IDS + self.slot, label)
+            .height(FIND_FIELD_HEIGHT)
+            .group(GOTO_GROUP)
+            .field_text(typed.clone())
+            .focus(self.goto_focus.clone());
+        if !typed.is_empty() || self.goto_focus.is_focused(window) {
+            field = field.content(
+                div()
+                    .flex()
+                    .items_center()
+                    .text_color(caret)
+                    .child(typed.clone())
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(t::CARET_WIDTH))
+                            .h(px(t::CARET_HEIGHT))
+                            .bg(caret),
+                    ),
+            );
+        }
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .right(px(FIND_RIGHT + MARKS_WIDTH))
+                .w(px(FIND_WIDTH))
+                .p(px(t::SPACE_6))
+                .bg(paint(self.colors.background, 1.0))
+                .rounded_b(px(t::RADIUS_MEDIUM))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_b(px(t::RADIUS_MEDIUM))
+                        .border_1()
+                        .border_t_0()
+                        .border_color(paint(self.colors.input, 1.0)),
+                )
+                .font_family(crate::controls::interface_font())
+                .text_size(px(t::TEXT_UI))
+                .child(self.kit.build(SCREEN, field, window, cx))
+                .child(record.landmark("editor-goto", self.slot))
+                .into_any_element(),
+        )
     }
 
     /// A key while one of the find widget's fields has the keyboard.
@@ -911,9 +1097,13 @@ impl EditorView {
                     .whitespace_nowrap()
                     .text_color(caret_colour)
                     .child(escaped(text))
-                    .children(
-                        focused.then(|| div().flex_none().w(px(1.0)).h(px(14.0)).bg(caret_colour)),
-                    ),
+                    .children(focused.then(|| {
+                        div()
+                            .flex_none()
+                            .w(px(t::CARET_WIDTH))
+                            .h(px(t::CARET_HEIGHT))
+                            .bg(caret_colour)
+                    })),
             )
         };
         let entity = cx.entity();
@@ -984,7 +1174,7 @@ impl EditorView {
             .child(
                 div()
                     .flex_none()
-                    .min_w(px(64.0))
+                    .min_w(px(FIND_COUNT_WIDTH))
                     .text_size(px(t::TEXT_STATUS))
                     .text_color(paint(self.colors.muted_foreground, 1.0))
                     .child(count),
@@ -1093,7 +1283,7 @@ impl EditorView {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(t::SPACE_2))
             .h(px(TAB_STRIP_HEIGHT))
             .pl(px(t::SPACE_8))
             .pr(px(t::SPACE_6))
@@ -1139,6 +1329,8 @@ impl EditorView {
                     format!("Close {}", shown_path(&tab.path)),
                 )
                 .icon(Icon::Close)
+                // Inside the tab: the rulebook's icon button in a row, 24 high.
+                .height(t::ICON_BUTTON_INLINE_SIZE)
                 .on_click(move |_, cx| closer.update(cx, Self::request_close));
                 div()
                     .relative()
@@ -1166,11 +1358,15 @@ impl EditorView {
             // The tab is the kit's own tab control (its fill, ring and label weight), its close button or dot at
             // the end; the landmark around it measures the tab.
             let selecter = cx.entity();
-            let tab = Control::new(Kind::Tab, TAB_IDS + 100 * self.slot + index as u32, name.clone())
-                .group(TAB_GROUP)
-                .checked(active)
-                .trailing(end)
-                .on_click(move |_, cx| selecter.update(cx, |this, cx| this.select(index, cx)));
+            let tab = Control::new(
+                Kind::Tab,
+                TAB_IDS + 100 * self.slot + index as u32,
+                name.clone(),
+            )
+            .group(TAB_GROUP)
+            .checked(active)
+            .trailing(end)
+            .on_click(move |_, cx| selecter.update(cx, |this, cx| this.select(index, cx)));
             strip = strip.child(
                 div()
                     .relative()
@@ -1207,7 +1403,7 @@ impl EditorView {
                 .flex_none()
                 .flex()
                 .items_center()
-                .min_h(px(32.0))
+                .min_h(px(NOTICE_HEIGHT))
                 .px(px(t::SPACE_12))
                 .py(px(t::SPACE_4))
                 .bg(paint(self.colors.card, 1.0))
@@ -1308,7 +1504,7 @@ impl EditorView {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(t::SPACE_2))
             .h(px(BAR_HEIGHT))
             .px(px(t::SPACE_6))
             .overflow_hidden()
@@ -1345,6 +1541,7 @@ impl EditorView {
     /// The code: the gutter, the lines on screen and the marks column, with the cursors and selections.
     fn code(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let find_widget = self.find_widget(window, cx);
+        let goto_widget = self.goto_widget(window, cx);
         let scale = window.scale_factor();
         let font_size = self.text.size;
         let line = (font_size * self.text.line_height * scale).round().max(1.0) / scale;
@@ -1359,6 +1556,15 @@ impl EditorView {
         let focused = self.focus.is_focused(window);
         let colours = self.syntax;
         let palette = self.palette.clone();
+        // Plain code text: the mockup's --term, a step in from the window's foreground (tokens::CODE_TEXT_MIX).
+        let plain = {
+            let rgb = |c: Color| [c[0], c[1], c[2]];
+            mix(
+                rgb(self.colors.background),
+                rgb(self.colors.foreground),
+                t::CODE_TEXT_MIX,
+            )
+        };
         let record = self.kit.record();
         let slot = self.slot;
         let layout = self.layout.clone();
@@ -1381,9 +1587,13 @@ impl EditorView {
         let rope = doc.rope();
         let count = doc.line_count();
         let top = tab.top.min(count.saturating_sub(1));
-        // Draw a line more than fits, so a part-line at the bottom is not blank; before the first layout, one
-        // screenful's worth.
-        let shown_rows = if rows == 0 { 60 } else { rows + 1 };
+        // Draw a line more than fits, so a part-line at the bottom is not blank. Before the first layout, as many as
+        // the whole window could hold, so the first frame needs no second one.
+        let shown_rows = if rows == 0 {
+            (f32::from(window.viewport_size().height) / line).ceil() as usize + 1
+        } else {
+            rows + 1
+        };
         let last = (top + shown_rows).min(count);
         let primary = tab.editor.primary().min(rope.len_chars());
         let primary_line = rope.char_to_line(primary);
@@ -1447,6 +1657,8 @@ impl EditorView {
             let line_byte = rope.line_to_byte(number);
             // Token colours as highlights over the drawn text.
             let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+            // The columns no token colours, recorded as plain runs after the coloured ones.
+            let mut coloured_columns: Vec<(usize, usize)> = Vec::new();
             for (range, token) in &spans {
                 let from = range.start.max(line_byte);
                 let to = range.end.min(line_byte + content.len());
@@ -1480,6 +1692,16 @@ impl EditorView {
                     drawn.column(b),
                     token_name(*token)
                 ]));
+                coloured_columns.push((drawn.column(a), drawn.column(b)));
+            }
+            coloured_columns.sort_unstable();
+            let mut at = 0;
+            let line_end = drawn.column(line_len);
+            for (from, to) in coloured_columns.into_iter().chain([(line_end, line_end)]) {
+                if from > at {
+                    span_record.push(json!([number, at, from, token_name(Token::Plain)]));
+                }
+                at = at.max(to);
             }
             highlights.sort_by_key(|(range, _)| range.start);
             let mut text_el = div()
@@ -1613,11 +1835,7 @@ impl EditorView {
                 .h(px(line))
                 .font_family(crate::controls::interface_font())
                 .text_size(px(t::TEXT_UI))
-                .text_color(colour(if current {
-                    palette.foreground
-                } else {
-                    colours.gutter
-                }))
+                .text_color(colour(if current { plain } else { colours.gutter }))
                 .child(
                     div()
                         .flex_none()
@@ -1646,9 +1864,12 @@ impl EditorView {
         let tops: Vec<i64> = row_tops
             .iter()
             .map(|&row| {
+                // Device px below the text area's top, which is the editor-text landmark's box: each row's top
+                // in the window less the box's, both rounded as drawn.
                 text_bounds.map_or(0, |bounds| {
-                    ((f32::from(bounds.origin.y) + CODE_TOP + row as f32 * line) * scale).round()
-                        as i64
+                    let top = f32::from(bounds.origin.y);
+                    ((top + CODE_TOP + row as f32 * line) * scale).round() as i64
+                        - (top * scale).round() as i64
                 })
             })
             .collect();
@@ -1669,6 +1890,7 @@ impl EditorView {
         fields.insert("marked".into(), json!(marked));
         fields.insert("spans".into(), Value::from(span_record));
         fields.insert("frame".into(), json!(self.frames));
+        fields.insert("keys".into(), json!(self.keys));
         record.set_landmark_fields("editor-text", slot, fields);
         let mut gutter_fields = serde_json::Map::new();
         // Widths in device px, as the record writes every box.
@@ -1688,7 +1910,7 @@ impl EditorView {
             .iter()
             .map(|&l| {
                 let y = marks_top + marks_height * l as f32 / count.max(1) as f32;
-                json!({"kind": "find", "top": (y * scale).round() as i64})
+                json!({"kind": "find", "line": l + 1, "top": (y * scale).round() as i64})
             })
             .collect();
         let mut marks_fields = serde_json::Map::new();
@@ -1720,11 +1942,11 @@ impl EditorView {
             .children(mark_lines.iter().map(|&l| {
                 div()
                     .absolute()
-                    .left(px(6.0))
-                    .right(px(1.0))
+                    .left(px(MARK_LEFT))
+                    .right(px(MARK_RIGHT))
                     .top(gpui::relative(l as f32 / count.max(1) as f32))
-                    .h(px(3.0))
-                    .rounded(px(1.0))
+                    .h(px(MARK_HEIGHT))
+                    .rounded(px(MARK_RADIUS))
                     .bg(colour(palette.ansi[3]))
             }))
             .child(record.landmark("editor-marks", slot));
@@ -1766,7 +1988,8 @@ impl EditorView {
             .left_0()
             .w(px(gutter_width))
             .child(record.landmark("editor-gutter", slot));
-        // A view laid out for the first time redraws once it knows its size, so the right number of lines show.
+        // A view laid out for the first time draws once more when it knows its size, so the record's positions (and
+        // the scrolling, which needs the rows) come from a laid-out frame.
         // The planted fault `blink-redraws-all`: every frame asks for the next, as a blink drawn by redrawing would.
         if rows == 0 || text_bounds.is_none() || faults.blink_redraws_all() {
             window.request_animation_frame();
@@ -1781,7 +2004,7 @@ impl EditorView {
             .font(font)
             .text_size(px(font_size))
             .line_height(px(line))
-            .text_color(colour(palette.foreground))
+            .text_color(colour(plain))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -1791,6 +2014,7 @@ impl EditorView {
             .child(text_area)
             .child(marks)
             .children(find_widget)
+            .children(goto_widget)
             .into_any_element()
     }
 }
@@ -1906,6 +2130,7 @@ impl EntityInputHandler for EditorView {
     ) {
         // Committed text from a key or the input method.
         self.trace.borrow_mut().key_event();
+        self.keys += 1;
         self.notice = None;
         let tab = self.tab_mut();
         let composing = tab.marked.take().is_some();

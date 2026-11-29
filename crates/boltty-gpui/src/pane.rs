@@ -200,6 +200,10 @@ pub enum PaneEvent {
     OpenHelp,
     /// "Ask about this" on a block: the help panel with that block attached.
     AskAbout { block: String, command: String, exit: Option<i64> },
+    /// "Review N changes": the agent's edits under review open in the editor.
+    Review,
+    /// Ctrl+click on a `path:line` in the output: open that file there.
+    OpenPath(boltty_state::path_link::PathLink),
 }
 
 impl EventEmitter<PaneEvent> for TerminalPane {}
@@ -762,6 +766,13 @@ impl TerminalPane {
             return;
         }
         match button {
+            // Ctrl+click on a `path:line` opens it (a plain click under the planted fault `path-click-no-ctrl`);
+            // anywhere else Ctrl+drag still selects a rectangle.
+            1 if (event.modifiers.control || self.record.faults().path_click_no_ctrl())
+                && let Some(link) = self.path_link_at(row, col) =>
+            {
+                cx.emit(PaneEvent::OpenPath(link));
+            }
             1 => {
                 let kind = match self.clicks.press(Instant::now(), pos.line, pos.col) {
                     2 => Kind::Word,
@@ -779,6 +790,18 @@ impl TerminalPane {
             }
             _ => cx.emit(PaneEvent::Menu(event.position)),
         }
+    }
+
+    /// The `path:line` link in the word at screen row `row`, column `col`, if that word is one.
+    fn path_link_at(&self, row: usize, col: usize) -> Option<boltty_state::path_link::PathLink> {
+        let snapshot = self.snapshot.as_deref()?;
+        if row >= snapshot.rows {
+            return None;
+        }
+        let start = row * snapshot.cols;
+        let cells = snapshot.cells.get(start..start + snapshot.cols)?;
+        let chars: Vec<char> = cells.iter().map(|cell| cell.ch).collect();
+        boltty_state::path_link::link_at(&chars, col)
     }
 
     /// Ctrl+Shift+C: the selection to the clipboard.

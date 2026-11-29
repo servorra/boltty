@@ -56,6 +56,8 @@ pub(super) struct Safety {
     pub questions: super::question::Questions,
     /// AI help's models and settings, as the window last sent them.
     pub ai: Mutex<super::ai_help::Settings>,
+    /// The agent events the window's cards and notifications read (`agent_events`).
+    pub agent_events: super::agent_events::AgentEvents,
 }
 impl Safety {
     pub fn new() -> Self {
@@ -79,6 +81,7 @@ impl Safety {
             notices: Mutex::new((0, std::collections::VecDeque::new())),
             questions: super::question::Questions::default(),
             ai: Mutex::new(super::ai_help::Settings::default()),
+            agent_events: super::agent_events::AgentEvents::default(),
         }
     }
     /// Keeps a program's notification for the window: its title and body already masked, as the screen shows them.

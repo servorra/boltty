@@ -51,6 +51,10 @@ PALETTE_SHORTCUT_COMMANDS = (
     ("Block cards", False),
     ("Window controls", False),
     ("Start an agent", True),
+    # AI help's two commands (AI help: Ask on Ctrl+Shift+K and the panel on Ctrl+Shift+H, Marc 2026-11-27,
+    # Y52 to Y63); Post-AI mode shows none of AI help, so they are flagged like the agent ones.
+    ("Ask for a command", True),
+    ("Help panel", True),
     ("Pane agent access", True),
     ("Stop agents", True),
 )

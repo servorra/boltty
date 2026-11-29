@@ -49,6 +49,8 @@ mod font_menu;
 mod give_way;
 mod help_panel;
 mod model_menu;
+mod path_open;
+mod project_switcher;
 mod reset_confirm;
 mod pane_focus;
 mod settings_window;
@@ -573,6 +575,9 @@ impl MainWindow {
                 PaneEvent::AskAbout { block, command, exit } => {
                     this.ask_about(&tab, block.clone(), command.clone(), *exit, window, cx)
                 }
+                // The editor's review of the agent's edits (step R) opens here once it is built.
+                PaneEvent::Review => {}
+                PaneEvent::OpenPath(link) => this.open_path_link(&tab, link.clone(), window, cx),
             },
         );
         Ok((pane, Subscription::join(events, focus_in)))
@@ -975,6 +980,7 @@ impl MainWindow {
                 .on_click(move |_, cx| toggler.update(cx, Self::toggle_tools))
         };
         bar = bar.child(self.kit.build(SCREEN, toggle, window, cx));
+        bar = bar.children(self.project_button(window, cx));
         if self.vertical() {
             for index in 0..self.workspace.groups.len() {
                 let record = self.kit.record();
@@ -1060,6 +1066,8 @@ impl MainWindow {
     /// hairline divider between them.
     fn panes_area(&self, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let area = div().flex().flex_1().min_w_0().min_h_0();
+        // Editor panes not drawn this frame (closed, beside a pane of another tab, of another project) say so.
+        self.forget_hidden_editors(cx);
         let Some(group) = self.workspace.groups.get(self.workspace.active) else {
             return area.into_any_element();
         };
@@ -1200,6 +1208,11 @@ impl MainWindow {
             .child(word(self.status.uptime.clone()));
         // The record's `notice` landmark carries the words, so a gate can read what the line says. A failure is
         // drawn in the error colour and wins over a finished command, which reads as plain status text.
+        if self.editors.refused.is_none() || self.notice != self.editors.refused {
+            self.kit
+                .record()
+                .landmark_absent("editor-notice", editors::REFUSED_NOTICE);
+        }
         let shown = self
             .notice
             .as_ref()
@@ -1219,6 +1232,16 @@ impl MainWindow {
                     .text_ellipsis()
                     .text_color(paint(ink, 1.0))
                     .child(notice.clone())
+                    .children(
+                        // A file that was not opened: its notice stands in the place of an editor pane.
+                        (self.editors.refused.as_ref() == Some(notice)).then(|| {
+                            self.kit.record().landmark_with_text(
+                                "editor-notice",
+                                editors::REFUSED_NOTICE,
+                                notice.clone(),
+                            )
+                        }),
+                    )
                     .child(
                         self.kit
                             .record()

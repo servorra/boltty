@@ -21,6 +21,10 @@ pub(super) struct AgentSession {
     pub(super) client: boltty_acp::Client,
     started_by: Option<u64>,
     updates: Arc<Updates>,
+    /// The agent's name in its events: agent_start's `name`, else the program's file name.
+    name: String,
+    /// What its agent events have said, so each is said once.
+    seen: Arc<Mutex<agent_events::SessionEvents>>,
 }
 
 impl Drop for AgentSession {
@@ -88,7 +92,7 @@ impl Engine {
         trusted: bool,
     ) -> Result<Value, CoreError> {
         let allowed: &[&str] = match op {
-            "agent_start" => &["tab_id", "argv", "cwd"],
+            "agent_start" => &["tab_id", "argv", "cwd", "name"],
             "agent_prompt" => &["tab_id", "text", "blocks"],
             "agent_transcript" | "agent_cancel" => &["tab_id"],
             "agent_answer" => &["tab_id", "permission_id", "option_id"],
@@ -165,6 +169,16 @@ impl Engine {
         if argv[0].is_empty() || argv.iter().map(|s| s.len() + 1).sum::<usize>() > 1024 * 1024 {
             return Err(invalid("invalid argv size"));
         }
+        let program = Path::new(&argv[0]).file_name().and_then(|n| n.to_str()).unwrap_or("agent").to_owned();
+        let name = match args.get("name") {
+            None | Some(Value::Null) => program,
+            Some(Value::String(name))
+                if !name.is_empty() && name.chars().count() <= 256 && !name.chars().any(char::is_control) =>
+            {
+                name.clone()
+            }
+            _ => return Err(invalid("name must be 1 to 256 characters without control characters")),
+        };
         let cwd = Path::new(string(args, "cwd")?);
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(invalid("cwd must be an existing absolute directory"));
@@ -181,11 +195,14 @@ impl Engine {
         // client itself and runs on a thread of its own.
         let client_cell: Arc<OnceLock<Weak<AgentSession>>> = Arc::new(OnceLock::new());
         let updates = Arc::new(Updates::default());
+        let seen = Arc::new(Mutex::new(agent_events::SessionEvents::default()));
         let observer = {
             let cell = client_cell.clone();
             let updates = updates.clone();
+            let (safety, tab_id, name, seen) = (self.0.1.clone(), tab.id.clone(), name.clone(), seen.clone());
             move |index: usize, entry: &Entry| {
                 updates.mark(index, entry);
+                agent_events::session_entry(&safety, &seen, &tab_id, &name, entry);
                 if crate::faults::planted("approval-auto-allow")
                     && let Entry::Permission { id, options, state: PermissionState::Waiting, .. } = entry
                     && let Some(first) = options.first()
@@ -206,6 +223,8 @@ impl Engine {
             client,
             started_by: status::request_connection(),
             updates: updates.clone(),
+            name,
+            seen,
         });
         let _ = client_cell.set(Arc::downgrade(&session));
         let (safety, tab_id, allowed) = (self.0.1.clone(), tab.id.clone(), tab.allowed.clone());
@@ -265,6 +284,9 @@ impl Engine {
         }
         for tab in tabs.values() {
             if let Some(session) = tab.agent.lock().unwrap().as_ref() {
+                if session.client.turn_running() {
+                    agent_events::stopped_by_key(&self.0.1, &session.seen, &tab.id, &session.name);
+                }
                 session.client.cancel();
             }
         }

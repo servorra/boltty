@@ -200,9 +200,13 @@ impl Engine {
         self.check_agent_mode(trusted)?;
         let owner_only = matches!(op, "audit" | "revoke_all" | "resume_agents" | "post_ai"
             | "agent_start" | "agent_prompt" | "agent_cancel")
+            || (op == "agent_events" && !crate::faults::planted("events-any-client"))
             || (op == "agent_answer" && !crate::faults::planted("answer-any-client"));
         if owner_only && !trusted {
             return Err(error("permission_denied", "owner operation"));
+        }
+        if op == "agent_events" {
+            return self.agent_events_request(args);
         }
         if op.starts_with("agent_") {
             return self.agent_session_request(op, args, trusted);

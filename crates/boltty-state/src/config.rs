@@ -4,6 +4,8 @@ use std::{collections::BTreeMap, fs, io::ErrorKind, path::{Path, PathBuf}};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemePreference { Dark, Light, #[default] System }
 
+pub use crate::editor_config::{EditorSettings, LanguageServer, LineNumbers, LspSettings, NonUtf8Setting};
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub font_size_pt: f32,
@@ -66,6 +68,12 @@ pub struct Config {
     pub agent_pane_access: bool,
     /// AI help's models and settings (docs/config.md, "AI help").
     pub ai: crate::ai_config::AiConfig,
+    /// The code editor's `editor_*` keys.
+    pub editor: EditorSettings,
+    /// The language server client's `lsp_*` keys.
+    pub lsp: LspSettings,
+    /// Each language's server: Boltty's defaults with the user's `language_servers` entries put over them.
+    pub language_servers: std::collections::BTreeMap<String, LanguageServer>,
     /// How many panes a new window opens with when no saved layout is restored: 1, or 2 (one above the other).
     pub new_window_panes: u8,
 }
@@ -283,6 +291,9 @@ impl Default for Config {
             agent_pane_access: true,
             new_window_panes: 1,
             ai: crate::ai_config::AiConfig::default(),
+            editor: EditorSettings::default(),
+            lsp: LspSettings::default(),
+            language_servers: crate::editor_config::default_servers(),
         }
     }
 }
@@ -689,6 +700,13 @@ impl Config {
                         .ok_or("new_window_panes must be 1 or 2")? as u8;
                 }
                 key if crate::ai_config::AiConfig::owns(key) => config.ai.apply(key, value)?,
+                key if crate::editor_config::owns(key) => crate::editor_config::apply(
+                    &mut config.editor,
+                    &mut config.lsp,
+                    &mut config.language_servers,
+                    key,
+                    value,
+                )?,
                 _ => return Err(format!("unknown config field: {key}")),
             }
         }
@@ -809,6 +827,28 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("compose_dictionary", Text("en_US"), Free),
         setting("compose_dictionary_dir", Text("/usr/share/hunspell"), Free),
         setting("compose_send_enter", Bool(false), Free),
+        setting("editor_font_family", Unset, Free),
+        setting("editor_font_size", Unset, Range::Number(6.0, 72.0)),
+        setting("editor_soft_wrap", Bool(false), Free),
+        setting("editor_line_numbers", Text("on"), Choices(&["on", "relative", "off"])),
+        setting("editor_tab_size", Whole(4), Range::Whole(1, 16)),
+        setting("editor_insert_spaces", Bool(true), Free),
+        setting("editor_detect_indentation", Bool(true), Free),
+        setting("editor_auto_close", Bool(true), Free),
+        setting("editor_undo_group_ms", Whole(1000), Range::Whole(200, 5000)),
+        setting("editor_format_on_save", Bool(true), Free),
+        setting("editor_format_timeout_ms", Whole(2000), Range::Whole(500, 10_000)),
+        setting("editor_trim_trailing_spaces", Bool(true), Free),
+        setting("editor_final_newline", Bool(true), Free),
+        setting("editor_non_utf8", Text("read-only"), Choices(&["read-only", "refuse"])),
+        setting("editor_syntax_limit_mib", Whole(8), Range::Whole(1, 64)),
+        setting("editor_long_line_bytes", Whole(20_000), Range::Whole(1000, 200_000)),
+        setting("editor_git_marks", Bool(true), Free),
+        setting("lsp_restarts", Whole(5), Range::Whole(0, 20)),
+        setting("lsp_restart_minutes", Whole(3), Range::Whole(1, 30)),
+        setting("lsp_completion_delay_ms", Whole(50), Range::Whole(0, 1000)),
+        setting("lsp_hover_delay_ms", Whole(500), Range::Whole(100, 3000)),
+        setting("lsp_idle_stop_s", Whole(60), Range::Whole(5, 3600)),
         // Agents
         setting("agent_pane_access", Text("read+run"), Choices(&["read+run", "off"])),
         // AI help
@@ -870,6 +910,18 @@ mod defaults_tests {
     fn each_key_is_listed_once() {
         for (place, setting) in DEFAULTS.iter().enumerate() {
             assert!(DEFAULTS[..place].iter().all(|other| other.key != setting.key), "{} is listed twice", setting.key);
+        }
+    }
+
+    #[test]
+    fn editor_defaults_match_the_editor_parser() {
+        for (key, default, least, most) in crate::editor_config::NUMBERS {
+            let setting = default_of(key).unwrap_or_else(|| panic!("{key} has no default"));
+            assert_eq!(setting.default, DefaultValue::Whole(default as i64), "{key}");
+            assert_eq!(setting.range, Range::Whole(least, most), "{key}");
+        }
+        for (key, default) in crate::editor_config::BOOLS {
+            assert_eq!(default_of(key).map(|setting| setting.default), Some(DefaultValue::Bool(default)), "{key}");
         }
     }
 

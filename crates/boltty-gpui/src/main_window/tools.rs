@@ -98,6 +98,8 @@ pub(super) struct ToolsQuery {
     labels: Vec<(String, String)>,
     agent_programs: Vec<AgentTool>,
     post_ai: bool,
+    /// Files lists the focused pane's project from its top folder (grouping per project), else the pane's folder.
+    project_root: bool,
 }
 
 /// The panel's data for one look; `look` is the server's `look_state` reply.
@@ -122,8 +124,15 @@ pub(super) fn read_tools(client: &Client, look: &Value, query: &ToolsQuery) -> T
                 })
                 .and_then(|reply| reply["cwd"].as_str().map(str::to_owned))
             {
-                data.tree = files_tree::rows(Path::new(&cwd), &query.tree_open);
-                data.folder = cwd;
+                // Outside any project (Other) the tree is the pane's folder, as with grouping off.
+                let root = query
+                    .project_root
+                    .then(|| boltty_state::project::project_of(Path::new(&cwd)))
+                    .flatten()
+                    .and_then(|root| root.to_str().map(str::to_owned))
+                    .unwrap_or(cwd);
+                data.tree = files_tree::rows(Path::new(&root), &query.tree_open);
+                data.folder = root;
             }
         }
         Tool::Recent => {
@@ -238,6 +247,7 @@ impl MainWindow {
             labels,
             agent_programs: self.tools.agent_programs.clone(),
             post_ai: self.post_ai,
+            project_root: self.grouped() && !self.kit.record().faults().tree_ignores_project(),
         }
     }
 
@@ -323,6 +333,20 @@ impl MainWindow {
             Tool::Recent => "Recent".to_owned(),
             Tool::Agents => "Agents".to_owned(),
         };
+        // The tree's root as shown, home written as ~, for the record.
+        let root = (shown == Tool::Files && !data.folder.is_empty()).then(|| {
+            let home =
+                boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+            boltty_state::blocks::home_short(&data.folder, home.as_deref())
+        });
+        let record = self.kit.record();
+        let root_mark = match root {
+            Some(text) => Some(record.landmark_with_text("files-root", 0, text)),
+            None => {
+                record.landmark_absent("files-root", 0);
+                None
+            }
+        };
         let body = match shown {
             Tool::Files => self.files_body(window, cx),
             Tool::Recent => self.recent_body(cx),
@@ -363,10 +387,12 @@ impl MainWindow {
                         .px(px(t::SPACE_8))
                         .text_size(px(t::TEXT_TITLE))
                         .font_weight(gpui::FontWeight(f32::from(t::WEIGHT_MEDIUM)))
+                        .relative()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(title),
+                        .child(title)
+                        .children(root_mark),
                 )
                 .child(
                     // The body clips what scrolls out of it, one focus ring's width outside its rows, so a focused

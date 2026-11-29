@@ -36,6 +36,7 @@ until the window's plain-terminal view is connected.
 | `Ctrl+-` | Zoom out |
 | `Ctrl+0` | Reset zoom |
 | `Ctrl+Tab` | Next terminal tab group |
+| `Ctrl+Alt+P` | Open the project switcher (side tabs grouped per project); Enter brings the chosen project's last-focused tab forward |
 | `Shift+PageUp` / `Shift+PageDown` | Scroll a terminal's history a page up or down (on the alternate screen the keys go to the program) |
 | `Shift+Home` / `Shift+End` | Scroll a terminal's history to the oldest or the newest row; in a command input that holds text they select instead |
 | `Ctrl+Shift+F6` | Focus/cycle visible command cards; reveal block actions (plain F6 goes to the program) |

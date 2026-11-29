@@ -6,6 +6,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Nerd Font icons (fastfetch's, a prompt's) draw instead of boxes: with no `font_family` the terminal uses
+  fontconfig's monospace, Nerd Fonts' symbols (Symbols Nerd Font Mono, v3.5.1) are bundled and tried right after the
+  terminal font, and any other character the font lacks comes from the face fontconfig names for it, fitted to its
+  cell. The "not installed" notice shows only for a font you named.
 - The editor keeps a file in a rope, so typing, undo and jumping stay well under a millisecond in a 1.5 million line
   file (a key took 29 ms before) and a 100 MB file takes 119 MB of memory instead of 203. The check that a file
   changed on disk compares it exactly with what was last read or saved. Files that are not UTF-8 can open read-only.
@@ -59,6 +63,28 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- The code editor's settings: the `editor_*` and `lsp_*` keys and `language_servers`, Boltty's server for 21 languages
+  with the user's entries put over them, in JSON and config.xml, with errors that say how to fix them.
+- boltty-git, the git data for the editor's gutter and the Files tree, read through gix (no network features) and
+  never through the git program: HEAD's blob as raw bytes, the status of every file against the index by raw bytes,
+  and the gutter's changed, added and deleted lines. A repository's configured programs (fsmonitor, external diff,
+  textconv, filters, hooks) never run.
+- boltty-lsp, the editor's language server client: a server per language and project root started with no shell
+  in its own process group, UTF-8 or UTF-16 positions, incremental changes with versions, stale answers dropped and
+  older requests cancelled, restarts up to 5 crashes in 3 minutes, frames over 32 MiB and malformed messages refused,
+  diagnostics capped at 10,000 per file, and a stop 60 seconds after the last file closes. Std threads, no async
+  runtime.
+- Grouping per project in the side tabs: a tab belongs to the git work tree of its focused pane's folder, keyed by
+  its path, so two repositories of one name stay apart (their labels add parent folders until they differ), a
+  worktree is a project of its own, and a tab moves with its pane's `cd`. Only the active project shows its tabs; the
+  others fold to a header that counts the tabs that need you. The title bar's project button and Ctrl+Alt+P open the
+  project switcher, which brings back the project's last-focused tab, and the tools panel's Files shows the active
+  project from its top folder. With `tab_groups` none everything stays one list.
+- Bundled coding fonts: Fira Code 6.2, Cascadia Code 2407.24, Monaspace Neon 1.400, Maple Mono 7.9 and IBM Plex Mono
+  2.5.0 and Iosevka 34.9.1 (unhinted), from their official releases, each file's sha256 and its OFL-1.1 licence in NOTICE.
+- Agent events in the session server (`agent_events`, owner only): needs you, resolved, done and stopped, from ACP
+  agents, hook questions and agent tool panes, masked and numbered, for the window's agent cards and notifications.
+  `agent_start` takes an optional `name`.
 - Reset in Settings: a changed setting shows a dot and "Reset to default", whose tooltip names the default, and each
   page's title bar offers "Reset page to defaults" while anything on it is changed, listing what changes before it
   does. A reset takes the key out of the settings file, so a later default reaches you; your own data (agent tools,

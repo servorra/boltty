@@ -8,5 +8,6 @@ pub mod editor;
 pub mod general;
 pub mod history;
 pub mod keys;
+pub mod language_servers;
 pub mod terminal;
 pub mod themes;

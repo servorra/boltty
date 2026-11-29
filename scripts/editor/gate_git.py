@@ -41,8 +41,9 @@ Expected results, fixed before the run (seconds are the longest wait):
                  src/extra.rs written (untracked), "*.log" appended to proj/.gitignore and src/scratch.log written:
                  within 4 s of the tree showing proj/src, files-status holds exactly {main.rs: M, extra.rs: U,
                  scratch.log: ignored} and nothing for lib.rs.
-  G6 no network  `cargo tree -p boltty-git -e features` lists gix, and no gix crate with a feature whose name holds
-                 "network", "http" or "transport".
+  G6 no network  `cargo tree -p boltty-git -e normal -f "{p} [{f}]" --prefix none` lists gix, and no gix crate
+                 (gix, gix-*) has an enabled feature whose name holds "network", "http" or "transport". Crate names
+                 are not judged: gix-transport is in the tree through gix-protocol with only its default features.
   A8 no programs core: git_gate.rs a8_no_program_from_the_repository. window: the copy's .git/config and
                  .gitattributes set as in that test (fsmonitor, pager, hooksPath, diff.external, a textconv and
                  command diff driver, a filter driver with clean, smudge and process, each a script writing a
@@ -192,13 +193,16 @@ def core(corpora):
 # ---------------------------------------------------------------- G6
 
 
-NETWORK = re.compile(r'^(gix[\w-]*) feature "([^"]*(network|http|transport)[^"]*)"', re.M)
+# One line per crate: `name vX.Y.Z [feature,feature,...]`, then possibly a path or "(*)".
+CRATE_LINE = re.compile(r"^(gix[\w-]*) v\S+ \[([^\]]*)\]", re.M)
+NETWORK_WORDS = ("network", "http", "transport")
 
 
 def g6():
     features = ["--features", "fault-gix-network"] if FAULT == "gix-network" else []
     tree = subprocess.run(
-        ["flock", LOCK, "cargo", "tree", "-p", "boltty-git", "-e", "features", "--prefix", "none", *features],
+        ["flock", LOCK, "cargo", "tree", "-p", "boltty-git", "-e", "normal", "-f", "{p} [{f}]", "--prefix", "none",
+         *features],
         cwd=REPO,
         env=cargo_env(),
         capture_output=True,
@@ -208,7 +212,12 @@ def g6():
         check("G6", False, f"cargo tree failed: {first_error(tree.stderr)}")
         return
     has_gix = re.search(r"^gix v", tree.stdout, re.M) is not None
-    network = sorted({f"{m.group(1)}/{m.group(2)}" for m in NETWORK.finditer(tree.stdout)})
+    network = sorted({
+        f"{m.group(1)}/{feature}"
+        for m in CRATE_LINE.finditer(tree.stdout)
+        for feature in m.group(2).split(",")
+        if any(word in feature for word in NETWORK_WORDS)
+    })
     check("G6", has_gix and not network, f"gix listed {has_gix}, network features {network}")
 
 

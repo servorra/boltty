@@ -121,12 +121,18 @@ impl Engine {
             state.1.push(Question {
                 id,
                 tab_id: tab_id.to_owned(),
-                text,
-                options,
+                text: text.clone(),
+                options: options.clone(),
                 answer: None,
             });
             id
         };
+        // The window's cards and notifications hear of it as an agent event (agent_events).
+        let agent = tab.agent_tool.lock().unwrap().clone();
+        if !crate::faults::planted("hook-question-no-event") {
+            self.0.1.agent_event("needs_you", tab_id, agent.as_deref(), &text,
+                json!({"question_id": id, "options": options}));
+        }
         self.0.1.window_signal.notify();
         let deadline = Instant::now() + Duration::from_millis(timeout);
         let mut state = questions.state.lock().unwrap();
@@ -149,6 +155,9 @@ impl Engine {
         };
         state.1.retain(|question| question.id != id);
         drop(state);
+        if !crate::faults::planted("no-resolved-event") {
+            self.0.1.agent_event("resolved", tab_id, agent.as_deref(), "", json!({"question_id": id}));
+        }
         self.0.1.window_signal.notify();
         Ok(json!({"answer": answer}))
     }

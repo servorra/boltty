@@ -50,6 +50,10 @@ Expected results, fixed before the run (the project root is a scratch folder; LS
                 the server's pid, the group holds exactly the server and the child the note names, the server is
                 alive 0.5 s after SIGTERM to the group, and after SIGKILL to the group no process of it is left
                 within 2 s.
+  F12 fixable   `fixable`: didOpen of main.rs (line 2 "    bta;") publishes one error for main.rs, LSP 1:4-1:7
+                "unknown name `bta`"; a didChange of 1:4-1:7 to "beta" publishes an empty list for main.rs; a
+                didChange of 1:4-1:8 back to "bta" publishes the one error again. Fault fixable-stale (the error stays
+                after the fix).
 
 Prints "PASS Fn name" or "FAIL Fn name: why" per check, then PASS (exit 0) or FAIL (exit 1).
 """
@@ -80,7 +84,7 @@ def arg(name, default=None):
 
 FAULT = arg("--fault")
 ONLY = arg("--only")
-FAULTS = {"log-drops-in": "F1", "ignore-cancel": "F4"}
+FAULTS = {"log-drops-in": "F1", "ignore-cancel": "F4", "fixable-stale": "F12"}
 NAMES = {
     "F1": "log",
     "F2": "basic",
@@ -93,6 +97,7 @@ NAMES = {
     "F9": "echo",
     "F10": "confined",
     "F11": "stubborn",
+    "F12": "fixable",
 }
 results = {}
 
@@ -778,6 +783,53 @@ def f11(work):
     c.close()
 
 
+def f12(work):
+    c = Client(work, "fixable")
+    c.handshake()
+    main = c.open("src/main.rs", editor_fixture.MAIN_RS)
+
+    def published():
+        message, _ = c.wait_for(
+            lambda m: (
+                m.get("method") == "textDocument/publishDiagnostics"
+                and (m.get("params") or {}).get("uri") == main
+            ),
+            3,
+        )
+        return (
+            [
+                (d["range"], d["message"])
+                for d in ((message or {}).get("params") or {}).get("diagnostics", [])
+            ]
+            if message
+            else None
+        )
+
+    def change(version, end, text):
+        c.notify(
+            "textDocument/didChange",
+            {
+                "textDocument": {"uri": main, "version": version},
+                "contentChanges": [
+                    {"range": {"start": pos(1, 4), "end": pos(1, end)}, "text": text}
+                ],
+            },
+        )
+
+    error = [({"start": pos(1, 4), "end": pos(1, 7)}, "unknown name `bta`")]
+    opened = published()
+    change(2, 7, "beta")
+    fixed = published()
+    change(3, 8, "bta")
+    broken = published()
+    c.close()
+    check(
+        "F12",
+        opened == error and fixed == [] and broken == error,
+        f"on open {opened}, after the fix {fixed}, after breaking it again {broken}",
+    )
+
+
 STEPS = {
     "F1": f1,
     "F2": f2,
@@ -790,6 +842,7 @@ STEPS = {
     "F9": f9,
     "F10": f10,
     "F11": f11,
+    "F12": f12,
 }
 
 

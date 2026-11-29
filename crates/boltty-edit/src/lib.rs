@@ -527,6 +527,14 @@ impl Document {
         Ok(())
     }
 
+    /// Decide a pending hunk without changing the text: an editor that keeps its own undo history marks it accepted
+    /// here, then applies the replacement as its own undoable change (which `apply` follows, skipping this hunk).
+    pub fn settle(&mut self, id: u64, accepted: bool) -> Result<()> {
+        let index = self.pending_index(id)?;
+        self.hunks[index].state = if accepted { HunkState::Accepted } else { HunkState::Rejected };
+        Ok(())
+    }
+
     /// Reject only the specified pending proposal; no text or IO is changed.
     pub fn reject(&mut self, id: u64) -> Result<()> {
         let index = self.pending_index(id)?;

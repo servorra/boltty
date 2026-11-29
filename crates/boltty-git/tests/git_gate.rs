@@ -33,9 +33,11 @@
 //! - G3 raw bytes: `crlf.txt` committed as `one\r\ntwo\r\n` (no attributes at commit time), then `.gitattributes`
 //!   `* text=auto eol=lf` written (untracked): `head_bytes` is `one\r\ntwo\r\n`, `line_changes` of it against the
 //!   same bytes is [], and `status` does not list crlf.txt as Modified.
-//! - G4 status: main.rs edited (one byte), `new.txt` written (untracked), `target/out.bin` written (ignored by
-//!   proj's .gitignore), keep.txt removed. The corpus also leaves the untracked symbolic link `link`. `status` is
-//!   exactly [keep.txt Deleted, link Untracked, new.txt Untracked, src/main.rs Modified, target/out.bin Ignored].
+//! - G4 status: main.rs edited (one byte), `new.txt` written (untracked), `staged.txt` written and `git add`ed (in
+//!   the index, not in HEAD: the one file whose status differs between "against the index" and "against HEAD", so
+//!   a status that ignores the index calls it Untracked), `target/out.bin` written (ignored by proj's .gitignore),
+//!   keep.txt removed. The corpus also leaves the untracked symbolic link `link`. `status` is exactly [keep.txt
+//!   Deleted, link Untracked, new.txt Untracked, src/main.rs Modified, staged.txt Added, target/out.bin Ignored].
 //! - A8 no program from the repository: the repository's .git/config sets `core.fsmonitor`, `diff.external`,
 //!   `core.pager`, `core.hooksPath` and a filter driver `x` (`clean`, `smudge` and `process`), each to a script that
 //!   writes a marker file, and `.gitattributes` gives `* filter=x diff=x`; `diff.x.textconv` and `diff.x.command`
@@ -192,6 +194,8 @@ fn g4_status() {
     let project = Project::new("g4");
     project.write("src/main.rs", MAIN_RS.replace("bta", "btb").as_bytes());
     project.write("new.txt", b"new\n");
+    project.write("staged.txt", b"staged\n");
+    project.git(&["add", "staged.txt"]);
     project.write("target/out.bin", b"\x00\x01");
     fs::remove_file(project.path("keep.txt")).unwrap();
     let repo = Repo::discover(&project.root).unwrap();
@@ -202,6 +206,7 @@ fn g4_status() {
             (PathBuf::from("link"), FileStatus::Untracked),
             (PathBuf::from("new.txt"), FileStatus::Untracked),
             (PathBuf::from("src/main.rs"), FileStatus::Modified),
+            (PathBuf::from("staged.txt"), FileStatus::Added),
             (PathBuf::from("target/out.bin"), FileStatus::Ignored),
         ],
         "G4: the status of every changed file"

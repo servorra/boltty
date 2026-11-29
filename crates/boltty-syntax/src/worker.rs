@@ -78,7 +78,9 @@ impl ParseWorker {
     pub fn update(&self, version: u64, rope: Rope, edits: Vec<TextEdit>) {
         let shared = &self.shared;
         let mut state = shared.state.lock().unwrap();
-        state.edits.extend(edits.into_iter().map(|edit| (version, edit)));
+        state
+            .edits
+            .extend(edits.into_iter().map(|edit| (version, edit)));
         if faults::on("parse-on-window") {
             // The planted fault: the re-parse runs here, on the caller's thread.
             drop(state);
@@ -89,7 +91,11 @@ impl ParseWorker {
             let tree = parse_rope(&mut parser, &rope, old.as_ref(), || false);
             let mut state = shared.state.lock().unwrap();
             state.edits.drain(..applied);
-            state.parsed = Some(Parsed { version, tree, rope });
+            state.parsed = Some(Parsed {
+                version,
+                tree,
+                rope,
+            });
             shared.changed.notify_all();
             return;
         }
@@ -110,13 +116,24 @@ impl ParseWorker {
             if now >= deadline {
                 return false;
             }
-            state = self.shared.changed.wait_timeout(state, deadline - now).unwrap().0;
+            state = self
+                .shared
+                .changed
+                .wait_timeout(state, deadline - now)
+                .unwrap()
+                .0;
         }
     }
 
     /// The version of the newest tree, if any.
     pub fn version(&self) -> Option<u64> {
-        self.shared.state.lock().unwrap().parsed.as_ref().map(|p| p.version)
+        self.shared
+            .state
+            .lock()
+            .unwrap()
+            .parsed
+            .as_ref()
+            .map(|p| p.version)
     }
 
     /// How many parses ran to their end (a cancelled one does not count).
@@ -165,7 +182,12 @@ impl ParseWorker {
         };
         let mut layer = Vec::new();
         for piece in &pieces {
-            layer.extend(collect(grammar(self.shared.lang), &tree, source, piece.clone()));
+            layer.extend(collect(
+                grammar(self.shared.lang),
+                &tree,
+                source,
+                piece.clone(),
+            ));
         }
         paint(layer, &pieces, range)
     }
@@ -184,13 +206,21 @@ impl Drop for ParseWorker {
 
 /// The newest tree with the edits up to `version` replayed on it, and how many edits that was.
 fn edited_tree(state: &State, version: u64) -> (Option<Tree>, usize) {
-    let applied = state.edits.iter().take_while(|(v, _)| *v <= version).count();
-    let tree = state.parsed.as_ref().and_then(|p| p.tree.clone()).map(|mut tree| {
-        for (_, edit) in &state.edits[..applied] {
-            tree.edit(&input_edit(edit));
-        }
-        tree
-    });
+    let applied = state
+        .edits
+        .iter()
+        .take_while(|(v, _)| *v <= version)
+        .count();
+    let tree = state
+        .parsed
+        .as_ref()
+        .and_then(|p| p.tree.clone())
+        .map(|mut tree| {
+            for (_, edit) in &state.edits[..applied] {
+                tree.edit(&input_edit(edit));
+            }
+            tree
+        });
     (tree, applied)
 }
 

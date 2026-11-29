@@ -107,6 +107,10 @@ pub struct AgentState {
     /// characters; `selecting` while the button is down.
     selection: Option<(Spot, Spot)>,
     selecting: bool,
+    /// The transcript as it stands, for the editor's review of the agent's edits.
+    entries: Vec<Entry>,
+    /// Edits whose review the person finished (every hunk decided), by tool-call id.
+    reviewed: BTreeSet<String>,
 }
 
 /// A place in the Terminal side's text: its line and the column in characters.
@@ -138,6 +142,8 @@ impl AgentState {
             terminal_metrics: (t::AGENT_PROMPT_LINE, t::TEXT_UI),
             selection: None,
             selecting: false,
+            entries: Vec::new(),
+            reviewed: BTreeSet::new(),
         }
     }
 
@@ -230,6 +236,7 @@ impl TerminalPane {
                 agent.running = running;
                 agent.turn = running && turn_runs(&entries);
                 agent.view.reset(&entries);
+                agent.entries = entries;
                 agent.scroll.scroll_to_bottom();
                 self.agent_answer_faults(cx);
                 self.agent_send_queued(cx);
@@ -239,6 +246,11 @@ impl TerminalPane {
                     return;
                 };
                 for (index, entry) in &changes {
+                    match agent.entries.len().cmp(index) {
+                        std::cmp::Ordering::Greater => agent.entries[*index] = entry.clone(),
+                        std::cmp::Ordering::Equal => agent.entries.push(entry.clone()),
+                        std::cmp::Ordering::Less => {}
+                    }
                     match entry {
                         Entry::Stopped { .. } => {
                             agent.running = false;
@@ -703,13 +715,60 @@ impl TerminalPane {
             });
         }
         let prompt = self.agent_prompt(takes_keys, window, cx);
+        let review = self.review_button(ids, window, cx);
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(list)
+            .children(review)
             .child(prompt)
             .into_any_element()
+    }
+
+    /// The agent's edits waiting for review in the editor (none in Post-AI mode).
+    pub fn review_edits(&self) -> Vec<boltty_state::agent_review::ReviewEdit> {
+        match self.agent.as_ref().filter(|_| !self.post_ai) {
+            Some(agent) => boltty_state::agent_review::under_review(&agent.entries, &agent.reviewed),
+            None => Vec::new(),
+        }
+    }
+
+    /// The person decided every hunk of edit `id`: it leaves the review.
+    pub fn review_done(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(agent) = &mut self.agent {
+            agent.reviewed.insert(id.to_owned());
+            cx.notify();
+        }
+    }
+
+    /// Answers the permission of a reviewed edit, as its card's button would.
+    pub fn review_answer(&self, permission: &str, option: &str, cx: &mut Context<Self>) {
+        self.agent_answer(permission, option, cx);
+    }
+
+    /// "Review N changes" above the prompt box while the agent has edits under review; a click opens the first in
+    /// the editor beside the pane. The planted fault `review-not-offered` never shows it.
+    fn review_button(&self, ids: u32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.record.faults().review_not_offered() {
+            return None;
+        }
+        let count: usize = self.review_edits().iter().map(|edit| edit.hunks.len()).sum();
+        if count == 0 {
+            return None;
+        }
+        let this = cx.entity();
+        let button = Control::new(Kind::Button, ids + IDS_PER_PANE - 1, boltty_state::agent_review::review_label(count))
+            .on_click(move |_, cx| this.update(cx, |_, cx| cx.emit(super::PaneEvent::Review)));
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .px(px(t::AGENT_PROMPT_INSET))
+                .pt(px(t::SPACE_8))
+                .child(self.kit.build(SCREEN, button, window, cx))
+                .into_any_element(),
+        )
     }
 
     /// The waiting request and its first option, for the planted `approval-on-focus` fault.

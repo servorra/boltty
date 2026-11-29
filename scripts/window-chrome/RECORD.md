@@ -40,7 +40,7 @@ popover object while it is open.
 | Field | Meaning | gpui-ce source (our copy, branch `boltty`, head 2c9b682a7a) |
 |---|---|---|
 | `id` | number, stable from frame to frame | the app's own |
-| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment`, `slider` (G4), `agent-row` (a tool row of the agent view's Blocks, 30 high as the mockup draws it), `editor-bar-item` (an item of the code editor's bar, 22 high as the editor mockup draws it) | the app's own |
+| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment`, `slider` (G4), `agent-row` (a tool row of the agent view's Blocks, 30 high as the mockup draws it), `editor-bar-item` (an item of the code editor's bar, 24 high: the minimum hit box, where the editor mockup draws 22) | the app's own |
 | `label` | text, empty when none | the app's own |
 | `box` | painted outer box | bounds of an element laid out without a border of its own around the control: `canvas` prepaint bounds (`elements/canvas.rs:10`), already snapped by `LayoutEngine::layout_bounds` (`taffy.rs:630`); multiply by `Window::scale_factor` (`window.rs:3001`) |
 | `hit` | box the pointer hits | `Hitbox.bounds` (`window.rs:971`) from `Window::insert_hitbox` (`window.rs:5558`), rounded to device pixels as `Hitbox::contains_at_scale` does (`window.rs:995`) |
@@ -101,6 +101,28 @@ popover object while it is open.
   first run of cells in its pane; `[0,0,0,0]` while there is none or the bar is closed) and `find-count` (the count at
   the field's right end, with `"text"`: `""`, `No matches`, `1 match` or `N matches`; `[0,0,0,0]` while closed).
 - Frame: `{"record":"frame","n":N}` is allowed and ignored.
+
+## Grouping per project (`scripts/side-tabs/gate_projects.py`)
+
+A project is the git work tree of a tab's focused pane's folder, keyed by its top folder's path
+(`boltty_state::project`). Groups come in the order of their first tab, `Other` (tabs in no project) last.
+
+- `side-tab-group` (one per project header, `index` in that order) has `"text"` and `"project"` (the project's
+  label, escaped, `Other` outside any), `"folded"` (true for every project but the active tab's), `"terminals"` and
+  `"editors"` (the project's tab and editor tab counts) and `"needs_you"` (how many of its tabs need you). Written
+  for every project, folded or not; none with `tab_groups` none.
+- `side-tab-row` is drawn only for the active project's tabs (every tab with `tab_groups` none); a folded project's
+  rows are written with box `[0,0,0,0]` and all their fields, `"group"` the project's label.
+- The project switcher: a `button` in group `project-switcher` in the title bar, labelled with the active project's
+  label; absent with `tab_groups` none or top tabs. Ctrl+Alt+P or a click opens the popover screen
+  `project-switcher`: a `field` (the filter) and one `menu-item` per project, labelled with its label, in group
+  order, with landmark `project-switcher-row` (index in that order) and the fields `"project"`, `"tabs"` and
+  `"needs_you"`. Choosing a project focuses its last-focused tab.
+- `files-root` (index 0, on the tools panel's Files title) has `"text"` the tree's root as shown (`~/...`): the
+  active project's top folder, or with `tab_groups` none (or in Other) the focused pane's folder; absent while
+  Files shows nothing.
+- `editor-tab` and the other editor pane landmarks are drawn only for the active project's files; the others are
+  written with box `[0,0,0,0]`.
 
 ## Checked by the gates
 
@@ -208,3 +230,26 @@ Every setting has Boltty's default, and a row that differs from it can go back (
   Landmark `ai-key-state` (index 0) has `text` `in keyring` or `None`; `ai-test-result` (index 0) has `text` the
   result (`Answered in N ms`, or what failed and how to fix it) and `ai-model-ids` (index 0) the field `ids`, the
   model ids the server listed. `scripts/ai-help/gate_ai_settings.py` reads them.
+
+## The editor pane (`scripts/editor/gate_pane.py`)
+
+Landmarks keyed by the editor pane's slot, boxes and pixel fields in device px:
+
+- `editor-pane`, `editor-tabs` (the 40 px strip), `editor-tab` (index slot*100+tab, text the file's name; fields
+  `path`, `unsaved`, `preview`, `active`), `editor-unsaved` (the active tab's 8 px dot, 0 x 0 while saved),
+  `editor-breadcrumb`, `editor-gutter` (fields `git_bar`, `numbers`, `fold`: widths), `editor-marks`, `editor-bar`
+  (text, and fields `position`, `indent`, `encoding`, `eol`, `language`, `notice`), `editor-find`, `editor-goto` (Go
+  to line, Ctrl+G).
+- `editor-text`: fields `first`, `line_height`, `lines` (as drawn), `row_tops` (each row's top in device px below the
+  landmark's own top), `left` (device px in the window), `advance`, `cursors` ([line, column], the primary last),
+  `selections`, `marked` (the input method's text), `spans` ([line, start, end, token], the plain runs between
+  coloured ones included as `plain`), `frame` (+1 per paint) and `keys` (+1 per key or committed text the pane takes,
+  so a gate can find the first frame drawn after a key reached the pane).
+- `editor-notice`: a notice instead of a pane, text; index 1,000,000 for a file that was not opened (binary, over
+  1 GiB). A closed pane's landmarks are written absent.
+
+Controls: each tab is a `tab` control (group `editor-tabs`) labelled with the file's name; a saved tab's end is the
+`icon-button` "Close <shown path>", 24 high (the in-row height), an unsaved tab's the dot instead.
+
+Plain code text is `CODE_TEXT_MIX` (0.94) of the way from the window's background to its foreground, the editor
+mockup's `--term`; comments and line numbers have their own shares (Y70 B).

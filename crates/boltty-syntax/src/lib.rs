@@ -16,12 +16,10 @@ mod structure;
 mod worker;
 
 use boltty_edit::TextEdit;
-use std::{
-    ops::Range,
-    path::Path,
-    sync::OnceLock,
+use std::{ops::Range, path::Path, sync::OnceLock};
+use tree_sitter::{
+    InputEdit, Parser, Point, Query, QueryCursor, StreamingIterator, TextProvider, Tree,
 };
-use tree_sitter::{InputEdit, Parser, Point, Query, QueryCursor, StreamingIterator, TextProvider, Tree};
 
 pub use worker::ParseWorker;
 
@@ -323,7 +321,10 @@ pub(crate) fn grammar(lang: Language) -> &'static Grammar {
             // C++'s query adds to C's, as its own README says to use it.
             Language::Cpp => Grammar::new(
                 tree_sitter_cpp::LANGUAGE.into(),
-                &[tree_sitter_c::HIGHLIGHT_QUERY, tree_sitter_cpp::HIGHLIGHT_QUERY],
+                &[
+                    tree_sitter_c::HIGHLIGHT_QUERY,
+                    tree_sitter_cpp::HIGHLIGHT_QUERY,
+                ],
             ),
             Language::CSharp => Grammar::new(
                 tree_sitter_c_sharp::LANGUAGE.into(),
@@ -382,8 +383,8 @@ fn markdown_inline() -> &'static (Grammar, Query) {
             &[tree_sitter_md::HIGHLIGHT_QUERY_INLINE],
         );
         let block: tree_sitter::Language = tree_sitter_md::LANGUAGE.into();
-        let inlines = Query::new(&block, "(inline) @inline")
-            .unwrap_or_else(|e| panic!("inline query: {e}"));
+        let inlines =
+            Query::new(&block, "(inline) @inline").unwrap_or_else(|e| panic!("inline query: {e}"));
         (grammar, inlines)
     })
 }
@@ -564,12 +565,17 @@ impl Syntax {
                         // Inline captures sit inside block ones: they paint after all of them.
                         for piece in &pieces {
                             layer.extend(
-                                collect(inline_grammar, &inline_tree, text.as_bytes(), piece.clone())
-                                    .into_iter()
-                                    .map(|mut p| {
-                                        p.order.0 = 1;
-                                        p
-                                    }),
+                                collect(
+                                    inline_grammar,
+                                    &inline_tree,
+                                    text.as_bytes(),
+                                    piece.clone(),
+                                )
+                                .into_iter()
+                                .map(|mut p| {
+                                    p.order.0 = 1;
+                                    p
+                                }),
                             );
                         }
                     }
@@ -604,7 +610,11 @@ pub(crate) fn short_pieces(
 }
 
 /// Lays the captures over `range`, later paints winning, and gives the coloured runs inside `pieces`.
-pub(crate) fn paint(mut layer: Vec<Painted>, pieces: &[Range<usize>], range: Range<usize>) -> Vec<Span> {
+pub(crate) fn paint(
+    mut layer: Vec<Painted>,
+    pieces: &[Range<usize>],
+    range: Range<usize>,
+) -> Vec<Span> {
     let mut paint: Vec<Option<Token>> = vec![None; range.len()];
     layer.sort_by_key(|p| p.order);
     for p in &layer {

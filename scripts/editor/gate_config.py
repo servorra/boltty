@@ -122,7 +122,9 @@ def c2():
     work = Path(tempfile.mkdtemp(prefix="boltty-editor-config-"))
     win = None
     try:
-        home_bin_note = work / "home/bin"
+        # The window's HOME is under the scale folder the harness makes (chrome_harness RealWindow: work/scale-1),
+        # and PATH must name it before the window starts.
+        home_bin_note = work / "scale-1/home/bin"
         win = SideWindow(work, APP, {}, fault=FAULT,
                          extra_env={"SHELL": "/bin/bash", "PATH": f"{home_bin_note}:/usr/bin:/bin"}, keep=KEEP)
         until(lambda: win.screen("main-window"), "the window draws", 20)

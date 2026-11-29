@@ -20,6 +20,12 @@ const MAX_LINE: usize = 1024 * 1024;
 const MAX_IDS: usize = 4096;
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 const MAX_REPLY: usize = 128 * 1024 * 1024;
+/// At most this many connections at once from peers that are not owner-eligible (agents, programs in panes): each
+/// connection is a thread of the server's, so an agent cannot make it start threads without end.
+const AGENT_CONNECTIONS: usize = 32;
+/// At most this many connections at once in all. Owner-eligible connections (the window: two per pane for its
+/// updates) count only against this, so a window can hold many tabs.
+const ALL_CONNECTIONS: usize = 1024;
 struct ConnectionGuard { engine: Engine, connection: u64 }
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
@@ -60,12 +66,13 @@ fn serve_inner(
     let listener = LocalListener::bind(path)?;
     let started = Instant::now();
     let mut empty_since = None;
-    let mut clients: Vec<(LocalStream, thread::JoinHandle<()>)> = Vec::new();
+    // Each client's control stream, its thread, and whether it counts against the agents' limit.
+    let mut clients: Vec<(LocalStream, thread::JoinHandle<()>, bool)> = Vec::new();
     let result = loop {
         let mut i = 0;
         while i < clients.len() {
             if clients[i].1.is_finished() {
-                let (_, handle) = clients.swap_remove(i);
+                let (_, handle, _) = clients.swap_remove(i);
                 let _ = handle.join();
             } else {
                 i += 1;
@@ -89,7 +96,16 @@ fn serve_inner(
         }
         match listener.accept() {
             Ok(stream) => {
-                if clients.len() >= 32 {
+                // Failure to prove ancestry is a permanent agent classification.
+                let eligible = platform::owner_eligible(&stream).unwrap_or(false);
+                // The planted fault `owners-count-as-agents` counts every connection against the agents' limit.
+                let as_agent = !eligible || boltty_core::faults::owners_count_as_agents();
+                let agents = if boltty_core::faults::owners_count_as_agents() {
+                    clients.len()
+                } else {
+                    clients.iter().filter(|(_, _, agent)| *agent).count()
+                };
+                if clients.len() >= ALL_CONNECTIONS || (as_agent && agents >= AGENT_CONNECTIONS) {
                     let _ = stream.shutdown();
                     continue;
                 }
@@ -102,8 +118,6 @@ fn serve_inner(
                     Ok(s) => s,
                     Err(_) => continue,
                 };
-                // Failure to prove ancestry is a permanent agent classification.
-                let eligible = platform::owner_eligible(&stream).unwrap_or(false);
                 let peer = match platform::agent_peer(&stream) {
                     Ok(peer) => peer,
                     Err(_) => {
@@ -120,7 +134,7 @@ fn serve_inner(
                     .spawn(move || {
                         client(stream, engine, stop, token, eligible, peer, connection_id)
                     }) {
-                    Ok(handle) => clients.push((control, handle)),
+                    Ok(handle) => clients.push((control, handle, as_agent)),
                     Err(err) => break Err(err),
                 }
             }
@@ -135,11 +149,11 @@ fn serve_inner(
         stop.store(true, Ordering::Release);
         engine.shutdown();
     }
-    for (stream, _) in &clients {
+    for (stream, _, _) in &clients {
         let _ = stream.shutdown();
     }
     // Core wait operations themselves have a maximum 30-second deadline.
-    for (_, handle) in clients {
+    for (_, handle, _) in clients {
         let _ = handle.join();
     }
     result

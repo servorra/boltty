@@ -58,6 +58,12 @@ const SHORTCUTS: &[Shortcut] = &[
         false,
     ),
     shortcut(
+        "Switch project",
+        "Pick a project; its last tab comes forward.",
+        Action::SwitchProject,
+        false,
+    ),
+    shortcut(
         "Split columns",
         "Put a new pane beside the current one.",
         Action::SplitRight,

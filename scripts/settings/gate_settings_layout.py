@@ -69,7 +69,8 @@ Expected results, fixed before the run (W x H the window's size):
        edge, at its vertical centre) differ by a contrast ratio of at least 1.4, a step a person sees at once. The
        rulebook gives no value; 1.4 is this gate's proposal (the earlier drawn lift, #434343 on the tray, is about
        1.7).
-  L10 font-menu [Y][Y37 B]: on Appearance the "Terminal font" row's opener (a control in group row:font_family)
+  L10 font-menu [Y][Y37 B]: on Appearance the "Terminal font" row's opener (the control in group row:font_family
+     that is not its "Reset to default")
      opens a popover screen "font-menu" whose menu-item labels, read top to bottom while walking with Down to the
      end, are exactly, in this order: the installed monospace text fonts, `fc-list ':spacing=mono:color=false:lang=en'
      family` (each line's first name, without duplicates; color=false leaves out colour emoji fonts, lang=en keeps
@@ -763,7 +764,10 @@ def font_menu(win):
         check("L10", False, "no control in group row:font_family on Appearance")
         close(win)
         return
-    opener = into_view(win, lambda c: c.get("group") == "row:font_family")
+    # A changed row also holds "Reset to default" in its group (RECORD.md, Reset in Settings): the opener is the other.
+    opener = into_view(
+        win, lambda c: c.get("group") == "row:font_family" and c.get("label") != "Reset to default"
+    )
     if opener is None:
         check("L10", False, "the font row's opener did not come into view with the wheel over the page body")
         close(win)

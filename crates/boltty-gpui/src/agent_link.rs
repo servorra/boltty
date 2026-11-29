@@ -172,7 +172,11 @@ fn follow(
         let mut cursor = cursor;
         match transcript(lane, tab) {
             Ok(Some((entries, running))) => {
-                if !send(AgentUpdate::Transcript(entries, running, tool_name(lane, tab))) {
+                if !send(AgentUpdate::Transcript(
+                    entries,
+                    running,
+                    tool_name(lane, tab),
+                )) {
                     return;
                 }
             }
@@ -219,7 +223,11 @@ fn follow(
             if gap {
                 match transcript(lane, tab) {
                     Ok(Some((entries, running))) => {
-                        if !send(AgentUpdate::Transcript(entries, running, tool_name(lane, tab))) {
+                        if !send(AgentUpdate::Transcript(
+                            entries,
+                            running,
+                            tool_name(lane, tab),
+                        )) {
                             return;
                         }
                     }

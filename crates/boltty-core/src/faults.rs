@@ -13,6 +13,12 @@ pub fn plant(name: &str) {
     let _ = name;
 }
 
+/// The session server counts owner-eligible connections against the agents' limit of 32 too, as it once did, so a
+/// window with many tabs cannot open them all.
+pub fn owners_count_as_agents() -> bool {
+    planted("owners-count-as-agents")
+}
+
 /// Whether the fault `name` is planted.
 pub(crate) fn planted(name: &str) -> bool {
     #[cfg(feature = "control-faults")]

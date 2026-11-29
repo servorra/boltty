@@ -21,6 +21,9 @@ The vertical window's tabs, each typed into through the owner API:
   5 ~/beta, then `pi </dev/null` (an agent, exit 0)      group beta, done, badge ok
   6 the untrusted folder (ESC, BEL, U+202E in its name)  group Other, text escaped to U+FFFD
 
+Gates 3, 8, 10, 12 and 15 run with tab_groups "none" (FLAT_GATES: since Y79 the side tabs fold every project but the
+active one, so these gates, which count or click every row, would not see them all); the others group by project.
+
 Gates and their expected values:
    1 standards       cargo fmt -p boltty-gpui -- --check and cargo clippy -j 8 -p boltty-gpui --all-targets --no-deps -- -D warnings exit 0;
                      the design gate's loose-numbers check finds 0 hits in crates/boltty-gpui/src.
@@ -405,16 +408,25 @@ def setup_tab(win, tab, *commands):
         time.sleep(0.4)
 
 
-def vertical(work):
-    config = dict(BASE_CONFIG, tab_style="vertical", agents=agents_config())
-    win = window(work, "vertical", config)
+# Gates that count or click every row run with tab_groups "none": since Y79 (Marc, 2026-11-27) the side tabs fold
+# every project but the active one to its header, so with grouping on these gates would not see every row. Their
+# expected values are unchanged; gates 4 to 7, 9, 11 and 14 keep grouping by project.
+FLAT_GATES = {3, 8, 10, 12, 15}
+
+
+def vertical(work, groups):
+    """The vertical window's gates: those of FLAT_GATES with tab_groups "none", the others with "project"."""
+    flat = groups == "none"
+    config = dict(BASE_CONFIG, tab_style="vertical", tab_groups=groups, agents=agents_config())
+    win = window(work, f"vertical-{groups}", config)
     try:
         setup_tab(win, 0, "cd ~/alpha", "true")
         setup_tab(win, win.new_tab(), "cd ~/alpha/src", "cat")
         setup_tab(win, win.new_tab(), "cd ~/beta", "false")
-        gate_three_tabs(win)
-        if ONLY == {3}:
-            return
+        if flat:
+            gate_three_tabs(win)
+            if ONLY == {3}:
+                return
         setup_tab(win, win.new_tab(), "cd ~/plain-folder", "true")
         setup_tab(win, win.new_tab(), "cd ~/beta", "pi")
         setup_tab(win, win.new_tab(), "cd ~/beta", "pi </dev/null")
@@ -433,17 +445,19 @@ def vertical(work):
 
         soft_until(settled, STATES_WAIT)
         rows = win.rows_by_tab()
-        data_gates(win, rows)
-        if wants(12):
-            pixel_gate(win)
-        if wants(8):
-            select_gate(win)
-        if wants(10):
-            filter_gate(win, rows)
-        if wants(9):
-            fold_gate(win)
-        if wants(11):
-            tools_gate(win)
+        if flat:
+            if wants(12):
+                pixel_gate(win)
+            if wants(8):
+                select_gate(win)
+            if wants(10):
+                filter_gate(win, rows)
+        else:
+            data_gates(win, rows)
+            if wants(9):
+                fold_gate(win)
+            if wants(11):
+                tools_gate(win)
     finally:
         win.close()
 
@@ -934,7 +948,8 @@ def bad_config(work):
 
 def limits(work):
     log = work / "limits-requests.log"
-    config = dict(BASE_CONFIG, tab_style="vertical", agents=agents_config())
+    # tab_groups "none": see FLAT_GATES.
+    config = dict(BASE_CONFIG, tab_style="vertical", tab_groups="none", agents=agents_config())
     win = window(work, "limits", config, extra_env={"BOLTTY_REQUEST_LOG": str(log)})
     try:
         while len(win.workspace()["groups"]) < LIMIT_TABS:
@@ -1060,7 +1075,8 @@ def main():
         if wants(1):
             guarded([1], standards)
         guarded([2], horizontal, work)
-        guarded([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14], vertical, work)
+        guarded([4, 5, 6, 7, 9, 11, 14], vertical, work, "project")
+        guarded([3, 8, 10, 12], vertical, work, "none")
         guarded([7, 16], groups_none_and_idle, work)
         guarded([13], bad_config, work)
         guarded([15], limits, work)

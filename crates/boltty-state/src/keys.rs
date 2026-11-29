@@ -143,6 +143,8 @@ pub enum Action {
     FocusRight,
     FocusUp,
     FocusDown,
+    /// The project switcher (grouping per project): the open projects, the chosen one's last-focused tab focused.
+    SwitchProject,
 }
 
 /// One row of the table.
@@ -163,7 +165,11 @@ const fn bind(mods: Mods, key: Key, action: Action) -> Binding {
 pub const BINDINGS: &[Binding] = &[
     bind(Mods::CTRL_SHIFT, Key::Escape, Action::StopAgents),
     bind(Mods::CTRL, Key::Char(','), Action::ToggleSettings),
-    bind(Mods::CTRL_SHIFT, Key::Char('p'), Action::ToggleCommandPalette),
+    bind(
+        Mods::CTRL_SHIFT,
+        Key::Char('p'),
+        Action::ToggleCommandPalette,
+    ),
     bind(Mods::CTRL_SHIFT, Key::Char('g'), Action::ToggleAgentPicker),
     bind(Mods::CTRL_SHIFT, Key::Char('k'), Action::ToggleAsk),
     bind(Mods::CTRL_SHIFT, Key::Char('h'), Action::ToggleHelp),
@@ -189,6 +195,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(FOCUS_MODS, Key::Right, Action::FocusRight),
     bind(FOCUS_MODS, Key::Up, Action::FocusUp),
     bind(FOCUS_MODS, Key::Down, Action::FocusDown),
+    bind(Mods::CTRL_ALT, Key::Char('p'), Action::SwitchProject),
 ];
 
 /// The action bound to a chord, if any.
@@ -249,6 +256,9 @@ mod tests {
         ("Ctrl+Alt+Right", Action::FocusRight),
         ("Ctrl+Alt+Up", Action::FocusUp),
         ("Ctrl+Alt+Down", Action::FocusDown),
+        // The project switcher (grouping per project, editor-plan 13.2 J, Marc 2026-11-27 R3): free in today's
+        // window.
+        ("Ctrl+Alt+P", Action::SwitchProject),
     ];
 
     #[test]
@@ -268,7 +278,9 @@ mod tests {
     fn no_chord_is_bound_twice() {
         for (index, binding) in BINDINGS.iter().enumerate() {
             assert!(
-                BINDINGS[index + 1..].iter().all(|other| other.chord != binding.chord),
+                BINDINGS[index + 1..]
+                    .iter()
+                    .all(|other| other.chord != binding.chord),
                 "{} is bound twice",
                 binding.chord.label()
             );
@@ -290,7 +302,9 @@ mod tests {
         // Shift matters: Ctrl+T is the program's, not New tab.
         assert_eq!(action_for(Chord::new(Mods::CTRL, Key::Char('t'))), None);
         assert_eq!(action_for(Chord::new(Mods::NONE, Key::Char('a'))), None);
-        let zoom_in: Vec<String> = chords_for(Action::ZoomIn).map(|chord| chord.label()).collect();
+        let zoom_in: Vec<String> = chords_for(Action::ZoomIn)
+            .map(|chord| chord.label())
+            .collect();
         assert_eq!(zoom_in, ["Ctrl+=", "Ctrl++"]);
     }
 }

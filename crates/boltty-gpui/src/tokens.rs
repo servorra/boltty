@@ -189,8 +189,13 @@ pub const PANE_PADDING: f32 = SPACE_12;
 pub const AGENT_STRIP_HEIGHT: f32 = 40.0;
 /// An ACP agent's tool row in the Blocks view (agent-view mockup: "Tool blocks 30 high, radius 8").
 pub const AGENT_TOOL_ROW_HEIGHT: f32 = 30.0;
-/// An item of the editor's bar (line and column, indentation, the language): editor mockup's `.bi`, 22 high.
-pub const EDITOR_BAR_ITEM_HEIGHT: f32 = 22.0;
+/// An item of the editor's bar (line and column, indentation, the language): the minimum hit box, 24 high in the
+/// 28 high bar, where the editor mockup's `.bi` is 22 (the hit-box rule wins, decided 2026-11-27).
+pub const EDITOR_BAR_ITEM_HEIGHT: f32 = MIN_HIT_SIZE;
+/// Plain code text in the editor: this share of the way from the window's background to its foreground, the editor
+/// mockup's `--term` (mockups/editor.html: #e8e8e8 dark, #1f1f1f light; in Graphite #e9e9e9 and #1f1f1f). One share
+/// for every theme, as comments and line numbers have theirs (decided 2026-11-27).
+pub const CODE_TEXT_MIX: f32 = 0.94;
 /// A diff or permission card's header band (mockup: "header 36").
 pub const AGENT_CARD_HEADER_HEIGHT: f32 = 36.0;
 /// Between two rows of an agent's turn (mockup: "10 between blocks").

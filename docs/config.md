@@ -130,12 +130,12 @@ settings plus the change.
 | `tools_panel` | string | `on` | `on` or `off`: the tools panel at start, on the left (on the right with vertical tabs); Ctrl+Shift+B shows or hides it for the session |
 | `tools` | list | files, recent, agents | Distinct ids from `files`, `recent`, `agents`: the tools the panel offers, written in that order |
 | `tab_style` | string | `horizontal` | `horizontal`: tabs in the title bar, with a dot before the title while a command runs, waits for you or has failed; `vertical`: side tabs down the left, one row per tab with its program (an agent's letter, or the shell), its state (working, needs you, done, exit code, new output), its title and its branch or folder, a filter field and a button that folds the column to icons. The command palette's "Switch to side tabs" (or "Switch to top tabs") switches at once and saves this setting |
-| `tab_groups` | string | `project` | With vertical tabs: `project` groups the rows under the name of each tab's git repository, with folders outside any repository under Other; `none` keeps one list in tab order |
+| `tab_groups` | string | `project` | `project` groups tabs per project: the git work tree of each tab's focused pane's folder, by its path (two repositories of one name stay apart, a worktree is its own project), with folders outside any under Other. With vertical tabs only the active project's rows show and the others fold to a header with their needs-you count; the title bar's project button and Ctrl+Alt+P switch projects; Files shows the active project from its top folder, and the editor shows its files' tabs. `none` keeps one list in tab order |
 | `command_input` | string | `editor` | `editor`: a command input at the bottom of each terminal pane, and the shell prints no prompt of its own; `classic`: keys go straight to the shell and it shows its own prompt. Applies at once; the shell changes at its next prompt. See [the terminal](terminal.md#command-input) |
 | `line_input_programs` | string | empty | Program names (as `ps -o comm` shows them, at most 15 characters), separated by spaces, that the command input also serves as line editors when they read with the terminal raw, beyond its own list (python3, node, psql, sqlite3 and the rest). See [the terminal](terminal.md#command-input) |
 | `block_style` | string | `quiet` | `quiet`: space and a hairline between commands, a meta row above each bold command (with the command input on), one hover bar; `cards`: a card around each command (old window only; the new window draws quiet blocks and Settings has no Blocks row yet) |
 | `status_line` | string | `show` | `show` or `hide`: the status line along the bottom of the window |
-| `font_family` | string | `Geist Mono` | Bundled terminal default; otherwise name an installed family. In the window, a family that is not installed gives way to the bundled JetBrains Mono (a system's fallback face is often proportional, which would break the terminal's cells), and the status line says so and how to fix it |
+| `font_family` | string | `Geist Mono` | Bundled terminal default; otherwise name an installed family. In the window, with no `font_family` the terminal uses fontconfig's `monospace` (when that is a monospace face), else the bundled JetBrains Mono. A family that is not installed gives way to the bundled JetBrains Mono (a system's fallback face is often proportional, which would break the terminal's cells), and the status line says so and how to fix it. A character the family lacks is drawn from the bundled Symbols Nerd Font Mono (Nerd Font icons, powerline symbols), then from the system monospace and the face fontconfig names for it, fitted to its cell |
 | `ui_font_family` | string | `Geist` | Bundled UI default; otherwise name an installed family |
 | `history` | boolean | true | Save every command to the [history file](history.md); false creates no file and writes nothing |
 | `history_days` | integer | 90 | 0–3650; saved commands older than this are deleted at server start and daily; 0 keeps everything |
@@ -156,7 +156,9 @@ size new windows and `new_window_panes` sets their panes; every other setting ap
 window-local and do not rewrite the file. Headless terminals use their socket size defaults. Font family names
 must be nonempty, at most 256 UTF-8 bytes, and contain no control characters.
 The default scene fonts are Geist Mono and Geist. JetBrains Mono and Inter remain
-bundled and explicit font settings are preserved. Legacy M1/M2 offscreen
+bundled and explicit font settings are preserved. Five coding fonts are bundled too, so `font_family` can name
+them on any machine: Fira Code, Cascadia Code, Monaspace Neon, Maple Mono, IBM Plex Mono and Iosevka (their
+licences are in NOTICE). Legacy M1/M2 offscreen
 fixtures retain DejaVu Sans Mono. Legacy font_size_pt remains accepted without
 clamping it to the new key's narrower range; 12 points equals 16 logical pixels.
 
@@ -250,6 +252,54 @@ A font without an italic face (the bundled Geist Mono has none) draws comments s
 upright face. Each keystroke re-parses only what changed, and only the visible lines are
 coloured. Files over 2 MiB, or that take longer than 50 ms to parse, stay plain. There is no
 setting for this.
+
+## Editor
+
+The code editor's keys. Each has a Settings > Editor row with Boltty's default; a reset removes the key.
+
+| Key | Type | Default | Values |
+|---|---|---|---|
+| `editor_font_family` | string or null | null | null follows the terminal's font |
+| `editor_font_size` | number or null | null | 6 to 72 px; null follows the terminal's size |
+| `editor_soft_wrap` | bool | `false` | |
+| `editor_line_numbers` | string | `on` | `on`, `relative`, `off` |
+| `editor_tab_size` | integer | `4` | 1 to 16 |
+| `editor_insert_spaces` | bool | `true` | false indents with tabs |
+| `editor_detect_indentation` | bool | `true` | take the indentation from the file |
+| `editor_auto_close` | bool | `true` | close brackets and quotes |
+| `editor_undo_group_ms` | integer | `1000` | 200 to 5000: typing within this joins one undo step |
+| `editor_format_on_save` | bool | `true` | |
+| `editor_format_timeout_ms` | integer | `2000` | 500 to 10000: a slower server is skipped and the file saved as it is |
+| `editor_trim_trailing_spaces` | bool | `true` | |
+| `editor_final_newline` | bool | `true` | |
+| `editor_non_utf8` | string | `read-only` | `read-only` opens such a file read-only, `refuse` does not open it |
+| `editor_syntax_limit_mib` | integer | `8` | 1 to 64: larger files get no colours or folding |
+| `editor_long_line_bytes` | integer | `20000` | 1000 to 200000: longer lines get no colours |
+| `editor_git_marks` | bool | `true` | git marks in the gutter |
+| `lsp_restarts` | integer | `5` | 0 to 20 restarts of a crashed server ... |
+| `lsp_restart_minutes` | integer | `3` | ... within 1 to 30 minutes, then it is left stopped |
+| `lsp_completion_delay_ms` | integer | `50` | 0 to 1000 |
+| `lsp_hover_delay_ms` | integer | `500` | 100 to 3000 |
+| `lsp_idle_stop_s` | integer | `60` | 5 to 3600: a server with no open file stops |
+
+`language_servers` names each language's server. Boltty's defaults cover bash, c, cpp, csharp, css, go, html, java,
+javascript, kotlin, lua, markdown, php, python, ruby, rust, swift, toml, typescript, yaml and zig; an entry replaces
+the default for its language, and `"command": []` turns that language's server off:
+
+```json
+"language_servers": {
+  "rust": {"command": ["rust-analyzer"], "root_markers": ["Cargo.toml"]},
+  "nim": {"command": ["nimlangserver"], "root_markers": ["nim.cfg"], "settings": {"nim": {"checkOnSave": true}}}
+}
+```
+
+`command` is a list of words, never one string: Boltty starts the program directly, with no shell, so nothing in it
+is split or expanded. `root_markers` are file names whose folder is the project root for the server.
+`initialization_options` (any JSON) is passed to the server when it starts, and `settings` is the answer to its
+`workspace/configuration`. In config.xml an entry reads
+`<rust><command><arg>rust-analyzer</arg></command><root_markers><marker>Cargo.toml</marker></root_markers></rust>`,
+with `initialization_options` and `settings` as JSON text. Boltty never installs a language server and reads these
+commands only from its own settings file, never from a project folder.
 
 ## AI help
 

@@ -1,0 +1,18 @@
+[package]
+name = "boltty-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "The git data the editor's gutter and the Files tree show, read through gix, never running a program"
+
+[features]
+# Planted faults for scripts/editor/gate_git.py, chosen with BOLTTY_CONTROL_FAULT. A build without it ignores them.
+faults = []
+# The gate's G6 fault: gix with a network client, which Boltty never builds.
+fault-gix-network = ["gix/blocking-network-client"]
+
+[dependencies]
+# The smallest feature set with the index, HEAD's blobs and ignore rules: no network, no blob-diff (its filters), no
+# fsmonitor, no status (Boltty compares raw bytes itself).
+gix = { version = "=0.91.0", default-features = false, features = ["sha1", "excludes"] }

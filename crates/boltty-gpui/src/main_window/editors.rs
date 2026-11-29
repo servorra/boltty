@@ -3,7 +3,10 @@
 //! window's own (today's window kept them in a layout of its own around the terminals too): each sits beside one
 //! terminal pane and shares that pane's room in the split tree equally with it.
 
-use std::{path::Path, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use boltty_edit::{NonUtf8, Open};
 use boltty_editor::{Clock, Editor};
@@ -30,6 +33,8 @@ struct Attached {
     /// The pane's slot, the index of its landmarks.
     slot: u32,
     view: Entity<EditorView>,
+    /// The project (git work tree) of the file, as it was when the pane opened; None outside any.
+    project: Option<PathBuf>,
     _closed: Subscription,
 }
 
@@ -38,7 +43,14 @@ pub(super) struct Editors {
     /// The next pane's slot: its landmarks' index and its controls' ids, never reused while the window lives.
     next_slot: u32,
     syntax: SyntaxColors,
+    /// Why the last file clicked was not opened (binary, too big), shown in the status line in the place of a pane.
+    pub(super) refused: Option<String>,
+    /// Panes closed since the last frame, (slot, tabs): the next frame marks their landmarks absent.
+    closed: std::cell::RefCell<Vec<(u32, u32)>>,
 }
+
+/// The `editor-notice` landmark's index for a file that was not opened: past every pane's slot.
+pub(super) const REFUSED_NOTICE: u32 = 1_000_000;
 
 impl Editors {
     pub(super) fn new(syntax: SyntaxColors) -> Self {
@@ -46,6 +58,8 @@ impl Editors {
             attached: Vec::new(),
             next_slot: 0,
             syntax,
+            refused: None,
+            closed: std::cell::RefCell::default(),
         }
     }
 }
@@ -90,13 +104,15 @@ impl MainWindow {
         let editor = match opened {
             Ok(editor) => editor,
             Err(error) => {
-                self.notice = Some(match error {
+                let refused = match error {
                     None => "This file is too big to open (over 1 GiB).".to_owned(),
                     Some(boltty_edit::Error::Binary) => {
                         "This file is binary and is not opened.".to_owned()
                     }
                     Some(error) => format!("opening {path}: {error}"),
-                });
+                };
+                self.editors.refused = Some(refused.clone());
+                self.notice = Some(refused);
                 cx.notify();
                 return;
             }
@@ -120,13 +136,18 @@ impl MainWindow {
         });
         let focus = view.read(cx).focus_handle().clone();
         window.focus(&focus, cx);
+        let project = Path::new(path)
+            .parent()
+            .and_then(boltty_state::project::project_of);
         self.editors.attached.push(Attached {
             beside,
             slot,
             view,
+            project,
             _closed: closed,
         });
         self.notice = None;
+        self.editors.refused = None;
         cx.notify();
     }
 
@@ -146,10 +167,51 @@ impl MainWindow {
             return;
         };
         let attached = self.editors.attached.remove(place);
+        self.editors
+            .closed
+            .borrow_mut()
+            .push(attached.view.read(cx).slot_and_tabs());
         if let Some(pane) = self.panes.get(&attached.beside) {
             window.focus(&pane.0.read(cx).focus_handle().clone(), cx);
         }
         cx.notify();
+    }
+
+    /// The files open in editor tabs, one path per tab, in the panes' order.
+    pub(super) fn editor_files(&self, cx: &gpui::App) -> Vec<PathBuf> {
+        self.editors
+            .attached
+            .iter()
+            .flat_map(|attached| attached.view.read(cx).paths())
+            .collect()
+    }
+
+    /// Whether an editor pane is drawn now: always with grouping off, else when its file is in the active project
+    /// (in Other, a file outside every project).
+    fn editor_shown(&self, attached: &Attached) -> bool {
+        !self.grouped() || attached.project == self.active_project_root()
+    }
+
+    /// Marks absent the landmarks of every editor pane this frame does not draw: closed since the last frame, beside
+    /// a terminal pane outside the active tab, or of another project. It runs while the window draws, before the
+    /// panes: the record keeps what the frame being drawn writes, and a drawn pane writes its own over it.
+    pub(super) fn forget_hidden_editors(&self, cx: &gpui::App) {
+        let record = self.kit.record();
+        for (slot, tabs) in self.editors.closed.borrow_mut().drain(..) {
+            crate::editor_pane::forget_landmarks(record, slot, tabs);
+        }
+        let leaves = self
+            .workspace
+            .groups
+            .get(self.workspace.active)
+            .map(|group| group.layout.leaves())
+            .unwrap_or_default();
+        for attached in &self.editors.attached {
+            if !leaves.contains(&attached.beside) || !self.editor_shown(attached) {
+                let (slot, tabs) = attached.view.read(cx).slot_and_tabs();
+                crate::editor_pane::forget_landmarks(record, slot, tabs);
+            }
+        }
     }
 
     /// Whether a field of an editor's find widget has the keyboard: Escape there is the editor's.
@@ -167,7 +229,8 @@ impl MainWindow {
             .attached
             .iter()
             .map(|attached| attached.view.clone())
-            .find(|view| view.read(cx).focus_handle().is_focused(window))
+            // Focus may sit on one of the pane's own controls (its tab, the find widget), still inside it.
+            .find(|view| view.read(cx).focus_handle().contains_focused(window, cx))
         else {
             return false;
         };
@@ -210,7 +273,7 @@ impl MainWindow {
             .editors
             .attached
             .iter()
-            .filter(|attached| attached.beside == id)
+            .filter(|attached| attached.beside == id && self.editor_shown(attached))
             .map(|attached| {
                 div()
                     .flex()

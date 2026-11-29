@@ -1,0 +1,19 @@
+[package]
+name = "boltty-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "The editor's language server client: one server process per language and project root, std threads"
+
+[features]
+# Planted faults for scripts/editor/gate_lsp.py, chosen with BOLTTY_LSP_FAULT. A build without it ignores the variable.
+faults = []
+# The gate's L12 fault: an async runtime among the dependencies, which the client must never have.
+fault-tokio = ["dep:tokio"]
+
+[dependencies]
+libc = "=0.2.191"
+lsp-types = "=0.97.0"
+serde_json = "=1.0.154"
+tokio = { version = "=1.54.1", optional = true, default-features = false }

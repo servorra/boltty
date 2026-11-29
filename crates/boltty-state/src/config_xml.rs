@@ -17,9 +17,9 @@ const INT: [&str; 18] = ["columns", "rows", "notify_after_seconds", "history_day
 /// Settings written as decimal numbers (stored as f32, written as the shortest decimal that reads back).
 const NUM: [&str; 5] = ["font_size", "font_size_pt", "opacity", "cell_width_scale", "cell_height_scale"];
 
-pub fn is_bool(key: &str) -> bool { BOOL.contains(&key) }
-pub fn is_int(key: &str) -> bool { INT.contains(&key) }
-pub fn is_number(key: &str) -> bool { NUM.contains(&key) }
+pub fn is_bool(key: &str) -> bool { BOOL.contains(&key) || crate::editor_config::is_bool(key) }
+pub fn is_int(key: &str) -> bool { INT.contains(&key) || crate::editor_config::is_int(key) }
+pub fn is_number(key: &str) -> bool { NUM.contains(&key) || key == "editor_font_size" }
 
 /// One setting as read from the file, with its 1-based line.
 #[derive(Clone, Debug)]
@@ -105,8 +105,46 @@ fn element_value(key: &str, node: roxmltree::Node) -> Result<Value, String> {
             for field in elements(agent)? { object.insert(field.tag_name().name().to_owned(), Value::String(text_of(field)?)); }
             Ok(Value::Object(object))
         }).collect::<Result<_, String>>()?),
+        "language_servers" => language_servers(node)?,
         _ => scalar(key, &text_of(node)?),
     })
+}
+
+/// `<language_servers>`: one element per language holding `<command>` of `<arg>`s, `<root_markers>` of `<marker>`s,
+/// and `<initialization_options>` and `<settings>` as JSON text. Other elements are kept as text, so Config names
+/// them in its error.
+fn language_servers(node: roxmltree::Node) -> Result<Value, String> {
+    let mut languages = Map::new();
+    for language in elements(node)? {
+        let name = language.tag_name().name();
+        let mut entry = Map::new();
+        for field in elements(language)? {
+            let key = field.tag_name().name();
+            let list = |item: &str| -> Result<Value, String> {
+                let mut words = Vec::new();
+                for word in elements(field)? {
+                    if word.tag_name().name() != item {
+                        return Err(format!("<{key}> of <{name}> holds <{item}> elements, not <{}>", word.tag_name().name()));
+                    }
+                    words.push(Value::String(text_of(word)?));
+                }
+                Ok(Value::Array(words))
+            };
+            let value = match key {
+                "command" => list("arg")?,
+                "root_markers" => list("marker")?,
+                "initialization_options" | "settings" => {
+                    let text = text_of(field)?;
+                    serde_json::from_str(&text)
+                        .map_err(|_| format!("<{key}> of <{name}> must hold JSON, for example {{\"check\": true}}"))?
+                }
+                _ => Value::String(text_of(field)?),
+            };
+            entry.insert(key.to_owned(), value);
+        }
+        languages.insert(name.to_owned(), Value::Object(entry));
+    }
+    Ok(Value::Object(languages))
 }
 
 /// A scalar's JSON value: booleans and numbers by the setting's type; anything else stays text,
@@ -243,6 +281,28 @@ pub fn write(doc: &Value) -> String {
                     out.push_str(&format!("</{item}>\n"));
                 }
                 out.push_str(&format!("  </{key}>\n"));
+            }
+            ("language_servers", Value::Object(languages)) => {
+                out.push_str("  <language_servers>\n");
+                for (language, entry) in languages.iter().filter(|(l, _)| valid_name(l)) {
+                    out.push_str(&format!("    <{language}>"));
+                    for (field, value) in entry.as_object().unwrap_or(&empty).iter().filter(|(f, _)| valid_name(f)) {
+                        let item = if field == "command" { "arg" } else { "marker" };
+                        match (field.as_str(), value) {
+                            ("command" | "root_markers", Value::Array(words)) => {
+                                out.push_str(&format!("<{field}>"));
+                                for word in words { out.push_str(&format!("<{item}>{}</{item}>", scalar_text(item, word))); }
+                                out.push_str(&format!("</{field}>"));
+                            }
+                            ("initialization_options" | "settings", json) => {
+                                out.push_str(&format!("<{field}>{}</{field}>", escape(&json.to_string())));
+                            }
+                            (_, other) => out.push_str(&format!("<{field}>{}</{field}>", scalar_text(field, other))),
+                        }
+                    }
+                    out.push_str(&format!("</{language}>\n"));
+                }
+                out.push_str("  </language_servers>\n");
             }
             (_, Value::Array(_) | Value::Object(_) | Value::Null) => {}
             (_, scalar) => out.push_str(&format!("  <{key}>{}</{key}>\n", scalar_text(key, scalar))),

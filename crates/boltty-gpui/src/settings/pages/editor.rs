@@ -5,7 +5,7 @@ use crate::settings::{PageContext, Row, text};
 /// The Editor page's rows, in the order today's Settings shows them.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
-    vec![
+    let mut rows = vec![
         Row::field(
             "compose_dictionary",
             "Dictionary",
@@ -28,5 +28,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "Press Enter in the pane after a draft is sent.",
             config.compose_send_enter,
         ),
-    ]
+    ];
+    rows.extend(super::language_servers::rows(context));
+    rows
 }

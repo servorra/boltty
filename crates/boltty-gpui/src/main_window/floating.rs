@@ -36,6 +36,9 @@ impl MainWindow {
         if self.agent_picker_key(chord, window, cx) {
             return true;
         }
+        if self.project_switcher_key(chord, window, cx) {
+            return true;
+        }
         false
     }
 
@@ -78,6 +81,9 @@ impl MainWindow {
         }
         if screen == super::model_menu::SCREEN {
             return self.model_menu(window, cx);
+        }
+        if screen == super::project_switcher::SCREEN_NAME {
+            return self.project_switcher(window, cx);
         }
         if screen == super::reset_confirm::SCREEN {
             return self.reset_confirm(window, cx);

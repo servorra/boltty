@@ -143,7 +143,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.10","executable":"64768:1234567"},"row_delta":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.11","executable":"64768:1234567"},"row_delta":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -274,6 +274,14 @@ for theme palettes; truecolour and indexed colours 16–255 keep their RGB value
 Clients without provenance support can keep reading the original RGB fields.
 RGB-only cells are never classified by matching their colour values.
 
+### Connection limits
+
+Each connection is served by a thread of the session server's, so the server limits how many it holds at once.
+Peers that are not owner-eligible (agents, and any program in a pane) share 32 connections; a connection past them is
+closed as soon as it is accepted. Owner-eligible peers (the window, which keeps two connections per pane for its
+updates) count only against the limit of 1024 connections in all, so a window can hold many tabs while agents
+connect. A refused connection is closed without a reply; a client sees the socket end.
+
 ### Version 4: agent control, events and owner safety controls
 
 input_state, wait_input, screen, send_key and paste require terminal permission.
@@ -354,6 +362,23 @@ use ACP's names. Every change publishes an `agent_update` event {tab_id, index, 
 transcript, added or replaced; agent connections get it masked. revoke_all also cancels every agent's turn and
 answers its permission requests "cancelled"; turning Post-AI mode on cancels every turn and ends every agent
 process. Closing the pane ends its agent.
+
+#### Agent events
+
+`agent_events {after, timeout_ms}` (owner only) gives what the window's agent cards and notifications show, from
+every pane, numbered from 1 in the order it happened: the events numbered after `after`, oldest first, and `next`,
+the number of the last one returned. With none yet it waits up to `timeout_ms` (at most 1000) for one. The newest
+256 are kept. Each event is `{id, kind, tab_id, agent, text}`, its text masked as an agent connection reads text:
+
+- `needs_you`: an ACP permission request waits (`permission_id`, `options` [{id, name}], text its title), or a hook
+  question opened (`question_id`, `options`, text the question).
+- `resolved`: that is over, however it ended (answered, cancelled, withdrawn, timed out).
+- `done`: an ACP turn ended (text the last line of its message), an ACP agent exited with status 0, or an agent
+  tool's command (the first started in a pane after `agent_tool_set`) ended with status 0; `exit_code`.
+- `stopped`: an agent exited otherwise, was killed, or the stop key ended its turn; `exit_code`.
+
+`agent` is agent_start's optional `name`, else the agent program's file name; for a hook question or an agent tool
+pane, the pane's `agent_tool_set` name. Post-AI mode publishes none.
 
 #### AI help
 

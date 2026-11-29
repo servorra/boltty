@@ -207,6 +207,7 @@ impl MainWindow {
                     self.settings.set_problem(why);
                 }
             }
+            Request::Button(ButtonAction::OpenFile) => self.open_settings_file(window, cx),
             Request::Button(action) => self.model_editor(action, window, cx),
         }
         cx.notify();

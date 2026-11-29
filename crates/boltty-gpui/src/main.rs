@@ -88,7 +88,7 @@ const DEFAULT_SIZE: (f32, f32) = (1240.0, 760.0);
 /// The bundled fonts (SIL Open Font License 1.1, assets/fonts/OFL-JetBrainsMono.txt, OFL-Geist.txt and OFL-Inter.txt):
 /// the terminal fonts a config may name, and Inter for the interface, so neither falls back to whatever the system
 /// has; and Nerd Fonts' symbols (assets/fonts/LICENSE-NerdFonts.txt, NOTICE), so icons draw with any terminal font.
-const FONTS: [&[u8]; 11] = [
+const FONTS: [&[u8]; 33] = [
     include_bytes!("../../../assets/fonts/GeistMono-Regular.ttf"),
     include_bytes!("../../../assets/fonts/GeistMono-Medium.ttf"),
     include_bytes!("../../../assets/fonts/GeistMono-SemiBold.ttf"),
@@ -100,6 +100,29 @@ const FONTS: [&[u8]; 11] = [
     include_bytes!("../../../assets/fonts/Inter-Medium.ttf"),
     include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf"),
     include_bytes!("../../../assets/fonts/SymbolsNerdFontMono-Regular.ttf"),
+    // The coding fonts a user can pick in Settings > Appearance (NOTICE).
+    include_bytes!("../../../assets/fonts/FiraCode-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/FiraCode-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/CascadiaCode-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/CascadiaCode-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/CascadiaCode-Italic.ttf"),
+    include_bytes!("../../../assets/fonts/CascadiaCode-BoldItalic.ttf"),
+    include_bytes!("../../../assets/fonts/MonaspaceNeon-Regular.otf"),
+    include_bytes!("../../../assets/fonts/MonaspaceNeon-Bold.otf"),
+    include_bytes!("../../../assets/fonts/MonaspaceNeon-Italic.otf"),
+    include_bytes!("../../../assets/fonts/MonaspaceNeon-BoldItalic.otf"),
+    include_bytes!("../../../assets/fonts/MapleMono-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/MapleMono-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/MapleMono-Italic.ttf"),
+    include_bytes!("../../../assets/fonts/MapleMono-BoldItalic.ttf"),
+    include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/IBMPlexMono-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/IBMPlexMono-Italic.ttf"),
+    include_bytes!("../../../assets/fonts/IBMPlexMono-BoldItalic.ttf"),
+    include_bytes!("../../../assets/fonts/Iosevka-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/Iosevka-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/Iosevka-Italic.ttf"),
+    include_bytes!("../../../assets/fonts/Iosevka-BoldItalic.ttf"),
 ];
 
 struct Arguments {

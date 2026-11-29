@@ -26,7 +26,16 @@ fn fold_query(lang: Language) -> Option<&'static str> {
 }
 
 /// Node kinds that fold where a language has no fold query.
-const FOLD_KINDS: &[&str] = &["block", "body", "class", "function", "object", "array", "table", "declaration"];
+const FOLD_KINDS: &[&str] = &[
+    "block",
+    "body",
+    "class",
+    "function",
+    "object",
+    "array",
+    "table",
+    "declaration",
+];
 
 fn compiled(lang: Language) -> Option<&'static Query> {
     static CELLS: [OnceLock<Option<Query>>; 26] = [const { OnceLock::new() }; 26];
@@ -157,7 +166,10 @@ fn rust_outline(node: Node, text: &str, owner: Option<&str>, out: &mut Vec<(Stri
 pub(crate) fn grow(tree: &Tree, range: Range<usize>) -> Option<Range<usize>> {
     let root = tree.root_node();
     let mut node = root.named_descendant_for_byte_range(range.start, range.end)?;
-    while node.byte_range() == range || node.start_byte() > range.start || node.end_byte() < range.end {
+    while node.byte_range() == range
+        || node.start_byte() > range.start
+        || node.end_byte() < range.end
+    {
         node = node.parent()?;
         while !node.is_named() {
             node = node.parent()?;

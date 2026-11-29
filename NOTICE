@@ -52,3 +52,39 @@ Bundled fonts (assets/fonts), compiled into the boltty binary:
   (lukas-w/font-logos): Unlicense. The font file's sha256 fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749.
   Source: https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1, NerdFontsSymbolsOnly.zip (zip sha256
   fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc).
+- Fira Code 6.2 (Regular, Bold; Fira Code has no italics), Copyright (c) 2014, The Fira Code Project Authors. SIL Open Font License 1.1 (assets/fonts/OFL-FiraCode.txt).
+  FiraCode-Regular.ttf sha256 5992ab9640e2df491b2f609467b1de60e8bc39b2c28db184342a0592d98f6117.
+  FiraCode-Bold.ttf sha256 41f6554e845e2f5b70adad3950122334b866aac436793b7742ade600067701be.
+  Source: https://github.com/tonsky/FiraCode/releases/tag/6.2, Fira_Code_v6.2.zip (zip sha256 0949915ba8eb24d89fd93d10a7ff623f42830d7c5ffc3ecbf960e4ecad3e3e79).
+- Cascadia Code 2407.24 (Regular, Bold, Italic, Bold Italic), Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code. SIL Open Font License 1.1 (assets/fonts/OFL-CascadiaCode.txt).
+  CascadiaCode-Regular.ttf sha256 c33ef522cdfeff99907fb54f3e97152bb18bfb9b56ec2fef4d4ceec51c8974a4.
+  CascadiaCode-Bold.ttf sha256 58197c5c3ba2967d4780b0ef8aee72d0cbbfa42885ddede9ec96fa7a1df5aead.
+  CascadiaCode-Italic.ttf sha256 1f0676937792fe550effeafb7f4622080c2a5d62715d1245d471258fa1a23b8c.
+  CascadiaCode-BoldItalic.ttf sha256 aff1984cbbdd990137691ae9567b87e7b1190f6a4e146017c6a0893ca4b000e7.
+  Source: https://github.com/microsoft/cascadia-code/releases/tag/v2407.24, CascadiaCode-2407.24.zip (zip sha256 e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474).
+- Monaspace Neon 1.400 (Regular, Bold, Italic, Bold Italic), Copyright (c) 2023, GitHub, with Reserved Font Name "Monaspace". SIL Open Font License 1.1 (assets/fonts/OFL-Monaspace.txt).
+  MonaspaceNeon-Regular.otf sha256 0daf2cd6cbd780b1a9426cb25c17e80f22844051f988a5133ad54b2751b0b8af.
+  MonaspaceNeon-Bold.otf sha256 9ff6e131e139c73fe67d1cc045a8a536078fa56cd2c69ee33f0475238a8a9609.
+  MonaspaceNeon-Italic.otf sha256 8bf31d46a42df399444d2a5a16095cc706cbf20bc6637af4a251b5958b02cdbc.
+  MonaspaceNeon-BoldItalic.otf sha256 6a6bc24aefa327ec73991ca4f93d764cfc19209a3f34252fa6c2ffb5da41a4e8.
+  Source: https://github.com/githubnext/monaspace/releases/tag/v1.400, monaspace-static-v1.400.zip (zip sha256 ab66d71be751495f679727332a3345597943bd4d7beebca03f5cde04bf994de7).
+- Maple Mono 7.9 (Regular, Bold, Italic, Bold Italic), Copyright 2022 The Maple Mono Project Authors. SIL Open Font License 1.1 (assets/fonts/OFL-MapleMono.txt).
+  MapleMono-Regular.ttf sha256 369583f0b555f33bdb6fdbcc2a6840a7a61a1d72c008a57a665baa36d7d5adf6.
+  MapleMono-Bold.ttf sha256 e0623db6219886ce8906f440b9668acc7fab96b94e4036ac7a27809cd4bb72d7.
+  MapleMono-Italic.ttf sha256 fde2a23a7062923761ac0e3c718718c181bdb9865325430175819eb55a495e90.
+  MapleMono-BoldItalic.ttf sha256 c9d6a8f203c86409aa63eb2b5716bd854819e481a8bdbe0bba1f7a476e59080f.
+  Source: https://github.com/subframe7536/maple-font/releases/tag/v7.9, MapleMono-TTF.zip (zip sha256 3a35f8f0669bef3dded9df208cc4526a6f7573210e134816e9084a8981271d75).
+- IBM Plex Mono 2.5.0 (Regular, Bold, Italic, Bold Italic), Copyright 2017 IBM Corp., with Reserved Font Name "Plex". SIL Open Font License 1.1 (assets/fonts/OFL-IBMPlexMono.txt).
+  IBMPlexMono-Regular.ttf sha256 7c6fbddca4b700be918f5f6183d9bd4464fa427fe435f0b480d77fe2bb8c5a43.
+  IBMPlexMono-Bold.ttf sha256 74e5eedcfa4596497d34e19023cabdabd3a8c852b903007a5654a59591a72ffb.
+  IBMPlexMono-Italic.ttf sha256 a55368deb953f594ac18336a1029009ed820e2d9abbb57ad601f61e22bec072b.
+  IBMPlexMono-BoldItalic.ttf sha256 c8b00068fd2fd69bbcf62059148623f09d19e9ada8bf9e8caf1aedd01347046a.
+  Source: https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-mono%402.5.0, ibm-plex-mono.zip (zip sha256 6d23f01257663d8cc49a0d64c22ced630b79e0e2a0ac08a0da86e9a38bbc481c).
+- Iosevka 34.9.1, unhinted (Regular, Bold, Italic, Bold Italic), Copyright (c) 2015-2026, Renzhi Li (aka. Belleve
+  Invis). SIL Open Font License 1.1 (assets/fonts/OFL-Iosevka.txt).
+  Iosevka-Regular.ttf sha256 3ccca953d92779ff58df76f84c0be343d9e6a59fd2f4be0a4560d47fa16b0099.
+  Iosevka-Bold.ttf sha256 8604a8d7d67f4ee040aac43b5e60fda08e1ce541f208f558a53b912017efd384.
+  Iosevka-Italic.ttf sha256 0585b2ed3b0e659d97864cf9f5d69e5dc5597ec72c77546dd5df2875b0d995b8.
+  Iosevka-BoldItalic.ttf sha256 203aa50723643052c1b15527c4e25ab26c6b1218ad0c71cc6a4e3208c426ca39.
+  Source: https://github.com/be5invis/Iosevka/releases/tag/v34.9.1, PkgTTF-Unhinted-Iosevka-34.9.1.zip (zip sha256
+  46ab28e2948dc83b7a3e5e8792daf7e0528c76410bc5a6471cbd06339b34ad5f).
