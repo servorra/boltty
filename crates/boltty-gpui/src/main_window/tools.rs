@@ -451,7 +451,7 @@ impl MainWindow {
                 })
             } else {
                 control.on_click(move |window, cx| {
-                    this.update(cx, |this, cx| this.open_editor(&path, window, cx));
+                    this.update(cx, |this, cx| this.open_editor_preview(&path, window, cx));
                 })
             };
             list = list.child(self.kit.build(SCREEN, control, window, cx));

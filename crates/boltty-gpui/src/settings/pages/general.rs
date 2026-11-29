@@ -1,8 +1,93 @@
-//! General: how Boltty starts and what a new window holds.
+//! General: how Boltty starts, what a new window holds, and the window's layout: top or side tabs, the edge each side
+//! panel sits on, which one is at the edge when they share a side, and grouping per project.
 
+use boltty_state::config::{PanelOrder, PanelSide, TabGroups, TabStyle, ToolsSide};
 use serde_json::json;
 
 use crate::settings::{PageContext, Row, whole_number};
+
+/// The Tools panel menu's text for each `tools_panel_side`, in the menu's order.
+pub const TOOLS_SIDE_CHOICES: [(&str, &str); 3] = [
+    ("Auto (right with side tabs, left with top tabs)", "auto"),
+    ("Left", "left"),
+    ("Right", "right"),
+];
+
+/// The Layout group's rows (editor-plan 13.3): "On the same side" is always shown, and disabled while the panels sit
+/// on different sides (live under the planted fault `order-row-live`).
+fn layout_rows(context: &PageContext<'_>) -> Vec<Row> {
+    let config = context.config;
+    let vertical = config.tab_style == TabStyle::Vertical;
+    let tabs_side = config.side_tabs_side;
+    let tools_side = match config.tools_panel_side {
+        ToolsSide::Auto if vertical => PanelSide::Right,
+        ToolsSide::Auto => PanelSide::Left,
+        ToolsSide::Left => PanelSide::Left,
+        ToolsSide::Right => PanelSide::Right,
+    };
+    let shared = vertical && tabs_side == tools_side;
+    let tools_text = match config.tools_panel_side {
+        ToolsSide::Auto => "Auto",
+        ToolsSide::Left => "Left",
+        ToolsSide::Right => "Right",
+    };
+    let order = Row::segments(
+        "side_panel_order",
+        "On the same side",
+        if shared {
+            "Which one sits at the window's edge."
+        } else {
+            "Applies when both are on the same side."
+        },
+        &[("Tabs at the edge", json!("tabs-outside")), ("Tools at the edge", json!("tools-outside"))],
+        &json!(match config.side_panel_order {
+            PanelOrder::TabsOutside => "tabs-outside",
+            PanelOrder::ToolsOutside => "tools-outside",
+        }),
+    );
+    let order = if shared || context.faults.order_row_live() {
+        order
+    } else {
+        order.locked()
+    };
+    vec![
+        Row::segments(
+            "tab_style",
+            "Tabs",
+            "At the top of the window or down the side.",
+            &[("Top", json!("horizontal")), ("Side", json!("vertical"))],
+            &json!(if vertical { "vertical" } else { "horizontal" }),
+        )
+        .in_group("Layout"),
+        Row::segments(
+            "side_tabs_side",
+            "Side tabs",
+            "Which edge of the window they sit on.",
+            &[("Left", json!("left")), ("Right", json!("right"))],
+            &json!(match tabs_side {
+                PanelSide::Left => "left",
+                PanelSide::Right => "right",
+            }),
+        ),
+        Row::menu(
+            "tools_panel_side",
+            "Tools panel",
+            "With Files, Recent and Agents. Auto keeps it where it has always been.",
+            tools_text,
+        ),
+        order,
+        Row::segments(
+            "tab_groups",
+            "Group by project",
+            "Terminals, editor tabs, files and agents together per project.",
+            &[("On", json!("project")), ("Off", json!("none"))],
+            &json!(match config.tab_groups {
+                TabGroups::Project => "project",
+                TabGroups::Flat => "none",
+            }),
+        ),
+    ]
+}
 
 /// The General page's rows, in the order today's Settings shows them.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
@@ -25,7 +110,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             config.post_ai,
         )
     };
-    vec![
+    let mut rows = vec![
         post_ai.in_group("Startup"),
         Row::switch(
             "restore_layout",
@@ -73,5 +158,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             config.rows.to_string(),
             whole_number,
         ),
-    ]
+    ];
+    rows.extend(layout_rows(context));
+    rows
 }

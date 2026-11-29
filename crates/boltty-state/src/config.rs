@@ -34,6 +34,12 @@ pub struct Config {
     pub tab_style: TabStyle,
     /// Side tabs under the name of their repository, or in tab order with no groups.
     pub tab_groups: TabGroups,
+    /// The window edge the side tabs sit on (with `tab_style` vertical).
+    pub side_tabs_side: PanelSide,
+    /// The window edge the tools panel sits on; Auto is right with side tabs, left with top tabs.
+    pub tools_panel_side: ToolsSide,
+    /// Which panel sits at the window's edge when both share a side.
+    pub side_panel_order: PanelOrder,
     /// The tools the panel offers, in Boltty's order.
     pub tools: Vec<Tool>,
     /// An editor at the bottom of each pane, or the shell's own prompt.
@@ -101,6 +107,17 @@ pub enum TabStyle { #[default] Horizontal, Vertical }
 pub enum TabGroups { #[default] Project, Flat }
 /// The message for a `tab_groups` value other than the two it takes.
 pub const TAB_GROUPS_ERROR: &str = "tab_groups must be \"project\" or \"none\"";
+/// An edge of the window a side panel sits on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PanelSide { #[default] Left, Right }
+/// The tools panel's edge: Auto keeps it where it has always been, right with side tabs and left with top tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolsSide { #[default] Auto, Left, Right }
+/// Which panel sits at the window's edge when the side tabs and the tools panel share a side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PanelOrder { #[default] TabsOutside, ToolsOutside }
+/// The message for a `tools_panel_side` value other than the three it takes; the panel then stays where Auto puts it.
+pub const TOOLS_PANEL_SIDE_ERROR: &str = "tools_panel_side must be \"left\", \"right\" or \"auto\"";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandInput { #[default] Editor, Classic }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -273,6 +290,9 @@ impl Default for Config {
             tools_panel: true,
             tab_style: TabStyle::Horizontal,
             tab_groups: TabGroups::Project,
+            side_tabs_side: PanelSide::Left,
+            tools_panel_side: ToolsSide::Auto,
+            side_panel_order: PanelOrder::TabsOutside,
             tools: TOOLS.iter().map(|t| t.0).collect(),
             command_input: CommandInput::Editor,
             block_style: BlockStyle::Quiet,
@@ -398,14 +418,15 @@ impl Config {
         Self::from_json(&value.to_string())
     }
 
-    /// As `window_from_json`, except that a bad value of a setting that falls back on its own (config_xml's SOFT
-    /// list, as in config.xml) is left out with the other settings kept; the second item is its error.
+    /// As `window_from_json`, except that a bad value of a setting that falls back on its own (config_xml's
+    /// `is_soft`, as in config.xml) is left out with the other settings kept; the second item is its error.
     pub fn window_from_json_soft(json: &str) -> Result<(Self, Option<String>), String> {
         let error = match Self::window_from_json(json) { Ok(config) => return Ok((config, None)), Err(error) => error };
         let Ok(mut value) = serde_json::from_str::<serde_json::Value>(json) else { return Err(error) };
         let Some(object) = value.as_object_mut() else { return Err(error) };
         let mut messages = Vec::new();
-        for key in crate::config_xml::SOFT {
+        let soft: Vec<String> = object.keys().filter(|key| crate::config_xml::is_soft(key)).cloned().collect();
+        for key in &soft {
             let Some(setting) = object.get(key) else { continue };
             let single = serde_json::Value::Object(std::iter::once((key.to_owned(), setting.clone())).collect());
             if let Err(own) = Self::from_json(&single.to_string()) {
@@ -588,6 +609,30 @@ impl Config {
                         _ => return Err(TAB_GROUPS_ERROR.into()),
                     };
                 }
+                "side_tabs_side" => {
+                    config.side_tabs_side = match value.as_str() {
+                        Some("left") => PanelSide::Left,
+                        Some("right") => PanelSide::Right,
+                        _ => return Err("side_tabs_side must be \"left\" or \"right\"".into()),
+                    };
+                }
+                "tools_panel_side" => {
+                    config.tools_panel_side = match value.as_str() {
+                        Some("auto") => ToolsSide::Auto,
+                        Some("left") => ToolsSide::Left,
+                        Some("right") => ToolsSide::Right,
+                        // The planted fault `side-unchecked` takes any other value as Auto without a word.
+                        _ if crate::faults::planted("side-unchecked") => ToolsSide::Auto,
+                        _ => return Err(TOOLS_PANEL_SIDE_ERROR.into()),
+                    };
+                }
+                "side_panel_order" => {
+                    config.side_panel_order = match value.as_str() {
+                        Some("tabs-outside") => PanelOrder::TabsOutside,
+                        Some("tools-outside") => PanelOrder::ToolsOutside,
+                        _ => return Err("side_panel_order must be \"tabs-outside\" or \"tools-outside\"".into()),
+                    };
+                }
                 "tools_panel" => {
                     config.tools_panel = match value.as_str() {
                         Some("on") => true,
@@ -713,6 +758,7 @@ impl Config {
                     key,
                     value,
                 )?,
+                PROJECT_SERVERS_KEY => return Err(PROJECT_SERVERS_ERROR.into()),
                 _ => return Err(format!("unknown config field: {key}")),
             }
         }
@@ -732,6 +778,12 @@ impl Config {
 
 /// A settings path in the old JSON format (an explicit `--config x.json`); config.xml otherwise.
 pub fn is_json_path(path: &Path) -> bool { path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) }
+
+/// A key that would let a project folder name the language servers Boltty starts: never a setting (editor-plan.md
+/// 13.1, Y77), so the file names it in an error of its own and the rest of the file still applies.
+pub const PROJECT_SERVERS_KEY: &str = "editor_project_servers";
+pub const PROJECT_SERVERS_ERROR: &str =
+    "editor_project_servers is not a setting: Boltty never takes server commands from a project folder";
 
 /// A setting's default, as the settings file spells it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -806,9 +858,13 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("notify_after_seconds", Whole(10), Free),
         setting("columns", Whole(80), Free),
         setting("rows", Whole(24), Free),
-        // Appearance
+        // General, Layout
         setting("tab_style", Text("horizontal"), Choices(&["horizontal", "vertical"])),
+        setting("side_tabs_side", Text("left"), Choices(&["left", "right"])),
+        setting("tools_panel_side", Text("auto"), Choices(&["auto", "left", "right"])),
+        setting("side_panel_order", Text("tabs-outside"), Choices(&["tabs-outside", "tools-outside"])),
         setting("tab_groups", Text("project"), Choices(&["project", "none"])),
+        // Appearance
         setting("tools_panel", Text("on"), ON_OFF),
         setting("command_input", Text("editor"), Choices(&["editor", "classic"])),
         setting("block_style", Text("quiet"), Choices(&["quiet", "cards"])),

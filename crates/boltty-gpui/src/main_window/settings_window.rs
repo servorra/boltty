@@ -188,8 +188,11 @@ impl MainWindow {
             Request::Close => self.close_settings(window, cx),
             // An AI help model choice opens the model menu; the Terminal font row opens the font menu.
             Request::Menu(row) => match self.settings.row_key(row) {
-                Some(key) if key.starts_with("ai_") => self.open_model_menu(row, window, cx),
-                _ => self.open_font_menu(crate::settings::row_control_id(row), window, cx),
+                Some(key) if key.starts_with("ai_") || key == "tools_panel_side" => {
+                    self.open_model_menu(row, window, cx)
+                }
+                Some(key) => self.open_font_menu(crate::settings::row_control_id(row), key, window, cx),
+                None => {}
             },
             Request::ResetRow(row) => {
                 if let Some(changes) = self.settings.reset_row(row) {

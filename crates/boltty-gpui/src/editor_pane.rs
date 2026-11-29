@@ -88,6 +88,8 @@ const FIND_FIELD_HEIGHT: f32 = 28.0;
 const FIND_IDS: u32 = 22_000;
 /// The arrow-key group of the find widget's two fields.
 const GOTO_IDS: u32 = 23_000;
+/// The close question's three buttons, per slot: 10 ids each.
+const ASK_IDS: u32 = 25_000;
 const GOTO_GROUP: crate::controls::Group = crate::controls::Group::vertical("editor-goto");
 const FIND_GROUP: crate::controls::Group = crate::controls::Group::vertical("editor-find");
 /// Matches shaded on screen and marked in the marks column are looked for only in files up to this size.
@@ -341,6 +343,10 @@ struct Tab {
     top: usize,
     /// The input method's text being composed at the cursor, drawn underlined and not yet in the buffer.
     marked: Option<String>,
+    /// A preview tab (a Files single click): the next preview replaces it, and a change makes it lasting.
+    preview: bool,
+    /// Opened from a `path:line` outside the terminal's project: read-only, and the bar says so.
+    outside: bool,
 }
 
 impl Tab {
@@ -355,6 +361,8 @@ impl Tab {
             syntax,
             top: 0,
             marked: None,
+            preview: false,
+            outside: false,
         }
     }
 
@@ -382,6 +390,8 @@ pub struct EditorSetup {
     pub trace: SharedTrace,
     /// The pane's place among the window's editor panes: its landmarks' index and its controls' ids.
     pub slot: u32,
+    /// The first tab is a preview tab.
+    pub preview: bool,
 }
 
 /// The find widget's state: open or not, its two fields and its three toggles.
@@ -448,6 +458,10 @@ pub struct EditorView {
     /// Go to line (Ctrl+G): the number typed so far, while the box is open.
     goto: Option<String>,
     goto_focus: FocusHandle,
+    /// Ctrl+W on an unsaved tab: the tab whose close question shows (Save, Don't save, Cancel).
+    asking_close: Option<usize>,
+    /// How many tabs the strip drew last, so the record can mark a closed tab's landmark absent.
+    tabs_drawn: Shared<u32>,
 }
 
 impl EventEmitter<EditorEvent> for EditorView {}
@@ -460,7 +474,10 @@ impl EditorView {
             syntax.keyword = syntax.constant;
         }
         Self {
-            tabs: vec![Tab::new(setup.path, setup.editor)],
+            tabs: vec![Tab {
+                preview: setup.preview,
+                ..Tab::new(setup.path, setup.editor)
+            }],
             active: 0,
             palette: setup.palette,
             text: setup.text,
@@ -482,7 +499,96 @@ impl EditorView {
             replace_focus: cx.focus_handle(),
             goto: None,
             goto_focus: cx.focus_handle(),
+            asking_close: None,
+            tabs_drawn: Shared::new(1),
         }
+    }
+
+    /// Opens `editor` in a tab of this pane, or shows the tab that has `path` open already. A preview tab replaces
+    /// the pane's preview tab, if it has one; a lasting one makes an open preview of the same file lasting.
+    pub fn add_tab(&mut self, path: PathBuf, editor: Editor, preview: bool, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
+            self.tabs[index].preview &= preview;
+            self.active = index;
+        } else {
+            let tab = Tab {
+                preview,
+                ..Tab::new(path, editor)
+            };
+            match self.tabs.iter().position(|tab| tab.preview).filter(|_| preview) {
+                Some(index) => {
+                    self.tabs[index] = tab;
+                    self.active = index;
+                }
+                None => {
+                    self.tabs.push(tab);
+                    self.active = self.tabs.len() - 1;
+                }
+            }
+        }
+        self.asking_close = None;
+        cx.notify();
+    }
+
+    /// The active tab's cursor at `line` and `column`, from 1, and the view brought to it.
+    pub fn go_to(&mut self, line: usize, column: usize, cx: &mut Context<Self>) {
+        self.tab_mut().editor.go_to(line, column);
+        self.changed(cx);
+    }
+
+    /// The active tab holds a file outside the terminal's project: read-only, and the bar says so.
+    pub fn mark_outside(&mut self, cx: &mut Context<Self>) {
+        let tab = self.tab_mut();
+        tab.outside = true;
+        tab.editor.set_read_only();
+        cx.notify();
+    }
+
+    /// Ctrl+W or a tab's Close: a saved tab closes, an unsaved one asks first. The pane closes with its last tab.
+    fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        if self.tabs[index].editor.dirty() && !self.faults.close_drops_pending() {
+            self.active = index;
+            self.asking_close = Some(index);
+            cx.notify();
+            return;
+        }
+        self.drop_tab(index, cx);
+    }
+
+    fn drop_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.asking_close = None;
+        if self.tabs.len() == 1 {
+            cx.emit(EditorEvent::Closed);
+            return;
+        }
+        self.tabs.remove(index);
+        if self.active >= index && self.active > 0 {
+            self.active -= 1;
+        }
+        cx.notify();
+    }
+
+    /// The close question's answer: 0 Save, 1 Don't save, 2 Cancel.
+    fn answer_close(&mut self, answer: u8, cx: &mut Context<Self>) {
+        let Some(index) = self.asking_close.take() else {
+            return;
+        };
+        match answer {
+            0 => {
+                let tab = &mut self.tabs[index];
+                let path = tab.path.display().to_string();
+                match tab.editor.save() {
+                    Ok(()) => self.drop_tab(index, cx),
+                    Err(error) => self.notice = Some(format!("saving {path}: {error}")),
+                }
+            }
+            1 => self.drop_tab(index, cx),
+            _ => {}
+        }
+        cx.notify();
     }
 
     /// The files of the pane's tabs, in tab order.
@@ -492,7 +598,7 @@ impl EditorView {
 
     /// The pane's slot and how many tabs it has, for marking its landmarks absent once it has closed.
     pub fn slot_and_tabs(&self) -> (u32, u32) {
-        (self.slot, self.tabs.len() as u32)
+        (self.slot, (self.tabs.len() as u32).max(self.tabs_drawn.get()))
     }
 }
 
@@ -619,6 +725,10 @@ impl EditorView {
             tab.top = (line + margin + 1).saturating_sub(rows);
         }
         self.marker_shown |= self.tabs[self.active].editor.dirty();
+        // A change makes a preview tab lasting.
+        if self.tabs[self.active].editor.dirty() {
+            self.tabs[self.active].preview = false;
+        }
         cx.notify();
     }
 
@@ -696,6 +806,11 @@ impl EditorView {
             "ctrl+s" => {
                 self.save(cx);
                 true
+            }
+            "ctrl+w" => {
+                self.close_tab(self.active, cx);
+                cx.stop_propagation();
+                return;
             }
             "ctrl+g" => {
                 self.goto = Some(String::new());
@@ -1331,7 +1446,7 @@ impl EditorView {
                 .icon(Icon::Close)
                 // Inside the tab: the rulebook's icon button in a row, 24 high.
                 .height(t::ICON_BUTTON_INLINE_SIZE)
-                .on_click(move |_, cx| closer.update(cx, Self::request_close));
+                .on_click(move |_, cx| closer.update(cx, |this, cx| this.close_tab(index, cx)));
                 div()
                     .relative()
                     .flex_none()
@@ -1351,7 +1466,7 @@ impl EditorView {
             let mut fields = serde_json::Map::new();
             fields.insert("path".into(), json!(shown_path(&tab.path)));
             fields.insert("unsaved".into(), json!(unsaved));
-            fields.insert("preview".into(), json!(false));
+            fields.insert("preview".into(), json!(tab.preview));
             fields.insert("active".into(), json!(active));
             let index_id = self.slot * 100 + index as u32;
             record.set_landmark_fields("editor-tab", index_id, fields);
@@ -1379,6 +1494,12 @@ impl EditorView {
         let mut fields = serde_json::Map::new();
         fields.insert("active".into(), json!(self.active));
         fields.insert("count".into(), json!(self.tabs.len()));
+        // A tab closed since the last frame: its landmark is written absent.
+        let count = self.tabs.len() as u32;
+        for index in count..self.tabs_drawn.get() {
+            record.landmark_absent("editor-tab", self.slot * 100 + index);
+        }
+        self.tabs_drawn.set(count);
         strip
             .child(edge(
                 Edge::Bottom,
@@ -1418,6 +1539,49 @@ impl EditorView {
                 ))
                 .child(record.landmark_with_text("editor-notice", self.slot, text))
                 .into_any_element(),
+        )
+    }
+
+    /// The close question under the tabs, while Ctrl+W on an unsaved tab waits for an answer.
+    fn close_question(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let index = self.asking_close?;
+        let name = self.tabs.get(index)?.path.file_name()?.to_string_lossy().into_owned();
+        let ids = ASK_IDS + 10 * self.slot;
+        let mut row = div()
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(t::SPACE_8))
+            .min_h(px(NOTICE_HEIGHT))
+            .px(px(t::SPACE_12))
+            .py(px(t::SPACE_4))
+            .bg(paint(self.colors.card, 1.0))
+            .font_family(crate::controls::interface_font())
+            .text_size(px(BREADCRUMB_TEXT))
+            .text_color(paint(self.colors.foreground, 1.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(escaped(&format!("Save the changes to {name}?"))),
+            );
+        for (at, label) in ["Save", "Don't save", "Cancel"].into_iter().enumerate() {
+            let entity = cx.entity();
+            let mut button = Control::new(Kind::Button, ids + at as u32, label)
+                .on_click(move |_, cx| entity.update(cx, |this, cx| this.answer_close(at as u8, cx)));
+            if at == 0 {
+                button = button.primary();
+            }
+            row = row.child(self.kit.build(SCREEN, button, window, cx));
+        }
+        Some(
+            row.child(edge(
+                Edge::Bottom,
+                t::hairline(window.scale_factor()),
+                paint(self.colors.border, 1.0),
+            ))
+            .into_any_element(),
         )
     }
 
@@ -1468,7 +1632,9 @@ impl EditorView {
             "LF"
         };
         let language = language_name(editor.language());
-        let note = if doc.read_only() {
+        let note = if self.tab().outside {
+            "Outside the project: read-only".to_owned()
+        } else if doc.read_only() {
             "Not valid UTF-8: read-only".to_owned()
         } else if doc.len_bytes() > boltty_syntax::MAX_BYTES {
             format!(
@@ -2037,7 +2203,7 @@ fn line_content(editor: &Editor, line: usize) -> String {
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let strip = self.tab_strip(window, cx);
-        let notice = self.notice_line(window);
+        let notice = self.close_question(window, cx).or_else(|| self.notice_line(window));
         let crumbs = self.breadcrumb();
         let code = self.code(window, cx);
         let bar = self.bar(window, cx);

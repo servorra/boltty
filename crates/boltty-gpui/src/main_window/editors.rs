@@ -49,6 +49,27 @@ pub(super) struct Editors {
     closed: std::cell::RefCell<Vec<(u32, u32)>>,
 }
 
+/// How a file is opened: as a preview tab, at a place, read-only for being outside the project.
+#[derive(Clone, Copy, Default)]
+struct Opening {
+    preview: bool,
+    /// Line and column, from 1.
+    at: Option<(usize, usize)>,
+    outside: bool,
+}
+
+impl Opening {
+    /// The place and the read-only mark, on the tab just opened.
+    fn apply(self, view: &mut EditorView, cx: &mut Context<EditorView>) {
+        if self.outside {
+            view.mark_outside(cx);
+        }
+        if let Some((line, column)) = self.at {
+            view.go_to(line, column, cx);
+        }
+    }
+}
+
 /// The `editor-notice` landmark's index for a file that was not opened: past every pane's slot.
 pub(super) const REFUSED_NOTICE: u32 = 1_000_000;
 
@@ -84,8 +105,46 @@ impl MainWindow {
         }
     }
 
-    /// Opens a file in an editor pane beside the focused terminal pane and gives it the keyboard.
+    /// Opens a file in a lasting tab of the editor pane beside the focused terminal pane and gives it the keyboard.
     pub(super) fn open_editor(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_editor_with(Path::new(path), Opening::default(), window, cx);
+    }
+
+    /// A Files single click: the file in a preview tab, which the next preview replaces (a lasting tab under the
+    /// planted fault `preview-never`).
+    pub(super) fn open_editor_preview(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let preview = !self.kit.record().faults().preview_never();
+        let opening = Opening {
+            preview,
+            ..Opening::default()
+        };
+        self.open_editor_with(Path::new(path), opening, window, cx);
+    }
+
+    /// A `path:line[:column]` from the terminal: the file in a lasting tab with the cursor at `line` and `column`
+    /// (from 1, as printed; column 1 when none was), read-only when it is `outside` the terminal's project.
+    pub(super) fn open_editor_at(
+        &mut self,
+        path: &Path,
+        line: usize,
+        column: usize,
+        outside: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opening = Opening {
+            preview: false,
+            at: Some((line, column)),
+            outside,
+        };
+        self.open_editor_with(path, opening, window, cx);
+    }
+
+    /// Opens a file in the editor pane beside the focused terminal pane, or in a new one when it has none, and gives
+    /// it the keyboard.
+    fn open_editor_with(&mut self, path: &Path, opening: Opening, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = path.display().to_string();
+        let path = shown.as_str();
         let Some(beside) = self.focused_pane(window, cx) else {
             self.notice = Some("there is no pane to open the file beside".into());
             cx.notify();
@@ -117,9 +176,28 @@ impl MainWindow {
                 return;
             }
         };
+        let existing = self
+            .editors
+            .attached
+            .iter()
+            .find(|attached| attached.beside == beside && self.editor_shown(attached))
+            .map(|attached| attached.view.clone());
+        if let Some(view) = existing {
+            view.update(cx, |view, cx| {
+                view.add_tab(Path::new(path).to_path_buf(), editor, opening.preview, cx);
+                opening.apply(view, cx);
+            });
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+            self.notice = None;
+            self.editors.refused = None;
+            cx.notify();
+            return;
+        }
         let setup = EditorSetup {
             path: Path::new(path).to_path_buf(),
             editor,
+            preview: opening.preview,
             palette: self.palette.clone(),
             text: self.text.clone(),
             syntax: self.editors.syntax,
@@ -131,6 +209,7 @@ impl MainWindow {
         let slot = self.editors.next_slot;
         self.editors.next_slot += 1;
         let view = cx.new(|cx| EditorView::new(setup, cx));
+        view.update(cx, |view, cx| opening.apply(view, cx));
         let closed = cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
             EditorEvent::Closed => this.drop_editor(view, window, cx),
         });

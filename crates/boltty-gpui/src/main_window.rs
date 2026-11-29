@@ -245,8 +245,10 @@ pub struct MainWindow {
     tab_groups: TabGroups,
     config_file: Option<PathBuf>,
     side: SideTabs,
-    /// The open font menu's families, in its order.
+    /// The open font menu's families, in its order, the setting it writes and the family it shows checked.
     font_families: Vec<String>,
+    font_menu_key: &'static str,
+    font_menu_current: String,
     /// The open model menu of an AI help model choice: the setting it writes and its choices.
     model_menu: Option<model_menu::ModelMenu>,
     /// Reset page to defaults, asking first: the lines it lists and the settings it writes.
@@ -431,6 +433,8 @@ impl MainWindow {
             config_file: setup.config_file,
             side: SideTabs::new(cx.focus_handle()),
             font_families: Vec::new(),
+            font_menu_key: "font_family",
+            font_menu_current: String::new(),
             model_menu: None,
             reset_confirm: None,
             give_way: give_way::GiveWay::default(),

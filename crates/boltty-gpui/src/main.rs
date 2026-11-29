@@ -177,12 +177,7 @@ fn parse_arguments() -> Result<Arguments, String> {
             }
             // Every Settings row's default as one JSON object {key: default}, the values Reset goes back to.
             "--print-defaults" => {
-                let mut defaults = boltty::config::defaults_json();
-                // The planted `ligatures-default-on`: the table says the setting is on.
-                if control_record::Faults::from_environment().ligatures_default_on() {
-                    defaults.insert("font_ligatures".into(), serde_json::Value::Bool(true));
-                }
-                println!("{}", serde_json::Value::Object(defaults));
+                println!("{}", serde_json::Value::Object(boltty::config::defaults_json()));
                 std::process::exit(0);
             }
             flag if args.overrides.parse_flag(flag) => {}

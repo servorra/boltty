@@ -270,7 +270,8 @@ def t3_t4(win, hih):
     names = [name for name, _ in tabs(win)]
     unsaved = next((l.get("unsaved") for l in win.landmark_lines("editor-tab").values()
                     if l.get("text") == "keep.txt" and drawn(l)), None)
-    if names != ["keep.txt", "Cargo.toml"] or unsaved is not True:
+    # Both tabs kept, in whatever order T3 left them (T3 judges the order of its own steps).
+    if sorted(names) != ["Cargo.toml", "keep.txt"] or unsaved is not True:
         wrong.append(f"after Cancel: tabs {names}, keep.txt unsaved {unsaved}; want both tabs, unsaved True")
     if (hih / "proj/keep.txt").read_text() != "keep\n":
         wrong.append(f"keep.txt on disk {(hih / 'proj/keep.txt').read_text()!r}, want 'keep\\n'")

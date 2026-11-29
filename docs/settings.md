@@ -28,10 +28,14 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   pane; it applies to the next new window, and a restored layout keeps its own panes), Robot
   greeting (`startup_animation`), Animations, Notify after (seconds), and the Columns and Rows of a
   new window.
-- **Appearance:** the groups **Layout**, **Theme**, **Text**, **Window** and last **Window colours** (the
+- **General, Layout:** **Tabs** Top | Side (`tab_style` `horizontal` or `vertical`), **Side tabs** Left | Right
+  (`side_tabs_side`), **Tools panel** a menu of Auto (right with side tabs, left with top tabs), Left and Right
+  (`tools_panel_side`), **On the same side** Tabs at the edge | Tools at the edge (`side_panel_order`; dimmed and
+  disabled while the panels sit on different sides) and **Group by project** On | Off (`tab_groups` `project` or
+  `none`). Each takes effect at once.
+- **Appearance:** the groups **Panels**, **Theme**, **Text**, **Window** and last **Window colours** (the
   longest group).
-  - Layout: **Tabs** Top | Side (`tab_style` `horizontal` or `vertical`), **Group side tabs by project** On | Off
-    (`tab_groups` `project` or `none`), **Tools panel** On | Off with the tool chips
+  - Panels: **Tools panel** On | Off with the tool chips
     Files, Recent and Agents (`tools_panel`, `tools`), **Command input** Editor | Classic (`command_input`; Classic gives the pane its rows back and the shell its own prompt at its next prompt),
     and **Status line** Show | Hide (`status_line`). A click saves at
     once and the window changes at once, without a restart. A default value is removed from the file.

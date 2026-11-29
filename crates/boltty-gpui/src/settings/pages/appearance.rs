@@ -1,6 +1,7 @@
-//! Appearance: the window's layout, theme, text and opacity.
+//! Appearance: the window's panels and blocks, theme, text and opacity. Where the tabs and the side panels sit is
+//! General's Layout group.
 
-use boltty_state::config::{BlockStyle, CommandInput, TabGroups, TabStyle};
+use boltty_state::config::{BlockStyle, CommandInput};
 use serde_json::json;
 
 use crate::{
@@ -11,43 +12,20 @@ use crate::{
 /// The Appearance page's rows.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
-    let style = match config.tab_style {
-        TabStyle::Horizontal => "horizontal",
-        TabStyle::Vertical => "vertical",
-    };
-    let groups = match config.tab_groups {
-        TabGroups::Project => "project",
-        TabGroups::Flat => "none",
-    };
     let input = match config.command_input {
         CommandInput::Editor => "editor",
         CommandInput::Classic => "classic",
     };
     let mut rows = vec![
         Row::segments(
-            "tab_style",
-            "Tabs",
-            "Along the top of the window, or stacked in a column on the left with each session's program, state \
-             and branch.",
-            &[("Top", json!("horizontal")), ("Side", json!("vertical"))],
-            &json!(style),
-        )
-        .in_group("Layout"),
-        Row::segments(
-            "tab_groups",
-            "Group side tabs by project",
-            "Sessions in the same repository sit together under its name.",
-            &[("On", json!("project")), ("Off", json!("none"))],
-            &json!(groups),
-        ),
-        Row::segments(
             "tools_panel",
             "Tools panel",
-            "A panel beside the panes. Ctrl+Shift+B shows it or puts it away.",
+            "A panel beside the panes. Ctrl+Shift+B shows it or puts it away; General says which side it is on.",
             // The file spells this setting "on" and "off", not true and false.
             &[("On", json!("on")), ("Off", json!("off"))],
             &json!(if config.tools_panel { "on" } else { "off" }),
-        ),
+        )
+        .in_group("Panels"),
         Row::segments(
             "command_input",
             "Command input",

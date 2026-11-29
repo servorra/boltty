@@ -15,7 +15,8 @@ use crate::{
     control_look::paint,
     controls::{Control, Group, Kind},
     popover::{Opener, Placement},
-    settings, tokens as t,
+    settings::{self, pages::editor::SAME_AS_TERMINAL},
+    tokens as t,
 };
 
 /// The menu's screen name in the control record.
@@ -23,13 +24,19 @@ pub(super) const SCREEN: &str = "font-menu";
 const ROWS: Group = Group::vertical("font-menu-rows");
 /// Row ids in the record: the first family's, counting on down the menu.
 const FIRST_ROW_ID: u32 = 1;
+/// The editor's font setting, whose menu starts with "Same as terminal".
+const EDITOR_KEY: &str = "editor_font_family";
 
 impl MainWindow {
     /// Opens the menu under the Settings control `opener`, the font in use selected. Under the
     /// `font-menu-drops-family` planted fault the first family is left out.
+    ///
+    /// `key` is the setting it writes: `font_family` (the terminal's), or `editor_font_family`, whose menu starts with
+    /// "Same as terminal", which takes the key out of the file.
     pub(super) fn open_font_menu(
         &mut self,
         opener: u32,
+        key: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -40,7 +47,17 @@ impl MainWindow {
         if self.kit.record().faults().font_menu_drops_family() && !families.is_empty() {
             families.remove(0);
         }
-        let current = self.text.family.to_string();
+        let current = if key == EDITOR_KEY {
+            families.insert(0, SAME_AS_TERMINAL.to_owned());
+            self.settings
+                .config()
+                .and_then(|config| config.editor.font_family.clone())
+                .unwrap_or_else(|| SAME_AS_TERMINAL.to_owned())
+        } else {
+            self.text.family.to_string()
+        };
+        self.font_menu_key = key;
+        self.font_menu_current.clone_from(&current);
         let selected = families.iter().position(|family| *family == current);
         self.popover
             .open(SCREEN, opener, Placement::Beside, window, cx);
@@ -59,7 +76,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let selected = self.popover.selected_row();
-        let current = self.text.family.to_string();
+        let current = self.font_menu_current.clone();
         let mut rows = div()
             .flex()
             .flex_col()
@@ -134,7 +151,9 @@ impl MainWindow {
     fn pick_font(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.close_popover(window, cx);
         if let Some(family) = self.font_families.get(index).cloned() {
-            self.store_settings(&vec![("font_family", Some(json!(family)))], cx);
+            // "Same as terminal" takes the editor's key out of the file.
+            let value = (family != SAME_AS_TERMINAL || self.font_menu_key != EDITOR_KEY).then(|| json!(family));
+            self.store_settings(&vec![(self.font_menu_key, value)], cx);
         }
     }
 }

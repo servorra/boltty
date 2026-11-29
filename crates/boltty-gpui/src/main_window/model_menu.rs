@@ -1,6 +1,7 @@
 //! Settings' model menu: an AI help model choice's button opens it under itself, in the window's popover over
 //! Settings. It lists the user's models, and for Ask and the help panel first "Same as default"; the arrows move the
-//! selection, and Enter or a click writes the choice (Same as default takes the key out of the file).
+//! selection, and Enter or a click writes the choice (Same as default takes the key out of the file). General's Tools
+//! panel row opens the same menu with the panel's places: Auto, Left and Right.
 
 use boltty_state::keys::Chord;
 use boltty_state::list_selection::ListKey;
@@ -43,16 +44,32 @@ impl MainWindow {
             return;
         };
         let ai = &config.ai;
-        let chosen = match key {
-            "ai_default" => ai.default.clone(),
-            "ai_ask_model" => ai.ask_model.clone(),
-            _ => ai.panel_model.clone(),
+        let (chosen, choices): (Option<String>, Vec<(String, Option<String>)>) = if key == "tools_panel_side" {
+            // General's Tools panel row: the same menu, with the panel's three places.
+            use boltty_state::config::ToolsSide;
+            let now = match config.tools_panel_side {
+                ToolsSide::Auto => "auto",
+                ToolsSide::Left => "left",
+                ToolsSide::Right => "right",
+            };
+            let choices = settings::pages::general::TOOLS_SIDE_CHOICES
+                .iter()
+                .map(|(label, value)| ((*label).to_owned(), Some((*value).to_owned())))
+                .collect();
+            (Some(now.to_owned()), choices)
+        } else {
+            let chosen = match key {
+                "ai_default" => ai.default.clone(),
+                "ai_ask_model" => ai.ask_model.clone(),
+                _ => ai.panel_model.clone(),
+            };
+            let mut choices: Vec<(String, Option<String>)> = Vec::new();
+            if key != "ai_default" {
+                choices.push((SAME_AS_DEFAULT.to_owned(), None));
+            }
+            choices.extend(ai.models.iter().map(|model| (model.name.clone(), Some(model.name.clone()))));
+            (chosen, choices)
         };
-        let mut choices: Vec<(String, Option<String>)> = Vec::new();
-        if key != "ai_default" {
-            choices.push((SAME_AS_DEFAULT.to_owned(), None));
-        }
-        choices.extend(ai.models.iter().map(|model| (model.name.clone(), Some(model.name.clone()))));
         let Some(opener) = Opener::control(&self.kit, settings::SCREEN, settings::row_control_id(row)) else {
             return;
         };

@@ -333,6 +333,10 @@ pub struct Row {
     pub secret: bool,
     /// A field's width, where it is not the Settings field width.
     pub field_width: Option<f32>,
+    /// A row of the user's own data that still has a default of its own (a language server Boltty knows): whether
+    /// it differs from it, the default as the row shows it, and what its Reset to default writes. Reset page to
+    /// defaults leaves such rows alone.
+    pub own_reset: Option<(bool, String, Changes)>,
 }
 
 /// A row's control, with its value now.
@@ -404,6 +408,7 @@ impl Row {
             range: None,
             secret: false,
             field_width: None,
+            own_reset: None,
         }
     }
 
@@ -490,6 +495,14 @@ impl Row {
     #[must_use]
     pub fn secret(mut self) -> Self {
         self.secret = true;
+        self
+    }
+
+    /// The row's own Reset to default ([`Row::own_reset`]): whether it differs from its default, the default as the
+    /// row shows it, and what the reset writes.
+    #[must_use]
+    pub fn own_reset(mut self, changed: bool, default_shown: impl Into<String>, changes: Changes) -> Self {
+        self.own_reset = Some((changed, default_shown.into(), changes));
         self
     }
 
@@ -721,6 +734,8 @@ impl Row {
             RowControl::List { items, .. } if value.is_null() => {
                 items.first().map(|item| item.label.to_string()).unwrap_or_default()
             }
+            // The editor's font and size follow the terminal's while the file leaves them out.
+            _ if value.is_null() => pages::editor::SAME_AS_TERMINAL.to_owned(),
             RowControl::List { items, .. } => items
                 .iter()
                 .find(|item| same(&item.value, value))
@@ -744,7 +759,7 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 
 /// A row's default, from `config::DEFAULTS`: the table's entry, and the default as the row shows it.
-pub type RowDefault = (&'static SettingDefault, String);
+pub type RowDefault = (Option<&'static SettingDefault>, String);
 
 /// What a reset writes: the setting's keys taken out of the file, so a later Boltty with a new default gives it.
 fn reset_changes(setting: &SettingDefault) -> Changes {
@@ -1027,21 +1042,39 @@ impl SettingsWindow {
         self.rows().get(row).map(|row| row.key)
     }
 
+    /// The defaults table's entry for `key`. The planted `ligatures-default-on` gives Ligatures a default of on.
+    fn default_of(&self, key: &str) -> Option<&'static SettingDefault> {
+        static LIGATURES_ON: SettingDefault = SettingDefault {
+            key: "font_ligatures",
+            default: DefaultValue::Bool(true),
+            range: boltty::config::Range::Free,
+            also: &[],
+            window: false,
+        };
+        if key == "font_ligatures" && self.faults.ligatures_default_on() {
+            return Some(&LIGATURES_ON);
+        }
+        default_of(key)
+    }
+
     /// Whether `row` differs from Boltty's default, with the default: None for a row with no entry in
     /// `config::DEFAULTS` (the user's own data, a colour token, a key binding). A default left out of the file
     /// (`DefaultValue::Unset`) is changed while the file sets the key.
     fn changed(&self, row: &Row) -> Option<(bool, RowDefault)> {
+        if let Some((changed, shown, _)) = &row.own_reset {
+            return Some((*changed, (None, shown.clone())));
+        }
         if !row.resettable() {
             return None;
         }
-        let setting = default_of(row.key)?;
+        let setting = self.default_of(row.key)?;
         let default = setting.default.json();
         let changed = if setting.default == DefaultValue::Unset {
             self.set_keys.iter().any(|key| key == setting.key)
         } else {
             row.value().is_none_or(|value| !same(&value, &default))
         };
-        Some((changed, (setting, row.shown_for(&default))))
+        Some((changed, (Some(setting), row.shown_for(&default))))
     }
 
     /// Reset to default on row `row`: the setting's keys taken out of the file. The planted `reset-keeps-value`
@@ -1053,7 +1086,11 @@ impl SettingsWindow {
         if self.faults.reset_keeps_value() {
             return Some(vec![(row.key, row.value())]);
         }
-        Some(reset_changes(setting))
+        match (&row.own_reset, setting) {
+            (Some((_, _, changes)), _) => Some(changes.clone()),
+            (None, Some(setting)) => Some(reset_changes(setting)),
+            (None, None) => None,
+        }
     }
 
     /// Reset page to defaults: one line per changed row (its name, its value now and its default, as shown), and
@@ -1068,7 +1105,10 @@ impl SettingsWindow {
             }
         };
         for row in self.rows() {
-            if let Some((changed, (setting, shown))) = self.changed(&row) {
+            if row.own_reset.is_some() {
+                continue;
+            }
+            if let Some((changed, (Some(setting), shown))) = self.changed(&row) {
                 if changed {
                     lines.push((row.label.to_string(), row.value_text(), shown));
                 }
@@ -1104,6 +1144,7 @@ impl SettingsWindow {
     fn page_changed(&self) -> bool {
         self.rows()
             .iter()
+            .filter(|row| row.own_reset.is_none())
             .any(|row| self.changed(row).is_some_and(|(changed, _)| changed))
     }
 
@@ -2172,7 +2213,7 @@ impl SettingsWindow {
         // The table's default for the row's key, also while the row cannot be reset (locked in Post-AI mode).
         fields.insert(
             "default".into(),
-            default_of(row.key)
+            self.default_of(row.key)
                 .filter(|_| !row.user_data)
                 .map_or(Value::Null, |setting| setting.default.json()),
         );

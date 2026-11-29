@@ -171,10 +171,15 @@ pub fn load(text: &str) -> Result<(crate::config::Config, Value), String> {
     load_entries(&parse(text)?)
 }
 
-/// Settings whose bad value falls back to its default on its own, the other settings kept.
-pub(crate) const SOFT: [&str; 2] = ["new_window_panes", "tab_groups"];
+/// Whether a bad value of this setting falls back to its default on its own, the other settings kept: three of the
+/// window's (`tools_panel_side` falls back to Auto, where the panel has always been), the editor's and the language servers' (editor-plan.md 13.1, a range error names the key and keeps the
+/// rest of the file), and `editor_project_servers`, which is not a setting at all.
+pub(crate) fn is_soft(key: &str) -> bool {
+    matches!(key, "new_window_panes" | "tab_groups" | "tools_panel_side" | crate::config::PROJECT_SERVERS_KEY)
+        || crate::editor_config::owns(key)
+}
 
-/// As `load`, except that a bad value of a SOFT setting (and only that) is left out: the Config and
+/// As `load`, except that a bad value of a soft setting ([`is_soft`], and only that) is left out: the Config and
 /// document hold the other settings, and the third item is the bad values' errors ("line 3: ...",
 /// joined with "; " when there are several).
 pub fn load_soft(text: &str) -> Result<(crate::config::Config, Value, Option<String>), String> {
@@ -185,7 +190,7 @@ pub fn load_soft(text: &str) -> Result<(crate::config::Config, Value, Option<Str
         crate::config::Config::from_json(&single.to_string()).err()
     };
     let bad: Vec<(&Entry, String)> = entries.iter()
-        .filter(|entry| SOFT.contains(&entry.key.as_str()))
+        .filter(|entry| is_soft(&entry.key))
         .filter_map(|entry| own_error(entry).map(|own| (entry, own)))
         .collect();
     if bad.is_empty() { return Err(error); }

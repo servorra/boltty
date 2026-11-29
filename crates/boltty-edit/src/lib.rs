@@ -272,9 +272,16 @@ impl Document {
         (index < self.text.len_lines()).then(|| self.text.line(index))
     }
 
-    /// True for a file opened with U+FFFD in place of bytes that are not UTF-8: it takes no edits and no save.
+    /// True for a file opened with U+FFFD in place of bytes that are not UTF-8, or made read-only with
+    /// [`Document::set_read_only`]: it takes no edits and no save.
     pub fn read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Makes the document read-only from now on (a file outside the project the terminal's folder belongs to). There
+    /// is no way back: the file would have to be opened again.
+    pub fn set_read_only(&mut self) {
+        self.read_only = true;
     }
     pub fn selection(&self) -> Selection {
         self.selection

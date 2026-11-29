@@ -229,6 +229,25 @@ impl Editor {
         &self.doc
     }
 
+    /// Makes the file read-only: no key changes it and Save writes nothing.
+    pub fn set_read_only(&mut self) {
+        self.doc.set_read_only();
+    }
+
+    /// Puts a single cursor at `line` and `column`, both from 1 as printed in `path:line:column`, each clamped to
+    /// the text (a column past the line's end lands at its end).
+    pub fn go_to(&mut self, line: usize, column: usize) {
+        let rope = self.doc.rope();
+        let line = line.clamp(1, rope.len_lines()) - 1;
+        let start = rope.line_to_char(line);
+        let length = self.doc.line(line).map_or(0, |slice| {
+            let text = slice.to_string();
+            text.trim_end_matches(['\n', '\r']).chars().count()
+        });
+        let at = start + (column.max(1) - 1).min(length);
+        self.set_selections(&[(at, at)]);
+    }
+
     /// The whole text as one string; a full copy after each change, for small buffers and tests.
     pub fn text(&self) -> &str {
         self.doc.text()

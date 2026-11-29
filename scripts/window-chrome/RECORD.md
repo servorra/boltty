@@ -102,6 +102,16 @@ popover object while it is open.
   the field's right end, with `"text"`: `""`, `No matches`, `1 match` or `N matches`; `[0,0,0,0]` while closed).
 - Frame: `{"record":"frame","n":N}` is allowed and ignored.
 
+## Side panels (`scripts/side-tabs/gate_side_panels.py`)
+
+`side-tabs` and `tools-panel` are the panels' boxes wherever they sit (`tools-panel` absent while it is put away or
+gives way). The title bar's `icon-button` toggles sit on their panel's side: "Side tabs" (id 2) with side tabs, and
+"Tools panel" (id 6 with side tabs, id 2 with top tabs). Settings > General's Layout group has the rows
+`row:tab_style`, `row:side_tabs_side` (segments Left, Right), `row:tools_panel_side` (a menu button; its popover is
+the `model-menu` screen with the menu items "Auto (right with side tabs, left with top tabs)", "Left" and "Right"),
+`row:side_panel_order` (segments "Tabs at the edge" and "Tools at the edge", enabled false while the panels sit on
+different sides) and `row:tab_groups`.
+
 ## Grouping per project (`scripts/side-tabs/gate_projects.py`)
 
 A project is the git work tree of a tab's focused pane's folder, keyed by its top folder's path

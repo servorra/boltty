@@ -63,6 +63,13 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- A Ligatures setting (`font_ligatures`, off by default, Settings > Appearance): `->` and `!=` drawn as one glyph in
+  fonts that have them, each character still in its own cell. The font menu lists the six bundled coding fonts.
+- Side panels on either side: the side tabs and the tools panel each sit on the window's left or right
+  (`side_tabs_side`, `tools_panel_side`, whose default Auto keeps the tools panel where it has always been), and when
+  both share a side `side_panel_order` says which is at the edge. Each panel keeps its divider on its inner edge and
+  its toggle on its side of the title bar. Settings > General's Layout group holds Tabs, Side tabs, Tools panel, On
+  the same side (disabled while the panels are apart) and Group by project, each with Reset.
 - The code editor's settings: the `editor_*` and `lsp_*` keys and `language_servers`, Boltty's server for 21 languages
   with the user's entries put over them, in JSON and config.xml, with errors that say how to fix them.
 - boltty-git, the git data for the editor's gutter and the Files tree, read through gix (no network features) and

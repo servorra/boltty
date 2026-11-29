@@ -53,9 +53,6 @@ impl MainWindow {
             && cwd
                 .as_deref()
                 .is_none_or(|cwd| path_link::outside(&file, cwd));
-        // The editor's own entry point for a place and read-only (W's) takes these next; for now the file opens at
-        // its start.
-        let _ = (link.line, link.column, outside);
-        self.open_editor(&file.to_string_lossy(), window, cx);
+        self.open_editor_at(&file, link.line, link.column, outside, window, cx);
     }
 }

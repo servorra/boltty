@@ -91,6 +91,7 @@ pub enum Faults {
     ImeStub,
     BlinkRedrawsAll,
     CommentsOldGrey,
+    PreviewNever,
     SideWidth,
     TabSwitchUnsaved,
     SettingsButtonDead,
@@ -276,6 +277,10 @@ pub enum Faults {
     PathClickNoCtrl,
     PathCwdGuess,
     OutsideWritable,
+    ToolsLeftDefault,
+    OrderIgnored,
+    GiveWayBySide,
+    OrderRowLive,
 }
 
 impl Faults {
@@ -299,6 +304,7 @@ impl Faults {
             "ime-stub" => Self::ImeStub,
             "blink-redraws-all" => Self::BlinkRedrawsAll,
             "comments-old-grey" => Self::CommentsOldGrey,
+            "preview-never" => Self::PreviewNever,
             "side-width" => Self::SideWidth,
             "tab-switch-unsaved" => Self::TabSwitchUnsaved,
             "group-by-name" => Self::GroupByName,
@@ -311,6 +317,10 @@ impl Faults {
             "path-click-no-ctrl" => Self::PathClickNoCtrl,
             "path-cwd-guess" => Self::PathCwdGuess,
             "outside-writable" => Self::OutsideWritable,
+            "tools-left-default" => Self::ToolsLeftDefault,
+            "order-ignored" => Self::OrderIgnored,
+            "give-way-by-side" => Self::GiveWayBySide,
+            "order-row-live" => Self::OrderRowLive,
             "settings-button-dead" => Self::SettingsButtonDead,
             "post-ai-ignored" => Self::PostAiIgnored,
             "status-line-not-live" => Self::StatusLineNotLive,
@@ -579,6 +589,11 @@ impl Faults {
         self == Self::BlinkRedrawsAll
     }
 
+    /// The editor pane's planted fault `preview-never`: a Files single click opens a lasting tab.
+    pub fn preview_never(self) -> bool {
+        self == Self::PreviewNever
+    }
+
     /// The editor pane's planted fault `comments-old-grey`.
     pub fn comments_old_grey(self) -> bool {
         self == Self::CommentsOldGrey
@@ -646,6 +661,26 @@ impl Faults {
     /// A file outside the pane's project opens for editing like any other.
     pub fn outside_writable(self) -> bool {
         self == Self::OutsideWritable
+    }
+
+    /// `tools_panel_side` auto puts the tools panel on the left even with side tabs.
+    pub fn tools_left_default(self) -> bool {
+        self == Self::ToolsLeftDefault
+    }
+
+    /// Two panels on one side keep the side tabs at the edge whatever `side_panel_order` says.
+    pub fn order_ignored(self) -> bool {
+        self == Self::OrderIgnored
+    }
+
+    /// A narrow window makes only the panels on the left give way.
+    pub fn give_way_by_side(self) -> bool {
+        self == Self::GiveWayBySide
+    }
+
+    /// Settings' "On the same side" row stays live while the panels sit on different sides.
+    pub fn order_row_live(self) -> bool {
+        self == Self::OrderRowLive
     }
 
     /// The title bar's Settings button that draws as always but does nothing when clicked.

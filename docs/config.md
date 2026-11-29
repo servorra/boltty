@@ -47,6 +47,9 @@ settings plus the change.
   <theme_light>graphite-light</theme_light>
   <tab_style>horizontal</tab_style>
   <tab_groups>project</tab_groups>
+  <side_tabs_side>left</side_tabs_side>
+  <tools_panel_side>auto</tools_panel_side>
+  <side_panel_order>tabs-outside</side_panel_order>
   <tools_panel>on</tools_panel>
   <tools><tool>files</tool><tool>recent</tool><tool>agents</tool></tools>
   <command_input>editor</command_input>
@@ -127,7 +130,10 @@ settings plus the change.
 | `opacity` | number | 1.0 | Finite, 0.5–1.0; window background alpha |
 | `animations` | boolean | true | Enable M11 cursor, panel and scroll motion |
 | `rails` | boolean | true | Legacy: read as `tools_panel` (`true` on, `false` off) when `tools_panel` is absent; Settings removes it the first time it writes `tools_panel` |
-| `tools_panel` | string | `on` | `on` or `off`: the tools panel at start, on the left (on the right with vertical tabs); Ctrl+Shift+B shows or hides it for the session |
+| `tools_panel` | string | `on` | `on` or `off`: the tools panel at start, on the side `tools_panel_side` gives; Ctrl+Shift+B shows or hides it for the session |
+| `tools_panel_side` | string | `auto` | `auto`, `left` or `right`: the window edge the tools panel sits on; `auto` is right with side tabs and left with top tabs. Another value is reported (`tools_panel_side must be "left", "right" or "auto"`) and the panel stays where `auto` puts it, the rest of the file kept |
+| `side_tabs_side` | string | `left` | `left` or `right`: the window edge the side tabs sit on (with `tab_style` `vertical`) |
+| `side_panel_order` | string | `tabs-outside` | `tabs-outside` or `tools-outside`: which panel sits at the window's edge when the side tabs and the tools panel share a side. Each panel keeps its divider on its inner edge, and its toggle in the title bar sits on its side |
 | `tools` | list | files, recent, agents | Distinct ids from `files`, `recent`, `agents`: the tools the panel offers, written in that order |
 | `tab_style` | string | `horizontal` | `horizontal`: tabs in the title bar, with a dot before the title while a command runs, waits for you or has failed; `vertical`: side tabs down the left, one row per tab with its program (an agent's letter, or the shell), its state (working, needs you, done, exit code, new output), its title and its branch or folder, a filter field and a button that folds the column to icons. The command palette's "Switch to side tabs" (or "Switch to top tabs") switches at once and saves this setting |
 | `tab_groups` | string | `project` | `project` groups tabs per project: the git work tree of each tab's focused pane's folder, by its path (two repositories of one name stay apart, a worktree is its own project), with folders outside any under Other. With vertical tabs only the active project's rows show and the others fold to a header with their needs-you count; the title bar's project button and Ctrl+Alt+P switch projects; Files shows the active project from its top folder, and the editor shows its files' tabs. `none` keeps one list in tab order |
@@ -136,6 +142,7 @@ settings plus the change.
 | `block_style` | string | `quiet` | `quiet`: space and a hairline between commands, a meta row above each bold command (with the command input on), one hover bar; `cards`: a card around each command (old window only; the new window draws quiet blocks and Settings has no Blocks row yet) |
 | `status_line` | string | `show` | `show` or `hide`: the status line along the bottom of the window |
 | `font_family` | string | `Geist Mono` | Bundled terminal default; otherwise name an installed family. In the window, with no `font_family` the terminal uses fontconfig's `monospace` (when that is a monospace face), else the bundled JetBrains Mono. A family that is not installed gives way to the bundled JetBrains Mono (a system's fallback face is often proportional, which would break the terminal's cells), and the status line says so and how to fix it. A character the family lacks is drawn from the bundled Symbols Nerd Font Mono (Nerd Font icons, powerline symbols), then from the system monospace and the face fontconfig names for it, fitted to its cell |
+| `font_ligatures` | bool | `false` | Programming ligatures (`->`, `!=` drawn as one glyph) in the terminal, in fonts that have them, such as the bundled Fira Code, Cascadia Code, Monaspace Neon, Maple Mono and Iosevka. Each character keeps its own cell, so the cursor, selection and grid do not move. Settings > Appearance, Ligatures |
 | `ui_font_family` | string | `Geist` | Bundled UI default; otherwise name an installed family |
 | `history` | boolean | true | Save every command to the [history file](history.md); false creates no file and writes nothing |
 | `history_days` | integer | 90 | 0–3650; saved commands older than this are deleted at server start and daily; 0 keeps everything |
