@@ -274,6 +274,14 @@ pub enum Faults {
     FitPrimaryGlyphs,
     LoadAllFonts,
     LazyFontNotLoaded,
+    TitleIconMissing,
+    IconFromMaster,
+    AppMenuDead,
+    PaletteNoAbout,
+    AboutVersionStale,
+    AboutLogoMissing,
+    AboutRawColours,
+    AboutEscDead,
     ResetKeepsValue,
     ResetShownAtDefault,
     PageResetClearsModels,
@@ -552,6 +560,14 @@ impl Faults {
             "fit-primary-glyphs" => Self::FitPrimaryGlyphs,
             "load-all-fonts" => Self::LoadAllFonts,
             "lazy-font-not-loaded" => Self::LazyFontNotLoaded,
+            "title-icon-missing" => Self::TitleIconMissing,
+            "icon-from-master" => Self::IconFromMaster,
+            "app-menu-dead" => Self::AppMenuDead,
+            "palette-no-about" => Self::PaletteNoAbout,
+            "about-version-stale" => Self::AboutVersionStale,
+            "about-logo-missing" => Self::AboutLogoMissing,
+            "about-raw-colours" => Self::AboutRawColours,
+            "about-esc-dead" => Self::AboutEscDead,
             "reset-keeps-value" => Self::ResetKeepsValue,
             "reset-shown-at-default" => Self::ResetShownAtDefault,
             "page-reset-clears-models" => Self::PageResetClearsModels,
@@ -1654,6 +1670,46 @@ impl Faults {
     /// A bundled font chosen in Settings is not loaded, so the terminal falls back to another family.
     pub fn lazy_font_not_loaded(self) -> bool {
         self == Self::LazyFontNotLoaded
+    }
+
+    /// The title bar's robot icon is not drawn (its button stays, empty).
+    pub fn title_icon_missing(self) -> bool {
+        self == Self::TitleIconMissing
+    }
+
+    /// The title bar's icon is the scalable master drawing scaled down, not the small-size drawing.
+    pub fn icon_from_master(self) -> bool {
+        self == Self::IconFromMaster
+    }
+
+    /// A click on the title bar's icon opens no menu.
+    pub fn app_menu_dead(self) -> bool {
+        self == Self::AppMenuDead
+    }
+
+    /// The palette has no About Boltty command.
+    pub fn palette_no_about(self) -> bool {
+        self == Self::PaletteNoAbout
+    }
+
+    /// The About dialog shows a fixed version instead of the build's.
+    pub fn about_version_stale(self) -> bool {
+        self == Self::AboutVersionStale
+    }
+
+    /// The About dialog leaves its logo out.
+    pub fn about_logo_missing(self) -> bool {
+        self == Self::AboutLogoMissing
+    }
+
+    /// The About dialog draws in fixed dark colours instead of the theme's.
+    pub fn about_raw_colours(self) -> bool {
+        self == Self::AboutRawColours
+    }
+
+    /// Escape does not close the About dialog.
+    pub fn about_esc_dead(self) -> bool {
+        self == Self::AboutEscDead
     }
 
     /// A row's Reset to default writes the value it shows instead of taking the key out of the file.

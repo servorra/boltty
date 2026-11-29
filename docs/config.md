@@ -25,6 +25,13 @@ Migration turns the legacy `font_size_pt` P into `font_size` P × 4/3 and `rails
 present nothing is migrated. `--config` never migrates; an explicit path ending in `.json` is
 still read and written in the old JSON format (migration aside, Boltty never writes JSON).
 
+**An unknown key is not an error.** A top-level key Boltty does not read, such as a misspelt one or one from
+another version, is ignored and the rest of the file applies. The status line and the error output name it with its
+line, for example `Unknown setting "frobnicate" (line 5) in the config file is ignored; remove it or check its
+spelling` (the first three of several, then how many more; a long name is cut, and control characters in it are
+not shown). Saving from Settings keeps the element as you wrote it. A field Boltty does not read inside an entry of
+`agents`, `ai_models` or `language_servers` is still an error.
+
 **A bad file never stops Boltty.** When `config.xml` is not well-formed, or a setting holds a bad
 value, the window opens with the last good settings (the defaults at a cold start) and Settings
 shows the problem with its line (`config.xml line 4: ...`). The file is left as it is until

@@ -79,6 +79,9 @@ impl MainWindow {
         if screen == "agent-picker" {
             return self.agent_picker(window, cx);
         }
+        if screen == super::app_menu::SCREEN {
+            return self.app_menu(window, cx);
+        }
         if screen == super::font_menu::SCREEN {
             return self.font_menu(window, cx);
         }

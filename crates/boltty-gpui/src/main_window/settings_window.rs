@@ -355,9 +355,11 @@ impl MainWindow {
     /// The settings file, looked at for a change made outside the window: new settings are applied, and Settings
     /// is drawn again when what it shows changed.
     pub(super) fn settings_poll(&mut self, cx: &mut Context<Self>) {
+        let named = self.settings.unknown_notice();
         let (changed, shown) = self.settings.poll();
         if let Some((before, after)) = &changed {
             self.apply_config(before, after, cx);
+            self.unknown_keys_changed(named);
         }
         // A theme file added, changed or taken away in the themes folder shows in the lists and the window.
         let themes = self.themes.reload().unwrap_or(false);
@@ -366,6 +368,21 @@ impl MainWindow {
         }
         if changed.is_some() || shown || themes {
             cx.notify();
+        }
+    }
+
+    /// After an outside edit: the status line names the keys the file now has that Boltty ignores, and stops
+    /// naming `before`'s once they are gone.
+    fn unknown_keys_changed(&mut self, before: Option<String>) {
+        let now = self.settings.unknown_notice();
+        if now == before {
+            return;
+        }
+        if let Some(sentence) = &now {
+            eprintln!("boltty: {sentence}");
+            self.notice = now;
+        } else if self.notice == before {
+            self.notice = None;
         }
     }
 

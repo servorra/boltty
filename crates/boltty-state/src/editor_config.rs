@@ -277,7 +277,7 @@ pub fn apply(
             };
         }
         "language_servers" => apply_servers(servers, value)?,
-        _ => return Err(format!("unknown config field: {key}")),
+        _ => return Err(crate::config::unknown_field(key)),
     }
     Ok(())
 }

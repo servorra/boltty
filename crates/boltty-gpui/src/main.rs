@@ -240,6 +240,13 @@ fn settings_names(explicit: Option<&Path>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The sentence naming the keys in the settings file that Boltty ignores.
+fn unknown_keys_notice(explicit: Option<&Path>) -> Option<String> {
+    let path = explicit.map(Path::to_owned).or_else(boltty_state::platform::settings_path)?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    boltty_state::unknown_keys::file_notice(&path, &text)
+}
+
 /// The config as this window uses it: the file's settings where it sets them, else this window's own defaults
 /// where they differ from the old window's. The terminal's text follows the design rulebook (`JetBrains Mono` 16,
 /// line height 1.2) and the interface font is Inter, bundled with the window (the old window's Geist is not).
@@ -444,6 +451,10 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     if let Some(message) = &font_notice {
         eprintln!("boltty: {message}");
     }
+    // `Config::load` has already written the ignored keys' sentence to the error output.
+    let ignored_keys = unknown_keys_notice(args.config.as_deref());
+    let start_notice: Vec<String> = font_notice.into_iter().chain(ignored_keys).collect();
+    let start_notice = (!start_notice.is_empty()).then(|| start_notice.join(". "));
     controls::set_interface_font(interface_font_family(&config, &|name| {
         named.iter().any(|set| set == name)
     }));
@@ -493,7 +504,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         agent_pane_access: config.agent_pane_access,
         command_input: args.overrides.editor_mode(&config),
         line_input_programs: config.line_input_programs.clone(),
-        font_notice,
+        start_notice,
         // A new window opens with the panes the config asks for (one by default); a restored layout keeps its own.
         // The `two-panes-at-start` fault opens two when the file does not say, as the default did before.
         opens_with: if !opened {

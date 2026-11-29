@@ -34,11 +34,13 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+mod about;
 mod agent_blocks;
 mod agent_cards;
 mod agent_fallback;
 mod agent_tabs;
 mod agent_picker;
+mod app_menu;
 mod ask;
 mod command_bar;
 mod command_palette;
@@ -150,8 +152,8 @@ pub struct WindowSetup {
     pub command_input: bool,
     /// The config's `line_input_programs`: programs the command input also serves as line editors.
     pub line_input_programs: Vec<String>,
-    /// Why the terminal font is not the configured one (`crate::usable_text`), for the status line at start.
-    pub font_notice: Option<String>,
+    /// What the status line says at start: a replaced terminal font, ignored config keys.
+    pub start_notice: Option<String>,
     /// Panes the window's first tab opens with: 2 splits it down once the window has drawn (a new window, the
     /// config's `new_window_panes`); 1 leaves the tab as it is.
     pub opens_with: u8,
@@ -265,6 +267,8 @@ pub struct MainWindow {
     agent_cards: agent_cards::AgentCards,
     /// Open file (Ctrl+Shift+O) while its prompt is open.
     open_file: Option<open_file::OpenFilePrompt>,
+    /// About Boltty while its dialog is open (about.rs).
+    about: Option<about::AboutDialog>,
     config_file: Option<PathBuf>,
     side: SideTabs,
     /// The open font menu's families, in its order, the setting it writes and the family it shows checked.
@@ -434,7 +438,7 @@ impl MainWindow {
             },
             panes: HashMap::new(),
             status: Status::default(),
-            notice: setup.font_notice.clone(),
+            notice: setup.start_notice.clone(),
             finished: None,
             draw_started: None,
             drag: None,
@@ -461,6 +465,7 @@ impl MainWindow {
             tab_groups: setup.tab_groups,
             agent_cards: agent_cards::AgentCards::default(),
             open_file: None,
+            about: None,
             sides: side_panels::Sides {
                 tabs: setup.side_tabs_side,
                 tools: setup.tools_panel_side,
@@ -484,9 +489,14 @@ impl MainWindow {
         if setup.opens_with >= 2 {
             // After the first frame, so the new pane is sized from the measured one.
             cx.on_next_frame(window, |this, window, cx| {
+                // The opening split is not the user's action: the start's notice stays unless the split fails.
+                let start = this.notice.take();
                 this.act(window, cx, |this, window, cx| {
                     this.split(Axis::Rows, window, cx)
                 });
+                if this.notice.is_none() {
+                    this.notice = start;
+                }
             });
         }
         this
@@ -899,8 +909,8 @@ impl MainWindow {
 
     /// A window-wide shortcut from boltty-state's table, if this window handles it; the rest go to the pane.
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // The Open file prompt takes every key while it is open.
-        if self.open_file_key(event, window, cx) {
+        // The About dialog, then the Open file prompt, take every key while open.
+        if self.about_key(event, window, cx) || self.open_file_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1013,6 +1023,8 @@ impl MainWindow {
         let this = cx.entity();
         // Each side panel's toggle sits on that panel's side of the bar (side_panels.rs).
         let right_toggles = self.panel_toggles(PanelSide::Right, window, cx);
+        // The robot, the app menu's button, comes first with top tabs and with side tabs (about.rs).
+        bar = bar.child(self.title_icon(window, cx));
         bar = bar.children(self.panel_toggles(PanelSide::Left, window, cx));
         bar = bar.children(self.project_button(window, cx));
         if self.vertical() {
@@ -1381,6 +1393,7 @@ impl Render for MainWindow {
             .children(self.agent_cards_layer(window, cx))
             .children(self.open_file_layer(window, cx))
             .children(self.settings_layer(window, cx))
+            .children(self.about_layer(window, cx))
             .children(self.floating_layer(window, cx))
             .child(crate::popover::shadow_warmup())
             .child(Self::drag_listener(cx))

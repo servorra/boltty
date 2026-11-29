@@ -1,7 +1,7 @@
 # Settings
 
-Open Settings from the gear at the right of the title bar, **Ctrl+,**, or "Settings" in the command palette
-(Ctrl+Shift+P). It opens on General. Escape closes it;
+Open Settings from the gear at the right of the title bar, the robot's menu at its left, **Ctrl+,**, or "Settings"
+in the command palette (Ctrl+Shift+P). It opens on General. Escape closes it;
 inside a field or a colour dialog, Escape cancels that edit first. Every setting of the
 [config file](config.md) has a row here, and each change is saved to `config.xml` at once, so the file
 never needs editing by hand. Rows say so when a change applies later ("Applies to new windows").

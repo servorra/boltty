@@ -114,7 +114,7 @@ impl AiConfig {
                 let at = NUMBERS
                     .iter()
                     .position(|(name, ..)| *name == key)
-                    .ok_or_else(|| format!("unknown config field: {key}"))?;
+                    .ok_or_else(|| crate::config::unknown_field(key))?;
                 let (_, _, least, most) = NUMBERS[at];
                 self.numbers[at] = value
                     .as_u64()

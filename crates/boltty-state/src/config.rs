@@ -480,6 +480,11 @@ impl Config {
 
     /// The settings in a file's text: XML, or the old JSON format for a path ending in .json.
     pub fn from_file(path: &Path, text: &str) -> Result<Self, String> {
+        // Unknown keys are named even when another setting is wrong.
+        if let Some(sentence) = crate::unknown_keys::file_notice(path, text) {
+            eprintln!("boltty: {sentence}");
+        }
+        crate::unknown_keys::server_rejects(path, text)?;
         if is_json_path(path) {
             let (config, soft) = Self::window_from_json_soft(text)?;
             if let Some(error) = soft { eprintln!("boltty: config {}: {error}", path.display()); }
@@ -509,7 +514,10 @@ impl Config {
             Ok(text) => match Self::from_file(path, &text) {
                 Ok(config) => config,
                 Err(error) => {
-                    eprintln!("boltty: config {}: {error}; using the default settings", path.display());
+                    // The planted fault `bad-value-ignored` treats every error like an unknown key's.
+                    if !crate::faults::planted("bad-value-ignored") {
+                        eprintln!("boltty: config {}: {error}; using the default settings", path.display());
+                    }
                     Self::window_defaults()
                 }
             },
@@ -520,12 +528,20 @@ impl Config {
         Ok(config)
     }
 
+    /// A Config from a JSON object of settings. A key Boltty does not read is ignored ([`crate::unknown_keys`]
+    /// names it for the window's notice); a bad value of a key it does read is an error.
     pub fn from_json(json: &str) -> Result<Self, String> {
+        Self::read_json(json).map(|(config, _)| config)
+    }
+
+    /// As [`Config::from_json`], with the keys that were ignored, in the object's order.
+    pub(crate) fn read_json(json: &str) -> Result<(Self, Vec<String>), String> {
         let value: serde_json::Value =
             serde_json::from_str(json).map_err(|error| format!("invalid JSON: {error}"))?;
         let object = value.as_object().ok_or("config must be a JSON object")?;
         let mut config = Self::default();
         let mut legacy_rails = None;
+        let mut ignored = Vec::new();
         for (key, value) in object {
             match key.as_str() {
                 "theme" => {
@@ -821,7 +837,10 @@ impl Config {
                     config.new_window_panes = value.as_u64().filter(|n| (1..=2).contains(n))
                         .ok_or("new_window_panes must be 1 or 2")? as u8;
                 }
-                key if crate::ai_config::AiConfig::owns(key) => config.ai.apply(key, value)?,
+                key if crate::ai_config::AiConfig::owns(key) => {
+                    let applied = config.ai.apply(key, value);
+                    ignore_if_unknown(key, applied, &mut ignored)?;
+                }
                 // Before the editor's keys: the name starts with "editor_", but it is not a setting.
                 // The planted fault `project-servers-key` takes the key without a word.
                 PROJECT_SERVERS_KEY => {
@@ -829,14 +848,19 @@ impl Config {
                         return Err(PROJECT_SERVERS_ERROR.into());
                     }
                 }
-                key if crate::editor_config::owns(key) => crate::editor_config::apply(
-                    &mut config.editor,
-                    &mut config.lsp,
-                    &mut config.language_servers,
-                    key,
-                    value,
-                )?,
-                _ => return Err(format!("unknown config field: {key}")),
+                key if crate::editor_config::owns(key) => {
+                    let applied = crate::editor_config::apply(
+                        &mut config.editor,
+                        &mut config.lsp,
+                        &mut config.language_servers,
+                        key,
+                        value,
+                    );
+                    ignore_if_unknown(key, applied, &mut ignored)?;
+                }
+                // The planted fault `unknown-key-fails` makes an unknown key a config error again.
+                _ if crate::faults::planted("unknown-key-fails") => return Err(unknown_field(key)),
+                _ => ignored.push(key.clone()),
             }
         }
         config.ai.check()?;
@@ -849,7 +873,24 @@ impl Config {
         if config.columns * config.rows > 250_000 {
             return Err("terminal dimensions exceed 250000 cells".into());
         }
-        Ok(config)
+        Ok((config, ignored))
+    }
+}
+
+/// The error a settings group gives for a key of its prefix that it does not read.
+pub(crate) fn unknown_field(key: &str) -> String {
+    format!("unknown config field: {key}")
+}
+
+/// A group's answer for `key`: a key it does not read is ignored like any other unknown key, every other error stands.
+/// The planted fault `unknown-prefix-error` keeps an unknown `editor_`, `lsp_` or `ai_` key an error.
+fn ignore_if_unknown(key: &str, applied: Result<(), String>, ignored: &mut Vec<String>) -> Result<(), String> {
+    match applied {
+        Err(error) if error == unknown_field(key) && !crate::faults::planted("unknown-prefix-error") => {
+            ignored.push(key.to_owned());
+            Ok(())
+        }
+        other => other,
     }
 }
 

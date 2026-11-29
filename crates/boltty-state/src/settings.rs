@@ -39,6 +39,10 @@ impl Settings {
     pub fn document(&self) -> &Value { &self.document }
     /// The file's current problem (with its line), while the last good settings stay in use.
     pub fn error(&self) -> Option<&str> { self.last_error.as_deref() }
+    /// The sentence naming the keys the last good file holds that Boltty ignores.
+    pub fn unknown_notice(&self) -> Option<String> {
+        crate::unknown_keys::file_notice(&self.path, std::str::from_utf8(&self.bytes).ok()?)
+    }
     /// Returns true only for a new valid file. Invalid edits keep the last good
     /// config and report once per distinct content/error; no file is rewritten.
     pub fn reload(&mut self) -> Result<bool, String> {
@@ -156,6 +160,7 @@ fn validate(path: &Path, bytes: &[u8]) -> Result<(Config, Value), String> {
 fn validate_soft(path: &Path, bytes: &[u8]) -> Result<(Config, Value, Option<String>), String> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let text = std::str::from_utf8(bytes).map_err(|_| format!("{name}: the file must be UTF-8"))?;
+    crate::unknown_keys::server_rejects(path, text)?;
     let named = |e: String| if e.starts_with("line ") { format!("{name} {e}") } else { format!("{name}: {e}") };
     let (mut config, document, soft) = if crate::config::is_json_path(path) {
         let document: Value = serde_json::from_str(text).map_err(|e| format!("{name}: invalid JSON: {e}"))?;

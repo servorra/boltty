@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- An unknown key in the config file (a typo, or a setting from another version) is ignored and named in the status
+  line with its line, and the rest of the file applies, where before Boltty fell back to every default. Saving from
+  Settings keeps the element. A window that opens with two panes no longer loses its start notice.
 - The window starts with less memory: of the bundled fonts it loads only Inter, JetBrains Mono, the Nerd Fonts symbols
   and the fonts the config names, and any other one when you choose it in Settings, where before it parsed all 33
   faces at start.
@@ -71,6 +74,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Boltty's robot sits at the left of the title bar and opens the app menu: Settings and About Boltty. The About dialog
+  shows the logo, the version of the build and the licence; the palette's "About Boltty" opens it too.
 - Git marks in the editor: the gutter's bar and ticks in the marks column show the lines added, changed and removed against
   HEAD, and Ctrl+K Ctrl+R puts back HEAD's lines for the marks the selection touches, as one undo step. The Files tree
   marks files modified, untracked or added, and dims ignored ones. All of it is read through gix, never the git

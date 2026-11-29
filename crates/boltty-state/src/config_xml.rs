@@ -25,6 +25,23 @@ pub fn is_number(key: &str) -> bool { NUM.contains(&key) || key == "editor_font_
 #[derive(Clone, Debug)]
 pub struct Entry { pub key: String, pub value: Value, pub line: u32 }
 
+/// An element Boltty does not read is held in the document as `{"#xml": its text}`, so a save writes it back as the
+/// user wrote it, whatever it holds. "#xml" is not an element name, so no config.xml gives this value to a setting.
+const RAW_XML: &str = "#xml";
+
+fn raw_element(value: &Value) -> Option<&str> {
+    value.as_object().filter(|object| object.len() == 1)?.get(RAW_XML)?.as_str()
+}
+
+/// The document value of an unknown element whose text is `raw`: null, which `write` leaves out, when the text does
+/// not stand on its own (it uses a namespace declared outside it).
+fn unknown_value(raw: &str) -> Value {
+    if roxmltree::Document::parse(&format!("<boltty>{raw}</boltty>")).is_err() {
+        return Value::Null;
+    }
+    Value::Object(std::iter::once((RAW_XML.to_owned(), Value::String(raw.to_owned()))).collect())
+}
+
 /// The settings of a config.xml text, in file order. Errors read "line N: ...".
 pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
     let doc = roxmltree::Document::parse(text).map_err(|e| format!("line {}: {}", e.pos().row, plain(&e.to_string())))?;
@@ -44,8 +61,20 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
         }
         if !node.is_element() { continue; }
         let key = node.tag_name().name().to_owned();
-        if out.iter().any(|e| e.key == key) { return Err(format!("line {}: {key} is set twice", line(node))); }
-        let value = element_value(&key, node).map_err(|e| format!("line {}: {e}", line(node)))?;
+        let unknown = crate::unknown_keys::is_unknown(&key);
+        if let Some(earlier) = out.iter_mut().find(|e| e.key == key) {
+            // An unknown element written twice is still only ignored; both are kept for a save.
+            if unknown && let Some(first) = raw_element(&earlier.value) {
+                earlier.value = unknown_value(&format!("{first}\n  {}", &text[node.range()]));
+                continue;
+            }
+            return Err(format!("line {}: {key} is set twice", line(node)));
+        }
+        let value = if unknown {
+            unknown_value(&text[node.range()])
+        } else {
+            element_value(&key, node).map_err(|e| format!("line {}: {e}", line(node)))?
+        };
         out.push(Entry { key, value, line: line(node) });
     }
     Ok(out)
@@ -247,7 +276,13 @@ fn valid_name(name: &str) -> bool {
 pub fn write(doc: &Value) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- Boltty settings. Settings (Ctrl+,) changes and saves them; docs/config.md describes each one. -->\n<boltty version=\"1\">\n");
     let empty = Map::new();
+    // The planted fault `save-drops-unknown` leaves unknown elements out of a save.
+    let drop_unknown = crate::faults::planted("save-drops-unknown");
     for (key, value) in doc.as_object().unwrap_or(&empty) {
+        if let Some(raw) = raw_element(value) {
+            if !drop_unknown { out.push_str(&format!("  {raw}\n")); }
+            continue;
+        }
         if !valid_name(key) { continue; }
         match (key.as_str(), value) {
             ("tools", Value::Array(list)) => {
@@ -336,6 +371,8 @@ pub fn modernize(doc: &Value) -> Value {
                     out.insert("tools_panel".into(), Value::String(if value.as_bool() == Some(true) { "on" } else { "off" }.into()));
                 }
             }
+            // A JSON file's value shaped like a kept XML element would be written as raw XML; leave it out.
+            _ if raw_element(value).is_some() => {}
             _ => { out.insert(key.clone(), value.clone()); }
         }
     }
@@ -384,7 +421,9 @@ pub fn migrate(xml_path: &Path) -> Result<bool, String> {
 pub fn set_scalar(path: &Path, key: &str, text: &str) -> Result<(), String> {
     let value = scalar(key, text);
     let single = Value::Object(std::iter::once((key.to_owned(), value.clone())).collect());
-    crate::config::Config::from_json(&single.to_string())?;
+    if !crate::config::Config::read_json(&single.to_string())?.1.is_empty() {
+        return Err(crate::config::unknown_field(key));
+    }
     let mut doc = match fs::symlink_metadata(path) {
         Ok(meta) if !meta.file_type().is_file() => return Err(format!("{} is not a plain file", path.display())),
         Ok(_) => {

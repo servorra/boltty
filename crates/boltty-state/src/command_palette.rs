@@ -24,6 +24,8 @@ pub enum Command {
     ToggleSideTabs,
     /// Open the Settings window.
     OpenSettings,
+    /// Show the About Boltty dialog.
+    About,
     /// Show the tab at this place in the tab list.
     GoToTab(usize),
     /// Type this text and Enter into the pane the palette opened over.
@@ -113,6 +115,11 @@ fn commands(context: &Context) -> Vec<Entry> {
             command: Command::ToggleSideTabs,
         },
         entry("Settings", Action::ToggleSettings, Command::OpenSettings),
+        Entry {
+            label: "About Boltty".to_owned(),
+            keys: None,
+            command: Command::About,
+        },
     ];
     for &(action, label, agent) in SHORTCUT_COMMANDS {
         if !(agent && context.post_ai) {
@@ -253,6 +260,7 @@ mod tests {
                 "Show or hide the tools panel",
                 "Switch to side tabs",
                 "Settings",
+                "About Boltty",
                 "Next session",
                 "Switch project",
                 "Pane to the left",
@@ -307,8 +315,8 @@ mod tests {
     #[test]
     fn word_starts_come_before_letters_inside_and_ties_keep_the_list_order() {
         // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "to"/"the", "text" and "to" start words;
-        // "split", "settings", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent" and "stop"
-        // only hold one.
+        // "split", "settings", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent" and
+        // "stop" only hold one.
         assert_eq!(
             labels(&two_tabs(), "t"),
             [
@@ -323,6 +331,7 @@ mod tests {
                 "Split right",
                 "Split down",
                 "Settings",
+                "About Boltty",
                 "Next session",
                 "Switch project",
                 "Paste",
@@ -437,6 +446,7 @@ mod tests {
                 Some("Ctrl+Shift+B"),
                 None,
                 Some("Ctrl+,"),
+                None,
                 Some("Ctrl+Tab"),
                 Some("Ctrl+Alt+P"),
                 Some("Ctrl+Alt+Left"),

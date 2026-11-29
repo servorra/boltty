@@ -36,3 +36,4 @@ pub mod terminal_schemes;
 pub mod theme_runtime;
 pub mod theme_store;
 pub mod themes;
+pub mod unknown_keys;

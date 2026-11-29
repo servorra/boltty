@@ -1389,6 +1389,11 @@ impl SettingsWindow {
         self.problem = Some(problem);
     }
 
+    /// The sentence naming the keys in the settings file that Boltty ignores.
+    pub fn unknown_notice(&self) -> Option<String> {
+        self.store.as_ref().ok().and_then(Settings::unknown_notice)
+    }
+
     /// Looks at the settings file for a change made outside the window. `Some` with the settings before and
     /// after when it holds new valid settings; the bool is true when anything Settings shows changed.
     pub fn poll(&mut self) -> (Option<(Config, Config)>, bool) {

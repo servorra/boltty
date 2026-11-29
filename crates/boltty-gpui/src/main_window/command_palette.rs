@@ -55,6 +55,7 @@ fn icon_of(command: &Command) -> Icon {
         Command::ClosePane => Icon::Close,
         Command::ToggleToolsPanel | Command::ToggleSideTabs => Icon::Sidebar,
         Command::OpenSettings => Icon::Settings,
+        Command::About => Icon::Agent,
         Command::GoToTab(_) | Command::Run(_) => Icon::Terminal,
         Command::Action(action) => match action {
             Action::FindInScrollback => Icon::Search,
@@ -193,6 +194,9 @@ impl MainWindow {
         if self.kit.record().faults().palette_no_run() {
             found.retain(|entry| !matches!(entry.command, Command::Run(_)));
         }
+        if self.kit.record().faults().palette_no_about() {
+            found.retain(|entry| entry.command != Command::About);
+        }
         if self.kit.record().faults().palette_drops_find() {
             found.retain(|entry| entry.command != Command::Action(Action::FindInScrollback));
         }
@@ -263,6 +267,7 @@ impl MainWindow {
             Command::ToggleToolsPanel => self.toggle_tools(cx),
             Command::ToggleSideTabs => self.toggle_side_tabs(cx),
             Command::OpenSettings => self.open_settings_from_palette(window, cx),
+            Command::About => self.open_about(window, cx),
             Command::GoToTab(tab) => self.act(window, cx, move |this, _, _| this.select_tab(tab)),
             Command::Run(text) => self.act(window, cx, move |this, _, _| {
                 let pane = pane.ok_or("no pane had the keyboard to run the command in")?;
