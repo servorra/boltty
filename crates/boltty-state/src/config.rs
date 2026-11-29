@@ -822,6 +822,13 @@ impl Config {
                         .ok_or("new_window_panes must be 1 or 2")? as u8;
                 }
                 key if crate::ai_config::AiConfig::owns(key) => config.ai.apply(key, value)?,
+                // Before the editor's keys: the name starts with "editor_", but it is not a setting.
+                // The planted fault `project-servers-key` takes the key without a word.
+                PROJECT_SERVERS_KEY => {
+                    if !crate::faults::planted("project-servers-key") {
+                        return Err(PROJECT_SERVERS_ERROR.into());
+                    }
+                }
                 key if crate::editor_config::owns(key) => crate::editor_config::apply(
                     &mut config.editor,
                     &mut config.lsp,
@@ -829,7 +836,6 @@ impl Config {
                     key,
                     value,
                 )?,
-                PROJECT_SERVERS_KEY => return Err(PROJECT_SERVERS_ERROR.into()),
                 _ => return Err(format!("unknown config field: {key}")),
             }
         }

@@ -258,10 +258,14 @@ class Story:
             self.show_tab(0)
         return tab, pane
 
-    def start_agent(self, scenario, name, prompt="Run the test", first=False):
+    def start_agent(self, scenario, name, prompt="Run the test", first=False, away=False):
         """An ACP agent named `name` on `scenario` (a name in scenarios/ or a path) in a pane in ~/alpha, in a tab of
-        its own behind tab 0 (or with `first` in the focused first pane); returns (pane id, the fake's log)."""
+        its own behind tab 0 (or with `first` in the focused first pane); returns (pane id, the fake's log). With
+        `away` the window loses the keyboard once the tab is set up (opening and switching tabs gives it back) and
+        before the agent starts."""
         self.last_tab, pane = self.pane_in_alpha(first)
+        if away:
+            self.win.unfocus()
         self.agents += 1
         log = self.root / f"fake-{self.agents}.log"
         path = scenario if isinstance(scenario, Path) else SCENARIOS / f"{scenario}.json"
@@ -609,8 +613,7 @@ def n5(s, wrong):
 
 def n6(wrong):
     def away(s, wrong):
-        s.win.unfocus()
-        pane, _ = s.start_agent("ask-run", "claude")
+        pane, _ = s.start_agent("ask-run", "claude", away=True)
         if not wait(lambda: s.calls(), 5):
             raise Fail("no notify-send call within 5 s with the window unfocused")
         time.sleep(1)
@@ -662,8 +665,7 @@ def n7(s, wrong):
     listener = Listener()
     try:
         title = f'<a href="http://127.0.0.1:{listener.port}/">x</a> & <img src=x>'
-        s.win.unfocus()
-        s.start_agent(s.write_scenario("markup", [ask_step("m1", title)]), "claude")
+        s.start_agent(s.write_scenario("markup", [ask_step("m1", title)]), "claude", away=True)
         if not wait(lambda: s.calls(), 5):
             raise Fail("no notify-send call within 5 s")
         body = s.calls()[0][-1]
@@ -678,8 +680,7 @@ def n7(s, wrong):
 
 
 def n8(s, wrong):
-    s.win.unfocus()
-    s.start_agent(s.write_scenario("secret", [ask_step("s1", "deploy with " + SECRET)]), "claude")
+    s.start_agent(s.write_scenario("secret", [ask_step("s1", "deploy with " + SECRET)]), "claude", away=True)
     card = wait(lambda: s.card("needs_you"), 5)
     masked = "deploy with " + "*" * 40
     if card is None or card.get("text") != masked:
@@ -697,8 +698,7 @@ def n9(s, wrong):
     steps = []
     for i in range(20):
         steps += ask_step(f"q{i}", f"step {i}", wait_for_answer=False) + [{"sleep_ms": 100}]
-    s.win.unfocus()
-    pane, _ = s.start_agent(s.write_scenario("twenty", [steps + [{"sleep_ms": 10_000}]]), "claude")
+    pane, _ = s.start_agent(s.write_scenario("twenty", [steps + [{"sleep_ms": 10_000}]]), "claude", away=True)
     time.sleep(5)
     mine = [c for c in s.cards() if c.get("pane") == pane]
     if len(s.calls()) != 1 or len(mine) != 1:
@@ -709,15 +709,13 @@ def n10(wrong):
     said = [[{"say": "Done here."}]]
 
     def done_nothing(s, wrong):
-        s.win.unfocus()
-        s.start_agent(s.write_scenario("done", said), "pi", prompt="Go")
+        s.start_agent(s.write_scenario("done", said), "pi", prompt="Go", away=True)
         time.sleep(4)
         if s.cards() or s.calls():
             wrong.append(f"notify_done nothing: cards {[c.get('title') for c in s.cards()]}, calls {s.calls()}")
 
     def stopped_card(s, wrong):
-        s.win.unfocus()
-        s.start_agent("crash", "codex", prompt="Build")
+        s.start_agent("crash", "codex", prompt="Build", away=True)
         if not wait(lambda: s.card("stopped"), 5):
             wrong.append("notify_stopped card: no stopped card")
         time.sleep(2)
@@ -725,8 +723,7 @@ def n10(wrong):
             wrong.append(f"notify_stopped card: notify-send called {s.calls()}")
 
     def needs_desktop(s, wrong):
-        s.win.unfocus()
-        s.start_agent("ask-run", "claude")
+        s.start_agent("ask-run", "claude", away=True)
         if not wait(lambda: s.calls(), 5):
             wrong.append("notify_needs_you desktop: no notify-send call")
         time.sleep(1)

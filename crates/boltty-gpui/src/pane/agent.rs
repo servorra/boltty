@@ -90,6 +90,8 @@ pub struct AgentState {
     /// A card stopped waiting (answered, cancelled or withdrawn); the keyboard its button had comes back to the
     /// prompt box at the next frame.
     card_went: bool,
+    /// The card went because the editor's review answered it: the keyboard stays in the editor.
+    answered_in_review: bool,
     /// The agent runs a turn: from a prompt until the turn's end (or the agent's), one turn at a time as ACP has it.
     turn: bool,
     /// Prompts typed during a turn, sent together as one prompt when it ends.
@@ -133,6 +135,7 @@ impl AgentState {
             card_came: false,
             marked: false,
             card_went: false,
+            answered_in_review: false,
             turn: false,
             queued: Vec::new(),
             tools_written: 0,
@@ -545,13 +548,13 @@ impl TerminalPane {
             window.defer(cx, move |window, cx| kit.focus_first(SCREEN, ASK_GROUP, window, cx));
         }
         // A card's button that had the keyboard goes with its card once answered: the keyboard comes back to the
-        // prompt box (Y48 A) rather than staying nowhere. When something else has it (an editor where the change was
-        // reviewed), it stays there.
+        // prompt box (Y48 A) rather than staying nowhere. A card answered from the editor's review leaves the
+        // keyboard in the editor.
         if let Some(agent) = &mut self.agent
             && std::mem::take(&mut agent.card_went)
+            && !std::mem::take(&mut agent.answered_in_review)
             && self.primary
             && !self.focus.is_focused(window)
-            && window.focused(cx).is_none()
         {
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
@@ -755,7 +758,10 @@ impl TerminalPane {
     }
 
     /// Answers the permission of a reviewed edit, as its card's button would.
-    pub fn review_answer(&self, permission: &str, option: &str, cx: &mut Context<Self>) {
+    pub fn review_answer(&mut self, permission: &str, option: &str, cx: &mut Context<Self>) {
+        if let Some(agent) = &mut self.agent {
+            agent.answered_in_review = true;
+        }
         self.agent_answer(permission, option, cx);
     }
 
@@ -1264,10 +1270,18 @@ impl TerminalPane {
             .mb(px(t::AGENT_PROMPT_INSET))
             .p(px(t::SPACE_4))
             .rounded(px(t::RADIUS_LARGE))
-            .border(px(t::hairline(window.scale_factor())))
-            .border_color(paint(colors.input, 1.0))
             .bg(paint(colors.card, 1.0))
-            .child(self.kit.build(SCREEN, field, window, cx));
+            .child(self.kit.build(SCREEN, field, window, cx))
+            // The edge is drawn over the box, so the box (and its landmark) keeps its full size and radius: a border
+            // of the box itself would shrink the measured box by its width.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(t::RADIUS_LARGE))
+                    .border(px(t::hairline(window.scale_factor())))
+                    .border_color(paint(colors.input, 1.0)),
+            );
         if self.primary {
             boxed = boxed.child(self.record.landmark_with_fields("agent-prompt", 0, fields));
         }

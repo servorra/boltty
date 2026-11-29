@@ -201,7 +201,8 @@ pub fn apply(
     if let Some((_, _, least, most)) = NUMBERS.iter().find(|(name, ..)| *name == key) {
         let number = value
             .as_u64()
-            .filter(|n| (*least..=*most).contains(n))
+            // The planted fault `range-unchecked` takes any whole number.
+            .filter(|n| (*least..=*most).contains(n) || crate::faults::planted("range-unchecked"))
             .ok_or_else(|| format!("{key} must be between {least} and {most}"))?;
         let small = u32::try_from(number).unwrap_or(u32::MAX);
         match key {

@@ -734,6 +734,7 @@ impl EditorView {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
+        self.prepare_save();
         if !self.faults.save_not_written() {
             let tab = self.tab_mut();
             let path = tab.path.display().to_string();
@@ -1695,10 +1696,10 @@ impl EditorView {
             "Outside the project: read-only".to_owned()
         } else if doc.read_only() {
             "Not valid UTF-8: read-only".to_owned()
-        } else if doc.len_bytes() > boltty_syntax::MAX_BYTES {
+        } else if doc.len_bytes() > self.lsp_hub.borrow().colour_limit() {
             format!(
                 "Colours are off for files over {} MiB",
-                boltty_syntax::MAX_BYTES / (1024 * 1024)
+                self.lsp_hub.borrow().settings.syntax_limit_mib
             )
         } else {
             String::new()
@@ -1762,7 +1763,12 @@ impl EditorView {
             t::hairline(window.scale_factor()),
             paint(self.colors.border, 1.0),
         ))
-        .child(record.landmark_with_text("editor-bar", self.slot, words.join(" \u{b7} ")))
+        // The bar's text: its message when it has one, else its items.
+        .child(record.landmark_with_text(
+            "editor-bar",
+            self.slot,
+            if note.is_empty() { words.join(" \u{b7} ") } else { note.clone() },
+        ))
         .into_any_element()
     }
 
@@ -1863,9 +1869,11 @@ impl EditorView {
                 std::hint::black_box(DrawnLine::new(&line_content(&tab.editor, number)));
             }
         }
+        // No colours for a file over the settings' limit (`editor_syntax_limit_mib`), applied live.
+        let coloured = tab.editor.document().len_bytes() <= self.lsp_hub.borrow().colour_limit();
         let spans = match &mut tab.syntax {
-            Some(syntax) => syntax.spans(tab.editor.text(), start_byte..end_byte),
-            None => Vec::new(),
+            Some(syntax) if coloured => syntax.spans(tab.editor.text(), start_byte..end_byte),
+            _ => Vec::new(),
         };
         let mut drawn_lines = Vec::new();
         let mut row_tops = Vec::new();
@@ -2133,6 +2141,10 @@ impl EditorView {
         fields.insert("cursors".into(), Value::from(cursors));
         fields.insert("selections".into(), Value::from(selection_record));
         fields.insert("marked".into(), json!(marked));
+        let coloured_spans = span_record
+            .iter()
+            .filter(|span| span.get(3).and_then(Value::as_str) != Some(token_name(Token::Plain)))
+            .count();
         fields.insert("spans".into(), Value::from(span_record));
         let squiggle_record: Vec<Value> = squiggles
             .iter()
@@ -2203,6 +2215,7 @@ impl EditorView {
                     .bg(colour(palette.ansi[3]))
             }))
             .children(self.git_ticks(count))
+            .children(self.problem_ticks(count))
             .child(record.landmark("editor-marks", slot));
         let entity = cx.entity();
         let focus = self.focus.clone();
@@ -2214,6 +2227,11 @@ impl EditorView {
             .left(px(gutter_width))
             .right(px(MARKS_WIDTH))
             .children(peek)
+            .child(record.landmark_with_fields("editor-spans", slot, {
+                let mut fields = serde_json::Map::new();
+                fields.insert("count".into(), json!(coloured_spans));
+                fields
+            }))
             .child(
                 canvas(
                     move |bounds, _, _| {

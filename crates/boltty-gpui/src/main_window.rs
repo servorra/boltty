@@ -61,6 +61,7 @@ mod pane_focus;
 mod settings_window;
 mod side_panels;
 mod side_tabs;
+mod open_file;
 #[cfg(feature = "test-popover")]
 mod test_popover;
 mod tools;
@@ -161,6 +162,8 @@ pub struct WindowSetup {
     /// The editor's `editor_*` settings and each language's server, for the editor panes' language servers.
     pub editor_settings: boltty_state::editor_config::EditorSettings,
     pub language_servers: std::collections::BTreeMap<String, boltty_state::editor_config::LanguageServer>,
+    /// The config's `lsp_restarts`.
+    pub lsp_restarts: u32,
     /// Tabs across the title bar or down the side column, and how the side column groups them.
     pub tab_style: TabStyle,
     pub tab_groups: TabGroups,
@@ -260,6 +263,8 @@ pub struct MainWindow {
     sides: side_panels::Sides,
     /// The agent cards in the window's corner (agent_cards.rs).
     agent_cards: agent_cards::AgentCards,
+    /// Open file (Ctrl+Shift+O) while its prompt is open.
+    open_file: Option<open_file::OpenFilePrompt>,
     config_file: Option<PathBuf>,
     side: SideTabs,
     /// The open font menu's families, in its order, the setting it writes and the family it shows checked.
@@ -446,11 +451,16 @@ impl MainWindow {
             pane_menu: context_menu::PaneMenu::default(),
             editors: Editors::new(
                 setup.syntax,
-                crate::editor_pane::LspHub::new(setup.language_servers, setup.editor_settings),
+                crate::editor_pane::LspHub::new(
+                    setup.language_servers,
+                    setup.editor_settings,
+                    setup.lsp_restarts,
+                ),
             ),
             tab_style: setup.tab_style,
             tab_groups: setup.tab_groups,
             agent_cards: agent_cards::AgentCards::default(),
+            open_file: None,
             sides: side_panels::Sides {
                 tabs: setup.side_tabs_side,
                 tools: setup.tools_panel_side,
@@ -889,6 +899,11 @@ impl MainWindow {
 
     /// A window-wide shortcut from boltty-state's table, if this window handles it; the rest go to the pane.
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The Open file prompt takes every key while it is open.
+        if self.open_file_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Settings' keys first while it is open: it is a window of its own over this one.
         if self.settings_key(event, window, cx) {
             cx.stop_propagation();
@@ -942,6 +957,7 @@ impl MainWindow {
             Action::ToggleAsk => self.toggle_ask(window, cx),
             Action::ToggleHelp => self.toggle_help(window, cx),
             Action::ToggleSettings => self.toggle_settings(window, cx),
+            Action::OpenFile => self.open_file_prompt(window, cx),
             // Ctrl+Shift+F6: the keyboard goes to the actions of the focused pane's newest block.
             Action::CycleCardFocus => {
                 if let Some(pane) = self
@@ -1363,6 +1379,7 @@ impl Render for MainWindow {
             .child(body)
             .children(self.status_line(scale))
             .children(self.agent_cards_layer(window, cx))
+            .children(self.open_file_layer(window, cx))
             .children(self.settings_layer(window, cx))
             .children(self.floating_layer(window, cx))
             .child(crate::popover::shadow_warmup())

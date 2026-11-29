@@ -19,7 +19,8 @@ reads the control record, the owner API and the file. Expected results, fixed be
                         Settings and Ctrl+, again closes it, each within 2 s.
   O4 palette-entry      Ctrl+Shift+P, then "settings" typed: the palette's first row (top to bottom) is labelled
                         exactly "Settings"; Enter opens Settings within 2 s.
-  O5 appearance-live    on the Appearance page, a click on segment "Side" of row tab_style gives a side-tabs
+  O5 appearance-live    on the General page (its Layout group; the side panels moved the tab rows there from
+                        Appearance, Marc 2026-11-27), a click on segment "Side" of row tab_style gives a side-tabs
                         landmark 236 wide and config.xml tab_style "vertical", both within 2 s; with at least one
                         side-tab-group landmark shown, a click on segment "Off" of row tab_groups gives config.xml
                         tab_groups "none" and no side-tab-group landmark with a non-zero box, both within 2 s.
@@ -426,23 +427,23 @@ def appearance_live(win):
             f"config tab_style {config_value(path, 'tab_style')!r})",
         )
         return
-    page = settings_control(win, "list-row", "Appearance", "settings-pages")
+    page = settings_control(win, "list-row", "General", "settings-pages")
     if page is None:
         check(
             "O5",
             "appearance-live",
             False,
-            "no Appearance item in the section list (settings-pages)",
+            "no General item in the section list (settings-pages)",
         )
         return
     win.click_box(page["box"])
     win.away()
-    if not wait_for(lambda: settings_page(win) == "Appearance", OPEN_SECONDS):
+    if not wait_for(lambda: settings_page(win) == "General", OPEN_SECONDS):
         check(
             "O5",
             "appearance-live",
             False,
-            f"the Appearance segment did not open its page (page {settings_page(win)!r})",
+            f"the General item did not open its page (page {settings_page(win)!r})",
         )
         return
     problem = pick_segment(win, "tab_style", "Side")

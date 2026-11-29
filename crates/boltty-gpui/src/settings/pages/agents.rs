@@ -38,19 +38,22 @@ fn notification_rows(context: &PageContext<'_>) -> Vec<Row> {
             "When an agent asks for a permission or a hook question waits.",
             notify_text(config.notify_needs_you),
         )
+        .stores(json!(config.notify_needs_you.name()))
         .in_group("Notifications"),
         Row::menu(
             "notify_done",
             "Done",
             "When an agent's turn ends.",
             notify_text(config.notify_done),
-        ),
+        )
+        .stores(json!(config.notify_done.name())),
         Row::menu(
             "notify_stopped",
             "Stopped",
             "When an agent exits with an error or is stopped.",
             notify_text(config.notify_stopped),
-        ),
+        )
+        .stores(json!(config.notify_stopped.name())),
         Row::field(
             "notify_card_seconds",
             "Card stays for",
@@ -62,7 +65,10 @@ fn notification_rows(context: &PageContext<'_>) -> Vec<Row> {
             "notify_corner",
             "Cards in",
             "The corner of the window the cards stack in.",
-            &[("Bottom right", json!("bottom-right")), ("Top right", json!("top-right"))],
+            &[
+                ("Bottom right", json!("bottom-right")),
+                ("Top right", json!("top-right")),
+            ],
             &json!(match config.notify_corner {
                 NotifyCorner::BottomRight => "bottom-right",
                 NotifyCorner::TopRight => "top-right",
@@ -202,7 +208,9 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         fields.insert("mode".into(), json!(mode));
         fields.insert("hint".into(), json!(hint));
         // An agent tool is the user's own data: no default, no Reset.
-        row = row.landmark("agent-tool-row", index as u32, fields).user_data();
+        row = row
+            .landmark("agent-tool-row", index as u32, fields)
+            .user_data();
         if index == 0 {
             row = row.in_group("Agent tools");
         }

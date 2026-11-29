@@ -92,6 +92,7 @@ pub enum Faults {
     BlinkRedrawsAll,
     CommentsOldGrey,
     PreviewNever,
+    LimitNotLive,
     CompletionUnfiltered,
     HoverRawMarkdown,
     DiagOffByOne,
@@ -275,6 +276,7 @@ pub enum Faults {
     PageResetClearsModels,
     ResetPageAll,
     DefaultTwice,
+    RowResetWholeList,
     AiField120,
     AiSettingNotWritten,
     KeyFieldRecordsText,
@@ -335,6 +337,7 @@ impl Faults {
             "blink-redraws-all" => Self::BlinkRedrawsAll,
             "comments-old-grey" => Self::CommentsOldGrey,
             "preview-never" => Self::PreviewNever,
+            "limit-not-live" => Self::LimitNotLive,
             "completion-unfiltered" => Self::CompletionUnfiltered,
             "hover-raw-markdown" => Self::HoverRawMarkdown,
             "diag-off-by-one" => Self::DiagOffByOne,
@@ -551,6 +554,7 @@ impl Faults {
             "reset-page-user-data" => Self::PageResetClearsModels,
             "reset-page-all" => Self::ResetPageAll,
             "default-twice" => Self::DefaultTwice,
+            "row-reset-whole-list" => Self::RowResetWholeList,
             "ai-field-120" => Self::AiField120,
             "ai-setting-not-written" => Self::AiSettingNotWritten,
             "key-field-records-text" => Self::KeyFieldRecordsText,
@@ -706,6 +710,11 @@ impl Faults {
     /// The editor pane's language server fault `quickfix-runs-local`.
     pub fn quickfix_runs_local(self) -> bool {
         self == Self::QuickfixRunsLocal
+    }
+
+    /// The editor's planted fault `limit-not-live`: a changed colour limit waits for the next start.
+    pub fn limit_not_live(self) -> bool {
+        self == Self::LimitNotLive
     }
 
     /// The editor pane's planted fault `preview-never`: a Files single click opens a lasting tab.
@@ -1649,6 +1658,11 @@ impl Faults {
     /// written a second time, apart from `config::DEFAULTS`.
     pub fn default_twice(self) -> bool {
         self == Self::DefaultTwice
+    }
+
+    /// A language server row's Reset to default takes the whole `language_servers` list out, not only its language.
+    pub fn row_reset_whole_list(self) -> bool {
+        self == Self::RowResetWholeList
     }
 
     /// AI help's model editor draws its fields at the Settings field width (120) instead of 280.

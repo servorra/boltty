@@ -291,6 +291,8 @@ struct Inner {
     diagnostics_revision: u64,
     progress: u64,
     crashes: Vec<Duration>,
+    /// How many crashes within the crash window stop the server for good (`lsp_restarts`, at least 1).
+    most_crashes: usize,
     idle_since: Option<Duration>,
     stopping: Option<Stopping>,
     log: VecDeque<String>,
@@ -338,6 +340,7 @@ impl Client {
                 diagnostics_revision: 0,
                 progress: 0,
                 crashes: Vec::new(),
+                most_crashes: MAX_CRASHES,
                 idle_since: None,
                 stopping: None,
                 log: VecDeque::new(),
@@ -631,6 +634,12 @@ impl Client {
             .get(path)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The config's `lsp_restarts`: the server is left stopped after this many crashes within the crash window (one
+    /// at least: with 0 the first crash stops it). The default is 5.
+    pub fn set_restarts(&self, restarts: u32) {
+        self.shared.lock().most_crashes = (restarts as usize).max(1);
     }
 
     /// The position encoding the server agreed to.
@@ -1192,8 +1201,9 @@ fn wait_for(shared: &Arc<Shared>, generation: u64, mut child: Child) {
         .crashes
         .retain(|at| now.saturating_sub(*at) < CRASH_WINDOW);
     inner.crashes.push(now);
-    if inner.crashes.len() >= MAX_CRASHES && !planted("lsp-restart-forever") {
-        let reason = format!("stopped after {MAX_CRASHES} crashes");
+    if inner.crashes.len() >= inner.most_crashes && !planted("lsp-restart-forever") {
+        let most = inner.most_crashes;
+        let reason = format!("stopped after {most} crash{}", if most == 1 { "" } else { "es" });
         inner.states.push(reason.clone());
         inner.ended = Some(reason);
         shared.changed.notify_all();

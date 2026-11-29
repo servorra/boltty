@@ -77,7 +77,12 @@ fn layout_rows(context: &PageContext<'_>) -> Vec<Row> {
             "Tools panel",
             "With Files, Recent and Agents. Auto keeps it where it has always been.",
             tools_text,
-        ),
+        )
+        .stores(json!(match config.tools_panel_side {
+            ToolsSide::Auto => "auto",
+            ToolsSide::Left => "left",
+            ToolsSide::Right => "right",
+        })),
         order,
         Row::segments(
             "tab_groups",

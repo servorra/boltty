@@ -41,7 +41,7 @@ Expected results, fixed before the run (W x H the window's size):
      a click on "Keys" opens that page within 2 s (the settings line's "page" is "Keys", its item checked).
   L3 title-close [M]: settings-title's text is the open page's name (General when opened, Keys after L2's click);
      settings-header is 44 high [R]; an icon-button "Close" lies inside it; a click on it closes Settings within 2 s.
-  L4 rows [M]: on General, at least 3 settings-row boxes, each at least 64 high, inside the panel right of the
+  L4 rows [M]: on General, at least 3 settings-row boxes, each at least 64 high, across the panel right of the
      section list; between each two rows of a group (no settings-group-label between them) exactly one
      settings-divider, 1 high [R], at least 90 % of the row's width.
   L5 footer [M]: settings-footer lies at the bottom of the content column, its text "Changes apply and save as you
@@ -75,7 +75,7 @@ Expected results, fixed before the run (W x H the window's size):
      end, are exactly, in this order: the installed monospace text fonts, `fc-list ':spacing=mono:color=false:lang=en'
      family` (each line's first name, without duplicates; color=false leaves out colour emoji fonts, lang=en keeps
      only fonts whose character set covers English, so symbol and icon fonts go), together with the bundled families
-     JetBrains Mono and Geist Mono, sorted without regard to case. The current family is checked (the window starts
+     (BUNDLED_FAMILIES: Geist Mono, JetBrains Mono and the six coding fonts of Y84 B), sorted without regard to case. The current family is checked (the window starts
      with font_family Liberation Mono, an installed one); a click on another family writes it as font_family to
      config.xml within 2 s. The opener is first brought into view as a person would, by turning the wheel over the
      page body until it is listed visible (at most 40 turns of 2 notches), and only then clicked: since the Blocks
@@ -460,10 +460,14 @@ def rows(win):
         problems.append(
             f"{len(found)} settings-row landmarks on General (want 3 or more)"
         )
+    # The body scrolls: a row below the fold keeps the box it would have (RECORD.md), so the rows are checked to lie
+    # across the content column, right of the section list, and to start below its top. General outgrew the panel
+    # when the Layout group moved onto it (side panels, Marc 2026-11-27).
     for row in found:
-        if row[3] < ROW_MIN_HEIGHT or not inside(row, content):
+        across = row[0] >= content[0] and row[0] + row[2] <= content[0] + content[2]
+        if row[3] < ROW_MIN_HEIGHT or not across or row[1] < content[1]:
             problems.append(
-                f"row {row} should be at least {ROW_MIN_HEIGHT} high and inside the content {content}"
+                f"row {row} should be at least {ROW_MIN_HEIGHT} high, across the content {content} and below its top"
             )
     labels = [line["box"] for line in landmarks(win, "settings-group-label").values()]
     dividers = [line["box"] for line in landmarks(win, "settings-divider").values()]
@@ -699,10 +703,18 @@ def segment_contrast(win):
     )
 
 
+# Shipped with Boltty, not installed for fontconfig (crates/boltty-gpui/src/fonts.rs, BUNDLED): Geist Mono and
+# JetBrains Mono, and the six coding fonts of the bundled-fonts rule (Marc, 2026-11-27, Y84 B).
 BUNDLED_FAMILIES = (
-    "JetBrains Mono",
     "Geist Mono",
-)  # shipped with Boltty, not installed for fontconfig
+    "JetBrains Mono",
+    "Fira Code",
+    "Cascadia Code",
+    "Monaspace Neon",
+    "Maple Mono",
+    "IBM Plex Mono",
+    "Iosevka",
+)
 
 
 def mono_families():

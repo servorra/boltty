@@ -534,6 +534,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         syntax: editor_pane::syntax_colors(&theme),
         editor_settings: config.editor.clone(),
         language_servers: config.language_servers.clone(),
+        lsp_restarts: config.lsp.restarts,
         tab_style: config.tab_style,
         tab_groups: config.tab_groups,
         side_tabs_side: config.side_tabs_side,

@@ -117,6 +117,12 @@ The new window, built on gpui-ce, becomes usable for daily work.
   editor that opens in place (a cloud model's key goes into the system keyring, never the settings file) and Test
   connection, what is sent with a question, how long to wait and how long an answer may be. Post-AI mode hides it,
   and Ctrl+Page Down and Ctrl+Page Up step through the pages.
+- Settings > Editor holds the code editor's settings: its font and size (the terminal's by default), soft wrap, line
+  numbers, tab size and indentation, closing brackets, how undo groups typing, format on save and its time limit,
+  trimming and the final newline, files that are not UTF-8, the size limits for colours and folding, the language
+  servers' restarts and delays, and the git marks. A language server row has a Reset of its own that takes out only
+  that language. A bad value in the settings file names its key and the rest of the file still applies;
+  `editor_project_servers` is refused, as Boltty never takes server commands from a project folder.
 - The editing core of the new code editor, `boltty-editor`, free of any drawing library: multiple cursors (Ctrl+D,
   column selection, Ctrl+Shift+L), undo that groups typing and keeps the selections, VS Code's keys and line
   operations, comments, indentation, closing brackets, find and replace with regex, case and whole word, Enter that

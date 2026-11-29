@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use crate::settings::{ButtonAction, PageContext, Row};
 
@@ -21,6 +21,7 @@ const FRESH_FOR: Duration = Duration::from_millis(500);
 /// The rows, by language name.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let found = lookups(context);
+    let defaults = boltty_state::editor_config::default_servers();
     let mut rows = Vec::new();
     for (place, (language, server)) in context.config.language_servers.iter().enumerate() {
         let name = display_name(language);
@@ -58,9 +59,19 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         .keyed(key(language))
         .landmark("settings-lsp-row", place as u32, fields)
         .user_data();
-        if place == 0 {
-            row = row.in_group("Language servers");
-        }
+        // A language's own Reset: the file's entry for it goes, and Boltty's default (if any) comes back.
+        let default = defaults.get(language);
+        let entry = context.file_servers.and_then(|servers| servers.get(language.as_str()));
+        let changed = entry.is_some() && default != Some(server);
+        let default_shown = default.map_or_else(|| "no default".to_owned(), |server| server.command.join(" "));
+        let rest = context.file_servers.and_then(Value::as_object).map(|servers| {
+            let mut rest = servers.clone();
+            rest.remove(language.as_str());
+            rest
+        });
+        let changes = vec![("language_servers", rest.filter(|rest| !rest.is_empty()).map(Value::Object))];
+        // The row's value as Settings records it: the command it would start ("" for a language turned off).
+        row = row.own_reset(changed, default_shown, changes).shows(command.clone());
         rows.push(row);
     }
     rows

@@ -25,7 +25,9 @@ Record contract (settled with the pane's builder; W's names and fields are gate_
   editor-lsp-notice  the once-per-language line under the tabs, text the sentence; buttons "Settings > Editor" and
                      an icon-button "Close"
   editor-server-card the chip's card: title and text; buttons "Look again" and "Settings > Editor", never "Install".
-                     The chip is a control of kind button in group editor-bar labelled "Language server".
+                     The chip is a control of kind editor-bar-item (24 high, as the bar's other items) in group
+                     editor-bar labelled "Language server" (the maintainer, 2026-11-27: the rulebook's 32 px button does
+                     not fit the 28 px bar).
   editor-problems    the drawer; editor-problem per row (index), text "<message>  <file> <line>:<column>", fields
                      file, line, column, message; each row a control of kind list-row in group editor-problems
   editor-code-actions the Ctrl+. menu; each action a control of kind menu-item in group editor-code-actions
@@ -52,7 +54,7 @@ didChange; positions below are the editor's, 1-based):
                   made active) is "pub fn first() -> u8 {"; main.rs's and lib.rs's bytes on disk are as before
                   (sha256) 2 s later; Ctrl+K S: within 3 s both files on disk hold "first" and no "alpha_one".
   K5 missing      Kotlin's command ["no-such-lsp-xyz"], a.kt opened: within 3 s editor-lsp-notice's text is exactly
-     server       NOTICE_TEXT below; the chip (button "Language server") clicked: editor-server-card's text holds
+     server       NOTICE_TEXT below; the chip (editor-bar-item "Language server") clicked: editor-server-card's text holds
                   "Boltty looked for no-such-lsp-xyz on PATH and did not find it.", a "Look again" button and no
                   control whose label holds "Install"; b.kt then opened (its tab active): no editor-lsp-notice drawn
                   for 2 s; no process was started under the window; a.kt's editor-text has spans (colours on).
@@ -542,7 +544,7 @@ def k5(s, wrong):
         wrong.append(f"notice {notice and notice.get('text')!r}")
     if not s.text().get("spans"):
         wrong.append("a.kt is drawn without colours")
-    chip = wait(lambda: s.control("Language server", "button", "editor-bar"), 2)
+    chip = wait(lambda: s.control("Language server", "editor-bar-item", "editor-bar"), 2)
     if chip is None:
         wrong.append("no Language server chip in the editor bar")
     else:

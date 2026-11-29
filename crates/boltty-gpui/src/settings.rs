@@ -221,6 +221,9 @@ pub struct PageContext<'a> {
     pub faults: Faults,
     /// The AI help page's own state: the model editor and what it found out.
     pub ai: &'a AiPage,
+    /// The file's own `language_servers` object, as the user wrote it (not merged with Boltty's servers); None
+    /// when the file has no such key. A language row's Reset to default takes its language out of it.
+    pub file_servers: Option<&'a Value>,
 }
 
 /// What the AI help page shows beside the settings: the model whose editor is open in place, and what Change and
@@ -337,6 +340,11 @@ pub struct Row {
     /// it differs from it, the default as the row shows it, and what its Reset to default writes. Reset page to
     /// defaults leaves such rows alone.
     pub own_reset: Option<(bool, String, Changes)>,
+    /// The value the settings file stores for the row, where it is not what the control shows: a menu whose words
+    /// name a value of another spelling ("Auto" for `auto`).
+    pub stored: Option<Value>,
+    /// The value the row shows, as text, where its control has none (a language server's row: its command).
+    pub shown: Option<String>,
 }
 
 /// A row's control, with its value now.
@@ -409,7 +417,22 @@ impl Row {
             secret: false,
             field_width: None,
             own_reset: None,
+            stored: None,
+            shown: None,
         }
+    }
+
+    /// The value the settings file stores for this row, where the control shows other words (a menu).
+    pub fn stores(mut self, value: Value) -> Self {
+        self.stored = Some(value);
+        self
+    }
+
+    /// The value the row shows, as text, where its control shows none (a row of buttons).
+    #[must_use]
+    pub fn shows(mut self, text: impl Into<String>) -> Self {
+        self.shown = Some(text.into());
+        self
     }
 
     /// A list of rows to choose from, each with the value it stores.
@@ -664,6 +687,9 @@ impl Row {
     /// The value the row shows, as text: `on` or `off` for a switch, the number, the option's or the menu's words.
     /// A secret shows nothing.
     pub fn value_text(&self) -> String {
+        if let Some(shown) = &self.shown {
+            return shown.clone();
+        }
         match &self.control {
             RowControl::Switch { on } => if *on { "on" } else { "off" }.to_owned(),
             RowControl::Segments { options, chosen } => chosen
@@ -686,6 +712,9 @@ impl Row {
 
     /// The value the row shows as the settings file stores it, where it has one.
     fn value(&self) -> Option<Value> {
+        if let Some(stored) = &self.stored {
+            return Some(stored.clone());
+        }
         match &self.control {
             RowControl::Switch { on } => Some(json!(on)),
             RowControl::Segments { options, chosen } => chosen
@@ -1087,6 +1116,7 @@ impl SettingsWindow {
             return Some(vec![(row.key, row.value())]);
         }
         match (&row.own_reset, setting) {
+            (Some(_), _) if self.faults.row_reset_whole_list() => Some(vec![("language_servers", None)]),
             (Some((_, _, changes)), _) => Some(changes.clone()),
             (None, Some(setting)) => Some(reset_changes(setting)),
             (None, None) => None,
@@ -1321,6 +1351,11 @@ impl SettingsWindow {
             sheet: self.sheet.as_ref(),
             faults: self.faults,
             ai: &self.ai,
+            file_servers: self
+                .store
+                .as_ref()
+                .ok()
+                .and_then(|store| store.document().get("language_servers")),
         })
     }
 

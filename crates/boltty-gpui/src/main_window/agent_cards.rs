@@ -151,7 +151,9 @@ fn transcript_title(value: &Value, id: &str) -> Option<String> {
             {
                 return Some(title.to_owned());
             }
-            object.values().find_map(|value| transcript_title(value, id))
+            object
+                .values()
+                .find_map(|value| transcript_title(value, id))
         }
         Value::Array(items) => items.iter().find_map(|value| transcript_title(value, id)),
         _ => None,
@@ -175,7 +177,11 @@ impl MainWindow {
                     .and_then(|reply| reply["next"].as_u64())
                     .unwrap_or(0);
                 while !sender.is_closed() {
-                    match lane.exchange(4, "agent_events", &json!({"after": after, "timeout_ms": POLL_MS})) {
+                    match lane.exchange(
+                        4,
+                        "agent_events",
+                        &json!({"after": after, "timeout_ms": POLL_MS}),
+                    ) {
                         Ok(reply) => {
                             after = reply["next"].as_u64().unwrap_or(after);
                             let events = reply["events"].as_array().cloned().unwrap_or_default();
@@ -194,7 +200,9 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(events) = receiver.recv().await {
                 if this
-                    .update_in(cx, |this, window, cx| this.take_agent_events(&events, window, cx))
+                    .update_in(cx, |this, window, cx| {
+                        this.take_agent_events(&events, window, cx)
+                    })
                     .is_err()
                 {
                     return;
@@ -210,7 +218,11 @@ impl MainWindow {
         let ignored = self.kit.record().faults().is("setting-ignored");
         match self.settings.config() {
             Some(config) if !ignored => (
-                [config.notify_needs_you, config.notify_done, config.notify_stopped],
+                [
+                    config.notify_needs_you,
+                    config.notify_done,
+                    config.notify_stopped,
+                ],
                 config.notify_card_seconds,
                 config.notify_corner,
             ),
@@ -229,7 +241,10 @@ impl MainWindow {
         for event in events {
             match event["kind"].as_str() {
                 Some("resolved") if !faults.is("card-orphan") => {
-                    let over = match (event["permission_id"].as_str(), event["question_id"].as_u64()) {
+                    let over = match (
+                        event["permission_id"].as_str(),
+                        event["question_id"].as_u64(),
+                    ) {
                         (Some(id), _) => Some(Answer::Permission(id.to_owned())),
                         (None, Some(id)) => Some(Answer::Question(id)),
                         _ => None,
@@ -248,7 +263,13 @@ impl MainWindow {
     }
 
     /// The card and the desktop notification for one needs-you, done or stopped event.
-    fn agent_event_card(&mut self, event: &Value, mut kind: CardKind, window: &mut Window, cx: &mut Context<Self>) {
+    fn agent_event_card(
+        &mut self,
+        event: &Value,
+        mut kind: CardKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let faults = self.kit.record().faults();
         let exit = event["exit_code"].as_i64();
         // The planted fault `exit0-stopped` calls an agent that ended with status 0 stopped.
@@ -264,13 +285,21 @@ impl MainWindow {
         let pane = event["tab_id"].as_str().unwrap_or_default().to_owned();
         let agent = event["agent"].as_str().unwrap_or("Agent").to_owned();
         let mut text = event["text"].as_str().unwrap_or_default().to_owned();
-        let (answer, options) = match (event["permission_id"].as_str(), event["question_id"].as_u64()) {
+        let (answer, options) = match (
+            event["permission_id"].as_str(),
+            event["question_id"].as_u64(),
+        ) {
             (Some(id), _) => {
                 let options = event["options"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|option| Some((option["id"].as_str()?.to_owned(), option["name"].as_str()?.to_owned())))
+                    .filter_map(|option| {
+                        Some((
+                            option["id"].as_str()?.to_owned(),
+                            option["name"].as_str()?.to_owned(),
+                        ))
+                    })
                     .collect();
                 // The planted fault `card-unmasked` reads the title from the owner's transcript, which is not masked.
                 if faults.is("card-unmasked")
@@ -289,7 +318,11 @@ impl MainWindow {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|option| option.as_str().map(|name| (name.to_owned(), capitalised(name))))
+                    .filter_map(|option| {
+                        option
+                            .as_str()
+                            .map(|name| (name.to_owned(), capitalised(name)))
+                    })
                     .collect();
                 (Some(Answer::Question(id)), options)
             }
@@ -323,8 +356,16 @@ impl MainWindow {
                 project: project.clone(),
                 title: title.clone(),
                 text: text.clone(),
-                answer: if kind == CardKind::NeedsYou { answer } else { None },
-                options: if kind == CardKind::NeedsYou { options } else { Vec::new() },
+                answer: if kind == CardKind::NeedsYou {
+                    answer
+                } else {
+                    None
+                },
+                options: if kind == CardKind::NeedsYou {
+                    options
+                } else {
+                    Vec::new()
+                },
                 restart,
                 left: Duration::from_secs(u64::from(seconds)),
                 since: Instant::now(),
@@ -349,7 +390,11 @@ impl MainWindow {
                 } else {
                     (markup_escaped(&title), markup_escaped(&body))
                 };
-                boltty_core::platform::send_agent_notification(&summary, &body, faults.is("desktop-actions"));
+                boltty_core::platform::send_agent_notification(
+                    &summary,
+                    &body,
+                    faults.is("desktop-actions"),
+                );
             }
         }
     }
@@ -360,9 +405,9 @@ impl MainWindow {
         !self.kit.record().faults().is("card-for-focused-pane")
             && self
                 .workspace
-            .groups
-            .get(self.workspace.active)
-            .is_some_and(|group| group.focus == pane)
+                .groups
+                .get(self.workspace.active)
+                .is_some_and(|group| group.focus == pane)
     }
 
     /// The label of the project pane `pane`'s folder is in now: as the side tabs show it when they group that project,
@@ -389,7 +434,13 @@ impl MainWindow {
     /// A card's answer button: the answer goes through the server as the Blocks card and the question bar send it
     /// (the planted faults `card-types-key` and `card-hook-keys` type into the pane), and the card goes.
     fn answer_card(&mut self, event: u64, value: String, cx: &mut Context<Self>) {
-        let Some(card) = self.agent_cards.cards.iter().find(|card| card.event == event).cloned() else {
+        let Some(card) = self
+            .agent_cards
+            .cards
+            .iter()
+            .find(|card| card.event == event)
+            .cloned()
+        else {
             return;
         };
         let faults = self.kit.record().faults();
@@ -432,7 +483,13 @@ impl MainWindow {
     /// Open: the card's pane comes forward with the keyboard; a done or stopped card goes, a needs-you card stays until
     /// it is answered.
     fn open_card(&mut self, event: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.agent_cards.cards.iter().find(|card| card.event == event).cloned() else {
+        let Some(card) = self
+            .agent_cards
+            .cards
+            .iter()
+            .find(|card| card.event == event)
+            .cloned()
+        else {
             return;
         };
         if card.kind != CardKind::NeedsYou {
@@ -445,19 +502,30 @@ impl MainWindow {
     /// Restart: the server starts the pane's agent again as it was started (`agent_restart`), and the card goes; a
     /// failure shows in the status line.
     fn restart_card(&mut self, event: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.agent_cards.cards.iter().find(|card| card.event == event).cloned() else {
+        let Some(card) = self
+            .agent_cards
+            .cards
+            .iter()
+            .find(|card| card.event == event)
+            .cloned()
+        else {
             return;
         };
         self.agent_cards.cards.retain(|card| card.event != event);
         let client = self.client.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let restarted = cx
-                .background_executor()
-                .spawn(async move { client.exchange(4, "agent_restart", &json!({"tab_id": card.pane})) })
-                .await;
+            let restarted =
+                cx.background_executor()
+                    .spawn(async move {
+                        client.exchange(4, "agent_restart", &json!({"tab_id": card.pane}))
+                    })
+                    .await;
             if let Err(error) = restarted {
                 let _ = this.update(cx, |this, cx| {
-                    this.notice = Some(format!("{} did not start again: {}", card.agent, error.message));
+                    this.notice = Some(format!(
+                        "{} did not start again: {}",
+                        card.agent, error.message
+                    ));
                     cx.notify();
                 });
             }
@@ -473,7 +541,11 @@ impl MainWindow {
 
     /// The pointer on a card holds its time; off it, the time runs on.
     fn hover_card(&mut self, event: u64, hovered: bool, cx: &mut Context<Self>) {
-        if let Some(card) = self.agent_cards.cards.iter_mut().find(|card| card.event == event)
+        if let Some(card) = self
+            .agent_cards
+            .cards
+            .iter_mut()
+            .find(|card| card.event == event)
             && card.hovered != hovered
         {
             if hovered {
@@ -502,14 +574,21 @@ impl MainWindow {
         let Some(group) = self.agent_cards.groups.get(&newest.event).copied() else {
             return false;
         };
-        self.kit.focus_first(SCREEN, Group::horizontal(group), window, cx);
+        self.kit
+            .focus_first(SCREEN, Group::horizontal(group), window, cx);
         true
     }
 
     /// Under the planted fault `card-steals-enter`, Enter anywhere answers the newest needs-you card with its first
     /// option. True when the key was taken.
-    pub(super) fn agent_cards_key(&mut self, chord: boltty_state::keys::Chord, cx: &mut Context<Self>) -> bool {
-        if !self.kit.record().faults().is("card-steals-enter") || chord.key != boltty_state::keys::Key::Enter {
+    pub(super) fn agent_cards_key(
+        &mut self,
+        chord: boltty_state::keys::Chord,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.kit.record().faults().is("card-steals-enter")
+            || chord.key != boltty_state::keys::Key::Enter
+        {
             return false;
         }
         let Some((event, value)) = self
@@ -528,7 +607,11 @@ impl MainWindow {
 
     /// The cards in their corner, over the panes, and their landmarks; None while none shows. Done and stopped cards
     /// whose time ran out go first (never under the planted fault `done-sticks`).
-    pub(super) fn agent_cards_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn agent_cards_layer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.agent_cards.started {
             self.start_agent_events(window, cx);
         }
@@ -542,25 +625,46 @@ impl MainWindow {
             .filter(|card| self.pane_in_view(&card.pane))
             .map(|card| card.event)
             .collect();
-        self.agent_cards.cards.retain(|card| !in_view.contains(&card.event));
+        self.agent_cards
+            .cards
+            .retain(|card| !in_view.contains(&card.event));
         if !faults.is("done-sticks") {
             self.agent_cards
                 .cards
                 .retain(|card| card.remaining().is_none_or(|left| !left.is_zero()));
         }
         // The next frame is drawn when the next card leaves.
-        let next = self.agent_cards.cards.iter().filter(|card| !card.hovered).filter_map(Card::remaining).min();
+        let next = self
+            .agent_cards
+            .cards
+            .iter()
+            .filter(|card| !card.hovered)
+            .filter_map(Card::remaining)
+            .min();
         self.agent_cards.timer = next.filter(|_| !faults.is("done-sticks")).map(|left| {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(left + Duration::from_millis(20)).await;
+                cx.background_executor()
+                    .timer(left + Duration::from_millis(20))
+                    .await;
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
         });
         let (_, _, corner) = self.notify_settings();
         let total = self.agent_cards.cards.len();
-        let shown = if faults.is("cards-uncapped") { total } else { total.min(SHOWN) };
+        let shown = if faults.is("cards-uncapped") {
+            total
+        } else {
+            total.min(SHOWN)
+        };
         // Newest first: index 0 sits nearest the corner.
-        let newest: Vec<Card> = self.agent_cards.cards.iter().rev().take(shown).cloned().collect();
+        let newest: Vec<Card> = self
+            .agent_cards
+            .cards
+            .iter()
+            .rev()
+            .take(shown)
+            .cloned()
+            .collect();
         for index in newest.len() as u32..self.agent_cards.most {
             record.landmark_absent("event-card", index);
         }
@@ -606,7 +710,9 @@ impl MainWindow {
             // Bottom right: the newest at the bottom, so the column is drawn from the farthest down.
             NotifyCorner::BottomRight => {
                 items.reverse();
-                stack.flex_col().bottom(px(t::STATUS_HEIGHT + t::AGENT_CARDS_ABOVE_INPUT))
+                stack
+                    .flex_col()
+                    .bottom(px(t::STATUS_HEIGHT + t::AGENT_CARDS_ABOVE_INPUT))
             }
             NotifyCorner::TopRight => stack.flex_col().top(px(t::TITLE_BAR_HEIGHT + t::SPACE_16)),
         };
@@ -614,10 +720,16 @@ impl MainWindow {
     }
 
     /// One card: its title, its line, its buttons, and its landmark at `index` (0 nearest the corner).
-    fn agent_card(&mut self, card: &Card, index: u32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn agent_card(
+        &mut self,
+        card: &Card,
+        index: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = self.colors.clone();
         let event = card.event;
-        let group: &'static str = *self
+        let group: &'static str = self
             .agent_cards
             .groups
             .entry(event)
@@ -642,7 +754,9 @@ impl MainWindow {
         controls.push(
             Control::new(Kind::Button, id, "Open")
                 .group(Group::horizontal(group))
-                .on_click(move |window, cx| this.update(cx, |this, cx| this.open_card(event, window, cx))),
+                .on_click(move |window, cx| {
+                    this.update(cx, |this, cx| this.open_card(event, window, cx))
+                }),
         );
         let this = cx.entity();
         controls.push(
@@ -655,14 +769,21 @@ impl MainWindow {
             controls.push(
                 Control::new(Kind::Button, id + 2, "Restart")
                     .group(Group::horizontal(group))
-                    .on_click(move |window, cx| this.update(cx, |this, cx| this.restart_card(event, window, cx))),
+                    .on_click(move |window, cx| {
+                        this.update(cx, |this, cx| this.restart_card(event, window, cx))
+                    }),
             );
         }
         let buttons: Vec<AnyElement> = controls
             .into_iter()
             .map(|control| self.kit.build(SCREEN, control, window, cx))
             .collect();
-        let buttons = div().flex().flex_wrap().items_center().gap(px(t::SPACE_6)).children(buttons);
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(t::SPACE_6))
+            .children(buttons);
         let mut fields = Map::new();
         fields.insert("kind".into(), json!(card.kind.name()));
         fields.insert("title".into(), json!(escape(&card.title)));
@@ -714,9 +835,15 @@ impl MainWindow {
             .w(px(t::AGENT_CARD_WIDTH))
             // A press on the card is the card's, never the pane's behind it.
             .occlude()
-            .on_hover(move |hovered, _, cx| hover.update(cx, |this, cx| this.hover_card(event, *hovered, cx)))
+            .on_hover(move |hovered, _, cx| {
+                hover.update(cx, |this, cx| this.hover_card(event, *hovered, cx))
+            })
             .child(inner)
-            .child(self.kit.record().landmark_with_fields("event-card", index, fields))
+            .child(
+                self.kit
+                    .record()
+                    .landmark_with_fields("event-card", index, fields),
+            )
             .into_any_element()
     }
 }
@@ -733,7 +860,10 @@ mod tests {
         );
         assert_eq!(capitalised("yes"), "Yes");
         let transcript = json!({"entries": [{"Permission": {"id": "t1", "title": "deploy"}}]});
-        assert_eq!(transcript_title(&transcript, "t1").as_deref(), Some("deploy"));
+        assert_eq!(
+            transcript_title(&transcript, "t1").as_deref(),
+            Some("deploy")
+        );
         assert_eq!(transcript_title(&transcript, "t2"), None);
     }
 }

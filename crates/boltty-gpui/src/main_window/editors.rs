@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
 };
 
-use boltty_edit::{NonUtf8, Open};
+use boltty_edit::Open;
 use boltty_editor::{Clock, Editor};
 
 use boltty::editor::SyntaxColors;
@@ -169,9 +169,10 @@ impl MainWindow {
             cx.notify();
             return;
         };
-        // A file that is not UTF-8 opens read-only (Y78 A); a binary file is not opened.
+        // A file that is not UTF-8 opens read-only (Y78 A) or not at all (`editor_non_utf8`); a binary file is not
+        // opened.
         let options = Open {
-            non_utf8: NonUtf8::ReadOnly,
+            non_utf8: self.editors.lsp.borrow().non_utf8(),
         };
         let too_big = std::fs::metadata(path).is_ok_and(|meta| meta.len() > MAX_FILE_BYTES);
         let opened = if too_big {
@@ -186,6 +187,9 @@ impl MainWindow {
                     None => "This file is too big to open (over 1 GiB).".to_owned(),
                     Some(boltty_edit::Error::Binary) => {
                         "This file is binary and is not opened.".to_owned()
+                    }
+                    Some(boltty_edit::Error::InvalidUtf8) => {
+                        "This file is not valid UTF-8 and is not opened.".to_owned()
                     }
                     Some(error) => format!("opening {path}: {error}"),
                 };
@@ -277,6 +281,18 @@ impl MainWindow {
             window.focus(&pane.0.read(cx).focus_handle().clone(), cx);
         }
         cx.notify();
+    }
+
+    /// The editor's settings changed (Settings, the config file): every editor pane takes them now.
+    pub(super) fn apply_editor_settings(&mut self, config: &boltty_state::config::Config, cx: &mut Context<Self>) {
+        self.editors.lsp.borrow_mut().update(
+            config.language_servers.clone(),
+            config.editor.clone(),
+            config.lsp.restarts,
+        );
+        for attached in &self.editors.attached {
+            attached.view.update(cx, |_, cx| cx.notify());
+        }
     }
 
     /// The files open in editor tabs, one path per tab, in the panes' order.

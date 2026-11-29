@@ -406,6 +406,13 @@ impl MainWindow {
             self.side.folded = false;
         }
         self.tab_groups = after.tab_groups;
+        // The editor's settings and language servers apply to the open editor panes at once.
+        if after.editor != before.editor
+            || after.lsp != before.lsp
+            || after.language_servers != before.language_servers
+        {
+            self.apply_editor_settings(&after, cx);
+        }
         self.sides = super::side_panels::Sides::of(after);
         if after.tools_panel != before.tools_panel && after.tools_panel != self.tools.open {
             self.toggle_tools(cx);

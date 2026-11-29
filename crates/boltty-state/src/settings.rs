@@ -35,6 +35,8 @@ impl Settings {
     }
     pub fn path(&self) -> &Path { &self.path }
     pub fn config(&self) -> &Config { &self.config }
+    /// The settings as the file holds them, before defaults are filled in (the user's own `language_servers`).
+    pub fn document(&self) -> &Value { &self.document }
     /// The file's current problem (with its line), while the last good settings stay in use.
     pub fn error(&self) -> Option<&str> { self.last_error.as_deref() }
     /// Returns true only for a new valid file. Invalid edits keep the last good

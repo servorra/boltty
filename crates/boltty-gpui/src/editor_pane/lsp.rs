@@ -19,8 +19,8 @@ use boltty_editor::Language;
 use boltty_lsp::{Answer, Client, CodeAction, FileEdit, Location, Pending, ServerConfig};
 use boltty_state::editor_config::{EditorSettings, LanguageServer};
 use gpui::{
-    AnyElement, Context, FontWeight, HighlightStyle, IntoElement, ParentElement, Styled, StyledText, Task, Window,
-    anchored, deferred, div, point, px,
+    AnyElement, Context, FontWeight, HighlightStyle, IntoElement, ParentElement, Styled,
+    StyledText, Task, Window, anchored, deferred, div, point, px,
 };
 use serde_json::json;
 
@@ -40,6 +40,8 @@ const MAX_LSP_BYTES: usize = boltty_syntax::MAX_BYTES;
 const POPUP_WIDTH: f32 = 360.0;
 const MENU_WIDTH: f32 = 260.0;
 const CARD_WIDTH: f32 = 420.0;
+/// How long the chip reads "restarting" after a restart that came and went between two looks.
+const RESTART_SHOWN: Duration = Duration::from_millis(500);
 /// Most completion items shown at once.
 const COMPLETION_ROWS: usize = 12;
 /// Control ids, per editor slot: 100 each.
@@ -53,7 +55,11 @@ const BAR_GROUP: Group = Group::horizontal("editor-bar");
 /// The window's language servers: one client per (language, project root), started when its first file opens.
 pub struct LspHub {
     servers: BTreeMap<String, LanguageServer>,
-    settings: EditorSettings,
+    pub(super) settings: EditorSettings,
+    /// The config's `lsp_restarts`, given to every server.
+    restarts: u32,
+    /// +1 whenever the settings change, so each pane applies them once.
+    pub(super) revision: u64,
     clients: HashMap<(String, PathBuf), Rc<Client>>,
     /// Languages whose missing server the notice has told about already (once per window).
     told: HashSet<String>,
@@ -62,13 +68,63 @@ pub struct LspHub {
 pub type SharedLsp = Rc<RefCell<LspHub>>;
 
 impl LspHub {
-    pub fn new(servers: BTreeMap<String, LanguageServer>, settings: EditorSettings) -> SharedLsp {
+    pub fn new(
+        servers: BTreeMap<String, LanguageServer>,
+        settings: EditorSettings,
+        restarts: u32,
+    ) -> SharedLsp {
         Rc::new(RefCell::new(Self {
             servers,
             settings,
+            restarts,
+            revision: 0,
             clients: HashMap::new(),
             told: HashSet::new(),
         }))
+    }
+
+    /// The settings changed in Settings or the config file: kept for every pane and server from now on. A server
+    /// already running keeps its command until it is started again.
+    pub fn update(
+        &mut self,
+        servers: BTreeMap<String, LanguageServer>,
+        mut settings: EditorSettings,
+        restarts: u32,
+    ) {
+        if crate::control_record::Faults::from_environment().limit_not_live() {
+            // The planted fault: the colour limit keeps its value from the window's start.
+            settings.syntax_limit_mib = self.settings.syntax_limit_mib;
+        }
+        self.servers = servers;
+        self.settings = settings;
+        self.restarts = restarts;
+        for client in self.clients.values() {
+            client.set_restarts(restarts);
+        }
+        self.revision += 1;
+    }
+
+    /// How a file that is not UTF-8 opens (`editor_non_utf8`).
+    pub fn non_utf8(&self) -> boltty_edit::NonUtf8 {
+        match self.settings.non_utf8 {
+            boltty_state::editor_config::NonUtf8Setting::ReadOnly => boltty_edit::NonUtf8::ReadOnly,
+            boltty_state::editor_config::NonUtf8Setting::Refuse => boltty_edit::NonUtf8::Refuse,
+        }
+    }
+
+    /// The editing options from the settings.
+    pub(super) fn options(&self) -> boltty_editor::Options {
+        boltty_editor::Options {
+            tab_size: self.settings.tab_size.max(1) as usize,
+            insert_spaces: self.settings.insert_spaces,
+            auto_close: self.settings.auto_close,
+            undo_group: Duration::from_millis(self.settings.undo_group_ms),
+        }
+    }
+
+    /// Files larger than this many bytes are drawn without colours (`editor_syntax_limit_mib`).
+    pub(super) fn colour_limit(&self) -> usize {
+        self.settings.syntax_limit_mib as usize * 1024 * 1024
     }
 
     /// The server for a file: started if needed, or the command that is missing from PATH.
@@ -91,18 +147,21 @@ impl LspHub {
         let folder = path.parent().unwrap_or(Path::new("/"));
         let root = root_of(folder, &server.root_markers);
         let argv = server.command.clone();
+        let restarts = self.restarts;
         let client = self
             .clients
             .entry((key.to_owned(), root.clone()))
             .or_insert_with(|| {
-                Rc::new(Client::start(
+                let client = Client::start(
                     ServerConfig {
                         argv,
                         root,
                         language_id: language_id(key).to_owned(),
                     },
                     boltty_lsp::Clock::system(),
-                ))
+                );
+                client.set_restarts(restarts);
+                Rc::new(client)
             })
             .clone();
         Link::Ready(client)
@@ -252,6 +311,8 @@ struct Format {
     pending: Pending<Vec<(std::ops::Range<usize>, String)>>,
     tab: usize,
     deadline: Instant,
+    /// The wait ran out and the bar says so: the file is saved at the next look, after that frame is drawn.
+    timed_out: bool,
 }
 
 /// The pane's language server state: what is open, asked or shown.
@@ -283,6 +344,13 @@ pub(super) struct LspView {
     swallow: Option<String>,
     /// The server state last drawn, so a change redraws.
     state_drawn: String,
+    /// The settings revision applied to the tabs, and how many tabs have the options.
+    settings_seen: Option<u64>,
+    options_given: usize,
+    /// How many times the active tab's server had come up at the last look, and until when the chip reads
+    /// "restarting" after it came up again (a restart can be over between two looks).
+    runs_seen: usize,
+    restarted_until: Option<Instant>,
     poll: Option<Task<()>>,
 }
 
@@ -355,6 +423,22 @@ impl EditorView {
     /// Gives every tab not looked at yet to its server (or notes the missing one), and starts the poll.
     pub(super) fn lsp_attach(&mut self, cx: &mut Context<Self>) {
         let faults = self.faults;
+        // The editing options from the settings, again whenever they change.
+        let (revision, options) = {
+            let hub = self.lsp_hub.borrow();
+            (hub.revision, hub.options())
+        };
+        if self.lsp.settings_seen != Some(revision) {
+            self.lsp.settings_seen = Some(revision);
+            for tab in &mut self.tabs {
+                tab.editor.set_options(options.clone());
+            }
+            self.lsp.options_given = self.tabs.len();
+        }
+        for tab in self.tabs.iter_mut().skip(self.lsp.options_given) {
+            tab.editor.set_options(options.clone());
+        }
+        self.lsp.options_given = self.tabs.len();
         for index in 0..self.tabs.len() {
             if self.tabs[index].lsp.attached {
                 continue;
@@ -375,7 +459,8 @@ impl EditorView {
                 Link::Missing { key, command } => {
                     let mut hub = self.lsp_hub.borrow_mut();
                     let first = hub.told.insert(key.clone());
-                    tab.lsp.notice = !faults.missing_silent() && (first || faults.notice_every_file());
+                    tab.lsp.notice =
+                        !faults.missing_silent() && (first || faults.notice_every_file());
                     tab.lsp.missing = Some((key, command));
                 }
                 Link::Ready(client) => {
@@ -414,9 +499,15 @@ impl EditorView {
         };
         if tab.editor.changes() != tab.lsp.sent_changes {
             let text = tab.editor.text();
-            if faults.crash_blocks() && client.state() == "starting" {
-                // The planted fault: the key waits for the server to come back.
+            let restarted = self
+                .lsp
+                .restarted_until
+                .is_some_and(|until| Instant::now() < until);
+            if faults.crash_blocks() && (restarted || client.state() != "running") {
+                // The planted fault: after a crash the key path restarts the server itself and waits for it, as a
+                // client that restarts on the window's thread would.
                 let _ = client.wait_ready(Duration::from_secs(3));
+                std::thread::sleep(Duration::from_millis(200));
             }
             client.change(&tab.lsp.path, 0..tab.lsp.sent, text);
             tab.lsp.sent = text.len();
@@ -495,7 +586,8 @@ impl EditorView {
             let text = tab.editor.text();
             let rope = tab.editor.document().rope();
             let place = |line: u32, character: u32| {
-                let byte = boltty_lsp::position::from_lsp(text, line, character, encoding).min(text.len());
+                let byte =
+                    boltty_lsp::position::from_lsp(text, line, character, encoding).min(text.len());
                 let at = rope.byte_to_char(byte);
                 let line = rope.char_to_line(at);
                 (line, at - rope.line_to_char(line))
@@ -527,6 +619,18 @@ impl EditorView {
                 tab.lsp.diagnostics = placed;
                 changed = true;
             }
+        }
+        // A restart since the last look, even one already over: the chip says so for a moment.
+        if let Some(client) = &self.tabs[self.active].lsp.client {
+            let runs = client
+                .states()
+                .iter()
+                .filter(|state| *state == "running")
+                .count();
+            if runs > self.lsp.runs_seen && self.lsp.runs_seen > 0 {
+                self.lsp.restarted_until = Some(Instant::now() + RESTART_SHOWN);
+            }
+            self.lsp.runs_seen = runs;
         }
         // The server's state, as the bar's chip shows it.
         let state = self.lsp_state();
@@ -632,7 +736,13 @@ impl EditorView {
                 _ => self.lsp.rename = None,
             }
         }
-        if let Some(format) = &self.lsp.format {
+        if let Some(format) = self.lsp.format.as_ref().filter(|format| format.timed_out) {
+            let tab = format.tab;
+            self.lsp.format = None;
+            self.save_tab(tab, cx);
+            return true;
+        }
+        if let Some(format) = &mut self.lsp.format {
             let late = Instant::now() >= format.deadline && !self.faults.format_waits_forever();
             match format.pending.wait(Duration::ZERO) {
                 Answer::Value(edits) => {
@@ -646,12 +756,14 @@ impl EditorView {
                     changed = true;
                 }
                 Answer::NoAnswer if !late => {}
-                answer => {
+                Answer::NoAnswer => {
+                    format.timed_out = true;
+                    self.lsp.bar_note = Some("Formatting timed out".to_owned());
+                    changed = true;
+                }
+                _ => {
                     let tab = format.tab;
                     self.lsp.format = None;
-                    if matches!(answer, Answer::NoAnswer) {
-                        self.lsp.bar_note = Some("Formatting timed out".to_owned());
-                    }
                     self.save_tab(tab, cx);
                     changed = true;
                 }
@@ -681,10 +793,19 @@ impl EditorView {
         let Some(client) = &tab.lsp.client else {
             return String::new();
         };
+        if self
+            .lsp
+            .restarted_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return "restarting".to_owned();
+        }
         let states = client.states();
         match states.last().map(String::as_str) {
             Some("running") => "ready".to_owned(),
-            Some("starting") if states.iter().any(|state| state == "running") => "restarting".to_owned(),
+            Some("starting") if states.iter().any(|state| state == "running") => {
+                "restarting".to_owned()
+            }
             Some("starting") | None => "starting".to_owned(),
             Some(_) => "stopped".to_owned(),
         }
@@ -729,16 +850,25 @@ impl EditorView {
                 "enter" if rename.pending.is_none() => {
                     let tab = &self.tabs[self.active];
                     if let Some(client) = &tab.lsp.client {
-                        rename.pending = Some(client.rename(&tab.lsp.path, rename.at, &rename.text));
+                        rename.pending =
+                            Some(client.rename(&tab.lsp.path, rename.at, &rename.text));
                     }
                 }
-                _ => return chord.starts_with("ctrl+") || chord.starts_with("alt+") || chord == "enter",
+                _ => {
+                    return chord.starts_with("ctrl+")
+                        || chord.starts_with("alt+")
+                        || chord == "enter";
+                }
             }
             cx.notify();
             return true;
         }
         if let Some(completion) = &mut self.lsp.completion {
-            let shown = shown_items(completion, self.faults.completion_unfiltered(), &self.tabs[self.active]);
+            let shown = shown_items(
+                completion,
+                self.faults.completion_unfiltered(),
+                &self.tabs[self.active],
+            );
             if !shown.is_empty() {
                 match chord {
                     "down" => {
@@ -934,7 +1064,8 @@ impl EditorView {
         let rope = tab.editor.document().rope();
         let (anchor, head) = tab.editor.selections().last().copied().unwrap_or_default();
         let (from, to) = (anchor.min(head), anchor.max(head));
-        let range = rope.char_to_byte(from.min(rope.len_chars()))..rope.char_to_byte(to.min(rope.len_chars()));
+        let range = rope.char_to_byte(from.min(rope.len_chars()))
+            ..rope.char_to_byte(to.min(rope.len_chars()));
         self.lsp.actions = Some(Actions {
             pending: Some(client.code_actions(&tab.lsp.path, range)),
             items: Vec::new(),
@@ -958,15 +1089,24 @@ impl EditorView {
             .collect();
         places.sort_by_key(|(place, _)| *place);
         let found = if forward {
-            places.iter().find(|(place, _)| *place > at).or(places.first())
+            places
+                .iter()
+                .find(|(place, _)| *place > at)
+                .or(places.first())
         } else {
-            places.iter().rev().find(|(place, _)| *place < at).or(places.last())
+            places
+                .iter()
+                .rev()
+                .find(|(place, _)| *place < at)
+                .or(places.last())
         };
         let Some((place, one)) = found else {
             return;
         };
         let (place, card) = (*place, (one.message.clone(), one.source.clone()));
-        self.tabs[self.active].editor.set_selections(&[(place, place)]);
+        self.tabs[self.active]
+            .editor
+            .set_selections(&[(place, place)]);
         self.changed(cx);
         self.lsp.error_card = Some(card);
     }
@@ -974,7 +1114,9 @@ impl EditorView {
     /// Where a definition is: its file made the active tab (opened if it is not yet) and the cursor put there.
     fn jump_to(&mut self, place: Location, cx: &mut Context<Self>) {
         let here = &self.tabs[self.active];
-        self.lsp.back.push((here.path.clone(), here.editor.primary()));
+        self.lsp
+            .back
+            .push((here.path.clone(), here.editor.primary()));
         let index = match self.tabs.iter().position(|tab| tab.path == place.path) {
             Some(index) => index,
             None => {
@@ -986,10 +1128,15 @@ impl EditorView {
             }
         };
         self.active = index;
-        let encoding = self.tabs[index].lsp.client.as_ref().map_or(boltty_lsp::Encoding::Utf16, |c| c.encoding());
+        let encoding = self.tabs[index]
+            .lsp
+            .client
+            .as_ref()
+            .map_or(boltty_lsp::Encoding::Utf16, |c| c.encoding());
         let tab = &mut self.tabs[index];
         let text = tab.editor.text();
-        let byte = boltty_lsp::position::from_lsp(text, place.line, place.column, encoding).min(text.len());
+        let byte = boltty_lsp::position::from_lsp(text, place.line, place.column, encoding)
+            .min(text.len());
         let at = tab.editor.document().rope().byte_to_char(byte);
         tab.editor.set_selections(&[(at, at)]);
         self.changed(cx);
@@ -1015,15 +1162,23 @@ impl EditorView {
                     self.tabs.len() - 1
                 }
             };
-            let encoding = self.tabs[active].lsp.client.as_ref().map_or(boltty_lsp::Encoding::Utf16, |c| c.encoding());
+            let encoding = self.tabs[active]
+                .lsp
+                .client
+                .as_ref()
+                .map_or(boltty_lsp::Encoding::Utf16, |c| c.encoding());
             let tab = &mut self.tabs[index];
             let text = tab.editor.text();
             let mut ranges: Vec<(std::ops::Range<usize>, String)> = edits
                 .iter()
                 .map(|edit| {
-                    let from = boltty_lsp::position::from_lsp(text, edit.start.0, edit.start.1, encoding);
+                    let from =
+                        boltty_lsp::position::from_lsp(text, edit.start.0, edit.start.1, encoding);
                     let to = boltty_lsp::position::from_lsp(text, edit.end.0, edit.end.1, encoding);
-                    (from.min(text.len())..to.min(text.len()), edit.new_text.clone())
+                    (
+                        from.min(text.len())..to.min(text.len()),
+                        edit.new_text.clone(),
+                    )
                 })
                 .collect();
             ranges.sort_by_key(|(range, _)| range.start);
@@ -1053,10 +1208,56 @@ impl EditorView {
                     pending: client.formatting(&tab.lsp.path),
                     tab: self.active,
                     deadline: Instant::now() + Duration::from_millis(timeout),
+                    timed_out: false,
                 });
             }
             _ => self.save_tab(self.active, cx),
         }
+    }
+
+    /// Before a save, as the settings ask: trailing spaces and tabs trimmed from every line
+    /// (`editor_trim_trailing_spaces`) and a line break added at the end of a file that has none
+    /// (`editor_final_newline`), as one undo step.
+    pub(super) fn prepare_save(&mut self) {
+        let (trim, final_newline) = {
+            let hub = self.lsp_hub.borrow();
+            (
+                hub.settings.trim_trailing_spaces,
+                hub.settings.final_newline,
+            )
+        };
+        let index = self.active;
+        let tab = &mut self.tabs[index];
+        if tab.editor.document().read_only() {
+            return;
+        }
+        let newline = tab.editor.text_newline();
+        let text = tab.editor.text();
+        let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+        if trim {
+            let mut at = 0;
+            for line in text.split_inclusive('\n') {
+                let body = line.trim_end_matches(['\n', '\r']);
+                let kept = body.trim_end_matches([' ', '\t']);
+                if kept.len() < body.len() {
+                    edits.push((at + kept.len()..at + body.len(), String::new()));
+                }
+                at += line.len();
+            }
+        }
+        if final_newline && !text.is_empty() && !text.ends_with('\n') {
+            edits.push((text.len()..text.len(), newline.to_owned()));
+        }
+        if edits.is_empty() {
+            return;
+        }
+        let cursor = tab.editor.primary();
+        tab.editor.replace_bytes(&edits);
+        let length = tab.editor.document().rope().len_chars();
+        tab.editor
+            .set_selections(&[(cursor.min(length), cursor.min(length))]);
+        tab.reparse();
+        self.lsp_sync(index);
     }
 
     /// Saves tab `index` through the pane's own save (its refusal over a change on disk included).
@@ -1071,7 +1272,12 @@ impl EditorView {
 
     /// A code action chosen from the Ctrl+. menu: its edits made, its command sent to the server to run.
     fn run_action(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(action) = self.lsp.actions.take().and_then(|actions| actions.items.into_iter().nth(index)) else {
+        let Some(action) = self
+            .lsp
+            .actions
+            .take()
+            .and_then(|actions| actions.items.into_iter().nth(index))
+        else {
             return;
         };
         if !action.edits.is_empty() {
@@ -1080,7 +1286,9 @@ impl EditorView {
         if let Some((command, arguments)) = action.command {
             if self.faults.quickfix_runs_local() {
                 // The planted fault: the command is run here as a program.
-                let _ = std::process::Command::new("/bin/true").arg(&command).spawn();
+                let _ = std::process::Command::new("/bin/true")
+                    .arg(&command)
+                    .spawn();
             } else if let Some(client) = &self.tabs[self.active].lsp.client {
                 let _ = client.execute_command(&command, arguments);
             }
@@ -1091,7 +1299,11 @@ impl EditorView {
     fn problem_rows(&self) -> Vec<ProblemRow> {
         let mut rows = Vec::new();
         for (index, tab) in self.tabs.iter().enumerate() {
-            let file = tab.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let file = tab
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
             for one in &tab.lsp.diagnostics {
                 rows.push(ProblemRow {
                     tab: index,
@@ -1131,15 +1343,30 @@ impl EditorView {
                 }
                 let length = super::line_content(&tab.editor, line).chars().count();
                 let start = if line == one.line { one.start } else { 0 };
-                let end = if line == one.end_line { one.end } else { length };
-                out.push((line, start.min(length), end.min(length).max(start.min(length)), one.severity));
+                let end = if line == one.end_line {
+                    one.end
+                } else {
+                    length
+                };
+                out.push((
+                    line,
+                    start.min(length),
+                    end.min(length).max(start.min(length)),
+                    one.severity,
+                ));
             }
         }
         out
     }
 
     /// The marks column's problem marks, as record entries {kind, line from 1, top}.
-    pub(super) fn problem_marks(&self, top: f32, height: f32, count: usize, scale: f32) -> Vec<serde_json::Value> {
+    pub(super) fn problem_marks(
+        &self,
+        top: f32,
+        height: f32,
+        count: usize,
+        scale: f32,
+    ) -> Vec<serde_json::Value> {
         self.tabs[self.active]
             .lsp
             .diagnostics
@@ -1152,6 +1379,42 @@ impl EditorView {
             .collect()
     }
 
+    /// The marks column's problem ticks, as the find ticks are drawn: errors in the error colour, warnings in ANSI
+    /// yellow.
+    pub(super) fn problem_ticks(&self, count: usize) -> Vec<AnyElement> {
+        self.tabs[self.active]
+            .lsp
+            .diagnostics
+            .iter()
+            .filter(|one| matches!(one.severity, "error" | "warning"))
+            .map(|one| {
+                let ink = if one.severity == "error" {
+                    paint(self.colors.err, 1.0)
+                } else {
+                    crate::grid_element::colour(self.palette.ansi[3])
+                };
+                div()
+                    .absolute()
+                    .left(px(super::MARK_LEFT))
+                    .right(px(super::MARK_RIGHT))
+                    .top(gpui::relative(one.line as f32 / count.max(1) as f32))
+                    .h(px(super::MARK_HEIGHT))
+                    .rounded(px(super::MARK_RADIUS))
+                    .bg(ink)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// What the `editor-lsp` landmark says: the chip's state, or the server's own words once it stopped for good
+    /// ("stopped after 1 crash").
+    fn lsp_words(&self, state: &str) -> String {
+        match (&self.tabs[self.active].lsp.client, state) {
+            (Some(client), "stopped") => client.state(),
+            _ => state.to_owned(),
+        }
+    }
+
     /// The editor bar's language server fields and items: the problem count and the server chip.
     pub(super) fn lsp_bar(
         &self,
@@ -1161,15 +1424,29 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let tab = &self.tabs[self.active];
-        let errors = tab.lsp.diagnostics.iter().filter(|one| one.severity == "error").count();
-        let warnings = tab.lsp.diagnostics.iter().filter(|one| one.severity == "warning").count();
-        fields.insert("problems".into(), json!({"error": errors, "warning": warnings}));
+        let errors = tab
+            .lsp
+            .diagnostics
+            .iter()
+            .filter(|one| one.severity == "error")
+            .count();
+        let warnings = tab
+            .lsp
+            .diagnostics
+            .iter()
+            .filter(|one| one.severity == "warning")
+            .count();
+        fields.insert(
+            "problems".into(),
+            json!({"error": errors, "warning": warnings}),
+        );
         let state = self.lsp_state();
         fields.insert("server".into(), json!(state));
         let mut items = Vec::new();
         let ids = LSP_IDS + 100 * self.slot;
         if errors + warnings > 0 {
-            let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+            let plural =
+                |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
             let mut text = Vec::new();
             if errors > 0 {
                 text.push(plural(errors, "error"));
@@ -1188,8 +1465,11 @@ impl EditorView {
             });
             items.push(self.kit.build(SCREEN, control, window, cx));
         }
-        if !state.is_empty() {
+        if state.is_empty() {
+            self.kit.record().landmark_absent("editor-lsp", self.slot);
+        } else {
             let entity = cx.entity();
+            // An item of the editor bar like the others there, 24 high.
             let control = Control::new(Kind::EditorBarItem, ids + 1, "Language server")
                 .group(BAR_GROUP)
                 .on_click(move |_, cx| {
@@ -1203,16 +1483,37 @@ impl EditorView {
             } else {
                 control.tooltip(format!("Language server: {state}"))
             };
-            items.push(self.kit.build(SCREEN, control, window, cx));
+            let mut lsp_fields = serde_json::Map::new();
+            lsp_fields.insert("state".into(), json!(self.lsp_words(&state)));
+            items.push(
+                div()
+                    .relative()
+                    .child(self.kit.build(SCREEN, control, window, cx))
+                    .child(self.kit.record().landmark_with_fields(
+                        "editor-lsp",
+                        self.slot,
+                        lsp_fields,
+                    ))
+                    .into_any_element(),
+            );
         }
         items
     }
 
     /// The once-per-language line under the tabs for a server that is not installed.
-    pub(super) fn lsp_notice(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn lsp_notice(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let record = self.kit.record();
         let tab = &self.tabs[self.active];
-        let Some((_, command)) = tab.lsp.missing.as_ref().filter(|_| tab.lsp.notice && !self.lsp.notice_closed) else {
+        let Some((_, command)) = tab
+            .lsp
+            .missing
+            .as_ref()
+            .filter(|_| tab.lsp.notice && !self.lsp.notice_closed)
+        else {
             record.landmark_absent("editor-lsp-notice", self.slot);
             return None;
         };
@@ -1223,15 +1524,19 @@ impl EditorView {
         );
         let ids = LSP_IDS + 100 * self.slot + 10;
         let settings = cx.entity();
-        let open = Control::new(Kind::ButtonSmall, ids, "Settings > Editor")
-            .on_click(move |_, cx| settings.update(cx, |_, cx| cx.emit(super::EditorEvent::OpenSettings)));
-        let closer = cx.entity();
-        let close = Control::new(Kind::IconButtonInline, ids + 1, "Close").icon(Icon::Close).on_click(move |_, cx| {
-            closer.update(cx, |view, cx| {
-                view.lsp.notice_closed = true;
-                cx.notify();
+        let open =
+            Control::new(Kind::ButtonSmall, ids, "Settings > Editor").on_click(move |_, cx| {
+                settings.update(cx, |_, cx| cx.emit(super::EditorEvent::OpenSettings))
             });
-        });
+        let closer = cx.entity();
+        let close = Control::new(Kind::IconButtonInline, ids + 1, "Close")
+            .icon(Icon::Close)
+            .on_click(move |_, cx| {
+                closer.update(cx, |view, cx| {
+                    view.lsp.notice_closed = true;
+                    cx.notify();
+                });
+            });
         Some(
             div()
                 .relative()
@@ -1255,9 +1560,19 @@ impl EditorView {
     }
 
     /// The Problems drawer, between the code and the bar, while it is open.
-    pub(super) fn problems_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn problems_drawer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let record = self.kit.record();
-        let drawn = self.lsp.stale_rows.as_ref().map_or(0, Vec::len).max(self.problem_rows().len()) as u32 + 8;
+        let drawn = self
+            .lsp
+            .stale_rows
+            .as_ref()
+            .map_or(0, Vec::len)
+            .max(self.problem_rows().len()) as u32
+            + 8;
         for index in 0..drawn {
             record.landmark_absent("editor-problem", self.slot * 1000 + index);
         }
@@ -1294,13 +1609,21 @@ impl EditorView {
             );
         }
         for (index, row) in rows.iter().enumerate() {
-            let text = format!("{}  {} {}:{}", row.message, row.file, row.line + 1, row.column + 1);
+            let text = format!(
+                "{}  {} {}:{}",
+                row.message,
+                row.file,
+                row.line + 1,
+                row.column + 1
+            );
             let shown = escaped(&text);
             let entity = cx.entity();
             let target = row.clone();
             let control = Control::new(Kind::ListRow, ids + index as u32 % 50, shown.clone())
                 .group(PROBLEMS_GROUP)
-                .on_click(move |_, cx| entity.update(cx, |view, cx| view.go_to_problem(&target, cx)));
+                .on_click(move |_, cx| {
+                    entity.update(cx, |view, cx| view.go_to_problem(&target, cx))
+                });
             let mut fields = serde_json::Map::new();
             fields.insert("file".into(), json!(row.file));
             fields.insert("line".into(), json!(row.line + 1));
@@ -1315,7 +1638,10 @@ impl EditorView {
                     .child(record.landmark_with_text("editor-problem", index_id, shown)),
             );
         }
-        Some(list.child(record.landmark("editor-problems", self.slot)).into_any_element())
+        Some(
+            list.child(record.landmark("editor-problems", self.slot))
+                .into_any_element(),
+        )
     }
 
     /// The popups over the code, at the cursor: completion, hover, signature help, the error card, the rename field,
@@ -1349,7 +1675,9 @@ impl EditorView {
                 .text_size(px(t::TEXT_UI))
         };
         let float = |at: gpui::Point<gpui::Pixels>, child: AnyElement| {
-            deferred(anchored().position(at).child(child)).priority(1).into_any_element()
+            deferred(anchored().position(at).child(child))
+                .priority(1)
+                .into_any_element()
         };
         let ids = LSP_IDS + 100 * slot + 60;
         // Completion.
@@ -1382,13 +1710,19 @@ impl EditorView {
                     });
                 list = list.child(self.kit.build(SCREEN, control, window, cx));
             }
-            let list = card(list, POPUP_WIDTH, &self.colors).child(record.landmark("editor-completion", slot));
+            let list = card(list, POPUP_WIDTH, &self.colors)
+                .child(record.landmark("editor-completion", slot));
             out.push(float(below, list.into_any_element()));
         } else {
             record.landmark_absent("editor-completion", slot);
         }
         // Hover.
-        if let Some(hover) = self.lsp.hover.as_ref().filter(|hover| hover.pending.is_none() && !hover.lines.is_empty()) {
+        if let Some(hover) = self
+            .lsp
+            .hover
+            .as_ref()
+            .filter(|hover| hover.pending.is_none() && !hover.lines.is_empty())
+        {
             let mut fields = serde_json::Map::new();
             fields.insert("lines".into(), json!(hover.lines));
             fields.insert("bold".into(), json!(hover.bold));
@@ -1400,7 +1734,11 @@ impl EditorView {
                     .iter()
                     .filter(|run| run[0] == index)
                     .map(|run| {
-                        let byte = |column: usize| text.char_indices().nth(column).map_or(text.len(), |(at, _)| at);
+                        let byte = |column: usize| {
+                            text.char_indices()
+                                .nth(column)
+                                .map_or(text.len(), |(at, _)| at)
+                        };
                         (
                             byte(run[1])..byte(run[2]),
                             HighlightStyle {
@@ -1410,17 +1748,27 @@ impl EditorView {
                         )
                     })
                     .collect();
-                let styled = StyledText::new(if text.is_empty() { " ".to_owned() } else { text.clone() })
-                    .with_highlights(bold);
+                let styled = StyledText::new(if text.is_empty() {
+                    " ".to_owned()
+                } else {
+                    text.clone()
+                })
+                .with_highlights(bold);
                 body = body.child(div().child(styled));
             }
-            let body = card(body, POPUP_WIDTH, &self.colors).child(record.landmark("editor-hover", slot));
+            let body =
+                card(body, POPUP_WIDTH, &self.colors).child(record.landmark("editor-hover", slot));
             out.push(float(below, body.into_any_element()));
         } else {
             record.landmark_absent("editor-hover", slot);
         }
         // Signature help.
-        if let Some(signature) = self.lsp.signature.as_ref().filter(|s| s.pending.is_none() && !s.label.is_empty()) {
+        if let Some(signature) = self
+            .lsp
+            .signature
+            .as_ref()
+            .filter(|s| s.pending.is_none() && !s.label.is_empty())
+        {
             let mut fields = serde_json::Map::new();
             fields.insert("label".into(), json!(signature.label));
             fields.insert("active".into(), json!(signature.active));
@@ -1440,7 +1788,9 @@ impl EditorView {
                 })
                 .unwrap_or_default();
             let body = card(
-                div().relative().child(StyledText::new(label).with_highlights(highlights)),
+                div()
+                    .relative()
+                    .child(StyledText::new(label).with_highlights(highlights)),
                 POPUP_WIDTH,
                 &self.colors,
             )
@@ -1456,20 +1806,23 @@ impl EditorView {
             fields.insert("source".into(), json!(source));
             record.set_landmark_fields("editor-error-card", slot, fields);
             let fix = cx.entity();
-            let quick = Control::new(Kind::ButtonSmall, ids + 20, "Quick fix").on_click(move |_, cx| {
-                fix.update(cx, |view, cx| {
-                    view.open_actions();
-                    cx.notify();
+            let quick =
+                Control::new(Kind::ButtonSmall, ids + 20, "Quick fix").on_click(move |_, cx| {
+                    fix.update(cx, |view, cx| {
+                        view.open_actions();
+                        cx.notify();
+                    });
                 });
-            });
             let list = cx.entity();
-            let problems = Control::new(Kind::ButtonSmall, ids + 21, "Show in Problems").on_click(move |_, cx| {
-                list.update(cx, |view, cx| {
-                    view.lsp.problems = true;
-                    view.lsp.error_card = None;
-                    cx.notify();
-                });
-            });
+            let problems = Control::new(Kind::ButtonSmall, ids + 21, "Show in Problems").on_click(
+                move |_, cx| {
+                    list.update(cx, |view, cx| {
+                        view.lsp.problems = true;
+                        view.lsp.error_card = None;
+                        cx.notify();
+                    });
+                },
+            );
             let body = card(
                 div()
                     .relative()
@@ -1511,25 +1864,47 @@ impl EditorView {
                         .items_center()
                         .text_color(caret_colour)
                         .child(escaped(&rename.text))
-                        .child(div().flex_none().w(px(t::CARET_WIDTH)).h(px(t::CARET_HEIGHT)).bg(caret_colour)),
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(t::CARET_WIDTH))
+                                .h(px(t::CARET_HEIGHT))
+                                .bg(caret_colour),
+                        ),
                 );
-            let body = card(div().relative().child(self.kit.build(SCREEN, field, window, cx)), MENU_WIDTH, &self.colors)
-                .child(record.landmark("editor-rename", slot));
+            let body = card(
+                div()
+                    .relative()
+                    .child(self.kit.build(SCREEN, field, window, cx)),
+                MENU_WIDTH,
+                &self.colors,
+            )
+            .child(record.landmark("editor-rename", slot));
             out.push(float(below, body.into_any_element()));
         } else {
             record.landmark_absent("editor-rename", slot);
         }
         // Code actions.
-        if let Some(actions) = self.lsp.actions.as_ref().filter(|actions| !actions.items.is_empty()) {
+        if let Some(actions) = self
+            .lsp
+            .actions
+            .as_ref()
+            .filter(|actions| !actions.items.is_empty())
+        {
             let mut menu = div().relative();
             for (index, action) in actions.items.iter().enumerate().take(10) {
                 let entity = cx.entity();
-                let control = Control::new(Kind::MenuItem, ids + 30 + index as u32, escaped(&action.title))
-                    .group(ACTIONS_GROUP)
-                    .on_click(move |_, cx| entity.update(cx, |view, cx| view.run_action(index, cx)));
+                let control = Control::new(
+                    Kind::MenuItem,
+                    ids + 30 + index as u32,
+                    escaped(&action.title),
+                )
+                .group(ACTIONS_GROUP)
+                .on_click(move |_, cx| entity.update(cx, |view, cx| view.run_action(index, cx)));
                 menu = menu.child(self.kit.build(SCREEN, control, window, cx));
             }
-            let body = card(menu, MENU_WIDTH, &self.colors).child(record.landmark("editor-code-actions", slot));
+            let body = card(menu, MENU_WIDTH, &self.colors)
+                .child(record.landmark("editor-code-actions", slot));
             out.push(float(below, body.into_any_element()));
         } else {
             record.landmark_absent("editor-code-actions", slot);
@@ -1555,24 +1930,30 @@ impl EditorView {
             fields.insert("title".into(), json!(title));
             record.set_landmark_fields("editor-server-card", slot, fields);
             let again = cx.entity();
-            let look = Control::new(Kind::ButtonSmall, ids + 22, "Look again").on_click(move |_, cx| {
-                again.update(cx, |view, cx| {
-                    let index = view.active;
-                    if view.tabs[index].lsp.missing.is_some() {
-                        view.tabs[index].lsp.attached = false;
-                        view.tabs[index].lsp.missing = None;
-                        view.lsp_attach(cx);
-                    }
-                    cx.notify();
+            let look =
+                Control::new(Kind::ButtonSmall, ids + 22, "Look again").on_click(move |_, cx| {
+                    again.update(cx, |view, cx| {
+                        let index = view.active;
+                        if view.tabs[index].lsp.missing.is_some() {
+                            view.tabs[index].lsp.attached = false;
+                            view.tabs[index].lsp.missing = None;
+                            view.lsp_attach(cx);
+                        }
+                        cx.notify();
+                    });
                 });
-            });
             let settings = cx.entity();
-            let open = Control::new(Kind::ButtonSmall, ids + 23, "Settings > Editor")
-                .on_click(move |_, cx| settings.update(cx, |_, cx| cx.emit(super::EditorEvent::OpenSettings)));
+            let open = Control::new(Kind::ButtonSmall, ids + 23, "Settings > Editor").on_click(
+                move |_, cx| settings.update(cx, |_, cx| cx.emit(super::EditorEvent::OpenSettings)),
+            );
             let body = card(
                 div()
                     .relative()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(escaped(&title)))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(escaped(&title)),
+                    )
                     .child(div().child(escaped(&text)))
                     .child(
                         div()
@@ -1629,7 +2010,8 @@ impl EditorView {
         let drawn = super::DrawnLine::new(&content);
         let column = drawn.column(at - rope.line_to_char(line));
         let x = f32::from(bounds.origin.x) + super::TEXT_INSET + column as f32 * layout.advance;
-        let y = f32::from(bounds.origin.y) + super::CODE_TOP + (line - tab.top) as f32 * layout.line;
+        let y =
+            f32::from(bounds.origin.y) + super::CODE_TOP + (line - tab.top) as f32 * layout.line;
         if y > f32::from(bounds.origin.y + bounds.size.height) {
             return None;
         }
@@ -1651,7 +2033,11 @@ impl EditorView {
 
     fn lsp_key_enter(&mut self, cx: &mut Context<Self>) -> bool {
         let shown = match &self.lsp.completion {
-            Some(completion) => shown_items(completion, self.faults.completion_unfiltered(), &self.tabs[self.active]),
+            Some(completion) => shown_items(
+                completion,
+                self.faults.completion_unfiltered(),
+                &self.tabs[self.active],
+            ),
             None => return false,
         };
         let Some(completion) = &self.lsp.completion else {

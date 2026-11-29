@@ -21,7 +21,7 @@ Record contract (screen "settings"), shared with scripts/ai-help/gate_ai_setting
     ("Open read-only", "Don't open"); Restart a crashed server a field for the count.
   - `boltty-gpui --print-defaults` prints config::DEFAULTS as one JSON object {key: default}.
   - The editor pane (Ctrl+Shift+O, a path, Enter): landmark editor-bar (field text: the bar's message), editor-notice
-    (field text: a notice instead of a pane), editor-spans (field count: colour spans on the drawn lines) and
+    (field text: a notice instead of a pane; a refused file's at index 1,000,000, so the lowest drawn index is read), editor-spans (field count: colour spans on the drawn lines) and
     editor-lsp (field state: the language server's state as the bar shows it).
 
 Expected results, fixed before the run:
@@ -30,13 +30,15 @@ Expected results, fixed before the run:
                    changed and no Reset page. Tab size − − (2): that row alone is changed, its Reset's tooltip is exactly
                    "Reset to default: 4", and Reset page to defaults appears. Fault reset-always.
   P2 Reset         Then Reset to default on Tab size: config.json parsed has no editor_tab_size and every other key and
-     restores      value as before; the row shows "4"; in an editor on an empty file, Tab, "x" and Ctrl+S save "    x"
-                   (4 spaces). The same with config.xml (no <editor_tab_size>, every other element as before).
+     restores      value as before; the row shows "4"; in an editor on an empty file, Tab, "x" and Ctrl+S save exactly
+                   "    x\n" (4 spaces, and the newline editor_final_newline adds by default). The same with config.xml
+                   (no <editor_tab_size>, every other element as before).
                    Fault reset-writes-old.
   P3 Reset page    Editor with Tab size 2, Soft wrap On and Format on save off, and language_servers holding kotlin
                    {"command": ["fake_lsp_server.py", "--scenario", "echo"], "root_markers": ["build.gradle.kts"]} and
                    nim {"command": ["nimlangserver"], "root_markers": ["nimble.json"]}: Reset page to defaults lists
-                   exactly Tab size, Soft wrap, Format on save (rows, with values 2, On, off and defaults 4, Off, on);
+                   exactly Soft wrap, Tab size, Format on save in the page's order (rows, with values On, 2, off and
+                   defaults Off, 4, on);
                    Cancel leaves config.json as it was. Reset page then removes those three keys; language_servers
                    stays byte for byte (as JSON), and every key of the other pages is unchanged.
                    Faults reset-page-all, reset-page-user-data.
@@ -312,8 +314,9 @@ def p2():
                 wrong.append(f"{form}: the row shows {shown!r}")
             if not xml:
                 saved = save_with_tab(win)
-                if saved != "    x" and saved.rstrip("\n") != "    x":
-                    wrong.append(f"the editor saved {saved!r} (want 4 spaces then x)")
+                # The default editor_final_newline (on, 13.1) ends the saved file with a newline.
+                if saved != "    x\n":
+                    wrong.append(f"the editor saved {saved!r} (want 4 spaces, x and a newline)")
     check("P2", not wrong, "; ".join(wrong))
 
 
@@ -334,7 +337,8 @@ def p3():
         until(lambda: win.screen("reset-confirm"), "the reset-confirm popover", 3)
         lines = win.landmark_lines("reset-confirm-line")
         listed = [(lines[i].get("row"), lines[i].get("value"), lines[i].get("default")) for i in sorted(lines)]
-        want = [("Tab size", "2", "4"), ("Soft wrap", "On", "Off"), ("Format on save", "off", "on")]
+        # In the page's order (editor-plan 13.1: Text, then Indentation, then Saving).
+        want = [("Soft wrap", "On", "Off"), ("Tab size", "2", "4"), ("Format on save", "off", "on")]
         if listed != want:
             wrong.append(f"the confirmation lists {listed}")
         cancel = next((c for c in win.screen("reset-confirm").get("controls", []) if c.get("label") == "Cancel"), None)
@@ -440,7 +444,15 @@ def p5():
         time.sleep(0.5)
         win.type(str(latin))
         win.key("Return")
-        notice = ui.kit.wait_for(lambda: ui.kit.mark(win, "editor-notice").get("text"), 3)
+
+        # A file that is not opened has no pane: its notice is written at index 1,000,000, past every pane's slot
+        # (RECORD.md, the editor pane), so the lowest drawn editor-notice of any index is read.
+        def refused():
+            lines = win.landmark_lines("editor-notice")
+            drawn = [lines[i] for i in sorted(lines) if ui.kit.present(lines[i])]
+            return drawn[0].get("text") if drawn else None
+
+        notice = ui.kit.wait_for(refused, 3)
         if notice != "This file is not valid UTF-8 and is not opened.":
             wrong.append(f"latin1.txt: notice {notice!r}")
     if not FAKE_LSP.exists():
