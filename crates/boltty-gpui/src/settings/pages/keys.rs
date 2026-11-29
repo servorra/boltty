@@ -167,6 +167,18 @@ const SHORTCUTS: &[Shortcut] = &[
         true,
     ),
     shortcut(
+        "Ask for a command",
+        "Switch the focused pane's input to Ask and back.",
+        Action::ToggleAsk,
+        true,
+    ),
+    shortcut(
+        "Help panel",
+        "Open or close the help panel beside the panes.",
+        Action::ToggleHelp,
+        true,
+    ),
+    shortcut(
         "Pane agent access",
         "Toggle agent access for the focused pane.",
         Action::ToggleAgentAccess,

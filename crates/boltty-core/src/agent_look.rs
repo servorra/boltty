@@ -41,6 +41,6 @@ impl Engine {
                     "exit": exit.flatten(), "edits": edits}))
             })
             .collect();
-        json!({"sessions": sessions})
+        json!({"post_ai": self.post_ai(), "sessions": sessions})
     }
 }

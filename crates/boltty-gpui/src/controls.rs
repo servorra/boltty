@@ -26,10 +26,33 @@ use std::{
 
 use boltty_state::themes::{Color, Colors};
 use gpui::{
-    AnyElement, App, Bounds, CursorStyle, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
-    Styled, Window, canvas, div, px, svg,
+    AnyElement, App, AppContext, Bounds, Context, CursorStyle, ElementId, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
 };
+
+/// A control's tooltip: its words in a small card in the window's own colours (background, foreground, border).
+struct Tip {
+    text: SharedString,
+    colors: (Color, Color, Color),
+}
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (background, foreground, edge) = self.colors;
+        div()
+            .px(px(t::SPACE_8))
+            .py(px(t::SPACE_4))
+            .rounded(px(t::RADIUS_SMALL))
+            .border(px(1.0))
+            .border_color(paint(edge, 1.0))
+            .bg(paint(background, 1.0))
+            .text_color(paint(foreground, 1.0))
+            .text_size(px(t::TEXT_DESCRIPTION))
+            .font_family(interface_font())
+            .child(self.text.clone())
+    }
+}
 
 pub use crate::control_look::Kind;
 use crate::{
@@ -154,6 +177,8 @@ pub struct Control {
     slider: Option<[f64; 3]>,
     /// The control sits in a body that scrolls (a Settings page): the record says whether it is in view.
     scrolls: bool,
+    /// Words shown in a small card while the pointer rests on the control; the record writes them as `tooltip`.
+    tooltip: Option<SharedString>,
 }
 
 impl Control {
@@ -185,7 +210,15 @@ impl Control {
             field_text: None,
             slider: None,
             scrolls: false,
+            tooltip: None,
         }
+    }
+
+    /// Words shown under the pointer while it rests on the control.
+    #[must_use]
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
+        self
     }
 
     /// A slider's value within `min..=max`: the knob's place along the track, written to the record.
@@ -584,6 +617,7 @@ impl Kit {
             slider: control.slider,
             scrolls: control.scrolls,
             cursor: cursor_name(cursor),
+            tooltip: control.tooltip.as_ref().map(ToString::to_string),
         };
         let mut control = control;
         let field_content = Inside {
@@ -802,6 +836,20 @@ impl Kit {
                     window.focus(&next, cx);
                 }
                 cx.stop_propagation();
+            });
+        }
+        if let Some(text) = control.tooltip.clone() {
+            let colors = (
+                self.colors.background,
+                self.colors.foreground,
+                self.colors.border,
+            );
+            body = body.tooltip(move |_, cx| {
+                cx.new(|_| Tip {
+                    text: text.clone(),
+                    colors,
+                })
+                .into()
             });
         }
         let hovered = kept.clone();

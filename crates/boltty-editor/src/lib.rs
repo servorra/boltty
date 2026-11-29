@@ -13,7 +13,8 @@ mod language;
 
 use std::{ops::Range, path::Path, time::Duration};
 
-use boltty_edit::{Document, Open, Rope};
+use boltty_edit::{Document, Open, Rope, TextEdit};
+use boltty_syntax::Syntax;
 
 pub use clock::Clock;
 pub use find::{FindCount, FindQuery, MAX_COUNT};
@@ -120,8 +121,14 @@ pub struct Editor {
     clock: Clock,
     options: Options,
     sels: Vec<Sel>,
-    history: Vec<Vec<Step>>,
-    future: Vec<Vec<Step>>,
+    /// Undo groups, oldest first, each with the id the buffer's state has after it.
+    history: Vec<(u64, Vec<Step>)>,
+    future: Vec<(u64, Vec<Step>)>,
+    next_id: u64,
+    /// The state's id when the file was last saved (0: as opened).
+    saved: u64,
+    /// How many lines the view shows, for Page Up and Page Down.
+    view_lines: usize,
     typing: Option<Typing>,
     clip: Clip,
     newline: &'static str,
@@ -133,6 +140,14 @@ pub struct Editor {
     cursor_undo: Vec<Vec<Sel>>,
     /// A Ctrl+K chord waiting for its second key.
     chord: bool,
+    /// The tree for structure (indent, structural selection), made when first asked for and kept up to date with the
+    /// edits since; None for plain text or a file too big to parse.
+    structure: Option<Syntax>,
+    /// Edits not yet replayed into `structure`, and edits not yet taken by the pane.
+    unparsed: Vec<TextEdit>,
+    untaken: Vec<TextEdit>,
+    /// The selections before each structural grow, for Shift+Alt+Left.
+    grown: Vec<Vec<Sel>>,
 }
 
 /// Commands the command palette runs, by their names.
@@ -184,6 +199,9 @@ impl Editor {
             sels: vec![Sel::cursor(0)],
             history: Vec::new(),
             future: Vec::new(),
+            next_id: 1,
+            saved: 0,
+            view_lines: 30,
             typing: None,
             clip: Clip::default(),
             newline,
@@ -191,6 +209,10 @@ impl Editor {
             word_search: false,
             cursor_undo: Vec::new(),
             chord: false,
+            structure: None,
+            unparsed: Vec::new(),
+            untaken: Vec::new(),
+            grown: Vec::new(),
         }
     }
 
@@ -212,9 +234,48 @@ impl Editor {
         self.doc.text()
     }
 
-    /// Saves the file.
+    /// Saves the file. Typing after a save starts a new undo step, so undoing back to here reads as saved.
     pub fn save(&mut self) -> boltty_edit::Result<()> {
-        self.doc.save()
+        self.doc.save()?;
+        self.saved = self.state();
+        self.typing = None;
+        Ok(())
+    }
+
+    /// Whether the text differs from the file as last saved (or opened): undoing back to it counts as no change.
+    pub fn dirty(&self) -> bool {
+        self.state() != self.saved
+    }
+
+    /// The id of the buffer's state: the newest undo group's, 0 for the text as opened.
+    fn state(&self) -> u64 {
+        self.history.last().map_or(0, |(id, _)| *id)
+    }
+
+    /// Tells the editor how many lines the view shows, for Page Up and Page Down.
+    pub fn set_view_lines(&mut self, lines: usize) {
+        self.view_lines = lines.max(1);
+    }
+
+    /// The buffer's changes since the last call, oldest first, for a syntax tree to replay.
+    pub fn take_edits(&mut self) -> Vec<TextEdit> {
+        self.drain_edits();
+        std::mem::take(&mut self.untaken)
+    }
+
+    /// The file's line break: `"\r\n"` when its first line ends with one, else `"\n"`.
+    pub fn text_newline(&self) -> &'static str {
+        self.newline
+    }
+
+    /// The newest selection's cursor, which the view keeps in sight.
+    pub fn primary(&self) -> usize {
+        self.sels[self.sels.len() - 1].head
+    }
+
+    /// Committed text from the keyboard or an input method, typed as its keys would be.
+    pub fn insert_text(&mut self, text: &str) {
+        self.type_text(text);
     }
 
     /// The selections as (anchor, head), sorted by position.
@@ -293,6 +354,16 @@ impl Editor {
             }),
             (false, s, false, "up") => self.move_to(s, |ed, sel| ed.vertical(sel.head, -1)),
             (false, s, false, "down") => self.move_to(s, |ed, sel| ed.vertical(sel.head, 1)),
+            (false, true, true, "right") => self.grow_selection(),
+            (false, true, true, "left") => self.shrink_selection(),
+            (false, s, false, "pageup") => {
+                let by = -(self.view_lines as isize);
+                self.move_to(s, move |ed, sel| ed.vertical(sel.head, by))
+            }
+            (false, s, false, "pagedown") => {
+                let by = self.view_lines as isize;
+                self.move_to(s, move |ed, sel| ed.vertical(sel.head, by))
+            }
             (false, s, false, "home") => self.move_to(s, |ed, sel| ed.smart_home(sel.head)),
             (false, s, false, "end") => {
                 self.move_to(s, |ed, sel| ed.line_end(ed.line_of(sel.head)))
@@ -411,6 +482,85 @@ impl Editor {
         Ok(count)
     }
 
+    /// The matches of `query` that lie inside `range` (characters), as character ranges, at most 10,000: for
+    /// shading the matches on screen.
+    pub fn find_matches(
+        &self,
+        query: &FindQuery,
+        range: Range<usize>,
+    ) -> Result<Vec<(usize, usize)>, String> {
+        let finder = find::Finder::new(query)?;
+        let rope = self.rope();
+        let end = range.end.min(self.len());
+        let start = range.start.min(end);
+        let (from, to) = (rope.char_to_byte(start), rope.char_to_byte(end));
+        Ok(finder
+            .matches(&self.text()[from..to], MAX_COUNT)
+            .into_iter()
+            .map(|(a, b)| (rope.byte_to_char(from + a), rope.byte_to_char(from + b)))
+            .collect())
+    }
+
+    /// Selects the next match after the newest selection (or the one before it), going round the text's end.
+    /// False when there is none.
+    pub fn find_next(&mut self, query: &FindQuery, forward: bool) -> Result<bool, String> {
+        let finder = find::Finder::new(query)?;
+        let newest = self.sels[self.sels.len() - 1];
+        let text = self.text();
+        let rope = self.rope();
+        let found = if forward {
+            let after = rope.char_to_byte(newest.end());
+            finder
+                .matches(&text[after..], 1)
+                .first()
+                .map(|&(a, b)| (after + a, after + b))
+                .or_else(|| finder.matches(text, 1).first().copied())
+        } else {
+            let before = rope.char_to_byte(newest.start());
+            finder
+                .matches(&text[..before], usize::MAX)
+                .last()
+                .copied()
+                .or_else(|| finder.matches(text, usize::MAX).last().copied())
+        };
+        let Some((a, b)) = found else {
+            return Ok(false);
+        };
+        let (a, b) = (rope.byte_to_char(a), rope.byte_to_char(b));
+        self.sels = vec![Sel { anchor: a, head: b }];
+        self.after_move();
+        Ok(true)
+    }
+
+    /// Replaces the newest selection when it is exactly a match (one undo step), then selects the next match.
+    /// False when there is no match left.
+    pub fn replace_next(&mut self, query: &FindQuery, replacement: &str) -> Result<bool, String> {
+        let finder = find::Finder::new(query)?;
+        let newest = self.sels[self.sels.len() - 1];
+        if !newest.is_empty() {
+            let rope = self.rope();
+            let (from, to) = (
+                rope.char_to_byte(newest.start()),
+                rope.char_to_byte(newest.end()),
+            );
+            let text = self.text();
+            let exact = finder
+                .matches(&text[from..], 1)
+                .first()
+                .is_some_and(|&(a, b)| a == 0 && from + b == to);
+            if exact {
+                let new = finder.replacement(&text[from..], (0, to - from), replacement);
+                let caret = newest.start() + new.chars().count();
+                let edit = Edit {
+                    range: newest.start()..newest.end(),
+                    text: new,
+                };
+                self.commit(vec![edit], vec![Sel::cursor(caret)], Kind::Other);
+            }
+        }
+        self.find_next(query, true)
+    }
+
     /// The byte ranges a query searches: the selections with `in_selection`, else the whole text.
     fn search_ranges(&self, query: &FindQuery) -> Vec<(usize, usize)> {
         let rope = self.doc.rope();
@@ -512,11 +662,18 @@ impl Editor {
 
     fn vertical(&self, at: usize, by: isize) -> usize {
         let line = self.line_of(at);
-        let Some(target) = line
-            .checked_add_signed(by)
-            .filter(|l| *l < self.line_count())
-        else {
-            return if by < 0 { 0 } else { self.len() };
+        let last = self.line_count() - 1;
+        let target = match line.checked_add_signed(by) {
+            Some(target) if target <= last => target,
+            // A page past either end stops on the first or last line; one line past it goes to its start or end.
+            _ if by.abs() > 1 => {
+                if by < 0 {
+                    0
+                } else {
+                    last
+                }
+            }
+            _ => return if by < 0 { 0 } else { self.len() },
         };
         let column = self.goal.unwrap_or_else(|| self.column(at));
         (self.line_start(target) + column).min(self.line_end(target))
@@ -664,8 +821,11 @@ impl Editor {
                 _ => false,
             };
             match self.history.last_mut() {
-                Some(last) if joins => last.extend(group),
-                _ => self.history.push(group),
+                Some((_, last)) if joins => last.extend(group),
+                _ => {
+                    self.history.push((self.next_id, group));
+                    self.next_id += 1;
+                }
             }
         }
         self.typing = match kind {
@@ -676,6 +836,7 @@ impl Editor {
             Kind::Other => None,
         };
         self.goal = None;
+        self.grown.clear();
         true
     }
 
@@ -711,7 +872,7 @@ impl Editor {
     }
 
     fn undo(&mut self) -> bool {
-        let Some(group) = self.history.pop() else {
+        let Some((id, group)) = self.history.pop() else {
             return false;
         };
         for step in group.iter().rev() {
@@ -727,13 +888,13 @@ impl Editor {
             }
         }
         self.sels = group[0].before.clone();
-        self.future.push(group);
+        self.future.push((id, group));
         self.typing = None;
         true
     }
 
     fn redo(&mut self) -> bool {
-        let Some(group) = self.future.pop() else {
+        let Some((id, group)) = self.future.pop() else {
             return false;
         };
         for step in &group {
@@ -745,7 +906,7 @@ impl Editor {
             }
         }
         self.sels = group[group.len() - 1].after.clone();
-        self.history.push(group);
+        self.history.push((id, group));
         self.typing = None;
         true
     }
@@ -754,6 +915,72 @@ impl Editor {
         self.typing = None;
         self.goal = None;
         self.word_search = false;
+        self.grown.clear();
+    }
+
+    // ----- structure -----
+
+    /// Moves the document's new edits to the two that want them: the structure tree and the pane.
+    fn drain_edits(&mut self) {
+        let edits = self.doc.take_edits();
+        if !edits.is_empty() {
+            self.unparsed.extend(edits.iter().copied());
+            self.untaken.extend(edits);
+        }
+    }
+
+    /// The structure tree, brought up to date; None for a language without a grammar or a file too big.
+    fn structure(&mut self) -> Option<&Syntax> {
+        self.drain_edits();
+        let language = self.language.syntax()?;
+        if self.structure.is_none() {
+            self.unparsed.clear();
+            let syntax = Syntax::open(language, self.doc.text());
+            self.structure = syntax.coloured().then_some(syntax);
+        } else if !self.unparsed.is_empty() {
+            let edits = std::mem::take(&mut self.unparsed);
+            let text = self.doc.text().to_owned();
+            if let Some(syntax) = &mut self.structure {
+                syntax.edit(&edits, &text);
+            }
+        }
+        self.structure.as_ref()
+    }
+
+    /// Shift+Alt+Right: the newest selection grows to the smallest syntax node that holds more than it.
+    fn grow_selection(&mut self) -> bool {
+        let newest = self.sels[self.sels.len() - 1];
+        let rope = self.doc.rope().clone();
+        let bytes = rope.char_to_byte(newest.start())..rope.char_to_byte(newest.end());
+        let Some(syntax) = self.structure() else {
+            return true;
+        };
+        let Some(mut grown) = syntax.grow(bytes) else {
+            return true;
+        };
+        if faults::on("grow-skips") {
+            // The planted fault: each step goes two nodes up.
+            if let Some(further) = syntax.grow(grown.clone()) {
+                grown = further;
+            }
+        }
+        let before = self.sels.clone();
+        self.sels = vec![Sel {
+            anchor: rope.byte_to_char(grown.start),
+            head: rope.byte_to_char(grown.end),
+        }];
+        self.typing = None;
+        self.grown.push(before);
+        true
+    }
+
+    /// Shift+Alt+Left: back to the selection before the last grow.
+    fn shrink_selection(&mut self) -> bool {
+        if let Some(before) = self.grown.pop() {
+            self.sels = before;
+            self.typing = None;
+        }
+        true
     }
 
     // ----- moves and selections -----
@@ -965,7 +1192,13 @@ impl Editor {
             let next = self.char_at(sel.end());
             let (edit, caret) = if sel.is_empty() && is_closer(c) && next == Some(c) {
                 // Typing the closing bracket that is already there steps over it.
-                (None, 1)
+                (None, 1isize)
+            } else if let Some(edit) = self.outdented(sel, c) {
+                // A closing bracket typed alone on its line takes the line back one level.
+                // The caret ends after the bracket, which the edit puts further left than the cursor was.
+                let caret =
+                    edit.text.chars().count() as isize - (sel.start() - edit.range.start) as isize;
+                (Some(edit), caret)
             } else if let Some(close) = closer.filter(|_| {
                 self.options.auto_close
                     && sel.is_empty()
@@ -995,7 +1228,7 @@ impl Editor {
                 shift += edit.text.chars().count() as isize - edit.range.len() as isize;
                 edits.push(edit);
             }
-            after.push(Sel::cursor(start + caret));
+            after.push(Sel::cursor((start as isize + caret) as usize));
         }
         if edits.is_empty() {
             self.sels = normalized(after);
@@ -1005,16 +1238,53 @@ impl Editor {
         }
     }
 
+    /// For a closing bracket typed on a line holding only indentation before the cursor: the edit that puts it one
+    /// level further out.
+    fn outdented(&self, sel: Sel, c: char) -> Option<Edit> {
+        if !sel.is_empty() || !matches!(c, '}' | ')' | ']') {
+            return None;
+        }
+        let line = self.line_of(sel.head);
+        let start = self.line_start(line);
+        let before = self.slice(start..sel.head);
+        if before.is_empty() || !before.chars().all(|ch| ch == ' ' || ch == '\t') {
+            return None;
+        }
+        let width = if before.starts_with('\t') {
+            1
+        } else {
+            self.options.tab_size.max(1)
+        };
+        let keep: String = before.chars().take(before.chars().count().saturating_sub(width)).collect();
+        Some(Edit {
+            range: start..sel.head,
+            text: format!("{keep}{c}"),
+        })
+    }
+
     fn enter(&mut self) -> bool {
         let newline = if faults::on("newline-lf") {
             "\n"
         } else {
             self.newline
         };
+        let unit = if faults::on("indent-none") {
+            String::new()
+        } else {
+            self.indent_unit()
+        };
+        let colon_opens = self.language.colon_opens_block();
         self.each_cursor_edit(Kind::Other, |ed, sel| {
-            let indent = ed.indent_of(ed.line_of(sel.start()));
+            let line = ed.line_of(sel.start());
+            let indent = ed.indent_of(line);
             let indent: String = indent.chars().take(ed.column(sel.start())).collect();
-            let text = format!("{newline}{indent}");
+            // One level more after a line that opens a block: a bracket, or a colon in Python and YAML.
+            let before = ed.slice(ed.line_start(line)..sel.start());
+            let before = before.trim_end();
+            let opens = before.ends_with(['{', '(', '['])
+                || (colon_opens && before.ends_with(':'));
+            let extra = if opens { unit.as_str() } else { "" };
+            let text = format!("{newline}{indent}{extra}");
             let caret = text.chars().count();
             (sel.start()..sel.end(), text, caret)
         })

@@ -1,4 +1,4 @@
-//! The Settings window: a dialog over the main window with a header holding the section switcher (the seven pages),
+//! The Settings window: a dialog over the main window with a header holding the section switcher (the eight pages),
 //! a body of setting cards that scrolls, and an error banner at its foot while the settings file has a problem.
 //!
 //! Each page is a module of its own under `settings/pages/` and only says which rows it has ([`Row`]): a title, a
@@ -23,7 +23,7 @@ use std::{
 };
 
 use boltty_state::{
-    config::Config,
+    config::{Config, DefaultValue, SettingDefault, default_of},
     keys::{Chord, Key},
     settings::Settings,
     themes::{Appearance, Colors},
@@ -47,9 +47,14 @@ use crate::{
 pub const SCREEN: &str = "settings";
 /// The section switcher's segments, in the record's group `settings-pages`.
 const PAGES_GROUP: Group = Group::vertical("settings-pages");
-/// Control ids of the title bar's Close and the footer's Open settings file.
+/// Control ids of the title bar's Close, the footer's Open settings file and the title bar's Reset page to defaults.
 const CLOSE_ID: u32 = 2;
 const OPEN_FILE_ID: u32 = 3;
+pub const RESET_PAGE_ID: u32 = 4;
+/// The record's group of Reset page to defaults.
+const PAGE_GROUP: Group = Group::horizontal("settings-page");
+/// A row's Reset to default takes this place among the row's option ids.
+const RESET_PLACE: u32 = 9;
 
 /// The record id of the control of row `row` on the page shown (a menu button opens its menu under it).
 pub fn row_control_id(row: usize) -> u32 {
@@ -118,7 +123,7 @@ pub type Parse = fn(&str) -> Result<Value, String>;
 /// What a row writes for the value its control chose, when that is more than its own key set to the value.
 pub type Writes = Rc<dyn Fn(&Value) -> Changes>;
 
-/// The seven pages, in the switcher's order.
+/// The pages, in the section list's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
@@ -126,20 +131,31 @@ pub enum Page {
     Terminal,
     Editor,
     Agents,
+    AiHelp,
     History,
     Keys,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; 8] = [
         Page::General,
         Page::Appearance,
         Page::Terminal,
         Page::Editor,
         Page::Agents,
+        Page::AiHelp,
         Page::History,
         Page::Keys,
     ];
+
+    /// The pages the section list shows: Post-AI mode leaves out AI help (the planted `postai-ai-page` fault keeps
+    /// it).
+    pub fn shown(post_ai: bool, faults: Faults) -> Vec<Page> {
+        Page::ALL
+            .into_iter()
+            .filter(|page| *page != Page::AiHelp || !post_ai || faults.postai_ai_page())
+            .collect()
+    }
 
     /// The page's name: the switcher's segment and the record's `page`.
     pub fn label(self) -> &'static str {
@@ -149,6 +165,7 @@ impl Page {
             Page::Terminal => "Terminal",
             Page::Editor => "Editor",
             Page::Agents => "Agents",
+            Page::AiHelp => "AI help",
             Page::History => "History",
             Page::Keys => "Keys",
         }
@@ -162,6 +179,7 @@ impl Page {
             Page::Terminal => Icon::Terminal,
             Page::Editor => Icon::Edit,
             Page::Agents => Icon::Agent,
+            Page::AiHelp => Icon::Message,
             Page::History => Icon::Clock,
             Page::Keys => Icon::Keyboard,
         }
@@ -175,6 +193,7 @@ impl Page {
             Page::Terminal => pages::terminal::rows(context),
             Page::Editor => pages::editor::rows(context),
             Page::Agents => pages::agents::rows(context),
+            Page::AiHelp => pages::ai_help::rows(context),
             Page::History => pages::history::rows(context),
             Page::Keys => pages::keys::rows(context),
         }
@@ -200,6 +219,22 @@ pub struct PageContext<'a> {
     pub sheet: Option<&'a Sheet>,
     /// The planted faults the pages' rows carry out.
     pub faults: Faults,
+    /// The AI help page's own state: the model editor and what it found out.
+    pub ai: &'a AiPage,
+}
+
+/// What the AI help page shows beside the settings: the model whose editor is open in place, and what Change and
+/// Test connection found out for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AiPage {
+    /// The place in `ai_models` of the model whose editor is open.
+    pub editing: Option<usize>,
+    /// The editor's Key field shows (after Change).
+    pub key_field: bool,
+    /// Whether the keyring holds the edited model's key, once the session server has said.
+    pub key_stored: Option<bool>,
+    /// Test connection's result: the words shown, and the model ids the server listed when it answered.
+    pub test: Option<(String, Option<Vec<String>>)>,
 }
 
 /// What a theme file sheet does when its Apply is clicked.
@@ -240,6 +275,16 @@ pub enum ButtonAction {
     Apply,
     /// Closes the open sheet.
     Cancel,
+    /// Opens the AI help model editor for the model at this place in `ai_models`, closing any other.
+    EditModel(usize),
+    /// Adds a model to `ai_models` and opens its editor.
+    AddModel,
+    /// Shows the model editor's Key field.
+    ChangeKey,
+    /// Asks the edited model's server for its models.
+    TestConnection,
+    /// Closes the model editor.
+    DoneEditing,
 }
 
 /// One row of a list: what it shows and the value choosing it stores.
@@ -274,8 +319,18 @@ pub struct Row {
     pub reset: Option<Changes>,
     /// The field is one of the open theme file sheet's, by place: its text is kept for Apply, not written.
     pub sheet_field: Option<usize>,
-    /// A landmark over the row with fields of its own (an agent tool's `agent-tool-row`): name, index, fields.
-    pub landmark: Option<(&'static str, u32, serde_json::Map<String, Value>)>,
+    /// Landmarks over the row with fields of their own (an agent tool's `agent-tool-row`): name, index, fields.
+    pub landmarks: Vec<(&'static str, u32, serde_json::Map<String, Value>)>,
+    /// The row shows the user's own data (an agent tool, an AI help model or choice): it has no default, so no
+    /// Reset, and Reset page to defaults leaves it alone.
+    pub user_data: bool,
+    /// A field's least and most value: typed text outside them is not stored, and the field keeps the setting.
+    pub range: Option<(u64, u64)>,
+    /// The field takes a secret (a model's key): its text is never shown, written or recorded; Enter hands it to
+    /// the window ([`SettingsWindow::take_secret`]).
+    pub secret: bool,
+    /// A field's width, where it is not the Settings field width.
+    pub field_width: Option<f32>,
 }
 
 /// A row's control, with its value now.
@@ -312,8 +367,13 @@ pub enum RowControl {
     Buttons(Vec<(SharedString, ButtonAction)>),
     /// A button showing the setting's value that opens a menu of the values to choose from (the terminal font).
     Menu { text: SharedString },
-    /// A whole number with − and + beside it, a step of one at a time, kept within `min..=max`.
-    Stepper { value: f32, min: f32, max: f32 },
+    /// A number with − and + beside it, `step` at a time, kept within `min..=max`.
+    Stepper {
+        value: f32,
+        min: f32,
+        max: f32,
+        step: f32,
+    },
 }
 
 // The constructors and parsers below are the pages' kit; each page uses the ones its rows need.
@@ -337,7 +397,11 @@ impl Row {
             swatch: None,
             reset: None,
             sheet_field: None,
-            landmark: None,
+            landmarks: Vec::new(),
+            user_data: false,
+            range: None,
+            secret: false,
+            field_width: None,
         }
     }
 
@@ -392,8 +456,46 @@ impl Row {
                 value,
                 min: range.0,
                 max: range.1,
+                step: 1.0,
             },
         )
+    }
+
+    /// A stepper's step, where it is not one.
+    #[must_use]
+    pub fn step(mut self, by: f32) -> Self {
+        if let RowControl::Stepper { step, .. } = &mut self.control {
+            *step = by;
+        }
+        self
+    }
+
+    /// The row shows the user's own data: no default, no Reset.
+    #[must_use]
+    pub fn user_data(mut self) -> Self {
+        self.user_data = true;
+        self
+    }
+
+    /// A field's least and most value.
+    #[must_use]
+    pub fn within(mut self, least: u64, most: u64) -> Self {
+        self.range = Some((least, most));
+        self
+    }
+
+    /// The field takes a secret, never shown, written or recorded.
+    #[must_use]
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    /// A field's width.
+    #[must_use]
+    pub fn field_width(mut self, width: f32) -> Self {
+        self.field_width = Some(width);
+        self
     }
 
     /// The record's group for the row's controls.
@@ -510,7 +612,7 @@ impl Row {
     /// The row carries the landmark `name` (index `index`) with these fields, measured over the whole row.
     #[must_use]
     pub fn landmark(mut self, name: &'static str, index: u32, fields: serde_json::Map<String, Value>) -> Self {
-        self.landmark = Some((name, index, fields));
+        self.landmarks.push((name, index, fields));
         self
     }
 
@@ -543,6 +645,111 @@ impl Row {
             None => vec![(self.key, Some(value))],
         }
     }
+
+    /// The value the row shows, as text: `on` or `off` for a switch, the number, the option's or the menu's words.
+    /// A secret shows nothing.
+    pub fn value_text(&self) -> String {
+        match &self.control {
+            RowControl::Switch { on } => if *on { "on" } else { "off" }.to_owned(),
+            RowControl::Segments { options, chosen } => chosen
+                .and_then(|chosen| options.get(chosen))
+                .map(|(text, _)| text.to_string())
+                .unwrap_or_default(),
+            RowControl::Field { .. } if self.secret => String::new(),
+            RowControl::Field { text, .. } => text.clone(),
+            RowControl::Slider { value, .. } => format!("{value}"),
+            RowControl::Menu { text } => text.to_string(),
+            RowControl::Stepper { value, .. } => number_text(*value),
+            RowControl::List { items, .. } => items
+                .iter()
+                .find(|item| item.checked)
+                .map(|item| item.label.to_string())
+                .unwrap_or_default(),
+            RowControl::Keys(_) | RowControl::Buttons(_) => String::new(),
+        }
+    }
+
+    /// The value the row shows as the settings file stores it, where it has one.
+    fn value(&self) -> Option<Value> {
+        match &self.control {
+            RowControl::Switch { on } => Some(json!(on)),
+            RowControl::Segments { options, chosen } => chosen
+                .and_then(|chosen| options.get(chosen))
+                .map(|(_, value)| value.clone()),
+            RowControl::Field { text, parse } => parse(text).ok(),
+            RowControl::Slider { value, .. } => Some(json!(value)),
+            RowControl::Menu { text } => Some(json!(text.to_string())),
+            // A whole number is stored whole (50, not 50.0), as the settings file holds it.
+            RowControl::Stepper { value, .. } if value.fract() == 0.0 => Some(json!(*value as i64)),
+            RowControl::Stepper { value, .. } => Some(json!(f64::from(*value))),
+            RowControl::List { items, .. } => items
+                .iter()
+                .find(|item| item.checked)
+                .map(|item| item.value.clone()),
+            RowControl::Keys(_) | RowControl::Buttons(_) => None,
+        }
+    }
+
+    /// Whether the row has a default to go back to: a setting of its own that can be changed now, not the user's
+    /// data, a secret, a colour token (which has its own Reset) or a theme sheet's field.
+    fn resettable(&self) -> bool {
+        !self.key.is_empty()
+            && !self.user_data
+            && !self.secret
+            && self.enabled
+            && self.reset.is_none()
+            && self.swatch.is_none()
+            && self.sheet_field.is_none()
+            && !matches!(self.control, RowControl::Keys(_) | RowControl::Buttons(_))
+    }
+
+    /// The value `value` (as the file stores it) shown as this row shows its own: the option's or the list item's
+    /// words, `on` or `off`, the number. A default left out of the file (null) shows as the list's first item, the
+    /// one that follows the window theme.
+    fn shown_for(&self, value: &Value) -> String {
+        match &self.control {
+            RowControl::Switch { .. } => {
+                if value.as_bool() == Some(true) { "on" } else { "off" }.to_owned()
+            }
+            RowControl::Segments { options, .. } => options
+                .iter()
+                .find(|(_, option)| same(option, value))
+                .map(|(text, _)| text.to_string())
+                .unwrap_or_default(),
+            RowControl::List { items, .. } if value.is_null() => {
+                items.first().map(|item| item.label.to_string()).unwrap_or_default()
+            }
+            RowControl::List { items, .. } => items
+                .iter()
+                .find(|item| same(&item.value, value))
+                .map(|item| item.label.to_string())
+                .unwrap_or_else(|| value.as_str().unwrap_or_default().to_owned()),
+            _ => match value {
+                Value::String(text) => text.clone(),
+                Value::Number(number) => number.as_f64().map_or_else(String::new, |n| number_text(n as f32)),
+                other => other.to_string(),
+            },
+        }
+    }
+}
+
+/// Two stored values are the same setting: numbers by their value (16 and 16.0 alike), anything else exactly.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => (a - b).abs() < 1e-6,
+        _ => a == b,
+    }
+}
+
+/// A row's default, from `config::DEFAULTS`: the table's entry, and the default as the row shows it.
+pub type RowDefault = (&'static SettingDefault, String);
+
+/// What a reset writes: the setting's keys taken out of the file, so a later Boltty with a new default gives it.
+fn reset_changes(setting: &SettingDefault) -> Changes {
+    std::iter::once(setting.key)
+        .chain(setting.also.iter().copied())
+        .map(|key| (key, None))
+        .collect()
 }
 
 /// A field's text as a whole number of at least zero.
@@ -622,8 +829,13 @@ pub enum Request {
     Close,
     /// Open settings file: the settings file in an editor pane.
     OpenFile,
-    /// A click on the menu button of row `row`: the window opens the menu of its values (the terminal fonts).
+    /// A click on the menu button of row `row`: the window opens the menu of its values (the terminal fonts, AI
+    /// help's models).
     Menu(usize),
+    /// Reset to default on row `row`.
+    ResetRow(usize),
+    /// Reset page to defaults: the window asks first (the popover `reset-confirm`).
+    ResetPage,
 }
 
 /// How a control's action reaches the window that holds Settings.
@@ -692,6 +904,14 @@ pub struct SettingsWindow {
     previewing: bool,
     sheet: Option<Sheet>,
     faults: Faults,
+    /// The AI help page's model editor and what it found out.
+    ai: AiPage,
+    /// A secret typed into a secret field and committed, for the window to put in the keyring.
+    secret: Option<String>,
+    /// The rows' own landmarks drawn last frame, written absent when this frame draws none of them.
+    marks: Vec<(&'static str, u32)>,
+    /// The model editor has just opened: the body scrolls it into view once a frame has laid its rows out.
+    reveal_editor: bool,
 }
 
 impl SettingsWindow {
@@ -727,6 +947,10 @@ impl SettingsWindow {
             previewing: false,
             sheet: None,
             faults: Faults::default(),
+            ai: AiPage::default(),
+            secret: None,
+            marks: Vec::new(),
+            reveal_editor: false,
         }
         .with_set_keys()
     }
@@ -735,6 +959,150 @@ impl SettingsWindow {
     pub fn set_themes(&mut self, themes: ThemeLists, colors: Colors) {
         self.themes = themes;
         self.theme_colors = colors;
+    }
+
+    /// The page shown.
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    /// The AI help page's model editor state, for the window to open, close and fill it.
+    pub fn ai_page(&mut self) -> &mut AiPage {
+        &mut self.ai
+    }
+
+    /// The model editor has opened: it is scrolled into view, its model's row through its last row.
+    pub fn reveal_editor(&mut self) {
+        self.reveal_editor = true;
+    }
+
+    /// Scrolls the model editor into view, from the boxes of a frame that laid it out; until one has, asks for
+    /// another frame. An editor taller than the body shows from its model's row down.
+    fn reveal(&mut self, window: &mut Window) {
+        let rows = self.rows();
+        let editor: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.record_group == Some(pages::ai_help::EDITOR_GROUP))
+            .map(|(index, _)| index)
+            .collect();
+        let (Some(&first), Some(&last)) = (editor.first(), editor.last()) else {
+            self.reveal_editor = false;
+            return;
+        };
+        let boxes = self.row_boxes.borrow().clone();
+        let (Some(body), true) = (self.body.get(), boxes.len() == rows.len()) else {
+            window.request_animation_frame();
+            return;
+        };
+        let (Some(Some(top)), Some(Some(bottom))) = (boxes.get(first.saturating_sub(1)), boxes.get(last)) else {
+            window.request_animation_frame();
+            return;
+        };
+        let top = f32::from(top.origin.y);
+        let bottom = f32::from(bottom.origin.y + bottom.size.height);
+        let body_top = f32::from(body.origin.y);
+        let body_bottom = body_top + f32::from(body.size.height);
+        let delta = if top < body_top || bottom - top > body_bottom - body_top {
+            top - body_top
+        } else if bottom > body_bottom {
+            bottom - body_bottom
+        } else {
+            0.0
+        };
+        self.scroll = self.clamped(self.scroll + delta, window.scale_factor());
+        self.reveal_editor = false;
+        window.request_animation_frame();
+    }
+
+    /// A secret committed in a secret field (a model's key), once: the window puts it in the keyring.
+    pub fn take_secret(&mut self) -> Option<String> {
+        self.secret.take()
+    }
+
+    /// The config key of row `row` of the page shown.
+    pub fn row_key(&self, row: usize) -> Option<&'static str> {
+        self.rows().get(row).map(|row| row.key)
+    }
+
+    /// Whether `row` differs from Boltty's default, with the default: None for a row with no entry in
+    /// `config::DEFAULTS` (the user's own data, a colour token, a key binding). A default left out of the file
+    /// (`DefaultValue::Unset`) is changed while the file sets the key.
+    fn changed(&self, row: &Row) -> Option<(bool, RowDefault)> {
+        if !row.resettable() {
+            return None;
+        }
+        let setting = default_of(row.key)?;
+        let default = setting.default.json();
+        let changed = if setting.default == DefaultValue::Unset {
+            self.set_keys.iter().any(|key| key == setting.key)
+        } else {
+            row.value().is_none_or(|value| !same(&value, &default))
+        };
+        Some((changed, (setting, row.shown_for(&default))))
+    }
+
+    /// Reset to default on row `row`: the setting's keys taken out of the file. The planted `reset-keeps-value`
+    /// fault writes the value shown instead.
+    pub fn reset_row(&self, row: usize) -> Option<Changes> {
+        let rows = self.rows();
+        let row = rows.get(row)?;
+        let (_, (setting, _)) = self.changed(row)?;
+        if self.faults.reset_keeps_value() {
+            return Some(vec![(row.key, row.value())]);
+        }
+        Some(reset_changes(setting))
+    }
+
+    /// Reset page to defaults: one line per changed row (its name, its value now and its default, as shown), and
+    /// the settings it writes, the keys of every setting on the page taken out of the file. The user's own data
+    /// stays (the planted `page-reset-clears-models` fault takes it out too).
+    pub fn page_reset(&self) -> (Vec<(String, String, String)>, Changes) {
+        let mut lines = Vec::new();
+        let mut changes: Changes = Vec::new();
+        let add = |change: (&'static str, Option<Value>), changes: &mut Changes| {
+            if !changes.iter().any(|(key, _)| *key == change.0) {
+                changes.push(change);
+            }
+        };
+        for row in self.rows() {
+            if let Some((changed, (setting, shown))) = self.changed(&row) {
+                if changed {
+                    lines.push((row.label.to_string(), row.value_text(), shown));
+                }
+                for change in reset_changes(setting) {
+                    add(change, &mut changes);
+                }
+            } else if row.user_data && !row.key.is_empty() && self.faults.page_reset_clears_models() {
+                add((row.key, None), &mut changes);
+            }
+        }
+        if self.faults.page_reset_clears_models() {
+            let data: &[&'static str] = match self.page {
+                Page::AiHelp => &["ai_models", "ai_default", "ai_ask_model", "ai_panel_model"],
+                Page::Editor => &["language_servers"],
+                Page::Agents => &["agents"],
+                _ => &[],
+            };
+            for key in data {
+                add((key, None), &mut changes);
+            }
+        }
+        if self.faults.reset_page_all() {
+            for setting in boltty_state::config::DEFAULTS {
+                for change in reset_changes(setting) {
+                    add(change, &mut changes);
+                }
+            }
+        }
+        (lines, changes)
+    }
+
+    /// Whether any row of the page shown differs from its default (Reset page to defaults shows then).
+    fn page_changed(&self) -> bool {
+        self.rows()
+            .iter()
+            .any(|row| self.changed(row).is_some_and(|(changed, _)| changed))
     }
 
     /// The planted faults the rows carry out.
@@ -838,6 +1206,13 @@ impl SettingsWindow {
     pub fn set_post_ai(&mut self, applied: bool, locked: bool) {
         self.post_ai = applied;
         self.post_ai_locked = locked;
+        // AI help goes from the section list; Settings showing it moves to General.
+        if !Page::shown(applied, self.faults).contains(&self.page) {
+            self.page = Page::General;
+            self.scroll = 0.0;
+            self.edit = None;
+            self.ai = AiPage::default();
+        }
     }
 
     /// Whether the server holds Post-AI on until it restarts.
@@ -902,6 +1277,7 @@ impl SettingsWindow {
             highlight: self.cursor.filter(|_| self.previewing),
             sheet: self.sheet.as_ref(),
             faults: self.faults,
+            ai: &self.ai,
         })
     }
 
@@ -968,6 +1344,7 @@ impl SettingsWindow {
         self.page = page;
         self.scroll = 0.0;
         self.edit = None;
+        self.ai = AiPage::default();
         // A field of the page left behind may hold the keyboard; the panel takes it back.
         if self.fields.iter().any(|field| field.is_focused(window)) {
             window.focus(&self.focus, cx);
@@ -1035,11 +1412,27 @@ impl SettingsWindow {
             }
             return None;
         }
+        // A secret is handed to the window for the keyring, never written to the file.
+        if row.secret {
+            if !edit.text.is_empty() {
+                self.secret = Some(edit.text);
+            }
+            return None;
+        }
         if *text == edit.text {
             return None;
         }
         match parse(&edit.text) {
-            Ok(value) => Some(row.changes(value)),
+            Ok(value) => {
+                // Out of range, nothing is stored and the field shows the setting again.
+                if let Some((least, most)) = row.range
+                    && !value.as_u64().is_some_and(|number| (least..=most).contains(&number))
+                {
+                    self.problem = Some(format!("{}: from {least} to {most}", row.label));
+                    return None;
+                }
+                Some(row.changes(value))
+            }
             Err(why) => {
                 self.problem = Some(format!("{}: {why}", row.label));
                 None
@@ -1105,6 +1498,21 @@ impl SettingsWindow {
                     kit.focus_first_control(window, cx);
                 }
                 self.scroll_to_focus(kit, window);
+                return KeyOutcome::Taken;
+            }
+            // Ctrl+Page Down and Ctrl+Page Up open the next and the previous page of the section list.
+            Key::PageDown | Key::PageUp if chord.mods.ctrl && !chord.mods.alt && !chord.mods.shift => {
+                let pages = Page::shown(self.post_ai, self.faults);
+                if let Some(at) = pages.iter().position(|page| *page == self.page) {
+                    let next = if chord.key == Key::PageDown {
+                        pages.get(at + 1)
+                    } else {
+                        at.checked_sub(1).and_then(|before| pages.get(before))
+                    };
+                    if let Some(next) = next {
+                        self.show_page(*next, window, cx);
+                    }
+                }
                 return KeyOutcome::Taken;
             }
             _ => {}
@@ -1302,6 +1710,9 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        if self.open && self.reveal_editor {
+            self.reveal(window);
+        }
         let record = kit.record().clone();
         record.landmark_absent("error-banner", 0);
         record.set_landmark_text("error-banner", 0, String::new());
@@ -1322,10 +1733,13 @@ impl SettingsWindow {
                 "settings-row",
                 "settings-row-title",
                 "settings-row-description",
-                "agent-tool-row",
             ] {
                 record.landmark_absent(name, index);
             }
+        }
+        // The rows' own landmarks (an agent tool's row, AI help's models, key state and test result).
+        for (name, index) in std::mem::take(&mut self.marks) {
+            record.landmark_absent(name, index);
         }
         for index in 0..drawn.labels {
             record.landmark_absent("settings-group-label", index);
@@ -1498,11 +1912,10 @@ impl SettingsWindow {
                     .child("Settings")
                     .child(record.landmark_with_text("settings-nav-heading", 0, "Settings".into())),
             );
-        let shown = if self.faults.nav_drops_page() {
-            &Page::ALL[..Page::ALL.len() - 1]
-        } else {
-            &Page::ALL[..]
-        };
+        let mut shown = Page::shown(self.post_ai, self.faults);
+        if self.faults.nav_drops_page() {
+            shown.pop();
+        }
         for (index, page) in shown.iter().copied().enumerate() {
             let host = Rc::clone(host);
             let item = Control::new(Kind::ListRow, FIRST_PAGE_ID + index as u32, page.label())
@@ -1571,6 +1984,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        let reset_host = Rc::clone(host);
         let host = Rc::clone(host);
         let dead = self.faults.close_button_dead();
         let close = Control::new(Kind::IconButton, CLOSE_ID, "Close")
@@ -1594,9 +2008,19 @@ impl SettingsWindow {
                 kit.record()
                     .landmark_with_text("settings-title", 0, self.page.label().into()),
             );
+        // Reset page to defaults, while anything on the page differs from its default.
+        let reset = self.page_changed().then(|| {
+            let host = reset_host;
+            let button = Control::new(Kind::ButtonSmall, RESET_PAGE_ID, "Reset page to defaults")
+                .group(PAGE_GROUP)
+                .tooltip("Put every setting on this page back to Boltty's default")
+                .on_click(move |window, cx| host(Request::ResetPage, window, cx));
+            kit.build(SCREEN, button, window, cx)
+        });
         let face = div()
             .flex()
             .items_center()
+            .gap(px(t::SPACE_4))
             .h(px(t::SETTINGS_HEADER_HEIGHT))
             .pl(px(t::SETTINGS_PADDING_SIDE))
             .pr(px(t::SPACE_8))
@@ -1604,6 +2028,7 @@ impl SettingsWindow {
             .border_color(paint(colors.border, 1.0))
             .bg(paint(colors.background, 1.0))
             .child(title)
+            .children(reset)
             .child(kit.build(SCREEN, close, window, cx));
         // Measured from a wrapper with no edge, so the box holds the bottom divider too.
         div()
@@ -1644,7 +2069,9 @@ impl SettingsWindow {
             ..Drawn::default()
         };
         let dividers = !self.faults.rows_no_dividers();
+        let mut marks = Vec::new();
         for (index, row) in rows.iter().enumerate() {
+            marks.extend(row.landmarks.iter().map(|(name, mark, _)| (*name, *mark)));
             if let Some(group) = row.group {
                 let gap = if index == 0 {
                     0.0
@@ -1676,9 +2103,11 @@ impl SettingsWindow {
                 );
                 drawn.dividers += 1;
             }
-            column = column.child(self.row_element(index, row, kit, colors, host, window, cx));
+            let state = self.changed(row);
+            column = column.child(self.row_element(index, row, state, kit, colors, host, window, cx));
         }
         self.drawn = drawn;
+        self.marks = marks;
         let height = Rc::clone(&self.content_height);
         let column = column.child(
             canvas(
@@ -1723,6 +2152,7 @@ impl SettingsWindow {
         &self,
         index: usize,
         row: &Row,
+        state: Option<(bool, RowDefault)>,
         kit: &Kit,
         colors: &Colors,
         host: &Host,
@@ -1731,6 +2161,47 @@ impl SettingsWindow {
     ) -> AnyElement {
         let record = kit.record();
         let place = index as u32;
+        let changed = state.as_ref().is_some_and(|(changed, _)| *changed);
+        // The row's landmark says what it shows, and whether that is Boltty's default.
+        let mut fields = serde_json::Map::new();
+        fields.insert("key".into(), json!(row.key));
+        fields.insert("value".into(), json!(row.value_text()));
+        fields.insert("changed".into(), json!(changed));
+        // The table's default for the row's key, also while the row cannot be reset (locked in Post-AI mode).
+        fields.insert(
+            "default".into(),
+            default_of(row.key)
+                .filter(|_| !row.user_data)
+                .map_or(Value::Null, |setting| setting.default.json()),
+        );
+        // Reset to default on a changed row (on every row with a default under the planted fault), its tooltip
+        // naming the default as the row shows it.
+        let reset = state
+            .as_ref()
+            .filter(|(changed, _)| *changed || self.faults.reset_shown_at_default())
+            .map(|(_, default)| {
+                let host = Rc::clone(host);
+                let button = Control::new(
+                    Kind::ButtonSmall,
+                    FIRST_OPTION_ID + OPTIONS_PER_ROW * place + RESET_PLACE,
+                    "Reset to default",
+                )
+                .group(Group::horizontal(row_group(row.key)))
+                .tooltip(format!("Reset to default: {}", default.1))
+                .scrolls()
+                .on_click(move |window, cx| host(Request::ResetRow(index), window, cx));
+                kit.build(SCREEN, button, window, cx)
+            });
+        // The dot before a changed row's title, out in the row's left padding so the words do not move.
+        let dot = changed.then(|| {
+            div()
+                .absolute()
+                .left(px(-t::SPACE_12))
+                .top(px((t::TEXT_TITLE * t::INTER_LINE_SPAN - 6.0) / 2.0))
+                .size(px(6.0))
+                .rounded(px(3.0))
+                .bg(paint(colors.ring, 1.0))
+        });
         let description = div()
             .relative()
             .mt(px(t::SETTINGS_TITLE_GAP))
@@ -1749,6 +2220,7 @@ impl SettingsWindow {
             description
         };
         let words = div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -1766,7 +2238,8 @@ impl SettingsWindow {
                     .child(row.label.clone())
                     .child(record.landmark("settings-row-title", place)),
             )
-            .child(description);
+            .child(description)
+            .children(dot);
         let stacked = matches!(row.control, RowControl::List { .. });
         let face = div().relative().flex();
         let face = if stacked {
@@ -1779,11 +2252,15 @@ impl SettingsWindow {
             .min_h(px(t::SETTINGS_ROW_MIN_HEIGHT))
             .py(px(t::SETTINGS_ROW_PADDING_Y))
             .child(words)
+            // Reset sits before the control, so the control keeps its place when Reset comes and goes: a second
+            // click on a stepper's + after the first must not land on Reset.
+            .children(reset)
             .child(self.control(index, row, kit, colors, host, window, cx))
-            .child(record.landmark("settings-row", place))
+            .child(record.landmark_with_fields("settings-row", place, fields))
             .children(
-                row.landmark
-                    .clone()
+                row.landmarks
+                    .iter()
+                    .cloned()
                     .map(|(name, index, fields)| record.landmark_with_fields(name, index, fields)),
             )
             .child({
@@ -1823,10 +2300,14 @@ impl SettingsWindow {
                 let host = Rc::clone(host);
                 let changes = row.changes(json!(!on));
                 let enabled = row.enabled;
-                let switch = Control::new(Kind::Switch, id, label)
+                let mut switch = Control::new(Kind::Switch, id, label)
                     .checked(*on)
                     .enabled(enabled)
-                    .scrolls()
+                    .scrolls();
+                if !row.key.is_empty() {
+                    switch = switch.group(Group::horizontal(row_group(row.key)));
+                }
+                let switch = switch
                     .on_click(move |window, cx| {
                         if enabled {
                             host(Request::Store(changes.clone()), window, cx);
@@ -1866,20 +2347,35 @@ impl SettingsWindow {
             RowControl::Field { text, .. } => {
                 let focus = self.fields[index].clone();
                 let editing = self.edit.as_ref().filter(|edit| edit.row == index);
-                let shown = editing.map_or(text.as_str(), |edit| edit.text.as_str());
+                let typed = editing.map_or(text.as_str(), |edit| edit.text.as_str());
+                // A secret is drawn as dots and recorded as dots (the planted fault records what was typed).
+                let dots = "\u{2022}".repeat(typed.chars().count());
+                let shown = if row.secret { dots.as_str() } else { typed };
+                let recorded = if row.secret && !self.faults.key_field_records_text() {
+                    dots.as_str()
+                } else {
+                    typed
+                };
                 let selected = editing.is_some_and(|edit| edit.select_all);
                 let typing = focus.is_focused(window);
                 let inside = field_text(shown, selected, typing, colors, window);
                 let field_host = Rc::clone(host);
+                let width = if self.faults.ai_field_120() {
+                    t::SETTINGS_FIELD_WIDTH
+                } else {
+                    row.field_width.unwrap_or(t::SETTINGS_FIELD_WIDTH)
+                };
                 let mut field = Control::new(Kind::Field, id, label)
                     .focus(focus)
-                    .width(t::SETTINGS_FIELD_WIDTH)
-                    .field_text(shown)
+                    .width(width)
+                    .field_text(recorded)
                     .content(inside)
                     .scrolls()
                     .on_click(move |window, cx| field_host(Request::Edit(index), window, cx));
                 if let Some(group) = row.record_group {
                     field = field.group(Group::horizontal(group));
+                } else if !row.key.is_empty() {
+                    field = field.group(Group::horizontal(row_group(row.key)));
                 }
                 // The planted fault `agent-field-out-of-tab-order`: Tab never reaches an agent tool's field.
                 if self.faults.agent_field_out_of_tab_order() && row.key.starts_with("agents.") {
@@ -1949,6 +2445,9 @@ impl SettingsWindow {
                     if action == ButtonAction::Apply {
                         button = button.primary();
                     }
+                    if let Some(group) = row.record_group {
+                        button = button.group(Group::horizontal(group));
+                    }
                     tray = tray.child(kit.build(SCREEN, button, window, cx));
                 }
                 tray.into_any_element()
@@ -1967,15 +2466,21 @@ impl SettingsWindow {
                     .on_click(move |window, cx| host(Request::Menu(index), window, cx));
                 kit.build(SCREEN, opener, window, cx)
             }
-            RowControl::Stepper { value, min, max } => {
+            RowControl::Stepper {
+                value,
+                min,
+                max,
+                step: by,
+            } => {
                 let group = Group::horizontal(row_group(row.key));
                 let unbounded = self.faults.font_stepper_unbounded();
-                // One whole step from the value now: 14.67 steps up to 15, down to 14.
+                // One whole step from the value now: 14.67 steps up to 15, down to 14 (in steps of 10, 47 goes to
+                // 50 and to 40).
                 let step = |up: bool| {
                     let next = if up {
-                        value.floor() + 1.0
+                        ((value / by).floor() + 1.0) * by
                     } else {
-                        value.ceil() - 1.0
+                        ((value / by).ceil() - 1.0) * by
                     };
                     if unbounded {
                         next

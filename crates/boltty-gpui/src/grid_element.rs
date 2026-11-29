@@ -10,7 +10,7 @@ use boltty_core::{
 };
 use gpui::{
     App, Bounds, ContentMask, Context, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Font, FontStyle, FontWeight, GlobalElementId, Hsla,
+    EntityInputHandler, FocusHandle, Font, FontFallbacks, FontStyle, FontWeight, GlobalElementId, Hsla,
     InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, SharedString, StrikethroughStyle,
     Style, TextAlign, TextRun, Window, point, px, relative, rgb_to_hsla, rgba, size,
 };
@@ -80,6 +80,10 @@ pub struct TextSettings {
     /// The cell's width as a multiple of the font's advance (the config's `cell_width_scale`): wider cells space
     /// the letters out, as in Ptyxis.
     pub width_scale: f32,
+    /// Faces tried, in order, for a character the family lacks (the system monospace, symbol fonts).
+    pub fallbacks: Arc<Vec<String>>,
+    /// Whether a character no face of the list has is looked up in fontconfig (`font_fallback::family_for`).
+    pub glyph_fallback: bool,
 }
 
 /// What owns a grid: it takes the keyboard's text through the input handler, and hears the grid's size in cells
@@ -441,7 +445,16 @@ impl<V: GridOwner> GridElement<V> {
     }
 
     fn font(&self, bold: bool, italic: bool) -> Font {
-        let mut font = gpui::font(self.text.family.clone());
+        self.font_of(self.text.family.clone(), bold, italic)
+    }
+
+    /// A face of the terminal's style: bold and italic as the cell asks, without ligatures, with the fallback list.
+    fn font_of(&self, family: SharedString, bold: bool, italic: bool) -> Font {
+        let mut font = gpui::font(family);
+        if !self.text.fallbacks.is_empty() {
+            // The list is shared, not copied: a font is made for every run of every frame.
+            font.fallbacks = Some(FontFallbacks(Arc::clone(&self.text.fallbacks)));
+        }
         font.weight = if bold {
             FontWeight::BOLD
         } else {
@@ -475,11 +488,21 @@ impl<V: GridOwner> GridElement<V> {
         let line = window.text_system().shape_line(
             run.text.clone().into(),
             px(self.text.size),
-            &[text_run],
+            std::slice::from_ref(&text_run),
         );
         // Text starts at the cell's exact edge (not snapped): glyphs are drawn at sub-pixel positions, and the
         // gate places each glyph at column x cell width.
         let row_top = self.row_top(m, run.row);
+        // A run whose glyphs all come from the terminal font paints as one line; one that needs another face for
+        // some character paints each character in its own cells, so a face of other widths moves nothing.
+        let primary = self.primary_id(style.bold, style.italic, &text_run.font, window);
+        let all_primary = line
+            .paint_fragments
+            .iter()
+            .all(|fragment| fragment.font_id == primary && fragment.glyphs.iter().all(|glyph| glyph.id.0 != 0));
+        if !all_primary {
+            self.paint_cells(run, &text_run, m, row_top, window, cx);
+        } else {
         let origin = point(
             m.logical(m.origin_x + run.column as f32 * m.cell_width),
             m.logical(row_top),
@@ -493,6 +516,7 @@ impl<V: GridOwner> GridElement<V> {
             window,
             cx,
         );
+        }
         let kind = match style.underline {
             Underline::None => return,
             Underline::Single => glyphs::UnderlineKind::Single,
@@ -524,6 +548,120 @@ impl<V: GridOwner> GridElement<V> {
                 ),
                 colour(run.colour),
             ));
+        }
+    }
+
+    /// The terminal font's id for a style, resolved once per family, fallback list and style rather than for every
+    /// run of every frame.
+    fn primary_id(&self, bold: bool, italic: bool, font: &Font, window: &Window) -> gpui::FontId {
+        type Key = (SharedString, usize, bool, bool);
+        thread_local! {
+            static RESOLVED: std::cell::RefCell<Vec<(Key, gpui::FontId)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let key: Key = (self.text.family.clone(), Arc::as_ptr(&self.text.fallbacks) as usize, bold, italic);
+        RESOLVED.with(|resolved| {
+            if let Some((_, id)) = resolved.borrow().iter().find(|(known, _)| *known == key) {
+                return *id;
+            }
+            let id = window.text_system().resolve_font(font);
+            let mut resolved = resolved.borrow_mut();
+            // A handful of styles per family; an old family's entries go when the list grows past that.
+            if resolved.len() >= 16 {
+                resolved.clear();
+            }
+            resolved.push((key, id));
+            id
+        })
+    }
+
+    /// A run with a character the terminal font lacks, one character (with its combining marks) at a time: each
+    /// from the terminal font when it has it, else from the face fontconfig names for it, shaped to fit its cells
+    /// (two for a wide character) and centred in them. A character no installed face has keeps the terminal font's
+    /// box.
+    fn paint_cells(
+        &self,
+        run: &cells::TextRun,
+        text_run: &TextRun,
+        m: Metrics,
+        row_top: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let faults = crate::control_record::Faults::from_environment();
+        let unscaled = faults.fallback_unscaled();
+        let mut column = run.column;
+        let mut chars = run.text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            let mut cluster = ch.to_string();
+            while let Some(&next) = chars.peek() {
+                if unicode_width::UnicodeWidthChar::width(next) == Some(0) {
+                    cluster.push(next);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let cells = if cells::is_wide(ch) { 2 } else { 1 };
+            let room = cells as f32 * m.cell_width;
+            let shape = |font: Font, size: f32, window: &mut Window| {
+                window.text_system().shape_line(
+                    cluster.clone().into(),
+                    px(size),
+                    &[TextRun { len: cluster.len(), font, ..text_run.clone() }],
+                )
+            };
+            let primary_font = text_run.font.clone();
+            let primary = window.text_system().resolve_font(&primary_font);
+            let mut line = shape(primary_font.clone(), self.text.size, window);
+            let has = line
+                .paint_fragments
+                .iter()
+                .all(|fragment| fragment.font_id == primary && fragment.glyphs.iter().all(|g| g.id.0 != 0));
+            // The glyph's ink, from its left (device px from the pen, at the terminal's size) and how wide it is.
+            let mut ink = (0.0, f32::from(line.width) * m.scale);
+            // The face to draw it with: the first fallback face that has it (the bundled symbols among them), else the
+            // one fontconfig names for it.
+            let style = run.style;
+            let size = px(self.text.size);
+            let found = (!has)
+                .then(|| {
+                    self.text
+                        .fallbacks
+                        .iter()
+                        .map(|family| self.font_of(family.clone().into(), style.bold, style.italic))
+                        .find(|font| {
+                            let id = window.text_system().resolve_font(font);
+                            window.text_system().typographic_bounds(id, size, ch).is_ok()
+                        })
+                        .or_else(|| {
+                            self.text
+                                .glyph_fallback
+                                .then(|| crate::font_fallback::family_for(ch))
+                                .flatten()
+                                .map(|family| self.font_of(family.into(), style.bold, style.italic))
+                        })
+                })
+                .flatten();
+            if let Some(font) = found {
+                let id = window.text_system().resolve_font(&font);
+                ink = match window.text_system().typographic_bounds(id, px(self.text.size), ch) {
+                    // Icons of a Nerd Font reach past their advance: the ink is what has to fit.
+                    Ok(bounds) => (f32::from(bounds.origin.x) * m.scale, f32::from(bounds.size.width) * m.scale),
+                    Err(_) => (0.0, f32::from(shape(font.clone(), self.text.size, window).width) * m.scale),
+                };
+                let mut size = self.text.size;
+                if ink.1 > room && !unscaled {
+                    let fit = room / ink.1;
+                    size *= fit;
+                    ink = (ink.0 * fit, ink.1 * fit);
+                }
+                line = shape(font, size, window);
+            }
+            // Centred in its cells: the ink's left at the room left over halved (the pen sits that far before it).
+            let inset = if unscaled { 0.0 } else { (room - ink.1).max(0.0) / 2.0 - ink.0 };
+            let origin = point(m.logical(m.origin_x + column as f32 * m.cell_width + inset), m.logical(row_top));
+            let _ = line.paint(origin, m.logical(m.line_height), TextAlign::Start, None, window, cx);
+            column += cells;
         }
     }
 

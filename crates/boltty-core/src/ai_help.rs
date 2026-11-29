@@ -180,6 +180,45 @@ fn lookup_key(name: &str, url: &str) -> Lookup {
     })
 }
 
+/// A command's raw output as text for the model: escape sequences (the colours, and the shell's marks and title at
+/// the next prompt) and other control characters left out, carriage returns dropped, empty lines at the end trimmed.
+fn plain_text(output: &str) -> String {
+    let mut out = String::with_capacity(output.len());
+    let mut chars = output.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // CSI: parameters up to a final byte from @ to ~.
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC, DCS, APC, PM, SOS: up to BEL or ST (ESC \\).
+                Some(']' | 'P' | '_' | '^' | 'X') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' {
+                            break;
+                        }
+                        if c == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\n' | '\t' => out.push(c),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    let trimmed = out.trim_end_matches(|c: char| c == '\n' || c == ' ' || c == '\t');
+    trimmed.to_owned()
+}
+
 /// Runs of `*` in a text: the masker's marks, for counting what was hidden.
 fn mask_runs(text: &str) -> usize {
     text.split(|c| c != '*').filter(|run| run.len() >= 4).count()
@@ -188,7 +227,7 @@ fn mask_runs(text: &str) -> usize {
 impl Engine {
     /// The `ai_*` operations of protocol v4. The transport has already refused them to agents.
     pub(super) fn ai_help_request(&self, op: &str, args: &Value) -> Result<Value, CoreError> {
-        if self.post_ai() && !crate::faults::planted("postai-ask") {
+        if self.post_ai() && !crate::faults::planted("postai-ask") && !crate::faults::planted("postai-calls-model") {
             return Err(error("permission_denied", POST_AI));
         }
         match op {
@@ -359,26 +398,40 @@ impl Engine {
         Ok((masked.lines().map(str::to_owned).collect(), hidden))
     }
 
-    /// An attached block's masked output, cut to its last `count` lines, and how many secrets were hidden in it.
-    fn ai_block(&self, tab: &Tab, command_id: &str, count: usize) -> Result<(String, usize), CoreError> {
-        let command = tab.command(command_id)?;
-        let state = command.state.lock().unwrap();
+    /// An attached block's masked command, exit and output (its last `count` lines), with the command as sent and
+    /// how many secrets were hidden. `id` is a block of the pane's shell (its block_id) or a command the API ran.
+    fn ai_block(&self, tab: &Tab, id: &str, count: usize) -> Result<(String, Option<String>, usize), CoreError> {
         let unmasked = crate::faults::planted("ai-block-unmasked");
+        let last = |text: &str| {
+            let lines: Vec<&str> = text.lines().collect();
+            lines[lines.len().saturating_sub(count)..].join("\n")
+        };
+        let raw_block = tab.terminal.lock().unwrap().blocks().0.into_iter().find(|block| block.block_id == id);
+        if let Some(raw) = raw_block {
+            let mut shown = raw.clone();
+            if !unmasked {
+                self.0.1.policy.block(&mut shown, true)?;
+            }
+            let command = shown.command.clone().map(|c| c.trim().to_owned());
+            let exit = shown.exit_code.map_or(String::new(), |code| format!(" (exit {code})"));
+            let text = format!("Command: {}{exit}\nOutput:\n{}", command.clone().unwrap_or_default(), last(&shown.output));
+            let raw_text = format!("{}\n{}", raw.command.clone().unwrap_or_default(), last(&raw.output));
+            return Ok((text.clone(), command, mask_runs(&text).saturating_sub(mask_runs(&raw_text))));
+        }
+        let command = tab.command(id)?;
+        let state = command.state.lock().unwrap();
         if state.masking_failed && !unmasked {
             return Err(error("masking_unavailable", "masking policy unavailable"));
         }
         let text = |bytes: &std::collections::VecDeque<u8>| {
             String::from_utf8_lossy(&bytes.iter().copied().collect::<Vec<u8>>()).into_owned()
         };
-        let raw = text(&state.output);
-        let shown = if unmasked { raw.clone() } else { text(&state.safe) };
+        let raw = plain_text(&text(&state.output));
+        let shown = if unmasked { raw.clone() } else { plain_text(&text(&state.safe)) };
         drop(state);
-        let last = |text: &str| {
-            let lines: Vec<&str> = text.lines().collect();
-            lines[lines.len().saturating_sub(count)..].join("\n")
-        };
         let (raw, shown) = (last(&raw), last(&shown));
-        Ok((shown.clone(), mask_runs(&shown).saturating_sub(mask_runs(&raw))))
+        let text = format!("Output of command {id}:\n{shown}");
+        Ok((text, None, mask_runs(&shown).saturating_sub(mask_runs(&raw))))
     }
 
     fn ai_ask(&self, args: &Value) -> Result<Value, CoreError> {
@@ -428,14 +481,15 @@ impl Engine {
             folder = json!(cwd);
         }
         let mut hidden = question_hidden;
-        let (mut lines_sent, mut block_sent) = (0, Value::Null);
+        let (mut lines_sent, mut block_sent, mut block_command) = (0, Value::Null, Value::Null);
         match args.get("attach") {
-            Some(Value::String(command_id)) => {
-                let (output, found) = self.ai_block(&tab, command_id, number("ai_block_lines") as usize)?;
+            Some(Value::String(id)) => {
+                let (output, command, found) = self.ai_block(&tab, id, number("ai_block_lines") as usize)?;
                 hidden += found;
-                context.push_str(&format!("<terminal_output>\nOutput of command {command_id}:\n{}\n</terminal_output>\n",
+                context.push_str(&format!("<terminal_output>\n{}\n</terminal_output>\n",
                     output.replace("</terminal_output>", "<\\/terminal_output>")));
-                block_sent = json!(command_id);
+                block_sent = json!(id);
+                block_command = json!(command);
             }
             None | Some(Value::Null) => {
                 let count = number("ai_context_lines") as usize;
@@ -477,7 +531,7 @@ impl Engine {
         let mut tab_lock = tab.ai.lock().unwrap();
         tab_lock.cancel();
         let sent = json!({"shell": shell, "folder": folder, "branch": branch, "lines": lines_sent,
-            "block": block_sent, "secrets_hidden": hidden});
+            "block": block_sent, "block_command": block_command, "secrets_hidden": hidden});
         tab_lock.turns.push(Turn { user: true, feature, text: question.clone(), sent, model: None,
             state: "done", error: None });
         tab_lock.turns.push(Turn { user: false, feature, text: String::new(), sent: Value::Null,
@@ -583,5 +637,17 @@ impl Engine {
             conversation.cancel();
             conversation.turns.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_text;
+
+    #[test]
+    fn a_commands_output_loses_the_next_prompts_marks() {
+        let output = "block-39\r\nblock-40\r\n\u{1b}]133;D;0\u{7}\u{1b}]7;file://host/x\u{7}\u{1b}]0;title\u{7}\u{1b}[?2004h\u{1b}]133;A;redraw=1\u{7}\u{1b}]133;B\u{7}\n";
+        assert_eq!(plain_text(output), "block-39\nblock-40");
+        assert_eq!(plain_text("\u{1b}[31mred\u{1b}[0m"), "red");
     }
 }

@@ -16,9 +16,13 @@ Record contract, beside the Settings contract of scripts/settings/gate_settings_
     a switch; ai_context_lines is a stepper (buttons "−" and "+", a step of 10, stopping at 0 and 2000); the other ten
     numbers are fields (kind field, 32 high: Enter stores what was typed when it is inside the range, else the field
     keeps the stored value). A changed row also holds a button "Reset to default".
-  - the page's "Reset page to defaults" is a button in group settings-page, shown while any row is changed; it opens a
-    popover screen "reset-confirm" whose button labelled "Reset" followed by a count ("Reset 3 settings") resets.
-  - each model in the list is a landmark ai-model-row (index in list order, field `name`), with an "Edit" button in
+  - the page's "Reset page to defaults" is a button in group settings-page, in the title bar, shown while any row is
+    changed; it opens a popover screen "reset-confirm" listing one landmark reset-confirm-line per changed row (index in
+    page order; fields row, value and default, as shown) with the buttons "Reset page" and "Cancel" (editor-plan.md
+    13.1). A changed row's settings-row line has `changed` true (its dot), and its Reset to default carries the field
+    `tooltip` "Reset to default: <the default as shown>".
+  - each model in the list is a landmark ai-model-row (index in list order, field `model`: the model's name; a field
+    `name` would overwrite the landmark's own name on its record line), with an "Edit" button in
     group ai-model:<name>; "Add model" is a button in group ai-models.
   - the model editor, opened in place by Edit: its fields are controls kind field in group ai-model-editor, each 280
     wide (Name, Endpoint, and the others the mockup shows); the key's state is the landmark ai-key-state (text "in
@@ -51,7 +55,7 @@ Expected results, fixed before the run (P the fake's port; KEY gate_ai_help.FIXT
                 the row's value is "50", it holds no Reset, and config.xml has no ai_context_lines element.
                 Faults reset-keeps-value, reset-shown-at-default.
   S7 Reset page Recent output 120, First word 120 and Shell and folder off, then Reset page to defaults and its
-                "Reset 3 settings": the rows show 50, 60 and on, no row holds Reset, config.xml has none of the three
+                "Reset page" (its 3 reset-confirm-line landmarks name exactly those rows): the rows show 50, 60 and on, no row holds Reset, config.xml has none of the three
                 keys, and its ai_models, ai_default, ai_ask_model and ai_panel_model elements and the keyring item are
                 byte for byte as before. Fault page-reset-clears-models.
   S8 settings   Between words typed 5: an ask (owner ai_ask, model local-fast) on `stall` fails with exactly "The
@@ -159,9 +163,13 @@ def labels_of(found, group):
 
 
 def find(win, group, label=None, kind=None):
+    """The first control of `group` (with that label and kind, when given) that is in view. The record lists every
+    Settings control at its laid-out place; one scrolled out of the body carries "visible": false and cannot be
+    clicked, so it does not count until the page is scrolled to it."""
     for c in controls(win):
         if (
-            c.get("group") == group
+            c.get("visible", True)
+            and c.get("group") == group
             and (label is None or c.get("label") == label)
             and (kind is None or c["kind"] == kind)
         ):
@@ -204,12 +212,23 @@ def control_of(win, key, label=None, kind=None):
     return scroll_to(win, lambda: find(win, f"row:{key}", label, kind))
 
 
-def open_ai_page(win, page="AI help"):
-    if not win.screen(SCREEN):
+def settings_open(win):
+    """Whether Settings is open: its screen line has controls. The window writes the screen from the first frame, with
+    no controls while Settings is closed, so the line alone says nothing."""
+    return bool(controls(win))
+
+
+def open_settings(win):
+    if not settings_open(win):
         win.key("ctrl+comma")
-        if not kit.wait_for(lambda: win.screen(SCREEN), 3):
+        if not kit.wait_for(lambda: settings_open(win), 3):
             raise Fail("Settings did not open within 3 s of Ctrl+,")
-    item = find(win, "settings-pages", page)
+
+
+def open_ai_page(win, page="AI help"):
+    open_settings(win)
+    # The section list is drawn a moment after the panel: wait for its item rather than read an empty list.
+    item = kit.wait_for(lambda: find(win, "settings-pages", page), 3)
     if item is None:
         raise Fail(f"no {page!r} in the section list (it holds {labels_of(controls(win), 'settings-pages')})")
     win.click_box(item["box"])
@@ -404,8 +423,8 @@ def s4():
 
 def s5():
     with window(post_ai=True) as win:
-        win.key("ctrl+comma")
-        kit.wait_for(lambda: win.screen(SCREEN), 3)
+        open_settings(win)
+        kit.wait_for(lambda: labels_of(controls(win), "settings-pages"), 3)
         pages = labels_of(controls(win), "settings-pages")
         open_ai_page(win, "Agents")
         win.key("ctrl+Next")
@@ -483,11 +502,7 @@ def s7():
         win.click_box(reset["box"])
         confirm = kit.wait_for(
             lambda: next(
-                (
-                    c
-                    for c in (win.screen("reset-confirm") or {}).get("controls", [])
-                    if str(c.get("label", "")).startswith("Reset ")
-                ),
+                (c for c in (win.screen("reset-confirm") or {}).get("controls", []) if c.get("label") == "Reset page"),
                 None,
             ),
             3,
@@ -495,6 +510,8 @@ def s7():
         if confirm is None:
             raise Fail("Reset page to defaults opened no reset-confirm with a Reset button")
         label = confirm.get("label")
+        lines = win.landmark_lines("reset-confirm-line")
+        listed = [lines[i].get("row") for i in sorted(lines) if kit.present(lines[i])]
         win.click_box(confirm["box"])
         time.sleep(0.8)
         values, after = config_values(win)
@@ -504,8 +521,8 @@ def s7():
             shown[key] = line.get("value")
         left = all_reset_buttons(win)
         kept = keyring.lookup(url=f"boltty-ai:{kit.CLOUD}@{win.model_url}", username=kit.CLOUD) == KEY
-        if label != "Reset 3 settings":
-            wrong.append(f"confirm button {label!r}")
+        if label != "Reset page" or listed != ["Shell and folder", "Recent output", "First word"]:
+            wrong.append(f"confirm button {label!r}, its lines {listed}")
         if shown != {"ai_context_lines": "50", "ai_first_word_timeout_s": "60", "ai_send_shell_folder": "on"}:
             wrong.append(f"rows show {shown}")
         if left:

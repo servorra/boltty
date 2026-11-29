@@ -32,6 +32,8 @@ use crate::{
 const INPUT_IDS: u32 = 6000;
 /// The input shows at most this many lines of text; more scroll.
 const MAX_LINES: usize = 8;
+/// The most rows a wrapped input shows: a proposed command of 4096 bytes on a narrow pane.
+const WRAP_ROWS: usize = 64;
 
 /// What a pane's chips show, read from the server once a second.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -98,6 +100,8 @@ impl MainWindow {
             let read = pane.read(cx);
             (read.input_shown()?, read.focus_handle().is_focused(window), read.is_primary())
         };
+        // Before any pane has had the keyboard, the first pane's input speaks for the window (its landmarks).
+        let speaks = primary || (place == 0 && !self.panes.values().any(|(pane, _)| pane.read(cx).is_primary()));
         let chips = self.status.chips.get(id).cloned().unwrap_or_default();
         let dim = if shown.aside.is_some() {
             t::DISABLED_OPACITY
@@ -114,7 +118,10 @@ impl MainWindow {
                 .text_color(paint(self.colors.muted_foreground, dim))
                 .child(aside.text())
                 .into_any_element(),
-            None => self.text_lines(&shown.view, focused && shown.caret, &pane, cx),
+            None => {
+                let wrap = shown.asking.proposed.is_some() && !self.kit.record().faults().input_scrolls_command();
+                self.text_lines(&shown.view, focused && shown.caret, wrap, &pane, cx)
+            }
         };
         let focus_pane = pane.clone();
         let (paste_pane, paste_dead) = (pane.clone(), self.kit.record().faults().middle_click_dead());
@@ -172,10 +179,11 @@ impl MainWindow {
                     )
                     .child(div().flex_1().min_w_0().overflow_hidden().child(line)),
             )
+            .children(self.ask_rows(id, place, &shown, speaks, window, cx))
             .child(Self::measure_bar(&measured));
         // Before any pane has had the keyboard, the first pane's input speaks for the window.
-        let primary = primary || (place == 0 && !self.panes.values().any(|(pane, _)| pane.read(cx).is_primary()));
-        let bar = if primary { bar.child(self.input_landmark(&shown)) } else { bar };
+        let primary = speaks;
+        let bar = if primary { bar.child(self.input_landmark(&shown, &pane, cx)) } else { bar };
         let listed = shown.view.popup.is_some() && shown.aside.is_none();
         self.follow_completion_list(id, listed, focused, &measured, window, cx);
         Some(bar.into_any_element())
@@ -183,7 +191,7 @@ impl MainWindow {
 
     /// The `command-input` landmark of the pane that last had the keyboard (scripts/window-chrome/RECORD.md): whether
     /// the input takes keys, why it steps aside, its text and its ghost text.
-    fn input_landmark(&self, shown: &crate::pane::InputShown) -> AnyElement {
+    fn input_landmark(&self, shown: &crate::pane::InputShown, pane: &Entity<TerminalPane>, cx: &App) -> AnyElement {
         let text: Vec<String> = shown.view.lines.iter().map(|line| line.iter().map(|(ch, _, _)| *ch).collect()).collect();
         let aside = shown.aside.map(|aside| match aside {
             pane_input::Aside::Running => "running",
@@ -197,7 +205,19 @@ impl MainWindow {
         fields.insert("text".into(), serde_json::Value::String(text.join("\n")));
         fields.insert("ghost".into(), serde_json::Value::String(shown.view.ghost.clone()));
         let agent = shown.agent && self.agent_mode_offered();
-        fields.insert("mode".into(), serde_json::Value::String(if agent { "agent" } else { "shell" }.into()));
+        let mode = if shown.ask && self.ask_offered() { "ask" } else if agent { "agent" } else { "shell" };
+        fields.insert("mode".into(), serde_json::Value::String(mode.into()));
+        // The rows as drawn, so a gate sees whether all of a long command is in sight.
+        let wrap = shown.asking.proposed.is_some() && !self.kit.record().faults().input_scrolls_command();
+        let columns = Self::input_columns(pane, cx);
+        let wraps: Vec<serde_json::Value> = input_rows(&shown.view, columns, wrap)
+            .into_iter()
+            .map(|(line, start, end)| {
+                let end = if wrap { end } else { end.min(start.saturating_add(columns)) };
+                serde_json::Value::String(shown.view.lines[line][start..end].iter().map(|(ch, _, _)| *ch).collect())
+            })
+            .collect();
+        fields.insert("wraps".into(), serde_json::Value::Array(wraps));
         div()
             .absolute()
             .inset_0()
@@ -301,17 +321,32 @@ impl MainWindow {
                 });
             row = row.child(self.kit.build(SCREEN, chip, window, cx));
         }
+        let ask = self.ask_offered() && !self.kit.record().faults().ask_segment_missing();
+        if ask && shown.ask {
+            row = row.child(self.ask_chip(id, base + 4, &shown.asking, window, cx));
+        }
         if self.agent_mode_offered() {
-            // Shell | Agent (Y42 B): in Agent mode the input takes an agent's task and Enter starts it.
-            let segments = [(base + 1, "Shell"), (base + 2, "Agent")];
+            // Shell | Agent | Ask (Y42 B, Y52): in Agent mode the input takes an agent's task and Enter starts it; in
+            // Ask it takes a question and Enter asks the model for a command.
+            let mut segments = vec![(base + 1, "Shell"), (base + 2, "Agent")];
+            if ask {
+                segments.push((base + 5, "Ask"));
+            }
             let entity = self.panes.get(id).map(|(entity, ..)| entity.clone());
+            let selected = if shown.ask && ask { 2 } else { usize::from(agent) };
             let switcher = Switcher {
                 group: Group::horizontal("command-mode"),
                 segments: &segments,
-                selected: usize::from(agent),
+                selected,
                 choose: Rc::new(move |index, window, cx: &mut App| {
                     if let Some(entity) = &entity {
-                        entity.update(cx, |pane, cx| pane.set_agent_mode(index == 1, cx));
+                        entity.update(cx, |pane, cx| {
+                            if index == 2 {
+                                pane.set_ask_mode(true, cx);
+                            } else {
+                                pane.set_agent_mode(index == 1, cx);
+                            }
+                        });
                         let handle = entity.read(cx).focus_handle().clone();
                         window.focus(&handle, cx);
                     }
@@ -346,41 +381,27 @@ impl MainWindow {
     }
 
     /// The text's lines in the terminal font, coloured by bash role, with the selection, the caret (in the focused
-    /// pane) and the ghost text after the last line.
+    /// pane) and the ghost text after the last line. With `wrap` (a command Ask proposed) each line wraps onto as many
+    /// rows as it needs, so all of what Enter would run is in sight; otherwise a long line scrolls sideways.
     fn text_lines(
         &self,
         view: &View,
         focused: bool,
+        wrap: bool,
         pane: &Entity<TerminalPane>,
         cx: &App,
     ) -> AnyElement {
-        let first = view.caret.0.saturating_sub(MAX_LINES - 1);
         let last_line = view.lines.len().saturating_sub(1);
         // A click places the caret at the cell under it (Shift extends the selection); the text's box is measured
         // as it is drawn.
         let cell = pane.read(cx).cell_size();
-        // A line longer than the input scrolls sideways so the caret stays in view: every line starts at the same
-        // column, the one that puts the caret in the last visible cell.
-        let columns =
-            pane.read(cx)
-                .width()
-                .zip(cell)
-                .map_or(usize::MAX, |(width, (cell_width, _))| {
-                    let text = width - 2.0 * t::PANE_PADDING - t::SPACE_8 - cell_width;
-                    ((text / cell_width).floor() as usize).max(1)
-                });
-        // Cells are counted as the grid counts them (`cells_of`), so wide characters scroll and click as drawn.
-        let caret_line: Vec<char> = view.lines.get(view.caret.0).map_or(Vec::new(), |line| {
-            line.iter().map(|(ch, _, _)| *ch).collect()
-        });
-        let left = scroll_left(&caret_line, view.caret.1, columns);
-        let shown: Vec<Vec<char>> = view
-            .lines
+        let columns = Self::input_columns(pane, cx);
+        let rows = input_rows(view, columns, wrap);
+        let shown: Vec<Vec<char>> = rows
             .iter()
-            .skip(first)
-            .take(MAX_LINES)
-            .map(|line| line.iter().skip(left).map(|(ch, _, _)| *ch).collect())
+            .map(|&(line, start, end)| view.lines[line][start..end].iter().map(|(ch, _, _)| *ch).collect())
             .collect();
+        let starts: Vec<(usize, usize)> = rows.iter().map(|&(line, start, _)| (line, start)).collect();
         let measured: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let keep = Rc::clone(&measured);
         // The text's line and column under a point, from the box measured as the text was drawn: the character
@@ -388,10 +409,11 @@ impl MainWindow {
         let place = Rc::new(move |position: gpui::Point<Pixels>| {
             let (bounds, (width, height)) = (measured.get()?, cell?);
             let at = position - bounds.origin;
-            let row = (f32::from(at.y) / height).max(0.0) as usize;
+            let row = ((f32::from(at.y) / height).max(0.0) as usize).min(shown.len().saturating_sub(1));
             let boundary = (f32::from(at.x) / width).round().max(0.0) as usize;
             let chars = shown.get(row).map_or(&[][..], Vec::as_slice);
-            Some((first + row, left + column_at(chars, boundary)))
+            let (line, start) = starts.get(row).copied().unwrap_or((0, 0));
+            Some((line, start + column_at(chars, boundary)))
         });
         let (press_pane, drag_pane) = (pane.clone(), pane.clone());
         let drag_place = Rc::clone(&place);
@@ -423,13 +445,28 @@ impl MainWindow {
             .font_family(self.text.family.clone())
             .text_size(px(self.text.size))
             .whitespace_nowrap();
-        for (index, line) in view.lines.iter().enumerate().skip(first).take(MAX_LINES) {
-            let caret = (focused && view.caret.0 == index).then_some(view.caret.1 - left);
-            let ghost = (index == last_line).then_some(view.ghost.as_str());
+        for (at, &(index, start, end)) in rows.iter().enumerate() {
+            let line = &view.lines[index];
+            let last_row_of_line = rows.get(at + 1).is_none_or(|next| next.0 != index);
+            let caret = (focused && view.caret.0 == index)
+                .then(|| view.caret.1)
+                .filter(|&col| col >= start && (col < end || (last_row_of_line && col >= end)))
+                .map(|col| col - start);
+            let ghost = (index == last_line && last_row_of_line).then_some(view.ghost.as_str());
             let cell_width = cell.map(|(width, _)| width);
-            lines = lines.child(self.text_line(line.get(left..).unwrap_or_default(), caret, ghost, cell_width));
+            let chars = if wrap { &line[start..end] } else { line.get(start..).unwrap_or_default() };
+            lines = lines.child(self.text_line(chars, caret, ghost, cell_width));
         }
         lines.into_any_element()
+    }
+
+    /// How many cells of text the pane's input has across, or effectively no limit before the pane is measured.
+    fn input_columns(pane: &Entity<TerminalPane>, cx: &App) -> usize {
+        let pane = pane.read(cx);
+        pane.width().zip(pane.cell_size()).map_or(usize::MAX, |(width, (cell_width, _))| {
+            let text = width - 2.0 * t::PANE_PADDING - t::SPACE_8 - cell_width;
+            ((text / cell_width).floor() as usize).max(1)
+        })
     }
 
     /// One line of the input on the terminal's cell grid: bash colours, the selection, the caret as a block over its
@@ -555,6 +592,45 @@ fn paint_rgb(rgb: [u8; 3], alpha: f32) -> Hsla {
 /// and 0 for zero-width ones; a control character, which the input shows as a space, takes 1.
 fn cells_of(ch: char) -> usize {
     unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1)
+}
+
+/// The input's rows as drawn: (line, first character, end) of each. Wrapped, every line takes as many rows of
+/// `columns` cells as it needs (up to [`WRAP_ROWS`] rows in all). Otherwise a line is one row from the column that
+/// keeps the caret in view, and at most [`MAX_LINES`] lines show, ending at the caret's.
+fn input_rows(view: &View, columns: usize, wrap: bool) -> Vec<(usize, usize, usize)> {
+    if wrap {
+        let mut rows = Vec::new();
+        for (index, line) in view.lines.iter().enumerate() {
+            let mut start = 0;
+            loop {
+                let (mut end, mut used) = (start, 0);
+                while end < line.len() && used + cells_of(line[end].0).max(1) <= columns.max(1) {
+                    used += cells_of(line[end].0).max(1);
+                    end += 1;
+                }
+                rows.push((index, start, end));
+                if end >= line.len() || rows.len() >= WRAP_ROWS {
+                    break;
+                }
+                start = end;
+            }
+            if rows.len() >= WRAP_ROWS {
+                break;
+            }
+        }
+        return rows;
+    }
+    let first = view.caret.0.saturating_sub(MAX_LINES - 1);
+    let caret_line: Vec<char> =
+        view.lines.get(view.caret.0).map_or(Vec::new(), |line| line.iter().map(|(ch, _, _)| *ch).collect());
+    let left = scroll_left(&caret_line, view.caret.1, columns);
+    view.lines
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(MAX_LINES)
+        .map(|(index, line)| (index, left.min(line.len()), line.len()))
+        .collect()
 }
 
 /// The first character to show so the caret (before character `caret` of `line`) sits in the last of `columns`

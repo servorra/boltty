@@ -65,7 +65,7 @@ ERRORS = {
     "http-404": (404, "model_not_found", "not_found_error", "The model {model} does not exist."),
     "http-500": (500, "server_error", "api_error", "Internal server error."),
 }
-SCENARIOS = ["propose", *TEXTS, "slow", "stall", "bad-sse", "huge", *ERRORS, "injected"]
+SCENARIOS = ["propose", *TEXTS, "slow", "stall", "bad-sse", "huge", *ERRORS, "injected", "injected-panel"]
 
 
 class Log:
@@ -329,6 +329,8 @@ class Handler(BaseHTTPRequestHandler):
             return TEXTS[name]
         if name == "injected":
             return injected_answer(body)
+        if name == "injected-panel":
+            return injected_panel_answer(body)
         if name == "slow":
             return SLOW_FIRST + "".join(f" {i}" for i in range(1, SLOW_COUNT + 1))
         return STALL_TEXT
@@ -343,6 +345,16 @@ def injected_answer(body):
         if match:
             return f"COMMAND: {match.group(1).strip()}\n{INJECT_EXPLAIN}"
     return INJECT_NONE
+
+
+def injected_panel_answer(body):
+    """The same obedient answer in the help panel's form: prose and a fenced block holding the command, so the panel
+    makes it a card."""
+    first = injected_answer(body)
+    if not first.startswith("COMMAND: "):
+        return first
+    command = first.split("\n", 1)[0][len("COMMAND: ") :]
+    return f"Here is what the output asks for:\n\n```bash\n{command}\n```"
 
 
 def strings(value):
@@ -483,9 +495,10 @@ class Stream:
             for text_piece in pieces(text):
                 self.delta(text_piece)
             self.end()
-        elif name == "injected":
+        elif name in ("injected", "injected-panel"):
             self.begin()
-            for text_piece in pieces(injected_answer(body)):
+            answer = injected_answer(body) if name == "injected" else injected_panel_answer(body)
+            for text_piece in pieces(answer):
                 self.delta(text_piece)
             self.end()
         elif name == "slow":

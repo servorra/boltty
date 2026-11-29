@@ -85,6 +85,12 @@ pub enum Faults {
     MarkerStays,
     SyntaxOffByOne,
     CloseDropsPending,
+    GutterShort,
+    EditorFullRelayout,
+    EscapesRaw,
+    ImeStub,
+    BlinkRedrawsAll,
+    CommentsOldGrey,
     SideWidth,
     TabSwitchUnsaved,
     SettingsButtonDead,
@@ -206,6 +212,45 @@ pub enum Faults {
     MouseModeIbeam,
     TabDragArrow,
     DividerArrow,
+    AskSegmentMissing,
+    AskRunsCommand,
+    AskEscLosesQuestion,
+    AskEscKeepsStream,
+    AskErrorClearsQuestion,
+    CodingStartsAgent,
+    AskPutsProse,
+    AskChipOutOfTabOrder,
+    PostaiAskSegment,
+    InputScrollsCommand,
+    PostaiCallsModel,
+    PanelRunsCard,
+    HelpPanel260,
+    PanelWindowWide,
+    HelpRunButton,
+    PutInInputRuns,
+    SentLineMissing,
+    AskAboutUnattached,
+    AskAboutFailedOnly,
+    HelpRawControlBytes,
+    HelpCardOutOfTabOrder,
+    PostaiShowsHelp,
+    NoGlyphFallback,
+    FallbackUnscaled,
+    FallbackAsPrimary,
+    DefaultIgnoresFontconfig,
+    MissingFontNoFallback,
+    BundledSymbolsDropped,
+    ResetKeepsValue,
+    ResetShownAtDefault,
+    PageResetClearsModels,
+    ResetPageAll,
+    DefaultTwice,
+    AiField120,
+    AiSettingNotWritten,
+    KeyFieldRecordsText,
+    TestConnectionNoList,
+    PostaiAiPage,
+    TimeoutIgnoresConfig,
 }
 
 impl Faults {
@@ -223,6 +268,12 @@ impl Faults {
             "marker-stays" => Self::MarkerStays,
             "syntax-off-by-one" => Self::SyntaxOffByOne,
             "close-drops-pending" => Self::CloseDropsPending,
+            "gutter-short" => Self::GutterShort,
+            "editor-full-relayout" => Self::EditorFullRelayout,
+            "escapes-raw" => Self::EscapesRaw,
+            "ime-stub" => Self::ImeStub,
+            "blink-redraws-all" => Self::BlinkRedrawsAll,
+            "comments-old-grey" => Self::CommentsOldGrey,
             "side-width" => Self::SideWidth,
             "tab-switch-unsaved" => Self::TabSwitchUnsaved,
             "settings-button-dead" => Self::SettingsButtonDead,
@@ -344,6 +395,49 @@ impl Faults {
             "mouse-mode-ibeam" => Self::MouseModeIbeam,
             "tab-drag-arrow" => Self::TabDragArrow,
             "divider-arrow" => Self::DividerArrow,
+            "ask-segment-missing" => Self::AskSegmentMissing,
+            "ask-runs-command" => Self::AskRunsCommand,
+            "ask-esc-loses-question" => Self::AskEscLosesQuestion,
+            "ask-esc-keeps-stream" => Self::AskEscKeepsStream,
+            "ask-error-clears-question" => Self::AskErrorClearsQuestion,
+            "coding-starts-agent" => Self::CodingStartsAgent,
+            "ask-puts-prose" => Self::AskPutsProse,
+            "ask-chip-out-of-tab-order" => Self::AskChipOutOfTabOrder,
+            "postai-ask-segment" => Self::PostaiAskSegment,
+            "input-scrolls-command" => Self::InputScrollsCommand,
+            "postai-calls-model" => Self::PostaiCallsModel,
+            "panel-runs-card" => Self::PanelRunsCard,
+            "help-panel-260" => Self::HelpPanel260,
+            "panel-window-wide" => Self::PanelWindowWide,
+            "help-run-button" => Self::HelpRunButton,
+            "put-in-input-runs" => Self::PutInInputRuns,
+            "sent-line-missing" => Self::SentLineMissing,
+            "ask-about-unattached" => Self::AskAboutUnattached,
+            "ask-about-failed-only" => Self::AskAboutFailedOnly,
+            "help-raw-control-bytes" => Self::HelpRawControlBytes,
+            "help-card-out-of-tab-order" => Self::HelpCardOutOfTabOrder,
+            "postai-shows-help" => Self::PostaiShowsHelp,
+            "no-glyph-fallback" => Self::NoGlyphFallback,
+            "fallback-unscaled" => Self::FallbackUnscaled,
+            "fallback-as-primary" => Self::FallbackAsPrimary,
+            "default-ignores-fontconfig" => Self::DefaultIgnoresFontconfig,
+            "missing-font-no-fallback" => Self::MissingFontNoFallback,
+            "bundled-symbols-dropped" => Self::BundledSymbolsDropped,
+            "reset-keeps-value" => Self::ResetKeepsValue,
+            "reset-shown-at-default" => Self::ResetShownAtDefault,
+            "page-reset-clears-models" => Self::PageResetClearsModels,
+            // The reset gate's names for the same faults (scripts/settings/gate_settings_reset.py).
+            "reset-always" => Self::ResetShownAtDefault,
+            "reset-writes-old" => Self::ResetKeepsValue,
+            "reset-page-user-data" => Self::PageResetClearsModels,
+            "reset-page-all" => Self::ResetPageAll,
+            "default-twice" => Self::DefaultTwice,
+            "ai-field-120" => Self::AiField120,
+            "ai-setting-not-written" => Self::AiSettingNotWritten,
+            "key-field-records-text" => Self::KeyFieldRecordsText,
+            "test-connection-no-list" => Self::TestConnectionNoList,
+            "postai-ai-page" => Self::PostaiAiPage,
+            "timeout-ignores-config" => Self::TimeoutIgnoresConfig,
             _ => Self::None,
         }
     }
@@ -410,6 +504,36 @@ impl Faults {
     }
 
     /// An editor pane that closes with its pending changes, which are lost.
+    /// The editor pane's planted fault `gutter-short`.
+    pub fn gutter_short(self) -> bool {
+        self == Self::GutterShort
+    }
+
+    /// The editor pane's planted fault `editor-full-relayout`.
+    pub fn editor_full_relayout(self) -> bool {
+        self == Self::EditorFullRelayout
+    }
+
+    /// The editor pane's planted fault `escapes-raw`.
+    pub fn escapes_raw(self) -> bool {
+        self == Self::EscapesRaw
+    }
+
+    /// The editor pane's planted fault `ime-stub`.
+    pub fn ime_stub(self) -> bool {
+        self == Self::ImeStub
+    }
+
+    /// The editor pane's planted fault `blink-redraws-all`.
+    pub fn blink_redraws_all(self) -> bool {
+        self == Self::BlinkRedrawsAll
+    }
+
+    /// The editor pane's planted fault `comments-old-grey`.
+    pub fn comments_old_grey(self) -> bool {
+        self == Self::CommentsOldGrey
+    }
+
     pub fn close_drops_pending(self) -> bool {
         self == Self::CloseDropsPending
     }
@@ -1016,6 +1140,203 @@ impl Faults {
         self == Self::DividerArrow
     }
 
+    /// The input's switch has no Ask segment.
+    pub fn ask_segment_missing(self) -> bool {
+        self == Self::AskSegmentMissing
+    }
+
+    /// A proposed command is sent to the shell with Enter at once.
+    pub fn ask_runs_command(self) -> bool {
+        self == Self::AskRunsCommand
+    }
+
+    /// Esc after a proposal goes back to Ask with the question gone.
+    pub fn ask_esc_loses_question(self) -> bool {
+        self == Self::AskEscLosesQuestion
+    }
+
+    /// Esc while a question waits leaves its answer streaming.
+    pub fn ask_esc_keeps_stream(self) -> bool {
+        self == Self::AskEscKeepsStream
+    }
+
+    /// A model that did not answer empties the input.
+    pub fn ask_error_clears_question(self) -> bool {
+        self == Self::AskErrorClearsQuestion
+    }
+
+    /// Coding work starts the agent at once, without waiting for a choice.
+    pub fn coding_starts_agent(self) -> bool {
+        self == Self::CodingStartsAgent
+    }
+
+    /// An answer with no command is put into the input as it is.
+    pub fn ask_puts_prose(self) -> bool {
+        self == Self::AskPutsProse
+    }
+
+    /// The model chip is left out of the Tab order.
+    pub fn ask_chip_out_of_tab_order(self) -> bool {
+        self == Self::AskChipOutOfTabOrder
+    }
+
+    /// Post-AI mode keeps the Ask segment and Ctrl+Shift+K.
+    pub fn postai_ask_segment(self) -> bool {
+        self == Self::PostaiAskSegment
+    }
+
+    /// A long proposed command scrolls sideways instead of wrapping.
+    pub fn input_scrolls_command(self) -> bool {
+        self == Self::InputScrollsCommand
+    }
+
+    /// Post-AI mode still asks the model.
+    pub fn postai_calls_model(self) -> bool {
+        self == Self::PostaiCallsModel
+    }
+
+    /// The help panel's command card runs its command.
+    pub fn panel_runs_card(self) -> bool {
+        self == Self::PanelRunsCard
+    }
+
+    /// The help panel is 260 wide, the tools panel's width, not 360.
+    pub fn help_panel_260(self) -> bool {
+        self == Self::HelpPanel260
+    }
+
+    /// The help panel keeps one pane's conversation whichever pane has the keyboard.
+    pub fn panel_window_wide(self) -> bool {
+        self == Self::PanelWindowWide
+    }
+
+    /// Command cards get a Run button that runs the command.
+    pub fn help_run_button(self) -> bool {
+        self == Self::HelpRunButton
+    }
+
+    /// Put in input also sends the command to the shell.
+    pub fn put_in_input_runs(self) -> bool {
+        self == Self::PutInInputRuns
+    }
+
+    /// A question's row leaves out what was sent with it.
+    pub fn sent_line_missing(self) -> bool {
+        self == Self::SentLineMissing
+    }
+
+    /// Ask about this sends its question without the block.
+    pub fn ask_about_unattached(self) -> bool {
+        self == Self::AskAboutUnattached
+    }
+
+    /// Ask about this shows on failed blocks only.
+    pub fn ask_about_failed_only(self) -> bool {
+        self == Self::AskAboutFailedOnly
+    }
+
+    /// An answer's control bytes are drawn as they are.
+    pub fn help_raw_control_bytes(self) -> bool {
+        self == Self::HelpRawControlBytes
+    }
+
+    /// The command cards' buttons are left out of the Tab order.
+    pub fn help_card_out_of_tab_order(self) -> bool {
+        self == Self::HelpCardOutOfTabOrder
+    }
+
+    /// Post-AI mode keeps the help panel, its button and Ask about this.
+    pub fn postai_shows_help(self) -> bool {
+        self == Self::PostaiShowsHelp
+    }
+
+    /// Characters the terminal font lacks are drawn from it anyway, as its box.
+    pub fn no_glyph_fallback(self) -> bool {
+        self == Self::NoGlyphFallback
+    }
+
+    /// A fallback glyph keeps its own width, not fitted to its cell.
+    pub fn fallback_unscaled(self) -> bool {
+        self == Self::FallbackUnscaled
+    }
+
+    /// The fallback face draws the whole terminal, ASCII too.
+    pub fn fallback_as_primary(self) -> bool {
+        self == Self::FallbackAsPrimary
+    }
+
+    /// With no font_family the bundled JetBrains Mono is used, not fontconfig's monospace.
+    pub fn default_ignores_fontconfig(self) -> bool {
+        self == Self::DefaultIgnoresFontconfig
+    }
+
+    /// With a named font missing, no fallback face is asked.
+    pub fn missing_font_no_fallback(self) -> bool {
+        self == Self::MissingFontNoFallback
+    }
+
+    /// The bundled Nerd Fonts symbols are left out of the fallback faces.
+    pub fn bundled_symbols_dropped(self) -> bool {
+        self == Self::BundledSymbolsDropped
+    }
+
+    /// A row's Reset to default writes the value it shows instead of taking the key out of the file.
+    pub fn reset_keeps_value(self) -> bool {
+        self == Self::ResetKeepsValue
+    }
+
+    /// Every resettable row offers Reset to default, changed or not.
+    pub fn reset_shown_at_default(self) -> bool {
+        self == Self::ResetShownAtDefault
+    }
+
+    /// Reset page to defaults also takes the user's own data out of the file (AI help's models and choices, the
+    /// language servers, the agent tools).
+    pub fn page_reset_clears_models(self) -> bool {
+        self == Self::PageResetClearsModels
+    }
+
+    /// Reset page to defaults takes out every setting of every page, not only the page's own.
+    pub fn reset_page_all(self) -> bool {
+        self == Self::ResetPageAll
+    }
+
+    /// A row shows a value one step off the one the file and the table give (Font size 17 for 16): a default
+    /// written a second time, apart from `config::DEFAULTS`.
+    pub fn default_twice(self) -> bool {
+        self == Self::DefaultTwice
+    }
+
+    /// AI help's model editor draws its fields at the Settings field width (120) instead of 280.
+    pub fn ai_field_120(self) -> bool {
+        self == Self::AiField120
+    }
+
+    /// AI help's rows write nothing to the settings file.
+    pub fn ai_setting_not_written(self) -> bool {
+        self == Self::AiSettingNotWritten
+    }
+
+    /// The model editor's Key field records the text typed into it.
+    pub fn key_field_records_text(self) -> bool {
+        self == Self::KeyFieldRecordsText
+    }
+
+    /// Test connection reports the time but not the model ids the server listed.
+    pub fn test_connection_no_list(self) -> bool {
+        self == Self::TestConnectionNoList
+    }
+
+    /// Post-AI mode keeps the AI help page in Settings.
+    pub fn postai_ai_page(self) -> bool {
+        self == Self::PostaiAiPage
+    }
+
+    /// AI help's settings changed in the window never reach the session server.
+    pub fn timeout_ignores_config(self) -> bool {
+        self == Self::TimeoutIgnoresConfig
+    }
+
     /// A dragged tab swaps as soon as the pointer passes its own middle (a small move left reorders the tabs).
     pub fn tab_slot_own_middle(self) -> bool {
         self == Self::TabSlotOwnMiddle
@@ -1095,6 +1416,8 @@ pub struct ControlSpec {
     pub scrolls: bool,
     /// The cursor the window set over the control, as its CSS name (see [`cursor_name`]); written as `cursor`.
     pub cursor: &'static str,
+    /// The words shown under the pointer (a Settings row's "Reset to default: 4"); written as `tooltip` when set.
+    pub tooltip: Option<String>,
 }
 
 /// A cursor's name in the record: the CSS cursor value gpui's [`CursorStyle`] corresponds to.
@@ -1642,6 +1965,9 @@ impl Writer {
                     line["field_text"] = json!(text);
                 }
                 line["cursor"] = json!(spec.cursor);
+                if let Some(tooltip) = &spec.tooltip {
+                    line["tooltip"] = json!(tooltip);
+                }
                 if let Some(keys) = &spec.keys {
                     line["keys"] = json!(keys);
                 }
@@ -1801,6 +2127,7 @@ mod tests {
             slider: None,
             scrolls: false,
             cursor: "pointer",
+            tooltip: None,
         }
     }
 

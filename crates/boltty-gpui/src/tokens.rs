@@ -128,6 +128,8 @@ pub const SWITCH_CONTROL_WIDTH: f32 = 40.0;
 
 // Widths and the parts of a list row.
 
+/// The help panel's column beside the panes (AI help mockup, 2026-11-27: a command fits on two or three lines).
+pub const HELP_PANEL_WIDTH: f32 = 360.0;
 /// The side column (tools panel, side tabs).
 pub const SIDE_COLUMN_WIDTH: f32 = 236.0;
 /// The side column folded into a rail of icons: a row's icon with the column's padding and some room around it
@@ -187,6 +189,8 @@ pub const PANE_PADDING: f32 = SPACE_12;
 pub const AGENT_STRIP_HEIGHT: f32 = 40.0;
 /// An ACP agent's tool row in the Blocks view (agent-view mockup: "Tool blocks 30 high, radius 8").
 pub const AGENT_TOOL_ROW_HEIGHT: f32 = 30.0;
+/// An item of the editor's bar (line and column, indentation, the language): editor mockup's `.bi`, 22 high.
+pub const EDITOR_BAR_ITEM_HEIGHT: f32 = 22.0;
 /// A diff or permission card's header band (mockup: "header 36").
 pub const AGENT_CARD_HEADER_HEIGHT: f32 = 36.0;
 /// Between two rows of an agent's turn (mockup: "10 between blocks").
@@ -204,6 +208,8 @@ pub const ROW_GAP: f32 = SPACE_8;
 pub const ICON_STROKE_WIDTH: f32 = 1.75;
 pub const ICON_SIZE_ROW: f32 = 16.0;
 pub const ICON_SIZE_BAR: f32 = 14.0;
+/// The icons of the editor's bar items (editor mockup's `.bi svg`).
+pub const ICON_SIZE_EDITOR_BAR: f32 = 12.0;
 /// Pane edges, dividers and field outlines.
 pub const BORDER_WIDTH: f32 = 1.0;
 

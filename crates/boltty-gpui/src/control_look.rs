@@ -27,6 +27,9 @@ pub enum Kind {
     AgentRow,
     /// A search-and-pick list's row: the palette's results, the agent picker's tools.
     PaletteRow,
+    /// An item of the editor's bar under the text (editor mockup's `.bi`): line and column, indentation, the
+    /// language, 22 high.
+    EditorBarItem,
     Segment,
     /// A value along a track (Settings' Opacity): a knob on a track of one look in every state.
     Slider,
@@ -60,6 +63,7 @@ impl Kind {
             Kind::ListRow => "list-row",
             Kind::AgentRow => "agent-row",
             Kind::PaletteRow => "palette-row",
+            Kind::EditorBarItem => "editor-bar-item",
             Kind::Segment => "segment",
             Kind::Slider => "slider",
         }
@@ -90,6 +94,7 @@ impl Kind {
             Kind::ListRow => t::ROW_HEIGHT,
             Kind::AgentRow => t::AGENT_TOOL_ROW_HEIGHT,
             Kind::PaletteRow => t::PALETTE_ROW_HEIGHT,
+            Kind::EditorBarItem => t::EDITOR_BAR_ITEM_HEIGHT,
             Kind::Segment => t::SEGMENT_HEIGHT,
             Kind::Slider => t::SLIDER_HEIGHT,
         }
@@ -105,7 +110,9 @@ impl Kind {
             Kind::Tab => t::RADIUS_MEDIUM,
             Kind::Field => t::RADIUS_FIELD,
             Kind::ListRow | Kind::PaletteRow | Kind::AgentRow => t::RADIUS_ROW,
-            Kind::Chip | Kind::MenuItem | Kind::IconButtonInline => t::RADIUS_SMALL,
+            Kind::Chip | Kind::MenuItem | Kind::IconButtonInline | Kind::EditorBarItem => {
+                t::RADIUS_SMALL
+            }
             Kind::Segment => t::RADIUS_SEGMENT,
             Kind::Switch => t::RADIUS_SWITCH,
             Kind::Slider => t::RADIUS_SLIDER,
@@ -115,7 +122,7 @@ impl Kind {
     /// The label's text size.
     pub fn text_size(self) -> f32 {
         match self {
-            Kind::ButtonSmall => t::TEXT_STATUS,
+            Kind::ButtonSmall | Kind::EditorBarItem => t::TEXT_STATUS,
             Kind::ListRow => t::TEXT_TREE,
             Kind::PaletteRow => t::TEXT_TITLE,
             Kind::Segment => t::TEXT_TAB_SWITCH,
@@ -125,7 +132,9 @@ impl Kind {
 
     /// The icon's box: rows hold the row icon, everything else sits in a bar.
     pub fn icon_size(self) -> f32 {
-        if self.is_row() && self != Kind::AgentRow {
+        if self == Kind::EditorBarItem {
+            t::ICON_SIZE_EDITOR_BAR
+        } else if self.is_row() && self != Kind::AgentRow {
             t::ICON_SIZE_ROW
         } else {
             t::ICON_SIZE_BAR
@@ -375,6 +384,7 @@ mod tests {
             (Kind::ListRow, "list-row", 24.0, 8.0),
             (Kind::AgentRow, "agent-row", 30.0, 8.0),
             (Kind::PaletteRow, "palette-row", 36.0, 8.0),
+            (Kind::EditorBarItem, "editor-bar-item", 22.0, 6.0),
             (Kind::Segment, "segment", 24.0, 6.0),
             (Kind::Slider, "slider", 24.0, 12.0),
         ];
@@ -516,6 +526,7 @@ mod tests {
             Kind::MenuItem,
             Kind::ListRow,
             Kind::PaletteRow,
+            Kind::EditorBarItem,
             Kind::Segment,
             Kind::Slider,
         ];

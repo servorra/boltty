@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Gate for the Settings window's layout after Marc's Y26 (2026-11-25): the structure of the approved mockup
-(mockups/settings-approved-2026-11-04.html) with today's seven pages, dimmed
+(mockups/settings-approved-2026-11-04.html) with today's eight pages, dimmed
 behind (Y31), and scaled down in narrow windows.
 
 Usage: gate_settings_layout.py [--app PATH] [--fault NAME] [--keep] [--only L1|L2|...]
@@ -32,7 +32,7 @@ Record contract (the window writes these; to go into RECORD.md with the rebuild)
     label "Open settings file".
 
 Expected results, fixed before the run (W x H the window's size):
-  L1 panel-place [M][R][Y36]: from the gear, with Ctrl+, and from the palette, and on each of the 7 pages,
+  L1 panel-place [M][R][Y36]: from the gear, with Ctrl+, and from the palette, and on each of the 8 pages,
      settings-panel is the same box: 780 wide, min(600, H - 24) high, centred (left = (W - 780) / 2, top =
      (H - height) / 2, each rounded either way).
   L2 section-list [M]: settings-nav is 200 wide (+-1) at the panel's left edge, as high as the panel; it holds
@@ -134,7 +134,9 @@ NAV_ITEM_HEIGHT = 32  # [M], Y36
 ICON = 16  # [R] icons in rows
 ROW_MIN_HEIGHT = 64  # [M]
 HAIRLINE = 1  # [R] at scale 1
-PAGES = ["General", "Appearance", "Terminal", "Editor", "Agents", "History", "Keys"]
+# AI help sits between Agents and History (AI help, Marc 2026-11-27); Post-AI mode hides it, which
+# scripts/ai-help/gate_ai_settings.py S5 checks.
+PAGES = ["General", "Appearance", "Terminal", "Editor", "Agents", "AI help", "History", "Keys"]
 FOOTER_TEXT = "Changes apply and save as you go."  # [M]
 OPEN_FILE = "Open settings file"  # [M]
 DIM_MAX = 0.60  # [M] the patch's brightness with Settings open, at most this share of it closed
@@ -613,7 +615,7 @@ def narrow_window(win):
     labels = [c.get("label") for c in nav_items(win)]
     if labels != PAGES:
         problems.append(
-            f"the section list should still hold the 7 pages (observed {labels})"
+            f"the section list should still hold the {len(PAGES)} pages (observed {labels})"
         )
     close(win)
     resize(win, win.pw, win.ph)

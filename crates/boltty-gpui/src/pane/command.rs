@@ -69,7 +69,7 @@ impl SharedInput {
 
 /// One pane's input and the blocks it has learnt commands from.
 pub struct Input {
-    model: PaneInput,
+    pub(super) model: PaneInput,
     shared: SharedInput,
     seen: BTreeSet<String>,
     /// The left button went down in the text and a drag selects.
@@ -81,10 +81,15 @@ pub struct Input {
     sent_at: Option<Instant>,
     /// Shift+Tab handed the line to the program: its keys go there until Enter, Ctrl+C or Ctrl+D ends that line.
     handed: bool,
-    /// Agent mode (the Agent half of the Shell | Agent switch): the text is a task for an agent, and Enter starts one.
-    agent: bool,
+    /// Agent mode (the Agent part of the Shell | Agent | Ask switch): the text is a task for an agent, and Enter
+    /// starts one.
+    pub(super) agent: bool,
     /// Which configured agent tool Agent mode starts: an index in the config's order.
-    agent_tool: usize,
+    pub(super) agent_tool: usize,
+    /// Ask mode (AI help): the text is a question, and Enter asks the model for a command.
+    pub(super) ask: bool,
+    /// What Ask shows in this pane.
+    pub(super) asking: super::ask::Asking,
 }
 
 impl Input {
@@ -99,6 +104,8 @@ impl Input {
             handed: false,
             agent: false,
             agent_tool: 0,
+            ask: false,
+            asking: super::ask::Asking::default(),
         }
     }
 }
@@ -114,6 +121,10 @@ pub struct InputShown {
     pub agent: bool,
     /// The agent tool Agent mode starts, by its place in the config.
     pub agent_tool: usize,
+    /// The input is in Ask mode.
+    pub ask: bool,
+    /// What Ask shows.
+    pub asking: super::ask::Asking,
 }
 
 impl TerminalPane {
@@ -219,6 +230,8 @@ impl TerminalPane {
             caret: !self.window_active || self.blink.visible(self.blink_start.elapsed()),
             agent: input.agent,
             agent_tool: input.agent_tool,
+            ask: input.ask,
+            asking: input.asking.clone(),
         })
     }
 
@@ -235,9 +248,10 @@ impl TerminalPane {
     /// Puts the input in Agent mode or back in Shell mode.
     pub fn set_agent_mode(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(input) = self.input.as_mut()
-            && input.agent != on
+            && (input.agent != on || input.ask)
         {
             input.agent = on;
+            input.ask = false;
             cx.notify();
         }
     }
@@ -309,8 +323,17 @@ impl TerminalPane {
         let Some(Ok(target)) = self.input_target() else {
             return;
         };
-        if matches!(target, Target::Shell) && self.agent_enter(chord, cx) {
-            return;
+        if matches!(target, Target::Shell) {
+            let plain = !chord.mods.shift && !chord.mods.ctrl && !chord.mods.alt;
+            if plain && chord.key == Key::Escape && self.ask_escape(cx) {
+                return;
+            }
+            if plain && chord.key == Key::Enter && self.ask_enter(cx) {
+                return;
+            }
+            if self.agent_enter(chord, cx) {
+                return;
+            }
         }
         let shared = self.record.faults().shared_history();
         let Some(input) = self.input.as_mut() else {
@@ -333,7 +356,10 @@ impl TerminalPane {
         match step {
             Step::Ignored | Step::Done => {}
             Step::Submit if program => self.submit_line(&target),
-            Step::Submit => self.submit_input(),
+            Step::Submit => {
+                self.submit_input();
+                self.ask_text_changed();
+            }
             Step::Complete if program => self.complete_line(&target),
             Step::Complete => self.complete_input(),
             Step::Shell(bytes) => {
@@ -343,6 +369,7 @@ impl TerminalPane {
                 self.send(bytes);
             }
         }
+        self.ask_text_changed();
         cx.notify();
     }
 
@@ -420,6 +447,7 @@ impl TerminalPane {
             input.model.insert_text(text);
             cx.notify();
         }
+        self.ask_text_changed();
     }
 
     fn submit_input(&mut self) {

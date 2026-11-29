@@ -29,6 +29,7 @@ use serde_json::Value;
 
 mod actions;
 pub mod agent;
+pub mod ask;
 mod blocks;
 mod command;
 mod find;
@@ -191,6 +192,14 @@ pub enum PaneEvent {
     Answered,
     /// Enter in the input's Agent mode: start the input's agent tool with `text` as its task, in a split with `split`.
     StartAgent { text: String, split: bool },
+    /// Enter in the input's Ask mode: ask the model `question`; `anyway` asks for a command even for coding work.
+    Ask { question: String, anyway: bool },
+    /// Esc while a question waits: stop the answer.
+    AskCancel,
+    /// The answer belongs in the help panel.
+    OpenHelp,
+    /// "Ask about this" on a block: the help panel with that block attached.
+    AskAbout { block: String, command: String, exit: Option<i64> },
 }
 
 impl EventEmitter<PaneEvent> for TerminalPane {}

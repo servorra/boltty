@@ -14,6 +14,9 @@ pub const NO_COMMAND: &str = "The answer held no command";
 pub const SEVERAL: &str = "The answer holds several commands: see the help panel";
 pub const CONTROL: &str = "The answer held control characters, so it was not put in the input";
 pub const LONG: &str = "The command is longer than 4096 bytes, so it was not put in the input";
+/// What Ask says for coding work, above its offer to start an agent.
+pub const CODING_NOTICE: &str = "This is coding work: it means changing files, and Ask only proposes commands. An agent \
+    can do it in this pane, with your words as its task.";
 
 /// What an answer gives Ask.
 #[derive(Clone, Debug, PartialEq, Eq)]

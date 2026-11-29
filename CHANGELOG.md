@@ -59,6 +59,14 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Reset in Settings: a changed setting shows a dot and "Reset to default", whose tooltip names the default, and each
+  page's title bar offers "Reset page to defaults" while anything on it is changed, listing what changes before it
+  does. A reset takes the key out of the settings file, so a later default reaches you; your own data (agent tools,
+  AI help's models and keys) stays. Boltty's defaults live in one table, which `boltty-gpui --print-defaults` prints.
+- Settings > AI help, between Agents and History: which model answers Ask and the help panel, your models with an
+  editor that opens in place (a cloud model's key goes into the system keyring, never the settings file) and Test
+  connection, what is sent with a question, how long to wait and how long an answer may be. Post-AI mode hides it,
+  and Ctrl+Page Down and Ctrl+Page Up step through the pages.
 - The editing core of the new code editor, `boltty-editor`, free of any drawing library: multiple cursors (Ctrl+D,
   column selection, Ctrl+Shift+L), undo that groups typing and keeps the selections, VS Code's keys and line
   operations, comments, indentation, closing brackets, find and replace with regex, case and whole word, Enter that
@@ -66,6 +74,12 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - Boltty's icon and logo: the robot standing in a terminal window, head tilted and breaking out through the top. The
   packages install the app icon at every size and the one-colour symbolic icon, the desktop entry and the window's
   app id both name it, and the README shows the logo.
+- Ask in the input: Shell | Agent | Ask, Ctrl+Shift+K. A question comes back as one proposed command in the input,
+  with the model's explanation under it; only Enter runs it. Coding work is offered to an agent in Agent mode, a
+  model that does not answer says how to fix it, and a long command wraps so all of it shows.
+- The help panel beside the panes (Ctrl+Shift+H, the title bar's button): the focused pane's conversation with the
+  model, command cards with Put in input and Copy (never Run), what was sent with each question, and "Ask about
+  this" on every block's actions and right-click menu.
 - AI help's answer reading, for Ask: a model's answer becomes at most one proposed command, from tagged lines, a
   fenced block or a single line, and is refused when it holds several commands, control or direction characters, or
   more than 4096 bytes. Nothing in the window uses it yet.
@@ -169,11 +183,6 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Checks
 
-- The editing core has gates written ahead of it (`scripts/editor/gate_editing.py`): multiple cursors, column
-  selection, undo grouping, line operations, comments, find checked against Python's `re` on a 1.5 million line
-  file, a pattern that does not compile, brackets, Enter in a CRLF file and the clipboard.
-- The editor's Document has gates for speed, memory, edit points, the disk conflict check and opening binary or
-  non-UTF-8 files (`scripts/editor/gate_document.py`), written ahead of its move to a rope.
 - A test window that is slow to take the focus under load gets up to three tries at start, each logged, before its
   gate fails.
 - The syntax gate's hand-worked colours are redone for the themes as retuned on 2026-11-17 (Graphite's dark
@@ -198,6 +207,19 @@ The new window, built on gpui-ce, becomes usable for daily work.
   the session server's side (owner only, never an agent, Post-AI mode, masking of recent output and attached blocks,
   one conversation per pane, the stop key), with the window's attack cases (nothing runs without Enter, hidden text
   after a command, injected instructions).
+- The editor's Document has gates for speed, memory, edit points, the disk conflict check and opening binary or
+  non-UTF-8 files (`scripts/editor/gate_document.py`), written ahead of its move to a rope.
+- The editing core has gates written ahead of it (`scripts/editor/gate_editing.py`): multiple cursors, column
+  selection, undo grouping, line operations, comments, find checked against Python's `re` on a 1.5 million line
+  file, a pattern that does not compile, brackets, Enter in a CRLF file and the clipboard.
+- Syntax for the editor has gates written ahead of it (`scripts/editor/gate_syntax.py`): a sample with fixed colours
+  for each of 25 languages, parsing off the window thread, the size limits, cancelling a parse, folds, indentation,
+  the outline and structural selection.
+- The editor's language server client has gates written ahead of it (`scripts/editor/gate_lsp.py`), run against the
+  fake server: how it starts a server and with which arguments, requests, versions, UTF-16 positions, crashes and
+  restarts, cancelling, malformed and oversized messages, floods, shutting a server down, and no async runtime. The
+  fake server can now ignore SIGTERM and keep a child in its process group, to check that a stopped server leaves
+  nothing behind.
 - The gates no longer name a software Vulkan driver file that the system does not have: they run on the default
   Vulkan drivers unless `BOLTTY_LAVAPIPE_ICD` names a lavapipe driver file, and each says which in a `render:` line.
 - The older gate scripts keep their scratch folders and build locks in the temp folder (BOLTTY_GATE_TMP, else

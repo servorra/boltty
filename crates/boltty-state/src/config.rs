@@ -709,6 +709,180 @@ impl Config {
 /// A settings path in the old JSON format (an explicit `--config x.json`); config.xml otherwise.
 pub fn is_json_path(path: &Path) -> bool { path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) }
 
+/// A setting's default, as the settings file spells it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DefaultValue {
+    Bool(bool),
+    Whole(i64),
+    Number(f64),
+    Text(&'static str),
+    /// The setting's default is to be left out of the file (the terminal's colours then follow the window theme).
+    Unset,
+}
+
+impl DefaultValue {
+    /// The default as JSON, as the file would hold it; null for [`DefaultValue::Unset`].
+    pub fn json(self) -> serde_json::Value {
+        match self {
+            DefaultValue::Bool(on) => serde_json::json!(on),
+            DefaultValue::Whole(number) => serde_json::json!(number),
+            DefaultValue::Number(number) => serde_json::json!(number),
+            DefaultValue::Text(text) => serde_json::json!(text),
+            DefaultValue::Unset => serde_json::Value::Null,
+        }
+    }
+}
+
+/// The values a setting takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Range {
+    /// Any value the parser takes.
+    Free,
+    /// A whole number from the first to the second, both included.
+    Whole(u64, u64),
+    /// A number from the first to the second, both included.
+    Number(f64, f64),
+    /// One of these words.
+    Choices(&'static [&'static str]),
+}
+
+/// One setting with Boltty's default: what Settings shows for a key the file leaves out, and what "Reset to default"
+/// goes back to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettingDefault {
+    pub key: &'static str,
+    pub default: DefaultValue,
+    pub range: Range,
+    /// Other keys that hold the same setting, removed with it on a reset (`font_size_pt` beside `font_size`).
+    pub also: &'static [&'static str],
+    /// The default is the new window's own, from the design rulebook, over the one `Config` gives the old window.
+    pub window: bool,
+}
+
+const fn setting(key: &'static str, default: DefaultValue, range: Range) -> SettingDefault {
+    SettingDefault { key, default, range, also: &[], window: false }
+}
+
+const ON_OFF: Range = Range::Choices(&["on", "off"]);
+
+/// Boltty's default for every setting Settings shows, in the order of its pages. Settings' rows, Reset and
+/// `boltty-gpui --print-defaults` read this one table; a unit check holds it equal to what the parser gives for a
+/// key the file leaves out. The user's own data (agent tools, AI help's models and choices, colour overrides, the
+/// compose word list) has no default and is not here.
+pub const DEFAULTS: &[SettingDefault] = {
+    use DefaultValue::{Bool, Number, Text, Unset, Whole};
+    use Range::{Choices, Free};
+    &[
+        // General
+        setting("new_window_panes", Whole(1), Range::Whole(1, 2)),
+        setting("restore_layout", Bool(true), Free),
+        setting("post_ai", Bool(false), Free),
+        setting("startup_animation", Bool(true), Free),
+        setting("animations", Bool(true), Free),
+        setting("notify_after_seconds", Whole(10), Free),
+        setting("columns", Whole(80), Free),
+        setting("rows", Whole(24), Free),
+        // Appearance
+        setting("tab_style", Text("horizontal"), Choices(&["horizontal", "vertical"])),
+        setting("tab_groups", Text("project"), Choices(&["project", "none"])),
+        setting("tools_panel", Text("on"), ON_OFF),
+        setting("command_input", Text("editor"), Choices(&["editor", "classic"])),
+        setting("block_style", Text("quiet"), Choices(&["quiet", "cards"])),
+        setting("status_line", Text("show"), Choices(&["show", "hide"])),
+        SettingDefault { also: &["font_size_pt"], window: true, ..setting("font_size", Whole(16), Range::Number(8.0, 32.0)) },
+        SettingDefault { window: true, ..setting("font_family", Text("JetBrains Mono"), Free) },
+        SettingDefault { window: true, ..setting("ui_font_family", Text("Inter"), Free) },
+        setting("cell_width_scale", Number(1.0), Range::Number(1.0, 2.0)),
+        SettingDefault { window: true, ..setting("cell_height_scale", Number(1.2), Range::Number(1.0, 2.0)) },
+        setting("opacity", Number(1.0), Range::Number(0.5, 1.0)),
+        setting("theme", Text("system"), Choices(&["system", "dark", "light"])),
+        setting("theme_dark", Text("stone-dark"), Free),
+        setting("theme_light", Text("stone-light"), Free),
+        // Terminal
+        setting("cursor_blink", Text("system"), Choices(&["system", "on", "off"])),
+        setting("cursor_blink_time_ms", Whole(1200), Free),
+        setting("cursor_blink_timeout_s", Whole(10), Free),
+        setting("osc52_write", Bool(true), Free),
+        setting("osc52_read", Bool(false), Free),
+        setting("terminal_colors", Unset, Free),
+        // Editor
+        setting("compose_dictionary", Text("en_US"), Free),
+        setting("compose_dictionary_dir", Text("/usr/share/hunspell"), Free),
+        setting("compose_send_enter", Bool(false), Free),
+        // Agents
+        setting("agent_pane_access", Text("read+run"), Choices(&["read+run", "off"])),
+        // AI help
+        setting("ai_send_shell_folder", Bool(true), Free),
+        setting("ai_context_lines", Whole(50), Range::Whole(0, 2000)),
+        setting("ai_block_lines", Whole(400), Range::Whole(10, 5000)),
+        setting("ai_history_turns", Whole(20), Range::Whole(0, 200)),
+        setting("ai_history_kib", Whole(64), Range::Whole(4, 1024)),
+        setting("ai_connect_timeout_s", Whole(5), Range::Whole(1, 60)),
+        setting("ai_first_word_timeout_s", Whole(60), Range::Whole(5, 600)),
+        setting("ai_idle_timeout_s", Whole(30), Range::Whole(5, 600)),
+        setting("ai_answer_timeout_s", Whole(300), Range::Whole(30, 3600)),
+        setting("ai_answer_kib", Whole(64), Range::Whole(4, 1024)),
+        setting("ai_max_tokens", Whole(4096), Range::Whole(256, 65536)),
+        // History
+        setting("history", Bool(true), Free),
+        setting("history_days", Whole(90), Free),
+        setting("history_output_kib", Whole(256), Free),
+    ]
+};
+
+/// The table's entry for `key`.
+pub fn default_of(key: &str) -> Option<&'static SettingDefault> {
+    DEFAULTS.iter().find(|setting| setting.key == key)
+}
+
+/// Every default as one JSON object {key: default}, which `boltty-gpui --print-defaults` prints.
+pub fn defaults_json() -> serde_json::Map<String, serde_json::Value> {
+    DEFAULTS.iter().map(|setting| (setting.key.to_owned(), setting.default.json())).collect()
+}
+
+#[cfg(test)]
+mod defaults_tests {
+    use super::*;
+
+    /// A config from JSON settings, written out field by field so two can be compared.
+    fn parsed(settings: &serde_json::Value) -> String {
+        format!("{:?}", Config::window_from_json(&settings.to_string()).expect("the settings parse"))
+    }
+
+    #[test]
+    fn each_default_is_what_the_parser_gives_for_a_missing_key() {
+        let missing = parsed(&serde_json::json!({}));
+        // The planted fault: the table says 91 days of history where the parser keeps 90.
+        let planted = std::env::var_os("BOLTTY_DEFAULTS_FAULT").is_some();
+        for setting in DEFAULTS.iter().filter(|setting| !setting.window && setting.default != DefaultValue::Unset) {
+            let default = match setting.key {
+                "history_days" if planted => DefaultValue::Whole(91),
+                _ => setting.default,
+            };
+            let set = parsed(&serde_json::json!({setting.key: default.json()}));
+            assert_eq!(set, missing, "{} = {:?} is not the parser's default", setting.key, default);
+        }
+        // Left out, the terminal's colours follow the theme.
+        assert_eq!(Config::window_defaults().terminal_colors, TerminalColors::default());
+    }
+
+    #[test]
+    fn each_key_is_listed_once() {
+        for (place, setting) in DEFAULTS.iter().enumerate() {
+            assert!(DEFAULTS[..place].iter().all(|other| other.key != setting.key), "{} is listed twice", setting.key);
+        }
+    }
+
+    #[test]
+    fn ai_defaults_match_the_ai_parser() {
+        for (key, default, least, most) in crate::ai_config::NUMBERS {
+            let setting = default_of(key).unwrap_or_else(|| panic!("{key} has no default"));
+            assert_eq!(setting.default, DefaultValue::Whole(i64::from(default)), "{key}");
+            assert_eq!(setting.range, Range::Whole(u64::from(least), u64::from(most)), "{key}");
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {
     pub font_px: f32,

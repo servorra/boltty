@@ -305,8 +305,16 @@ class Agent:
             "options": spec["options"],
         }
         slot = self.request("session/request_permission", params, wait=False)
+        if spec.get("wait", True) == "background":
+            # The turn goes on; the outcome's branch plays when the answer comes.
+            threading.Thread(target=self.answered, args=(spec, slot), daemon=True).start()
+            return
         if not spec.get("wait", True):
             return
+        self.answered(spec, slot)
+
+    def answered(self, spec, slot):
+        """Waits for a permission request's answer, then plays the branch for its outcome."""
         while not slot[0].wait(0.05):
             if self.stopped() and FAULT != "ignore-cancel":
                 slot[0].wait(2)
@@ -319,6 +327,12 @@ class Agent:
             branch = "cancelled"
         self.log.note("asked", tool=spec["tool"], outcome=outcome)
         self.play(spec.get(branch, []))
+
+    def step_write(self, spec):
+        """Writes a file as the agent's own tools would: `lines`, each ended by a newline, to `path`."""
+        path = Path(self.text(spec["path"]))
+        path.write_text("".join(line + "\n" for line in spec["lines"]), encoding="utf-8")
+        self.log.note("wrote", path=str(path))
 
     def step_await_asks(self, _):
         while any(not slot[0].is_set() for slot in self.waiting.values()):

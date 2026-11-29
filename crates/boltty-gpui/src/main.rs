@@ -3,6 +3,7 @@
 //! ```text
 //!   boltty-gpui [--config FILE] [--size WxH] [--exec "CMD"] [--socket PATH] [--post-ai]
 //!   boltty-gpui --server --socket PATH [--config FILE] [--post-ai]
+//!   boltty-gpui --print-defaults
 //! ```
 //!
 //! The window starts the session server from its own executable when none is running, exactly as today's
@@ -32,6 +33,7 @@ mod images;
 #[allow(dead_code)]
 mod controls;
 mod editor_pane;
+mod font_fallback;
 mod fonts;
 mod glyphs;
 mod grid_element;
@@ -57,6 +59,7 @@ use std::{
     borrow::Cow,
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
 };
 
 use boltty::config::{Config, StartupOverrides};
@@ -84,8 +87,8 @@ const DEFAULT_SIZE: (f32, f32) = (1240.0, 760.0);
 
 /// The bundled fonts (SIL Open Font License 1.1, assets/fonts/OFL-JetBrainsMono.txt, OFL-Geist.txt and OFL-Inter.txt):
 /// the terminal fonts a config may name, and Inter for the interface, so neither falls back to whatever the system
-/// has.
-const FONTS: [&[u8]; 10] = [
+/// has; and Nerd Fonts' symbols (assets/fonts/LICENSE-NerdFonts.txt, NOTICE), so icons draw with any terminal font.
+const FONTS: [&[u8]; 11] = [
     include_bytes!("../../../assets/fonts/GeistMono-Regular.ttf"),
     include_bytes!("../../../assets/fonts/GeistMono-Medium.ttf"),
     include_bytes!("../../../assets/fonts/GeistMono-SemiBold.ttf"),
@@ -96,6 +99,7 @@ const FONTS: [&[u8]; 10] = [
     include_bytes!("../../../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../../../assets/fonts/Inter-Medium.ttf"),
     include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../../../assets/fonts/SymbolsNerdFontMono-Regular.ttf"),
 ];
 
 struct Arguments {
@@ -142,6 +146,11 @@ fn parse_arguments() -> Result<Arguments, String> {
             "--exec" => args.exec = Some(value("--exec")?),
             "--version" => {
                 println!("{TITLE} {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            // Every Settings row's default as one JSON object {key: default}, the values Reset goes back to.
+            "--print-defaults" => {
+                println!("{}", serde_json::Value::Object(boltty::config::defaults_json()));
                 std::process::exit(0);
             }
             flag if args.overrides.parse_flag(flag) => {}
@@ -276,34 +285,75 @@ fn with_window_defaults(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Confi
 }
 
 /// The terminal's text, from the config with this window's defaults ([`with_window_defaults`]).
+/// The family is the one the file names, or empty for "the system's monospace", which [`usable_text`] resolves.
 fn text_settings(config: &Config, is_set: &dyn Fn(&str) -> bool) -> TextSettings {
+    let named = is_set("font_family");
     let config = with_window_defaults(config, is_set);
     TextSettings {
-        family: config.font_family.into(),
+        family: if named { config.font_family.into() } else { SharedString::default() },
+        fallbacks: Arc::default(),
+        glyph_fallback: true,
         size: config.font_size,
         line_height: config.cell_height_scale,
         width_scale: config.cell_width_scale,
     }
 }
 
-/// The terminal's text with a family that is there to draw it: a `font_family` that names no installed (or bundled)
-/// family would fall back to whatever face the system picks, often a proportional one, and then the grid's cells and
-/// the command input's spaces take that face's widths. Such a family is replaced by the window's bundled terminal
-/// font, and the message says so and how to fix it. `installed` is the text system's family names.
+/// The terminal's text with a family that is there to draw it, and the faces for what it lacks.
+///
+/// With no `font_family` the family is fontconfig's monospace when that is an installed monospace face, else the
+/// bundled JetBrains Mono, and nothing is said. A `font_family` that names no installed (or bundled) family would
+/// fall back to whatever face the system picks, often a proportional one, and then the grid's cells and the command
+/// input's spaces take that face's widths: it is replaced by the bundled terminal font, and the message says so and
+/// how to fix it. The fallback faces are the system monospace and the symbol faces of
+/// [`font_fallback::FIXED_FALLBACKS`] that are installed. `installed` is the text system's family names.
 pub(crate) fn usable_text(mut text: TextSettings, installed: &[String]) -> (TextSettings, Option<String>) {
-    let found = installed
-        .iter()
-        .any(|name| name.eq_ignore_ascii_case(&text.family));
-    if found || control_record::Faults::from_environment().missing_font_kept() {
-        return (text, None);
+    let faults = control_record::Faults::from_environment();
+    let have = |name: &str| installed.iter().any(|known| known.eq_ignore_ascii_case(name));
+    let system = font_fallback::system_monospace().filter(|family| have(family));
+    let mut message = None;
+    if text.family.is_empty() {
+        let mono = system.clone().filter(|_| !faults.default_ignores_fontconfig());
+        text.family = mono.unwrap_or_else(|| tokens::TERMINAL_FONT_FAMILY.to_owned()).into();
+    } else if !have(&text.family) && !faults.missing_font_kept() {
+        let asked = std::mem::replace(&mut text.family, tokens::TERMINAL_FONT_FAMILY.into());
+        message = Some(format!(
+            "font_family \"{asked}\" is not installed, so the terminal uses {}; install that font, or choose an \
+             installed one in Settings > Appearance",
+            tokens::TERMINAL_FONT_FAMILY
+        ));
+        if faults.missing_font_no_fallback() {
+            text.glyph_fallback = false;
+        }
     }
-    let asked = std::mem::replace(&mut text.family, tokens::TERMINAL_FONT_FAMILY.into());
-    let message = format!(
-        "font_family \"{asked}\" is not installed, so the terminal uses {}; install that font, or choose an \
-         installed one in Settings > Appearance",
-        tokens::TERMINAL_FONT_FAMILY
-    );
-    (text, Some(message))
+    // fontconfig is asked per character unless the planted fault `no-glyph-fallback` says not to; the faces of the
+    // list are still tried.
+    let no_lookup = faults.no_glyph_fallback();
+    let mut fallbacks: Vec<String> = Vec::new();
+    // The bundled symbols come right after the terminal font (and the system monospace when that is not it).
+    let bundled = (!faults.bundled_symbols_dropped()).then(|| font_fallback::BUNDLED_SYMBOLS.to_owned());
+    let fixed = font_fallback::FIXED_FALLBACKS.iter().map(|f| (*f).to_owned());
+    for family in system.into_iter().chain(bundled).chain(fixed) {
+        if have(&family)
+            && !family.eq_ignore_ascii_case(&text.family)
+            && !fallbacks.iter().any(|known| known.eq_ignore_ascii_case(&family))
+        {
+            fallbacks.push(family);
+        }
+    }
+    if text.glyph_fallback {
+        text.fallbacks = Arc::new(fallbacks);
+    }
+    if no_lookup {
+        text.glyph_fallback = false;
+    }
+    // The planted fault `fallback-as-primary`: the first fallback face (the bundled symbols) draws everything.
+    if faults.fallback_as_primary()
+        && let Some(family) = text.fallbacks.first().cloned()
+    {
+        text.family = family.into();
+    }
+    (text, message)
 }
 
 /// The interface font, from the config with this window's defaults ([`with_window_defaults`]).
@@ -366,7 +416,9 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         .as_bool()
         .ok_or("the session server's Post-AI reply has no post_ai flag")?;
     // AI help's models and settings go to the session server, which asks the models; keys stay in the keyring.
-    if !post_ai && let Err(error) = client.exchange(4, "ai_models_set", &config.ai.to_json()) {
+    // The planted fault `postai-calls-model` sends them in Post-AI mode too, so a model can be asked there.
+    let calls_anyway = crate::control_record::Faults::from_environment().postai_calls_model();
+    if (!post_ai || calls_anyway) && let Err(error) = client.exchange(4, "ai_models_set", &config.ai.to_json()) {
         eprintln!("boltty: AI help settings: {}", error.message);
     }
     // Grayscale anti-aliasing, as today's window draws text: sub-pixel colour fringes would tint every glyph edge.
@@ -469,6 +521,12 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
 fn main() -> ExitCode {
     // `boltty-gpui hook ask ...`: an agent's permission hook, answered by a click in the window (hook.rs).
     let raw: Vec<String> = std::env::args().skip(1).collect();
+    // The editor's file reading takes its planted fault from boltty-edit's own variable.
+    #[cfg(feature = "control-faults")]
+    if std::env::var("BOLTTY_CONTROL_FAULT").as_deref() == Ok("binary-opened") {
+        // SAFETY: nothing else runs yet in this process, so no other thread reads the environment while it changes.
+        unsafe { std::env::set_var("BOLTTY_EDIT_FAULT", "binary-opened") };
+    }
     if raw.first().map(String::as_str) == Some("hook") {
         return hook::run(&raw[1..]);
     }
@@ -530,6 +588,24 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_defaults_table_holds_this_windows_own_defaults() {
+        // The settings the window gives defaults of its own (with_window_defaults) are in config::DEFAULTS with
+        // those values, so Settings and Reset show what the window uses for a key the file leaves out.
+        let used = with_window_defaults(&Config::window_defaults(), &|_| false);
+        let table = |key: &str| {
+            let setting = boltty::config::default_of(key).unwrap_or_else(|| panic!("{key} has no default"));
+            assert!(setting.window, "{key} is not marked as the window's own default");
+            setting.default.json()
+        };
+        assert_eq!(table("font_family"), json!(used.font_family));
+        assert_eq!(table("ui_font_family"), json!(used.ui_font_family));
+        assert_eq!(table("font_size").as_f64(), Some(f64::from(used.font_size)));
+        assert_eq!(table("cell_height_scale").as_f64().map(|n| n as f32), Some(used.cell_height_scale));
+        let own: Vec<&str> = boltty::config::DEFAULTS.iter().filter(|s| s.window).map(|s| s.key).collect();
+        assert_eq!(own, ["font_size", "font_family", "ui_font_family", "cell_height_scale"]);
+    }
 
     #[test]
     fn the_terminal_text_defaults_to_the_rulebooks_font() {

@@ -74,6 +74,8 @@ const SHORTCUT_COMMANDS: &[(Action, &str, bool)] = &[
     (Action::CycleCardFocus, "Block cards", false),
     (Action::EnterControls, "Window controls", false),
     (Action::ToggleAgentPicker, "Start an agent", true),
+    (Action::ToggleAsk, "Ask for a command", true),
+    (Action::ToggleHelp, "Help panel", true),
     (Action::ToggleAgentAccess, "Pane agent access", true),
     (Action::StopAgents, "Stop agents", true),
 ];

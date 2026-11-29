@@ -7,12 +7,13 @@ use std::{path::Path, rc::Rc};
 
 use boltty::config::Config;
 use boltty_state::{
+    ai_config::{AiConfig, AiModel},
     cursor_blink::Blink,
     keys::{Action, action_for},
     themes::{Appearance, COLOR_TOKENS},
 };
 use gpui::{AnyElement, Context, KeyDownEvent, Window};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{LiveSettings, MainWindow, SCREEN as MAIN_SCREEN, chord_of, tools::ToolsData};
 use crate::{
@@ -23,8 +24,11 @@ use crate::{
     pane::SharedInput,
     request_log,
     settings::{
-        ButtonAction, Changes, Host, KeyOutcome, Request, Sheet, SheetKind,
-        pages::themes::{colors_without, theme_choice},
+        AiPage, ButtonAction, Changes, Host, KeyOutcome, Request, Sheet, SheetKind,
+        pages::{
+            ai_help::new_model,
+            themes::{colors_without, theme_choice},
+        },
     },
     window_theme::{ThemeLists, chosen_id, window_theme},
 };
@@ -125,7 +129,10 @@ impl MainWindow {
             self.close_settings(window, cx);
             return true;
         }
-        match self.settings.key(chord, typed, &self.kit, window, cx) {
+        let outcome = self.settings.key(chord, typed, &self.kit, window, cx);
+        // Enter in the Key field hands its secret over: it goes to the keyring.
+        self.store_secret(cx);
+        match outcome {
             KeyOutcome::Ignored => false,
             KeyOutcome::Taken => {
                 cx.notify();
@@ -162,6 +169,7 @@ impl MainWindow {
 
     /// What a control of Settings asked for.
     fn settings_request(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
+        self.store_secret(cx);
         match request {
             Request::Page(page) => self.settings.show_page(page, window, cx),
             Request::Store(changes) => self.store_settings(&changes, cx),
@@ -178,9 +186,17 @@ impl MainWindow {
                 }
             }
             Request::Close => self.close_settings(window, cx),
-            Request::Menu(row) => {
-                self.open_font_menu(crate::settings::row_control_id(row), window, cx)
+            // An AI help model choice opens the model menu; the Terminal font row opens the font menu.
+            Request::Menu(row) => match self.settings.row_key(row) {
+                Some(key) if key.starts_with("ai_") => self.open_model_menu(row, window, cx),
+                _ => self.open_font_menu(crate::settings::row_control_id(row), window, cx),
+            },
+            Request::ResetRow(row) => {
+                if let Some(changes) = self.settings.reset_row(row) {
+                    self.store_settings(&changes, cx);
+                }
             }
+            Request::ResetPage => self.open_reset_confirm(window, cx),
             Request::OpenFile => self.open_settings_file(window, cx),
             Request::Button(ButtonAction::OpenSheet(kind)) => self.settings.open_sheet(Some(kind)),
             Request::Button(ButtonAction::Cancel) => self.settings.open_sheet(None),
@@ -191,8 +207,125 @@ impl MainWindow {
                     self.settings.set_problem(why);
                 }
             }
+            Request::Button(action) => self.model_editor(action, window, cx),
         }
         cx.notify();
+    }
+
+    /// AI help's model editor: Edit opens it on a model (asking the session server whether the keyring holds the
+    /// model's key), Add model adds a model and opens it, Change shows the Key field, Test connection asks the
+    /// model's server for its models, Done closes it.
+    fn model_editor(&mut self, action: ButtonAction, window: &mut Window, cx: &mut Context<Self>) {
+        let ai = self.settings.config().map(|config| config.ai.clone()).unwrap_or_default();
+        match action {
+            ButtonAction::EditModel(place) => self.edit_model(place, &ai),
+            ButtonAction::AddModel => {
+                let mut models = ai.models.clone();
+                models.push(new_model(&ai));
+                let place = models.len() - 1;
+                let list = Value::Array(models.iter().map(AiModel::to_json).collect());
+                self.store_settings(&vec![("ai_models", Some(list))], cx);
+                let ai = self.settings.config().map(|config| config.ai.clone()).unwrap_or_default();
+                if ai.models.len() > place {
+                    self.edit_model(place, &ai);
+                }
+            }
+            ButtonAction::ChangeKey => self.settings.ai_page().key_field = true,
+            ButtonAction::TestConnection => self.test_connection(&ai, window, cx),
+            ButtonAction::DoneEditing => *self.settings.ai_page() = AiPage::default(),
+            _ => {}
+        }
+    }
+
+    /// Opens the model editor on the model at `place`, the keyring's state for its key asked of the session server.
+    fn edit_model(&mut self, place: usize, ai: &AiConfig) {
+        let stored = ai.models.get(place).and_then(|model| {
+            request_log::exchange(&self.client, 4, "ai_key_status", &json!({"model": model.name}))
+                .ok()
+                .and_then(|reply| reply["stored"].as_bool())
+        });
+        *self.settings.ai_page() = AiPage {
+            editing: Some(place),
+            key_field: false,
+            key_stored: stored,
+            test: None,
+        };
+        self.settings.reveal_editor();
+    }
+
+    /// Test connection: the session server asks the edited model's server for its models, off the window's thread.
+    /// The result says how long the answer took and lists the ids (the planted fault leaves the list out), or says
+    /// what failed and how to fix it.
+    fn test_connection(&mut self, ai: &AiConfig, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(place) = self.settings.ai_page().editing else {
+            return;
+        };
+        let Some(model) = ai.models.get(place).cloned() else {
+            return;
+        };
+        let client = self.client.clone();
+        let no_list = self.kit.record().faults().test_connection_no_list();
+        cx.spawn_in(window, async move |this, cx| {
+            let name = model.name.clone();
+            let reply = cx
+                .background_executor()
+                .spawn(async move { client.exchange(4, "ai_test", &json!({"model": name})) })
+                .await;
+            let result = match reply {
+                Ok(reply) => {
+                    let ids = reply["models"]
+                        .as_array()
+                        .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect());
+                    (
+                        format!("Answered in {} ms", reply["ms"].as_u64().unwrap_or_default()),
+                        if no_list { None } else { ids },
+                    )
+                }
+                Err(error) => (unreachable_text(&model, &error.message), None),
+            };
+            this.update(cx, |this, cx| {
+                if this.settings.ai_page().editing == Some(place) {
+                    this.settings.ai_page().test = Some(result);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A key typed into the model editor's Key field and committed goes into the system keyring under the item
+    /// `boltty-ai:<name>@<endpoint>` (user name the model's name), where the session server reads it; the editor
+    /// then says it is there.
+    fn store_secret(&mut self, cx: &mut Context<Self>) {
+        let Some(secret) = self.settings.take_secret() else {
+            return;
+        };
+        let ai = self.settings.config().map(|config| config.ai.clone()).unwrap_or_default();
+        let Some(place) = self.settings.ai_page().editing else {
+            return;
+        };
+        let Some(model) = ai.models.get(place) else {
+            return;
+        };
+        let url = format!("boltty-ai:{}@{}", model.name, model.url);
+        let write = cx.write_credentials(&url, &model.name, secret.as_bytes());
+        self.settings.ai_page().key_field = false;
+        cx.spawn(async move |this, cx| {
+            let stored = write.await.is_ok();
+            this.update(cx, |this, cx| {
+                if this.settings.ai_page().editing == Some(place) {
+                    this.settings.ai_page().key_stored = Some(stored);
+                    if !stored {
+                        this.settings
+                            .set_problem("The key could not be put in the system keyring.".into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The Settings window while it is open, drawn over the window; an edit whose field lost the keyboard is
@@ -245,8 +378,11 @@ impl MainWindow {
             self.apply_post_ai(after.post_ai, cx);
         }
         self.apply_live(LiveSettings::from_config(after), cx);
-        // AI help's settings follow the file to the session server, and again once Post-AI mode is off.
-        if (after.ai != before.ai || (before.post_ai && !after.post_ai)) && !self.post_ai
+        // AI help's settings follow the file to the session server, and again once Post-AI mode is off. The planted
+        // fault `timeout-ignores-config` keeps the server on the settings it had.
+        if (after.ai != before.ai || (before.post_ai && !after.post_ai))
+            && !self.post_ai
+            && !self.kit.record().faults().timeout_ignores_config()
             && let Err(error) = request_log::exchange(&self.client, 4, "ai_models_set", &after.ai.to_json())
         {
             eprintln!("boltty: AI help settings: {}", error.message);
@@ -421,6 +557,24 @@ impl MainWindow {
             }
             Err(error) => self.notice = Some(format!("Post-AI mode: {}", error.message)),
         }
+        self.post_ai_changed(locked, cx);
+    }
+
+    /// Post-AI mode went on at the session server (an owner's post_ai, not this window's Settings): the window
+    /// hides what the mode hides, as when Settings turns it on. The planted fault `postai-shows-help` leaves the
+    /// window as it was.
+    pub(super) fn follow_post_ai(&mut self, cx: &mut Context<Self>) {
+        if self.kit.record().faults().postai_shows_help() {
+            return;
+        }
+        self.post_ai = true;
+        let locked = self.settings.post_ai_locked();
+        self.post_ai_changed(locked, cx);
+        cx.notify();
+    }
+
+    /// What follows a change of Post-AI mode: Settings' switch, the panes' block actions and the tools panel.
+    fn post_ai_changed(&mut self, locked: bool, cx: &mut Context<Self>) {
         self.settings.set_post_ai(self.post_ai, locked);
         // The blocks' actions offer Ask agent only outside Post-AI.
         let post_ai = self.post_ai;
@@ -431,4 +585,19 @@ impl MainWindow {
         self.status.tools = ToolsData::default();
         self.read_now(cx);
     }
+}
+
+/// What Test connection says when the model's server did not answer: what failed and how to fix it, worded as Ask
+/// words it (Y33).
+fn unreachable_text(model: &AiModel, error: &str) -> String {
+    let error = error.trim_end_matches('.');
+    if error.starts_with("Nothing is listening at") {
+        let hint = match model.server.as_deref() {
+            Some("lmstudio") => "Start the server in LM Studio (Developer, then Start Server), or choose another model.",
+            Some("ollama") => "Start Ollama (ollama serve), or choose another model.",
+            _ => "Start the model's server, or choose another model.",
+        };
+        return format!("{} did not answer. {error}. {hint}", model.name);
+    }
+    format!("{} did not answer. {error}.", model.name)
 }

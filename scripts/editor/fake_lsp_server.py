@@ -21,8 +21,10 @@ with {"base": "basic", "position_encoding": "utf-16"}), and keeps each open docu
 incremental didChange in that encoding.
 
 Variables: `port` (a local TCP listener the gate runs), `marker` (a file whose existence fails a check), `outside` (a
-folder beside the project root; by default `<root>/../outside`), `secret` (written to stderr by `echo`). `root` is the
-path of the initialize request's rootUri.
+folder beside the project root; by default `<root>/../outside`), `secret` (written to stderr by `echo`), `ignore_term`
+(when set, the server ignores SIGTERM, note "ignoring SIGTERM") and `child` (when set, the server starts `sleep 300` in
+its process group, note "child" with its pid). `root` is the path of the initialize request's rootUri. The start note
+also holds the server's process group (`pgid`).
 
 Scenarios (editor-plan.md, section 12). All but the malformed ones answer `initialize` and `shutdown` (null) and exit
 on `exit`; the project is editor_fixture.py's.
@@ -67,6 +69,7 @@ Faults ($FAKE_LSP_FAULT), for check_fake_lsp.py to prove its checks: `log-drops-
 import argparse
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -660,12 +663,23 @@ def main():
         argv=sys.argv,
         cwd=os.getcwd(),
         pid=os.getpid(),
+        pgid=os.getpgid(0),
         scenario=scenario,
         options=options,
     )
     if scenario == "echo" and variables.get("secret"):
         sys.stderr.write(f"FIXTURE_API_KEY={variables['secret']}\n")
         sys.stderr.flush()
+    if variables.get("ignore_term"):
+        # A server that does not stop on SIGTERM, for the client's SIGKILL step.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        log.note("ignoring SIGTERM")
+    if variables.get("child"):
+        # A program the server started, in its process group, which stopping the server must stop too.
+        child = os.fork()
+        if child == 0:
+            os.execvp("sleep", ["sleep", "300"])
+        log.note("child", pid=child)
     Server(scenario, options, log, variables).serve()
 
 

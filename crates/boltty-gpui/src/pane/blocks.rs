@@ -335,6 +335,9 @@ impl TerminalPane {
             .collect();
         let mut fields = serde_json::Map::new();
         fields.insert("row_tops".into(), serde_json::Value::Array(tops));
+        // The family the text is drawn with, as resolved, and one cell's width in device px.
+        fields.insert("font_family".into(), serde_json::json!(self.text.family.as_ref()));
+        fields.insert("cell_width".into(), serde_json::json!(m.cell_width));
         Some(
             div()
                 .absolute()

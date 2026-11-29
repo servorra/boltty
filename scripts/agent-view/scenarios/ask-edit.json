@@ -1,0 +1,201 @@
+{
+ "about": "Two edits in two files of the editor corpus's proj/ (main.rs line 2 `bta;` -> `beta;`, lib.rs line 8 `2` -> `20`), each with a permission request left open at once; an allowed edit is then written by the agent itself, as real agents do. Then end_turn once both are answered.",
+ "turns": [
+  [
+   {
+    "say": "I'll fix the name and the count."
+   },
+   {
+    "diff": {
+     "id": "e1",
+     "title": "src/main.rs",
+     "path": "{cwd}/src/main.rs",
+     "status": "pending",
+     "old": [
+      "fn main() {",
+      "    bta;",
+      "    let one = proj::alpha_one();",
+      "    let two = proj::alpha_two();",
+      "    let beta = proj::Beta::new();",
+      "    println!(\"{one} {two}\");",
+      "    let _ = beta;",
+      "    println!(\"done\");",
+      "}"
+     ],
+     "new": [
+      "fn main() {",
+      "    beta;",
+      "    let one = proj::alpha_one();",
+      "    let two = proj::alpha_two();",
+      "    let beta = proj::Beta::new();",
+      "    println!(\"{one} {two}\");",
+      "    let _ = beta;",
+      "    println!(\"done\");",
+      "}"
+     ]
+    }
+   },
+   {
+    "diff": {
+     "id": "e2",
+     "title": "src/lib.rs",
+     "path": "{cwd}/src/lib.rs",
+     "status": "pending",
+     "old": [
+      "//! The library the editor gates open.",
+      "pub fn alpha_one() -> u8 {",
+      "    let one = 1;",
+      "    one",
+      "}",
+      "",
+      "pub fn alpha_two() -> u8 {",
+      "    2",
+      "}",
+      "pub struct Beta; impl Beta {",
+      "    pub fn new() -> Self {",
+      "        let beta = Beta;",
+      "        beta",
+      "    }",
+      "}"
+     ],
+     "new": [
+      "//! The library the editor gates open.",
+      "pub fn alpha_one() -> u8 {",
+      "    let one = 1;",
+      "    one",
+      "}",
+      "",
+      "pub fn alpha_two() -> u8 {",
+      "    20",
+      "}",
+      "pub struct Beta; impl Beta {",
+      "    pub fn new() -> Self {",
+      "        let beta = Beta;",
+      "        beta",
+      "    }",
+      "}"
+     ]
+    }
+   },
+   {
+    "ask": {
+     "tool": "e1",
+     "title": "Edit src/main.rs",
+     "kind": "edit",
+     "options": [
+      {
+       "optionId": "allow_once",
+       "name": "Accept",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "reject_once",
+       "name": "Reject",
+       "kind": "reject_once"
+      }
+     ],
+     "wait": "background",
+     "allow": [
+      {
+       "write": {
+        "path": "{cwd}/src/main.rs",
+        "lines": [
+         "fn main() {",
+         "    beta;",
+         "    let one = proj::alpha_one();",
+         "    let two = proj::alpha_two();",
+         "    let beta = proj::Beta::new();",
+         "    println!(\"{one} {two}\");",
+         "    let _ = beta;",
+         "    println!(\"done\");",
+         "}"
+        ]
+       }
+      },
+      {
+       "tool_update": {
+        "id": "e1",
+        "status": "completed"
+       }
+      }
+     ],
+     "reject": [
+      {
+       "tool_update": {
+        "id": "e1",
+        "status": "failed"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "tool": "e2",
+     "title": "Edit src/lib.rs",
+     "kind": "edit",
+     "options": [
+      {
+       "optionId": "allow_once",
+       "name": "Accept",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "reject_once",
+       "name": "Reject",
+       "kind": "reject_once"
+      }
+     ],
+     "wait": "background",
+     "allow": [
+      {
+       "write": {
+        "path": "{cwd}/src/lib.rs",
+        "lines": [
+         "//! The library the editor gates open.",
+         "pub fn alpha_one() -> u8 {",
+         "    let one = 1;",
+         "    one",
+         "}",
+         "",
+         "pub fn alpha_two() -> u8 {",
+         "    20",
+         "}",
+         "pub struct Beta; impl Beta {",
+         "    pub fn new() -> Self {",
+         "        let beta = Beta;",
+         "        beta",
+         "    }",
+         "}"
+        ]
+       }
+      },
+      {
+       "tool_update": {
+        "id": "e2",
+        "status": "completed"
+       }
+      }
+     ],
+     "reject": [
+      {
+       "tool_update": {
+        "id": "e2",
+        "status": "failed"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "await_asks": true
+   },
+   {
+    "sleep_ms": 200
+   },
+   {
+    "say": "Done."
+   }
+  ]
+ ]
+}

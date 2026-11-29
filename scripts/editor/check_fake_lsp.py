@@ -46,6 +46,10 @@ Expected results, fixed before the run (the project root is a scratch folder; LS
                 is answered and a completion is not, within 0.5 s.
   F10 confined  the fake's source imports none of socket, http, urllib.request, subprocess or requests, and opens no
                 file but its log (one open() call) and a scenario file (one read_text() call).
+  F11 stubborn  `echo` with ignore_term and child, started in a process group of its own: the start note's pgid is
+                the server's pid, the group holds exactly the server and the child the note names, the server is
+                alive 0.5 s after SIGTERM to the group, and after SIGKILL to the group no process of it is left
+                within 2 s.
 
 Prints "PASS Fn name" or "FAIL Fn name: why" per check, then PASS (exit 0) or FAIL (exit 1).
 """
@@ -54,6 +58,7 @@ import ast
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -87,6 +92,7 @@ NAMES = {
     "F8": "requests",
     "F9": "echo",
     "F10": "confined",
+    "F11": "stubborn",
 }
 results = {}
 
@@ -128,6 +134,7 @@ class Client:
             stderr=subprocess.PIPE,
             cwd=str(work),
             env=env,
+            start_new_session=True,  # its own process group, as the editor's client starts a server
         )
         self.data = bytearray()
         self.cond = threading.Condition()
@@ -725,6 +732,52 @@ def f10(_work):
     )
 
 
+def group_members(pgid):
+    """The processes whose process group is `pgid`, from /proc."""
+    members = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            continue
+        if int(fields[2]) == pgid:
+            members.append(int(stat.parent.name))
+    return sorted(members)
+
+
+def f11(work):
+    c = Client(work, "echo", variables={"ignore_term": "1", "child": "1"})
+    reply = c.handshake()
+    time.sleep(0.3)
+    pgid = c.proc.pid
+    notes = {
+        line.get("note"): line for line in c.log_lines() if line.get("dir") == "note"
+    }
+    child = notes.get("child", {}).get("pid")
+    two = group_members(pgid)
+    os.killpg(pgid, signal.SIGTERM)
+    time.sleep(0.5)
+    alive_after_term = c.proc.poll() is None
+    os.killpg(pgid, signal.SIGKILL)
+    c.proc.wait(5)
+    end = time.monotonic() + 2
+    while group_members(pgid) and time.monotonic() < end:
+        time.sleep(0.05)
+    left = group_members(pgid)
+    check(
+        "F11",
+        reply is not None
+        and notes.get("start", {}).get("pgid") == pgid
+        and "ignoring SIGTERM" in notes
+        and two == sorted([pgid, child or -1])
+        and alive_after_term
+        and not left,
+        f"start pgid {notes.get('start', {}).get('pgid')} (expected {pgid}), notes {sorted(n for n in notes if n)}, "
+        f"group before {two}, alive after SIGTERM {alive_after_term}, left after SIGKILL {left}",
+    )
+    c.close()
+
+
 STEPS = {
     "F1": f1,
     "F2": f2,
@@ -736,6 +789,7 @@ STEPS = {
     "F8": f8,
     "F9": f9,
     "F10": f10,
+    "F11": f11,
 }
 
 

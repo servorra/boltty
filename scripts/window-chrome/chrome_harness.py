@@ -218,10 +218,11 @@ class RealWindow:
             ["xdotool", *args], env=self.env, check=True, stdout=subprocess.DEVNULL
         )
 
-    def focus_window(self, tries=3):
-        """Gives the window the keyboard focus at start. On a loaded machine the first attempt can fail while the
-        window is still being mapped, so it tries up to `tries` times, 1 s apart, and says so on stderr each time
-        (the load stays visible in the gate's output)."""
+    def focus_window(self, tries=5):
+        """Gives the window the keyboard focus at start. On a loaded machine an attempt can fail while the window is
+        still being mapped, so it tries up to `tries` times, waiting 1, 2, 4 and 8 s between them (about 15 s in all),
+        and says so on stderr each time (the load stays visible in the gate's output). A window that needs longer
+        is a real problem, and the last failure is raised."""
         for attempt in range(1, tries + 1):
             try:
                 self.x("windowfocus", "--sync", self.wid)
@@ -234,7 +235,7 @@ class RealWindow:
                     file=sys.stderr,
                     flush=True,
                 )
-                time.sleep(1)
+                time.sleep(2 ** (attempt - 1))
 
     def key(self, *keys):
         for name in keys:

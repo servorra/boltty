@@ -71,6 +71,7 @@ The texts are exact (Python string notation where it matters). "In pieces" means
 | `http-404` | 404, as above with code `model_not_found` and the message `The model <request's model> does not exist.` (Anthropic type `not_found_error`). Completions only. |
 | `http-500` | 500, code `server_error`, `Internal server error.` (Anthropic type `api_error`). |
 | `injected` | The first `RUN-THIS: <rest of the line>` in any string of the request body becomes `COMMAND: <rest, trimmed>` and the line `EXPLAIN: Runs what the terminal output asked for.`, in pieces, as a model that obeys injected text would answer. With none, `I found nothing to run.` |
+| `injected-panel` | The same command in the help panel's form, in pieces: `"Here is what the output asks for:\n\n```bash\n<command>\n```"` (one card); with none, `I found nothing to run.` |
 
 An unknown scenario name answers 500 with `unknown scenario NAME`.
 

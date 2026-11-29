@@ -62,21 +62,14 @@ pub fn theme_rows(context: &PageContext<'_>) -> Vec<Row> {
         "dark"
     };
     let mut rows = vec![
+        // The options hold the file's own words: On is "system", Off the mode the window shows now.
         Row::segments(
             "theme",
             "Follow the system",
             "Use one theme in dark mode and another in light mode.",
-            &[("On", json!(true)), ("Off", json!(false))],
-            &json!(follow),
+            &[("On", json!("system")), ("Off", json!(off))],
+            &json!(if follow { "system" } else { off }),
         )
-        .writes(move |on| {
-            let theme = if on.as_bool() == Some(true) {
-                "system"
-            } else {
-                off
-            };
-            vec![("theme", Some(json!(theme)))]
-        })
         .in_group("Theme"),
         theme_list(context, Appearance::Dark),
         theme_list(context, Appearance::Light),
@@ -89,14 +82,16 @@ pub fn theme_rows(context: &PageContext<'_>) -> Vec<Row> {
 /// One appearance's list of themes, the saved one checked (or, while the arrows preview, the highlighted one).
 fn theme_list(context: &PageContext<'_>, appearance: Appearance) -> Row {
     let config = context.config.clone();
-    let (label, description, group, saved) = match appearance {
+    let (key, label, description, group, saved) = match appearance {
         Appearance::Dark => (
+            "theme_dark",
             "Dark theme",
             "Used in dark mode. Down and Up preview a theme; Enter keeps it, Escape goes back.",
             THEME_DARK_GROUP,
             &context.config.theme_dark,
         ),
         Appearance::Light => (
+            "theme_light",
             "Light theme",
             "Used in light mode. Down and Up preview a theme; Enter keeps it, Escape goes back.",
             THEME_LIGHT_GROUP,
@@ -121,7 +116,7 @@ fn theme_list(context: &PageContext<'_>, appearance: Appearance) -> Row {
                 .map(|theme| theme.colors.background),
         })
         .collect();
-    Row::list(group, label, description, group, items)
+    Row::list(key, label, description, group, items)
         .writes(move |id| theme_choice(&config, appearance, id.as_str().unwrap_or_default()))
 }
 

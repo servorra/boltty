@@ -66,6 +66,13 @@ impl AgentTabs {
                     )
                     .await;
                 let applied = this.update(cx, |this, cx| {
+                    // Post-AI mode turned on at the server (by an owner's post_ai): the window follows it.
+                    if let Ok(reply) = &reply
+                        && reply["post_ai"] == true
+                        && !this.post_ai
+                    {
+                        this.follow_post_ai(cx);
+                    }
                     // The planted fault `postai-tab-state` keeps the last look once Post-AI mode is on.
                     if this.post_ai && this.kit.record().faults().postai_tab_state() {
                         return;

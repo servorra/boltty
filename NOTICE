@@ -45,3 +45,10 @@ Bundled fonts (assets/fonts), compiled into the boltty binary:
 - Inter 4.1 (Regular, Medium, SemiBold), Copyright (c) 2016 The Inter Project
   Authors. SIL Open Font License 1.1 (assets/fonts/OFL-Inter.txt).
 - DejaVu Sans Mono, Bitstream Vera and Arev licences (assets/fonts/LICENSE-DejaVu.txt).
+- Symbols Nerd Font Mono (Regular), from Nerd Fonts v3.5.1, Copyright (c) 2014 Ryan L McIntyre: MIT
+  (assets/fonts/LICENSE-NerdFonts.txt). Its glyph sets keep their own licences: Codicons and Font Awesome CC BY 4.0;
+  Devicons, extraglyphs, Font Awesome Extension, Octicons, Seti, Powerline Extra, Powerline Symbols and Power
+  Symbols IEC MIT; Material Design Apache-2.0; Pomicons and Weather Icons SIL Open Font License 1.1; Font Logos
+  (lukas-w/font-logos): Unlicense. The font file's sha256 fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749.
+  Source: https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1, NerdFontsSymbolsOnly.zip (zip sha256
+  fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc).

@@ -36,6 +36,7 @@ mod agent_blocks;
 mod agent_fallback;
 mod agent_tabs;
 mod agent_picker;
+mod ask;
 mod command_bar;
 mod command_palette;
 mod completion_list;
@@ -46,6 +47,9 @@ mod find_bar;
 mod floating;
 mod font_menu;
 mod give_way;
+mod help_panel;
+mod model_menu;
+mod reset_confirm;
 mod pane_focus;
 mod settings_window;
 mod side_tabs;
@@ -183,6 +187,8 @@ impl LiveSettings {
 
 pub struct MainWindow {
     client: Client,
+    /// The help panel beside the panes (AI help).
+    help: help_panel::HelpPanel,
     palette: Palette,
     text: TextSettings,
     trace: SharedTrace,
@@ -239,6 +245,10 @@ pub struct MainWindow {
     side: SideTabs,
     /// The open font menu's families, in its order.
     font_families: Vec<String>,
+    /// The open model menu of an AI help model choice: the setting it writes and its choices.
+    model_menu: Option<model_menu::ModelMenu>,
+    /// Reset page to defaults, asking first: the lines it lists and the settings it writes.
+    reset_confirm: Option<reset_confirm::ResetConfirm>,
     /// What gives way to the panes in a narrow window, worked out for each frame.
     give_way: give_way::GiveWay,
     /// The Settings window over this one, open or closed, with the settings file's store.
@@ -404,6 +414,7 @@ impl MainWindow {
             drag: None,
             controls_from: None,
             places: Places::default(),
+            help: help_panel::HelpPanel::default(),
             agent_tools: AgentTools::new(setup.agent_programs.clone(), setup.agent_pane_access),
             agent_programs: setup.agent_programs.clone(),
             tools: Tools::new(setup.tools_open, setup.tools, setup.agent_programs),
@@ -418,6 +429,8 @@ impl MainWindow {
             config_file: setup.config_file,
             side: SideTabs::new(cx.focus_handle()),
             font_families: Vec::new(),
+            model_menu: None,
+            reset_confirm: None,
             give_way: give_way::GiveWay::default(),
             settings,
             _status: status,
@@ -554,6 +567,12 @@ impl MainWindow {
                 PaneEvent::StartAgent { text, split } => {
                     this.start_agent_from_input(&tab, text.clone(), *split, window, cx)
                 }
+                PaneEvent::Ask { question, anyway } => this.ask_question(&tab, question.clone(), *anyway, window, cx),
+                PaneEvent::AskCancel => this.ask_cancel(&tab, cx),
+                PaneEvent::OpenHelp => this.open_help(cx),
+                PaneEvent::AskAbout { block, command, exit } => {
+                    this.ask_about(&tab, block.clone(), command.clone(), *exit, window, cx)
+                }
             },
         );
         Ok((pane, Subscription::join(events, focus_in)))
@@ -656,6 +675,8 @@ impl MainWindow {
         }
         match chord.key {
             Key::Tab => self.kit.focus_step(!chord.mods.shift, window, cx),
+            // An editor's find widget closes itself and gives the keyboard back to its text.
+            Key::Escape if self.editor_find_focused(window, cx) => false,
             Key::Escape => {
                 let pane = self
                     .controls_from
@@ -778,6 +799,10 @@ impl MainWindow {
         if self.vertical() {
             beside += self.side_width() + hairline;
         }
+        let help = self.help_width();
+        if help > 0.0 {
+            beside += help + hairline;
+        }
         let width = f32::from(viewport.width) - beside - 2.0 * PANE_PADDING;
         let status = if self.live.status_line {
             t::STATUS_HEIGHT
@@ -879,6 +904,8 @@ impl MainWindow {
                 }
             }
             Action::ToggleToolsPanel => self.toggle_tools(cx),
+            Action::ToggleAsk => self.toggle_ask(window, cx),
+            Action::ToggleHelp => self.toggle_help(window, cx),
             Action::ToggleSettings => self.toggle_settings(window, cx),
             // Ctrl+Shift+F6: the keyboard goes to the actions of the focused pane's newest block.
             Action::CycleCardFocus => {
@@ -959,6 +986,7 @@ impl MainWindow {
             return bar
                 .child(div().flex_1())
                 .child(self.search_box(window, cx))
+                .children(self.help_button(window, cx))
                 .child(self.settings_button(window, cx))
                 .child(self.kit.record().landmark("title-bar", 0))
                 .into_any_element();
@@ -1022,6 +1050,7 @@ impl MainWindow {
         bar.child(self.kit.build(SCREEN, new_tab, window, cx))
             .child(div().flex_1())
             .child(self.search_box(window, cx))
+            .children(self.help_button(window, cx))
             .child(self.settings_button(window, cx))
             .child(self.kit.record().landmark("title-bar", 0))
             .into_any_element()
@@ -1300,16 +1329,22 @@ impl Render for MainWindow {
         if tools.is_none() {
             record.landmark_absent("tools-panel", 0);
         }
+        // The help panel: a column of its own right of the panes, before a tools panel on the right.
+        let help = self.help_column(window, cx).map(|panel| (self.hairline(Axis::Columns, scale), panel));
+        let panes = self.panes_area(scale, window, cx);
+        let panes = div().flex().flex_1().min_w_0().min_h_0().child(panes).children(help.map(|(line, panel)| {
+            div().flex().flex_none().h_full().child(line).child(panel)
+        }));
         body = match tools {
             Some(tools) if vertical => body
-                .child(self.panes_area(scale, window, cx))
+                .child(panes)
                 .child(self.hairline(Axis::Columns, scale))
                 .child(tools),
             Some(tools) => body
                 .child(tools)
                 .child(self.hairline(Axis::Columns, scale))
-                .child(self.panes_area(scale, window, cx)),
-            None => body.child(self.panes_area(scale, window, cx)),
+                .child(panes),
+            None => body.child(panes),
         };
         self.side_schedule(animate, window, cx);
         div()

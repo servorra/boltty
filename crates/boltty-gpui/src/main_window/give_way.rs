@@ -31,6 +31,8 @@ pub(super) struct Room {
     pub(super) side: f32,
     /// The tools panel's width with its divider; 0 while it is put away.
     pub(super) tools: f32,
+    /// The help panel's width with its divider, which never gives way; 0 while it is closed.
+    pub(super) help: f32,
     /// A divider between two panes.
     pub(super) hairline: f32,
     /// One cell's width.
@@ -66,7 +68,7 @@ fn narrowest(layout: &Layout, width: f32, hairline: f32) -> f32 {
 /// tools panel and the side tabs. When even both together are not enough, both give way.
 pub(super) fn give_way(layout: &Layout, room: &Room) -> GiveWay {
     let needed = MIN_COLUMNS * room.cell + 2.0 * PANE_PADDING;
-    let fits = |panels: f32| narrowest(layout, room.width - panels, room.hairline) >= needed;
+    let fits = |panels: f32| narrowest(layout, room.width - room.help - panels, room.hairline) >= needed;
     if fits(room.side + room.tools) {
         GiveWay::default()
     } else if room.tools > 0.0 && fits(room.side) {
@@ -118,6 +120,10 @@ impl MainWindow {
             } else {
                 0.0
             },
+            help: match self.help_width() {
+                0.0 => 0.0,
+                help => help + hairline,
+            },
             hairline,
             cell,
         };
@@ -135,6 +141,7 @@ mod tests {
         Room {
             width,
             side: 237.0,
+            help: 0.0,
             tools: 237.0,
             hairline: 1.0,
             cell: 9.6,

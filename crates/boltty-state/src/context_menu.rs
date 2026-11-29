@@ -27,6 +27,8 @@ pub enum Item {
     CopyCommand,
     CopyOutput,
     RunAgain,
+    /// AI help: the help panel with this block attached.
+    AskAbout,
     Find,
     SplitRight,
     SplitBelow,
@@ -105,13 +107,18 @@ pub fn sections(context: &Context) -> Vec<Section> {
         row(Item::SelectAll, "Select all", "", true),
     ]));
     if context.block.is_some() {
+        let mut rows = vec![
+            row(Item::CopyCommand, "Copy command", "", true),
+            row(Item::CopyOutput, "Copy output", "", true),
+            row(Item::RunAgain, "Run again", "", true),
+        ];
+        // Ask about this, on every block (AI help, Y56 B); none in Post-AI mode.
+        if !context.post_ai {
+            rows.push(row(Item::AskAbout, "Ask about this", "", true));
+        }
         sections.push(Section {
             heading: Some("This command"),
-            rows: vec![
-                row(Item::CopyCommand, "Copy command", "", true),
-                row(Item::CopyOutput, "Copy output", "", true),
-                row(Item::RunAgain, "Run again", "", true),
-            ],
+            rows,
         });
     }
     let mut tools = vec![
@@ -360,6 +367,7 @@ mod tests {
                 "Copy command",
                 "Copy output",
                 "Run again",
+                "Ask about this",
                 "Find…",
                 "Split right",
                 "Split below",
@@ -371,7 +379,7 @@ mod tests {
             ]
         );
         assert_eq!(menu.sections()[2].heading, Some("This command"));
-        assert_eq!(menu.row(12).map(|row| row.keys), Some("On"));
+        assert_eq!(menu.row(13).map(|row| row.keys), Some("On"));
     }
 
     #[test]

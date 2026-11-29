@@ -48,6 +48,7 @@ fn icon_of(item: Item) -> Icon {
         Item::Paste => Icon::Paste,
         Item::SelectAll => Icon::SelectAll,
         Item::RunAgain => Icon::RunAgain,
+        Item::AskAbout => Icon::Message,
         Item::Find => Icon::Search,
         Item::SplitRight => Icon::SplitRight,
         Item::SplitBelow => Icon::SplitDown,
@@ -317,6 +318,11 @@ impl MainWindow {
                 .client
                 .input(pane, &context_menu::rerun_bytes(&block()?.command)?)
                 .map_err(|e| format!("running the command again: {}", e.message)),
+            Item::AskAbout => {
+                let block = block()?;
+                entity.update(cx, |pane, cx| pane.ask_about_block(&block.id, cx));
+                Ok(())
+            }
             Item::AgentAccess => self
                 .client
                 .set_agent_permission(pane, !context.access)

@@ -137,7 +137,8 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         fields.insert("agent".into(), json!(tool.name));
         fields.insert("mode".into(), json!(mode));
         fields.insert("hint".into(), json!(hint));
-        row = row.landmark("agent-tool-row", index as u32, fields);
+        // An agent tool is the user's own data: no default, no Reset.
+        row = row.landmark("agent-tool-row", index as u32, fields).user_data();
         if index == 0 {
             row = row.in_group("Agent tools");
         }

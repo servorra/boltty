@@ -64,6 +64,9 @@ Window faults for the pointer's shape (--fault NAME on a boltty-gpui built with 
   cursor-arrow-on-controls  the kinds that take the hand show the arrow       -> cursor
   field-pointer             a field shows the hand, not the I-beam            -> cursor
   disabled-keeps-cursor     a disabled control keeps its kind's shape         -> cursor
+AI help's window faults (--fault NAME on a boltty-gpui built with control-faults):
+  ask-chip-out-of-tab-order  the Ask chip is skipped by Tab (--screens ask-input)          -> tab-order
+  help-card-out-of-tab-order a help card's buttons are skipped by Tab (--screens help-panel) -> tab-order
 """
 
 import json
@@ -117,6 +120,10 @@ FAULTS = {
     "cursor-arrow-on-controls": "cursor",
     "field-pointer": "cursor",
     "disabled-keeps-cursor": "cursor",
+    # AI help's window faults (real window only): the Ask chip (--screens ask-input) and a help card's buttons
+    # (--screens help-panel) left out of the Tab order.
+    "ask-chip-out-of-tab-order": "tab-order",
+    "help-card-out-of-tab-order": "tab-order",
 }
 # The cursor theme's images (cursor_shape.Shapes), loaded in main for a real window.
 SHAPES = None
@@ -511,11 +518,13 @@ FLOATING_SCREENS = {
 
 
 def open_editor(win):
-    """The main window with an editor pane open beside the pane (its bar's Save and Close), opened as a person would:
-    a file in the shell's folder, clicked in the Files tree. Once open it stays open for the screen's checks."""
+    """The main window with an editor pane open beside the pane (its tab, Close, Split, More and the editor bar's
+    items), opened as a person would: a file in the shell's folder, clicked in the Files tree. Once open it stays open
+    for the screen's checks. The pane is there once its `editor-pane` landmark is drawn."""
 
     def has_editor():
-        return any(c["label"] == "Save" for c in (win.screen("main-window") or {}).get("controls", []))
+        boxes = win.landmarks().get("editor-pane", [])
+        return any(any(box) for box in boxes)
 
     if has_editor():
         return
@@ -556,8 +565,9 @@ EDITOR_SCREENS = {
         open=open_editor,
         close=None,
         container=None,
-        # Saving a file with no changes writes the same bytes: nothing the rest of the run depends on changes.
-        harmless="Save",
+        # A click on the active tab keeps it active: nothing the rest of the run depends on changes. (Today's Save
+        # button is gone: the mockup's editor bar has none.)
+        harmless="editor.txt",
         # The click-focus check types into the terminal pane; here the editor pane has the keyboard. The main-window
         # screen checks the rule on the terminal pane.
         click_focus=False,
@@ -681,11 +691,20 @@ if "--editor" in ARGS:
     SCREENS.update(EDITOR_SCREENS)
 
 
+def ask_segment_checked(win):
+    return any(
+        c["kind"] == "segment" and c["label"] == "Ask" and c["checked"]
+        for c in (win.screen("main-window") or {}).get("controls", [])
+    )
+
+
 def open_ask_input(win):
-    """The main window (as open_main_window leaves it) with its input switched to Ask by Ctrl+Shift+K: the input
-    switch, the model chip and the prompt."""
+    """The main window (as open_main_window leaves it) with its input in Ask: the input switch, the model chip and the
+    prompt. Ctrl+Shift+K toggles Ask, so it is pressed only when the input is not in Ask yet (the screen is opened
+    again between checks, and the main window never closes)."""
     open_main_window(win)
-    win.key("ctrl+shift+k")
+    if not ask_segment_checked(win):
+        win.key("ctrl+shift+k")
     until(
         lambda: any(
             c["kind"] == "segment" and c["label"] == "Ask" and c["checked"]
@@ -714,24 +733,40 @@ if "ask-input" in arg("--screens", ""):
     SCREENS["ask-input"] = {
         "record": "main-window",
         "open": open_ask_input,
-        "close": open_by_keys("ctrl+shift+k"),
+        # No close: the record is the main window's, always open, so the screen is opened by open_ask_input each time.
+        "close": None,
         "container": None,
         "harmless": "Ask",
     }
+
+
+def help_panel_shown(win):
+    """Whether the help panel is drawn: its landmark's latest box has an area (RealWindow keeps no landmark helper of
+    its own, so the record is read directly)."""
+    box = [0, 0, 0, 0]
+    for line in win.records():
+        if line.get("record") == "landmark" and line.get("name") == "help-panel" and line.get("index", 0) == 0:
+            box = line.get("box") or box
+    return box[2] > 0 and box[3] > 0
 
 
 def open_help_panel(win):
     """The main window (as open_main_window leaves it) with the help panel open (Ctrl+Shift+H) and one answer in it on
     the fake model's `explain` scenario, so its two command cards are among the controls."""
     open_main_window(win)
-    win.key("ctrl+shift+h")
+    if not help_panel_shown(win):
+        win.key("ctrl+shift+h")
     until(
-        lambda: (win.landmark_box("help-panel") or [0, 0, 0, 0])[2] > 0,
+        lambda: help_panel_shown(win),
         "the help panel",
         3,
     )
-    win.type("why did the build fail?")
-    win.key("Return")
+    if not any(
+        str(c.get("group", "")).startswith("help-card:")
+        for c in (win.screen("main-window") or {}).get("controls", [])
+    ):
+        win.type("why did the build fail?")
+        win.key("Return")
     until(
         lambda: (
             sum(
@@ -771,7 +806,8 @@ if "help-panel" in arg("--screens", ""):
     SCREENS["help-panel"] = {
         "record": "main-window",
         "open": open_help_panel,
-        "close": open_by_keys("ctrl+shift+h"),
+        # No close, as for ask-input: open_help_panel opens the panel only when it is closed, and asks only once.
+        "close": None,
         "container": None,
         "harmless": "Copy",
     }
@@ -2965,6 +3001,8 @@ class Screen:
                 "cursor-arrow-on-controls": [self.hover_checks],
                 "field-pointer": [self.hover_checks],
                 "disabled-keeps-cursor": [self.hover_checks],
+                "ask-chip-out-of-tab-order": [self.tab_checks],
+                "help-card-out-of-tab-order": [self.tab_checks],
             }[FAULT]
         for step in steps:
             try:

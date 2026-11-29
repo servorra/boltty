@@ -10,6 +10,7 @@ desktop session (a Wayland display, the D-Bus session bus) and nothing that look
 
 import os
 import select
+import shutil
 import subprocess
 import sys
 import time
@@ -17,6 +18,25 @@ from pathlib import Path
 
 DESKTOP = ('WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_SESSION_TYPE')
 CREDENTIAL_WORDS = ('KEY', 'TOKEN', 'SECRET', 'PASSWORD', 'PASSWD')
+
+
+def pin_binaries(paths, folder):
+    """Copies each binary in `paths` (the window, a probe) into `folder` and returns the copies' absolute paths, in
+    order. A fault proof runs these copies, so a build of the shared target/ folder during the proof cannot change
+    which binary a run tests. Prints each copy's source and build time (the source's modification time) on stderr,
+    for the proof's log. A copy keeps the source's file name, so two sources must not share one."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    copies = []
+    for source in map(Path, paths):
+        built = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(source.stat().st_mtime))
+        copy = (folder / source.name).resolve()
+        if copy.exists():
+            raise RuntimeError(f'{copy} already exists: two binaries named {source.name}?')
+        shutil.copy2(source, copy)
+        print(f'pinned: {source} built {built} -> {copy}', file=sys.stderr, flush=True)
+        copies.append(copy)
+    return copies
 
 
 def override():

@@ -76,6 +76,12 @@ impl MainWindow {
         if screen == super::font_menu::SCREEN {
             return self.font_menu(window, cx);
         }
+        if screen == super::model_menu::SCREEN {
+            return self.model_menu(window, cx);
+        }
+        if screen == super::reset_confirm::SCREEN {
+            return self.reset_confirm(window, cx);
+        }
         // A screen with no content here would hold the keyboard with nothing drawn: it is closed instead.
         eprintln!("the popover {screen} has nothing to draw; closing it");
         self.close_popover(window, cx);

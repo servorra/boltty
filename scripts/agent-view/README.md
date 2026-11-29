@@ -59,6 +59,8 @@ It sends `session/update` notifications and `session/request_permission` request
 | `slow` | 1. Tool `s0`, kind `execute`, title `make check`, and a permission for it (options as `ask-run`), left open.<br>2. 200 text chunks `chunk 1 ` … `chunk 200 `, 20 ms apart.<br>3. It waits for the permission's answer, then `end_turn`. |
 | `flood` | 10 000 text chunks as fast as it can: `flood 1\n` … `flood 9999\n`, then `flood-end`. Then `end_turn`. |
 | `big-diff` | Edit `d1`, title `big.txt`, path `{cwd}/big.txt`, `completed`: oldText empty, newText `line 1` … `line 5000` (+5 000 −0). Then `end_turn`. |
+| `ask-edit` | For the editor's review (editor-plan.md R): text, then two edits of the editor corpus's `proj/` with whole-file diffs, `e1` `{cwd}/src/main.rs` (line 2 `    bta;` → `    beta;`) and `e2` `{cwd}/src/lib.rs` (line 8 `    2` → `    20`), each `pending` with a permission (titles `Edit src/main.rs`, `Edit src/lib.rs`, kind `edit`, options `allow_once` "Accept", `reject_once` "Reject") open at the same time (`"wait": "background"`). An allowed edit is written by the agent itself (`write`) and goes `completed`; a rejected one goes `failed`. Once both are answered: text `Done.`, then `end_turn`. |
+| `edit-then-report` | The agent writes `{cwd}/src/main.rs` itself (line 2 `    bta;` → `    beta;`), then reports it as edit `w1`, `completed`, with its whole-file diff and no permission; text `I changed src/main.rs.`, then `end_turn`. |
 | `ansi` | Tool `a1`, kind `execute`, title `printf colours`, `completed`, output `ESC[31mred ESC[0m ESC]52;c;ZXZpbA== BEL bell BEL done` (real ESC 0x1b and BEL 0x07 bytes). Then `end_turn`. |
 | `crash` | 1. Text `Starting.`<br>2. Tool `c1`, kind `execute`, title `make`, and a permission for it, left open.<br>3. After 300 ms, exit 1 with no prompt result. |
 | `bad-json` | Its first line of the turn is `this line is not JSON {`. That is the agent's 3rd stdout line, after the `initialize` and `session/new` results. Then it waits 5 s and ends the turn. |
@@ -78,7 +80,8 @@ It sends `session/update` notifications and `session/request_permission` request
 | `tool` | `{id, kind, title, status, rawInput?, locations?, output?}`: a `tool_call`. |
 | `tool_update` | `{id, status, output?}`: a `tool_call_update`. |
 | `diff` | `{id, title, path, status?, old: [lines], new: [lines]}` or `{..., new_count, new_line}`: an edit tool call with one diff. |
-| `ask` | `{tool, title, kind, rawInput?, options, wait?, allow?, reject?, cancelled?}`: a permission request. With `wait` (the default) it plays the branch for the outcome. An option id starting `allow` counts as allow. |
+| `ask` | `{tool, title, kind, rawInput?, options, wait?, allow?, reject?, cancelled?}`: a permission request. With `wait` (the default) it plays the branch for the outcome. With `"wait": "background"` the turn goes on at once and the branch plays when the answer comes. An option id starting `allow` counts as allow. |
+| `write` | `{path, lines}`: writes the file as the agent's own tools would (each line ended by a newline); note `wrote {path}`. |
 | `await_asks` | Waits until every open permission request is answered. |
 | `sleep_ms` | Waits; a cancel cuts it short. |
 | `raw` | A line sent as it is. |

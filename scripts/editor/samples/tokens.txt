@@ -1,0 +1,93 @@
+# The colour each sample must give the first byte of a piece of its text (S2, editor-plan.md section 12): one line per
+# check, the sample's file name, the piece (its first occurrence in the file) and one of the eight tokens (Keyword,
+# Function, Type, String, Number, Constant, Comment, Plain), separated by tabs. A string's piece starts inside the
+# quotes, so a grammar that leaves the quote marks plain still passes.
+sample.rs	// A sample	Comment
+sample.rs	fn	Keyword
+sample.rs	main	Function
+sample.rs	boltty	String
+sample.rs	42	Number
+sample.py	# A sample	Comment
+sample.py	def	Keyword
+sample.py	greet	Function
+sample.py	hello	String
+sample.py	42	Number
+sample.js	// A sample	Comment
+sample.js	function	Keyword
+sample.js	greet	Function
+sample.js	hello	String
+sample.js	42	Number
+sample.ts	// A sample	Comment
+sample.ts	interface	Keyword
+sample.ts	hello	String
+sample.ts	42	Number
+sample.json	boltty	String
+sample.json	42	Number
+sample.json	true	Constant
+sample.toml	# A sample	Comment
+sample.toml	boltty	String
+sample.toml	42	Number
+sample.yaml	# A sample	Comment
+sample.yaml	42	Number
+sample.yaml	text	String
+sample.md	Title	Keyword
+sample.md	code	String
+sample.sh	# A sample	Comment
+sample.sh	if	Keyword
+sample.sh	hello	String
+sample.c	/* A sample	Comment
+sample.c	main	Function
+sample.c	return	Keyword
+sample.c	boltty	String
+sample.c	42	Number
+sample.go	// A sample	Comment
+sample.go	func	Keyword
+sample.go	main(	Function
+sample.go	boltty	String
+sample.go	42	Number
+sample.java	class	Keyword
+sample.java	// A sample	Comment
+sample.java	boltty	String
+sample.java	42	Number
+sample.kt	fun	Keyword
+sample.kt	// A sample	Comment
+sample.kt	boltty	String
+sample.kt	42	Number
+sample.cpp	template	Keyword
+sample.cpp	return	Keyword
+sample.cpp	boltty	String
+sample.cpp	42	Number
+sample.cpp	// A sample	Comment
+sample.cs	// A sample	Comment
+sample.cs	class	Keyword
+sample.cs	boltty	String
+sample.cs	42	Number
+sample.rb	# A sample	Comment
+sample.rb	def	Keyword
+sample.rb	hello	String
+sample.rb	42	Number
+sample.php	// A sample	Comment
+sample.php	function	Keyword
+sample.php	hello	String
+sample.php	42	Number
+sample.html	<!-- A sample	Comment
+sample.html	note	String
+sample.css	/* A sample	Comment
+sample.css	42	Number
+sample.sql	-- A sample	Comment
+sample.sql	SELECT	Keyword
+sample.sql	Oslo	String
+sample.lua	-- A sample	Comment
+sample.lua	local	Keyword
+sample.lua	boltty	String
+sample.swift	// A sample	Comment
+sample.swift	let	Keyword
+sample.swift	func	Keyword
+sample.swift	boltty	String
+sample.zig	// A sample	Comment
+sample.zig	const	Keyword
+sample.zig	std")	String
+sample.zig	42	Number
+Dockerfile	# A sample	Comment
+Dockerfile	FROM	Keyword
+Makefile	# A sample	Comment

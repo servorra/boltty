@@ -1,0 +1,4 @@
+# A sample for the editor gates.
+[package]
+name = "boltty"
+count = 42

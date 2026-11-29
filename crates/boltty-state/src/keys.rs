@@ -114,6 +114,10 @@ pub enum Action {
     ToggleSettings,
     ToggleCommandPalette,
     ToggleAgentPicker,
+    /// The focused pane's input in Ask mode and back (AI help).
+    ToggleAsk,
+    /// The help panel beside the panes, open and closed (AI help).
+    ToggleHelp,
     /// Move the keyboard between the focused pane's block cards.
     CycleCardFocus,
     ToggleToolsPanel,
@@ -161,6 +165,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(Mods::CTRL, Key::Char(','), Action::ToggleSettings),
     bind(Mods::CTRL_SHIFT, Key::Char('p'), Action::ToggleCommandPalette),
     bind(Mods::CTRL_SHIFT, Key::Char('g'), Action::ToggleAgentPicker),
+    bind(Mods::CTRL_SHIFT, Key::Char('k'), Action::ToggleAsk),
+    bind(Mods::CTRL_SHIFT, Key::Char('h'), Action::ToggleHelp),
     bind(Mods::CTRL_SHIFT, Key::F(6), Action::CycleCardFocus),
     bind(Mods::CTRL_SHIFT, Key::Char('b'), Action::ToggleToolsPanel),
     bind(Mods::CTRL_SHIFT, Key::Enter, Action::OpenCompose),
@@ -213,6 +219,10 @@ mod tests {
         ("Ctrl+,", Action::ToggleSettings),
         ("Ctrl+Shift+P", Action::ToggleCommandPalette),
         ("Ctrl+Shift+G", Action::ToggleAgentPicker),
+        // Ask in the input (AI help mockup, 2026-11-27): free in today's window.
+        ("Ctrl+Shift+K", Action::ToggleAsk),
+        // The help panel (AI help mockup, 2026-11-27): free in today's window.
+        ("Ctrl+Shift+H", Action::ToggleHelp),
         ("Ctrl+Shift+F6", Action::CycleCardFocus),
         ("Ctrl+Shift+B", Action::ToggleToolsPanel),
         ("Ctrl+Shift+Enter", Action::OpenCompose),

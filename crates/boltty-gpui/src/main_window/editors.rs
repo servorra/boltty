@@ -5,7 +5,10 @@
 
 use std::{path::Path, rc::Rc};
 
-use boltty::editor::{EditorPane, SyntaxColors};
+use boltty_edit::{NonUtf8, Open};
+use boltty_editor::{Clock, Editor};
+
+use boltty::editor::SyntaxColors;
 use gpui::{
     AnyElement, AppContext, Context, Entity, IntoElement, ParentElement, Styled, Subscription,
     Window, div, px,
@@ -17,6 +20,9 @@ use crate::{
     grid_element::colour,
 };
 use boltty_core::layout::Axis;
+
+/// Files larger than this are not opened: the buffer would hold it all in memory.
+const MAX_FILE_BYTES: u64 = 1 << 30;
 
 struct Attached {
     /// The terminal pane the editor sits beside.
@@ -71,15 +77,32 @@ impl MainWindow {
             cx.notify();
             return;
         };
-        let editor = match EditorPane::open(Path::new(path), 1, 1) {
+        // A file that is not UTF-8 opens read-only (Y78 A); a binary file is not opened.
+        let options = Open {
+            non_utf8: NonUtf8::ReadOnly,
+        };
+        let too_big = std::fs::metadata(path).is_ok_and(|meta| meta.len() > MAX_FILE_BYTES);
+        let opened = if too_big {
+            Err(None)
+        } else {
+            Editor::open_with(Path::new(path), options, Clock::system()).map_err(Some)
+        };
+        let editor = match opened {
             Ok(editor) => editor,
             Err(error) => {
-                self.notice = Some(format!("opening {path}: {error}"));
+                self.notice = Some(match error {
+                    None => "This file is too big to open (over 1 GiB).".to_owned(),
+                    Some(boltty_edit::Error::Binary) => {
+                        "This file is binary and is not opened.".to_owned()
+                    }
+                    Some(error) => format!("opening {path}: {error}"),
+                });
                 cx.notify();
                 return;
             }
         };
         let setup = EditorSetup {
+            path: Path::new(path).to_path_buf(),
             editor,
             palette: self.palette.clone(),
             text: self.text.clone(),
@@ -127,6 +150,14 @@ impl MainWindow {
             window.focus(&pane.0.read(cx).focus_handle().clone(), cx);
         }
         cx.notify();
+    }
+
+    /// Whether a field of an editor's find widget has the keyboard: Escape there is the editor's.
+    pub(super) fn editor_find_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.editors
+            .attached
+            .iter()
+            .any(|attached| attached.view.read(cx).find_focused(window))
     }
 
     /// Ctrl+Shift+W in an editor pane: it closes, or says why it does not. False when no editor pane has the keyboard.

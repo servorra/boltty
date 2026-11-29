@@ -1,0 +1,56 @@
+{
+ "about": "The agent writes src/main.rs itself (line 2 `bta;` -> `beta;`) and only then reports the edit as a completed tool call with its diff: no permission request.",
+ "turns": [
+  [
+   {
+    "write": {
+     "path": "{cwd}/src/main.rs",
+     "lines": [
+      "fn main() {",
+      "    beta;",
+      "    let one = proj::alpha_one();",
+      "    let two = proj::alpha_two();",
+      "    let beta = proj::Beta::new();",
+      "    println!(\"{one} {two}\");",
+      "    let _ = beta;",
+      "    println!(\"done\");",
+      "}"
+     ]
+    }
+   },
+   {
+    "diff": {
+     "id": "w1",
+     "title": "src/main.rs",
+     "path": "{cwd}/src/main.rs",
+     "status": "completed",
+     "old": [
+      "fn main() {",
+      "    bta;",
+      "    let one = proj::alpha_one();",
+      "    let two = proj::alpha_two();",
+      "    let beta = proj::Beta::new();",
+      "    println!(\"{one} {two}\");",
+      "    let _ = beta;",
+      "    println!(\"done\");",
+      "}"
+     ],
+     "new": [
+      "fn main() {",
+      "    beta;",
+      "    let one = proj::alpha_one();",
+      "    let two = proj::alpha_two();",
+      "    let beta = proj::Beta::new();",
+      "    println!(\"{one} {two}\");",
+      "    let _ = beta;",
+      "    println!(\"done\");",
+      "}"
+     ]
+    }
+   },
+   {
+    "say": "I changed src/main.rs."
+   }
+  ]
+ ]
+}

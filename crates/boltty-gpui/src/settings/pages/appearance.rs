@@ -83,8 +83,9 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "font_size",
             "Font size",
             "Ctrl + and Ctrl - change it for one window.",
-            // The default comes from points (11 pt is 14.666... px); two places are as fine as a size is set.
-            (config.font_size * 100.0).round() / 100.0,
+            // The default comes from points (11 pt is 14.666... px); two places are as fine as a size is set. The
+            // planted `default-twice` fault shows one more than the file and the table say.
+            (config.font_size * 100.0).round() / 100.0 + if context.faults.default_twice() { 1.0 } else { 0.0 },
             t::FONT_SIZE_RANGE,
         )
         .in_group("Text"),

@@ -40,7 +40,7 @@ popover object while it is open.
 | Field | Meaning | gpui-ce source (our copy, branch `boltty`, head 2c9b682a7a) |
 |---|---|---|
 | `id` | number, stable from frame to frame | the app's own |
-| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment`, `slider` (G4), `agent-row` (a tool row of the agent view's Blocks, 30 high as the mockup draws it) | the app's own |
+| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment`, `slider` (G4), `agent-row` (a tool row of the agent view's Blocks, 30 high as the mockup draws it), `editor-bar-item` (an item of the code editor's bar, 22 high as the editor mockup draws it) | the app's own |
 | `label` | text, empty when none | the app's own |
 | `box` | painted outer box | bounds of an element laid out without a border of its own around the control: `canvas` prepaint bounds (`elements/canvas.rs:10`), already snapped by `LayoutEngine::layout_bounds` (`taffy.rs:630`); multiply by `Window::scale_factor` (`window.rs:3001`) |
 | `hit` | box the pointer hits | `Hitbox.bounds` (`window.rs:971`) from `Window::insert_hitbox` (`window.rs:5558`), rounded to device pixels as `Hitbox::contains_at_scale` does (`window.rs:995`) |
@@ -172,3 +172,39 @@ page's rows follow as controls. Everything below is new for G4 unless marked Y26
 - **Checked by the gates**: `settings-*` rows of `gate-design-tokens.py`, every page in `gate-controls.py`, the
   config round trip `config-roundtrip` (`gate-controls.py`, `scripts/settings/rows.json`), and the layout in
   `scripts/settings/gate_settings_layout.py`.
+
+## Reset in Settings
+
+Every setting has Boltty's default, and a row that differs from it can go back (Marc, 2026-11-27).
+
+- **`settings-row` fields**: `key` (the row's config key, `""` for a row without one), `value` (what the row shows as
+  text: `on` or `off` for a switch, the number, the chosen option's or the menu's words; `""` for a secret),
+  `changed` (true while the row differs from its default) and `default` (the key's entry in the one table of
+  defaults, `config::DEFAULTS` in boltty-state, as the settings file stores it: the value `boltty-gpui
+  --print-defaults` prints for the key; null for a key the table does not list, and for `terminal_colors`, whose
+  default is to be left out of the file). Rows of the user's own data (agent tools, AI help's models and model
+  choices, a model's key, colour tokens) have no default. The theme lists' keys are `theme_dark` and `theme_light`,
+  and Follow the system's options hold the file's words (`system`, or the mode shown).
+- **Every control of a setting's row** is in group `row:KEY`: switches and fields as well as segments, menus and
+  steppers. A field with a group of its own (an agent tool's `row:agents.N.acp_command`, the model editor's
+  `ai-model-editor`) keeps it.
+- **Reset to default**: a changed row holds a `button-small` `Reset to default` in group `row:KEY`, with the field
+  `tooltip` `Reset to default: <default as the row shows it>`. A row at its default has neither it nor the dot before
+  its title. It takes the row's keys out of the settings file (JSON and XML), so a later default reaches the user.
+- **`tooltip`** (any control with one): the words shown under the pointer.
+- **Reset page to defaults**: a `button-small` in group `settings-page` in the title bar, shown only while some row of
+  the page is changed. It opens the popover screen `reset-confirm`: one landmark `reset-confirm-line` per changed row
+  (`index` in page order) with the fields `row` (the row's title), `value` and `default` (both as the row shows them),
+  and the buttons `Cancel` and `Reset page` (primary, group `reset-confirm-buttons`). Cancel, Escape or a press outside
+  change nothing; Reset page takes every setting of the page out of the file and leaves the user's own data alone.
+- **AI help**: the page between Agents and History, absent in Post-AI mode. Its model choices are `button`s (groups
+  `row:ai_default`, `row:ai_ask_model`, `row:ai_panel_model`) that open the popover screen `model-menu`, whose
+  `menu-item`s are the choices (`Same as default` first for Ask and the panel). Each model has landmark `ai-model-row`
+  (index its place in `ai_models`, field `model` its name, not `name`, which is the landmark's own) and a `button`
+  `Edit` in group `ai-model:<name>`; `Add model` is a `button` in group `ai-models`. The model editor opens in place
+  below its model and scrolls into view; its controls are in group `ai-model-editor`: `field`s `Name`, `Endpoint` and
+  `Model id`, 280 wide, `Change`, which shows the masked `field` `Key` (its `field_text` is bullets; Enter puts the key
+  in the system keyring as item `boltty-ai:<name>@<endpoint>`, user name `<name>`), `Test connection` and `Done`.
+  Landmark `ai-key-state` (index 0) has `text` `in keyring` or `None`; `ai-test-result` (index 0) has `text` the
+  result (`Answered in N ms`, or what failed and how to fix it) and `ai-model-ids` (index 0) the field `ids`, the
+  model ids the server listed. `scripts/ai-help/gate_ai_settings.py` reads them.

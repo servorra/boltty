@@ -172,7 +172,24 @@ the switch names the agent tool it starts (the first in the config's `agents`; a
 Enter starts that tool in this pane with the text as its first prompt, Alt+Enter in a split to the right. A tool
 with an `acp_command` starts in Blocks, in the pane's folder; any other has its command typed into the shell with
 the text as its argument. Shell puts the input back. Ctrl+Shift+G still opens the [agent picker](agent-pane.md).
-In Post-AI mode there is no switch and no Agent mode.
+
+Ask (Ctrl+Shift+K, or the switch's third segment) makes the input a question for a model of your own, set up in
+Settings > AI help ([config](config.md#ai-help)); a chip at the left of the switch names the model that answers
+(a click takes the next one). Enter asks, and "Working out a command" shows until the answer comes; Esc stops it and
+leaves the question to edit. The answer comes back as one command, put into the input in Shell mode with the model's
+one-line explanation under it: Enter runs it as if you had typed it, and you can edit it first; Esc goes back to the
+question. Only a command of one line, with no control characters and at most 4096 bytes, is put in, and the input
+wraps it so all of it shows. When the request is coding work, Ask offers to start an agent in Agent mode with your
+words as its task, and nothing starts until you choose. A model that does not answer says what failed and how to
+fix it, with Retry, Choose model and Settings.
+
+The help panel (Ctrl+Shift+H, or the title bar's button) sits beside the panes and shows the focused pane's
+conversation with the model, the same one Ask uses. Commands in its answers are cards with Put in input and Copy,
+never Run; under each question it says what was sent with it and how many secrets were hidden. "Ask about this" on a
+block's actions and in its right-click menu opens the panel with that block attached; Enter with nothing typed asks
+"Why did this fail?" for a block that failed and "What does this output mean?" for one that did not.
+
+In Post-AI mode there is no switch, no Agent mode, no Ask and no help panel.
 
 - Write as in an editor: click to place the caret, drag or Shift+arrows to select, Ctrl+Z and
   Ctrl+Shift+Z to undo and redo, Shift+Enter for another line (up to 8 show; more scroll).

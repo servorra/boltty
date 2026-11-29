@@ -101,12 +101,16 @@ class SideWindow(RealWindow):
         extra_env=None,
         keep=False,
         config_file=None,
+        screen=None,
     ):
         """config_file, when given, makes the window's settings file instead of the JSON one: a function that takes
         the work folder and returns the path to pass to --config, or None to pass no --config, so the window uses
-        its default settings file ($XDG_CONFIG_HOME/boltty/config.xml, under the work folder)."""
+        its default settings file ($XDG_CONFIG_HOME/boltty/config.xml, under the work folder). screen, when given,
+        is the Xvfb screen as WxH (for a window made wider than the default later); by default it is the window's
+        size plus 200 px each way."""
         self.extra_env = dict(extra_env or {})
         self.config_file = config_file
+        self.screen_size = screen
         super().__init__(1, work, app, config, fault, keep)
 
     def _start(self):
@@ -158,7 +162,7 @@ class SideWindow(RealWindow):
             config = self.work / "config.json"
             config.write_text(json.dumps(self.config), encoding="utf-8")
         self.config_path = config
-        xvfb, env["DISPLAY"] = start_xvfb(f"{self.pw + 200}x{self.ph + 200}x24")
+        xvfb, env["DISPLAY"] = start_xvfb(f"{self.screen_size or f'{self.pw + 200}x{self.ph + 200}'}x24")
         self.procs.append(xvfb)
         self.env = env
         sock = self.work / "window.sock"

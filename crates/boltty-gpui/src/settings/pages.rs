@@ -2,6 +2,7 @@
 //! settings for the config now; the Settings window lays them out and writes their changes.
 
 pub mod agents;
+pub mod ai_help;
 pub mod appearance;
 pub mod editor;
 pub mod general;

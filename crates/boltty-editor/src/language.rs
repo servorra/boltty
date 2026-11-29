@@ -83,6 +83,45 @@ impl Language {
         }
     }
 
+    /// The grammar boltty-syntax parses this language with; None for plain text.
+    pub fn syntax(self) -> Option<boltty_syntax::Language> {
+        use boltty_syntax::Language as S;
+        Some(match self {
+            Self::Plain => return None,
+            Self::Rust => S::Rust,
+            Self::Python => S::Python,
+            Self::JavaScript => S::JavaScript,
+            Self::TypeScript => S::TypeScript,
+            Self::Tsx => S::Tsx,
+            Self::Json => S::Json,
+            Self::Toml => S::Toml,
+            Self::Yaml => S::Yaml,
+            Self::Markdown => S::Markdown,
+            Self::Bash => S::Bash,
+            Self::C => S::C,
+            Self::Cpp => S::Cpp,
+            Self::Go => S::Go,
+            Self::Java => S::Java,
+            Self::Kotlin => S::Kotlin,
+            Self::CSharp => S::CSharp,
+            Self::Ruby => S::Ruby,
+            Self::Php => S::Php,
+            Self::Html => S::Html,
+            Self::Css => S::Css,
+            Self::Sql => S::Sql,
+            Self::Lua => S::Lua,
+            Self::Swift => S::Swift,
+            Self::Zig => S::Zig,
+            Self::Dockerfile => S::Dockerfile,
+            Self::Makefile => S::Makefile,
+        })
+    }
+
+    /// Whether a line ending in ':' opens a block, so Enter after it indents one level more.
+    pub fn colon_opens_block(self) -> bool {
+        matches!(self, Self::Python | Self::Yaml)
+    }
+
     /// The token that starts a line comment, if the language has one.
     pub fn line_comment(self) -> Option<&'static str> {
         match self {

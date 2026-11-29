@@ -1,0 +1,4 @@
+# A sample for the editor gates.
+name: boltty
+count: 42
+quoted: "text"

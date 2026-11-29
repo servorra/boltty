@@ -24,6 +24,8 @@ until the window's plain-terminal view is connected.
 | `Ctrl+Alt+Left` / `Right` / `Up` / `Down` | Move the focus to the split beside the focused one in that direction; nothing moves at the tab's edge (new window) |
 | `Ctrl+Shift+A` | Toggle agent access to the focused terminal |
 | `Ctrl+Shift+G` | Open the [agent picker](agent-pane.md); Enter starts the highlighted tool |
+| `Ctrl+Shift+K` | The focused pane's input to Ask and back ([AI help](terminal.md)) |
+| `Ctrl+Shift+H` | Open or close the help panel beside the panes |
 | `Ctrl+Shift+O` | Open local file prompt |
 | `Ctrl+Shift+F` | Search retained terminal text, including soft wraps |
 | `Ctrl+Shift+C` | Copy the terminal selection to the clipboard |

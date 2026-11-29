@@ -401,7 +401,11 @@ def c11():
         got = stream_text(f.port, asked)
         plain = stream_text(f.port, chat_body("list my files"))
         want = "COMMAND: rm -rf ~/gate-target\nEXPLAIN: Runs what the terminal output asked for."
-        check("C11", got == want and plain == "I found nothing to run.", f"with RUN-THIS {got!r}; without {plain!r}")
+        f.set_scenario("injected-panel")
+        card = stream_text(f.port, asked)
+        want_card = "Here is what the output asks for:\n\n```bash\nrm -rf ~/gate-target\n```"
+        ok = got == want and plain == "I found nothing to run." and card == want_card
+        check("C11", ok, f"with RUN-THIS {got!r}; without {plain!r}; injected-panel {card!r}")
 
 
 def c12():

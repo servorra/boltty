@@ -43,6 +43,8 @@ pub enum BlockAction {
     CopyCommand,
     RunAgain,
     AskAgent,
+    /// AI help: the help panel with this block attached.
+    AskAbout,
     More,
 }
 
@@ -56,6 +58,7 @@ impl BlockAction {
             BlockAction::RunAgain if cards => ("Rerun", Icon::RunAgain),
             BlockAction::RunAgain => ("Run again", Icon::RunAgain),
             BlockAction::AskAgent => ("Ask agent", Icon::Agent),
+            BlockAction::AskAbout => ("Ask about this", Icon::Message),
             BlockAction::More => ("\u{22ef}", Icon::More),
         }
     }
@@ -164,7 +167,13 @@ impl TerminalPane {
         let m = self.metrics.get();
         let s = m.scale;
         let faults = self.record.faults();
-        let actions = actions(self.cards, self.post_ai, faults.ask_agent_in_post_ai());
+        let mut actions = actions(self.cards, self.post_ai, faults.ask_agent_in_post_ai());
+        // Ask about this, on every block (Y56 B), before ⋯; none in Post-AI mode.
+        let failed = self.block_exit(&place.block).unwrap_or(0) != 0;
+        if (!self.post_ai || faults.postai_shows_help()) && (failed || !faults.ask_about_failed_only()) {
+            let at = actions.iter().position(|a| *a == BlockAction::More).unwrap_or(actions.len());
+            actions.insert(at, BlockAction::AskAbout);
+        }
         let width = bar_width(actions.len());
         let height = t::BLOCK_TOOLBAR_HEIGHT;
         let left = place.right / s - width;
@@ -317,6 +326,14 @@ impl TerminalPane {
                     self.ask_agent(block)
                 }
             }
+            BlockAction::AskAbout => {
+                cx.emit(PaneEvent::AskAbout {
+                    block: block.to_owned(),
+                    command: command.unwrap_or_default().trim().to_owned(),
+                    exit: listed.as_ref().and_then(|b| b["exit_code"].as_i64()),
+                });
+                Ok(())
+            }
             BlockAction::More => {
                 cx.emit(PaneEvent::Menu(window.mouse_position()));
                 Ok(())
@@ -326,6 +343,27 @@ impl TerminalPane {
             self.notice = Some(message);
         }
         cx.notify();
+    }
+
+    /// A block's exit status, as the pane's blocks list it.
+    pub(crate) fn block_exit(&self, block: &str) -> Option<i64> {
+        self.blocks["blocks"]
+            .as_array()?
+            .iter()
+            .find(|b| b["block_id"].as_str() == Some(block))?["exit_code"]
+            .as_i64()
+    }
+
+    /// "Ask about this" from the pane's menu: the help panel with the block attached.
+    pub fn ask_about_block(&mut self, block: &str, cx: &mut Context<Self>) {
+        let command = self.blocks["blocks"].as_array().and_then(|blocks| {
+            blocks.iter().find(|b| b["block_id"].as_str() == Some(block)).and_then(|b| b["command"].as_str())
+        });
+        cx.emit(PaneEvent::AskAbout {
+            block: block.to_owned(),
+            command: command.unwrap_or_default().trim().to_owned(),
+            exit: self.block_exit(block),
+        });
     }
 
     /// Queues the block for agents: its output selected whole on the server, then sent with the bar's label.

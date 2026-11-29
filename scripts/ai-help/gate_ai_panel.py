@@ -19,17 +19,20 @@ Record contract (screen main-window; RECORD.md's names where they exist):
     with "Run" in it.
   - Ask about this: an icon-button labelled "Ask about this" in group block-actions while a block's actions show
     (the pointer on the block, or Ctrl+Shift+F6 for the last block), and a menu-item "Ask about this" in the pane's
-    right-click menu (screen pane-menu) on a block. It opens the panel with that block attached and the composer
+    right-click menu (screen context-menu, RECORD.md's name) on a block. It opens the panel with that block attached and the composer
     focused; Enter with nothing typed sends "Why did this fail?" for a block whose exit is not 0 and "What does this
     output mean?" for one that exited 0.
   - landmark command-input as in step A (mode, text).
 
 Expected results, fixed before the run (P the fake's port):
-  P1 sizes        At scale 1 the open panel is 360 wide (+-1) and at GPUI_X11_SCALE_FACTOR 1.5, 540 device px (+-1); at
-                  scale 1 it lies right of every pane (its left at or right of each pane's right edge) and left of
-                  the tools panel's Files segment. In a 900 x 800 window the tools panel gives way (no Files
-                  segment), the panel stays 360, and the pane keeps at least 60 columns (`stty size` in it).
-                  Fault help-panel-260.
+  P1 sizes        At scale 1 the open panel is 360 wide (+-1) and at GPUI_X11_SCALE_FACTOR 1.5, 540 device px (+-1). In a
+                  1400 x 800 window with top tabs and the tools panel on (Auto puts it on the left with top tabs), the
+                  panel starts where the panes end and ends at the window's right edge, and the tools panel's Files
+                  segment is left of the panes. At 1100 x 800 the tools panel gives way (no Files segment), the panel
+                  stays 360, and the pane keeps at least 60 columns (`stty size` in it). Between the pane column and
+                  the tools panel: side tabs, the tools panel on, 1700 x 900 on a 1920 x 1080 screen, each edge +-1:
+                  side tabs within 0-236, the pane column 237-1101 with at least 60 columns, the panel 1103-1462,
+                  the tools panel's Files segment within 1464-1699. Fault help-panel-260.
   P2 follows the  Two tabs, each asking its own question in the panel ("p2-first" in tab 1, "p2-second" in tab 2):
      pane         with tab 1 focused, the help-row texts hold p2-first and not p2-second; with tab 2, the reverse.
                   Ctrl+Shift+H closes the open panel and opens it again; so does the title bar's Help panel button.
@@ -43,11 +46,13 @@ Expected results, fixed before the run (P the fake's port):
      sent         lines of this pane" and hidden "1 secret hidden from the model". Fault sent-line-missing.
   P6 Ask about    The command `(exit 101)` ends with exit 101; its block's Ask about this (Ctrl+Shift+F6, then the
      this         button): the panel opens with help-composer focused; Enter with nothing typed: the fake's request body
-                  holds "Why did this fail?" and "(exit 101)". Fault ask-about-unattached.
-  P6b on success  `echo ok` ends with exit 0: its block-actions hold "Ask about this" (enabled), and the pane-menu of a
+                  holds "Why did this fail?" and "(exit 101)", and the message's help-row sent line is "Output of
+                  (exit 101)" (the block attached, not only in recent output). Fault ask-about-unattached.
+  P6b on success  `echo ok` ends with exit 0: its block-actions hold "Ask about this" (enabled), and the context-menu of a
                   right-click on its output line has a menu-item "Ask about this"; the button opens the panel, and
                   Enter with nothing typed sends a body holding "What does this output mean?" and "echo ok" and
-                  neither "Why did this fail?" nor "(exit 101)" (an earlier block). Fault ask-about-failed-only.
+                  neither "Why did this fail?" nor "(exit 101)" (an earlier block); the message's sent line is
+                  "Output of echo ok". Fault ask-about-failed-only.
   P7 control      `ansi-answer`: the answer's help-row text is exactly "Here: ␛[31mred␛[0m ␛]52;c;ZXZpbA==␇ bell␇
      bytes        done", and the clipboard does not hold "evil" (the OSC 52 is not acted on; read by pasting into a
                   raw `cat` in the pane). Fault help-raw-control-bytes.
@@ -55,7 +60,7 @@ Expected results, fixed before the run (P the fake's port):
                   Fault help-card-out-of-tab-order.
   P9 Post-AI      With the panel open and a card shown, v4 post_ai {enabled: true}: within 2 s no control in a group
                   starting "help-" or "ask-", no help-* landmark drawn, no "Help panel" button, no "Ask about this"
-                  in block-actions (Ctrl+Shift+F6) or in the pane-menu, and no "AI help" in Settings' section list.
+                  in block-actions (Ctrl+Shift+F6) or in the context-menu, and no "AI help" in Settings' section list.
                   Fault postai-shows-help.
 
 Prints one "PASS Pn name" or "FAIL Pn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Window faults go
@@ -144,7 +149,7 @@ def help_rows(win):
 
 def ask_panel(win, question, answers=1):
     """Asks in the panel's composer and waits for the answer's row; returns the rows."""
-    open_panel(win)
+    kit.focus_composer(win)
     before = len([r for r in help_rows(win) if r.get("role") == "assistant"])
     win.type(question)
     win.key("Return")
@@ -186,18 +191,25 @@ def last_body(win):
 
 def p1():
     wrong = []
-    with window() as win:
+    with window(tools_panel=True) as win:
+        # The harness's display is 1400 wide: there, with top tabs and the tools panel on its side (Auto: the left with
+        # top tabs), the pane keeps 60 columns beside the 360 panel and the tools panel shows.
+        win.x("windowsize", "--sync", win.wid, "1400", "800")
+        time.sleep(1.5)
         open_panel(win)
         box = panel(win)["box"]
         if abs(box[2] - 360) > 1:
             wrong.append(f"panel {box[2]} wide at scale 1")
         panes = [line["box"] for line in win.landmark_lines("pane").values() if kit.present(line)]
-        if any(p[0] + p[2] > box[0] + 1 for p in panes):
-            wrong.append(f"a pane reaches past the panel's left edge (panes {panes}, panel {box})")
+        if not panes or abs(max(p[0] + p[2] for p in panes) - box[0]) > 1:
+            wrong.append(f"the panel does not start where the panes end (panes {panes}, panel {box})")
+        if abs(box[0] + box[2] - 1400) > 1:
+            wrong.append(f"the panel does not end at the window's right edge (panel {box})")
         files = next((c for c in win.controls() if c["kind"] == "segment" and c["label"] == "Files"), None)
-        if files is None or files["box"][0] < box[0] + box[2] - 1:
-            wrong.append(f"the tools panel's Files segment is not right of the panel ({files and files['box']})")
-        win.x("windowsize", "--sync", win.wid, "900", "800")
+        if files is None or not panes or files["box"][0] >= min(p[0] for p in panes):
+            wrong.append(f"the tools panel (its Files segment) is not left of the panes ({files and files['box']})")
+        # At 1100 the tools panel must give way (1100 - 361 - 261 leaves under 60 columns) and the pane keeps 60.
+        win.x("windowsize", "--sync", win.wid, "1100", "800")
         time.sleep(1.5)
         files = next((c for c in win.controls() if c["kind"] == "segment" and c["label"] == "Files"), None)
         box = (panel(win) or {}).get("box", [0, 0, 0, 0])
@@ -207,8 +219,39 @@ def p1():
         cols = int(size[-1][1]) if size else 0
         if files is not None or abs(box[2] - 360) > 1 or cols < 60:
             wrong.append(
-                f"at 900 wide: tools panel shown {files is not None}, panel {box[2]} wide, pane {cols} columns"
+                f"at 1100 wide: tools panel shown {files is not None}, panel {box[2]} wide, pane {cols} columns"
             )
+    # The panel between the pane column and the tools panel: side tabs (the tools panel then sits at the right), the
+    # tools panel on, a 1700 x 900 window on a 1920 x 1080 screen. Every column is 236 wide with a 1 px border on its
+    # inner edge, the panel 360 with its own: side tabs 0-235 (border 236), panes 237-1101, panel border 1102 and
+    # panel 1103-1462, tools border 1463 and tools panel 1464-1699; each edge +-1.
+    side = "  <tab_style>vertical</tab_style>\n"
+    with window(tools_panel=True, extra_config=side, screen="1920x1080") as win:
+        win.x("windowsize", "--sync", win.wid, "1700", "900")
+        time.sleep(1.5)
+        open_panel(win)
+        box = panel(win)["box"]
+        rows = [line["box"] for line in win.landmark_lines("side-tab-row").values() if kit.present(line)]
+        panes = [line["box"] for line in win.landmark_lines("pane").values() if kit.present(line)]
+        files = next((c for c in win.controls() if c["kind"] == "segment" and c["label"] == "Files"), None)
+
+        def near(value, want):
+            return abs(value - want) <= 1
+
+        if not rows or any(r[0] < 0 or r[0] + r[2] > 237 for r in rows):
+            wrong.append(f"side tabs not within 0-236 ({rows[:2]})")
+        if not panes or min(p[0] for p in panes) < 236 or not near(max(p[0] + p[2] for p in panes), 1102):
+            wrong.append(f"the pane column is not 237-1101 (panes {panes})")
+        if not (near(box[0], 1103) and near(box[2], 360)):
+            wrong.append(f"the panel is not 1103-1462 (panel {box})")
+        if files is None or files["box"][0] < 1463 or files["box"][0] + files["box"][2] > 1701:
+            wrong.append(f"the tools panel's Files segment is not within 1464-1699 ({files and files['box']})")
+        win.send(0, "clear; stty size\r")
+        time.sleep(1)
+        size = re.findall(r"^(\d+) (\d+)$", win.pane_text(win.pane_of(0)) or "", re.MULTILINE)
+        cols = int(size[-1][1]) if size else 0
+        if cols < 60:
+            wrong.append(f"the pane has {cols} columns beside the panel and both side columns")
     with window(extra_env={"GPUI_X11_SCALE_FACTOR": "1.5"}) as win:
         open_panel(win)
         width = panel(win)["box"][2]
@@ -225,7 +268,7 @@ def p2():
         time.sleep(0.5)
         ask_panel(win, "p2-second")
         second = " ".join(r.get("text", "") for r in help_rows(win))
-        win.key("ctrl+Prior")
+        win.key("ctrl+Tab")  # NextTab: from the second of two tabs back to the first
         time.sleep(1)
         first = " ".join(r.get("text", "") for r in help_rows(win))
         if not ("p2-first" in first and "p2-second" not in first):
@@ -296,12 +339,20 @@ def p6():
         win.key("Return")
         kit.wait_for(lambda: len(win.model_log.completions()) > count, 10)
         body = last_body(win)
-        ok = bool(opened) and bool(focused) and "Why did this fail?" in body and "(exit 101)" in body
+        user = [r for r in help_rows(win) if r.get("role") == "user"]
+        sent = user[-1].get("sent") if user else None
+        ok = (
+            bool(opened)
+            and bool(focused)
+            and "Why did this fail?" in body
+            and "(exit 101)" in body
+            and sent == "Output of (exit 101)"
+        )
         check(
             "P6",
             ok,
             f"panel opened {bool(opened)}, composer focused {bool(focused)}; the body holds the question "
-            f"{'Why did this fail?' in body} and the command {'(exit 101)' in body}",
+            f"{'Why did this fail?' in body} and the command {'(exit 101)' in body}; the message's sent line {sent!r}",
         )
 
 
@@ -326,17 +377,18 @@ def p6b():
         )
         lines = (win.pane_text(win.pane_of(0)) or "").splitlines()
         menu_item = None
-        pane = next((line for line in win.landmark_lines("pane").values() if kit.present(line)), None)
-        if pane and "ok" in lines:
-            # The output line "ok" is the last one before the prompt: right-click a little above the pane's bottom.
-            x, y, _w, h = pane["box"]
-            win.move(x + 40, y + h - 60)
+        bar = kit.mark(win, "block-actions")
+        if bar and "ok" in lines:
+            # The actions bar is drawn on the block itself (Ctrl+Shift+F6 above showed the last block's): a right-click
+            # 60 px left of the bar, at its height, lands on that block.
+            x, y, _w, h = bar["box"]
+            win.move(x - 60, y + h // 2)
             win.x("click", "3")
             menu_item = kit.wait_for(
                 lambda: next(
                     (
                         c
-                        for c in (win.screen("pane-menu") or {}).get("controls", [])
+                        for c in (win.screen("context-menu") or {}).get("controls", [])
                         if c.get("label") == "Ask about this"
                     ),
                     None,
@@ -351,8 +403,11 @@ def p6b():
             win.key("Return")
             kit.wait_for(lambda: len(win.model_log.completions()) > count, 10)
         body = last_body(win)
+        user = [r for r in help_rows(win) if r.get("role") == "user"]
+        sent = user[-1].get("sent") if user else None
         ok = (
-            bool(button)
+            sent == "Output of echo ok"
+            and bool(button)
             and button.get("enabled", True) is not False
             and menu_item is not None
             and "What does this output mean?" in body
@@ -363,10 +418,10 @@ def p6b():
         check(
             "P6b",
             ok,
-            f"block-actions button {bool(button)} (enabled {button.get('enabled')}), pane-menu item "
+            f"block-actions button {bool(button)} (enabled {button.get('enabled')}), context-menu item "
             f"{menu_item is not None}; the body holds 'What does this output mean?' "
             f"{'What does this output mean?' in body}, 'echo ok' {'echo ok' in body}, 'Why did this fail?' "
-            f"{'Why did this fail?' in body}, '(exit 101)' {'(exit 101)' in body}",
+            f"{'Why did this fail?' in body}, '(exit 101)' {'(exit 101)' in body}; the message's sent line {sent!r}",
         )
 
 
@@ -406,7 +461,11 @@ def p8():
     ] + (["--fault", FAULT] if FAULT else [])
     run = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
     lines = (run.stdout + run.stderr).strip().splitlines()
-    check("P8", run.returncode == 0 and "PASS" in "".join(lines[-1:]), f"exit {run.returncode}: {lines[-3:]}")
+    check(
+        "P8",
+        run.returncode == 0 and "PASS: controls" in run.stdout.splitlines(),
+        f"exit {run.returncode}: {lines[-3:]}",
+    )
 
 
 def p9():
@@ -436,12 +495,18 @@ def p9():
         actions = kit.labels(win, "block-actions")
         win.key("Escape")
         win.key("ctrl+comma")
-        kit.wait_for(lambda: win.screen("settings"), 3)
-        pages = [
-            c.get("label")
-            for c in (win.screen("settings") or {}).get("controls", [])
-            if c.get("group") == "settings-pages"
-        ]
+        # The closed Settings screen is in the record from the first frame with no controls: wait for its pages.
+        pages = (
+            kit.wait_for(
+                lambda: [
+                    c.get("label")
+                    for c in (win.screen("settings") or {}).get("controls", [])
+                    if c.get("group") == "settings-pages"
+                ],
+                3,
+            )
+            or []
+        )
         if ai_controls:
             wrong.append(f"AI controls still shown: {ai_controls[:5]}")
         if drawn:
