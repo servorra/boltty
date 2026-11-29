@@ -143,7 +143,8 @@ fn near(actual: [u8; 4], expected: [u8; 4], tolerance: u8, label: &str) {
 fn text_metrics() {
     use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
     let mut db = cosmic_text::fontdb::Database::new();
-    db.load_font_data(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").to_vec());
+    // The scene's mono face is Geist Mono since the scene moved to Geist, at 13 px in 8x20 cells.
+    db.load_font_data(include_bytes!("../../../assets/fonts/GeistMono-Regular.ttf").to_vec());
     let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
     let mut run = TextRun {
         text: "Boltty".into(),
@@ -159,7 +160,7 @@ fn text_metrics() {
     reference.set_text(
         &run.text,
         &Attrs::new()
-            .family(Family::Name("JetBrains Mono"))
+            .family(Family::Name("Geist Mono"))
             .weight(Weight(400)),
         Shaping::Advanced,
         None,
@@ -239,12 +240,13 @@ fn scene_opacity() {
     }
     let pixels = offscreen_scene(&scene, 1240, 120).unwrap();
     for (index, factor) in [0.0_f32, 0.5, 1.0].into_iter().enumerate() {
+        // Grid samples are cell centres in the 8x20 cells the scene has used since it moved to Geist at 13 px.
         for (x, y, rgba, label) in [
-            (5, 10, [200., 100., 50., 255.], "background fade"),
-            (15, 10, [0., 255., 0., 255.], "glyph fade"),
-            (25, 19, [255., 159., 90., 255.], "cursor fade"),
-            (5, 38, [0., 0., 255., 255.], "underline fade"),
-            (25, 50, [128., 0., 0., 128.], "image fade"),
+            (4, 10, [200., 100., 50., 255.], "background fade"),
+            (12, 10, [0., 255., 0., 255.], "glyph fade"),
+            (20, 19, [255., 159., 90., 255.], "cursor fade"),
+            (4, 38, [0., 0., 255., 255.], "underline fade"),
+            (20, 50, [128., 0., 0., 128.], "image fade"),
             (
                 85,
                 10,
@@ -315,9 +317,11 @@ fn scene_pixels() {
             [135, 10, 16, 248],
             "translucent premultiplied layer",
         ),
-        ((45, 150), [133, 8, 14, 255], "half-alpha image"),
-        ((45, 170), [0, 0, 255, 255], "image origin"),
-        ((55, 150), [11, 17, 28, 255], "image pane clip"),
+        // The image's two 8x20 cells (the scene moved to Geist at 13 px) start at x 36; the pane's clip ends
+        // them at x 50 of 52, so x 51 is the clipped strip.
+        ((40, 150), [133, 8, 14, 255], "half-alpha image"),
+        ((40, 170), [0, 0, 255, 255], "image origin"),
+        ((51, 150), [11, 17, 28, 255], "image pane clip"),
         ((25, 118), [79, 209, 197, 255], "local underline"),
     ] {
         near(pixel(&pixels, point.0, point.1), expected, 3, label);

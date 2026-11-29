@@ -27,10 +27,23 @@ fn prompt_icons_use_installed_fallback() {
             for glyph in run.glyphs {
                 glyph_count += 1;
                 assert_ne!(glyph.glyph_id, 0, "missing glyph U+{:04X}", ch as u32);
+                // Not fontdb's `monospaced`: it is the font's post.isFixedPitch, which the Nerd Font build of
+                // JetBrains Mono sets to 0 though every glyph in it advances alike. So the pitch is read from the
+                // face itself, and the shaped glyph must take exactly the 8 px cell.
+                let font = fonts.get_font(glyph.font_id, Weight(400)).expect("the shaped face loads");
+                let face = font.as_swash();
+                let widths = face.glyph_metrics(&[]);
+                let advance = |c: char| widths.advance_width(face.charmap().map(c));
                 assert!(
-                    fonts.db().face(glyph.font_id).unwrap().monospaced,
-                    "U+{:04X} did not select an installed monospace face",
+                    ['M', 'i', ' '].into_iter().all(|c| advance(c) == advance(ch)),
+                    "U+{:04X} did not select a fixed-pitch face",
                     ch as u32
+                );
+                assert!(
+                    (glyph.w - 8.).abs() < 0.01,
+                    "U+{:04X} advances {} px, not the 8 px cell",
+                    ch as u32,
+                    glyph.w
                 );
                 let physical = glyph.physical((0., run.line_y), 1.);
                 let bitmap = cache
