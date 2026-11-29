@@ -3,9 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px,
-};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
 
 use super::{MainWindow, SCREEN};
 use crate::{
@@ -61,7 +59,11 @@ impl MainWindow {
             segments: &[(ids + BLOCKS_ID, "Blocks"), (ids + TERMINAL_ID, "Terminal")],
             selected: usize::from(side == Side::Terminal),
             choose: Rc::new(move |index, _, cx| {
-                let side = if index == 0 { Side::Blocks } else { Side::Terminal };
+                let side = if index == 0 {
+                    Side::Blocks
+                } else {
+                    Side::Terminal
+                };
                 entity.update(cx, |pane, cx| pane.set_agent_side(side, cx));
             }),
         };

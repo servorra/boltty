@@ -35,7 +35,10 @@ pub enum NoticeButton {
     ChooseModel,
     Settings,
     /// Start this agent tool (by its place in the config) in Agent mode with the question as its task.
-    StartAgent { tool: usize, name: String },
+    StartAgent {
+        tool: usize,
+        name: String,
+    },
     /// No agent is configured: Settings > Agents.
     AddAgent,
     AskAnyway,
@@ -47,7 +50,9 @@ impl NoticeButton {
             NoticeButton::Retry => "Retry".into(),
             NoticeButton::ChooseModel => "Choose model".into(),
             NoticeButton::Settings => "Settings > AI help".into(),
-            NoticeButton::StartAgent { name, .. } => format!("Start {name} in Agent mode with this task"),
+            NoticeButton::StartAgent { name, .. } => {
+                format!("Start {name} in Agent mode with this task")
+            }
             NoticeButton::AddAgent => "Add an agent in Settings > Agents".into(),
             NoticeButton::AskAnyway => "Ask for a command anyway".into(),
         }
@@ -58,9 +63,16 @@ impl NoticeButton {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// A command for the input, with the model's one-line explanation.
-    Command { command: String, explain: Option<String> },
+    Command {
+        command: String,
+        explain: Option<String>,
+    },
     /// A notice instead of a command, with its buttons; `answered` when the model did answer (the dot's colour).
-    Notice { text: String, buttons: Vec<NoticeButton>, answered: bool },
+    Notice {
+        text: String,
+        buttons: Vec<NoticeButton>,
+        answered: bool,
+    },
     /// The answer belongs in the help panel (several commands).
     Panel,
     /// The question was cancelled: the input stays as it is.
@@ -118,7 +130,9 @@ impl TerminalPane {
 
     /// Enter in Ask mode: the text goes to the window as a question, and stays in the input while it waits.
     pub(super) fn ask_enter(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(input) = self.input.as_mut() else { return false };
+        let Some(input) = self.input.as_mut() else {
+            return false;
+        };
         if !input.ask {
             return false;
         }
@@ -131,15 +145,22 @@ impl TerminalPane {
         input.asking.notice = None;
         input.asking.explain = None;
         input.asking.proposed = None;
-        cx.emit(PaneEvent::Ask { question, anyway: false });
+        cx.emit(PaneEvent::Ask {
+            question,
+            anyway: false,
+        });
         cx.notify();
         true
     }
 
     /// Asks the last question again: Retry, or "Ask for a command anyway" with `anyway`.
     pub fn ask_again(&mut self, anyway: bool, cx: &mut Context<Self>) {
-        let Some(input) = self.input.as_mut() else { return };
-        let Some(question) = input.asking.question.clone() else { return };
+        let Some(input) = self.input.as_mut() else {
+            return;
+        };
+        let Some(question) = input.asking.question.clone() else {
+            return;
+        };
         input.ask = true;
         input.agent = false;
         input.asking.waiting = true;
@@ -153,7 +174,9 @@ impl TerminalPane {
     pub(super) fn ask_escape(&mut self, cx: &mut Context<Self>) -> bool {
         let keeps_stream = self.record.faults().ask_esc_keeps_stream();
         let loses_question = self.record.faults().ask_esc_loses_question();
-        let Some(input) = self.input.as_mut() else { return false };
+        let Some(input) = self.input.as_mut() else {
+            return false;
+        };
         if input.ask && input.asking.waiting {
             input.asking.waiting = false;
             if !keeps_stream {
@@ -183,7 +206,9 @@ impl TerminalPane {
         let faults = self.record.faults();
         let runs = faults.ask_runs_command();
         let clears = faults.ask_error_clears_question();
-        let Some(input) = self.input.as_mut() else { return };
+        let Some(input) = self.input.as_mut() else {
+            return;
+        };
         input.asking.waiting = false;
         let mut send = None;
         match outcome {
@@ -200,7 +225,11 @@ impl TerminalPane {
                     send = Some(format!("{command}\r"));
                 }
             }
-            Outcome::Notice { text, buttons, answered } => {
+            Outcome::Notice {
+                text,
+                buttons,
+                answered,
+            } => {
                 input.asking.notice = Some((text, buttons));
                 input.asking.dot = if answered { Dot::Green } else { Dot::Red };
                 if clears && !answered {
@@ -221,7 +250,9 @@ impl TerminalPane {
     /// The notice's agent button: the question becomes the task of that agent tool in Agent mode. Nothing starts
     /// until Enter there.
     pub fn ask_to_agent(&mut self, tool: usize, cx: &mut Context<Self>) {
-        let Some(input) = self.input.as_mut() else { return };
+        let Some(input) = self.input.as_mut() else {
+            return;
+        };
         input.asking.notice = None;
         input.ask = false;
         input.agent = true;

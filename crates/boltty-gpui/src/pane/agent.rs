@@ -179,10 +179,15 @@ impl AgentState {
             )
         }) {
             "Needs you"
-        } else if rows
-            .iter()
-            .any(|row| matches!(row, Row::Tool { status: ToolStatus::Pending | ToolStatus::InProgress, .. }))
-        {
+        } else if rows.iter().any(|row| {
+            matches!(
+                row,
+                Row::Tool {
+                    status: ToolStatus::Pending | ToolStatus::InProgress,
+                    ..
+                }
+            )
+        }) {
             "Working"
         } else {
             ""
@@ -294,7 +299,8 @@ impl TerminalPane {
             }
             // The planted `postai-shows-agent-strip` fault keeps the agent's view (and so its strip) once Post-AI mode
             // ended the agent.
-            AgentUpdate::Gone if self.post_ai && self.record.faults().postai_shows_agent_strip() => {}
+            AgentUpdate::Gone
+                if self.post_ai && self.record.faults().postai_shows_agent_strip() => {}
             AgentUpdate::Gone => {
                 self.agent_landmarks_absent();
                 self.agent = None;
@@ -337,7 +343,10 @@ impl TerminalPane {
                 state: PermissionState::Waiting,
             } = row
                 && !agent.auto_answered.contains(id)
-                && agent.allowed_prefixes.iter().any(|prefix| title.starts_with(prefix))
+                && agent
+                    .allowed_prefixes
+                    .iter()
+                    .any(|prefix| title.starts_with(prefix))
                 && let Some(option) = options.iter().find(|o| o.kind == OptionKind::AllowAlways)
             {
                 answers.push((id.clone(), option.id.clone()));
@@ -449,7 +458,10 @@ impl TerminalPane {
             return true;
         };
         if agent.side == Side::Terminal {
-            if m.control && m.shift && !m.alt && key == "c"
+            if m.control
+                && m.shift
+                && !m.alt
+                && key == "c"
                 && let Some(selection) = agent.selection
             {
                 let text = selected_text(&agent.terminal_lines, selection);
@@ -537,7 +549,11 @@ impl TerminalPane {
     }
 
     /// The agent view, in place of the grid and the command input.
-    pub(super) fn agent_element(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn agent_element(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let faults = self.record.faults();
         // Under the planted `card-steals-focus` fault a card that comes takes the keyboard from the prompt box.
         if let Some(agent) = &mut self.agent
@@ -545,7 +561,9 @@ impl TerminalPane {
             && faults.card_steals_focus()
         {
             let kit = self.kit.clone();
-            window.defer(cx, move |window, cx| kit.focus_first(SCREEN, ASK_GROUP, window, cx));
+            window.defer(cx, move |window, cx| {
+                kit.focus_first(SCREEN, ASK_GROUP, window, cx)
+            });
         }
         // A card's button that had the keyboard goes with its card once answered: the keyboard comes back to the
         // prompt box (Y48 A) rather than staying nowhere. A card answered from the editor's review leaves the
@@ -611,9 +629,9 @@ impl TerminalPane {
         let mut option_place = 0u32;
         let mut shown_rows = 0u32;
         for (index, row) in rows.iter().enumerate() {
-            let in_view = scroll.bounds_for_item(index).is_none_or(|item| {
-                viewport.size.height <= px(0.0) || item.intersects(&viewport)
-            });
+            let in_view = scroll
+                .bounds_for_item(index)
+                .is_none_or(|item| viewport.size.height <= px(0.0) || item.intersects(&viewport));
             let (element, card) = self.agent_row(
                 row,
                 &name,
@@ -631,17 +649,29 @@ impl TerminalPane {
                 fields.insert("text".into(), json!(first));
                 fields.insert("tail".into(), json!(last));
                 if in_view {
-                    holder = holder.child(record.landmark_with_fields("agent-row", index as u32, fields));
+                    holder = holder.child(record.landmark_with_fields(
+                        "agent-row",
+                        index as u32,
+                        fields,
+                    ));
                 } else {
                     record.set_landmark_fields("agent-row", index as u32, fields);
                     record.landmark_absent("agent-row", index as u32);
                 }
                 if card {
-                    let card_kind = if matches!(row, Row::Edit { .. }) { "edit" } else { "ask" };
+                    let card_kind = if matches!(row, Row::Edit { .. }) {
+                        "edit"
+                    } else {
+                        "ask"
+                    };
                     let mut fields = serde_json::Map::new();
                     fields.insert("kind".into(), json!(card_kind));
                     if in_view {
-                        holder = holder.child(record.landmark_with_fields("agent-card", card_index, fields));
+                        holder = holder.child(record.landmark_with_fields(
+                            "agent-card",
+                            card_index,
+                            fields,
+                        ));
                     } else {
                         record.landmark_absent("agent-card", card_index);
                         record.landmark_absent("agent-card-header", card_index);
@@ -744,7 +774,9 @@ impl TerminalPane {
         // The planted `postai-review` keeps the review in Post-AI mode.
         let shown = !self.post_ai || self.record.faults().postai_review();
         match self.agent.as_ref().filter(|_| shown) {
-            Some(agent) => boltty_state::agent_review::under_review(&agent.entries, &agent.reviewed),
+            Some(agent) => {
+                boltty_state::agent_review::under_review(&agent.entries, &agent.reviewed)
+            }
             None => Vec::new(),
         }
     }
@@ -767,17 +799,30 @@ impl TerminalPane {
 
     /// "Review N changes" above the prompt box while the agent has edits under review; a click opens the first in
     /// the editor beside the pane. The planted fault `review-not-offered` never shows it.
-    fn review_button(&self, ids: u32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn review_button(
+        &self,
+        ids: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.record.faults().review_not_offered() {
             return None;
         }
-        let count: usize = self.review_edits().iter().map(|edit| edit.hunks.len()).sum();
+        let count: usize = self
+            .review_edits()
+            .iter()
+            .map(|edit| edit.hunks.len())
+            .sum();
         if count == 0 {
             return None;
         }
         let this = cx.entity();
-        let button = Control::new(Kind::Button, ids + IDS_PER_PANE - 1, boltty_state::agent_review::review_label(count))
-            .on_click(move |_, cx| this.update(cx, |_, cx| cx.emit(super::PaneEvent::Review)));
+        let button = Control::new(
+            Kind::Button,
+            ids + IDS_PER_PANE - 1,
+            boltty_state::agent_review::review_label(count),
+        )
+        .on_click(move |_, cx| this.update(cx, |_, cx| cx.emit(super::PaneEvent::Review)));
         Some(
             div()
                 .flex()
@@ -793,15 +838,20 @@ impl TerminalPane {
 
     /// The waiting request and its first option, for the planted `approval-on-focus` fault.
     fn waiting_first_option(&self) -> Option<(String, String)> {
-        self.agent.as_ref()?.view.rows().iter().find_map(|row| match row {
-            Row::Ask {
-                id,
-                options,
-                state: PermissionState::Waiting,
-                ..
-            } => Some((id.clone(), options.first()?.id.clone())),
-            _ => None,
-        })
+        self.agent
+            .as_ref()?
+            .view
+            .rows()
+            .iter()
+            .find_map(|row| match row {
+                Row::Ask {
+                    id,
+                    options,
+                    state: PermissionState::Waiting,
+                    ..
+                } => Some((id.clone(), options.first()?.id.clone())),
+                _ => None,
+            })
     }
 
     /// One row, and whether it is drawn as a card.
@@ -861,7 +911,12 @@ impl TerminalPane {
                 let control = Control::new(Kind::AgentRow, ids + FIRST_TOOL_ID + place, label)
                     .group(TURN_GROUP)
                     .checked(*open)
-                    .trailing(div().text_size(px(t::TEXT_META)).text_color(muted).child(state))
+                    .trailing(
+                        div()
+                            .text_size(px(t::TEXT_META))
+                            .text_color(muted)
+                            .child(state),
+                    )
                     .on_click(move |_, cx| {
                         let id = toggle.clone();
                         this.update(cx, |pane, cx| {
@@ -914,8 +969,16 @@ impl TerminalPane {
                             .font_family(self.text.family.clone())
                             .child(title.clone()),
                     )
-                    .child(div().text_color(paint(colors.ok, 1.0)).child(format!("+{added}")))
-                    .child(div().text_color(paint(colors.err, 1.0)).child(format!("\u{2212}{removed}")));
+                    .child(
+                        div()
+                            .text_color(paint(colors.ok, 1.0))
+                            .child(format!("+{added}")),
+                    )
+                    .child(
+                        div()
+                            .text_color(paint(colors.err, 1.0))
+                            .child(format!("\u{2212}{removed}")),
+                    );
                 let lines = row.shown_lines().to_vec();
                 let mut diff = div()
                     .flex()
@@ -948,7 +1011,10 @@ impl TerminalPane {
                             .child(more),
                     );
                 }
-                (self.card(header, diff.into_any_element(), hair, card_index), true)
+                (
+                    self.card(header, diff.into_any_element(), hair, card_index),
+                    true,
+                )
             }
             Row::Ask {
                 id,
@@ -999,12 +1065,16 @@ impl TerminalPane {
                     *option_place += 1;
                     let this = cx.entity();
                     let (permission, chosen) = (id.clone(), option.id.clone());
-                    let mut button = Control::new(Kind::ButtonSmall, ids + FIRST_OPTION_ID + at, option.label.clone())
-                        .group(ASK_GROUP)
-                        .on_click(move |_, cx| {
-                            let (permission, chosen) = (permission.clone(), chosen.clone());
-                            this.update(cx, |pane, cx| pane.agent_chose(&permission, &chosen, cx));
-                        });
+                    let mut button = Control::new(
+                        Kind::ButtonSmall,
+                        ids + FIRST_OPTION_ID + at,
+                        option.label.clone(),
+                    )
+                    .group(ASK_GROUP)
+                    .on_click(move |_, cx| {
+                        let (permission, chosen) = (permission.clone(), chosen.clone());
+                        this.update(cx, |pane, cx| pane.agent_chose(&permission, &chosen, cx));
+                    });
                     if place == 0 {
                         button = button.primary();
                     }
@@ -1025,7 +1095,10 @@ impl TerminalPane {
                             .child(title.clone()),
                     )
                     .child(buttons);
-                (self.card(header, body.into_any_element(), hair, card_index), true)
+                (
+                    self.card(header, body.into_any_element(), hair, card_index),
+                    true,
+                )
             }
             Row::Stopped { .. } => (
                 div()
@@ -1048,7 +1121,8 @@ impl TerminalPane {
         place: u32,
         window: &mut Window,
     ) -> Option<AnyElement> {
-        let (lines, more): (Vec<String>, Option<String>) = if self.record.faults().tool_output_raw() {
+        let (lines, more): (Vec<String>, Option<String>) = if self.record.faults().tool_output_raw()
+        {
             let raw = self.agent.as_ref()?.raw_outputs.get(id)?;
             let raw = raw.strip_suffix('\n').unwrap_or(raw);
             (raw.split('\n').map(str::to_owned).collect(), None)
@@ -1119,8 +1193,11 @@ impl TerminalPane {
         fields.insert("more".into(), json!(more.unwrap_or_default()));
         fields.insert("row_tops".into(), json!(row_tops));
         Some(
-            area.child(self.record.landmark_with_fields("agent-tool-output", place, fields))
-                .into_any_element(),
+            area.child(
+                self.record
+                    .landmark_with_fields("agent-tool-output", place, fields),
+            )
+            .into_any_element(),
         )
     }
 
@@ -1151,7 +1228,12 @@ impl TerminalPane {
     }
 
     /// A press on the Terminal side's text: the pane takes the keyboard (for Ctrl+Shift+C) and a selection starts.
-    fn terminal_press(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn terminal_press(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.focus(&self.focus, cx);
         let spot = self.terminal_spot(position);
         if let Some(agent) = &mut self.agent {
@@ -1201,7 +1283,12 @@ impl TerminalPane {
     }
 
     /// The prompt box: a field of as many lines as its text, 12 in from the pane's sides and bottom.
-    fn agent_prompt(&mut self, takes_keys: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn agent_prompt(
+        &mut self,
+        takes_keys: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(agent) = self.agent.as_ref() else {
             return div().into_any_element();
         };
@@ -1232,7 +1319,9 @@ impl TerminalPane {
                             .text_color(paint(colors.muted_foreground, 1.0))
                             .whitespace_nowrap()
                             .overflow_hidden()
-                            .child(format!("Message {name} \u{b7} Enter sends, Shift+Enter starts a new line")),
+                            .child(format!(
+                                "Message {name} \u{b7} Enter sends, Shift+Enter starts a new line"
+                            )),
                     ),
             );
         } else {
@@ -1296,7 +1385,10 @@ impl TerminalPane {
         let empty = self.record.faults().terminal_side_empty();
         let scale = window.scale_factor();
         // The grid's line height, whole device px, and the font's advance of 'm', as the grid measures its cells.
-        let line = (self.text.size * self.text.line_height * scale).round().max(1.0) / scale;
+        let line = (self.text.size * self.text.line_height * scale)
+            .round()
+            .max(1.0)
+            / scale;
         let mut font = gpui::font(self.text.family.clone());
         font.features = gpui::FontFeatures::disable_ligatures();
         let font_id = window.text_system().resolve_font(&font);
@@ -1341,7 +1433,9 @@ impl TerminalPane {
         }
         agent.terminal_lines = lines.clone();
         agent.terminal_metrics = (line, advance);
-        let selection = agent.selection.map(|(a, b)| if b < a { (b, a) } else { (a, b) });
+        let selection = agent
+            .selection
+            .map(|(a, b)| if b < a { (b, a) } else { (a, b) });
         let scroll = agent.terminal_scroll.clone();
         let ids = agent.ids;
         let highlight = colour(self.palette.selection);
@@ -1357,7 +1451,11 @@ impl TerminalPane {
                 && (start.0..=end.0).contains(&index)
             {
                 let from = if index == start.0 { start.1 } else { 0 };
-                let to = if index == end.0 { end.1 } else { text.chars().count() };
+                let to = if index == end.0 {
+                    end.1
+                } else {
+                    text.chars().count()
+                };
                 if to > from {
                     row = row.child(
                         div()
@@ -1591,7 +1689,10 @@ fn transcript_text(rows: &[Row], name: &str) -> String {
                     PermissionState::Cancelled => "cancelled".to_owned(),
                     PermissionState::Withdrawn => "withdrawn".to_owned(),
                 };
-                out.push_str(&format!("{name} asks: {title} [{}] ({state})\n", labels.join(" / ")));
+                out.push_str(&format!(
+                    "{name} asks: {title} [{}] ({state})\n",
+                    labels.join(" / ")
+                ));
             }
             Row::Stopped { .. } => {
                 out.push_str(&stopped_text(row, name));
@@ -1606,10 +1707,13 @@ fn transcript_text(rows: &[Row], name: &str) -> String {
 fn selected_text(lines: &[String], (a, b): (Spot, Spot)) -> String {
     let (start, end) = if b < a { (b, a) } else { (a, b) };
     let mut out = String::new();
-    for index in start.0..=end.0.min(lines.len().saturating_sub(1)) {
-        let line = &lines[index];
+    for (index, line) in lines.iter().enumerate().take(end.0 + 1).skip(start.0) {
         let from = if index == start.0 { start.1 } else { 0 };
-        let to = if index == end.0 { end.1 } else { line.chars().count() };
+        let to = if index == end.0 {
+            end.1
+        } else {
+            line.chars().count()
+        };
         if index > start.0 {
             out.push('\n');
         }
@@ -1621,7 +1725,8 @@ fn selected_text(lines: &[String], (a, b): (Spot, Spot)) -> String {
 /// `text` without its last line (a final newline ends that line), for the planted `terminal-copy-wrong` fault.
 fn without_last_line(text: &str) -> String {
     let body = text.strip_suffix('\n').unwrap_or(text);
-    body.rfind('\n').map_or_else(String::new, |at| text[..=at].to_owned())
+    body.rfind('\n')
+        .map_or_else(String::new, |at| text[..=at].to_owned())
 }
 
 /// The newest `ROW_LINES` lines of `text` (all of them when `all`), with a line saying how many are left out.
@@ -1633,7 +1738,10 @@ fn last_lines(text: &str, all: bool) -> (Option<String>, Vec<String>) {
     let hidden = lines.len() - ROW_LINES;
     (
         Some(format!("{hidden} earlier lines not shown")),
-        lines[hidden..].iter().map(|line| (*line).to_owned()).collect(),
+        lines[hidden..]
+            .iter()
+            .map(|line| (*line).to_owned())
+            .collect(),
     )
 }
 

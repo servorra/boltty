@@ -84,11 +84,11 @@ pub enum EditorEvent {
     OpenSettings,
 }
 
-#[path = "editor_review.rs"]
-mod review;
 #[path = "editor_git.rs"]
 mod git;
 mod lsp;
+#[path = "editor_review.rs"]
+mod review;
 pub use lsp::{LspHub, SharedLsp};
 pub use review::ReviewHunk;
 
@@ -121,7 +121,11 @@ pub fn syntax_colors(theme: &Theme) -> SyntaxColors {
         gutter: mix_rounded(
             background,
             muted,
-            if dark { t::EDITOR_DARK_GUTTER_MIX } else { t::EDITOR_GUTTER_MIX },
+            if dark {
+                t::EDITOR_DARK_GUTTER_MIX
+            } else {
+                t::EDITOR_GUTTER_MIX
+            },
         ),
         current_line: mix(background, muted, t::EDITOR_CARET_LINE_MIX),
     }
@@ -503,7 +507,13 @@ impl EditorView {
 
     /// Opens `editor` in a tab of this pane, or shows the tab that has `path` open already. A preview tab replaces
     /// the pane's preview tab, if it has one; a lasting one makes an open preview of the same file lasting.
-    pub fn add_tab(&mut self, path: PathBuf, editor: Editor, preview: bool, cx: &mut Context<Self>) {
+    pub fn add_tab(
+        &mut self,
+        path: PathBuf,
+        editor: Editor,
+        preview: bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
             self.tabs[index].preview &= preview;
             self.active = index;
@@ -512,7 +522,12 @@ impl EditorView {
                 preview,
                 ..Tab::new(path, editor)
             };
-            match self.tabs.iter().position(|tab| tab.preview).filter(|_| preview) {
+            match self
+                .tabs
+                .iter()
+                .position(|tab| tab.preview)
+                .filter(|_| preview)
+            {
                 Some(index) => {
                     self.tabs[index] = tab;
                     self.active = index;
@@ -595,7 +610,10 @@ impl EditorView {
 
     /// The pane's slot and how many tabs it has, for marking its landmarks absent once it has closed.
     pub fn slot_and_tabs(&self) -> (u32, u32) {
-        (self.slot, (self.tabs.len() as u32).max(self.tabs_drawn.get()))
+        (
+            self.slot,
+            (self.tabs.len() as u32).max(self.tabs_drawn.get()),
+        )
     }
 }
 
@@ -739,10 +757,11 @@ impl EditorView {
     fn rows(&self) -> usize {
         let layout = self.layout.get();
         match layout.bounds {
-            Some(bounds) if layout.line > 0.0 => ((f32::from(bounds.size.height) - t::EDITOR_CODE_TOP)
-                / layout.line)
-                .floor()
-                .max(1.0) as usize,
+            Some(bounds) if layout.line > 0.0 => {
+                ((f32::from(bounds.size.height) - t::EDITOR_CODE_TOP) / layout.line)
+                    .floor()
+                    .max(1.0) as usize
+            }
             _ => 0,
         }
     }
@@ -849,10 +868,10 @@ impl EditorView {
             }
             "ctrl+v" => {
                 // Text the editor copied itself keeps its whole-line and per-cursor pieces.
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    if text != self.tab().editor.clipboard() {
-                        self.tab_mut().editor.set_clipboard(&text);
-                    }
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                    && text != self.tab().editor.clipboard()
+                {
+                    self.tab_mut().editor.set_clipboard(&text);
                 }
                 self.tab_mut().editor.key(&chord)
             }
@@ -1563,7 +1582,13 @@ impl EditorView {
     /// The close question under the tabs, while Ctrl+W on an unsaved tab waits for an answer.
     fn close_question(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = self.asking_close?;
-        let name = self.tabs.get(index)?.path.file_name()?.to_string_lossy().into_owned();
+        let name = self
+            .tabs
+            .get(index)?
+            .path
+            .file_name()?
+            .to_string_lossy()
+            .into_owned();
         let ids = ASK_IDS + 10 * self.slot;
         let mut row = div()
             .relative()
@@ -1586,8 +1611,10 @@ impl EditorView {
             );
         for (at, label) in ["Save", "Don't save", "Cancel"].into_iter().enumerate() {
             let entity = cx.entity();
-            let mut button = Control::new(Kind::Button, ids + at as u32, label)
-                .on_click(move |_, cx| entity.update(cx, |this, cx| this.answer_close(at as u8, cx)));
+            let mut button =
+                Control::new(Kind::Button, ids + at as u32, label).on_click(move |_, cx| {
+                    entity.update(cx, |this, cx| this.answer_close(at as u8, cx))
+                });
             if at == 0 {
                 button = button.primary();
             }
@@ -1725,7 +1752,11 @@ impl EditorView {
         .child(record.landmark_with_text(
             "editor-bar",
             self.slot,
-            if note.is_empty() { words.join(" \u{b7} ") } else { note.clone() },
+            if note.is_empty() {
+                words.join(" \u{b7} ")
+            } else {
+                note.clone()
+            },
         ))
         .into_any_element()
     }
@@ -2044,8 +2075,15 @@ impl EditorView {
                 .child(div().flex_none().w(px(t::EDITOR_FOLD_WIDTH)));
             // A problem's squiggle under its columns: errors in the error colour, the rest in ANSI yellow.
             for &(_, start, end, severity) in squiggles.iter().filter(|s| s.0 == number) {
-                let (from, to) = (drawn.column(start), drawn.column(end).max(drawn.column(start) + 1));
-                let ink = if severity == "error" { error_ink } else { colour(palette.ansi[3]) };
+                let (from, to) = (
+                    drawn.column(start),
+                    drawn.column(end).max(drawn.column(start) + 1),
+                );
+                let ink = if severity == "error" {
+                    error_ink
+                } else {
+                    colour(palette.ansi[3])
+                };
                 text_el = text_el.child(
                     div()
                         .absolute()

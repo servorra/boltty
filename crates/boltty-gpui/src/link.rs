@@ -112,7 +112,9 @@ fn watch(
     let mut running;
     let mut line_asked = Instant::now();
     let mut line_said = false;
-    let runs = |blocks: &Value| blocks["prompt"]["integrated"] == true && blocks["prompt"]["at_prompt"] != true;
+    let runs = |blocks: &Value| {
+        blocks["prompt"]["integrated"] == true && blocks["prompt"]["at_prompt"] != true
+    };
     // The first screen, before any change.
     match fetch_snapshot(fetch, tab) {
         Ok((snapshot, blocks)) => {

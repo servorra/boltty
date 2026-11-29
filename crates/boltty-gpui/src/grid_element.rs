@@ -10,9 +10,10 @@ use boltty_core::{
 };
 use gpui::{
     App, Bounds, ContentMask, Context, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Font, FontFallbacks, FontStyle, FontWeight, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, SharedString, StrikethroughStyle,
-    Style, TextAlign, TextRun, Window, point, px, relative, rgb_to_hsla, rgba, size,
+    EntityInputHandler, FocusHandle, Font, FontFallbacks, FontStyle, FontWeight, GlobalElementId,
+    Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, SharedString,
+    StrikethroughStyle, Style, TextAlign, TextRun, Window, point, px, relative, rgb_to_hsla, rgba,
+    size,
 };
 
 use crate::{
@@ -97,7 +98,15 @@ fn faults() -> crate::control_record::Faults {
 
 /// Character pairs the coding fonts join into one ligature: the planted cursor and selection faults widen to the
 /// whole pair, as a renderer that treats a ligature as one cluster would.
-const LIGATURE_PAIRS: &[[char; 2]] = &[['-', '>'], ['!', '='], ['=', '>'], ['=', '='], ['<', '='], ['>', '='], ['<', '-']];
+const LIGATURE_PAIRS: &[[char; 2]] = &[
+    ['-', '>'],
+    ['!', '='],
+    ['=', '>'],
+    ['=', '='],
+    ['<', '='],
+    ['>', '='],
+    ['<', '-'],
+];
 
 /// What owns a grid: it takes the keyboard's text through the input handler, and hears the grid's size in cells
 /// each time the grid is laid out.
@@ -503,8 +512,15 @@ impl<V: GridOwner> GridElement<V> {
 
     /// The cells `col` widens to under the planted cluster faults: the whole two-cell ligature it is part of.
     fn ligature_cluster(&self, row: usize, col: usize) -> (usize, usize) {
-        let Some(snapshot) = &self.snapshot else { return (col, 1) };
-        let at = |c: usize| snapshot.cells.get(row * snapshot.cols + c).map(|cell| cell.ch);
+        let Some(snapshot) = &self.snapshot else {
+            return (col, 1);
+        };
+        let at = |c: usize| {
+            snapshot
+                .cells
+                .get(row * snapshot.cols + c)
+                .map(|cell| cell.ch)
+        };
         let pair = |a: usize| {
             a + 1 < snapshot.cols
                 && matches!((at(a), at(a + 1)), (Some(x), Some(y)) if LIGATURE_PAIRS.contains(&[x, y]))
@@ -549,26 +565,25 @@ impl<V: GridOwner> GridElement<V> {
         // A Nerd Font icon in the terminal font itself (a private use area) can be wider than its cell: such a run is
         // painted cell by cell too, so the icon is fitted and the text after it keeps its cells.
         let all_primary = !run.text.chars().any(is_private_use)
-            && line
-                .paint_fragments
-                .iter()
-                .all(|fragment| fragment.font_id == primary && fragment.glyphs.iter().all(|glyph| glyph.id.0 != 0));
+            && line.paint_fragments.iter().all(|fragment| {
+                fragment.font_id == primary && fragment.glyphs.iter().all(|glyph| glyph.id.0 != 0)
+            });
         if !all_primary {
             self.paint_cells(run, &text_run, m, row_top, window, cx);
         } else {
-        let origin = point(
-            m.logical(m.origin_x + run.column as f32 * m.cell_width),
-            m.logical(row_top),
-        );
-        // A paint error (a glyph the rasteriser refused) leaves that run blank; the next frame tries again.
-        let _ = line.paint(
-            origin,
-            m.logical(m.line_height),
-            TextAlign::Start,
-            None,
-            window,
-            cx,
-        );
+            let origin = point(
+                m.logical(m.origin_x + run.column as f32 * m.cell_width),
+                m.logical(row_top),
+            );
+            // A paint error (a glyph the rasteriser refused) leaves that run blank; the next frame tries again.
+            let _ = line.paint(
+                origin,
+                m.logical(m.line_height),
+                TextAlign::Start,
+                None,
+                window,
+                cx,
+            );
         }
         let kind = match style.underline {
             Underline::None => return,
@@ -611,7 +626,12 @@ impl<V: GridOwner> GridElement<V> {
         thread_local! {
             static RESOLVED: std::cell::RefCell<Vec<(Key, gpui::FontId)>> = const { std::cell::RefCell::new(Vec::new()) };
         }
-        let key: Key = (self.text.family.clone(), Arc::as_ptr(&self.text.fallbacks) as usize, bold, italic);
+        let key: Key = (
+            self.text.family.clone(),
+            Arc::as_ptr(&self.text.fallbacks) as usize,
+            bold,
+            italic,
+        );
         RESOLVED.with(|resolved| {
             if let Some((_, id)) = resolved.borrow().iter().find(|(known, _)| *known == key) {
                 return *id;
@@ -660,7 +680,11 @@ impl<V: GridOwner> GridElement<V> {
                 window.text_system().shape_line(
                     cluster.clone().into(),
                     px(size),
-                    &[TextRun { len: cluster.len(), font, ..text_run.clone() }],
+                    &[TextRun {
+                        len: cluster.len(),
+                        font,
+                        ..text_run.clone()
+                    }],
                 )
             };
             let style = run.style;
@@ -671,7 +695,10 @@ impl<V: GridOwner> GridElement<V> {
             // size, its baseline, at the cell's x.
             let own = self.font_of(self.text.family.clone(), style.bold, style.italic);
             let own_id = window.text_system().resolve_font(&own);
-            let own_bounds = window.text_system().typographic_bounds(own_id, size, ch).ok();
+            let own_bounds = window
+                .text_system()
+                .typographic_bounds(own_id, size, ch)
+                .ok();
             // The planted `fit-primary-glyphs` brings back the old test: the character shaped alone, and the face the
             // shaper gave it compared with the terminal font's; a digit (script Common) can come back from a fallback
             // face that way and then be fitted as one.
@@ -680,7 +707,9 @@ impl<V: GridOwner> GridElement<V> {
                 shape(text_run.font.clone(), self.text.size, window)
                     .paint_fragments
                     .iter()
-                    .all(|fragment| fragment.font_id == primary && fragment.glyphs.iter().all(|g| g.id.0 != 0))
+                    .all(|fragment| {
+                        fragment.font_id == primary && fragment.glyphs.iter().all(|g| g.id.0 != 0)
+                    })
             } else {
                 own_bounds.is_some()
             };
@@ -695,8 +724,18 @@ impl<V: GridOwner> GridElement<V> {
                 });
             if has && !wide_icon {
                 let line = shape(own, self.text.size, window);
-                let origin = point(m.logical(m.origin_x + column as f32 * m.cell_width), m.logical(row_top));
-                let _ = line.paint(origin, m.logical(m.line_height), TextAlign::Start, None, window, cx);
+                let origin = point(
+                    m.logical(m.origin_x + column as f32 * m.cell_width),
+                    m.logical(row_top),
+                );
+                let _ = line.paint(
+                    origin,
+                    m.logical(m.line_height),
+                    TextAlign::Start,
+                    None,
+                    window,
+                    cx,
+                );
                 column += cells;
                 continue;
             }
@@ -709,7 +748,10 @@ impl<V: GridOwner> GridElement<V> {
                 .map(|family| self.font_of(family.clone().into(), style.bold, style.italic))
                 .find(|font| {
                     let id = window.text_system().resolve_font(font);
-                    window.text_system().typographic_bounds(id, size, ch).is_ok()
+                    window
+                        .text_system()
+                        .typographic_bounds(id, size, ch)
+                        .is_ok()
                 })
                 .or_else(|| {
                     self.text
@@ -719,11 +761,25 @@ impl<V: GridOwner> GridElement<V> {
                         .map(|family| self.font_of(family.into(), style.bold, style.italic))
                 });
             let primary_line = shape(text_run.font.clone(), self.text.size, window);
-            let found = if wide_icon { Some(own.clone()) } else { found.filter(|_| !has) };
+            let found = if wide_icon {
+                Some(own.clone())
+            } else {
+                found.filter(|_| !has)
+            };
             let Some(font) = found else {
                 // The terminal font's box for a glyph no face has.
-                let origin = point(m.logical(m.origin_x + column as f32 * m.cell_width), m.logical(row_top));
-                let _ = primary_line.paint(origin, m.logical(m.line_height), TextAlign::Start, None, window, cx);
+                let origin = point(
+                    m.logical(m.origin_x + column as f32 * m.cell_width),
+                    m.logical(row_top),
+                );
+                let _ = primary_line.paint(
+                    origin,
+                    m.logical(m.line_height),
+                    TextAlign::Start,
+                    None,
+                    window,
+                    cx,
+                );
                 column += cells;
                 continue;
             };
@@ -734,8 +790,14 @@ impl<V: GridOwner> GridElement<V> {
             // The glyph's ink, from its left (device px from the pen) and how wide it is. Icons of a Nerd Font reach
             // past their advance, so for them the ink is what has to fit.
             let mut ink = match window.text_system().typographic_bounds(id, size, ch) {
-                Ok(bounds) if icon => (f32::from(bounds.origin.x) * m.scale, f32::from(bounds.size.width) * m.scale),
-                _ => (0.0, f32::from(shape(font.clone(), self.text.size, window).width) * m.scale),
+                Ok(bounds) if icon => (
+                    f32::from(bounds.origin.x) * m.scale,
+                    f32::from(bounds.size.width) * m.scale,
+                ),
+                _ => (
+                    0.0,
+                    f32::from(shape(font.clone(), self.text.size, window).width) * m.scale,
+                ),
             };
             // Only a glyph wider than its cells is made smaller; none is made larger.
             let mut glyph_size = self.text.size;
@@ -763,9 +825,18 @@ impl<V: GridOwner> GridElement<V> {
             } else {
                 0.0
             };
-            let origin =
-                point(m.logical(m.origin_x + column as f32 * m.cell_width + inset), m.logical(row_top + rise));
-            let _ = line.paint(origin, m.logical(m.line_height), TextAlign::Start, None, window, cx);
+            let origin = point(
+                m.logical(m.origin_x + column as f32 * m.cell_width + inset),
+                m.logical(row_top + rise),
+            );
+            let _ = line.paint(
+                origin,
+                m.logical(m.line_height),
+                TextAlign::Start,
+                None,
+                window,
+                cx,
+            );
             column += cells;
         }
     }

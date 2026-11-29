@@ -150,10 +150,10 @@ impl MainWindow {
     /// The side tab's state for an agent session. Each planted fault breaks one rule.
     pub(super) fn acp_state(&self, session: &AcpSession) -> RowState {
         let faults = self.kit.record().faults();
-        if let Some(code) = session.exit.filter(|code| *code != 0) {
-            if !faults.crash_not_failed() {
-                return RowState::Failed(i64::from(code));
-            }
+        if let Some(code) = session.exit.filter(|code| *code != 0)
+            && !faults.crash_not_failed()
+        {
+            return RowState::Failed(i64::from(code));
         }
         if session.waiting {
             return if faults.pending_not_needs_you() {

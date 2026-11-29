@@ -1,8 +1,8 @@
 //! The robot in the title bar and the About Boltty dialog.
 //!
 //! The title bar's first control is Boltty's robot icon, the "Boltty menu" button: a click opens the app menu
-//! (`app_menu.rs`). The icon is the small-size drawing of the app icon (assets/icons/hicolor, 24 px and 48 px for a
-//! scale of 2), not the scalable master scaled down, which loses its lines at that size.
+//! (`app_menu.rs`). The icon is the small-size drawing of the app icon (assets/icons/hicolor: 16 px, 24 px at a scale
+//! of 1.5, 32 px at 2), not the scalable master scaled down, which loses its lines at that size.
 //!
 //! About Boltty (from the app menu or the palette) is a dialog over the dimmed window, like Settings: a header titled
 //! "About Boltty" with a Close button, then the robot, the name, the build's version and the licence. Escape, Close
@@ -29,8 +29,9 @@ pub(super) const TITLE_ICON_ID: u32 = 27_100;
 const CLOSE_ID: u32 = 27_110;
 const BUTTON_GROUP: Group = Group::horizontal("app-menu-button");
 const DIALOG_GROUP: Group = Group::horizontal("about");
-/// The robot's size in the title bar and in the dialog, logical px.
-const TITLE_ICON_SIZE: f32 = 24.0;
+/// The robot's size in the title bar and in the dialog, logical px. In the bar it is centred in the standard icon
+/// button, whose fill shows around it.
+const TITLE_ICON_SIZE: f32 = 16.0;
 const LOGO_SIZE: f32 = 64.0;
 /// The dialog's width, logical px.
 const DIALOG_WIDTH: f32 = 360.0;
@@ -44,25 +45,52 @@ const RAW_CARD: [u8; 4] = [0x1c, 0x1c, 0x1c, 0xff];
 const RAW_BORDER: [u8; 4] = [0x33, 0x33, 0x33, 0xff];
 const RAW_TEXT: [u8; 4] = [0xe6, 0xe6, 0xe6, 0xff];
 
-static ICON_24: &[u8] = include_bytes!("../../../../assets/icons/hicolor/24x24/apps/boltty.png");
-static ICON_48: &[u8] = include_bytes!("../../../../assets/icons/hicolor/48x48/apps/boltty.png");
-static ICON_64: &[u8] = include_bytes!("../../../../assets/icons/hicolor/64x64/apps/boltty.png");
-static ICON_128: &[u8] = include_bytes!("../../../../assets/icons/hicolor/128x128/apps/boltty.png");
+/// The app icon's small-size drawings (assets/icons/hicolor), by their size in pixels, smallest first.
+const DRAWINGS: [(u32, &[u8]); 6] = [
+    (
+        16,
+        include_bytes!("../../../../assets/icons/hicolor/16x16/apps/boltty.png"),
+    ),
+    (
+        24,
+        include_bytes!("../../../../assets/icons/hicolor/24x24/apps/boltty.png"),
+    ),
+    (
+        32,
+        include_bytes!("../../../../assets/icons/hicolor/32x32/apps/boltty.png"),
+    ),
+    (
+        48,
+        include_bytes!("../../../../assets/icons/hicolor/48x48/apps/boltty.png"),
+    ),
+    (
+        64,
+        include_bytes!("../../../../assets/icons/hicolor/64x64/apps/boltty.png"),
+    ),
+    (
+        128,
+        include_bytes!("../../../../assets/icons/hicolor/128x128/apps/boltty.png"),
+    ),
+];
 static MASTER: &[u8] = include_bytes!("../../../../assets/icons/hicolor/scalable/apps/boltty.svg");
 
-/// The app icon drawn at `size` logical px: the PNG made for that many device pixels at a scale of 1, or for twice
-/// as many at a larger scale. Each file is decoded once.
+/// The app icon drawn at `size` logical px: the drawing made for that many device pixels (16 px at a scale of 1, 24
+/// at 1.5, 32 at 2), else the next larger one. Each file is decoded once.
 fn icon_image(size: f32, scale: f32) -> Arc<Image> {
-    static CELLS: [OnceLock<Arc<Image>>; 5] = [const { OnceLock::new() }; 5];
-    let double = scale > 1.0;
-    let (cell, bytes, format) = match (size as u32, double) {
-        (0..=24, false) => (0, ICON_24, ImageFormat::Png),
-        (0..=24, true) => (1, ICON_48, ImageFormat::Png),
-        (_, false) => (2, ICON_64, ImageFormat::Png),
-        (_, true) => (3, ICON_128, ImageFormat::Png),
-    };
-    CELLS[cell]
-        .get_or_init(|| Arc::new(Image::from_bytes(format, bytes.to_vec())))
+    static CELLS: [OnceLock<Arc<Image>>; DRAWINGS.len()] =
+        [const { OnceLock::new() }; DRAWINGS.len()];
+    let device = (size * scale).round() as u32;
+    let place = DRAWINGS
+        .iter()
+        .position(|(pixels, _)| *pixels >= device)
+        .unwrap_or(DRAWINGS.len() - 1);
+    CELLS[place]
+        .get_or_init(|| {
+            Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                DRAWINGS[place].1.to_vec(),
+            ))
+        })
         .clone()
 }
 
@@ -91,10 +119,7 @@ impl MainWindow {
         } else {
             (!faults.title_icon_missing()).then(|| icon_image(TITLE_ICON_SIZE, scale))
         };
-        let mut face = div()
-            .relative()
-            .flex_none()
-            .size(px(TITLE_ICON_SIZE));
+        let mut face = div().relative().flex_none().size(px(TITLE_ICON_SIZE));
         if let Some(picture) = picture {
             face = face.child(img(picture).size(px(TITLE_ICON_SIZE)));
         }
@@ -116,13 +141,7 @@ impl MainWindow {
                     this.update(cx, |this, cx| this.open_app_menu(window, cx));
                 }
             });
-        // The button is wider than the robot: pulled left by the difference, the robot sits SPACE_8 from the bar's
-        // edge, as the bar's other first controls do, and the button's box still holds it.
-        div()
-            .flex_none()
-            .ml(px(-(t::ICON_BUTTON_HEIGHT_BAR - TITLE_ICON_SIZE) / 2.0))
-            .child(self.kit.build(SCREEN, button, window, cx))
-            .into_any_element()
+        self.kit.build(SCREEN, button, window, cx)
     }
 
     /// Opens About Boltty, with the keyboard; what had the keyboard gets it back when the dialog closes.
@@ -184,7 +203,11 @@ impl MainWindow {
         let raw = faults.about_raw_colours();
         let card = if raw { RAW_CARD } else { self.colors.card };
         let border = if raw { RAW_BORDER } else { self.colors.border };
-        let text = if raw { RAW_TEXT } else { self.colors.foreground };
+        let text = if raw {
+            RAW_TEXT
+        } else {
+            self.colors.foreground
+        };
         let muted = if raw {
             RAW_TEXT
         } else {
@@ -254,7 +277,13 @@ impl MainWindow {
                 text,
                 t::WEIGHT_DIALOG_TITLE,
             ))
-            .child(line("about-version", version, t::TEXT_UI, muted, t::WEIGHT_REGULAR))
+            .child(line(
+                "about-version",
+                version,
+                t::TEXT_UI,
+                muted,
+                t::WEIGHT_REGULAR,
+            ))
             .child(line(
                 "about-licence",
                 LICENCE.into(),

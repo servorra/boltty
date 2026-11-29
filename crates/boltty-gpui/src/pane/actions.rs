@@ -170,8 +170,13 @@ impl TerminalPane {
         let mut actions = actions(self.cards, self.post_ai, faults.ask_agent_in_post_ai());
         // Ask about this, on every block (Y56 B), before ⋯; none in Post-AI mode.
         let failed = self.block_exit(&place.block).unwrap_or(0) != 0;
-        if (!self.post_ai || faults.postai_shows_help()) && (failed || !faults.ask_about_failed_only()) {
-            let at = actions.iter().position(|a| *a == BlockAction::More).unwrap_or(actions.len());
+        if (!self.post_ai || faults.postai_shows_help())
+            && (failed || !faults.ask_about_failed_only())
+        {
+            let at = actions
+                .iter()
+                .position(|a| *a == BlockAction::More)
+                .unwrap_or(actions.len());
             actions.insert(at, BlockAction::AskAbout);
         }
         let width = bar_width(actions.len());
@@ -357,7 +362,10 @@ impl TerminalPane {
     /// "Ask about this" from the pane's menu: the help panel with the block attached.
     pub fn ask_about_block(&mut self, block: &str, cx: &mut Context<Self>) {
         let command = self.blocks["blocks"].as_array().and_then(|blocks| {
-            blocks.iter().find(|b| b["block_id"].as_str() == Some(block)).and_then(|b| b["command"].as_str())
+            blocks
+                .iter()
+                .find(|b| b["block_id"].as_str() == Some(block))
+                .and_then(|b| b["command"].as_str())
         });
         cx.emit(PaneEvent::AskAbout {
             block: block.to_owned(),

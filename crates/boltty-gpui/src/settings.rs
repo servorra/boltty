@@ -524,7 +524,12 @@ impl Row {
     /// The row's own Reset to default ([`Row::own_reset`]): whether it differs from its default, the default as the
     /// row shows it, and what the reset writes.
     #[must_use]
-    pub fn own_reset(mut self, changed: bool, default_shown: impl Into<String>, changes: Changes) -> Self {
+    pub fn own_reset(
+        mut self,
+        changed: bool,
+        default_shown: impl Into<String>,
+        changes: Changes,
+    ) -> Self {
         self.own_reset = Some((changed, default_shown.into(), changes));
         self
     }
@@ -649,7 +654,12 @@ impl Row {
 
     /// The row carries the landmark `name` (index `index`) with these fields, measured over the whole row.
     #[must_use]
-    pub fn landmark(mut self, name: &'static str, index: u32, fields: serde_json::Map<String, Value>) -> Self {
+    pub fn landmark(
+        mut self,
+        name: &'static str,
+        index: u32,
+        fields: serde_json::Map<String, Value>,
+    ) -> Self {
         self.landmarks.push((name, index, fields));
         self
     }
@@ -752,17 +762,21 @@ impl Row {
     /// one that follows the window theme.
     fn shown_for(&self, value: &Value) -> String {
         match &self.control {
-            RowControl::Switch { .. } => {
-                if value.as_bool() == Some(true) { "on" } else { "off" }.to_owned()
+            RowControl::Switch { .. } => if value.as_bool() == Some(true) {
+                "on"
+            } else {
+                "off"
             }
+            .to_owned(),
             RowControl::Segments { options, .. } => options
                 .iter()
                 .find(|(_, option)| same(option, value))
                 .map(|(text, _)| text.to_string())
                 .unwrap_or_default(),
-            RowControl::List { items, .. } if value.is_null() => {
-                items.first().map(|item| item.label.to_string()).unwrap_or_default()
-            }
+            RowControl::List { items, .. } if value.is_null() => items
+                .first()
+                .map(|item| item.label.to_string())
+                .unwrap_or_default(),
             // The editor's font and size follow the terminal's while the file leaves them out.
             _ if value.is_null() => pages::editor::SAME_AS_TERMINAL.to_owned(),
             RowControl::List { items, .. } => items
@@ -772,7 +786,9 @@ impl Row {
                 .unwrap_or_else(|| value.as_str().unwrap_or_default().to_owned()),
             _ => match value {
                 Value::String(text) => text.clone(),
-                Value::Number(number) => number.as_f64().map_or_else(String::new, |n| number_text(n as f32)),
+                Value::Number(number) => number
+                    .as_f64()
+                    .map_or_else(String::new, |n| number_text(n as f32)),
                 other => other.to_string(),
             },
         }
@@ -1041,7 +1057,9 @@ impl SettingsWindow {
             window.request_animation_frame();
             return;
         };
-        let (Some(Some(top)), Some(Some(bottom))) = (boxes.get(first.saturating_sub(1)), boxes.get(last)) else {
+        let (Some(Some(top)), Some(Some(bottom))) =
+            (boxes.get(first.saturating_sub(1)), boxes.get(last))
+        else {
             window.request_animation_frame();
             return;
         };
@@ -1116,7 +1134,9 @@ impl SettingsWindow {
             return Some(vec![(row.key, row.value())]);
         }
         match (&row.own_reset, setting) {
-            (Some(_), _) if self.faults.row_reset_whole_list() => Some(vec![("language_servers", None)]),
+            (Some(_), _) if self.faults.row_reset_whole_list() => {
+                Some(vec![("language_servers", None)])
+            }
             (Some((_, _, changes)), _) => Some(changes.clone()),
             (None, Some(setting)) => Some(reset_changes(setting)),
             (None, None) => None,
@@ -1145,7 +1165,8 @@ impl SettingsWindow {
                 for change in reset_changes(setting) {
                     add(change, &mut changes);
                 }
-            } else if row.user_data && !row.key.is_empty() && self.faults.page_reset_clears_models() {
+            } else if row.user_data && !row.key.is_empty() && self.faults.page_reset_clears_models()
+            {
                 add((row.key, None), &mut changes);
             }
         }
@@ -1509,7 +1530,9 @@ impl SettingsWindow {
             Ok(value) => {
                 // Out of range, nothing is stored and the field shows the setting again.
                 if let Some((least, most)) = row.range
-                    && !value.as_u64().is_some_and(|number| (least..=most).contains(&number))
+                    && !value
+                        .as_u64()
+                        .is_some_and(|number| (least..=most).contains(&number))
                 {
                     self.problem = Some(format!("{}: from {least} to {most}", row.label));
                     return None;
@@ -1584,7 +1607,9 @@ impl SettingsWindow {
                 return KeyOutcome::Taken;
             }
             // Ctrl+Page Down and Ctrl+Page Up open the next and the previous page of the section list.
-            Key::PageDown | Key::PageUp if chord.mods.ctrl && !chord.mods.alt && !chord.mods.shift => {
+            Key::PageDown | Key::PageUp
+                if chord.mods.ctrl && !chord.mods.alt && !chord.mods.shift =>
+            {
                 let pages = Page::shown(self.post_ai, self.faults);
                 if let Some(at) = pages.iter().position(|page| *page == self.page) {
                     let next = if chord.key == Key::PageDown {
@@ -1768,7 +1793,10 @@ impl SettingsWindow {
         let body_bottom = body_top + f32::from(body.size.height);
         let (top, bottom) = if shown.size.height > body.size.height {
             let top = f32::from(control.origin.y) - t::FOCUS_RING_WIDTH;
-            (top, top + f32::from(control.size.height) + 2.0 * t::FOCUS_RING_WIDTH)
+            (
+                top,
+                top + f32::from(control.size.height) + 2.0 * t::FOCUS_RING_WIDTH,
+            )
         } else {
             let top = f32::from(shown.origin.y);
             (top, top + f32::from(shown.size.height))
@@ -2187,7 +2215,8 @@ impl SettingsWindow {
                 drawn.dividers += 1;
             }
             let state = self.changed(row);
-            column = column.child(self.row_element(index, row, state, kit, colors, host, window, cx));
+            column =
+                column.child(self.row_element(index, row, state, kit, colors, host, window, cx));
         }
         self.drawn = drawn;
         self.marks = marks;
@@ -2280,7 +2309,9 @@ impl SettingsWindow {
             div()
                 .absolute()
                 .left(px(-t::SPACE_12))
-                .top(px((t::TEXT_TITLE * t::INTER_LINE_SPAN - t::SETTINGS_CHANGED_DOT) / 2.0))
+                .top(px((t::TEXT_TITLE * t::INTER_LINE_SPAN
+                    - t::SETTINGS_CHANGED_DOT)
+                    / 2.0))
                 .size(px(t::SETTINGS_CHANGED_DOT))
                 .rounded(px(t::SETTINGS_CHANGED_DOT / 2.0))
                 .bg(paint(colors.ring, 1.0))
@@ -2390,12 +2421,11 @@ impl SettingsWindow {
                 if !row.key.is_empty() {
                     switch = switch.group(Group::horizontal(row_group(row.key)));
                 }
-                let switch = switch
-                    .on_click(move |window, cx| {
-                        if enabled {
-                            host(Request::Store(changes.clone()), window, cx);
-                        }
-                    });
+                let switch = switch.on_click(move |window, cx| {
+                    if enabled {
+                        host(Request::Store(changes.clone()), window, cx);
+                    }
+                });
                 kit.build(SCREEN, switch, window, cx)
             }
             RowControl::Segments { options, chosen } => {

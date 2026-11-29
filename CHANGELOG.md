@@ -1,11 +1,14 @@
 # Changelog
 
-## Unreleased (1.8.0)
+## Unreleased (2.0.0)
 
 The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Tab moves through the title bar line by line, left to right: before, a taller control such as the search field
+  came first and a tab's small Close button came after Settings.
+- Copying a selection in an agent's Terminal view no longer crashes on empty lines.
 - An unknown key in the config file (a typo, or a setting from another version) is ignored and named in the status
   line with its line, and the rest of the file applies, where before Boltty fell back to every default. Saving from
   Settings keeps the element. A window that opens with two panes no longer loses its start notice.

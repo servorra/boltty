@@ -37,7 +37,12 @@ pub(super) struct ModelMenu {
 
 impl MainWindow {
     /// Opens the menu of model choice row `row` under its button, the choice now selected.
-    pub(super) fn open_model_menu(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_model_menu(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(key) = self.settings.row_key(row) else {
             return;
         };
@@ -45,59 +50,75 @@ impl MainWindow {
             return;
         };
         let ai = &config.ai;
-        let (chosen, choices): (Option<String>, Vec<(String, Option<String>)>) = if key == "tools_panel_side" {
-            // General's Tools panel row: the same menu, with the panel's three places.
-            use boltty_state::config::ToolsSide;
-            let now = match config.tools_panel_side {
-                ToolsSide::Auto => "auto",
-                ToolsSide::Left => "left",
-                ToolsSide::Right => "right",
+        let (chosen, choices): (Option<String>, Vec<(String, Option<String>)>) =
+            if key == "tools_panel_side" {
+                // General's Tools panel row: the same menu, with the panel's three places.
+                use boltty_state::config::ToolsSide;
+                let now = match config.tools_panel_side {
+                    ToolsSide::Auto => "auto",
+                    ToolsSide::Left => "left",
+                    ToolsSide::Right => "right",
+                };
+                let choices = settings::pages::general::TOOLS_SIDE_CHOICES
+                    .iter()
+                    .map(|(label, value)| ((*label).to_owned(), Some((*value).to_owned())))
+                    .collect();
+                (Some(now.to_owned()), choices)
+            } else if let Some(now) = match key {
+                "notify_needs_you" => Some(config.notify_needs_you),
+                "notify_done" => Some(config.notify_done),
+                "notify_stopped" => Some(config.notify_stopped),
+                _ => None,
+            } {
+                // Settings > Agents' Notifications rows: how each agent event is told.
+                let choices = settings::pages::agents::NOTIFY_CHOICES
+                    .iter()
+                    .map(|(label, way)| ((*label).to_owned(), Some(way.name().to_owned())))
+                    .collect();
+                (Some(now.name().to_owned()), choices)
+            } else {
+                let chosen = match key {
+                    "ai_default" => ai.default.clone(),
+                    "ai_ask_model" => ai.ask_model.clone(),
+                    _ => ai.panel_model.clone(),
+                };
+                let mut choices: Vec<(String, Option<String>)> = Vec::new();
+                if key != "ai_default" {
+                    choices.push((SAME_AS_DEFAULT.to_owned(), None));
+                }
+                choices.extend(
+                    ai.models
+                        .iter()
+                        .map(|model| (model.name.clone(), Some(model.name.clone()))),
+                );
+                (chosen, choices)
             };
-            let choices = settings::pages::general::TOOLS_SIDE_CHOICES
-                .iter()
-                .map(|(label, value)| ((*label).to_owned(), Some((*value).to_owned())))
-                .collect();
-            (Some(now.to_owned()), choices)
-        } else if let Some(now) = match key {
-            "notify_needs_you" => Some(config.notify_needs_you),
-            "notify_done" => Some(config.notify_done),
-            "notify_stopped" => Some(config.notify_stopped),
-            _ => None,
-        } {
-            // Settings > Agents' Notifications rows: how each agent event is told.
-            let choices = settings::pages::agents::NOTIFY_CHOICES
-                .iter()
-                .map(|(label, way)| ((*label).to_owned(), Some(way.name().to_owned())))
-                .collect();
-            (Some(now.name().to_owned()), choices)
-        } else {
-            let chosen = match key {
-                "ai_default" => ai.default.clone(),
-                "ai_ask_model" => ai.ask_model.clone(),
-                _ => ai.panel_model.clone(),
-            };
-            let mut choices: Vec<(String, Option<String>)> = Vec::new();
-            if key != "ai_default" {
-                choices.push((SAME_AS_DEFAULT.to_owned(), None));
-            }
-            choices.extend(ai.models.iter().map(|model| (model.name.clone(), Some(model.name.clone()))));
-            (chosen, choices)
-        };
-        let Some(opener) = Opener::control(&self.kit, settings::SCREEN, settings::row_control_id(row)) else {
+        let Some(opener) =
+            Opener::control(&self.kit, settings::SCREEN, settings::row_control_id(row))
+        else {
             return;
         };
         let selected = choices.iter().position(|(_, name)| *name == chosen);
-        self.popover.open(SCREEN, opener, Placement::Beside, window, cx);
+        self.popover
+            .open(SCREEN, opener, Placement::Beside, window, cx);
         self.popover.restart_list(choices.len());
         if let Some(row) = selected {
             self.popover.select_row(row);
         }
-        self.model_menu = Some(ModelMenu { key, choices, chosen });
+        self.model_menu = Some(ModelMenu {
+            key,
+            choices,
+            chosen,
+        });
         cx.notify();
     }
 
     /// The menu's rows in the popover, over a backdrop that closes it on a press outside.
-    pub(super) fn model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn model_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let menu = self.model_menu.as_ref()?;
         let selected = self.popover.selected_row();
         let mut rows = div()

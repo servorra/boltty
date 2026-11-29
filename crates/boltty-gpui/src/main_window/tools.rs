@@ -463,7 +463,9 @@ impl MainWindow {
             list = list.child(self.files_git_row(index, state, &row.name, built));
         }
         for index in data.tree.len()..data.tree.len() + 64 {
-            self.kit.record().landmark_absent("files-status", index as u32);
+            self.kit
+                .record()
+                .landmark_absent("files-status", index as u32);
         }
         list.into_any_element()
     }

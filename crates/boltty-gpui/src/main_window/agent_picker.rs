@@ -115,7 +115,10 @@ impl MainWindow {
 
     /// The name of configured agent tool `index`.
     pub(super) fn agent_tool_name(&self, index: usize) -> Option<String> {
-        self.agent_tools.tools.get(index).map(|tool| tool.name.clone())
+        self.agent_tools
+            .tools
+            .get(index)
+            .map(|tool| tool.name.clone())
     }
 
     /// How many agent tools the config has.
@@ -290,11 +293,18 @@ impl MainWindow {
             return;
         }
         let faults = self.kit.record().faults();
-        let split = if split { !faults.alt_enter_same_pane() } else { faults.start_in_new_pane() };
+        let split = if split {
+            !faults.alt_enter_same_pane()
+        } else {
+            faults.start_in_new_pane()
+        };
         let Some(entity) = self.panes.get(pane).map(|(entity, ..)| entity.clone()) else {
             return;
         };
-        let index = entity.read(cx).input_shown().map_or(0, |shown| shown.agent_tool);
+        let index = entity
+            .read(cx)
+            .input_shown()
+            .map_or(0, |shown| shown.agent_tool);
         let Some(tool) = self.agent_tools.tools.get(index).cloned() else {
             self.notice = Some("No agent tools in the config (\"agents\").".into());
             cx.notify();
@@ -332,20 +342,34 @@ impl MainWindow {
             let started = cx
                 .background_executor()
                 .spawn(async move {
-                    let argv = tool
-                        .acp_argv()
-                        .ok_or_else(|| format!("{}: its acp_command has a quote that is not closed", tool.name))?;
+                    let argv = tool.acp_argv().ok_or_else(|| {
+                        format!(
+                            "{}: its acp_command has a quote that is not closed",
+                            tool.name
+                        )
+                    })?;
                     let cwd = client
                         .exchange(3, "terminal_cwd", &json!({"tab_id": source}))
                         .ok()
                         .and_then(|reply| reply["cwd"].as_str().map(str::to_owned))
-                        .or_else(|| boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned)))
+                        .or_else(|| {
+                            boltty_core::platform::home_dir()
+                                .and_then(|home| home.to_str().map(str::to_owned))
+                        })
                         .unwrap_or_else(|| "/".into());
                     client
-                        .exchange(3, "agent_tool_set", &json!({"tab_id": id, "name": tool.name}))
+                        .exchange(
+                            3,
+                            "agent_tool_set",
+                            &json!({"tab_id": id, "name": tool.name}),
+                        )
                         .map_err(|e| e.to_string())?;
                     client
-                        .exchange(4, "agent_start", &json!({"tab_id": id, "argv": argv, "cwd": cwd}))
+                        .exchange(
+                            4,
+                            "agent_start",
+                            &json!({"tab_id": id, "argv": argv, "cwd": cwd}),
+                        )
                         .map_err(|e| format!("{} did not start: {e}", tool.name))?;
                     if let Some(task) = task {
                         client

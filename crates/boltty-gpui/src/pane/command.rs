@@ -57,7 +57,12 @@ impl SharedInput {
 
     /// The history for lines sent to `target`: the shell's, or the program's own. The planted fault `shared-history`
     /// puts every program's lines in the shell's.
-    fn history<R>(&self, target: &Target, shared: bool, use_it: impl FnOnce(&mut History) -> R) -> R {
+    fn history<R>(
+        &self,
+        target: &Target,
+        shared: bool,
+        use_it: impl FnOnce(&mut History) -> R,
+    ) -> R {
         match target {
             Target::Program(name) if !shared => {
                 use_it(self.programs.borrow_mut().entry(name.clone()).or_default())
@@ -146,7 +151,10 @@ impl TerminalPane {
     fn decide_with(&self, line: Option<&Value>) -> Result<Target, Aside> {
         let faults = self.record.faults();
         let (sent_seq, programs) = self.input.as_ref().map_or((0, Vec::new()), |input| {
-            (input.model.sent_seq(), input.shared.line_editors.borrow().clone())
+            (
+                input.model.sent_seq(),
+                input.shared.line_editors.borrow().clone(),
+            )
         });
         let rules = Rules {
             programs,
@@ -184,7 +192,9 @@ impl TerminalPane {
     /// Ctrl+D ends that line, and the input waits for the program to read again.
     pub(super) fn program_keys(&mut self, bytes: &[u8]) {
         if let Some(input) = self.input.as_mut().filter(|input| input.handed)
-            && bytes.iter().any(|byte| matches!(byte, b'\r' | b'\n' | 0x03 | 0x04))
+            && bytes
+                .iter()
+                .any(|byte| matches!(byte, b'\r' | b'\n' | 0x03 | 0x04))
         {
             input.handed = false;
             input.sent_at = Some(Instant::now());
@@ -218,9 +228,11 @@ impl TerminalPane {
         let view = match &target {
             Ok(target @ Target::Program(_)) => {
                 drop(history);
-                input.shared.history(target, faults.shared_history(), |history| {
-                    input.model.view(history, highlighter.as_mut())
-                })
+                input
+                    .shared
+                    .history(target, faults.shared_history(), |history| {
+                        input.model.view(history, highlighter.as_mut())
+                    })
             }
             _ => input.model.view(&history, highlighter.as_mut()),
         };
@@ -268,7 +280,10 @@ impl TerminalPane {
             return false;
         }
         if let Some(text) = input.model.take_text() {
-            cx.emit(super::PaneEvent::StartAgent { text, split: chord.mods.alt });
+            cx.emit(super::PaneEvent::StartAgent {
+                text,
+                split: chord.mods.alt,
+            });
         }
         cx.notify();
         true
@@ -341,7 +356,12 @@ impl TerminalPane {
         };
         let program = matches!(target, Target::Program(_));
         // Shift+Tab in a program hands it the line, so its own completion takes over.
-        if program && chord.key == Key::Tab && chord.mods.shift && !chord.mods.ctrl && !chord.mods.alt {
+        if program
+            && chord.key == Key::Tab
+            && chord.mods.shift
+            && !chord.mods.ctrl
+            && !chord.mods.alt
+        {
             if let Some(bytes) = input.model.hand_over() {
                 input.handed = true;
                 self.send(&bytes);
@@ -349,10 +369,9 @@ impl TerminalPane {
             cx.notify();
             return;
         }
-        let step = input
-            .shared
-            .clone()
-            .history(&target, shared, |history| input.model.key(chord, None, history));
+        let step = input.shared.clone().history(&target, shared, |history| {
+            input.model.key(chord, None, history)
+        });
         match step {
             Step::Ignored | Step::Done => {}
             Step::Submit if program => self.submit_line(&target),
@@ -379,9 +398,14 @@ impl TerminalPane {
     fn submit_line(&mut self, target: &Target) {
         if !self.record.faults().no_enter_recheck() {
             let asked = Instant::now();
-            let fresh = crate::request_log::exchange(&self.client, 4, "input_state", &json!({"tab_id": self.tab}))
-                .map(|reply| reply["line_read"].clone())
-                .unwrap_or(Value::Null);
+            let fresh = crate::request_log::exchange(
+                &self.client,
+                4,
+                "input_state",
+                &json!({"tab_id": self.tab}),
+            )
+            .map(|reply| reply["line_read"].clone())
+            .unwrap_or(Value::Null);
             let still = self.decide_with(Some(&fresh));
             if let Some(input) = self.input.as_mut() {
                 input.line = Some((fresh, asked));
@@ -398,10 +422,9 @@ impl TerminalPane {
         let Some(input) = self.input.as_mut() else {
             return;
         };
-        let bytes = input
-            .shared
-            .clone()
-            .history(target, shared, |history| input.model.submit_line(bracketed, history));
+        let bytes = input.shared.clone().history(target, shared, |history| {
+            input.model.submit_line(bracketed, history)
+        });
         if let Some(bytes) = bytes {
             input.sent_at = Some(Instant::now());
             self.trace.borrow_mut().key_event();
@@ -430,7 +453,9 @@ impl TerminalPane {
             history
                 .entries()
                 .iter()
-                .flat_map(|line| line.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')))
+                .flat_map(|line| {
+                    line.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+                })
                 .filter(|word| word.chars().count() >= 3)
                 .map(str::to_owned)
                 .collect()

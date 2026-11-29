@@ -152,7 +152,8 @@ impl MainWindow {
         self.close_popover(window, cx);
         if let Some(family) = self.font_families.get(index).cloned() {
             // "Same as terminal" takes the editor's key out of the file.
-            let value = (family != SAME_AS_TERMINAL || self.font_menu_key != EDITOR_KEY).then(|| json!(family));
+            let value = (family != SAME_AS_TERMINAL || self.font_menu_key != EDITOR_KEY)
+                .then(|| json!(family));
             self.store_settings(&vec![(self.font_menu_key, value)], cx);
         }
     }

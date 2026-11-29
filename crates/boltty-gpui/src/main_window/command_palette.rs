@@ -63,7 +63,9 @@ fn icon_of(command: &Command) -> Icon {
             Action::Copy => Icon::Copy,
             Action::Paste => Icon::Paste,
             Action::ZoomReset => Icon::Reset,
-            Action::ToggleAgentPicker | Action::ToggleAgentAccess | Action::ToggleAsk => Icon::Agent,
+            Action::ToggleAgentPicker | Action::ToggleAgentAccess | Action::ToggleAsk => {
+                Icon::Agent
+            }
             Action::ToggleHelp => Icon::Message,
             Action::StopAgents => Icon::Shield,
             _ => Icon::Terminal,

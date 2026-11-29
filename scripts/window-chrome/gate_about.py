@@ -16,10 +16,15 @@ Three windows (side_window.SideWindow; the third at scale 2 through GPUI_X11_SCA
   big    scale 2, theme light, top tabs
 
 Checks:
-  A1 title-icon     In every window the landmark "title-icon" is [8s, 8s, 24s, 24s] (SPACE_8 from the bar's left,
-                    centred in the 40 px bar), left of every title-bar control, and its pixels match the 24x24 PNG
-                    (48x48 at scale 2) over the title bar's background (the pixel at (4s, 20s), in the bar's left
-                    padding).
+  A1 title-icon     In every window the control "Boltty menu" is the standard bar IconButton, [8s, 6s, 28s, 28s]
+                    (SPACE_8 from the bar's left, BUTTON_HEIGHT_BAR 28 centred in the 40 px bar), left of every other
+                    title-bar control; the landmark "title-icon" is the robot centred in it, [14s, 12s, 16s, 16s]; and
+                    its pixels match the bundled PNG of the small-size drawing at 16s (16x16 at scale 1, 24x24 at
+                    1.5, 32x32 at 2) over the button's rest fill (the pixel at (11s, 20s), inside the button and
+                    clear of the robot). The expected value was 24 px at [8s, 8s] until 2026-11-28: a 24 px robot
+                    in the 28 px button covers the fill that gate-controls.py reads (the commonest grey in the box)
+                    and the corners it measures the radius at, so the two gates could not both pass; the maintainer chose
+                    16 px in the standard button (Y87, A).
   A2 app-menu       dark: the control "Boltty menu" (kind icon-button, group "app-menu-button") has a hit box at least
                     24s each way (MIN_HIT_SIZE) that covers the title-icon box; a click on it shows, within 2 s, two
                     menu-item controls in group "app-menu", "Settings" then "About Boltty"; Escape closes them (none
@@ -53,7 +58,7 @@ Checks:
 
 Prints one "PASS An name" or "FAIL An name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT), each failing its check:
-  title-icon-missing A1, icon-from-master A1 (the scalable master drawn at 24 px instead of the small-size drawing),
+  title-icon-missing A1, icon-from-master A1 (the scalable master drawn at 16 px instead of the small-size drawing),
   app-menu-dead A2 (the button draws but its click does nothing, so A3 fails too), palette-no-about A4,
   about-version-stale A5 (a fixed version string), about-logo-missing A6, about-raw-colours A7 (the dark theme's
   colours in light), about-esc-dead A8.
@@ -360,8 +365,17 @@ def uncovered_area(image, box, scale, card, border):
 
 def title_icon(win, scale, problems):
     s = scale
+    button = control(win, lambda c: c.get("label") == "Boltty menu")
+    want_button = [round(8 * s), round(6 * s), round(28 * s), round(28 * s)]
+    if button is None or button.get("box") != want_button:
+        got = button.get("box") if button else None
+        note(
+            problems,
+            "A1",
+            f"at scale {s:g} the menu button's box is {got}, want {want_button}",
+        )
     box = shown_box(win, "title-icon")
-    want = [round(8 * s), round(8 * s), round(24 * s), round(24 * s)]
+    want = [round(14 * s), round(12 * s), round(16 * s), round(16 * s)]
     if box != want:
         note(problems, "A1", f"at scale {s:g} the title-icon box is {box}, want {want}")
         return
@@ -378,8 +392,8 @@ def title_icon(win, scale, problems):
     if left_of:
         note(problems, "A1", f"{left_of[0].get('label')!r} is left of the icon")
     image = win.shot("icon")
-    background = image[round(20 * s), round(4 * s)]
-    size = round(24 * s)
+    background = image[round(20 * s), round(11 * s)]
+    size = round(16 * s)
     diff = mean_difference(crop(image, box), reference(size, background))
     if diff is None or diff > MATCH_MEAN:
         note(

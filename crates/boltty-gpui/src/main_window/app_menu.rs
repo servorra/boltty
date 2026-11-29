@@ -45,13 +45,18 @@ impl MainWindow {
         let Some(opener) = Opener::control(&self.kit, MAIN_SCREEN, TITLE_ICON_ID) else {
             return;
         };
-        self.popover.open(SCREEN, opener, Placement::Beside, window, cx);
+        self.popover
+            .open(SCREEN, opener, Placement::Beside, window, cx);
         self.popover.restart_list(ROW_LABELS.len());
         cx.notify();
     }
 
     /// The menu's rows in the popover, over a backdrop that closes it on a press outside.
-    pub(super) fn app_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn app_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let selected = self.popover.selected_row();
         let mut rows = div()
             .flex()

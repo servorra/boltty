@@ -27,8 +27,8 @@ use std::{
 use boltty_state::themes::{Color, Colors};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, CursorStyle, ElementId, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
 };
 
 /// A control's tooltip: its words in a small card in the window's own colours (background, foreground, border).
@@ -486,8 +486,9 @@ impl Kit {
         }
     }
 
-    /// The controls Tab reaches, in reading order: by the top of their drawn box, then its left, as a reader scans
-    /// the window. A control not drawn yet goes last.
+    /// The controls Tab reaches, in reading order: by the centre line of their drawn box, then its left, as a reader
+    /// scans the window. The centre, not the top, so controls of different heights side by side (a title bar's field,
+    /// its buttons and a tab's inline close) read as one line. A control not drawn yet goes last.
     fn reading_order(&self) -> Vec<FocusHandle> {
         let stops = self.stops.borrow();
         let trap = self.trap.get();
@@ -496,7 +497,10 @@ impl Kit {
             .filter(|stop| trap.is_none_or(|screen| stop.screen == screen))
             .map(|stop| {
                 let at = stop.bounds.get().map_or((f32::MAX, f32::MAX), |b| {
-                    (f32::from(b.origin.y).round(), f32::from(b.origin.x).round())
+                    (
+                        (f32::from(b.origin.y) + f32::from(b.size.height) / 2.0).round(),
+                        f32::from(b.origin.x).round(),
+                    )
                 });
                 (at.0, at.1, &stop.focus)
             })
@@ -722,9 +726,10 @@ impl Kit {
             (Kind::Switch, None) => body.w(px(t::SWITCH_CONTROL_WIDTH)),
             (Kind::Slider, None) => body.w(px(t::SETTINGS_SLIDER_WIDTH)),
             (Kind::IconButton | Kind::IconButtonInline, None) => body.w(px(height)),
-            (Kind::MenuItem | Kind::ListRow | Kind::AgentRow | Kind::PaletteRow | Kind::Field, None) => {
-                body.w_full()
-            }
+            (
+                Kind::MenuItem | Kind::ListRow | Kind::AgentRow | Kind::PaletteRow | Kind::Field,
+                None,
+            ) => body.w_full(),
             _ => body,
         };
         // The active tab row is the active tab's pill, under the pointer too, so which tab is active never hides.

@@ -50,13 +50,21 @@ impl MainWindow {
     }
 
     fn ai(&self) -> AiConfig {
-        self.settings.config().map(|config| config.ai.clone()).unwrap_or_default()
+        self.settings
+            .config()
+            .map(|config| config.ai.clone())
+            .unwrap_or_default()
     }
 
     /// The model that answers Ask in a pane: the chip's choice, else Ask's own, else the default.
     fn ask_model(&self, asking: &Asking) -> Option<String> {
         let ai = self.ai();
-        asking.model.clone().or(ai.ask_model).or(ai.default).or_else(|| ai.models.first().map(|m| m.name.clone()))
+        asking
+            .model
+            .clone()
+            .or(ai.ask_model)
+            .or(ai.default)
+            .or_else(|| ai.models.first().map(|m| m.name.clone()))
     }
 
     /// Ctrl+Shift+K: the focused pane's input to Ask and back.
@@ -64,7 +72,9 @@ impl MainWindow {
         if !self.ask_offered() {
             return;
         }
-        let Some(id) = self.focused_pane(window, cx) else { return };
+        let Some(id) = self.focused_pane(window, cx) else {
+            return;
+        };
         if let Some((pane, ..)) = self.panes.get(&id) {
             pane.update(cx, |pane, cx| {
                 let on = !pane.in_ask();
@@ -105,7 +115,13 @@ impl MainWindow {
             .relative()
             .flex_none()
             .child(self.kit.build(SCREEN, chip, window, cx))
-            .child(div().absolute().inset_0().child(self.kit.record().landmark_with_fields("ask-chip", 0, fields)))
+            .child(
+                div().absolute().inset_0().child(
+                    self.kit
+                        .record()
+                        .landmark_with_fields("ask-chip", 0, fields),
+                ),
+            )
             .into_any_element()
     }
 
@@ -141,7 +157,11 @@ impl MainWindow {
             let text = "Working out a command".to_owned();
             let mut row = line(format!("{text} · Esc cancels"));
             if speaks {
-                row = row.child(div().absolute().inset_0().child(record.landmark_with_text("ask-waiting", 0, text)));
+                row = row.child(div().absolute().inset_0().child(record.landmark_with_text(
+                    "ask-waiting",
+                    0,
+                    text,
+                )));
             }
             rows.push(row.into_any_element());
         } else if speaks {
@@ -152,9 +172,11 @@ impl MainWindow {
                 let model = self.ask_model(asking).unwrap_or_default();
                 let mut row = line(format!("{model}: {explain}"));
                 if speaks {
-                    row = row.child(
-                        div().absolute().inset_0().child(record.landmark_with_text("ask-explain", 0, explain.clone())),
-                    );
+                    row = row.child(div().absolute().inset_0().child(record.landmark_with_text(
+                        "ask-explain",
+                        0,
+                        explain.clone(),
+                    )));
                 }
                 rows.push(row.into_any_element());
             }
@@ -165,11 +187,21 @@ impl MainWindow {
             Some((text, buttons)) if !waiting => {
                 let mut row = line(text.clone()).flex_wrap();
                 for (at, button) in buttons.iter().enumerate() {
-                    row = row.child(self.notice_button(id, place, at as u32, button.clone(), window, cx));
+                    row = row.child(self.notice_button(
+                        id,
+                        place,
+                        at as u32,
+                        button.clone(),
+                        window,
+                        cx,
+                    ));
                 }
                 if speaks {
-                    row = row
-                        .child(div().absolute().inset_0().child(record.landmark_with_text("ask-notice", 0, text.clone())));
+                    row = row.child(div().absolute().inset_0().child(record.landmark_with_text(
+                        "ask-notice",
+                        0,
+                        text.clone(),
+                    )));
                 }
                 rows.push(row.into_any_element());
             }
@@ -190,25 +222,43 @@ impl MainWindow {
     ) -> AnyElement {
         let this = cx.entity();
         let pane = id.to_owned();
-        let control = Control::new(Kind::ButtonSmall, NOTICE_IDS + place * 10 + at, button.label())
-            .group(Group::horizontal("ask-notice"))
-            .on_click(move |window, cx| {
-                let (pane, button) = (pane.clone(), button.clone());
-                this.update(cx, |this, cx| this.notice_chosen(&pane, button, window, cx));
-            });
+        let control = Control::new(
+            Kind::ButtonSmall,
+            NOTICE_IDS + place * 10 + at,
+            button.label(),
+        )
+        .group(Group::horizontal("ask-notice"))
+        .on_click(move |window, cx| {
+            let (pane, button) = (pane.clone(), button.clone());
+            this.update(cx, |this, cx| this.notice_chosen(&pane, button, window, cx));
+        });
         self.kit.build(SCREEN, control, window, cx)
     }
 
-    fn notice_chosen(&mut self, id: &str, button: NoticeButton, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entity) = self.panes.get(id).map(|(entity, ..)| entity.clone()) else { return };
+    fn notice_chosen(
+        &mut self,
+        id: &str,
+        button: NoticeButton,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entity) = self.panes.get(id).map(|(entity, ..)| entity.clone()) else {
+            return;
+        };
         match button {
             NoticeButton::Retry => entity.update(cx, |pane, cx| pane.ask_again(false, cx)),
             NoticeButton::AskAnyway => entity.update(cx, |pane, cx| pane.ask_again(true, cx)),
             NoticeButton::ChooseModel => {
                 let names: Vec<String> = self.ai().models.iter().map(|m| m.name.clone()).collect();
-                let current = entity.read(cx).asking().and_then(|asking| self.ask_model(asking));
+                let current = entity
+                    .read(cx)
+                    .asking()
+                    .and_then(|asking| self.ask_model(asking));
                 let at = names.iter().position(|name| Some(name) == current.as_ref());
-                if let Some(name) = names.get(at.map_or(0, |at| (at + 1) % names.len().max(1))).cloned() {
+                if let Some(name) = names
+                    .get(at.map_or(0, |at| (at + 1) % names.len().max(1)))
+                    .cloned()
+                {
                     entity.update(cx, |pane, cx| pane.set_ask_model(Some(name), cx));
                 }
             }
@@ -234,15 +284,24 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(entity) = self.panes.get(id).map(|(entity, ..)| entity.clone()) else { return };
+        let Some(entity) = self.panes.get(id).map(|(entity, ..)| entity.clone()) else {
+            return;
+        };
         if !self.ask_offered() {
             entity.update(cx, |pane, cx| pane.ask_done(Outcome::Cancelled, cx));
             return;
         }
-        let model = entity.read(cx).asking().and_then(|asking| asking.model.clone());
+        let model = entity
+            .read(cx)
+            .asking()
+            .and_then(|asking| asking.model.clone());
         let client = self.client.clone();
         let tab = id.to_owned();
-        let text = if anyway { format!("{question}{ANYWAY}") } else { question.clone() };
+        let text = if anyway {
+            format!("{question}{ANYWAY}")
+        } else {
+            question.clone()
+        };
         cx.spawn_in(window, async move |this, cx| {
             let background = cx.background_executor().clone();
             let asked = client.exchange(
@@ -289,7 +348,13 @@ impl MainWindow {
     }
 
     /// The finished answer, as the input shows it.
-    fn answered(&mut self, entity: &Entity<TerminalPane>, answer: Answer, window: &mut Window, cx: &mut Context<Self>) {
+    fn answered(
+        &mut self,
+        entity: &Entity<TerminalPane>,
+        answer: Answer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let faults = self.kit.record().faults();
         let asking = entity.read(cx).asking().cloned().unwrap_or_default();
         if !asking.waiting {
@@ -300,7 +365,11 @@ impl MainWindow {
             "cancelled" => Outcome::Cancelled,
             "failed" => Outcome::Notice {
                 text: self.failure_text(&asking, answer.error.as_deref()),
-                buttons: vec![NoticeButton::Retry, NoticeButton::ChooseModel, NoticeButton::Settings],
+                buttons: vec![
+                    NoticeButton::Retry,
+                    NoticeButton::ChooseModel,
+                    NoticeButton::Settings,
+                ],
                 answered: false,
             },
             _ => match parse_ask(&answer.text) {
@@ -313,7 +382,11 @@ impl MainWindow {
                         let tool = *tool;
                         let question = asking.question.clone().unwrap_or_default();
                         entity.update(cx, |pane, cx| pane.ask_to_agent(tool, cx));
-                        let id = self.panes.iter().find(|(_, (pane, ..))| pane == entity).map(|(id, _)| id.clone());
+                        let id = self
+                            .panes
+                            .iter()
+                            .find(|(_, (pane, ..))| pane == entity)
+                            .map(|(id, _)| id.clone());
                         if let Some(id) = id {
                             self.start_agent_from_input(&id, question, false, window, cx);
                         }
@@ -321,18 +394,30 @@ impl MainWindow {
                     }
                     Outcome::Notice {
                         text: CODING_NOTICE.to_owned(),
-                        buttons: vec![agent.unwrap_or(NoticeButton::AddAgent), NoticeButton::AskAnyway],
+                        buttons: vec![
+                            agent.unwrap_or(NoticeButton::AddAgent),
+                            NoticeButton::AskAnyway,
+                        ],
                         answered: true,
                     }
                 }
                 Parsed::Several => Outcome::Panel,
-                Parsed::NoCommand if faults.ask_puts_prose() => {
-                    Outcome::Command { command: answer.text.trim().to_owned(), explain: None }
-                }
+                Parsed::NoCommand if faults.ask_puts_prose() => Outcome::Command {
+                    command: answer.text.trim().to_owned(),
+                    explain: None,
+                },
                 Parsed::NoCommand => {
                     let quote: String = answer.text.trim().chars().take(QUOTE_MAX).collect();
-                    let text = if quote.is_empty() { NO_COMMAND.to_owned() } else { format!("{NO_COMMAND}: {quote}") };
-                    Outcome::Notice { text, buttons: Vec::new(), answered: true }
+                    let text = if quote.is_empty() {
+                        NO_COMMAND.to_owned()
+                    } else {
+                        format!("{NO_COMMAND}: {quote}")
+                    };
+                    Outcome::Notice {
+                        text,
+                        buttons: Vec::new(),
+                        answered: true,
+                    }
                 }
                 parsed => Outcome::Notice {
                     text: parsed.message().unwrap_or(NO_COMMAND).to_owned(),
@@ -348,11 +433,17 @@ impl MainWindow {
     fn failure_text(&self, asking: &Asking, error: Option<&str>) -> String {
         let name = self.ask_model(asking).unwrap_or_else(|| "The model".into());
         let ai = self.ai();
-        let server = ai.models.iter().find(|m| m.name == name).and_then(|m| m.server.clone());
+        let server = ai
+            .models
+            .iter()
+            .find(|m| m.name == name)
+            .and_then(|m| m.server.clone());
         let error = error.unwrap_or("it gave no reason").trim_end_matches('.');
         if error.starts_with("Nothing is listening at") {
             let hint = match server.as_deref() {
-                Some("lmstudio") => "Start the server in LM Studio (Developer, then Start Server), or choose another model.",
+                Some("lmstudio") => {
+                    "Start the server in LM Studio (Developer, then Start Server), or choose another model."
+                }
                 Some("ollama") => "Start Ollama (ollama serve), or choose another model.",
                 _ => "Start the model's server, or choose another model.",
             };
@@ -364,7 +455,13 @@ impl MainWindow {
     /// The agent "Start ... in Agent mode" offers: the first tool with an acp_command, else the first tool.
     fn default_agent(&self) -> Option<NoticeButton> {
         let tools = &self.agent_programs;
-        let tool = tools.iter().position(|tool| tool.acp_command.is_some()).or((!tools.is_empty()).then_some(0))?;
-        Some(NoticeButton::StartAgent { tool, name: tools[tool].name.clone() })
+        let tool = tools
+            .iter()
+            .position(|tool| tool.acp_command.is_some())
+            .or((!tools.is_empty()).then_some(0))?;
+        Some(NoticeButton::StartAgent {
+            tool,
+            name: tools[tool].name.clone(),
+        })
     }
 }

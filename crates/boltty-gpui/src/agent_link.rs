@@ -106,14 +106,12 @@ fn transcript(lane: &Client, tab: &str) -> Result<Option<(Vec<Entry>, bool)>, St
     Ok(Some((entries, reply["running"].as_bool() == Some(true))))
 }
 
-/// One page of the pane's events after `cursor`: the agent updates in it, the next cursor, and whether events
+/// A page of a pane's events: the agent updates in it (each with its place), the next cursor, and whether events
 /// were missed.
-fn events(
-    lane: &Client,
-    tab: &str,
-    cursor: u64,
-    timeout_ms: u64,
-) -> Result<(Vec<(usize, Entry)>, u64, bool), String> {
+type EventPage = (Vec<(usize, Entry)>, u64, bool);
+
+/// One page of the pane's events after `cursor`.
+fn events(lane: &Client, tab: &str, cursor: u64, timeout_ms: u64) -> Result<EventPage, String> {
     let reply = request_log::exchange(
         lane,
         4,

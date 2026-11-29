@@ -189,11 +189,15 @@ impl MainWindow {
             // An AI help model choice opens the model menu; the Terminal font row opens the font menu.
             Request::Menu(row) => match self.settings.row_key(row) {
                 Some(key)
-                    if key.starts_with("ai_") || key.starts_with("notify_") || key == "tools_panel_side" =>
+                    if key.starts_with("ai_")
+                        || key.starts_with("notify_")
+                        || key == "tools_panel_side" =>
                 {
                     self.open_model_menu(row, window, cx)
                 }
-                Some(key) => self.open_font_menu(crate::settings::row_control_id(row), key, window, cx),
+                Some(key) => {
+                    self.open_font_menu(crate::settings::row_control_id(row), key, window, cx)
+                }
                 None => {}
             },
             Request::ResetRow(row) => {
@@ -222,7 +226,11 @@ impl MainWindow {
     /// model's key), Add model adds a model and opens it, Change shows the Key field, Test connection asks the
     /// model's server for its models, Done closes it.
     fn model_editor(&mut self, action: ButtonAction, window: &mut Window, cx: &mut Context<Self>) {
-        let ai = self.settings.config().map(|config| config.ai.clone()).unwrap_or_default();
+        let ai = self
+            .settings
+            .config()
+            .map(|config| config.ai.clone())
+            .unwrap_or_default();
         match action {
             ButtonAction::EditModel(place) => self.edit_model(place, &ai),
             ButtonAction::AddModel => {
@@ -231,7 +239,11 @@ impl MainWindow {
                 let place = models.len() - 1;
                 let list = Value::Array(models.iter().map(AiModel::to_json).collect());
                 self.store_settings(&vec![("ai_models", Some(list))], cx);
-                let ai = self.settings.config().map(|config| config.ai.clone()).unwrap_or_default();
+                let ai = self
+                    .settings
+                    .config()
+                    .map(|config| config.ai.clone())
+                    .unwrap_or_default();
                 if ai.models.len() > place {
                     self.edit_model(place, &ai);
                 }
@@ -246,9 +258,14 @@ impl MainWindow {
     /// Opens the model editor on the model at `place`, the keyring's state for its key asked of the session server.
     fn edit_model(&mut self, place: usize, ai: &AiConfig) {
         let stored = ai.models.get(place).and_then(|model| {
-            request_log::exchange(&self.client, 4, "ai_key_status", &json!({"model": model.name}))
-                .ok()
-                .and_then(|reply| reply["stored"].as_bool())
+            request_log::exchange(
+                &self.client,
+                4,
+                "ai_key_status",
+                &json!({"model": model.name}),
+            )
+            .ok()
+            .and_then(|reply| reply["stored"].as_bool())
         });
         *self.settings.ai_page() = AiPage {
             editing: Some(place),
@@ -279,11 +296,16 @@ impl MainWindow {
                 .await;
             let result = match reply {
                 Ok(reply) => {
-                    let ids = reply["models"]
-                        .as_array()
-                        .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect());
+                    let ids = reply["models"].as_array().map(|ids| {
+                        ids.iter()
+                            .filter_map(|id| id.as_str().map(str::to_owned))
+                            .collect()
+                    });
                     (
-                        format!("Answered in {} ms", reply["ms"].as_u64().unwrap_or_default()),
+                        format!(
+                            "Answered in {} ms",
+                            reply["ms"].as_u64().unwrap_or_default()
+                        ),
                         if no_list { None } else { ids },
                     )
                 }
@@ -307,7 +329,11 @@ impl MainWindow {
         let Some(secret) = self.settings.take_secret() else {
             return;
         };
-        let ai = self.settings.config().map(|config| config.ai.clone()).unwrap_or_default();
+        let ai = self
+            .settings
+            .config()
+            .map(|config| config.ai.clone())
+            .unwrap_or_default();
         let Some(place) = self.settings.ai_page().editing else {
             return;
         };
@@ -406,7 +432,8 @@ impl MainWindow {
         if (after.ai != before.ai || (before.post_ai && !after.post_ai))
             && !self.post_ai
             && !self.kit.record().faults().timeout_ignores_config()
-            && let Err(error) = request_log::exchange(&self.client, 4, "ai_models_set", &after.ai.to_json())
+            && let Err(error) =
+                request_log::exchange(&self.client, 4, "ai_models_set", &after.ai.to_json())
         {
             eprintln!("boltty: AI help settings: {}", error.message);
         }
@@ -428,7 +455,7 @@ impl MainWindow {
             || after.lsp != before.lsp
             || after.language_servers != before.language_servers
         {
-            self.apply_editor_settings(&after, cx);
+            self.apply_editor_settings(after, cx);
         }
         self.sides = super::side_panels::Sides::of(after);
         if after.tools_panel != before.tools_panel && after.tools_panel != self.tools.open {
@@ -546,8 +573,10 @@ impl MainWindow {
         let is_set = |name: &str| named.iter().any(|set| set == name);
         set_interface_font(crate::interface_font_family(config, &is_set));
         crate::ensure_config_fonts(config, &is_set, cx);
-        let (text, font_notice) =
-            crate::usable_text(crate::text_settings(config, &is_set), &cx.text_system().all_font_names());
+        let (text, font_notice) = crate::usable_text(
+            crate::text_settings(config, &is_set),
+            &cx.text_system().all_font_names(),
+        );
         self.text = text;
         if font_notice.is_some() {
             self.notice = font_notice;
@@ -628,7 +657,9 @@ fn unreachable_text(model: &AiModel, error: &str) -> String {
     let error = error.trim_end_matches('.');
     if error.starts_with("Nothing is listening at") {
         let hint = match model.server.as_deref() {
-            Some("lmstudio") => "Start the server in LM Studio (Developer, then Start Server), or choose another model.",
+            Some("lmstudio") => {
+                "Start the server in LM Studio (Developer, then Start Server), or choose another model."
+            }
             Some("ollama") => "Start Ollama (ollama serve), or choose another model.",
             _ => "Start the model's server, or choose another model.",
         };

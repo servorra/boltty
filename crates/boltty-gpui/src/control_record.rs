@@ -29,9 +29,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, CursorStyle, DispatchPhase, FocusHandle, Hitbox, HitboxBehavior,
-    IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Styled, Window,
-    canvas, deferred, div, point, px, size,
+    AnyElement, App, Bounds, ClickEvent, CursorStyle, DispatchPhase, FocusHandle, Hitbox,
+    HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
+    Styled, Window, canvas, deferred, div, point, px, size,
 };
 use serde_json::{Value, json};
 

@@ -460,38 +460,6 @@ pub const EASING: [f32; 4] = [0.16, 1.0, 0.3, 1.0];
 pub const SPINNER_STEPS_PER_TURN: u32 = 12;
 pub const SPINNER_STEPS_PER_SECOND: u32 = 4;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn graphite_selects_with_its_own_colour_and_other_themes_with_accent() {
-        let graphite =
-            boltty_state::themes::builtin("graphite-dark").expect("graphite-dark is built in");
-        assert_eq!(selection(&graphite), [0x39, 0x39, 0x39, 255]);
-        let light =
-            boltty_state::themes::builtin("graphite-light").expect("graphite-light is built in");
-        assert_eq!(selection(&light), [0xce, 0xce, 0xce, 255]);
-        let stone = boltty_state::themes::builtin("stone-dark").expect("stone-dark is built in");
-        assert_eq!(selection(&stone), stone.colors.accent);
-    }
-
-    #[test]
-    fn a_hairline_is_one_device_pixel() {
-        assert_eq!(hairline(1.0) * 1.0, 1.0);
-        assert_eq!(hairline(1.5) * 1.5, 1.0);
-        assert_eq!(hairline(2.0) * 2.0, 1.0);
-    }
-
-    #[test]
-    fn frame_mixes_card_toward_foreground() {
-        // Graphite dark: card #1d1d1d (29), foreground #f7f7f7 (247); 29 + 0.03 x 218 = 35.54, so 36.
-        let theme =
-            boltty_state::themes::builtin("graphite-dark").expect("graphite-dark is built in");
-        assert_eq!(frame(&theme.colors), [36, 36, 36, 255]);
-    }
-}
-
 // ----- The code editor pane (mockups/editor.html; editor-plan.md 12 W2). -----
 
 /// The tab strip (mockups/editor.html, Sizes: 40).
@@ -563,3 +531,35 @@ pub const EDITOR_MENU_WIDTH: f32 = 260.0;
 pub const EDITOR_LIST_ROW_HEIGHT: f32 = 24.0;
 /// The Problems drawer's header (mockups/editor.html: 32).
 pub const EDITOR_PROBLEMS_HEADER: f32 = 32.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graphite_selects_with_its_own_colour_and_other_themes_with_accent() {
+        let graphite =
+            boltty_state::themes::builtin("graphite-dark").expect("graphite-dark is built in");
+        assert_eq!(selection(&graphite), [0x39, 0x39, 0x39, 255]);
+        let light =
+            boltty_state::themes::builtin("graphite-light").expect("graphite-light is built in");
+        assert_eq!(selection(&light), [0xce, 0xce, 0xce, 255]);
+        let stone = boltty_state::themes::builtin("stone-dark").expect("stone-dark is built in");
+        assert_eq!(selection(&stone), stone.colors.accent);
+    }
+
+    #[test]
+    fn a_hairline_is_one_device_pixel() {
+        assert_eq!(hairline(1.0) * 1.0, 1.0);
+        assert_eq!(hairline(1.5) * 1.5, 1.0);
+        assert_eq!(hairline(2.0) * 2.0, 1.0);
+    }
+
+    #[test]
+    fn frame_mixes_card_toward_foreground() {
+        // Graphite dark: card #1d1d1d (29), foreground #f7f7f7 (247); 29 + 0.03 x 218 = 35.54, so 36.
+        let theme =
+            boltty_state::themes::builtin("graphite-dark").expect("graphite-dark is built in");
+        assert_eq!(frame(&theme.colors), [36, 36, 36, 255]);
+    }
+}

@@ -12,9 +12,9 @@ use boltty_state::{
     pane_input::{self, View},
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, HighlightStyle, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, Styled, StyledText, Window, canvas, div, px,
-    svg,
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, HighlightStyle, Hsla,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Styled, StyledText,
+    Window, canvas, div, px, svg,
 };
 use serde_json::Value;
 
@@ -98,10 +98,19 @@ impl MainWindow {
         let pane = self.panes.get(id)?.0.clone();
         let (shown, focused, primary) = {
             let read = pane.read(cx);
-            (read.input_shown()?, read.focus_handle().is_focused(window), read.is_primary())
+            (
+                read.input_shown()?,
+                read.focus_handle().is_focused(window),
+                read.is_primary(),
+            )
         };
         // Before any pane has had the keyboard, the first pane's input speaks for the window (its landmarks).
-        let speaks = primary || (place == 0 && !self.panes.values().any(|(pane, _)| pane.read(cx).is_primary()));
+        let speaks = primary
+            || (place == 0
+                && !self
+                    .panes
+                    .values()
+                    .any(|(pane, _)| pane.read(cx).is_primary()));
         let chips = self.status.chips.get(id).cloned().unwrap_or_default();
         let dim = if shown.aside.is_some() {
             t::DISABLED_OPACITY
@@ -119,12 +128,14 @@ impl MainWindow {
                 .child(aside.text())
                 .into_any_element(),
             None => {
-                let wrap = shown.asking.proposed.is_some() && !self.kit.record().faults().input_scrolls_command();
+                let wrap = shown.asking.proposed.is_some()
+                    && !self.kit.record().faults().input_scrolls_command();
                 self.text_lines(&shown.view, focused && shown.caret, wrap, &pane, cx)
             }
         };
         let focus_pane = pane.clone();
-        let (paste_pane, paste_dead) = (pane.clone(), self.kit.record().faults().middle_click_dead());
+        let (paste_pane, paste_dead) =
+            (pane.clone(), self.kit.record().faults().middle_click_dead());
         let measured = super::completion_list::Measured::default();
         let bar = div()
             .relative()
@@ -183,7 +194,11 @@ impl MainWindow {
             .child(Self::measure_bar(&measured));
         // Before any pane has had the keyboard, the first pane's input speaks for the window.
         let primary = speaks;
-        let bar = if primary { bar.child(self.input_landmark(&shown, &pane, cx)) } else { bar };
+        let bar = if primary {
+            bar.child(self.input_landmark(&shown, &pane, cx))
+        } else {
+            bar
+        };
         let listed = shown.view.popup.is_some() && shown.aside.is_none();
         self.follow_completion_list(id, listed, focused, &measured, window, cx);
         Some(bar.into_any_element())
@@ -191,8 +206,18 @@ impl MainWindow {
 
     /// The `command-input` landmark of the pane that last had the keyboard (scripts/window-chrome/RECORD.md): whether
     /// the input takes keys, why it steps aside, its text and its ghost text.
-    fn input_landmark(&self, shown: &crate::pane::InputShown, pane: &Entity<TerminalPane>, cx: &App) -> AnyElement {
-        let text: Vec<String> = shown.view.lines.iter().map(|line| line.iter().map(|(ch, _, _)| *ch).collect()).collect();
+    fn input_landmark(
+        &self,
+        shown: &crate::pane::InputShown,
+        pane: &Entity<TerminalPane>,
+        cx: &App,
+    ) -> AnyElement {
+        let text: Vec<String> = shown
+            .view
+            .lines
+            .iter()
+            .map(|line| line.iter().map(|(ch, _, _)| *ch).collect())
+            .collect();
         let aside = shown.aside.map(|aside| match aside {
             pane_input::Aside::Running => "running",
             pane_input::Aside::FullScreen => "full-screen",
@@ -200,28 +225,59 @@ impl MainWindow {
             pane_input::Aside::Secret => "secret",
         });
         let mut fields = serde_json::Map::new();
-        fields.insert("takes_keys".into(), serde_json::Value::Bool(shown.aside.is_none()));
-        fields.insert("aside".into(), aside.map_or(serde_json::Value::Null, |a| serde_json::Value::String(a.into())));
+        fields.insert(
+            "takes_keys".into(),
+            serde_json::Value::Bool(shown.aside.is_none()),
+        );
+        fields.insert(
+            "aside".into(),
+            aside.map_or(serde_json::Value::Null, |a| {
+                serde_json::Value::String(a.into())
+            }),
+        );
         fields.insert("text".into(), serde_json::Value::String(text.join("\n")));
-        fields.insert("ghost".into(), serde_json::Value::String(shown.view.ghost.clone()));
+        fields.insert(
+            "ghost".into(),
+            serde_json::Value::String(shown.view.ghost.clone()),
+        );
         let agent = shown.agent && self.agent_mode_offered();
-        let mode = if shown.ask && self.ask_offered() { "ask" } else if agent { "agent" } else { "shell" };
+        let mode = if shown.ask && self.ask_offered() {
+            "ask"
+        } else if agent {
+            "agent"
+        } else {
+            "shell"
+        };
         fields.insert("mode".into(), serde_json::Value::String(mode.into()));
         // The rows as drawn, so a gate sees whether all of a long command is in sight.
-        let wrap = shown.asking.proposed.is_some() && !self.kit.record().faults().input_scrolls_command();
+        let wrap =
+            shown.asking.proposed.is_some() && !self.kit.record().faults().input_scrolls_command();
         let columns = Self::input_columns(pane, cx);
         let wraps: Vec<serde_json::Value> = input_rows(&shown.view, columns, wrap)
             .into_iter()
             .map(|(line, start, end)| {
-                let end = if wrap { end } else { end.min(start.saturating_add(columns)) };
-                serde_json::Value::String(shown.view.lines[line][start..end].iter().map(|(ch, _, _)| *ch).collect())
+                let end = if wrap {
+                    end
+                } else {
+                    end.min(start.saturating_add(columns))
+                };
+                serde_json::Value::String(
+                    shown.view.lines[line][start..end]
+                        .iter()
+                        .map(|(ch, _, _)| *ch)
+                        .collect(),
+                )
             })
             .collect();
         fields.insert("wraps".into(), serde_json::Value::Array(wraps));
         div()
             .absolute()
             .inset_0()
-            .child(self.kit.record().landmark_with_fields("command-input", 0, fields))
+            .child(
+                self.kit
+                    .record()
+                    .landmark_with_fields("command-input", 0, fields),
+            )
             .into_any_element()
     }
 
@@ -333,7 +389,11 @@ impl MainWindow {
                 segments.push((base + 5, "Ask"));
             }
             let entity = self.panes.get(id).map(|(entity, ..)| entity.clone());
-            let selected = if shown.ask && ask { 2 } else { usize::from(agent) };
+            let selected = if shown.ask && ask {
+                2
+            } else {
+                usize::from(agent)
+            };
             let switcher = Switcher {
                 group: Group::horizontal("command-mode"),
                 segments: &segments,
@@ -399,9 +459,15 @@ impl MainWindow {
         let rows = input_rows(view, columns, wrap);
         let shown: Vec<Vec<char>> = rows
             .iter()
-            .map(|&(line, start, end)| view.lines[line][start..end].iter().map(|(ch, _, _)| *ch).collect())
+            .map(|&(line, start, end)| {
+                view.lines[line][start..end]
+                    .iter()
+                    .map(|(ch, _, _)| *ch)
+                    .collect()
+            })
             .collect();
-        let starts: Vec<(usize, usize)> = rows.iter().map(|&(line, start, _)| (line, start)).collect();
+        let starts: Vec<(usize, usize)> =
+            rows.iter().map(|&(line, start, _)| (line, start)).collect();
         let measured: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let keep = Rc::clone(&measured);
         // The text's line and column under a point, from the box measured as the text was drawn: the character
@@ -409,7 +475,8 @@ impl MainWindow {
         let place = Rc::new(move |position: gpui::Point<Pixels>| {
             let (bounds, (width, height)) = (measured.get()?, cell?);
             let at = position - bounds.origin;
-            let row = ((f32::from(at.y) / height).max(0.0) as usize).min(shown.len().saturating_sub(1));
+            let row =
+                ((f32::from(at.y) / height).max(0.0) as usize).min(shown.len().saturating_sub(1));
             let boundary = (f32::from(at.x) / width).round().max(0.0) as usize;
             let chars = shown.get(row).map_or(&[][..], Vec::as_slice);
             let (line, start) = starts.get(row).copied().unwrap_or((0, 0));
@@ -449,12 +516,16 @@ impl MainWindow {
             let line = &view.lines[index];
             let last_row_of_line = rows.get(at + 1).is_none_or(|next| next.0 != index);
             let caret = (focused && view.caret.0 == index)
-                .then(|| view.caret.1)
+                .then_some(view.caret.1)
                 .filter(|&col| col >= start && (col < end || (last_row_of_line && col >= end)))
                 .map(|col| col - start);
             let ghost = (index == last_line && last_row_of_line).then_some(view.ghost.as_str());
             let cell_width = cell.map(|(width, _)| width);
-            let chars = if wrap { &line[start..end] } else { line.get(start..).unwrap_or_default() };
+            let chars = if wrap {
+                &line[start..end]
+            } else {
+                line.get(start..).unwrap_or_default()
+            };
             lines = lines.child(self.text_line(chars, caret, ghost, cell_width));
         }
         lines.into_any_element()
@@ -463,10 +534,12 @@ impl MainWindow {
     /// How many cells of text the pane's input has across, or effectively no limit before the pane is measured.
     fn input_columns(pane: &Entity<TerminalPane>, cx: &App) -> usize {
         let pane = pane.read(cx);
-        pane.width().zip(pane.cell_size()).map_or(usize::MAX, |(width, (cell_width, _))| {
-            let text = width - 2.0 * t::PANE_PADDING - t::SPACE_8 - cell_width;
-            ((text / cell_width).floor() as usize).max(1)
-        })
+        pane.width()
+            .zip(pane.cell_size())
+            .map_or(usize::MAX, |(width, (cell_width, _))| {
+                let text = width - 2.0 * t::PANE_PADDING - t::SPACE_8 - cell_width;
+                ((text / cell_width).floor() as usize).max(1)
+            })
     }
 
     /// One line of the input on the terminal's cell grid: bash colours, the selection, the caret as a block over its
@@ -534,15 +607,25 @@ impl MainWindow {
 
     /// `text` on cells of `width`, as the grid lays it out: each character in as many cells as `cells_of` gives it,
     /// a zero-width one (a combining mark) joined to the character before; each in the colours of its highlight.
-    fn cell_line(&self, text: &str, highlights: &[(Range<usize>, HighlightStyle)], width: f32) -> AnyElement {
+    fn cell_line(
+        &self,
+        text: &str,
+        highlights: &[(Range<usize>, HighlightStyle)],
+        width: f32,
+    ) -> AnyElement {
         let mut cells: Vec<(String, usize, Option<HighlightStyle>)> = Vec::new();
         for (at, ch) in text.char_indices() {
             let span = cells_of(ch);
-            if span == 0 && let Some(last) = cells.last_mut() {
+            if span == 0
+                && let Some(last) = cells.last_mut()
+            {
                 last.0.push(ch);
                 continue;
             }
-            let look = highlights.iter().find(|(range, _)| range.contains(&at)).map(|(_, look)| *look);
+            let look = highlights
+                .iter()
+                .find(|(range, _)| range.contains(&at))
+                .map(|(_, look)| *look);
             cells.push((ch.to_string(), span.max(1), look));
         }
         let mut row = div().flex().h(px(self.line_height())).items_center();
@@ -621,8 +704,9 @@ fn input_rows(view: &View, columns: usize, wrap: bool) -> Vec<(usize, usize, usi
         return rows;
     }
     let first = view.caret.0.saturating_sub(MAX_LINES - 1);
-    let caret_line: Vec<char> =
-        view.lines.get(view.caret.0).map_or(Vec::new(), |line| line.iter().map(|(ch, _, _)| *ch).collect());
+    let caret_line: Vec<char> = view.lines.get(view.caret.0).map_or(Vec::new(), |line| {
+        line.iter().map(|(ch, _, _)| *ch).collect()
+    });
     let left = scroll_left(&caret_line, view.caret.1, columns);
     view.lines
         .iter()
@@ -665,7 +749,10 @@ mod tests {
     #[test]
     fn characters_take_the_cells_the_grid_gives_them() {
         // ASCII 1, CJK and emoji 2, a combining acute accent 0, a control shown as a space 1.
-        let widths: Vec<usize> = ['a', ' ', '漢', '😀', '\u{301}', '\u{7}'].iter().map(|c| cells_of(*c)).collect();
+        let widths: Vec<usize> = ['a', ' ', '漢', '😀', '\u{301}', '\u{7}']
+            .iter()
+            .map(|c| cells_of(*c))
+            .collect();
         assert_eq!(widths, [1, 1, 2, 2, 0, 1]);
     }
 

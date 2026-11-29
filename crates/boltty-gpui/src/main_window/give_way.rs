@@ -68,7 +68,8 @@ fn narrowest(layout: &Layout, width: f32, hairline: f32) -> f32 {
 /// tools panel and the side tabs. When even both together are not enough, both give way.
 pub(super) fn give_way(layout: &Layout, room: &Room) -> GiveWay {
     let needed = MIN_COLUMNS * room.cell + 2.0 * PANE_PADDING;
-    let fits = |panels: f32| narrowest(layout, room.width - room.help - panels, room.hairline) >= needed;
+    let fits =
+        |panels: f32| narrowest(layout, room.width - room.help - panels, room.hairline) >= needed;
     if fits(room.side + room.tools) {
         GiveWay::default()
     } else if room.tools > 0.0 && fits(room.side) {

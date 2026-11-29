@@ -3,8 +3,8 @@
 //! of the settings file; the user's own data on the page stays. Cancel, Escape or a press outside change nothing.
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Styled, Window, div, px,
+    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Styled, Window, div, px,
 };
 use serde_json::{Map, json};
 
@@ -35,7 +35,8 @@ pub(super) struct ResetConfirm {
 impl MainWindow {
     /// Opens the confirmation under Reset page to defaults, for the page Settings shows.
     pub(super) fn open_reset_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(opener) = Opener::control(&self.kit, settings::SCREEN, settings::RESET_PAGE_ID) else {
+        let Some(opener) = Opener::control(&self.kit, settings::SCREEN, settings::RESET_PAGE_ID)
+        else {
             return;
         };
         let (lines, changes) = self.settings.page_reset();
@@ -44,12 +45,17 @@ impl MainWindow {
             lines,
             changes,
         });
-        self.popover.open(SCREEN, opener, Placement::Beside, window, cx);
+        self.popover
+            .open(SCREEN, opener, Placement::Beside, window, cx);
         cx.notify();
     }
 
     /// The confirmation's card in the popover, over a backdrop that closes it on a press outside.
-    pub(super) fn reset_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn reset_confirm(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let confirm = self.reset_confirm.as_ref()?;
         let record = self.kit.record().clone();
         let muted = paint(self.colors.muted_foreground, 1.0);
@@ -65,7 +71,11 @@ impl MainWindow {
                     .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
                     .child(format!("Reset {} to its defaults?", confirm.page)),
             );
-        let mut list = div().flex().flex_col().gap(px(t::SPACE_2)).text_color(muted);
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(px(t::SPACE_2))
+            .text_color(muted);
         for (index, (row, value, default)) in confirm.lines.iter().enumerate() {
             let mut fields = Map::new();
             fields.insert("row".into(), json!(row));
@@ -79,20 +89,26 @@ impl MainWindow {
             );
         }
         let count = confirm.lines.len();
-        card = card.child(list).child(div().text_color(muted).child(if count == 1 {
-            "Only this setting changes; your own data stays.".to_owned()
-        } else {
-            format!("Only these {count} settings change; your own data stays.")
-        }));
+        card = card
+            .child(list)
+            .child(div().text_color(muted).child(if count == 1 {
+                "Only this setting changes; your own data stays.".to_owned()
+            } else {
+                format!("Only these {count} settings change; your own data stays.")
+            }));
         let cancel_this = cx.entity();
         let cancel = Control::new(Kind::Button, CANCEL_ID, "Cancel")
             .group(BUTTONS)
-            .on_click(move |window, cx| cancel_this.update(cx, |this, cx| this.close_popover(window, cx)));
+            .on_click(move |window, cx| {
+                cancel_this.update(cx, |this, cx| this.close_popover(window, cx))
+            });
         let reset_this = cx.entity();
         let reset = Control::new(Kind::Button, RESET_ID, "Reset page")
             .primary()
             .group(BUTTONS)
-            .on_click(move |window, cx| reset_this.update(cx, |this, cx| this.reset_page(window, cx)));
+            .on_click(move |window, cx| {
+                reset_this.update(cx, |this, cx| this.reset_page(window, cx))
+            });
         card = card.child(
             div()
                 .flex()

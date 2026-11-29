@@ -19,7 +19,10 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "editor_font_family",
             "Font",
             "The editor's font; by default the terminal's.",
-            editor.font_family.clone().unwrap_or_else(|| SAME_AS_TERMINAL.to_owned()),
+            editor
+                .font_family
+                .clone()
+                .unwrap_or_else(|| SAME_AS_TERMINAL.to_owned()),
         )
         .in_group("Text"),
         Row::stepper(
@@ -40,7 +43,11 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "editor_line_numbers",
             "Line numbers",
             "Relative counts from the cursor's line.",
-            &[("On", json!("on")), ("Relative", json!("relative")), ("Off", json!("off"))],
+            &[
+                ("On", json!("on")),
+                ("Relative", json!("relative")),
+                ("Off", json!("off")),
+            ],
             &json!(match editor.line_numbers {
                 LineNumbers::On => "on",
                 LineNumbers::Relative => "relative",
@@ -55,7 +62,12 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             number_range("editor_tab_size"),
         )
         // The stepper's number is stored whole, as the config takes it.
-        .writes(|value| vec![("editor_tab_size", Some(json!(value.as_f64().unwrap_or(4.0).round() as u64)))])
+        .writes(|value| {
+            vec![(
+                "editor_tab_size",
+                Some(json!(value.as_f64().unwrap_or(4.0).round() as u64)),
+            )]
+        })
         .in_group("Indentation"),
         Row::segments(
             "editor_insert_spaces",
@@ -112,7 +124,10 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "editor_non_utf8",
             "Files that are not UTF-8",
             "Such a file opens without saving, or does not open.",
-            &[("Open read-only", json!("read-only")), ("Don't open", json!("refuse"))],
+            &[
+                ("Open read-only", json!("read-only")),
+                ("Don't open", json!("refuse")),
+            ],
             &json!(match editor.non_utf8 {
                 NonUtf8Setting::ReadOnly => "read-only",
                 NonUtf8Setting::Refuse => "refuse",

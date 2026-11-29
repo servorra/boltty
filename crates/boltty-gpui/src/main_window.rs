@@ -38,8 +38,8 @@ mod about;
 mod agent_blocks;
 mod agent_cards;
 mod agent_fallback;
-mod agent_tabs;
 mod agent_picker;
+mod agent_tabs;
 mod app_menu;
 mod ask;
 mod command_bar;
@@ -55,15 +55,15 @@ mod font_menu;
 mod give_way;
 mod help_panel;
 mod model_menu;
+mod open_file;
+mod pane_focus;
 mod path_open;
 mod project_switcher;
 mod reset_confirm;
 mod review;
-mod pane_focus;
 mod settings_window;
 mod side_panels;
 mod side_tabs;
-mod open_file;
 #[cfg(feature = "test-popover")]
 mod test_popover;
 mod tools;
@@ -163,7 +163,8 @@ pub struct WindowSetup {
     pub syntax: boltty::editor::SyntaxColors,
     /// The editor's `editor_*` settings and each language's server, for the editor panes' language servers.
     pub editor_settings: boltty_state::editor_config::EditorSettings,
-    pub language_servers: std::collections::BTreeMap<String, boltty_state::editor_config::LanguageServer>,
+    pub language_servers:
+        std::collections::BTreeMap<String, boltty_state::editor_config::LanguageServer>,
     /// The config's `lsp_restarts`.
     pub lsp_restarts: u32,
     /// Tabs across the title bar or down the side column, and how the side column groups them.
@@ -448,7 +449,9 @@ impl MainWindow {
             agent_tools: AgentTools::new(setup.agent_programs.clone(), setup.agent_pane_access),
             agent_programs: setup.agent_programs.clone(),
             tools: Tools::new(setup.tools_open, setup.tools, setup.agent_programs),
-            inputs: setup.command_input.then(|| SharedInput::new(&setup.line_input_programs)),
+            inputs: setup
+                .command_input
+                .then(|| SharedInput::new(&setup.line_input_programs)),
             popover: Popover::default(),
             find: None,
             palette_state: command_palette::PaletteState::default(),
@@ -619,12 +622,16 @@ impl MainWindow {
                 PaneEvent::StartAgent { text, split } => {
                     this.start_agent_from_input(&tab, text.clone(), *split, window, cx)
                 }
-                PaneEvent::Ask { question, anyway } => this.ask_question(&tab, question.clone(), *anyway, window, cx),
+                PaneEvent::Ask { question, anyway } => {
+                    this.ask_question(&tab, question.clone(), *anyway, window, cx)
+                }
                 PaneEvent::AskCancel => this.ask_cancel(&tab, cx),
                 PaneEvent::OpenHelp => this.open_help(cx),
-                PaneEvent::AskAbout { block, command, exit } => {
-                    this.ask_about(&tab, block.clone(), command.clone(), *exit, window, cx)
-                }
+                PaneEvent::AskAbout {
+                    block,
+                    command,
+                    exit,
+                } => this.ask_about(&tab, block.clone(), command.clone(), *exit, window, cx),
                 PaneEvent::Review => this.open_review(pane, window, cx),
                 PaneEvent::OpenPath(link) => this.open_path_link(&tab, link.clone(), window, cx),
             },

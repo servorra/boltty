@@ -113,7 +113,12 @@ pub(super) fn ratio_at(
 /// has passed. The dragged tab's own middle does not count, so it swaps with a neighbour only once the pointer crosses
 /// that neighbour's middle, leftwards as rightwards; a small move either way leaves it where it is. The planted fault
 /// `tab-slot-own-middle` counts the dragged tab's own middle too, as the rule did before.
-pub(super) fn slot_at(pointer: f32, tabs: &[Bounds<Pixels>], dragged: usize, own_middle: bool) -> usize {
+pub(super) fn slot_at(
+    pointer: f32,
+    tabs: &[Bounds<Pixels>],
+    dragged: usize,
+    own_middle: bool,
+) -> usize {
     if own_middle {
         return tabs
             .iter()
@@ -122,7 +127,9 @@ pub(super) fn slot_at(pointer: f32, tabs: &[Bounds<Pixels>], dragged: usize, own
     }
     tabs.iter()
         .enumerate()
-        .filter(|(index, tab)| *index != dragged && pointer >= f32::from(tab.origin.x + tab.size.width / 2.0))
+        .filter(|(index, tab)| {
+            *index != dragged && pointer >= f32::from(tab.origin.x + tab.size.width / 2.0)
+        })
         .count()
 }
 
@@ -355,10 +362,14 @@ impl MainWindow {
                 // While a drag lasts its cursor shows wherever the pointer goes, over panes and tabs alike.
                 let this = shown.read(cx);
                 let cursor = match &this.drag {
-                    Some(Drag::Divider { axis, .. }) if !this.kit.record().faults().divider_arrow() => {
+                    Some(Drag::Divider { axis, .. })
+                        if !this.kit.record().faults().divider_arrow() =>
+                    {
                         Some(resize_cursor(*axis))
                     }
-                    Some(Drag::Tab { moved: true, .. }) if !this.kit.record().faults().tab_drag_arrow() => {
+                    Some(Drag::Tab { moved: true, .. })
+                        if !this.kit.record().faults().tab_drag_arrow() =>
+                    {
                         Some(CursorStyle::ClosedHand)
                     }
                     _ => None,

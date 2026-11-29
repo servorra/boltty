@@ -116,13 +116,24 @@ impl MainWindow {
         self.editors
             .attached
             .iter()
-            .find(|attached| attached.view.read(cx).paths().iter().any(|open| open == path))
+            .find(|attached| {
+                attached
+                    .view
+                    .read(cx)
+                    .paths()
+                    .iter()
+                    .any(|open| open == path)
+            })
             .map(|attached| attached.view.clone())
     }
 
     /// Every editor pane of the window.
     pub(super) fn editor_views(&self) -> Vec<Entity<EditorView>> {
-        self.editors.attached.iter().map(|attached| attached.view.clone()).collect()
+        self.editors
+            .attached
+            .iter()
+            .map(|attached| attached.view.clone())
+            .collect()
     }
 
     pub(super) fn open_editor(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -131,7 +142,12 @@ impl MainWindow {
 
     /// A Files single click: the file in a preview tab, which the next preview replaces (a lasting tab under the
     /// planted fault `preview-never`).
-    pub(super) fn open_editor_preview(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_editor_preview(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let preview = !self.kit.record().faults().preview_never();
         let opening = Opening {
             preview,
@@ -161,7 +177,13 @@ impl MainWindow {
 
     /// Opens a file in the editor pane beside the focused terminal pane, or in a new one when it has none, and gives
     /// it the keyboard.
-    fn open_editor_with(&mut self, path: &Path, opening: Opening, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_editor_with(
+        &mut self,
+        path: &Path,
+        opening: Opening,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let shown = path.display().to_string();
         let path = shown.as_str();
         let Some(beside) = self.focused_pane(window, cx) else {
@@ -284,7 +306,11 @@ impl MainWindow {
     }
 
     /// The editor's settings changed (Settings, the config file): every editor pane takes them now.
-    pub(super) fn apply_editor_settings(&mut self, config: &boltty_state::config::Config, cx: &mut Context<Self>) {
+    pub(super) fn apply_editor_settings(
+        &mut self,
+        config: &boltty_state::config::Config,
+        cx: &mut Context<Self>,
+    ) {
         self.editors.lsp.borrow_mut().update(
             config.language_servers.clone(),
             config.editor.clone(),

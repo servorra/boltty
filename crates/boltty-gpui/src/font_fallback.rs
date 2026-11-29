@@ -15,10 +15,11 @@ use std::{
 };
 
 use fontconfig_sys::{
-    FcCharSetAddChar, FcCharSetCreate, FcCharSetDestroy, FcCharSetHasChar, FcConfig, FcConfigSubstitute,
-    FcDefaultSubstitute, FcFontMatch, FcFontSetDestroy, FcFontSort, FcInitLoadConfigAndFonts, FcMatchPattern,
-    FcPattern, FcPatternAddCharSet, FcPatternAddString, FcPatternCreate, FcPatternDestroy, FcPatternGetCharSet,
-    FcPatternGetInteger, FcPatternGetString, FcResultMatch,
+    FcCharSetAddChar, FcCharSetCreate, FcCharSetDestroy, FcCharSetHasChar, FcConfig,
+    FcConfigSubstitute, FcDefaultSubstitute, FcFontMatch, FcFontSetDestroy, FcFontSort,
+    FcInitLoadConfigAndFonts, FcMatchPattern, FcPattern, FcPatternAddCharSet, FcPatternAddString,
+    FcPatternCreate, FcPatternDestroy, FcPatternGetCharSet, FcPatternGetInteger,
+    FcPatternGetString, FcResultMatch,
     constants::{FC_CHARSET, FC_FAMILY, FC_MONO, FC_SPACING},
 };
 
@@ -58,7 +59,11 @@ fn config() -> &'static Mutex<Option<Fontconfig>> {
 ///
 /// # Safety
 /// `config` is a loaded configuration; the caller destroys the returned pattern.
-unsafe fn pattern(config: *mut FcConfig, family: Option<&CStr>, ch: Option<char>) -> *mut FcPattern {
+unsafe fn pattern(
+    config: *mut FcConfig,
+    family: Option<&CStr>,
+    ch: Option<char>,
+) -> *mut FcPattern {
     unsafe {
         let pattern = FcPatternCreate();
         if let Some(family) = family {
@@ -84,7 +89,9 @@ unsafe fn family_of(pattern: *mut FcPattern) -> Option<String> {
     let mut name: *mut u8 = ptr::null_mut();
     // SAFETY: fontconfig owns the string, valid while the pattern lives; it is copied before that ends.
     unsafe {
-        if FcPatternGetString(pattern, FC_FAMILY.as_ptr(), 0, &mut name) != FcResultMatch || name.is_null() {
+        if FcPatternGetString(pattern, FC_FAMILY.as_ptr(), 0, &mut name) != FcResultMatch
+            || name.is_null()
+        {
             return None;
         }
         Some(CStr::from_ptr(name.cast()).to_string_lossy().into_owned())
@@ -107,7 +114,8 @@ pub fn system_monospace() -> Option<String> {
             return None;
         }
         let mut spacing: c_int = -1;
-        let mono = FcPatternGetInteger(matched, FC_SPACING.as_ptr(), 0, &mut spacing) == FcResultMatch
+        let mono = FcPatternGetInteger(matched, FC_SPACING.as_ptr(), 0, &mut spacing)
+            == FcResultMatch
             && spacing >= FC_MONO;
         let family = family_of(matched);
         FcPatternDestroy(matched);
@@ -151,7 +159,8 @@ fn lookup(ch: char) -> Option<String> {
         };
         let found = fonts.iter().find_map(|&font| {
             let mut charset = ptr::null_mut();
-            let holds = FcPatternGetCharSet(font, FC_CHARSET.as_ptr(), 0, &mut charset) == FcResultMatch
+            let holds = FcPatternGetCharSet(font, FC_CHARSET.as_ptr(), 0, &mut charset)
+                == FcResultMatch
                 && !charset.is_null()
                 && FcCharSetHasChar(charset, u32::from(ch)) != 0;
             if holds { family_of(font) } else { None }

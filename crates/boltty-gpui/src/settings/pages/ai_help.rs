@@ -103,15 +103,60 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         .writes(|value| vec![("ai_context_lines", Some(json!(value.as_f64().unwrap_or(0.0).round() as u64)))]),
     );
     for (key, label, description, group) in [
-        ("ai_block_lines", "Attached block", "The most lines of a block sent with Ask about this, in lines.", None),
-        ("ai_history_turns", "Earlier messages", "How many earlier turns of the pane's conversation are sent.", None),
-        ("ai_history_kib", "Earlier messages size", "The most those turns may take, in KiB.", None),
-        ("ai_connect_timeout_s", "Connect", "How long to wait for the model's server to take the connection, in seconds.", Some("Waiting")),
-        ("ai_first_word_timeout_s", "First word", "How long to wait for the answer to begin, in seconds. A local model may load first.", None),
-        ("ai_idle_timeout_s", "Between words", "How long the answer may pause before Boltty gives up, in seconds.", None),
-        ("ai_answer_timeout_s", "Whole answer", "The longest an answer may take in all, in seconds.", None),
-        ("ai_answer_kib", "Longest answer", "Boltty stops reading an answer at this size, in KiB.", Some("Answers")),
-        ("ai_max_tokens", "Most tokens asked for", "Sent to the model as the most tokens it may write.", None),
+        (
+            "ai_block_lines",
+            "Attached block",
+            "The most lines of a block sent with Ask about this, in lines.",
+            None,
+        ),
+        (
+            "ai_history_turns",
+            "Earlier messages",
+            "How many earlier turns of the pane's conversation are sent.",
+            None,
+        ),
+        (
+            "ai_history_kib",
+            "Earlier messages size",
+            "The most those turns may take, in KiB.",
+            None,
+        ),
+        (
+            "ai_connect_timeout_s",
+            "Connect",
+            "How long to wait for the model's server to take the connection, in seconds.",
+            Some("Waiting"),
+        ),
+        (
+            "ai_first_word_timeout_s",
+            "First word",
+            "How long to wait for the answer to begin, in seconds. A local model may load first.",
+            None,
+        ),
+        (
+            "ai_idle_timeout_s",
+            "Between words",
+            "How long the answer may pause before Boltty gives up, in seconds.",
+            None,
+        ),
+        (
+            "ai_answer_timeout_s",
+            "Whole answer",
+            "The longest an answer may take in all, in seconds.",
+            None,
+        ),
+        (
+            "ai_answer_kib",
+            "Longest answer",
+            "Boltty stops reading an answer at this size, in KiB.",
+            Some("Answers"),
+        ),
+        (
+            "ai_max_tokens",
+            "Most tokens asked for",
+            "Sent to the model as the most tokens it may write.",
+            None,
+        ),
     ] {
         let (least, most) = match default_of(key).map(|setting| setting.range) {
             Some(Range::Whole(least, most)) => (least, most),
@@ -133,14 +178,29 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     }
     // The planted fault: none of the page's settings is written.
     if context.faults.ai_setting_not_written() {
-        rows = rows.into_iter().map(|row| row.writes(|_| Vec::new())).collect();
+        rows = rows
+            .into_iter()
+            .map(|row| row.writes(|_| Vec::new()))
+            .collect();
     }
     rows
 }
 
 /// A model choice: a button showing the model chosen that opens the menu of models (`model-menu`).
-fn model_choice(key: &'static str, label: &str, description: &str, chosen: Option<&str>, none: &str) -> Row {
-    Row::menu(key, label.to_owned(), description.to_owned(), chosen.unwrap_or(none).to_owned()).user_data()
+fn model_choice(
+    key: &'static str,
+    label: &str,
+    description: &str,
+    chosen: Option<&str>,
+    none: &str,
+) -> Row {
+    Row::menu(
+        key,
+        label.to_owned(),
+        description.to_owned(),
+        chosen.unwrap_or(none).to_owned(),
+    )
+    .user_data()
 }
 
 /// A model's line under its name: where it runs, its address and the model it asks for.
@@ -175,22 +235,43 @@ fn editor(context: &PageContext<'_>, ai: &AiConfig, place: usize) -> Vec<Row> {
     let model = &ai.models[place];
     let field = |label: &str, description: &str, now: &str, set: fn(&mut AiModel, &str)| {
         let ai = ai.clone();
-        Row::field("ai_models", label.to_owned(), description.to_owned(), now.to_owned(), text)
-            .record_group(EDITOR_GROUP)
-            .field_width(t::AI_MODEL_FIELD_WIDTH)
-            .user_data()
-            .writes(move |value| edited(&ai, place, value.as_str().unwrap_or_default(), set))
+        Row::field(
+            "ai_models",
+            label.to_owned(),
+            description.to_owned(),
+            now.to_owned(),
+            text,
+        )
+        .record_group(EDITOR_GROUP)
+        .field_width(t::AI_MODEL_FIELD_WIDTH)
+        .user_data()
+        .writes(move |value| edited(&ai, place, value.as_str().unwrap_or_default(), set))
     };
     let mut rows = vec![
-        field("Name", "The name the model is chosen by.", &model.name, |model, name| {
-            name.trim().clone_into(&mut model.name);
-        }),
-        field("Endpoint", "The server's address, http or https.", &model.url, |model, url| {
-            url.trim().clone_into(&mut model.url);
-        }),
-        field("Model id", "The model the server is asked for.", &model.model, |model, id| {
-            id.trim().clone_into(&mut model.model);
-        }),
+        field(
+            "Name",
+            "The name the model is chosen by.",
+            &model.name,
+            |model, name| {
+                name.trim().clone_into(&mut model.name);
+            },
+        ),
+        field(
+            "Endpoint",
+            "The server's address, http or https.",
+            &model.url,
+            |model, url| {
+                url.trim().clone_into(&mut model.url);
+            },
+        ),
+        field(
+            "Model id",
+            "The model the server is asked for.",
+            &model.model,
+            |model, id| {
+                id.trim().clone_into(&mut model.model);
+            },
+        ),
     ];
     let stored = match context.ai.key_stored {
         Some(true) => "in keyring",
@@ -220,11 +301,10 @@ fn editor(context: &PageContext<'_>, ai: &AiConfig, place: usize) -> Vec<Row> {
     rows.push(key.landmark("ai-key-state", 0, state).user_data());
     let mut connection = Row::buttons(
         "Connection",
-        context
-            .ai
-            .test
-            .as_ref()
-            .map_or_else(|| "Asks the server which models it has.".to_owned(), |(text, _)| text.clone()),
+        context.ai.test.as_ref().map_or_else(
+            || "Asks the server which models it has.".to_owned(),
+            |(text, _)| text.clone(),
+        ),
         vec![
             ("Test connection".into(), ButtonAction::TestConnection),
             ("Done".into(), ButtonAction::DoneEditing),
@@ -259,7 +339,11 @@ fn edited(ai: &AiConfig, place: usize, value: &str, set: fn(&mut AiModel, &str))
     let list: Vec<Value> = models.iter().map(AiModel::to_json).collect();
     let mut changes: Changes = vec![("ai_models", Some(Value::Array(list)))];
     if new != old {
-        for (key, chosen) in [("ai_default", &ai.default), ("ai_ask_model", &ai.ask_model), ("ai_panel_model", &ai.panel_model)] {
+        for (key, chosen) in [
+            ("ai_default", &ai.default),
+            ("ai_ask_model", &ai.ask_model),
+            ("ai_panel_model", &ai.panel_model),
+        ] {
             if chosen.as_deref() == Some(old.as_str()) {
                 changes.push((key, Some(json!(new))));
             }
@@ -285,7 +369,13 @@ fn model_group(name: &str) -> &'static str {
 /// A new model's entry: a local server's defaults, its name unused in the list.
 pub fn new_model(ai: &AiConfig) -> AiModel {
     let name = (1..)
-        .map(|n| if n == 1 { "new-model".to_owned() } else { format!("new-model-{n}") })
+        .map(|n| {
+            if n == 1 {
+                "new-model".to_owned()
+            } else {
+                format!("new-model-{n}")
+            }
+        })
         .find(|name| !ai.models.iter().any(|model| &model.name == name))
         .unwrap_or_default();
     AiModel {

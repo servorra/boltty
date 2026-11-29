@@ -10,8 +10,8 @@ use std::collections::HashMap;
 
 use boltty_state::keys::Key;
 use gpui::{
-    AnyElement, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Styled, Window, div, px,
+    AnyElement, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Styled, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -35,7 +35,40 @@ pub(super) const HELP_BUTTON_ID: u32 = HELP_IDS + 499;
 const WHY_FAILED: &str = "Why did this fail?";
 const WHAT_MEANS: &str = "What does this output mean?";
 /// Each card's group for the record and the arrows; cards past the last share its group.
-const CARD_GROUPS: [&str; 32] = ["help-card:0", "help-card:1", "help-card:2", "help-card:3", "help-card:4", "help-card:5", "help-card:6", "help-card:7", "help-card:8", "help-card:9", "help-card:10", "help-card:11", "help-card:12", "help-card:13", "help-card:14", "help-card:15", "help-card:16", "help-card:17", "help-card:18", "help-card:19", "help-card:20", "help-card:21", "help-card:22", "help-card:23", "help-card:24", "help-card:25", "help-card:26", "help-card:27", "help-card:28", "help-card:29", "help-card:30", "help-card:31"];
+const CARD_GROUPS: [&str; 32] = [
+    "help-card:0",
+    "help-card:1",
+    "help-card:2",
+    "help-card:3",
+    "help-card:4",
+    "help-card:5",
+    "help-card:6",
+    "help-card:7",
+    "help-card:8",
+    "help-card:9",
+    "help-card:10",
+    "help-card:11",
+    "help-card:12",
+    "help-card:13",
+    "help-card:14",
+    "help-card:15",
+    "help-card:16",
+    "help-card:17",
+    "help-card:18",
+    "help-card:19",
+    "help-card:20",
+    "help-card:21",
+    "help-card:22",
+    "help-card:23",
+    "help-card:24",
+    "help-card:25",
+    "help-card:26",
+    "help-card:27",
+    "help-card:28",
+    "help-card:29",
+    "help-card:30",
+    "help-card:31",
+];
 /// How often an answer that is still coming in is looked at.
 const POLL_MS: u64 = 150;
 
@@ -108,7 +141,11 @@ impl MainWindow {
         if !(self.help.open && self.help_offered()) {
             return 0.0;
         }
-        if self.kit.record().faults().help_panel_260() { 260.0 } else { t::HELP_PANEL_WIDTH }
+        if self.kit.record().faults().help_panel_260() {
+            260.0
+        } else {
+            t::HELP_PANEL_WIDTH
+        }
     }
 
     /// Ctrl+Shift+H and the title bar's button: the panel opens with the keyboard in its composer, or closes and
@@ -152,18 +189,31 @@ impl MainWindow {
             return;
         }
         self.help.open = true;
-        self.help.attached = Some(Attached { pane: pane.to_owned(), block, command, exit });
+        self.help.attached = Some(Attached {
+            pane: pane.to_owned(),
+            block,
+            command,
+            exit,
+        });
         self.focus_composer(window, cx);
         cx.notify();
     }
 
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = self.help.field.get_or_insert_with(|| cx.focus_handle()).clone();
+        let field = self
+            .help
+            .field
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
         window.focus(&field, cx);
     }
 
     /// The title bar's button for the panel; none in Post-AI mode.
-    pub(super) fn help_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn help_button(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.help_offered() {
             return None;
         }
@@ -194,13 +244,17 @@ impl MainWindow {
                 let pane_id = pane.clone();
                 let client = client.clone();
                 let reply = background
-                    .spawn(async move { client.exchange(4, "ai_conversation", &json!({"tab_id": pane_id})) })
+                    .spawn(async move {
+                        client.exchange(4, "ai_conversation", &json!({"tab_id": pane_id}))
+                    })
                     .await;
                 let turns: Vec<Value> = reply
                     .ok()
                     .and_then(|reply| reply["turns"].as_array().cloned())
                     .unwrap_or_default();
-                let streaming = turns.last().is_some_and(|turn| turn["state"] == "streaming");
+                let streaming = turns
+                    .last()
+                    .is_some_and(|turn| turn["state"] == "streaming");
                 let keep = this
                     .update(cx, |this, cx| {
                         this.help.threads.insert(pane.clone(), turns);
@@ -211,7 +265,9 @@ impl MainWindow {
                 if !(streaming && keep) {
                     break;
                 }
-                background.timer(std::time::Duration::from_millis(POLL_MS)).await;
+                background
+                    .timer(std::time::Duration::from_millis(POLL_MS))
+                    .await;
             }
         })
         .detach();
@@ -220,8 +276,14 @@ impl MainWindow {
     /// Enter in the composer: the question (or, with a block attached and nothing typed, the block's own question)
     /// goes to the session server for the pane the panel follows.
     fn help_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.help_pane(window, cx) else { return };
-        let attached = self.help.attached.take().filter(|attached| attached.pane == pane);
+        let Some(pane) = self.help_pane(window, cx) else {
+            return;
+        };
+        let attached = self
+            .help
+            .attached
+            .take()
+            .filter(|attached| attached.pane == pane);
         let typed = std::mem::take(&mut self.help.composer).trim().to_owned();
         let question = match (&attached, typed.is_empty()) {
             (_, false) => typed,
@@ -259,11 +321,15 @@ impl MainWindow {
 
     /// A key while the composer has the keyboard: typed text, Backspace, Enter sends, Esc gives the keyboard back.
     fn help_typed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(field) = self.help.field.clone() else { return };
+        let Some(field) = self.help.field.clone() else {
+            return;
+        };
         if !field.is_focused(window) {
             return;
         }
-        let Some(chord) = chord_of(&event.keystroke) else { return };
+        let Some(chord) = chord_of(&event.keystroke) else {
+            return;
+        };
         let plain = !chord.mods.ctrl && !chord.mods.alt;
         match chord.key {
             Key::Enter if plain && !chord.mods.shift => self.help_send(window, cx),
@@ -288,12 +354,20 @@ impl MainWindow {
     }
 
     /// The panel's column, or None while it is closed (its landmarks written absent then).
-    pub(super) fn help_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn help_column(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let record = self.kit.record().clone();
         let width = self.help_width();
         if width == 0.0 {
             // A panel that went away with the keyboard in its composer (Post-AI mode came on) gives it to the pane.
-            if self.help.field.as_ref().is_some_and(|field| field.is_focused(window))
+            if self
+                .help
+                .field
+                .as_ref()
+                .is_some_and(|field| field.is_focused(window))
                 && let Some(id) = self.focused_pane(window, cx)
                 && let Some((pane, ..)) = self.panes.get(&id)
             {
@@ -320,9 +394,21 @@ impl MainWindow {
         }
         let faults = record.faults();
         let colors = self.colors.clone();
-        let turns = pane.as_ref().and_then(|pane| self.help.threads.get(pane)).cloned().unwrap_or_default();
-        let ai = self.settings.config().map(|config| config.ai.clone()).unwrap_or_default();
-        let model = ai.panel_model.clone().or(ai.default.clone()).unwrap_or_default();
+        let turns = pane
+            .as_ref()
+            .and_then(|pane| self.help.threads.get(pane))
+            .cloned()
+            .unwrap_or_default();
+        let ai = self
+            .settings
+            .config()
+            .map(|config| config.ai.clone())
+            .unwrap_or_default();
+        let model = ai
+            .panel_model
+            .clone()
+            .or(ai.default.clone())
+            .unwrap_or_default();
 
         // The header: the panel's name and model, a new conversation, and Close.
         let this = cx.entity();
@@ -335,7 +421,9 @@ impl MainWindow {
                 let pane = clear_pane.clone();
                 clear_this.update(cx, |this, cx| {
                     if let Some(pane) = pane {
-                        let _ = this.client.exchange(4, "ai_clear", &json!({"tab_id": pane}));
+                        let _ = this
+                            .client
+                            .exchange(4, "ai_clear", &json!({"tab_id": pane}));
                         this.help_fetch(pane, window, cx);
                     }
                 });
@@ -343,7 +431,9 @@ impl MainWindow {
         let close = Control::new(Kind::IconButton, CLOSE_ID, "Close (Ctrl+Shift+H)")
             .icon(Icon::Close)
             .group(Group::horizontal("help-panel"))
-            .on_click(move |window, cx| close_this.update(cx, |this, cx| this.toggle_help(window, cx)));
+            .on_click(move |window, cx| {
+                close_this.update(cx, |this, cx| this.toggle_help(window, cx))
+            });
         let header = div()
             .flex()
             .flex_none()
@@ -352,28 +442,48 @@ impl MainWindow {
             .h(px(t::TITLE_BAR_HEIGHT))
             .px(px(t::SPACE_8))
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Help"))
-            .child(div().text_color(paint(colors.muted_foreground, 1.0)).child(model))
+            .child(
+                div()
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(model),
+            )
             .child(div().flex_1())
             .child(self.kit.build(SCREEN, new, window, cx))
             .child(self.kit.build(SCREEN, close, window, cx));
 
         // The thread: each message, what went with a question, and the cards of an answer.
         let context_lines = ai.number("ai_context_lines").unwrap_or(50);
-        let mut thread = div().flex().flex_col().flex_1().min_h_0().gap(px(t::SPACE_8)).p(px(t::SPACE_8));
+        let mut thread = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(t::SPACE_8))
+            .p(px(t::SPACE_8));
         let mut card_index = 0u32;
         for (index, turn) in turns.iter().enumerate() {
             let user = turn["role"] == "user";
             let raw = turn["text"].as_str().unwrap_or_default().to_owned();
-            let text = if user || faults.help_raw_control_bytes() { raw.clone() } else { pictured(&raw) };
+            let text = if user || faults.help_raw_control_bytes() {
+                raw.clone()
+            } else {
+                pictured(&raw)
+            };
             let mut fields = serde_json::Map::new();
-            fields.insert("role".into(), json!(if user { "user" } else { "assistant" }));
+            fields.insert(
+                "role".into(),
+                json!(if user { "user" } else { "assistant" }),
+            );
             fields.insert("text".into(), json!(text));
             fields.insert("model".into(), turn["model"].clone());
             let mut lines = vec![text.clone()];
             if user {
                 let sent = &turn["sent"];
                 let mut what = if sent["block"].is_string() {
-                    format!("Output of {}", sent["block_command"].as_str().unwrap_or("a block"))
+                    format!(
+                        "Output of {}",
+                        sent["block_command"].as_str().unwrap_or("a block")
+                    )
                 } else if sent["lines"].as_u64().unwrap_or(0) > 0 {
                     format!("Last {context_lines} lines of this pane")
                 } else {
@@ -387,7 +497,11 @@ impl MainWindow {
                     1 => "1 secret hidden from the model".to_owned(),
                     n => format!("{n} secrets hidden from the model"),
                 };
-                lines.extend([what.clone(), hidden.clone()].into_iter().filter(|line| !line.is_empty()));
+                lines.extend(
+                    [what.clone(), hidden.clone()]
+                        .into_iter()
+                        .filter(|line| !line.is_empty()),
+                );
                 fields.insert("sent".into(), json!(what));
                 fields.insert("hidden".into(), json!(hidden));
             } else if let Some(error) = turn["error"].as_str() {
@@ -404,7 +518,12 @@ impl MainWindow {
                 .border_color(paint(colors.border, 1.0))
                 .text_size(px(t::TEXT_UI))
                 .children(lines.into_iter().map(|line| div().child(line)))
-                .child(div().absolute().inset_0().child(record.landmark_with_fields("help-row", index as u32, fields)));
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(record.landmark_with_fields("help-row", index as u32, fields)),
+                );
             if !user {
                 for command in cards_of(&raw) {
                     row = row.child(self.help_card(pane.clone(), card_index, command, window, cx));
@@ -422,9 +541,17 @@ impl MainWindow {
         self.help.drawn = (turns.len() as u32, card_index);
 
         // The composer: a field that takes the panel's questions.
-        let field = self.help.field.get_or_insert_with(|| cx.focus_handle()).clone();
+        let field = self
+            .help
+            .field
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
         let focused = field.is_focused(window);
-        let attached = self.help.attached.as_ref().filter(|a| Some(&a.pane) == pane.as_ref());
+        let attached = self
+            .help
+            .attached
+            .as_ref()
+            .filter(|a| Some(&a.pane) == pane.as_ref());
         let shown = if self.help.composer.is_empty() {
             "Ask a follow-up".to_owned()
         } else {
@@ -433,7 +560,13 @@ impl MainWindow {
         let composer_field = Control::new(Kind::Field, COMPOSER_ID, self.help.composer.clone())
             .focus(field)
             .field_text(self.help.composer.clone())
-            .content(div().min_w_0().overflow_hidden().whitespace_nowrap().child(shown));
+            .content(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(shown),
+            );
         let mut composer_fields = serde_json::Map::new();
         composer_fields.insert("focused".into(), json!(focused));
         let typer = cx.entity();
@@ -448,13 +581,18 @@ impl MainWindow {
                 typer.update(cx, |this, cx| this.help_typed(event, window, cx));
             })
             .children(attached.map(|a| {
-                div().text_size(px(t::TEXT_STATUS)).text_color(paint(colors.muted_foreground, 1.0)).child(format!(
-                    "Output of {}",
-                    a.command
-                ))
+                div()
+                    .text_size(px(t::TEXT_STATUS))
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(format!("Output of {}", a.command))
             }))
             .child(self.kit.build(SCREEN, composer_field, window, cx))
-            .child(div().absolute().inset_0().child(record.landmark_with_fields("help-composer", 0, composer_fields)));
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(record.landmark_with_fields("help-composer", 0, composer_fields)),
+            );
 
         Some(
             div()
@@ -494,11 +632,15 @@ impl MainWindow {
             .group(group)
             .on_click(move |window, cx| {
                 let (pane, command) = (put_pane.clone(), put_command.clone());
-                put_this.update(cx, |this, cx| this.put_in_input(pane, command, runs, window, cx));
+                put_this.update(cx, |this, cx| {
+                    this.put_in_input(pane, command, runs, window, cx)
+                });
             });
         let mut copy = Control::new(Kind::ButtonSmall, CARD_IDS + 3 * index + 1, "Copy")
             .group(group)
-            .on_click(move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone())));
+            .on_click(move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()))
+            });
         if faults.help_card_out_of_tab_order() {
             put = put.inside(false);
             copy = copy.inside(false);
@@ -514,7 +656,9 @@ impl MainWindow {
                 .group(group)
                 .on_click(move |window, cx| {
                     let (pane, command) = (run_pane.clone(), run_command.clone());
-                    run_this.update(cx, |this, cx| this.put_in_input(pane, command, true, window, cx));
+                    run_this.update(cx, |this, cx| {
+                        this.put_in_input(pane, command, true, window, cx)
+                    });
                 });
             buttons = buttons.child(self.kit.build(SCREEN, run, window, cx));
         }
@@ -535,7 +679,16 @@ impl MainWindow {
                     .child(pictured(&command)),
             )
             .child(buttons)
-            .child(div().absolute().inset_0().child(self.kit.record().landmark_with_fields("help-card", index, fields)))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(
+                        self.kit
+                            .record()
+                            .landmark_with_fields("help-card", index, fields),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -550,8 +703,18 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let Some(id) = pane else { return };
-        let Some(entity) = self.panes.get(&id).map(|(entity, ..)| entity.clone()) else { return };
-        entity.update(cx, |pane, cx| pane.ask_done(Outcome::Command { command: command.clone(), explain: None }, cx));
+        let Some(entity) = self.panes.get(&id).map(|(entity, ..)| entity.clone()) else {
+            return;
+        };
+        entity.update(cx, |pane, cx| {
+            pane.ask_done(
+                Outcome::Command {
+                    command: command.clone(),
+                    explain: None,
+                },
+                cx,
+            )
+        });
         if run {
             let _ = self.client.input(&id, format!("{command}\r").as_bytes());
         }
@@ -566,12 +729,18 @@ mod tests {
 
     #[test]
     fn control_bytes_are_drawn_as_their_pictures() {
-        assert_eq!(pictured("a\u{1b}[31mb\u{7}c\nd"), "a\u{241b}[31mb\u{2407}c\nd");
+        assert_eq!(
+            pictured("a\u{1b}[31mb\u{7}c\nd"),
+            "a\u{241b}[31mb\u{2407}c\nd"
+        );
     }
 
     #[test]
     fn each_fenced_block_is_a_card() {
         let answer = "Install it:\n\n```bash\nsudo pacman -S --needed openssl\n```\n\nThen:\n\n```bash\ncargo build -j 8\n```";
-        assert_eq!(cards_of(answer), vec!["sudo pacman -S --needed openssl", "cargo build -j 8"]);
+        assert_eq!(
+            cards_of(answer),
+            vec!["sudo pacman -S --needed openssl", "cargo build -j 8"]
+        );
     }
 }

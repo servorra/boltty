@@ -61,17 +61,30 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         .user_data();
         // A language's own Reset: the file's entry for it goes, and Boltty's default (if any) comes back.
         let default = defaults.get(language);
-        let entry = context.file_servers.and_then(|servers| servers.get(language.as_str()));
+        let entry = context
+            .file_servers
+            .and_then(|servers| servers.get(language.as_str()));
         let changed = entry.is_some() && default != Some(server);
-        let default_shown = default.map_or_else(|| "no default".to_owned(), |server| server.command.join(" "));
-        let rest = context.file_servers.and_then(Value::as_object).map(|servers| {
-            let mut rest = servers.clone();
-            rest.remove(language.as_str());
-            rest
-        });
-        let changes = vec![("language_servers", rest.filter(|rest| !rest.is_empty()).map(Value::Object))];
+        let default_shown = default.map_or_else(
+            || "no default".to_owned(),
+            |server| server.command.join(" "),
+        );
+        let rest = context
+            .file_servers
+            .and_then(Value::as_object)
+            .map(|servers| {
+                let mut rest = servers.clone();
+                rest.remove(language.as_str());
+                rest
+            });
+        let changes = vec![(
+            "language_servers",
+            rest.filter(|rest| !rest.is_empty()).map(Value::Object),
+        )];
         // The row's value as Settings records it: the command it would start ("" for a language turned off).
-        row = row.own_reset(changed, default_shown, changes).shows(command.clone());
+        row = row
+            .own_reset(changed, default_shown, changes)
+            .shows(command.clone());
         rows.push(row);
     }
     rows
@@ -139,10 +152,13 @@ impl Keyed for Row {
     }
 }
 
+/// Where PATH finds each language's program (None: not found).
+type Found = HashMap<String, Option<PathBuf>>;
+
 /// Where PATH finds each language's program, looked up again when the last lookup is older than [`FRESH_FOR`].
-fn lookups(context: &PageContext<'_>) -> HashMap<String, Option<PathBuf>> {
+fn lookups(context: &PageContext<'_>) -> Found {
     thread_local! {
-        static LAST: RefCell<Option<(Instant, HashMap<String, Option<PathBuf>>)>> = const { RefCell::new(None) };
+        static LAST: RefCell<Option<(Instant, Found)>> = const { RefCell::new(None) };
     }
     LAST.with(|last| {
         let mut last = last.borrow_mut();
