@@ -194,6 +194,10 @@ impl EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // The git marks' Ctrl+K Ctrl+R shares this first look at every key.
+        if self.git_key(event, cx) {
+            return true;
+        }
         let Some(review) = &self.review else {
             return false;
         };
@@ -549,6 +553,7 @@ impl EditorView {
         }
         tab.disk = DiskState::Same;
         tab.reopen_syntax();
+        tab.git = super::git::Head::load(&path, tab.editor.text());
         let decided: Vec<Option<u64>> = tab
             .editor
             .hunks()

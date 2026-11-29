@@ -46,6 +46,7 @@ mod completion_list;
 mod context_menu;
 mod drag;
 mod editors;
+mod files_git;
 mod find_bar;
 mod floating;
 mod font_menu;
@@ -157,6 +158,9 @@ pub struct WindowSetup {
     pub layout_file: Option<(PathBuf, PathBuf)>,
     /// The editor panes' token colours, from the interface theme.
     pub syntax: boltty::editor::SyntaxColors,
+    /// The editor's `editor_*` settings and each language's server, for the editor panes' language servers.
+    pub editor_settings: boltty_state::editor_config::EditorSettings,
+    pub language_servers: std::collections::BTreeMap<String, boltty_state::editor_config::LanguageServer>,
     /// Tabs across the title bar or down the side column, and how the side column groups them.
     pub tab_style: TabStyle,
     pub tab_groups: TabGroups,
@@ -440,7 +444,10 @@ impl MainWindow {
             find: None,
             palette_state: command_palette::PaletteState::default(),
             pane_menu: context_menu::PaneMenu::default(),
-            editors: Editors::new(setup.syntax),
+            editors: Editors::new(
+                setup.syntax,
+                crate::editor_pane::LspHub::new(setup.language_servers, setup.editor_settings),
+            ),
             tab_style: setup.tab_style,
             tab_groups: setup.tab_groups,
             agent_cards: agent_cards::AgentCards::default(),
@@ -910,7 +917,8 @@ impl MainWindow {
         match action {
             Action::EnterControls => {
                 let from = self.focused_pane(window, cx);
-                if self.kit.focus_first_control(window, cx) {
+                // Agent cards first while they show (agent_cards.rs), then the window's first control.
+                if self.focus_agent_card(window, cx) || self.kit.focus_first_control(window, cx) {
                     self.controls_from = from;
                 }
             }

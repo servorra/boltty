@@ -136,6 +136,8 @@ CONFIG = {
     "animations": False,
     "cursor_blink": "off",
     "theme": "dark",
+    # Files follows the pane's folder (proj/src) rather than listing the project from its top (grouping per project).
+    "tab_groups": "none",
 }
 NAMES = {
     "K1": "completion",

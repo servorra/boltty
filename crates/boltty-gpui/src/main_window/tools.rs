@@ -39,6 +39,8 @@ pub(super) struct ToolsData {
     /// The folder the Files tool lists, and its rows.
     folder: String,
     tree: Vec<TreeRow>,
+    /// Each row's git state ("M", "U", "A", "D", "ignored"), in the rows' order.
+    git: Vec<Option<&'static str>>,
     /// Each event, its age, and for a typed command its pane and command (the pane's blocks give its exit code).
     recent: Vec<(boltty::look::TimelineItem, String, Option<PaneCommand>)>,
     /// Agent commands in the last 30 minutes.
@@ -59,6 +61,7 @@ impl PartialEq for ToolsData {
         };
         self.folder == other.folder
             && self.tree == other.tree
+            && self.git == other.git
             && events(self) == events(other)
             && self.activity == other.activity
             && self.agents == other.agents
@@ -132,6 +135,7 @@ pub(super) fn read_tools(client: &Client, look: &Value, query: &ToolsQuery) -> T
                     .and_then(|root| root.to_str().map(str::to_owned))
                     .unwrap_or(cwd);
                 data.tree = files_tree::rows(Path::new(&root), &query.tree_open);
+                data.git = super::files_git::row_states(Path::new(&root), &data.tree);
                 data.folder = root;
             }
         }
@@ -454,7 +458,12 @@ impl MainWindow {
                     this.update(cx, |this, cx| this.open_editor_preview(&path, window, cx));
                 })
             };
-            list = list.child(self.kit.build(SCREEN, control, window, cx));
+            let built = self.kit.build(SCREEN, control, window, cx);
+            let state = data.git.get(index).copied().flatten();
+            list = list.child(self.files_git_row(index, state, &row.name, built));
+        }
+        for index in data.tree.len()..data.tree.len() + 64 {
+            self.kit.record().landmark_absent("files-status", index as u32);
         }
         list.into_any_element()
     }

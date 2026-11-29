@@ -131,6 +131,9 @@ WINDOW_CONFIG = dict(
     animations=False,
     cursor_blink="off",
     theme="dark",
+    # The window stories open files from a Files tree that follows the focused pane's folder; with grouping per
+    # project (the default) it lists the project from its top instead.
+    tab_groups="none",
 )
 
 results = {}

@@ -19,7 +19,7 @@ use gpui::{
 
 use super::MainWindow;
 use crate::{
-    editor_pane::{EditorEvent, EditorSetup, EditorView},
+    editor_pane::{EditorEvent, EditorSetup, EditorView, SharedLsp},
     grid_element::colour,
 };
 use boltty_core::layout::Axis;
@@ -41,6 +41,8 @@ pub(super) struct Editors {
     /// The next pane's slot: its landmarks' index and its controls' ids, never reused while the window lives.
     next_slot: u32,
     syntax: SyntaxColors,
+    /// The window's language servers, shared by every editor pane.
+    lsp: SharedLsp,
     /// Why the last file clicked was not opened (binary, too big), shown in the status line in the place of a pane.
     pub(super) refused: Option<String>,
     /// Panes closed since the last frame, (slot, tabs): the next frame marks their landmarks absent.
@@ -74,11 +76,12 @@ impl Opening {
 pub(super) const REFUSED_NOTICE: u32 = 1_000_000;
 
 impl Editors {
-    pub(super) fn new(syntax: SyntaxColors) -> Self {
+    pub(super) fn new(syntax: SyntaxColors, lsp: SharedLsp) -> Self {
         Editors {
             attached: Vec::new(),
             next_slot: 0,
             syntax,
+            lsp,
             refused: None,
             closed: std::cell::RefCell::default(),
             review: None,
@@ -214,6 +217,7 @@ impl MainWindow {
             path: Path::new(path).to_path_buf(),
             editor,
             preview: opening.preview,
+            lsp: Rc::clone(&self.editors.lsp),
             palette: self.palette.clone(),
             text: self.text.clone(),
             syntax: self.editors.syntax,
@@ -234,6 +238,7 @@ impl MainWindow {
                 let focus = view.read(cx).focus_handle().clone();
                 window.focus(&focus, cx);
             }
+            EditorEvent::OpenSettings => this.open_settings(window, cx),
         });
         let focus = view.read(cx).focus_handle().clone();
         window.focus(&focus, cx);

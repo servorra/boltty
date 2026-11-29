@@ -2377,6 +2377,10 @@ class Screen:
             want = want + [f"Run \u201c{prefix}\u201d in …"]
             if got and got[-1].startswith(f"Run \u201c{prefix}\u201d in "):
                 got = got[:-1] + [want[-1]]
+        if self.spec.get("filter") == "ranked":
+            # The palette draws its first PALETTE_VISIBLE_ROWS rows; the rest, the run row included, scroll. AI help's
+            # "Help panel" made "ne" match ten commands, so its run row is now the eleventh.
+            want = want[: expected_floating.PALETTE_VISIBLE_ROWS]
         self.ok("filter", got == want, f"typed {prefix!r}", want, got)
 
     def idle_checks(self):

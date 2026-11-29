@@ -17,7 +17,9 @@ boltty-api = { path = "../boltty-api" }
 boltty-core = { path = "../boltty-core" }
 boltty-edit = { path = "../boltty-edit" }
 boltty-editor = { path = "../boltty-editor" }
+boltty-git = { path = "../boltty-git" }
 boltty-syntax = { path = "../boltty-syntax" }
+boltty-lsp = { path = "../boltty-lsp" }
 # Our copy of gpui-ce, pinned; never github.com (the copy exists so Boltty builds if upstream goes away).
 gpui = { package = "gpui-ce", git = "https://git.servorra.com/servorra/gpui-ce", rev = "b327731fe9b8afa857d67bd68a24e4127ef45d29" }
 gpui_platform = { package = "gpui_ce_platform", git = "https://git.servorra.com/servorra/gpui-ce", rev = "b327731fe9b8afa857d67bd68a24e4127ef45d29", features = ["x11", "wayland"] }
@@ -36,6 +38,6 @@ winit = "=0.30.13"
 
 [features]
 # The gates plant faults through BOLTTY_CONTROL_FAULT (see control_record.rs); release builds leave this off.
-control-faults = ["boltty-core/control-faults", "boltty-edit/faults", "boltty-state/faults"]
+control-faults = ["boltty-core/control-faults", "boltty-edit/faults", "boltty-state/faults", "boltty-git/faults"]
 # A small popover the floating-screen gates open with Ctrl+Shift+F11 and F12; release builds leave this off.
 test-popover = []

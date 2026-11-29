@@ -1,4 +1,6 @@
-//! Agent cards (editor-plan 13.4): when an agent needs you, is done, or stopped, a card shows in the window's corner
+//! Agent cards (editor-plan 13.4): when an agent in another tab, split or hidden pane needs you, is done, or stopped,
+//! a card shows in the window's corner (the focused pane's agent shows its own notice inline, and a card goes when
+//! its pane becomes the focused one)
 //! (bottom right by default, `notify_corner`), and while the window is not focused a desktop notification goes out
 //! too, each as Settings > Agents' Notifications rows say (`notify_needs_you`, `notify_done`, `notify_stopped`).
 //!
@@ -33,9 +35,11 @@ use crate::{
     tokens as t,
 };
 
-/// Control ids: each shown card's buttons, `IDS_PER_CARD` apart by its place.
+/// Control ids: each card's buttons, `IDS_PER_CARD` apart by its event's slot (the event id modulo `SLOTS`), so a
+/// button keeps its id, and the keyboard its button, when a newer card arrives.
 const CARD_IDS: u32 = 9800;
 const IDS_PER_CARD: u32 = 10;
+const SLOTS: u32 = 16;
 /// The most cards shown at once; the rest are counted in "+N more".
 const SHOWN: usize = 3;
 /// A pane sends at most one desktop notification of a kind in this time.
@@ -300,7 +304,9 @@ impl MainWindow {
             },
         };
         let project = self.pane_project_label(&pane, cx);
-        if way.card() {
+        // The focused pane's agent shows its own notice inline (its Blocks card, its question bar): a card is for an
+        // agent in another tab, split or hidden pane.
+        if way.card() && !self.pane_in_view(&pane) {
             if kind == CardKind::NeedsYou {
                 // A pane keeps one needs-you card, its newest; an older request stays answerable in the pane.
                 self.agent_cards
@@ -346,6 +352,17 @@ impl MainWindow {
                 boltty_core::platform::send_agent_notification(&summary, &body, faults.is("desktop-actions"));
             }
         }
+    }
+
+    /// Whether `pane` is the focused pane of the active tab, the one the person is looking at (never, under the
+    /// planted fault `card-for-focused-pane`).
+    fn pane_in_view(&self, pane: &str) -> bool {
+        !self.kit.record().faults().is("card-for-focused-pane")
+            && self
+                .workspace
+            .groups
+            .get(self.workspace.active)
+            .is_some_and(|group| group.focus == pane)
     }
 
     /// The label of the project pane `pane`'s folder is in now: as the side tabs show it when they group that project,
@@ -468,6 +485,27 @@ impl MainWindow {
         }
     }
 
+    /// Ctrl+F6 reaches the cards (editor-plan 13.4), as F6 steps between a window's parts: from a pane it goes to the
+    /// window's first control as always; pressed again while the keyboard is on one of the window's controls, it goes
+    /// to the newest card's first button; from a card, back to the first control. True when it went to a card.
+    pub(super) fn focus_agent_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(newest) = self.agent_cards.cards.last() else {
+            return false;
+        };
+        let Some((screen, id, _)) = self.kit.focused_control(window) else {
+            return false;
+        };
+        let on_card = screen == SCREEN && (CARD_IDS..CARD_IDS + IDS_PER_CARD * SLOTS).contains(&id);
+        if on_card {
+            return false;
+        }
+        let Some(group) = self.agent_cards.groups.get(&newest.event).copied() else {
+            return false;
+        };
+        self.kit.focus_first(SCREEN, Group::horizontal(group), window, cx);
+        true
+    }
+
     /// Under the planted fault `card-steals-enter`, Enter anywhere answers the newest needs-you card with its first
     /// option. True when the key was taken.
     pub(super) fn agent_cards_key(&mut self, chord: boltty_state::keys::Chord, cx: &mut Context<Self>) -> bool {
@@ -496,6 +534,15 @@ impl MainWindow {
         }
         let record = self.kit.record().clone();
         let faults = record.faults();
+        // A card goes when its pane becomes the focused one: the pane shows its own notice.
+        let in_view: Vec<u64> = self
+            .agent_cards
+            .cards
+            .iter()
+            .filter(|card| self.pane_in_view(&card.pane))
+            .map(|card| card.event)
+            .collect();
+        self.agent_cards.cards.retain(|card| !in_view.contains(&card.event));
         if !faults.is("done-sticks") {
             self.agent_cards
                 .cards
@@ -538,7 +585,8 @@ impl MainWindow {
                     .flex_none()
                     .px(px(t::SPACE_12))
                     .py(px(t::SPACE_4))
-                    .rounded(px(t::RADIUS_MEDIUM))
+                    .rounded(px(t::AGENT_CARD_RADIUS))
+                    .occlude()
                     .bg(paint(self.colors.card, 1.0))
                     .text_size(px(t::TEXT_UI))
                     .text_color(paint(self.colors.muted_foreground, 1.0))
@@ -558,7 +606,7 @@ impl MainWindow {
             // Bottom right: the newest at the bottom, so the column is drawn from the farthest down.
             NotifyCorner::BottomRight => {
                 items.reverse();
-                stack.flex_col().bottom(px(t::STATUS_HEIGHT + t::SPACE_16))
+                stack.flex_col().bottom(px(t::STATUS_HEIGHT + t::AGENT_CARDS_ABOVE_INPUT))
             }
             NotifyCorner::TopRight => stack.flex_col().top(px(t::TITLE_BAR_HEIGHT + t::SPACE_16)),
         };
@@ -575,7 +623,7 @@ impl MainWindow {
             .entry(event)
             .or_insert_with(|| Box::leak(format!("event-card:{event}").into_boxed_str()));
         let mut controls: Vec<Control> = Vec::new();
-        let mut id = CARD_IDS + IDS_PER_CARD * index;
+        let mut id = CARD_IDS + IDS_PER_CARD * (event % u64::from(SLOTS)) as u32;
         for (place, (value, label)) in card.options.iter().enumerate() {
             let (this, value) = (cx.entity(), value.clone());
             let mut button = Control::new(Kind::Button, id, escape(label))
@@ -636,7 +684,7 @@ impl MainWindow {
             .gap(px(t::SPACE_8))
             .w_full()
             .p(px(t::SPACE_12))
-            .rounded(px(t::RADIUS_MEDIUM))
+            .rounded(px(t::AGENT_CARD_RADIUS))
             .border_1()
             .border_color(paint(colors.border, 1.0))
             .bg(paint(colors.card, 1.0))
@@ -664,6 +712,8 @@ impl MainWindow {
             .relative()
             .flex_none()
             .w(px(t::AGENT_CARD_WIDTH))
+            // A press on the card is the card's, never the pane's behind it.
+            .occlude()
             .on_hover(move |hovered, _, cx| hover.update(cx, |this, cx| this.hover_card(event, *hovered, cx)))
             .child(inner)
             .child(self.kit.record().landmark_with_fields("event-card", index, fields))

@@ -148,6 +148,8 @@ pub struct Editor {
     untaken: Vec<TextEdit>,
     /// The selections before each structural grow, for Shift+Alt+Left.
     grown: Vec<Vec<Sel>>,
+    /// +1 for every change to the text (typing, undo, redo, edits from outside), for whoever mirrors the text.
+    changes: u64,
 }
 
 /// Commands the command palette runs, by their names.
@@ -213,6 +215,7 @@ impl Editor {
             unparsed: Vec::new(),
             untaken: Vec::new(),
             grown: Vec::new(),
+            changes: 0,
         }
     }
 
@@ -314,6 +317,29 @@ impl Editor {
             );
         }
         true
+    }
+
+    /// Replaces the byte ranges `edits` (ascending, not overlapping) with their texts as one undo step, the cursor at
+    /// the first one's start: the gutter's revert of git marks. False on a read-only file or a range off the text.
+    pub fn replace_bytes(&mut self, edits: &[(Range<usize>, String)]) -> bool {
+        if self.doc.read_only() || edits.is_empty() {
+            return false;
+        }
+        let rope = self.doc.rope();
+        if edits.iter().any(|(range, _)| range.end > rope.len_bytes() || range.start > range.end) {
+            return false;
+        }
+        let edits: Vec<Edit> = edits
+            .iter()
+            .map(|(range, text)| Edit {
+                range: rope.byte_to_char(range.start)..rope.byte_to_char(range.end),
+                text: text.clone(),
+            })
+            .collect();
+        let caret = edits[0].range.start;
+        self.drain_edits();
+        self.typing = None;
+        self.commit(edits, vec![Sel::cursor(caret)], Kind::Other)
     }
 
     /// Whether the file on disk changed since it was opened or saved (the check is latched: true until a reload).
@@ -943,6 +969,13 @@ impl Editor {
         let bytes = rope.char_to_byte(range.start)..rope.char_to_byte(range.end);
         // Character indices from the rope are always boundaries, and a read-only document never gets here.
         let _ = self.doc.apply(bytes, text);
+        self.changes += 1;
+    }
+
+    /// How many changes the text has had since the file was opened: a mirror of the text (a language server's copy)
+    /// is up to date while this stays the same.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// Where each selection lands when `edits` are applied: positions after a change move by its length change, and

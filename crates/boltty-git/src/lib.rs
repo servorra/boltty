@@ -363,38 +363,63 @@ fn worktree_state(
 /// The buffer's lines against HEAD's, as the gutter marks them, in order. Lines end at LF; a CR before it is part
 /// of the line.
 pub fn line_changes(head: &[u8], buffer: &str) -> Vec<LineChange> {
+    // The planted `diff-off-by-one` puts every mark one line late.
+    let shift = usize::from(planted("diff-off-by-one"));
+    line_hunks(head, buffer)
+        .into_iter()
+        .map(|(change, _)| LineChange {
+            start: change.start + shift,
+            ..change
+        })
+        .collect()
+}
+
+/// As [`line_changes`], each mark with the range of HEAD's lines (0-based) it replaces: what reverting it puts back.
+pub fn line_hunks(head: &[u8], buffer: &str) -> Vec<(LineChange, std::ops::Range<usize>)> {
     let old = lines(head);
     let new = lines(buffer.as_bytes());
     let mut out = Vec::new();
     let (mut old_at, mut new_at) = (0, 0);
-    let flush = |deleted: usize, added: usize, new_start: usize, out: &mut Vec<LineChange>| {
-        let shift = usize::from(planted("diff-off-by-one"));
-        let start = new_start + shift;
-        match (deleted, added) {
-            (0, 0) => {}
-            (0, added) => out.push(LineChange {
-                kind: ChangeKind::Added,
-                start,
-                count: added,
-            }),
-            (_, 0) => out.push(LineChange {
-                kind: ChangeKind::Deleted,
-                start,
-                count: 0,
-            }),
-            (_, added) => out.push(LineChange {
-                kind: ChangeKind::Changed,
-                start,
-                count: added,
-            }),
-        }
+    let flush = |old_start: usize,
+                 deleted: usize,
+                 added: usize,
+                 new_start: usize,
+                 out: &mut Vec<(LineChange, std::ops::Range<usize>)>| {
+        let start = new_start;
+        let kind = match (deleted, added) {
+            (0, 0) => return,
+            (0, _) => ChangeKind::Added,
+            (_, 0) => ChangeKind::Deleted,
+            _ => ChangeKind::Changed,
+        };
+        let count = if kind == ChangeKind::Deleted {
+            0
+        } else {
+            added
+        };
+        out.push((
+            LineChange { kind, start, count },
+            old_start..old_start + deleted,
+        ));
     };
     for (old_same, new_same) in common_lines(&old, &new) {
-        flush(old_same - old_at, new_same - new_at, new_at, &mut out);
+        flush(
+            old_at,
+            old_same - old_at,
+            new_same - new_at,
+            new_at,
+            &mut out,
+        );
         old_at = old_same + 1;
         new_at = new_same + 1;
     }
-    flush(old.len() - old_at, new.len() - new_at, new_at, &mut out);
+    flush(
+        old_at,
+        old.len() - old_at,
+        new.len() - new_at,
+        new_at,
+        &mut out,
+    );
     out
 }
 

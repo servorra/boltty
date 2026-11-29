@@ -104,6 +104,8 @@ popover object while it is open.
 
 ## Agent cards (`scripts/agent-view/gate_agent_cards.py`)
 
+- Cards show only for agents whose pane is not the focused pane of the active tab; a card goes when its pane becomes
+  focused.
 - `event-card`, one per card drawn, `index` its place from the corner (0 nearest it), with the fields `kind`
   (`needs_you`, `done` or `stopped`), `title` ("claude needs you", "pi is done", "codex stopped, exit code 1"),
   `text` (the request's title, the turn's last line or the exit reason, masked), `agent`, `project`, `pane` (the tab

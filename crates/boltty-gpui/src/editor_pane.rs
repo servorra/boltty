@@ -62,6 +62,10 @@ const TAB_MAX_WIDTH: f32 = 200.0;
 const FIND_COUNT_WIDTH: f32 = 64.0;
 /// The one-line notice under the tabs (a failed save, a refused close).
 const NOTICE_HEIGHT: f32 = 32.0;
+/// The Problems drawer's most height before it scrolls.
+const PROBLEMS_HEIGHT: f32 = 160.0;
+/// A problem's underline.
+const SQUIGGLE_HEIGHT: f32 = 2.0;
 const TAB_END: f32 = 20.0;
 const BREADCRUMB_HEIGHT: f32 = 24.0;
 const BREADCRUMB_TEXT: f32 = 11.5;
@@ -118,10 +122,16 @@ pub enum EditorEvent {
     Closed,
     /// Every hunk of an agent's edit under review is decided; `accepted` when all were accepted.
     ReviewDecided { edit: String, accepted: bool },
+    /// Settings should open (a language server's "Settings > Editor").
+    OpenSettings,
 }
 
 #[path = "editor_review.rs"]
 mod review;
+#[path = "editor_git.rs"]
+mod git;
+mod lsp;
+pub use lsp::{LspHub, SharedLsp};
 pub use review::ReviewHunk;
 
 /// The editor's token colours from the window theme (never the terminal's colours): keyword ANSI 5, function 4,
@@ -344,6 +354,8 @@ impl DrawnLine {
 struct Tab {
     path: PathBuf,
     editor: Editor,
+    /// The tab's language server, or why it has none.
+    lsp: lsp::TabLsp,
     syntax: Option<Syntax>,
     /// The first line on screen.
     top: usize,
@@ -355,6 +367,8 @@ struct Tab {
     outside: bool,
     /// Whether the file changed on disk under unsaved changes, and what the person chose.
     disk: review::DiskState,
+    /// HEAD's version of the file and the gutter's git marks against it; None outside a work tree.
+    git: Option<git::Head>,
 }
 
 impl Tab {
@@ -363,6 +377,7 @@ impl Tab {
             .then(|| boltty_syntax::Language::detect(&path, editor.text()))
             .flatten()
             .map(|language| Syntax::open(language, editor.text()));
+        let git = git::Head::load(&path, editor.text());
         Self {
             path,
             editor,
@@ -372,6 +387,8 @@ impl Tab {
             preview: false,
             outside: false,
             disk: review::DiskState::default(),
+            lsp: lsp::TabLsp::default(),
+            git,
         }
     }
 
@@ -401,6 +418,8 @@ pub struct EditorSetup {
     pub slot: u32,
     /// The first tab is a preview tab.
     pub preview: bool,
+    /// The window's language servers.
+    pub lsp: SharedLsp,
 }
 
 /// The find widget's state: open or not, its two fields and its three toggles.
@@ -471,6 +490,9 @@ pub struct EditorView {
     asking_close: Option<usize>,
     /// How many tabs the strip drew last, so the record can mark a closed tab's landmark absent.
     tabs_drawn: Shared<u32>,
+    /// The window's language servers, and what this pane shows of them.
+    lsp_hub: SharedLsp,
+    lsp: lsp::LspView,
     /// An agent's change under review in this pane's files.
     review: Option<review::Review>,
     /// Compares the open files with the disk.
@@ -515,6 +537,8 @@ impl EditorView {
             asking_close: None,
             tabs_drawn: Shared::new(1),
             review: None,
+            lsp_hub: setup.lsp,
+            lsp: lsp::LspView::default(),
             _disk_poll: Self::disk_poll(cx),
         }
     }
@@ -730,6 +754,7 @@ impl EditorView {
         let rows = self.rows();
         let tab = self.tab_mut();
         tab.reparse();
+        tab.refresh_git();
         let rope = tab.editor.document().rope();
         let line = rope.char_to_line(tab.editor.primary().min(rope.len_chars()));
         let margin = if rows > 2 * SCROLL_MARGIN + 1 {
@@ -747,6 +772,7 @@ impl EditorView {
         if self.tabs[self.active].editor.dirty() {
             self.tabs[self.active].preview = false;
         }
+        self.lsp_changed();
         cx.notify();
     }
 
@@ -804,9 +830,16 @@ impl EditorView {
                 | "pagedown"
                 | "delete"
                 | "f3"
+                | "f2"
+                | "f8"
+                | "f12"
         );
         // Plain text comes through the input method (`replace_text_in_range`), composed characters included.
         if !named && !m.control && !m.alt {
+            // The second key of a language server chord (Ctrl+K S) is taken here, its text with it.
+            if self.lsp_plain_key(&keystroke.key, cx) {
+                cx.stop_propagation();
+            }
             return;
         }
         let mut chord = String::new();
@@ -823,9 +856,14 @@ impl EditorView {
         self.trace.borrow_mut().key_event();
         self.keys += 1;
         self.notice = None;
+        // The language server's keys and its popups' keys come first.
+        if self.lsp_key(&chord, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let taken = match chord.as_str() {
             "ctrl+s" => {
-                self.save(cx);
+                self.save_formatted(cx);
                 true
             }
             "ctrl+w" => {
@@ -1665,6 +1703,8 @@ impl EditorView {
         } else {
             String::new()
         };
+        // The language server's newest notice ("Formatting timed out") wins over the file's.
+        let note = self.lsp.bar_note.clone().unwrap_or(note);
         let items = [
             position.clone(),
             indent.clone(),
@@ -1685,6 +1725,7 @@ impl EditorView {
             words.push(note.clone());
         }
         words.extend(items.iter().cloned());
+        let lsp_items = self.lsp_bar(&mut fields, &mut words, window, cx);
         record.set_landmark_fields("editor-bar", self.slot, fields);
         let mut bar = div()
             .relative()
@@ -1710,7 +1751,7 @@ impl EditorView {
                     .child(escaped(&note)),
             );
         }
-        bar = bar.child(div().flex_1());
+        bar = bar.child(div().flex_1()).children(lsp_items);
         for (place, text) in items.into_iter().enumerate() {
             let id = BAR_ITEM_IDS + 10 * self.slot + place as u32;
             let control = Control::new(Kind::EditorBarItem, id, text);
@@ -1742,6 +1783,9 @@ impl EditorView {
         let rows = self.rows();
         let focused = self.focus.is_focused(window);
         let colours = self.syntax;
+        let squiggles = self.squiggles();
+        let peek = self.peek_view();
+        let error_ink = paint(self.colors.err, 1.0);
         let palette = self.palette.clone();
         // Plain code text: the mockup's --term, a step in from the window's foreground (tokens::CODE_TEXT_MIX).
         let plain = {
@@ -2032,6 +2076,20 @@ impl EditorView {
                         .child((number + 1).to_string()),
                 )
                 .child(div().flex_none().w(px(FOLD_WIDTH)));
+            // A problem's squiggle under its columns: errors in the error colour, the rest in ANSI yellow.
+            for &(_, start, end, severity) in squiggles.iter().filter(|s| s.0 == number) {
+                let (from, to) = (drawn.column(start), drawn.column(end).max(drawn.column(start) + 1));
+                let ink = if severity == "error" { error_ink } else { colour(palette.ansi[3]) };
+                text_el = text_el.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left(px(TEXT_INSET + from as f32 * advance))
+                        .w(px((to - from) as f32 * advance))
+                        .h(px(SQUIGGLE_HEIGHT))
+                        .bg(ink),
+                );
+            }
             let mut row_el = div()
                 .relative()
                 .flex_none()
@@ -2076,10 +2134,16 @@ impl EditorView {
         fields.insert("selections".into(), Value::from(selection_record));
         fields.insert("marked".into(), json!(marked));
         fields.insert("spans".into(), Value::from(span_record));
+        let squiggle_record: Vec<Value> = squiggles
+            .iter()
+            .map(|&(line, start, end, severity)| json!([line, start, end, severity]))
+            .collect();
+        fields.insert("squiggles".into(), Value::from(squiggle_record));
         fields.insert("frame".into(), json!(self.frames));
         fields.insert("keys".into(), json!(self.keys));
         record.set_landmark_fields("editor-text", slot, fields);
         let mut gutter_fields = serde_json::Map::new();
+        gutter_fields.insert("git".into(), self.git_record());
         // Widths in device px, as the record writes every box.
         gutter_fields.insert("git_bar".into(), json!(GIT_BAR_WIDTH * scale));
         gutter_fields.insert("numbers".into(), json!(NUMBERS_WIDTH * scale));
@@ -2093,13 +2157,15 @@ impl EditorView {
             .map(|&(start, _)| rope.char_to_line(start))
             .collect();
         mark_lines.dedup();
-        let mark_record: Vec<Value> = mark_lines
+        let mut mark_record: Vec<Value> = mark_lines
             .iter()
             .map(|&l| {
                 let y = marks_top + marks_height * l as f32 / count.max(1) as f32;
                 json!({"kind": "find", "line": l + 1, "top": (y * scale).round() as i64})
             })
             .collect();
+        mark_record.extend(self.git_mark_records(marks_top, marks_height, count, scale));
+        mark_record.extend(self.problem_marks(marks_top, marks_height, count, scale));
         let mut marks_fields = serde_json::Map::new();
         marks_fields.insert("marks".into(), Value::from(mark_record));
         record.set_landmark_fields("editor-marks", slot, marks_fields);
@@ -2136,6 +2202,7 @@ impl EditorView {
                     .rounded(px(MARK_RADIUS))
                     .bg(colour(palette.ansi[3]))
             }))
+            .children(self.git_ticks(count))
             .child(record.landmark("editor-marks", slot));
         let entity = cx.entity();
         let focus = self.focus.clone();
@@ -2146,6 +2213,7 @@ impl EditorView {
             .bottom_0()
             .left(px(gutter_width))
             .right(px(MARKS_WIDTH))
+            .children(peek)
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -2174,6 +2242,7 @@ impl EditorView {
             .bottom_0()
             .left_0()
             .w(px(gutter_width))
+            .children(self.git_bar(top, rows, line))
             .child(record.landmark("editor-gutter", slot));
         // A view laid out for the first time draws once more when it knows its size, so the record's positions (and
         // the scrolling, which needs the rows) come from a laid-out frame.
@@ -2223,15 +2292,22 @@ fn line_content(editor: &Editor, line: usize) -> String {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.lsp_attach(cx);
         let strip = self.tab_strip(window, cx);
         let notice = self
             .close_question(window, cx)
             .or_else(|| self.disk_bar(window, cx))
             .or_else(|| self.notice_line(window));
         let review = self.review_rows(window, cx);
+        let lsp_notice = self.lsp_notice(window, cx);
         let crumbs = self.breadcrumb();
         let code = self.code(window, cx);
+        let problems = self.problems_drawer(window, cx);
         let bar = self.bar(window, cx);
+        let popups = match self.caret_point() {
+            Some((caret, line)) => self.lsp_popups(caret, line, window, cx),
+            None => Vec::new(),
+        };
         let mut fields = serde_json::Map::new();
         fields.insert("path".into(), json!(shown_path(&self.tab().path)));
         fields.insert(
@@ -2256,9 +2332,12 @@ impl Render for EditorView {
             .child(strip)
             .children(notice)
             .children(review)
+            .children(lsp_notice)
             .child(crumbs)
             .child(code)
+            .children(problems)
             .child(bar)
+            .children(popups)
     }
 }
 
@@ -2320,7 +2399,10 @@ impl EntityInputHandler for EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Committed text from a key or the input method.
+        // Committed text from a key or the input method; the rename field takes it while it is open.
+        if self.lsp_takes_text(text, cx) {
+            return;
+        }
         self.trace.borrow_mut().key_event();
         self.keys += 1;
         self.notice = None;
@@ -2337,6 +2419,7 @@ impl EntityInputHandler for EditorView {
         }
         tab.editor.insert_text(text);
         self.changed(cx);
+        self.lsp_typed(text);
     }
 
     fn replace_and_mark_text_in_range(

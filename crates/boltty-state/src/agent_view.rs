@@ -344,9 +344,20 @@ fn open_ids_hold(open: &[String], id: &str) -> bool {
     open.iter().any(|open| open == id)
 }
 
-/// The row an entry draws, or `None` for an entry that draws none (the end of a turn).
+/// The row an entry draws, or `None` for an entry that draws none (the end of a turn). Every text an agent sends
+/// (its messages, tool titles and output, paths, diffs, permission titles and options) and the prompts typed to it are
+/// masked as the agent connection masks output, before anything draws or records them: a secret an agent shows never
+/// lands on screen or in the control record.
 fn row_of(entry: &Entry) -> Option<Row> {
-    let text = |s: &str| display_text(s);
+    // The planted fault `record-unmasked`: the texts go through unmasked, as before the record leak was found.
+    let unmasked = crate::faults::planted("record-unmasked");
+    let text = |s: &str| {
+        if unmasked {
+            display_text(s)
+        } else {
+            display_text(&masked(s))
+        }
+    };
     Some(match entry {
         Entry::User { text: t } => Row::You { text: text(t) },
         Entry::Text { text: t } => Row::Say { text: text(t) },
@@ -361,7 +372,8 @@ fn row_of(entry: &Entry) -> Option<Row> {
             tool: *tool,
             title: text(title),
             status: *status,
-            output: text(&masked(output)),
+            // Tool output was masked before the leak was found, so the fault keeps it masked.
+            output: if unmasked { text(&masked(output)) } else { text(output) },
             open: fault("view-tools-open"),
         },
         Entry::Edit {

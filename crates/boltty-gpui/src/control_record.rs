@@ -92,6 +92,18 @@ pub enum Faults {
     BlinkRedrawsAll,
     CommentsOldGrey,
     PreviewNever,
+    CompletionUnfiltered,
+    HoverRawMarkdown,
+    DiagOffByOne,
+    RenameWritesDisk,
+    MissingSilent,
+    NoticeEveryFile,
+    CrashBlocks,
+    SlowBlocks,
+    FormatWaitsForever,
+    DefinitionPeeks,
+    ProblemsStale,
+    QuickfixRunsLocal,
     SideWidth,
     TabSwitchUnsaved,
     SettingsButtonDead,
@@ -256,6 +268,8 @@ pub enum Faults {
     LigatureCursorCluster,
     LigatureSelectionCluster,
     LigaturesDefaultOn,
+    RevertWholeFile,
+    GitTicksMissing,
     ResetKeepsValue,
     ResetShownAtDefault,
     PageResetClearsModels,
@@ -296,6 +310,7 @@ pub enum Faults {
     NoRate,
     SettingIgnored,
     PostaiCards,
+    CardForFocusedPane,
 }
 
 impl Faults {
@@ -320,6 +335,18 @@ impl Faults {
             "blink-redraws-all" => Self::BlinkRedrawsAll,
             "comments-old-grey" => Self::CommentsOldGrey,
             "preview-never" => Self::PreviewNever,
+            "completion-unfiltered" => Self::CompletionUnfiltered,
+            "hover-raw-markdown" => Self::HoverRawMarkdown,
+            "diag-off-by-one" => Self::DiagOffByOne,
+            "rename-writes-disk" => Self::RenameWritesDisk,
+            "missing-silent" => Self::MissingSilent,
+            "notice-every-file" => Self::NoticeEveryFile,
+            "crash-blocks" => Self::CrashBlocks,
+            "slow-blocks" => Self::SlowBlocks,
+            "format-waits-forever" => Self::FormatWaitsForever,
+            "definition-peeks" => Self::DefinitionPeeks,
+            "problems-stale" => Self::ProblemsStale,
+            "quickfix-runs-local" => Self::QuickfixRunsLocal,
             "side-width" => Self::SideWidth,
             "tab-switch-unsaved" => Self::TabSwitchUnsaved,
             "group-by-name" => Self::GroupByName,
@@ -350,6 +377,7 @@ impl Faults {
             "no-rate" => Self::NoRate,
             "setting-ignored" => Self::SettingIgnored,
             "postai-cards" => Self::PostaiCards,
+            "card-for-focused-pane" => Self::CardForFocusedPane,
             "settings-button-dead" => Self::SettingsButtonDead,
             "post-ai-ignored" => Self::PostAiIgnored,
             "status-line-not-live" => Self::StatusLineNotLive,
@@ -512,6 +540,8 @@ impl Faults {
             "ligature-cursor-cluster" => Self::LigatureCursorCluster,
             "ligature-selection-cluster" => Self::LigatureSelectionCluster,
             "ligatures-default-on" => Self::LigaturesDefaultOn,
+            "revert-whole-file" => Self::RevertWholeFile,
+            "git-ticks-missing" => Self::GitTicksMissing,
             "reset-keeps-value" => Self::ResetKeepsValue,
             "reset-shown-at-default" => Self::ResetShownAtDefault,
             "page-reset-clears-models" => Self::PageResetClearsModels,
@@ -616,6 +646,66 @@ impl Faults {
     /// The editor pane's planted fault `blink-redraws-all`.
     pub fn blink_redraws_all(self) -> bool {
         self == Self::BlinkRedrawsAll
+    }
+
+    /// The editor pane's language server fault `completion-unfiltered`.
+    pub fn completion_unfiltered(self) -> bool {
+        self == Self::CompletionUnfiltered
+    }
+
+    /// The editor pane's language server fault `hover-raw-markdown`.
+    pub fn hover_raw_markdown(self) -> bool {
+        self == Self::HoverRawMarkdown
+    }
+
+    /// The editor pane's language server fault `diag-off-by-one`.
+    pub fn diag_off_by_one(self) -> bool {
+        self == Self::DiagOffByOne
+    }
+
+    /// The editor pane's language server fault `rename-writes-disk`.
+    pub fn rename_writes_disk(self) -> bool {
+        self == Self::RenameWritesDisk
+    }
+
+    /// The editor pane's language server fault `missing-silent`.
+    pub fn missing_silent(self) -> bool {
+        self == Self::MissingSilent
+    }
+
+    /// The editor pane's language server fault `notice-every-file`.
+    pub fn notice_every_file(self) -> bool {
+        self == Self::NoticeEveryFile
+    }
+
+    /// The editor pane's language server fault `crash-blocks`.
+    pub fn crash_blocks(self) -> bool {
+        self == Self::CrashBlocks
+    }
+
+    /// The editor pane's language server fault `slow-blocks`.
+    pub fn slow_blocks(self) -> bool {
+        self == Self::SlowBlocks
+    }
+
+    /// The editor pane's language server fault `format-waits-forever`.
+    pub fn format_waits_forever(self) -> bool {
+        self == Self::FormatWaitsForever
+    }
+
+    /// The editor pane's language server fault `definition-peeks`.
+    pub fn definition_peeks(self) -> bool {
+        self == Self::DefinitionPeeks
+    }
+
+    /// The editor pane's language server fault `problems-stale`.
+    pub fn problems_stale(self) -> bool {
+        self == Self::ProblemsStale
+    }
+
+    /// The editor pane's language server fault `quickfix-runs-local`.
+    pub fn quickfix_runs_local(self) -> bool {
+        self == Self::QuickfixRunsLocal
     }
 
     /// The editor pane's planted fault `preview-never`: a Files single click opens a lasting tab.
@@ -1522,6 +1612,16 @@ impl Faults {
     /// The defaults table says font_ligatures is on.
     pub fn ligatures_default_on(self) -> bool {
         self == Self::LigaturesDefaultOn
+    }
+
+    /// Ctrl+K Ctrl+R puts back HEAD's whole file.
+    pub fn revert_whole_file(self) -> bool {
+        self == Self::RevertWholeFile
+    }
+
+    /// The marks column draws no git ticks (the record still lists them).
+    pub fn git_ticks_missing(self) -> bool {
+        self == Self::GitTicksMissing
     }
 
     /// A row's Reset to default writes the value it shows instead of taking the key out of the file.

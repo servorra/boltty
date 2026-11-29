@@ -63,13 +63,18 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Git marks in the editor: the gutter's bar and ticks in the marks column show the lines added, changed and removed against
+  HEAD, and Ctrl+K Ctrl+R puts back HEAD's lines for the marks the selection touches, as one undo step. The Files tree
+  marks files modified, untracked or added, and dims ignored ones. All of it is read through gix, never the git
+  program, so a repository's configured programs never run.
 - Reviewing an agent's change in the editor: "Review N changes" in the agent's pane opens its files with a review bar
   and one band per hunk (Accept, Reject; F7 and Shift+F7 between them, Enter and Esc on a focused band). A decided
   edit answers the agent's permission (allow once when all its hunks were accepted, reject once otherwise); nothing
   is written until you save. A file that changes on disk reloads when it has no unsaved changes, and otherwise asks
   Reload or Keep mine; a save after Keep mine is refused.
-- Agent cards: when an agent needs you, is done or stopped, a card shows in the window's corner (bottom right, or top
-  right), at most three and then "+N more". A needs-you card carries the request's own answers, which go through the
+- Agent cards: when an agent in another tab, split or hidden pane needs you, is done or stopped, a card shows in the
+  window's corner (bottom right, or top right), at most three and then "+N more"; the focused pane's agent shows its
+  own notice inline, and a card goes when its pane becomes focused. A needs-you card carries the request's own answers, which go through the
   same paths as the Blocks card and the question bar, never typed keys, and it goes as soon as the request is answered
   anywhere; done and stopped cards leave after 8 seconds, held while the pointer is on them. While the window is not
   focused a desktop notification goes out too, without actions, its text masked and escaped, at most one per pane and

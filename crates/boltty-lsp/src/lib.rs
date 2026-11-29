@@ -114,6 +114,58 @@ pub struct Diagnostic {
     pub source: Option<String>,
 }
 
+/// One text edit a server asks for, in a file it names, positions 0-based in the server's encoding as it sent them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEdit {
+    pub path: PathBuf,
+    pub start: (u32, u32),
+    pub end: (u32, u32),
+    pub new_text: String,
+}
+
+/// A code action the server offers: its title, the edits it makes and the command it runs, either or both.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeAction {
+    pub title: String,
+    pub edits: Vec<FileEdit>,
+    /// The command and its arguments, sent back to the server with `workspace/executeCommand` (never run here).
+    pub command: Option<(String, Vec<Value>)>,
+}
+
+/// The edits of a workspace edit, from its `changes` and its `documentChanges` text edits. File operations (create,
+/// rename, delete) are left out: the editor never makes them for a server.
+fn workspace_edits(edit: lsp_types::WorkspaceEdit) -> Vec<FileEdit> {
+    let mut out = Vec::new();
+    let mut push = |uri: &lsp_types::Uri, edit: &lsp_types::TextEdit| {
+        if let Some(path) = uri_path(uri.as_str()) {
+            out.push(FileEdit {
+                path,
+                start: (edit.range.start.line, edit.range.start.character),
+                end: (edit.range.end.line, edit.range.end.character),
+                new_text: edit.new_text.clone(),
+            });
+        }
+    };
+    if let Some(changes) = &edit.changes {
+        for (uri, edits) in changes {
+            for one in edits {
+                push(uri, one);
+            }
+        }
+    }
+    if let Some(lsp_types::DocumentChanges::Edits(documents)) = &edit.document_changes {
+        for document in documents {
+            for one in &document.edits {
+                if let lsp_types::OneOf::Left(plain) = one {
+                    push(&document.text_document.uri, plain);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| (&a.path, a.start).cmp(&(&b.path, b.start)));
+    out
+}
+
 /// What a request came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer<T> {
@@ -181,6 +233,9 @@ enum Kind {
     Definition,
     SignatureHelp,
     Formatting,
+    Rename,
+    CodeAction,
+    ExecuteCommand,
 }
 
 impl Kind {
@@ -232,6 +287,8 @@ struct Inner {
     waiting: HashMap<i64, Waiting>,
     documents: HashMap<PathBuf, Document>,
     diagnostics: HashMap<PathBuf, Vec<Diagnostic>>,
+    /// +1 for every diagnostics report, so a view redraws only when there is a new one.
+    diagnostics_revision: u64,
     progress: u64,
     crashes: Vec<Duration>,
     idle_since: Option<Duration>,
@@ -278,6 +335,7 @@ impl Client {
                 waiting: HashMap::new(),
                 documents: HashMap::new(),
                 diagnostics: HashMap::new(),
+                diagnostics_revision: 0,
                 progress: 0,
                 crashes: Vec::new(),
                 idle_since: None,
@@ -573,6 +631,85 @@ impl Client {
             .get(path)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The position encoding the server agreed to.
+    pub fn encoding(&self) -> Encoding {
+        self.shared.lock().encoding
+    }
+
+    /// +1 for every diagnostics report the server sent.
+    pub fn diagnostics_revision(&self) -> u64 {
+        self.shared.lock().diagnostics_revision
+    }
+
+    /// The edits that rename the symbol at byte `at` to `new_name`, in every file the server names.
+    pub fn rename(&self, path: &Path, at: usize, new_name: &str) -> Pending<Vec<FileEdit>> {
+        self.at(
+            Kind::Rename,
+            "textDocument/rename",
+            path,
+            at,
+            json!({"newName": new_name}),
+            |value| {
+                if value.is_null() {
+                    return Some(Vec::new());
+                }
+                let edit: lsp_types::WorkspaceEdit = serde_json::from_value(value).ok()?;
+                Some(workspace_edits(edit))
+            },
+        )
+    }
+
+    /// The code actions for bytes `range` of a file.
+    pub fn code_actions(&self, path: &Path, range: Range<usize>) -> Pending<Vec<CodeAction>> {
+        let inner = self.shared.lock();
+        let (from, to) = inner.documents.get(path).map_or(((0, 0), (0, 0)), |document| {
+            (
+                position::to_lsp(&document.text, range.start, inner.encoding),
+                position::to_lsp(&document.text, range.end, inner.encoding),
+            )
+        });
+        drop(inner);
+        let params = json!({"textDocument": {"uri": file_uri(path)}, "range": range_json(from, to),
+            "context": {"diagnostics": []}});
+        self.request(
+            Kind::CodeAction,
+            "textDocument/codeAction",
+            Some(path),
+            params,
+            |value| {
+                if value.is_null() {
+                    return Some(Vec::new());
+                }
+                let response: lsp_types::CodeActionResponse = serde_json::from_value(value).ok()?;
+                Some(
+                    response
+                        .into_iter()
+                        .map(|one| match one {
+                            lsp_types::CodeActionOrCommand::Command(command) => CodeAction {
+                                title: command.title,
+                                edits: Vec::new(),
+                                command: Some((command.command, command.arguments.unwrap_or_default())),
+                            },
+                            lsp_types::CodeActionOrCommand::CodeAction(action) => CodeAction {
+                                title: action.title,
+                                edits: action.edit.map(workspace_edits).unwrap_or_default(),
+                                command: action
+                                    .command
+                                    .map(|command| (command.command, command.arguments.unwrap_or_default())),
+                            },
+                        })
+                        .collect(),
+                )
+            },
+        )
+    }
+
+    /// Sends a command back to the server to run (`workspace/executeCommand`); Boltty never runs it itself.
+    pub fn execute_command(&self, command: &str, arguments: Vec<Value>) -> Pending<()> {
+        let params = json!({"command": command, "arguments": arguments});
+        self.request(Kind::ExecuteCommand, "workspace/executeCommand", None, params, |_| Some(()))
     }
 
     /// How many `$/progress` notifications were handled.
@@ -930,6 +1067,7 @@ fn notification(inner: &mut Inner, method: &str, params: Option<&Value>) {
                 })
                 .collect();
             inner.diagnostics.insert(path, kept);
+            inner.diagnostics_revision += 1;
         }
         _ => {}
     }

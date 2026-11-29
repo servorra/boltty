@@ -8,7 +8,9 @@ Each check runs boltty-gpui (built with control-faults) in the side tabs harness
 and XDG folders, the fixture repositories ~/alpha and ~/beta) at scale 1, with a fake `notify-send` first on PATH that
 logs its argv as one JSON line per call. Agents are the fake ACP agent (fake_acp_agent.py), started through the owner
 API in a pane whose shell was sent `cd ~/alpha`, so the pane's project is `alpha`; questions come from the window's
-own permission hook (`<app> hook ask`) run by that pane's shell. Keyboard focus is taken from the window with
+own permission hook (`<app> hook ask`) run by that pane's shell. A card shows only for an agent whose pane is not
+the focused, visible one (its inline Blocks card is the notice there), so each agent gets a tab of its own, hidden
+behind tab 0 (a plain shell), unless a check says otherwise. Keyboard focus is taken from the window with
 SideWindow.unfocus (X focus None), as switching to another program does.
 
 Record contract (to go into scripts/window-chrome/RECORD.md):
@@ -71,6 +73,11 @@ Expected results, fixed before the run (seconds are the longest wait):
   N11 Post-AI         a window with post_ai true, unfocused: the hook asked in a pane is refused, agent_events stays
                       empty, no event-card, no notify-send call for 5 s; then `printf '\\e]9;osc-nine\\a'` in a pane:
                       within 5 s one notify-send call whose argv holds "osc-nine" (programs' notifications unchanged).
+  N13 focused pane    a card shows only for an agent whose pane is not the focused, visible one: ask-run in the
+                      focused first pane: its inline Blocks card (agent-ask) within 5 s and no event-card 2 s on; ask-run
+                      (agent "codex") in a tab of its own, hidden: a card "codex needs you" within 5 s; that tab made
+                      active: the card gone within 1 s. Every other story starts its agents in tabs hidden behind tab
+                      0, so their pane is never the focused one.
   N12 programs        `cargo test --release -j 8 -p boltty-core --lib anchor_tests` and
      unchanged        scripts/terminal-pane/gate_minor.py --app APP both pass.
 
@@ -79,7 +86,7 @@ The fixture secret is the masker's GitHub token pattern, "ghp_" and 36 A's, made
 Planted faults (BOLTTY_CONTROL_FAULT; each must fail exactly its check):
   card-types-key N1, card-hook-keys N2, done-sticks N3, exit0-stopped N3, cards-uncapped N3b, card-orphan N4,
   card-steals-enter N5, desktop-when-focused N6, desktop-actions N6, markup-raw N7, card-unmasked N8, no-rate N9,
-  setting-ignored N10, postai-cards N11
+  setting-ignored N10, postai-cards N11, card-for-focused-pane N13
 
 Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). While the window
 draws no agent cards, every check that needs one fails with what it did not find.
@@ -145,6 +152,7 @@ NAMES = {
     "N10": "per-event",
     "N11": "post-ai",
     "N12": "programs-unchanged",
+    "N13": "focused-pane",
 }
 FAULTS = {
     "card-types-key": "N1",
@@ -161,6 +169,7 @@ FAULTS = {
     "no-rate": "N9",
     "setting-ignored": "N10",
     "postai-cards": "N11",
+    "card-for-focused-pane": "N13",
 }
 results = {}
 
@@ -226,19 +235,33 @@ class Story:
 
     # agents and questions
 
-    def pane_in_alpha(self, first=True):
-        """A pane whose shell is in ~/alpha (the project `alpha`): the first pane, or a new tab."""
+    def show_tab(self, index):
+        """Makes tab `index` the active one (Ctrl+Tab until the workspace says so)."""
+        for _ in range(len(self.win.workspace()["groups"]) + 1):
+            if self.win.workspace().get("active") == index:
+                return
+            self.win.x("windowfocus", "--sync", self.win.wid)
+            self.win.key("ctrl+Tab")
+            time.sleep(0.4)
+        if self.win.workspace().get("active") != index:
+            raise Fail(f"tab {index} did not become active")
+
+    def pane_in_alpha(self, first=False):
+        """A pane whose shell is in ~/alpha (the project `alpha`): a new tab, left hidden behind tab 0 (a card shows
+        only for an agent whose pane is not the focused, visible one), or with `first` the focused first pane."""
         tab = 0 if first else self.win.new_tab()
         pane = self.win.pane_of(tab)
         self.win.send(tab, "cd ~/alpha\n")
         if not wait(lambda: self.win.cwd(pane).endswith("/alpha"), 10):
             raise Fail(f"the pane's shell did not reach ~/alpha ({self.win.cwd(pane)!r})")
+        if not first:
+            self.show_tab(0)
         return tab, pane
 
-    def start_agent(self, scenario, name, prompt="Run the test", first=True):
-        """An ACP agent named `name` on `scenario` (a name in scenarios/ or a path) in a pane in ~/alpha; returns
-        (pane id, the fake's log)."""
-        _, pane = self.pane_in_alpha(first)
+    def start_agent(self, scenario, name, prompt="Run the test", first=False):
+        """An ACP agent named `name` on `scenario` (a name in scenarios/ or a path) in a pane in ~/alpha, in a tab of
+        its own behind tab 0 (or with `first` in the focused first pane); returns (pane id, the fake's log)."""
+        self.last_tab, pane = self.pane_in_alpha(first)
         self.agents += 1
         log = self.root / f"fake-{self.agents}.log"
         path = scenario if isinstance(scenario, Path) else SCENARIOS / f"{scenario}.json"
@@ -398,14 +421,18 @@ def n1(s, wrong):
     if found != ("claude needs you", ASK_RUN_TITLE, "alpha"):
         wrong.append(f"card title, text, project {found}")
     options = [b for b in s.buttons(card) if b not in ("Open", "Dismiss", "Restart")]
-    blocks = [c.get("label") for c in s.controls("agent-ask")]
-    if options != ASK_RUN_OPTIONS or blocks not in ([], ASK_RUN_OPTIONS):
-        wrong.append(f"card options {options}, Blocks card options {blocks}, want {ASK_RUN_OPTIONS}")
+    if options != ASK_RUN_OPTIONS:
+        wrong.append(f"card options {options}, want the Blocks card's {ASK_RUN_OPTIONS}")
     s.click_label(f"event-card:{card.get('event')}", "Allow once")
     if not wait(lambda: responses(log) == [{"outcome": "selected", "optionId": "allow_once"}], 2):
         wrong.append(f"after Allow once: responses {responses(log)}")
-    if not wait(lambda: not s.controls("agent-ask") and s.card("needs_you") is None, 2):
-        wrong.append("the Blocks card or the event-card still waits after the answer")
+    if not wait(lambda: s.card("needs_you") is None, 2):
+        wrong.append("the event-card still waits after the answer")
+    # The agent's own pane: its Blocks card is answered too.
+    s.show_tab(s.last_tab)
+    time.sleep(1)
+    if s.controls("agent-ask"):
+        wrong.append(f"the Blocks card still offers {[c.get('label') for c in s.controls('agent-ask')]}")
     prompt_box = s.latest("agent-prompt").get(0) or {}
     if prompts(log) != ["Run the test"] or (prompt_box.get("text") or ""):
         wrong.append(f"the agent's prompts {prompts(log)}, the prompt box {prompt_box.get('text')!r}")
@@ -427,7 +454,8 @@ def n2(s, wrong):
         wrong.append(f"the hook's answer {out.read_text() if out.exists() else None!r}, want allow and exit 0")
     if not wait(lambda: s.card("needs_you") is None, 2):
         wrong.append("the card stays after the answer")
-    time.sleep(0.5)
+    s.show_tab(tab)
+    time.sleep(0.8)
     typed = (s.latest("command-input").get(0) or {}).get("text") or ""
     if typed:
         wrong.append(f"the pane's command input holds {typed!r}: a key was typed")
@@ -494,8 +522,8 @@ def n3(s, wrong):
 
 def placement(s, wrong, top):
     names = ["claude", "pi", "codex", "gemini"]
-    for place, name in enumerate(names):
-        s.start_agent("ask-run", name, first=place == 0)
+    for name in names:
+        s.start_agent("ask-run", name)
         if not wait(lambda name=name: any(c.get("agent") == name for c in s.cards()) or len(s.cards()) >= 3, 5):
             raise Fail(f"no card for {name} within 5 s")
         time.sleep(0.3)
@@ -532,17 +560,25 @@ def n3b(wrong):
 
 
 def n4(s, wrong):
-    s.start_agent("ask-run", "claude")
+    # Answered elsewhere: through the owner API (another window, or a Blocks view this window does not draw now),
+    # with the agent's tab left hidden, since showing it would take the card away by itself.
+    pane, _ = s.start_agent("ask-run", "claude")
     if wait(lambda: s.card("needs_you"), 5) is None:
         raise Fail("no needs_you card within 5 s")
-    if not wait(lambda: s.controls("agent-ask"), 3):
-        raise Fail("no Blocks card buttons (agent-ask) to answer in")
-    s.click_label("agent-ask", "Allow once")
+    events = s.owner.call(4, "agent_events", after=0)["events"]
+    asked = [e.get("permission_id") for e in events if e.get("kind") == "needs_you" and e.get("tab_id") == pane]
+    if not asked:
+        raise Fail(f"no needs_you event with a permission_id for the pane: {events}")
+    s.owner.call(4, "agent_answer", tab_id=pane, permission_id=asked[-1], option_id="allow_once")
     if not wait(lambda: s.card("needs_you") is None, 1):
-        wrong.append("the event-card is still there 1 s after the Blocks card was answered")
+        wrong.append("the event-card is still there 1 s after the permission was answered elsewhere")
 
 
 def n5(s, wrong):
+    # The prompt box is that of an agent in the focused pane (its turns only say something); the card is another
+    # agent's, whose tab is hidden.
+    said = s.write_scenario("idle", [[{"say": "Ready."}], [{"say": "Noted."}]])
+    s.start_agent(said, "pi", prompt="Hello", first=True)
     _, log = s.start_agent("ask-run", "claude")
     if wait(lambda: s.card("needs_you"), 5) is None:
         raise Fail("no needs_you card within 5 s")
@@ -732,6 +768,25 @@ def n11(s, wrong):
         wrong.append(f"Post-AI: a program's OSC 9 did not reach notify-send ({s.calls()})")
 
 
+def n13(s, wrong):
+    # The focused, visible pane's agent: its own Blocks card is the notice, and no event-card shows.
+    s.start_agent("ask-run", "claude", first=True)
+    if not wait(lambda: s.controls("agent-ask"), 5):
+        raise Fail("no inline Blocks card (agent-ask) for the focused pane's agent within 5 s")
+    time.sleep(2)
+    if s.cards():
+        wrong.append(f"focused pane: event-cards {[c.get('title') for c in s.cards()]}, want none")
+    # An agent in another tab: an event-card.
+    s.start_agent("ask-run", "codex")
+    card = wait(lambda: s.card("needs_you", "codex needs you"), 5)
+    if card is None:
+        raise Fail(f"no 'codex needs you' card for the hidden tab's agent (cards {[c.get('title') for c in s.cards()]})")
+    # Focusing that tab: its card goes within 1 s.
+    s.show_tab(s.last_tab)
+    if not wait(lambda: s.card("needs_you", "codex needs you") is None, 1):
+        wrong.append("the card stays more than 1 s after its pane became the focused one")
+
+
 def n12(wrong):
     env = {**os.environ}
     env.pop("BOLTTY_CONTROL_FAULT", None)
@@ -764,6 +819,7 @@ CHECKS = {
     "N10": lambda: run("N10", n10),
     "N11": lambda: run("N11", story(n11, post_ai=True)),
     "N12": lambda: run("N12", n12),
+    "N13": lambda: run("N13", story(n13)),
 }
 
 
