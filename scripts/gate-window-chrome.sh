@@ -103,7 +103,9 @@ for gate in gate-controls.py gate-design-tokens.py; do
 done
 # Today's behaviour gates on boltty-gpui, each with its own window on a private display, under the gate lock. Each
 # names in its docstring the steps it runs on boltty-gpui and the ones moved to G3 or G4.
-target=$(realpath -m "$(dirname "$binary")/..")
+# Their helper is built into the project's one cargo cache: the binary under test may be a pinned copy in a temp
+# folder, so its place says nothing about where cargo builds.
+target=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
 BOLTTY_BIN=$(realpath "$binary")
 export BOLTTY_BIN
 if [[ ! -x $target/release/boltty-agent-gate ]]; then

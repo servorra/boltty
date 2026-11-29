@@ -15,7 +15,8 @@
 # folder first, so a build by someone else during the run changes nothing. Nothing is built here; a missing binary is a
 # FAIL naming the command that builds it. A gate that starts a window or a server runs under the gate lock
 # (BOLTTY_GATE_LOCK, else boltty-gate.lock in BOLTTY_GATE_TMP or TMPDIR), with no display or session bus of the
-# caller's. Prints one "ok:", "CAUGHT:" or "FAIL:" line per step, then "PASS: ..." or "FAIL: ...", with the time taken.
+# caller's, and is told so by BOLTTY_GATE_LOCK_HELD=1: a gate that takes that lock itself must then not take it again.
+# Prints one "ok:", "CAUGHT:" or "FAIL:" line per step, then "PASS: ..." or "FAIL: ...", with the time taken.
 
 GATE_TMP=${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}
 GATE_LOCK=${BOLTTY_GATE_LOCK:-$GATE_TMP/boltty-gate.lock}
@@ -92,8 +93,9 @@ run_gate() {
   local paths
   read -r -a paths <<<"$(paths_for "$binary")"
   status=0
+  # BOLTTY_GATE_LOCK_HELD is set for this gate alone: the older gates run later without the lock and take it themselves.
   output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS BOLTTY_GPUI_BIN="$APP" \
-    flock "$GATE_LOCK" python3 "$path" "${paths[@]}" "$@" 2>&1) || status=$?
+    BOLTTY_GATE_LOCK_HELD=1 flock "$GATE_LOCK" python3 "$path" "${paths[@]}" "$@" 2>&1) || status=$?
 }
 
 binary_of() {

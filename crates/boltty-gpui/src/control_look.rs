@@ -384,7 +384,8 @@ mod tests {
             (Kind::ListRow, "list-row", 24.0, 8.0),
             (Kind::AgentRow, "agent-row", 30.0, 8.0),
             (Kind::PaletteRow, "palette-row", 36.0, 8.0),
-            (Kind::EditorBarItem, "editor-bar-item", 22.0, 6.0),
+            // 24, not the editor mockup's 22: the smallest hit box wins over the mockup (rulebook-tokens.json).
+            (Kind::EditorBarItem, "editor-bar-item", 24.0, 6.0),
             (Kind::Segment, "segment", 24.0, 6.0),
             (Kind::Slider, "slider", 24.0, 12.0),
         ];

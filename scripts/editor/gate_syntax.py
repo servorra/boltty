@@ -6,7 +6,8 @@ Usage: gate_syntax.py [--only S1|S2|...] [--fault NAME] [--faults]
 Prints "PASS Sn name" or "FAIL Sn name: why" per check, then PASS (exit 0) or FAIL (exit 1).
 
   S1 today's    scripts/gate-q3-syntax.sh prints "PASS: Q3 syntax", unchanged (a window gate: it runs under the
-                window-gate lock, <tmp>/boltty-gate.lock).
+                window-gate lock, <tmp>/boltty-gate.lock, which this gate takes unless BOLTTY_GATE_LOCK_HELD=1 says
+                that the caller holds it already).
   S2 grammars   crates/boltty-syntax/tests/syntax_gate.rs: every one of the 25 samples in scripts/editor/samples/
                 parses with no error node and gets the tokens samples/tokens.txt lists.
   S3 thread     crates/boltty-syntax/tests/syntax_parse_gate.rs s3_off_the_window_thread.
@@ -153,8 +154,10 @@ def s1(env):
         ]
     else:
         command = ["scripts/gate-q3-syntax.sh"]
+    # A second flock on the lock the caller holds would wait for it forever.
+    held = os.environ.get("BOLTTY_GATE_LOCK_HELD") == "1"
     ran = subprocess.run(
-        ["flock", GATE_LOCK, *command],
+        command if held else ["flock", GATE_LOCK, *command],
         cwd=REPO,
         env=env,
         capture_output=True,
