@@ -59,6 +59,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- The editing core of the new code editor, `boltty-editor`, free of any drawing library: multiple cursors (Ctrl+D,
+  column selection, Ctrl+Shift+L), undo that groups typing and keeps the selections, VS Code's keys and line
+  operations, comments, indentation, closing brackets, find and replace with regex, case and whole word, Enter that
+  keeps a CRLF file's line ends, and a clipboard that spreads lines across cursors. No window uses it yet.
 - Boltty's icon and logo: the robot standing in a terminal window, head tilted and breaking out through the top. The
   packages install the app icon at every size and the one-colour symbolic icon, the desktop entry and the window's
   app id both name it, and the README shows the logo.
@@ -165,6 +169,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Checks
 
+- The editing core has gates written ahead of it (`scripts/editor/gate_editing.py`): multiple cursors, column
+  selection, undo grouping, line operations, comments, find checked against Python's `re` on a 1.5 million line
+  file, a pattern that does not compile, brackets, Enter in a CRLF file and the clipboard.
 - The editor's Document has gates for speed, memory, edit points, the disk conflict check and opening binary or
   non-UTF-8 files (`scripts/editor/gate_document.py`), written ahead of its move to a rope.
 - A test window that is slow to take the focus under load gets up to three tries at start, each logged, before its

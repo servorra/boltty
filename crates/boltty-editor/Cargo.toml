@@ -1,0 +1,14 @@
+[package]
+name = "boltty-editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+boltty-edit = { path = "../boltty-edit" }
+regex = "=1.13.1"
+
+[features]
+# Planted faults for the editing gates, chosen with BOLTTY_EDITOR_FAULT; off in every normal build.
+faults = []

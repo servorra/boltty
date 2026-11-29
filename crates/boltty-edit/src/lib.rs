@@ -143,8 +143,15 @@ fn point(text: &Rope, offset: usize) -> (usize, usize) {
         // The planted fault: a CR ends a row too.
         let before = text.byte_slice(start..offset);
         let crs = before.bytes().filter(|&b| b == b'\r').count();
-        let last = before.bytes().enumerate().filter(|&(_, b)| b == b'\r').last();
-        return (row + crs, last.map_or(offset - start, |(i, _)| offset - start - i - 1));
+        let last = before
+            .bytes()
+            .enumerate()
+            .filter(|&(_, b)| b == b'\r')
+            .last();
+        return (
+            row + crs,
+            last.map_or(offset - start, |(i, _)| offset - start - i - 1),
+        );
     }
     (row, offset - start)
 }
@@ -161,7 +168,10 @@ fn is_boundary(text: &Rope, offset: usize) -> bool {
 /// The point reached after writing `inserted` at `start`.
 fn advance(start: (usize, usize), inserted: &str) -> (usize, usize) {
     match inserted.rfind('\n') {
-        Some(nl) => (start.0 + inserted.matches('\n').count(), inserted.len() - nl - 1),
+        Some(nl) => (
+            start.0 + inserted.matches('\n').count(),
+            inserted.len() - nl - 1,
+        ),
         None => (start.0, start.1 + inserted.len()),
     }
 }
@@ -196,7 +206,12 @@ impl Document {
     /// Open an existing regular UTF-8 file, following and resolving symlinks. A file that is not UTF-8 is
     /// `Error::InvalidUtf8`, and one with a NUL in its first 8,000 bytes `Error::Binary`.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with(path, Open { non_utf8: NonUtf8::Refuse })
+        Self::open_with(
+            path,
+            Open {
+                non_utf8: NonUtf8::Refuse,
+            },
+        )
     }
 
     /// Open as `open` does, with `options` deciding what happens to a file that is not UTF-8.
@@ -270,7 +285,8 @@ impl Document {
 
     /// Change selection without adding a text undo step. Backwards is allowed.
     pub fn select(&mut self, selection: Selection) -> Result<()> {
-        if !is_boundary(&self.text, selection.anchor) || !is_boundary(&self.text, selection.cursor) {
+        if !is_boundary(&self.text, selection.anchor) || !is_boundary(&self.text, selection.cursor)
+        {
             return Err(Error::InvalidRange);
         }
         self.selection = selection;
@@ -314,6 +330,22 @@ impl Document {
         self.selection = change.after;
         self.undo.push(change);
         self.redo.clear();
+        Ok(())
+    }
+
+    /// Replace a span for an editor that keeps its own undo history (several cursors, grouped typing). Hunks,
+    /// `TextEdit`s and the disk state follow it as they follow `edit`. The Document's own undo and redo no longer
+    /// match the text afterwards, so both are emptied.
+    pub fn apply(&mut self, range: Range<usize>, replacement: &str) -> Result<()> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
+        self.check_range(&range)?;
+        self.undo.clear();
+        self.redo.clear();
+        if self.text.byte_slice(range.clone()) != replacement {
+            self.replace(range, replacement);
+        }
         Ok(())
     }
 
@@ -512,7 +544,11 @@ impl Document {
         let end = if line < self.text.len_lines() {
             // Before the LF, and before a CR that precedes it.
             let lf = self.text.line_to_byte(line) - 1;
-            if lf > start && self.text.byte(lf - 1) == b'\r' { lf - 1 } else { lf }
+            if lf > start && self.text.byte(lf - 1) == b'\r' {
+                lf - 1
+            } else {
+                lf
+            }
         } else {
             self.text.len_bytes()
         };
