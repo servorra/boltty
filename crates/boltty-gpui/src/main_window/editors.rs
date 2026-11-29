@@ -33,8 +33,6 @@ struct Attached {
     /// The pane's slot, the index of its landmarks.
     slot: u32,
     view: Entity<EditorView>,
-    /// The project (git work tree) of the file, as it was when the pane opened; None outside any.
-    project: Option<PathBuf>,
     _closed: Subscription,
 }
 
@@ -198,7 +196,7 @@ impl MainWindow {
             .editors
             .attached
             .iter()
-            .find(|attached| attached.beside == beside && self.editor_shown(attached))
+            .find(|attached| attached.beside == beside)
             .map(|attached| attached.view.clone());
         if let Some(view) = existing {
             view.update(cx, |view, cx| {
@@ -230,18 +228,19 @@ impl MainWindow {
         view.update(cx, |view, cx| opening.apply(view, cx));
         let closed = cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
             EditorEvent::Closed => this.drop_editor(view, window, cx),
-            EditorEvent::ReviewDecided { edit, accepted } => this.review_decided(edit, *accepted, cx),
+            EditorEvent::ReviewDecided { edit, accepted } => {
+                this.review_decided(edit, *accepted, cx);
+                // Answering the agent may move the keyboard to its pane; the review goes on in the editor.
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
         });
         let focus = view.read(cx).focus_handle().clone();
         window.focus(&focus, cx);
-        let project = Path::new(path)
-            .parent()
-            .and_then(boltty_state::project::project_of);
         self.editors.attached.push(Attached {
             beside,
             slot,
             view,
-            project,
             _closed: closed,
         });
         self.notice = None;
@@ -284,14 +283,9 @@ impl MainWindow {
             .collect()
     }
 
-    /// Whether an editor pane is drawn now: always with grouping off, else when its file is in the active project
-    /// (in Other, a file outside every project).
-    fn editor_shown(&self, attached: &Attached) -> bool {
-        !self.grouped() || attached.project == self.active_project_root()
-    }
-
-    /// Marks absent the landmarks of every editor pane this frame does not draw: closed since the last frame, beside
-    /// a terminal pane outside the active tab, or of another project. It runs while the window draws, before the
+    /// Marks absent the landmarks of every editor pane this frame does not draw: closed since the last frame, or
+    /// beside a terminal pane outside the active tab (an editor belongs to the pane it sits beside, and with grouping
+    /// per project to that pane's tab and project). It runs while the window draws, before the
     /// panes: the record keeps what the frame being drawn writes, and a drawn pane writes its own over it.
     pub(super) fn forget_hidden_editors(&self, cx: &gpui::App) {
         let record = self.kit.record();
@@ -305,7 +299,7 @@ impl MainWindow {
             .map(|group| group.layout.leaves())
             .unwrap_or_default();
         for attached in &self.editors.attached {
-            if !leaves.contains(&attached.beside) || !self.editor_shown(attached) {
+            if !leaves.contains(&attached.beside) {
                 let (slot, tabs) = attached.view.read(cx).slot_and_tabs();
                 crate::editor_pane::forget_landmarks(record, slot, tabs);
             }
@@ -371,7 +365,7 @@ impl MainWindow {
             .editors
             .attached
             .iter()
-            .filter(|attached| attached.beside == id && self.editor_shown(attached))
+            .filter(|attached| attached.beside == id)
             .map(|attached| {
                 div()
                     .flex()

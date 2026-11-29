@@ -2241,9 +2241,9 @@ impl SettingsWindow {
             div()
                 .absolute()
                 .left(px(-t::SPACE_12))
-                .top(px((t::TEXT_TITLE * t::INTER_LINE_SPAN - 6.0) / 2.0))
-                .size(px(6.0))
-                .rounded(px(3.0))
+                .top(px((t::TEXT_TITLE * t::INTER_LINE_SPAN - t::SETTINGS_CHANGED_DOT) / 2.0))
+                .size(px(t::SETTINGS_CHANGED_DOT))
+                .rounded(px(t::SETTINGS_CHANGED_DOT / 2.0))
                 .bg(paint(colors.ring, 1.0))
         });
         let description = div()

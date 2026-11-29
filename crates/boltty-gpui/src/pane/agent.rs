@@ -368,6 +368,14 @@ impl TerminalPane {
 
     /// Sends the prompt box's text to the agent and empties the box. During a turn the text waits in the queue
     /// and goes when the turn ends: the agent takes one prompt at a time.
+    /// Text typed into the agent's prompt box from outside the pane (only the planted fault `card-types-key` does).
+    pub fn type_into_agent_prompt(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(agent) = &mut self.agent {
+            agent.prompt.insert(text);
+            cx.notify();
+        }
+    }
+
     fn agent_send(&mut self, cx: &mut Context<Self>) {
         let at_once = self.record.faults().queued_prompt_sent_at_once();
         let Some(agent) = &mut self.agent else {
@@ -537,11 +545,13 @@ impl TerminalPane {
             window.defer(cx, move |window, cx| kit.focus_first(SCREEN, ASK_GROUP, window, cx));
         }
         // A card's button that had the keyboard goes with its card once answered: the keyboard comes back to the
-        // prompt box (Y48 A) rather than staying nowhere.
+        // prompt box (Y48 A) rather than staying nowhere. When something else has it (an editor where the change was
+        // reviewed), it stays there.
         if let Some(agent) = &mut self.agent
             && std::mem::take(&mut agent.card_went)
             && self.primary
             && !self.focus.is_focused(window)
+            && window.focused(cx).is_none()
         {
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));

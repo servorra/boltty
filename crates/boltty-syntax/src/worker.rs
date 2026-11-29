@@ -30,6 +30,8 @@ struct Parsed {
 struct State {
     /// The newest text asked for, not yet parsed.
     job: Option<(u64, Rope)>,
+    /// Under the planted fault `no-cancel`: every text asked for, parsed in turn, as a worker that never cancels does.
+    queue: std::collections::VecDeque<(u64, Rope)>,
     /// The edits since `parsed`'s text, each with the version that brought it, oldest first.
     edits: Vec<(u64, TextEdit)>,
     parsed: Option<Parsed>,
@@ -58,6 +60,7 @@ impl ParseWorker {
             lang,
             state: Mutex::new(State {
                 job: Some((0, rope)),
+                queue: std::collections::VecDeque::new(),
                 edits: Vec::new(),
                 parsed: None,
             }),
@@ -99,7 +102,11 @@ impl ParseWorker {
             shared.changed.notify_all();
             return;
         }
-        state.job = Some((version, rope));
+        if faults::on("no-cancel") {
+            state.queue.push_back((version, rope));
+        } else {
+            state.job = Some((version, rope));
+        }
         shared.latest.store(version, Ordering::Release);
         shared.changed.notify_all();
     }
@@ -268,12 +275,15 @@ fn run(shared: &Shared) {
                 if shared.stop.load(Ordering::Acquire) {
                     return;
                 }
-                if state.job.is_some() {
+                if state.job.is_some() || !state.queue.is_empty() {
                     break;
                 }
                 state = shared.changed.wait(state).unwrap();
             }
-            let (version, rope) = state.job.take().unwrap_or((0, Rope::new()));
+            let (version, rope) = match state.job.take() {
+                Some(job) => job,
+                None => state.queue.pop_front().unwrap_or((0, Rope::new())),
+            };
             let (old, applied) = edited_tree(&state, version);
             (version, rope, old, applied)
         };

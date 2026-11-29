@@ -33,6 +33,9 @@ impl MainWindow {
         if self.palette_key(chord, window, cx) {
             return true;
         }
+        if self.agent_cards_key(chord, cx) {
+            return true;
+        }
         if self.agent_picker_key(chord, window, cx) {
             return true;
         }

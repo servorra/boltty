@@ -454,12 +454,6 @@ impl MainWindow {
             .collect()
     }
 
-    /// The active project's top folder while grouping per project; None with grouping off or in Other.
-    pub(super) fn active_project_root(&self) -> Option<PathBuf> {
-        self.grouped()
-            .then(|| self.tab_project(self.workspace.active))
-            .flatten()
-    }
 
     /// The tab that choosing project `key` brings forward: the one whose focused pane was focused last (its first
     /// tab under the planted fault `switch-first-tab`); None when no tab is in that project.

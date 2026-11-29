@@ -96,6 +96,11 @@ settings plus the change.
   <compose_dictionary_dir>/usr/share/hunspell</compose_dictionary_dir>
   <compose_send_enter>false</compose_send_enter>
   <agent_pane_access>read+run</agent_pane_access>
+  <notify_needs_you>card-and-desktop</notify_needs_you>
+  <notify_done>card-and-desktop</notify_done>
+  <notify_stopped>card-and-desktop</notify_stopped>
+  <notify_card_seconds>8</notify_card_seconds>
+  <notify_corner>bottom-right</notify_corner>
   <agents>
     <agent><name>Claude Code</name><command>claude</command></agent>
     <agent><name>Codex</name><command>codex</command></agent>
@@ -155,6 +160,9 @@ settings plus the change.
 | `terminal_colors` | object | `{}` | `background`, `foreground`, `cursor`, `selection` (`#rrggbb`) and `ansi` (16 colours); the terminal's colours only, unset ones follow the theme; a colour scheme or `boltty import-colors` writes all 20; see [the terminal](terminal.md#colour-schemes) |
 | `agents` | list | Claude Code `claude`, Codex `codex`, Pi `pi` | Up to 32 `<agent>` elements, each with a `<name>` and a `<command>`: nonempty text of at most 256 bytes; the tools the [agent picker](agent-pane.md), the input's Agent mode and `boltty agent` can start. An `<agent>` may also have an `<acp_command>` (at most 4096 bytes): the command that starts the tool over the Agent Client Protocol, usually through an adapter you install; with it the tool starts in Blocks, run by the session server, and the command is split into words as a shell splits them (quotes and backslashes, nothing expanded). Boltty never installs or downloads an adapter |
 | `agent_pane_access` | string | `read+run` | `read+run` or `off`: agent access of a pane started for an agent |
+| `notify_needs_you`, `notify_done`, `notify_stopped` | string | `card-and-desktop` | How the window tells of an agent that needs you (a permission request, a hook question), is done (its turn ended, or it exited with status 0) or stopped: `card-and-desktop`, `card`, `desktop` or `nothing`. A card shows in the window's corner with the request's own answers, Open and Dismiss (and Restart on a stopped agent that can start again); a desktop notification goes out through `notify-send` only while the window is not focused, without actions, at most one per pane and kind every 10 seconds. Post-AI mode shows neither |
+| `notify_card_seconds` | integer | `8` | 2 to 60: how long a done or stopped card stays; the pointer on it holds it. A needs-you card stays until the request is answered anywhere |
+| `notify_corner` | string | `bottom-right` | `bottom-right` or `top-right`: where the cards stack, at most three, newest nearest the corner, then "+N more" |
 
 Settings load at startup and apply live when the file changes (checked every
 500 ms). Invalid edits retain the last good settings and show the error, with its line.

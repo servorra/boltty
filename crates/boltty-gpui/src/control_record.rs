@@ -281,6 +281,21 @@ pub enum Faults {
     OrderIgnored,
     GiveWayBySide,
     OrderRowLive,
+    /// The agent cards' faults (editor-plan 13.4, gate_agent_cards.py), read with [`Faults::is`].
+    CardTypesKey,
+    CardHookKeys,
+    DoneSticks,
+    Exit0Stopped,
+    CardsUncapped,
+    CardOrphan,
+    CardStealsEnter,
+    DesktopWhenFocused,
+    DesktopActions,
+    MarkupRaw,
+    CardUnmasked,
+    NoRate,
+    SettingIgnored,
+    PostaiCards,
 }
 
 impl Faults {
@@ -321,6 +336,20 @@ impl Faults {
             "order-ignored" => Self::OrderIgnored,
             "give-way-by-side" => Self::GiveWayBySide,
             "order-row-live" => Self::OrderRowLive,
+            "card-types-key" => Self::CardTypesKey,
+            "card-hook-keys" => Self::CardHookKeys,
+            "done-sticks" => Self::DoneSticks,
+            "exit0-stopped" => Self::Exit0Stopped,
+            "cards-uncapped" => Self::CardsUncapped,
+            "card-orphan" => Self::CardOrphan,
+            "card-steals-enter" => Self::CardStealsEnter,
+            "desktop-when-focused" => Self::DesktopWhenFocused,
+            "desktop-actions" => Self::DesktopActions,
+            "markup-raw" => Self::MarkupRaw,
+            "card-unmasked" => Self::CardUnmasked,
+            "no-rate" => Self::NoRate,
+            "setting-ignored" => Self::SettingIgnored,
+            "postai-cards" => Self::PostaiCards,
             "settings-button-dead" => Self::SettingsButtonDead,
             "post-ai-ignored" => Self::PostAiIgnored,
             "status-line-not-live" => Self::StatusLineNotLive,
@@ -681,6 +710,11 @@ impl Faults {
     /// Settings' "On the same side" row stays live while the panels sit on different sides.
     pub fn order_row_live(self) -> bool {
         self == Self::OrderRowLive
+    }
+
+    /// Whether the planted fault is the one named `name` (never true for an unknown name or with none planted).
+    pub fn is(self, name: &str) -> bool {
+        self != Self::None && self == Self::from_name(name)
     }
 
     /// The title bar's Settings button that draws as always but does nothing when clicked.

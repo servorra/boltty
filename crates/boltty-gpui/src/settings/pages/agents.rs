@@ -1,12 +1,75 @@
 //! Agents: what an agent started in a new pane may do, and for each agent tool whether it starts in Blocks (its
 //! `acp_command`, the Agent Client Protocol command, usually an adapter the user installs) or shows its own screen.
-//! The page only names an adapter; nothing here installs anything (Marc, Y46 A).
+//! The page only names an adapter; nothing here installs anything (Marc, Y46 A). Its Notifications group says how the
+//! window tells of agents that need you, are done or stopped.
 
 use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
-use crate::settings::{ButtonAction, PageContext, Row, row_group};
+use boltty_state::config::{NotifyCorner, NotifyWay};
+
+use crate::settings::{ButtonAction, PageContext, Row, row_group, whole_number};
+
+/// The Notifications menus' choices: each way an agent event can be told, as the menu and the file name it.
+pub const NOTIFY_CHOICES: [(&str, NotifyWay); 4] = [
+    ("Card and desktop", NotifyWay::CardAndDesktop),
+    ("Card", NotifyWay::Card),
+    ("Desktop", NotifyWay::Desktop),
+    ("Nothing", NotifyWay::Nothing),
+];
+
+/// The menu text for a way.
+fn notify_text(way: NotifyWay) -> &'static str {
+    NOTIFY_CHOICES
+        .iter()
+        .find(|(_, choice)| *choice == way)
+        .map_or("Card and desktop", |(text, _)| text)
+}
+
+/// The Notifications group (editor-plan 13.4): how each agent event is told, how long a done or stopped card stays,
+/// and the corner the cards stack in. A desktop notification goes out only while the window is not focused.
+fn notification_rows(context: &PageContext<'_>) -> Vec<Row> {
+    let config = context.config;
+    vec![
+        Row::menu(
+            "notify_needs_you",
+            "Needs you",
+            "When an agent asks for a permission or a hook question waits.",
+            notify_text(config.notify_needs_you),
+        )
+        .in_group("Notifications"),
+        Row::menu(
+            "notify_done",
+            "Done",
+            "When an agent's turn ends.",
+            notify_text(config.notify_done),
+        ),
+        Row::menu(
+            "notify_stopped",
+            "Stopped",
+            "When an agent exits with an error or is stopped.",
+            notify_text(config.notify_stopped),
+        ),
+        Row::field(
+            "notify_card_seconds",
+            "Card stays for",
+            "Seconds a done or stopped card stays, 2 to 60; the pointer on it holds it.",
+            config.notify_card_seconds.to_string(),
+            whole_number,
+        ),
+        Row::segments(
+            "notify_corner",
+            "Cards in",
+            "The corner of the window the cards stack in.",
+            &[("Bottom right", json!("bottom-right")), ("Top right", json!("top-right"))],
+            &json!(match config.notify_corner {
+                NotifyCorner::BottomRight => "bottom-right",
+                NotifyCorner::TopRight => "top-right",
+            }),
+        ),
+    ]
+}
 
 /// The settings keys of the agent tools' fields, by place in the config's list; the page shows this many tools.
 const ACP_KEYS: [&str; 16] = [
@@ -79,6 +142,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     if context.post_ai && !faults.postai_agent_tool_rows() {
         return rows;
     }
+    rows.extend(notification_rows(context));
     for (index, tool) in config.agents.iter().enumerate().take(ACP_KEYS.len()) {
         let key = ACP_KEYS[index];
         let blocks = tool.acp_command.is_some();

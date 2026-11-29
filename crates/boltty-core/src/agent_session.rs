@@ -25,6 +25,8 @@ pub(super) struct AgentSession {
     name: String,
     /// What its agent events have said, so each is said once.
     seen: Arc<Mutex<agent_events::SessionEvents>>,
+    /// agent_start's arguments, for agent_restart.
+    start: Value,
 }
 
 impl Drop for AgentSession {
@@ -94,7 +96,7 @@ impl Engine {
         let allowed: &[&str] = match op {
             "agent_start" => &["tab_id", "argv", "cwd", "name"],
             "agent_prompt" => &["tab_id", "text", "blocks"],
-            "agent_transcript" | "agent_cancel" => &["tab_id"],
+            "agent_transcript" | "agent_cancel" | "agent_restart" => &["tab_id"],
             "agent_answer" => &["tab_id", "permission_id", "option_id"],
             _ => return Err(error("unknown_operation", "unknown operation")),
         };
@@ -103,6 +105,12 @@ impl Engine {
         let lease = self.lease(&tab);
         let result = match op {
             "agent_start" => self.agent_start(&tab, args)?,
+            // The pane's last agent started again as it was (its card's Restart): the same argv, cwd and name.
+            "agent_restart" => {
+                let start = tab.agent.lock().unwrap().as_ref().map(|session| session.start.clone());
+                let start = start.ok_or_else(|| error("not_found", "the pane has had no agent"))?;
+                self.agent_start(&tab, &start)?
+            }
             "agent_prompt" => {
                 if self.post_ai() {
                     return Err(error("permission_denied", crate::POST_AI_REASON));
@@ -225,6 +233,7 @@ impl Engine {
             updates: updates.clone(),
             name,
             seen,
+            start: args.clone(),
         });
         let _ = client_cell.set(Arc::downgrade(&session));
         let (safety, tab_id, allowed) = (self.0.1.clone(), tab.id.clone(), tab.allowed.clone());

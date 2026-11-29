@@ -41,8 +41,8 @@ Expected results, fixed before the run (seconds are the longest wait):
                  proposed 2 edits in 2 files", position "Edit 1 of 2".
   R2 offered     ask-edit: within 5 s of both permissions being open the Blocks pane lists the button "Review 2
                  changes"; a click on it opens the editor (R1).
-  R3 keys        in R1's editor: Enter while the text has the keyboard inserts a line break (line 2 is "" ), the hunk
-                 stays waiting and the fake's log has no permission response; Ctrl+Z. F7: hunk 0 focused. "q" typed:
+  R3 keys        in R1's editor: Enter while the text has the keyboard inserts a line break (Ctrl+Home, Enter:
+                 line 1 is ""), the hunk stays waiting and the fake's log has no permission response; Ctrl+Z. F7: hunk 0 focused. "q" typed:
                  line 1 is "qfn main() {", the hunk still waiting and no response; Ctrl+Z, F7. Enter: hunk 0 accepted;
                  within 3 s the log has the response allow_once for e1's permission and, the agent having written
                  the file, main.rs's tab is not unsaved and its line 2 is "    beta;". F7: the editor shows
@@ -287,8 +287,9 @@ def r1_r2_r3(s):
     wrong = []
     s.win.key("ctrl+Home", "Return")
     time.sleep(0.6)
-    if s.text_line(2) != "" or (s.hunks() or [{}])[0].get("state") != "waiting" or s.responses():
-        wrong.append(f"Enter in the text: line 2 {s.text_line(2)!r}, hunk {(s.hunks() or [{}])[0].get('state')}, "
+    # Enter at line 1, column 1 puts the break before "fn main() {": line 1 is empty, as in VS Code.
+    if s.text_line(1) != "" or (s.hunks() or [{}])[0].get("state") != "waiting" or s.responses():
+        wrong.append(f"Enter in the text: line 1 {s.text_line(1)!r}, hunk {(s.hunks() or [{}])[0].get('state')}, "
                      f"responses {s.responses()}; want '', waiting, none")
     s.win.key("ctrl+z", "F7")
     if not wait(lambda: (s.hunks() or [{}])[0].get("focused") is True, 2):
@@ -341,9 +342,11 @@ def r5(s):
     s.open_review("Review 2 changes")
     text = s.line("editor-text")
     tops, left, advance = text.get("row_tops") or [], text.get("left"), text.get("advance")
-    if len(tops) < 2 or left is None or not advance:
-        raise Fail(f"editor-text has no row_tops, left or advance: {text}")
-    s.win.click_box([round(left + 6 * advance), round(tops[1]), 2, 2])
+    box, height = text.get("box"), text.get("line_height")
+    if len(tops) < 2 or left is None or not advance or not box or not height:
+        raise Fail(f"editor-text has no row_tops, left, advance, box or line_height: {text}")
+    # row_tops are device px below the landmark's own top: the click goes to the middle of row 1 (line 2).
+    s.win.click_box([round(left + 6 * advance), round(box[1] + tops[1] + height / 2), 2, 2])
     s.win.type("x")
     wrong = []
     if not wait(lambda: (s.hunks() or [{}])[0].get("state") == "stale", 2):

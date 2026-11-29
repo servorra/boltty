@@ -35,6 +35,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 mod agent_blocks;
+mod agent_cards;
 mod agent_fallback;
 mod agent_tabs;
 mod agent_picker;
@@ -253,6 +254,8 @@ pub struct MainWindow {
     tab_groups: TabGroups,
     /// Where the side panels sit (side_panels.rs).
     sides: side_panels::Sides,
+    /// The agent cards in the window's corner (agent_cards.rs).
+    agent_cards: agent_cards::AgentCards,
     config_file: Option<PathBuf>,
     side: SideTabs,
     /// The open font menu's families, in its order, the setting it writes and the family it shows checked.
@@ -440,6 +443,7 @@ impl MainWindow {
             editors: Editors::new(setup.syntax),
             tab_style: setup.tab_style,
             tab_groups: setup.tab_groups,
+            agent_cards: agent_cards::AgentCards::default(),
             sides: side_panels::Sides {
                 tabs: setup.side_tabs_side,
                 tools: setup.tools_panel_side,
@@ -1350,6 +1354,7 @@ impl Render for MainWindow {
             .child(self.hairline(Axis::Rows, scale))
             .child(body)
             .children(self.status_line(scale))
+            .children(self.agent_cards_layer(window, cx))
             .children(self.settings_layer(window, cx))
             .children(self.floating_layer(window, cx))
             .child(crate::popover::shadow_warmup())

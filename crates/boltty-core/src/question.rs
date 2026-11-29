@@ -59,9 +59,10 @@ fn valid_option(option: &str) -> bool {
 }
 
 impl Engine {
-    /// Whether a question may be asked while Post-AI mode is on: never, unless the gates plant `postai-hook-bar`.
+    /// Whether a question may be asked while Post-AI mode is on: never, unless the gates plant `postai-hook-bar` or
+    /// `postai-cards` (whose question then becomes an agent card in Post-AI).
     pub fn questions_in_post_ai(&self) -> bool {
-        crate::faults::planted("postai-hook-bar")
+        crate::faults::planted("postai-hook-bar") || crate::faults::planted("postai-cards")
     }
 
     /// Version 4 `ask`: asks the person the question `text` on pane `tab_id`, offering `options`, and returns the

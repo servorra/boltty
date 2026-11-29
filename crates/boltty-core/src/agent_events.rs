@@ -21,7 +21,8 @@ pub(super) struct AgentEvents {
 impl events::Safety {
     /// Publishes one event, masked, unless Post-AI mode is on. `extra` holds the fields of its kind.
     pub(super) fn agent_event(&self, kind: &str, tab_id: &str, agent: Option<&str>, text: &str, extra: Value) {
-        if self.post_ai.load(Ordering::Acquire) && !crate::faults::planted("postai-events") {
+        let anyway = crate::faults::planted("postai-events") || crate::faults::planted("postai-cards");
+        if self.post_ai.load(Ordering::Acquire) && !anyway {
             return;
         }
         let text = if crate::faults::planted("event-text-unmasked") {
@@ -112,7 +113,8 @@ pub(super) fn session_entry(
                     Some(code) => format!("exit code {code}"),
                     None => "killed by signal".to_owned(),
                 };
-                safety.agent_event("stopped", tab_id, Some(agent), &text, json!({"exit_code": exit}));
+                // The server keeps the agent's start, so agent_restart can run it again.
+                safety.agent_event("stopped", tab_id, Some(agent), &text, json!({"exit_code": exit, "restartable": true}));
             }
         }
         _ => {}
@@ -127,7 +129,8 @@ pub(super) fn stopped_by_key(safety: &events::Safety, seen: &Mutex<SessionEvents
     let mut seen = seen.lock().unwrap();
     if !seen.stopped_by_key {
         seen.stopped_by_key = true;
-        safety.agent_event("stopped", tab_id, Some(agent), "stopped by the stop key", json!({"exit_code": null}));
+        safety.agent_event("stopped", tab_id, Some(agent), "stopped by the stop key",
+            json!({"exit_code": null, "restartable": true}));
     }
 }
 
@@ -144,7 +147,7 @@ pub(super) fn tool_command_ended(safety: &events::Safety, tab_id: &str, agent: &
             (None, Some(signal)) => format!("killed by signal {signal}"),
             (None, None) => "stopped".to_owned(),
         };
-        safety.agent_event("stopped", tab_id, Some(agent), &text, json!({"exit_code": code}));
+        safety.agent_event("stopped", tab_id, Some(agent), &text, json!({"exit_code": code, "restartable": false}));
     }
 }
 

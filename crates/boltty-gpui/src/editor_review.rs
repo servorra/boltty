@@ -27,7 +27,8 @@ const MAX_BANDS: usize = 44;
 const DISK_POLL: Duration = Duration::from_millis(500);
 const DISK_CHANGED: &str = "The file changed on disk.";
 /// A save refused after Keep mine: it would overwrite what the other writer put there.
-pub(super) const SAVE_REFUSED: &str = "The file changed on disk: Reload to take it, or save again after Reload.";
+pub(super) const SAVE_REFUSED: &str =
+    "The file changed on disk: Reload to take it, or save again after Reload.";
 
 /// One hunk of an agent's edit, as the window gives it.
 #[derive(Clone, Debug)]
@@ -116,7 +117,11 @@ impl EditorView {
     /// The hunk proposed in its file's buffer; None when the file is not open or its lines differ from the diff.
     fn propose(&mut self, hunk: &ReviewHunk) -> Option<u64> {
         let tab = self.tabs.iter_mut().find(|tab| tab.path == hunk.path)?;
-        let (here, there) = if hunk.on_disk { (&hunk.new, &hunk.old) } else { (&hunk.old, &hunk.new) };
+        let (here, there) = if hunk.on_disk {
+            (&hunk.new, &hunk.old)
+        } else {
+            (&hunk.old, &hunk.new)
+        };
         let newline = tab.editor.text_newline();
         let rope = tab.editor.document().rope();
         if hunk.line + here.len() > rope.len_lines() {
@@ -129,12 +134,20 @@ impl EditorView {
             rope.line_to_byte(hunk.line + here.len())
         };
         let present: Vec<String> = (hunk.line..hunk.line + here.len())
-            .map(|line| rope.line(line).to_string().trim_end_matches(['\n', '\r']).to_owned())
+            .map(|line| {
+                rope.line(line)
+                    .to_string()
+                    .trim_end_matches(['\n', '\r'])
+                    .to_owned()
+            })
             .collect();
         if present != *here {
             return None;
         }
-        let replacement: String = there.iter().map(|line| format!("{line}{newline}")).collect();
+        let replacement: String = there
+            .iter()
+            .map(|line| format!("{line}{newline}"))
+            .collect();
         tab.editor.propose(start..end, &replacement).ok()
     }
 
@@ -147,14 +160,24 @@ impl EditorView {
 
     /// Where item `index` stands now: decided, or its proposal's state in the buffer.
     fn state_of(&self, index: usize) -> Decision {
-        let Some(review) = &self.review else { return Decision::Stale };
+        let Some(review) = &self.review else {
+            return Decision::Stale;
+        };
         let item = &review.items[index];
         if let Some(decided) = item.decided {
             return decided;
         }
-        let pending = self.tabs.iter().find(|tab| tab.path == item.hunk.path).and_then(|tab| {
-            tab.editor.hunks().iter().find(|hunk| Some(hunk.id) == item.proposal).map(|hunk| hunk.state)
-        });
+        let pending = self
+            .tabs
+            .iter()
+            .find(|tab| tab.path == item.hunk.path)
+            .and_then(|tab| {
+                tab.editor
+                    .hunks()
+                    .iter()
+                    .find(|hunk| Some(hunk.id) == item.proposal)
+                    .map(|hunk| hunk.state)
+            });
         match pending {
             Some(HunkState::Pending) => Decision::Waiting,
             Some(HunkState::Accepted) => Decision::Accepted,
@@ -165,8 +188,15 @@ impl EditorView {
 
     /// F7 and Shift+F7 through the hunks; Enter and Esc on the band that has the keyboard. Any other key leaves the
     /// band and goes to the text. True when the key was the review's.
-    pub(super) fn review_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(review) = &self.review else { return false };
+    pub(super) fn review_key(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(review) = &self.review else {
+            return false;
+        };
         let key = event.keystroke.key.as_str();
         let count = review.items.len();
         if key == "f7" && count > 0 {
@@ -196,14 +226,13 @@ impl EditorView {
         }
         if key == "enter" && !focused && self.faults.enter_in_text_accepts() {
             // The planted fault: Enter in the text accepts the first waiting hunk as well.
-            if let Some(first) = (0..count).find(|&index| self.state_of(index) == Decision::Waiting) {
+            if let Some(first) = (0..count).find(|&index| self.state_of(index) == Decision::Waiting)
+            {
                 self.decide(first, true, cx);
             }
             return false;
         }
-        if focused
-            && let Some(review) = &mut self.review
-        {
+        if focused && let Some(review) = &mut self.review {
             review.focused = false;
             cx.notify();
         }
@@ -221,16 +250,25 @@ impl EditorView {
         if item.decided.is_some() || (state == Decision::Stale && accepted && !stale_accepts) {
             return;
         }
-        let (path, proposal, on_disk, edit) =
-            (item.hunk.path.clone(), item.proposal, item.hunk.on_disk, item.hunk.edit.clone());
-        let decision = if accepted { Decision::Accepted } else { Decision::Rejected };
+        let (path, proposal, on_disk, edit) = (
+            item.hunk.path.clone(),
+            item.proposal,
+            item.hunk.on_disk,
+            item.hunk.edit.clone(),
+        );
+        let decision = if accepted {
+            Decision::Accepted
+        } else {
+            Decision::Rejected
+        };
         if state == Decision::Waiting
             && let Some(id) = proposal
         {
             self.show_path(&path);
             let apply = if on_disk { !accepted } else { accepted };
             if !self.tab_mut().editor.decide(id, accepted, apply) {
-                self.notice = Some("This file is read-only: the change cannot be decided here.".into());
+                self.notice =
+                    Some("This file is read-only: the change cannot be decided here.".into());
                 cx.notify();
                 return;
             }
@@ -239,10 +277,16 @@ impl EditorView {
                 let _ = self.tab_mut().editor.save();
             }
         }
-        let Some(review) = &mut self.review else { return };
+        let Some(review) = &mut self.review else {
+            return;
+        };
         review.items[index].decided = Some(decision);
-        let of_edit: Vec<Option<Decision>> =
-            review.items.iter().filter(|item| item.hunk.edit == edit).map(|item| item.decided).collect();
+        let of_edit: Vec<Option<Decision>> = review
+            .items
+            .iter()
+            .filter(|item| item.hunk.edit == edit)
+            .map(|item| item.decided)
+            .collect();
         if let Some(next) = (0..review.items.len())
             .map(|step| (index + 1 + step) % review.items.len())
             .find(|&at| review.items[at].decided.is_none())
@@ -251,8 +295,13 @@ impl EditorView {
         }
         review.focused = false;
         if of_edit.iter().all(Option::is_some) {
-            let all = of_edit.iter().all(|decided| *decided == Some(Decision::Accepted));
-            cx.emit(EditorEvent::ReviewDecided { edit, accepted: all });
+            let all = of_edit
+                .iter()
+                .all(|decided| *decided == Some(Decision::Accepted));
+            cx.emit(EditorEvent::ReviewDecided {
+                edit,
+                accepted: all,
+            });
         }
         self.changed(cx);
     }
@@ -269,12 +318,25 @@ impl EditorView {
     }
 
     /// The review bar and the active file's hunk bands, or None (their landmarks then written absent).
-    pub(super) fn review_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn review_rows(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let record = self.kit.record().clone();
         let path = self.tab().path.clone();
         let drawn = self.review.as_ref().map(|review| {
-            let states: Vec<Decision> = (0..review.items.len()).map(|index| self.state_of(index)).collect();
-            (review.agent.clone(), review.edits, review.files, review.current, review.focused, states)
+            let states: Vec<Decision> = (0..review.items.len())
+                .map(|index| self.state_of(index))
+                .collect();
+            (
+                review.agent.clone(),
+                review.edits,
+                review.files,
+                review.current,
+                review.focused,
+                states,
+            )
         });
         let Some((agent, edits, files, current, focused, states)) = drawn else {
             record.landmark_absent("editor-review-bar", self.slot);
@@ -289,7 +351,11 @@ impl EditorView {
         let mut fields = serde_json::Map::new();
         fields.insert("position".into(), json!(position_text(&states, current)));
         record.set_landmark_fields("editor-review-bar", self.slot, fields);
-        let accept_label = if stale { "Accept all others" } else { "Accept all" };
+        let accept_label = if stale {
+            "Accept all others"
+        } else {
+            "Accept all"
+        };
         let entity = cx.entity();
         let reject_all = Control::new(Kind::Button, ids, "Reject all")
             .group(Group::horizontal("editor-review-bar"))
@@ -311,7 +377,14 @@ impl EditorView {
             .font_family(crate::controls::interface_font())
             .text_size(px(BREADCRUMB_TEXT))
             .text_color(paint(self.colors.foreground, 1.0))
-            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(escaped(&text)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(escaped(&text)),
+            )
             .child(
                 div()
                     .flex_none()
@@ -320,13 +393,18 @@ impl EditorView {
             )
             .child(self.kit.build(SCREEN, reject_all, window, cx))
             .child(self.kit.build(SCREEN, accept_all, window, cx))
-            .child(edge(Edge::Bottom, t::hairline(window.scale_factor()), paint(self.colors.border, 1.0)))
+            .child(edge(
+                Edge::Bottom,
+                t::hairline(window.scale_factor()),
+                paint(self.colors.border, 1.0),
+            ))
             .child(record.landmark_with_text("editor-review-bar", self.slot, text));
         let mut column = div().flex_none().flex().flex_col().child(bar);
         let mine: Vec<usize> = {
             let review = self.review.as_ref()?;
-            let mut mine: Vec<usize> =
-                (0..review.items.len()).filter(|&index| review.items[index].hunk.path == path).collect();
+            let mut mine: Vec<usize> = (0..review.items.len())
+                .filter(|&index| review.items[index].hunk.path == path)
+                .collect();
             mine.sort_by_key(|&index| review.items[index].hunk.line);
             mine
         };
@@ -349,7 +427,10 @@ impl EditorView {
             let entity = cx.entity();
             let accept = Control::new(Kind::ButtonSmall, ids + 10 + 2 * band as u32, "Accept")
                 .group(group)
-                .enabled(state == Decision::Waiting || (state == Decision::Stale && self.faults.stale_accepts()))
+                .enabled(
+                    state == Decision::Waiting
+                        || (state == Decision::Stale && self.faults.stale_accepts()),
+                )
                 .on_click(move |_, cx| entity.update(cx, |this, cx| this.decide(index, true, cx)));
             let entity = cx.entity();
             let reject = Control::new(Kind::ButtonSmall, ids + 11 + 2 * band as u32, "Reject")
@@ -371,15 +452,35 @@ impl EditorView {
                 .gap(px(t::SPACE_8))
                 .h(px(HUNK_BAND_HEIGHT))
                 .px(px(t::SPACE_12))
-                .bg(if ring { paint(self.colors.accent, 0.18) } else { paint(self.colors.card, 1.0) })
+                .bg(if ring {
+                    paint(self.colors.accent, 0.18)
+                } else {
+                    paint(self.colors.card, 1.0)
+                })
                 .font_family(crate::controls::interface_font())
                 .text_size(px(BREADCRUMB_TEXT))
                 .text_color(paint(self.colors.foreground, 1.0))
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(escaped(&summary)))
-                .child(div().flex_none().text_color(paint(self.colors.muted_foreground, 1.0)).child(state.name()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(escaped(&summary)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(paint(self.colors.muted_foreground, 1.0))
+                        .child(state.name()),
+                )
                 .child(self.kit.build(SCREEN, reject, window, cx))
                 .child(self.kit.build(SCREEN, accept, window, cx))
-                .child(edge(Edge::Bottom, t::hairline(window.scale_factor()), paint(self.colors.border, 1.0)))
+                .child(edge(
+                    Edge::Bottom,
+                    t::hairline(window.scale_factor()),
+                    paint(self.colors.border, 1.0),
+                ))
                 .child(record.landmark("editor-hunk", at));
             column = column.child(band_row);
         }
@@ -440,15 +541,26 @@ impl EditorView {
     fn reload_tab(&mut self, index: usize) {
         let tab = &mut self.tabs[index];
         let path = tab.path.clone();
-        let options = Open { non_utf8: NonUtf8::ReadOnly };
+        let options = Open {
+            non_utf8: NonUtf8::ReadOnly,
+        };
         if tab.editor.reload(&path, options).is_err() {
             return;
         }
         tab.disk = DiskState::Same;
         tab.reopen_syntax();
-        let decided: Vec<Option<u64>> = tab.editor.hunks().iter().map(|hunk| Some(hunk.id)).collect();
+        let decided: Vec<Option<u64>> = tab
+            .editor
+            .hunks()
+            .iter()
+            .map(|hunk| Some(hunk.id))
+            .collect();
         if let Some(review) = &mut self.review {
-            for item in review.items.iter_mut().filter(|item| item.hunk.path == path && item.decided.is_none()) {
+            for item in review
+                .items
+                .iter_mut()
+                .filter(|item| item.hunk.path == path && item.decided.is_none())
+            {
                 if !decided.contains(&item.proposal) {
                     item.decided = Some(Decision::Stale);
                 }
@@ -457,10 +569,18 @@ impl EditorView {
     }
 
     /// The bar over a file that changed on disk under unsaved changes, or None.
-    pub(super) fn disk_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.tab().disk != DiskState::Changed {
+    pub(super) fn disk_bar(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // After Keep mine a refused save says why, with Reload still at hand.
+        let refused =
+            self.tab().disk == DiskState::Kept && self.notice.as_deref() == Some(SAVE_REFUSED);
+        if self.tab().disk != DiskState::Changed && !refused {
             return None;
         }
+        let text = if refused { SAVE_REFUSED } else { DISK_CHANGED };
         let ids = REVIEW_IDS + 100 * self.slot;
         let entity = cx.entity();
         let reload = Control::new(Kind::Button, ids + 2, "Reload")
@@ -483,11 +603,19 @@ impl EditorView {
                 .font_family(crate::controls::interface_font())
                 .text_size(px(BREADCRUMB_TEXT))
                 .text_color(paint(self.colors.foreground, 1.0))
-                .child(div().flex_1().min_w_0().child(DISK_CHANGED))
-                .child(self.kit.build(SCREEN, keep, window, cx))
+                .child(div().flex_1().min_w_0().child(text))
+                .children((!refused).then(|| self.kit.build(SCREEN, keep, window, cx)))
                 .child(self.kit.build(SCREEN, reload, window, cx))
-                .child(edge(Edge::Bottom, t::hairline(window.scale_factor()), paint(self.colors.border, 1.0)))
-                .child(self.kit.record().landmark_with_text("editor-notice", self.slot, DISK_CHANGED.to_owned()))
+                .child(edge(
+                    Edge::Bottom,
+                    t::hairline(window.scale_factor()),
+                    paint(self.colors.border, 1.0),
+                ))
+                .child(self.kit.record().landmark_with_text(
+                    "editor-notice",
+                    self.slot,
+                    text.to_owned(),
+                ))
                 .into_any_element(),
         )
     }

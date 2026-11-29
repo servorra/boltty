@@ -64,7 +64,8 @@ Expected results, fixed before the run (seconds are the longest wait):
   N9 rate             window unfocused, one agent asking 20 permissions 100 ms apart: 5 s after the first, 1
                       notify-send call and exactly one event-card for that pane.
   N10 per event       notify_done "nothing": a done turn gives no card and no call (window unfocused).
-                      notify_stopped "card": crash gives a card and no call (unfocused). notify_needs_you "desktop",
+                      notify_stopped "card" (and notify_needs_you "card", since crash asks a permission first): crash
+                      gives a stopped card and no call (unfocused). notify_needs_you "desktop",
                       unfocused: ask-run gives one call and no card. notify_card_seconds 3: a done card is present at
                       1.5 s and gone by 4.5 s.
   N11 Post-AI         a window with post_ai true, unfocused: the hook asked in a pane is refused, agent_events stays
@@ -545,9 +546,11 @@ def n5(s, wrong):
     _, log = s.start_agent("ask-run", "claude")
     if wait(lambda: s.card("needs_you"), 5) is None:
         raise Fail("no needs_you card within 5 s")
-    box = (s.latest("agent-prompt").get(0) or {}).get("box")
+    # The card comes with the event at once; the pane's Blocks view with the window's next look at the server.
+    prompt = wait(lambda: (s.latest("agent-prompt").get(0) or {}).get("box"), 3)
+    box = prompt or None
     if not box or not any(box):
-        raise Fail("no agent-prompt box to type in")
+        raise Fail("no agent-prompt box to type in within 3 s")
     s.click({"box": box})
     s.win.type("next")
     s.win.key("Return")
@@ -709,7 +712,9 @@ def n10(wrong):
             wrong.append("notify_card_seconds 3: the card is still there at 4.5 s")
 
     story(done_nothing, notify_done="nothing")(wrong)
-    story(stopped_card, notify_stopped="card")(wrong)
+    # The crash scenario asks a permission before it stops: its needs-you event stays off the desktop too, so only
+    # the stopped event's setting is tested.
+    story(stopped_card, notify_stopped="card", notify_needs_you="card")(wrong)
     story(needs_desktop, notify_needs_you="desktop")(wrong)
     story(three_seconds, notify_card_seconds=3)(wrong)
 

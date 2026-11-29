@@ -102,6 +102,17 @@ popover object while it is open.
   the field's right end, with `"text"`: `""`, `No matches`, `1 match` or `N matches`; `[0,0,0,0]` while closed).
 - Frame: `{"record":"frame","n":N}` is allowed and ignored.
 
+## Agent cards (`scripts/agent-view/gate_agent_cards.py`)
+
+- `event-card`, one per card drawn, `index` its place from the corner (0 nearest it), with the fields `kind`
+  (`needs_you`, `done` or `stopped`), `title` ("claude needs you", "pi is done", "codex stopped, exit code 1"),
+  `text` (the request's title, the turn's last line or the exit reason, masked), `agent`, `project`, `pane` (the tab
+  id), `event` (the agent_events id) and `remaining_ms` (the time left before it leaves; null for needs_you).
+- Each card's buttons on the `main-window` screen, kind `button`, group `event-card:<event>`: the request's options as
+  the Blocks card and the question bar label them, then "Open" and "Dismiss", and "Restart" on a stopped card whose
+  event says `restartable` (an ACP agent the server can start again with `agent_restart`).
+- `event-cards-more`: the "+N more" pill, `text` "+N more"; absent while three or fewer cards wait.
+
 ## Side panels (`scripts/side-tabs/gate_side_panels.py`)
 
 `side-tabs` and `tools-panel` are the panels' boxes wherever they sit (`tools-panel` absent while it is put away or
@@ -131,8 +142,9 @@ A project is the git work tree of a tab's focused pane's folder, keyed by its to
 - `files-root` (index 0, on the tools panel's Files title) has `"text"` the tree's root as shown (`~/...`): the
   active project's top folder, or with `tab_groups` none (or in Other) the focused pane's folder; absent while
   Files shows nothing.
-- `editor-tab` and the other editor pane landmarks are drawn only for the active project's files; the others are
-  written with box `[0,0,0,0]`.
+- `editor-tab` and the other editor pane landmarks are drawn only for editors beside a pane of the active tab (an
+  editor belongs to the pane it opened beside, so to that pane's tab and project, whatever the file's own
+  repository); the others are written with box `[0,0,0,0]`.
 
 ## Checked by the gates
 

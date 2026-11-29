@@ -63,6 +63,18 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Reviewing an agent's change in the editor: "Review N changes" in the agent's pane opens its files with a review bar
+  and one band per hunk (Accept, Reject; F7 and Shift+F7 between them, Enter and Esc on a focused band). A decided
+  edit answers the agent's permission (allow once when all its hunks were accepted, reject once otherwise); nothing
+  is written until you save. A file that changes on disk reloads when it has no unsaved changes, and otherwise asks
+  Reload or Keep mine; a save after Keep mine is refused.
+- Agent cards: when an agent needs you, is done or stopped, a card shows in the window's corner (bottom right, or top
+  right), at most three and then "+N more". A needs-you card carries the request's own answers, which go through the
+  same paths as the Blocks card and the question bar, never typed keys, and it goes as soon as the request is answered
+  anywhere; done and stopped cards leave after 8 seconds, held while the pointer is on them. While the window is not
+  focused a desktop notification goes out too, without actions, its text masked and escaped, at most one per pane and
+  kind every 10 seconds. Settings > Agents' Notifications rows choose card, desktop, both or nothing for each. Post-AI
+  mode shows none of it.
 - A Ligatures setting (`font_ligatures`, off by default, Settings > Appearance): `->` and `!=` drawn as one glyph in
   fonts that have them, each character still in its own cell. The font menu lists the six bundled coding fonts.
 - Side panels on either side: the side tabs and the tools panel each sit on the window's left or right

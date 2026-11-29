@@ -194,10 +194,23 @@ pub fn send_program_notification(title: &str, body: &str) {
     desktop_notice(title.to_owned(), body.to_owned());
 }
 
+/// The desktop notification for an agent card (needs you, done, stopped), sent by the window while it is not
+/// focused. The caller passes masked text with its markup already escaped; the notification has no actions, answers
+/// are given in the window (the planted fault `desktop-actions` adds one).
+pub fn send_agent_notification(summary: &str, body: &str, with_action: bool) {
+    let action = with_action.then(|| "--action=open=Open".to_owned());
+    desktop_notice_with(summary.to_owned(), body.to_owned(), action);
+}
+
 /// Runs `notify-send`. At most eight helpers run concurrently; excess notifications are dropped. Spawning and
 /// waiting happen off the caller's thread. Helpers get two seconds before being killed and reaped; missing
 /// helpers/session buses are nonfatal. "--" ends the options, so a text starting with "-" is never one.
 fn desktop_notice(summary: String, body: String) {
+    desktop_notice_with(summary, body, None);
+}
+
+/// `desktop_notice`, with an extra option before "--" when one is given.
+fn desktop_notice_with(summary: String, body: String, option: Option<String>) {
     if NOTIFICATION_WORKERS
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
             (n < 8).then_some(n + 1)
@@ -213,6 +226,7 @@ fn desktop_notice(summary: String, body: String) {
             let _slot = slot;
             let Ok(mut child) = HelperCommand::new("notify-send")
                 .arg("--app-name=Boltty")
+                .args(option)
                 .arg("--")
                 .arg(summary)
                 .arg(body)

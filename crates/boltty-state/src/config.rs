@@ -74,6 +74,15 @@ pub struct Config {
     pub agents: Vec<AgentTool>,
     /// Whether a pane started for an agent gets agent access (read + run) or none.
     pub agent_pane_access: bool,
+    /// How the window tells of an agent that needs you, is done, or stopped: a card, a desktop notification
+    /// (only while the window is not focused), both, or nothing.
+    pub notify_needs_you: NotifyWay,
+    pub notify_done: NotifyWay,
+    pub notify_stopped: NotifyWay,
+    /// How long a done or stopped card stays, in seconds (2 to 60).
+    pub notify_card_seconds: u32,
+    /// The window corner the agent cards stack in.
+    pub notify_corner: NotifyCorner,
     /// AI help's models and settings (docs/config.md, "AI help").
     pub ai: crate::ai_config::AiConfig,
     /// The code editor's `editor_*` keys.
@@ -116,6 +125,31 @@ pub enum ToolsSide { #[default] Auto, Left, Right }
 /// Which panel sits at the window's edge when the side tabs and the tools panel share a side.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PanelOrder { #[default] TabsOutside, ToolsOutside }
+/// How an agent event is told: a card in the window, a desktop notification, both, or neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyWay { #[default] CardAndDesktop, Card, Desktop, Nothing }
+impl NotifyWay {
+    /// Whether the window draws a card for the event.
+    pub fn card(self) -> bool {
+        matches!(self, NotifyWay::CardAndDesktop | NotifyWay::Card)
+    }
+    /// Whether the event may become a desktop notification (while the window is not focused).
+    pub fn desktop(self) -> bool {
+        matches!(self, NotifyWay::CardAndDesktop | NotifyWay::Desktop)
+    }
+    /// The value as the settings file spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            NotifyWay::CardAndDesktop => "card-and-desktop",
+            NotifyWay::Card => "card",
+            NotifyWay::Desktop => "desktop",
+            NotifyWay::Nothing => "nothing",
+        }
+    }
+}
+/// The window corner the agent cards stack in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyCorner { #[default] BottomRight, TopRight }
 /// The message for a `tools_panel_side` value other than the three it takes; the panel then stays where Auto puts it.
 pub const TOOLS_PANEL_SIDE_ERROR: &str = "tools_panel_side must be \"left\", \"right\" or \"auto\"";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -312,6 +346,11 @@ impl Default for Config {
             cursor_blink_timeout_s: 10,
             agents: default_agents(),
             agent_pane_access: true,
+            notify_needs_you: NotifyWay::CardAndDesktop,
+            notify_done: NotifyWay::CardAndDesktop,
+            notify_stopped: NotifyWay::CardAndDesktop,
+            notify_card_seconds: 8,
+            notify_corner: NotifyCorner::BottomRight,
             new_window_panes: 1,
             ai: crate::ai_config::AiConfig::default(),
             editor: EditorSettings::default(),
@@ -746,6 +785,38 @@ impl Config {
                         _ => return Err("agent_pane_access must be \"read+run\" or \"off\"".into()),
                     };
                 }
+                "notify_needs_you" | "notify_done" | "notify_stopped" => {
+                    let way = match value.as_str() {
+                        Some("card-and-desktop") => NotifyWay::CardAndDesktop,
+                        Some("card") => NotifyWay::Card,
+                        Some("desktop") => NotifyWay::Desktop,
+                        Some("nothing") => NotifyWay::Nothing,
+                        _ => {
+                            return Err(format!(
+                                "{key} must be \"card-and-desktop\", \"card\", \"desktop\" or \"nothing\""
+                            ));
+                        }
+                    };
+                    match key.as_str() {
+                        "notify_needs_you" => config.notify_needs_you = way,
+                        "notify_done" => config.notify_done = way,
+                        _ => config.notify_stopped = way,
+                    }
+                }
+                "notify_card_seconds" => {
+                    config.notify_card_seconds = value
+                        .as_u64()
+                        .filter(|seconds| (2..=60).contains(seconds))
+                        .ok_or("notify_card_seconds must be a whole number of seconds from 2 to 60")?
+                        as u32;
+                }
+                "notify_corner" => {
+                    config.notify_corner = match value.as_str() {
+                        Some("bottom-right") => NotifyCorner::BottomRight,
+                        Some("top-right") => NotifyCorner::TopRight,
+                        _ => return Err("notify_corner must be \"bottom-right\" or \"top-right\"".into()),
+                    };
+                }
                 "new_window_panes" => {
                     config.new_window_panes = value.as_u64().filter(|n| (1..=2).contains(n))
                         .ok_or("new_window_panes must be 1 or 2")? as u8;
@@ -840,6 +911,8 @@ const fn setting(key: &'static str, default: DefaultValue, range: Range) -> Sett
 }
 
 const ON_OFF: Range = Range::Choices(&["on", "off"]);
+/// The ways an agent event can be told, as the settings file spells them.
+const NOTIFY_WAYS: &[&str] = &["card-and-desktop", "card", "desktop", "nothing"];
 
 /// Boltty's default for every setting Settings shows, in the order of its pages. Settings' rows, Reset and
 /// `boltty-gpui --print-defaults` read this one table; a unit check holds it equal to what the parser gives for a
@@ -914,6 +987,11 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("lsp_idle_stop_s", Whole(60), Range::Whole(5, 3600)),
         // Agents
         setting("agent_pane_access", Text("read+run"), Choices(&["read+run", "off"])),
+        setting("notify_needs_you", Text("card-and-desktop"), Choices(NOTIFY_WAYS)),
+        setting("notify_done", Text("card-and-desktop"), Choices(NOTIFY_WAYS)),
+        setting("notify_stopped", Text("card-and-desktop"), Choices(NOTIFY_WAYS)),
+        setting("notify_card_seconds", Whole(8), Range::Whole(2, 60)),
+        setting("notify_corner", Text("bottom-right"), Choices(&["bottom-right", "top-right"])),
         // AI help
         setting("ai_send_shell_folder", Bool(true), Free),
         setting("ai_context_lines", Whole(50), Range::Whole(0, 2000)),

@@ -143,7 +143,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.14","executable":"64768:1234567"},"row_delta":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.15","executable":"64768:1234567"},"row_delta":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -376,6 +376,8 @@ the number of the last one returned. With none yet it waits up to `timeout_ms` (
 - `done`: an ACP turn ended (text the last line of its message), an ACP agent exited with status 0, or an agent
   tool's command (the first started in a pane after `agent_tool_set`) ended with status 0; `exit_code`.
 - `stopped`: an agent exited otherwise, was killed, or the stop key ended its turn; `exit_code`.
+
+A `stopped` event also says `restartable`: true for an ACP agent, which the owner's `agent_restart {tab_id}` starts again with its `agent_start` arguments (argv, cwd, name), false for an agent tool pane.
 
 `agent` is agent_start's optional `name`, else the agent program's file name; for a hook question or an agent tool
 pane, the pane's `agent_tool_set` name. Post-AI mode publishes none.

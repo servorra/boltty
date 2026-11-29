@@ -130,6 +130,8 @@ pub const SWITCH_CONTROL_WIDTH: f32 = 40.0;
 
 /// The help panel's column beside the panes (AI help mockup, 2026-11-27: a command fits on two or three lines).
 pub const HELP_PANEL_WIDTH: f32 = 360.0;
+/// An agent card (needs you, done, stopped) in the window's corner (editor-plan 13.4, the mockup's screen 9).
+pub const AGENT_CARD_WIDTH: f32 = 360.0;
 /// The side column (tools panel, side tabs).
 pub const SIDE_COLUMN_WIDTH: f32 = 236.0;
 /// The side column folded into a rail of icons: a row's icon with the column's padding and some room around it
@@ -255,6 +257,8 @@ pub const SETTINGS_TITLE_SIZE: f32 = 16.0;
 pub const SETTINGS_ROW_MIN_HEIGHT: f32 = 64.0;
 pub const SETTINGS_ROW_PADDING_Y: f32 = 14.0;
 pub const SETTINGS_CONTROL_GAP: f32 = SPACE_24;
+/// The dot before a changed setting's title (editor-plan.md 13.1): a circle in the focus ring's colour.
+pub const SETTINGS_CHANGED_DOT: f32 = 6.0;
 /// Between a row's title and its description.
 pub const SETTINGS_TITLE_GAP: f32 = 3.0;
 /// A group's label: the room above it (after the previous group) and under it.

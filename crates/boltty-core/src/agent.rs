@@ -199,7 +199,7 @@ impl Engine {
     pub fn agent_request(&self, op: &str, args: &Value, trusted: bool) -> Result<Value, CoreError> {
         self.check_agent_mode(trusted)?;
         let owner_only = matches!(op, "audit" | "revoke_all" | "resume_agents" | "post_ai"
-            | "agent_start" | "agent_prompt" | "agent_cancel")
+            | "agent_start" | "agent_prompt" | "agent_cancel" | "agent_restart")
             || (op == "agent_events" && !crate::faults::planted("events-any-client"))
             || (op == "agent_answer" && !crate::faults::planted("answer-any-client"));
         if owner_only && !trusted {

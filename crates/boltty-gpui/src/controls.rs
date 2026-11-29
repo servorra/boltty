@@ -44,7 +44,7 @@ impl Render for Tip {
             .px(px(t::SPACE_8))
             .py(px(t::SPACE_4))
             .rounded(px(t::RADIUS_SMALL))
-            .border(px(1.0))
+            .border(px(t::BORDER_WIDTH))
             .border_color(paint(edge, 1.0))
             .bg(paint(background, 1.0))
             .text_color(paint(foreground, 1.0))

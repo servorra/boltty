@@ -1,7 +1,8 @@
 //! Settings' model menu: an AI help model choice's button opens it under itself, in the window's popover over
 //! Settings. It lists the user's models, and for Ask and the help panel first "Same as default"; the arrows move the
 //! selection, and Enter or a click writes the choice (Same as default takes the key out of the file). General's Tools
-//! panel row opens the same menu with the panel's places: Auto, Left and Right.
+//! panel row opens the same menu with the panel's places: Auto, Left and Right; Settings > Agents' Notifications rows
+//! open it with the ways an agent event can be told.
 
 use boltty_state::keys::Chord;
 use boltty_state::list_selection::ListKey;
@@ -57,6 +58,18 @@ impl MainWindow {
                 .map(|(label, value)| ((*label).to_owned(), Some((*value).to_owned())))
                 .collect();
             (Some(now.to_owned()), choices)
+        } else if let Some(now) = match key {
+            "notify_needs_you" => Some(config.notify_needs_you),
+            "notify_done" => Some(config.notify_done),
+            "notify_stopped" => Some(config.notify_stopped),
+            _ => None,
+        } {
+            // Settings > Agents' Notifications rows: how each agent event is told.
+            let choices = settings::pages::agents::NOTIFY_CHOICES
+                .iter()
+                .map(|(label, way)| ((*label).to_owned(), Some(way.name().to_owned())))
+                .collect();
+            (Some(now.name().to_owned()), choices)
         } else {
             let chosen = match key {
                 "ai_default" => ai.default.clone(),

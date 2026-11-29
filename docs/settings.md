@@ -63,7 +63,7 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   colours (Down and Up preview one in the terminal, Enter or a click keeps it, Escape puts the saved
   colours back). See [colour schemes](terminal.md#colour-schemes).
 - **Editor:** the compose editor's spelling **Dictionary**, **Dictionary folder**, and **Enter after send**.
-- **Agents:** **New agent panes** Read + run | Off (`agent_pane_access`); the agent tools (`agents`), one row
+- **Agents:** **New agent panes** Read + run | Off (`agent_pane_access`); **Notifications** (not in Post-AI mode): **Needs you**, **Done** and **Stopped** each a menu of Card and desktop, Card, Desktop and Nothing (`notify_needs_you`, `notify_done`, `notify_stopped`), **Card stays for** seconds (`notify_card_seconds`) and **Cards in** Bottom right | Top right (`notify_corner`); the agent tools (`agents`), one row
   each with **Remove**, and **Add agent** (type the name, Tab, the command, Enter); then masking status,
   stop/resume actions and named per-pane access switches. Resume permits new agents but does not restore
   revoked pane permissions.
