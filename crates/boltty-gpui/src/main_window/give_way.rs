@@ -128,6 +128,16 @@ impl MainWindow {
             cell,
         };
         self.give_way = give_way(&group.layout, &room);
+        // The planted fault `give-way-by-side` lets only the panels on the left give way.
+        if self.kit.record().faults().give_way_by_side() {
+            let right = Some(boltty_state::config::PanelSide::Right);
+            if self.side_of(super::side_panels::Panel::Tools) == right {
+                self.give_way.tools_hidden = false;
+            }
+            if self.side_of(super::side_panels::Panel::Tabs) == right {
+                self.give_way.side_folded = false;
+            }
+        }
     }
 }
 

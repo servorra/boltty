@@ -12,7 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use boltty::config::{Config, StartupOverrides, TabGroups, TabStyle};
+use boltty::config::{
+    Config, PanelOrder, PanelSide, StartupOverrides, TabGroups, TabStyle, ToolsSide,
+};
 use boltty_api::Client;
 use boltty_core::{
     Workspace,
@@ -52,8 +54,10 @@ mod model_menu;
 mod path_open;
 mod project_switcher;
 mod reset_confirm;
+mod review;
 mod pane_focus;
 mod settings_window;
+mod side_panels;
 mod side_tabs;
 #[cfg(feature = "test-popover")]
 mod test_popover;
@@ -155,6 +159,10 @@ pub struct WindowSetup {
     /// Tabs across the title bar or down the side column, and how the side column groups them.
     pub tab_style: TabStyle,
     pub tab_groups: TabGroups,
+    /// The edges the side tabs and the tools panel sit on, and which is at the edge when they share one.
+    pub side_tabs_side: PanelSide,
+    pub tools_panel_side: ToolsSide,
+    pub side_panel_order: PanelOrder,
     /// The settings file the window was started with, where the palette's tab switch saves `tab_style`.
     pub config_file: Option<PathBuf>,
 }
@@ -243,6 +251,8 @@ pub struct MainWindow {
     editors: Editors,
     tab_style: TabStyle,
     tab_groups: TabGroups,
+    /// Where the side panels sit (side_panels.rs).
+    sides: side_panels::Sides,
     config_file: Option<PathBuf>,
     side: SideTabs,
     /// The open font menu's families, in its order, the setting it writes and the family it shows checked.
@@ -430,6 +440,11 @@ impl MainWindow {
             editors: Editors::new(setup.syntax),
             tab_style: setup.tab_style,
             tab_groups: setup.tab_groups,
+            sides: side_panels::Sides {
+                tabs: setup.side_tabs_side,
+                tools: setup.tools_panel_side,
+                order: setup.side_panel_order,
+            },
             config_file: setup.config_file,
             side: SideTabs::new(cx.focus_handle()),
             font_families: Vec::new(),
@@ -565,7 +580,7 @@ impl MainWindow {
         let events = cx.subscribe_in(
             &pane,
             window,
-            move |this, _, event, window, cx| match event {
+            move |this, pane, event, window, cx| match event {
                 PaneEvent::Finished => this.pane_finished(&tab, window, cx),
                 PaneEvent::Menu(at) => this.open_pane_menu(&tab, *at, window, cx),
                 // A key answered the pane's bell or notification: the side tab's "needs you" goes.
@@ -579,8 +594,7 @@ impl MainWindow {
                 PaneEvent::AskAbout { block, command, exit } => {
                     this.ask_about(&tab, block.clone(), command.clone(), *exit, window, cx)
                 }
-                // The editor's review of the agent's edits (step R) opens here once it is built.
-                PaneEvent::Review => {}
+                PaneEvent::Review => this.open_review(pane, window, cx),
                 PaneEvent::OpenPath(link) => this.open_path_link(&tab, link.clone(), window, cx),
             },
         );
@@ -969,21 +983,9 @@ impl MainWindow {
             .px(px(t::SPACE_8))
             .overflow_hidden();
         let this = cx.entity();
-        let toggler = this.clone();
-        // With side tabs the first button folds and unfolds their column; the tools panel keeps its shortcut and
-        // its palette command.
-        let toggle = if self.vertical() {
-            Control::new(Kind::IconButton, TOOLS_TOGGLE_ID, "Side tabs")
-                .icon(Icon::Sidebar)
-                .checked(!self.side.folded)
-                .on_click(move |_, cx| toggler.update(cx, Self::toggle_side_fold))
-        } else {
-            Control::new(Kind::IconButton, TOOLS_TOGGLE_ID, "Tools panel")
-                .icon(Icon::Sidebar)
-                .checked(self.tools.open)
-                .on_click(move |_, cx| toggler.update(cx, Self::toggle_tools))
-        };
-        bar = bar.child(self.kit.build(SCREEN, toggle, window, cx));
+        // Each side panel's toggle sits on that panel's side of the bar (side_panels.rs).
+        let right_toggles = self.panel_toggles(PanelSide::Right, window, cx);
+        bar = bar.children(self.panel_toggles(PanelSide::Left, window, cx));
         bar = bar.children(self.project_button(window, cx));
         if self.vertical() {
             for index in 0..self.workspace.groups.len() {
@@ -998,6 +1000,7 @@ impl MainWindow {
                 .child(self.search_box(window, cx))
                 .children(self.help_button(window, cx))
                 .child(self.settings_button(window, cx))
+                .children(right_toggles)
                 .child(self.kit.record().landmark("title-bar", 0))
                 .into_any_element();
         }
@@ -1062,6 +1065,7 @@ impl MainWindow {
             .child(self.search_box(window, cx))
             .children(self.help_button(window, cx))
             .child(self.settings_button(window, cx))
+            .children(right_toggles)
             .child(self.kit.record().landmark("title-bar", 0))
             .into_any_element()
     }
@@ -1331,48 +1335,8 @@ impl Render for MainWindow {
         self.update_give_way(f32::from(window.viewport_size().width), scale, cx);
         self.side_tabs_frame(cx);
         let title_bar = self.title_bar(window, cx);
-        let record = self.kit.record().clone();
-        let vertical = self.vertical();
-        let mut body = div().flex().flex_1().min_h_0();
-        let mut animate = false;
-        if vertical {
-            let (column, moving) = self.side_column(window, cx);
-            animate = moving;
-            body = body
-                .child(column)
-                .child(self.hairline(Axis::Columns, scale));
-        } else {
-            record.landmark_absent("side-tabs", 0);
-        }
-        // The tools panel: on the left with top tabs, on the right while the side tabs hold the left.
-        let tools = self.tools_panel(window, cx).map(|panel| {
-            div()
-                .relative()
-                .flex()
-                .flex_none()
-                .child(panel)
-                .child(record.landmark("tools-panel", 0))
-        });
-        if tools.is_none() {
-            record.landmark_absent("tools-panel", 0);
-        }
-        // The help panel: a column of its own right of the panes, before a tools panel on the right.
-        let help = self.help_column(window, cx).map(|panel| (self.hairline(Axis::Columns, scale), panel));
-        let panes = self.panes_area(scale, window, cx);
-        let panes = div().flex().flex_1().min_w_0().min_h_0().child(panes).children(help.map(|(line, panel)| {
-            div().flex().flex_none().h_full().child(line).child(panel)
-        }));
-        body = match tools {
-            Some(tools) if vertical => body
-                .child(panes)
-                .child(self.hairline(Axis::Columns, scale))
-                .child(tools),
-            Some(tools) => body
-                .child(tools)
-                .child(self.hairline(Axis::Columns, scale))
-                .child(panes),
-            None => body.child(panes),
-        };
+        // The side tabs and the tools panel on their sides around the panes and the help column (side_panels.rs).
+        let (body, animate) = self.side_panels_body(scale, window, cx);
         self.side_schedule(animate, window, cx);
         div()
             .size_full()

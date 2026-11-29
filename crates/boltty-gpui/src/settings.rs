@@ -2373,16 +2373,22 @@ impl SettingsWindow {
                     .rounded(px(t::SETTINGS_PILL_RADIUS))
                     .bg(paint(colors.muted, t::SWITCHER_FILL_OPACITY));
                 let group = Group::horizontal(row_group(row.key));
+                // A locked row's segments are drawn disabled and take no click (General's "On the same side" while
+                // the panels sit apart).
+                let enabled = row.enabled;
                 for (place, (text, value)) in options.iter().enumerate() {
                     let host = Rc::clone(host);
                     let changes = row.changes(value.clone());
                     let option_id = FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32 + place as u32;
                     let segment = Control::new(Kind::Segment, option_id, text.clone())
                         .checked(*chosen == Some(place))
+                        .enabled(enabled)
                         .group(group)
                         .scrolls()
                         .on_click(move |window, cx| {
-                            host(Request::Store(changes.clone()), window, cx);
+                            if enabled {
+                                host(Request::Store(changes.clone()), window, cx);
+                            }
                         });
                     tray = tray.child(kit.build(SCREEN, segment, window, cx));
                 }

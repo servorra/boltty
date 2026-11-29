@@ -261,6 +261,84 @@ impl Editor {
         Ok(())
     }
 
+    // ----- review of an agent's change -----
+
+    /// Proposes `replacement` for the bytes `range` of the text as it is now, as a hunk under review: nothing in the
+    /// text, the selections or the file changes. The hunk's range follows later edits, and one that overlaps it makes
+    /// the hunk stale.
+    pub fn propose(&mut self, range: Range<usize>, replacement: &str) -> boltty_edit::Result<u64> {
+        self.drain_edits();
+        self.doc.propose(range, replacement)
+    }
+
+    /// The hunks under review, in the order they were proposed, with their states.
+    pub fn hunks(&self) -> &[boltty_edit::Hunk] {
+        self.doc.hunks()
+    }
+
+    /// Decides pending hunk `id`: accepted or rejected. With `apply` its replacement goes into the text as one undo
+    /// step, the cursor after it; without, the text stays. False when the hunk is not pending or the file is
+    /// read-only, and then nothing is decided.
+    pub fn decide(&mut self, id: u64, accepted: bool, apply: bool) -> bool {
+        if self.doc.read_only() {
+            return false;
+        }
+        let Some(hunk) = self
+            .doc
+            .hunks()
+            .iter()
+            .find(|hunk| hunk.id == id && hunk.state == boltty_edit::HunkState::Pending)
+            .cloned()
+        else {
+            return false;
+        };
+        let rope = self.doc.rope();
+        if hunk.range.end > rope.len_bytes() {
+            return false;
+        }
+        let start = rope.byte_to_char(hunk.range.start);
+        let end = rope.byte_to_char(hunk.range.end);
+        if self.doc.settle(id, accepted).is_err() {
+            return false;
+        }
+        if apply {
+            let caret = start + hunk.replacement.chars().count();
+            self.typing = None;
+            self.commit(
+                vec![Edit {
+                    range: start..end,
+                    text: hunk.replacement,
+                }],
+                vec![Sel::cursor(caret)],
+                Kind::Other,
+            );
+        }
+        true
+    }
+
+    /// Whether the file on disk changed since it was opened or saved (the check is latched: true until a reload).
+    pub fn disk_changed(&mut self) -> bool {
+        self.doc.refresh().map_or(true, |same| !same)
+    }
+
+    /// Reads the file at `path` again with `options`, as if just opened: the text, a clean state, no undo history,
+    /// no hunks, the cursor kept where it was (clamped to the new text).
+    pub fn reload(&mut self, path: impl AsRef<Path>, options: Open) -> boltty_edit::Result<()> {
+        let doc = Document::open_with(path, options)?;
+        let cursor = self.primary().min(doc.rope().len_chars());
+        let read_only = self.doc.read_only();
+        let mut fresh = Self::with_document(doc, self.language, self.clock.clone());
+        fresh.options = self.options.clone();
+        fresh.view_lines = self.view_lines;
+        fresh.clip = std::mem::take(&mut self.clip);
+        if read_only {
+            fresh.doc.set_read_only();
+        }
+        fresh.sels = vec![Sel::cursor(cursor)];
+        *self = fresh;
+        Ok(())
+    }
+
     /// Whether the text differs from the file as last saved (or opened): undoing back to it counts as no change.
     pub fn dirty(&self) -> bool {
         self.state() != self.saved

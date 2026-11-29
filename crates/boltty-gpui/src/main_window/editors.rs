@@ -47,6 +47,8 @@ pub(super) struct Editors {
     pub(super) refused: Option<String>,
     /// Panes closed since the last frame, (slot, tabs): the next frame marks their landmarks absent.
     closed: std::cell::RefCell<Vec<(u32, u32)>>,
+    /// The agent's change under review in an editor pane, and whose it is.
+    pub(super) review: Option<super::review::Link>,
 }
 
 /// How a file is opened: as a preview tab, at a place, read-only for being outside the project.
@@ -81,6 +83,7 @@ impl Editors {
             syntax,
             refused: None,
             closed: std::cell::RefCell::default(),
+            review: None,
         }
     }
 }
@@ -106,6 +109,21 @@ impl MainWindow {
     }
 
     /// Opens a file in a lasting tab of the editor pane beside the focused terminal pane and gives it the keyboard.
+    /// The editor pane that has `path` open in a tab.
+    pub(super) fn editor_for(&self, path: &str, cx: &gpui::App) -> Option<Entity<EditorView>> {
+        let path = Path::new(path);
+        self.editors
+            .attached
+            .iter()
+            .find(|attached| attached.view.read(cx).paths().iter().any(|open| open == path))
+            .map(|attached| attached.view.clone())
+    }
+
+    /// Every editor pane of the window.
+    pub(super) fn editor_views(&self) -> Vec<Entity<EditorView>> {
+        self.editors.attached.iter().map(|attached| attached.view.clone()).collect()
+    }
+
     pub(super) fn open_editor(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_editor_with(Path::new(path), Opening::default(), window, cx);
     }
@@ -212,6 +230,7 @@ impl MainWindow {
         view.update(cx, |view, cx| opening.apply(view, cx));
         let closed = cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
             EditorEvent::Closed => this.drop_editor(view, window, cx),
+            EditorEvent::ReviewDecided { edit, accepted } => this.review_decided(edit, *accepted, cx),
         });
         let focus = view.read(cx).focus_handle().clone();
         window.focus(&focus, cx);

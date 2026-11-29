@@ -116,7 +116,13 @@ const DARK_GUTTER_MIX: f32 = 0.434;
 pub enum EditorEvent {
     /// The pane may close: it has no unsaved changes (or Close was forced by a planted fault).
     Closed,
+    /// Every hunk of an agent's edit under review is decided; `accepted` when all were accepted.
+    ReviewDecided { edit: String, accepted: bool },
 }
+
+#[path = "editor_review.rs"]
+mod review;
+pub use review::ReviewHunk;
 
 /// The editor's token colours from the window theme (never the terminal's colours): keyword ANSI 5, function 4,
 /// type 3, string 2, number 40 % ANSI 1 with 60 % ANSI 3, constant and macro 6. Comments sit 51 % of the way from
@@ -347,6 +353,8 @@ struct Tab {
     preview: bool,
     /// Opened from a `path:line` outside the terminal's project: read-only, and the bar says so.
     outside: bool,
+    /// Whether the file changed on disk under unsaved changes, and what the person chose.
+    disk: review::DiskState,
 }
 
 impl Tab {
@@ -363,6 +371,7 @@ impl Tab {
             marked: None,
             preview: false,
             outside: false,
+            disk: review::DiskState::default(),
         }
     }
 
@@ -462,6 +471,10 @@ pub struct EditorView {
     asking_close: Option<usize>,
     /// How many tabs the strip drew last, so the record can mark a closed tab's landmark absent.
     tabs_drawn: Shared<u32>,
+    /// An agent's change under review in this pane's files.
+    review: Option<review::Review>,
+    /// Compares the open files with the disk.
+    _disk_poll: gpui::Task<()>,
 }
 
 impl EventEmitter<EditorEvent> for EditorView {}
@@ -501,6 +514,8 @@ impl EditorView {
             goto_focus: cx.focus_handle(),
             asking_close: None,
             tabs_drawn: Shared::new(1),
+            review: None,
+            _disk_poll: Self::disk_poll(cx),
         }
     }
 
@@ -698,11 +713,14 @@ impl EditorView {
         if !self.faults.save_not_written() {
             let tab = self.tab_mut();
             let path = tab.path.display().to_string();
-            self.notice = tab
-                .editor
-                .save()
-                .err()
-                .map(|error| format!("saving {path}: {error}"));
+            self.notice = match tab.editor.save() {
+                Ok(()) => None,
+                Err(boltty_edit::Error::Conflict) if self.refuse_save_over_conflict() => {
+                    Some(review::SAVE_REFUSED.to_owned())
+                }
+                Err(boltty_edit::Error::Conflict) => None,
+                Err(error) => Some(format!("saving {path}: {error}")),
+            };
         }
         cx.notify();
     }
@@ -755,6 +773,9 @@ impl EditorView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.review_key(event, window, cx) {
+            return;
+        }
         if self.find.open
             && (self.find_focus.is_focused(window) || self.replace_focus.is_focused(window))
         {
@@ -2203,7 +2224,11 @@ fn line_content(editor: &Editor, line: usize) -> String {
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let strip = self.tab_strip(window, cx);
-        let notice = self.close_question(window, cx).or_else(|| self.notice_line(window));
+        let notice = self
+            .close_question(window, cx)
+            .or_else(|| self.disk_bar(window, cx))
+            .or_else(|| self.notice_line(window));
+        let review = self.review_rows(window, cx);
         let crumbs = self.breadcrumb();
         let code = self.code(window, cx);
         let bar = self.bar(window, cx);
@@ -2230,6 +2255,7 @@ impl Render for EditorView {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(strip)
             .children(notice)
+            .children(review)
             .child(crumbs)
             .child(code)
             .child(bar)

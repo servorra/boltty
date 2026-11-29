@@ -728,7 +728,9 @@ impl TerminalPane {
 
     /// The agent's edits waiting for review in the editor (none in Post-AI mode).
     pub fn review_edits(&self) -> Vec<boltty_state::agent_review::ReviewEdit> {
-        match self.agent.as_ref().filter(|_| !self.post_ai) {
+        // The planted `postai-review` keeps the review in Post-AI mode.
+        let shown = !self.post_ai || self.record.faults().postai_review();
+        match self.agent.as_ref().filter(|_| shown) {
             Some(agent) => boltty_state::agent_review::under_review(&agent.entries, &agent.reviewed),
             None => Vec::new(),
         }

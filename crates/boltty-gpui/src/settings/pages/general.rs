@@ -39,7 +39,10 @@ fn layout_rows(context: &PageContext<'_>) -> Vec<Row> {
         } else {
             "Applies when both are on the same side."
         },
-        &[("Tabs at the edge", json!("tabs-outside")), ("Tools at the edge", json!("tools-outside"))],
+        &[
+            ("Tabs at the edge", json!("tabs-outside")),
+            ("Tools at the edge", json!("tools-outside")),
+        ],
         &json!(match config.side_panel_order {
             PanelOrder::TabsOutside => "tabs-outside",
             PanelOrder::ToolsOutside => "tools-outside",
@@ -110,7 +113,9 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             config.post_ai,
         )
     };
-    let mut rows = vec![
+    // Layout first, as the mockup's General page has it (editor-plan 13.3).
+    let mut rows = layout_rows(context);
+    rows.extend([
         post_ai.in_group("Startup"),
         Row::switch(
             "restore_layout",
@@ -158,7 +163,6 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             config.rows.to_string(),
             whole_number,
         ),
-    ];
-    rows.extend(layout_rows(context));
+    ]);
     rows
 }

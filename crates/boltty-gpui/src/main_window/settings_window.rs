@@ -404,6 +404,7 @@ impl MainWindow {
             self.side.folded = false;
         }
         self.tab_groups = after.tab_groups;
+        self.sides = super::side_panels::Sides::of(after);
         if after.tools_panel != before.tools_panel && after.tools_panel != self.tools.open {
             self.toggle_tools(cx);
         }
@@ -584,6 +585,9 @@ impl MainWindow {
         let post_ai = self.post_ai;
         for (pane, _) in self.panes.values() {
             pane.update(cx, |pane, cx| pane.set_post_ai(post_ai, cx));
+        }
+        if post_ai {
+            self.reviews_post_ai(cx);
         }
         // The panel's data was read for the tools offered before; read it again for the tools offered now.
         self.status.tools = ToolsData::default();

@@ -534,6 +534,9 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         syntax: editor_pane::syntax_colors(&theme),
         tab_style: config.tab_style,
         tab_groups: config.tab_groups,
+        side_tabs_side: config.side_tabs_side,
+        tools_panel_side: config.tools_panel_side,
+        side_panel_order: config.side_panel_order,
         config_file,
     };
     let options = WindowOptions {

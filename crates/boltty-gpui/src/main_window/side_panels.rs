@@ -145,13 +145,16 @@ impl MainWindow {
             .help_column(window, cx)
             .map(|panel| (self.hairline(Axis::Columns, scale), panel));
         let panes = self.panes_area(scale, window, cx);
-        let panes = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .child(panes)
-            .children(help.map(|(line, panel)| div().flex().flex_none().h_full().child(line).child(panel)));
+        let panes =
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(panes)
+                .children(help.map(|(line, panel)| {
+                    div().flex().flex_none().h_full().child(line).child(panel)
+                }));
         let mut body = div().flex().flex_1().min_h_0();
         for panel in left {
             body = body.child(panel).child(self.hairline(Axis::Columns, scale));
@@ -166,7 +169,12 @@ impl MainWindow {
     /// The title bar's toggles of the panels on `side`, in the order of the panels on that side: the side tabs'
     /// "Side tabs" (folds the column; `TOOLS_TOGGLE_ID`) and the tools panel's "Tools panel" (shows or puts it away;
     /// `TOOLS_TOGGLE_ID` with top tabs, where it is the only toggle).
-    pub(super) fn panel_toggles(&self, side: PanelSide, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn panel_toggles(
+        &self,
+        side: PanelSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let (left, right) = self.panel_sides();
         let panels = if side == PanelSide::Left { left } else { right };
         let vertical = self.vertical();
@@ -180,7 +188,11 @@ impl MainWindow {
                         .checked(!self.side.folded)
                         .on_click(move |_, cx| this.update(cx, Self::toggle_side_fold)),
                     Panel::Tools => {
-                        let id = if vertical { TOOLS_PANEL_ID } else { TOOLS_TOGGLE_ID };
+                        let id = if vertical {
+                            TOOLS_PANEL_ID
+                        } else {
+                            TOOLS_TOGGLE_ID
+                        };
                         Control::new(Kind::IconButton, id, "Tools panel")
                             .icon(Icon::Sidebar)
                             .checked(self.tools.open)
@@ -210,10 +222,22 @@ mod tests {
         assert_eq!(arrange(auto, true, false, false), (vec![Tabs], vec![Tools]));
         assert_eq!(arrange(auto, false, false, false), (vec![Tools], vec![]));
         let both_left = sides(Left, ToolsSide::Left, ToolsOutside);
-        assert_eq!(arrange(both_left, true, false, false), (vec![Tools, Tabs], vec![]));
-        assert_eq!(arrange(both_left, true, false, true), (vec![Tabs, Tools], vec![]));
+        assert_eq!(
+            arrange(both_left, true, false, false),
+            (vec![Tools, Tabs], vec![])
+        );
+        assert_eq!(
+            arrange(both_left, true, false, true),
+            (vec![Tabs, Tools], vec![])
+        );
         let both_right = sides(Right, ToolsSide::Right, TabsOutside);
-        assert_eq!(arrange(both_right, true, false, false), (vec![], vec![Tabs, Tools]));
-        assert_eq!(arrange(auto, true, true, false), (vec![Tabs, Tools], vec![]));
+        assert_eq!(
+            arrange(both_right, true, false, false),
+            (vec![], vec![Tabs, Tools])
+        );
+        assert_eq!(
+            arrange(auto, true, true, false),
+            (vec![Tabs, Tools], vec![])
+        );
     }
 }
