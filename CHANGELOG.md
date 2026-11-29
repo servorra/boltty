@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The window starts with less memory: of the bundled fonts it loads only Inter, JetBrains Mono, the Nerd Fonts symbols
+  and the fonts the config names, and any other one when you choose it in Settings, where before it parsed all 33
+  faces at start.
 - Lines holding a fallback glyph (a Nerd Font icon in a prompt, fastfetch's logos) no longer draw the rest of the line
   wrong: the terminal font's own letters and digits are drawn exactly as on any other line, where before they were
   centred in their cells and digits came out small and raised. Only the fallback glyphs are fitted, on the terminal

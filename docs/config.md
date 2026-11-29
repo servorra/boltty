@@ -171,9 +171,11 @@ size new windows and `new_window_panes` sets their panes; every other setting ap
 window-local and do not rewrite the file. Headless terminals use their socket size defaults. Font family names
 must be nonempty, at most 256 UTF-8 bytes, and contain no control characters.
 The default scene fonts are Geist Mono and Geist. JetBrains Mono and Inter remain
-bundled and explicit font settings are preserved. Five coding fonts are bundled too, so `font_family` can name
+bundled and explicit font settings are preserved. Six coding fonts are bundled too, so `font_family` can name
 them on any machine: Fira Code, Cascadia Code, Monaspace Neon, Maple Mono, IBM Plex Mono and Iosevka (their
-licences are in NOTICE). Legacy M1/M2 offscreen
+licences are in NOTICE). The window loads a bundled font only when it is used: at start Inter, JetBrains Mono,
+Symbols Nerd Font Mono and the bundled families that `ui_font_family`, `font_family` and `editor_font_family` name;
+any other one when it is chosen in Settings. A fallback glyph never loads one. Legacy M1/M2 offscreen
 fixtures retain DejaVu Sans Mono. Legacy font_size_pt remains accepted without
 clamping it to the new key's narrower range; 12 points equals 16 logical pixels.
 

@@ -528,6 +528,7 @@ impl MainWindow {
         let named = self.settings.keys_set();
         let is_set = |name: &str| named.iter().any(|set| set == name);
         set_interface_font(crate::interface_font_family(config, &is_set));
+        crate::ensure_config_fonts(config, &is_set, cx);
         let (text, font_notice) =
             crate::usable_text(crate::text_settings(config, &is_set), &cx.text_system().all_font_names());
         self.text = text;

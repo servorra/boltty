@@ -56,7 +56,6 @@ mod tokens;
 mod window_theme;
 
 use std::{
-    borrow::Cow,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
@@ -84,50 +83,6 @@ const TITLE: &str = "boltty-gpui";
 /// StartupWMClass and the icon name, so a panel or taskbar finds the entry and the icon for the window.
 const APP_ID: &str = "boltty";
 const DEFAULT_SIZE: (f32, f32) = (1240.0, 760.0);
-
-/// The bundled fonts (SIL Open Font License 1.1, assets/fonts/OFL-JetBrainsMono.txt, OFL-Geist.txt and OFL-Inter.txt):
-/// the terminal fonts a config may name, and Inter for the interface, so neither falls back to whatever the system
-/// has; and Nerd Fonts' symbols (assets/fonts/LICENSE-NerdFonts.txt, NOTICE), so icons draw with any terminal font.
-/// Maple Mono's places in [`FONTS`], which the planted `coding-font-dropped` leaves out.
-const MAPLE_FACES: std::ops::Range<usize> = 21..25;
-
-const FONTS: [&[u8]; 33] = [
-    include_bytes!("../../../assets/fonts/GeistMono-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/GeistMono-Medium.ttf"),
-    include_bytes!("../../../assets/fonts/GeistMono-SemiBold.ttf"),
-    include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf"),
-    include_bytes!("../../../assets/fonts/JetBrainsMono-Italic.ttf"),
-    include_bytes!("../../../assets/fonts/JetBrainsMono-BoldItalic.ttf"),
-    include_bytes!("../../../assets/fonts/Inter-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/Inter-Medium.ttf"),
-    include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf"),
-    include_bytes!("../../../assets/fonts/SymbolsNerdFontMono-Regular.ttf"),
-    // The coding fonts a user can pick in Settings > Appearance (NOTICE).
-    include_bytes!("../../../assets/fonts/FiraCode-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/FiraCode-Bold.ttf"),
-    include_bytes!("../../../assets/fonts/CascadiaCode-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/CascadiaCode-Bold.ttf"),
-    include_bytes!("../../../assets/fonts/CascadiaCode-Italic.ttf"),
-    include_bytes!("../../../assets/fonts/CascadiaCode-BoldItalic.ttf"),
-    include_bytes!("../../../assets/fonts/MonaspaceNeon-Regular.otf"),
-    include_bytes!("../../../assets/fonts/MonaspaceNeon-Bold.otf"),
-    include_bytes!("../../../assets/fonts/MonaspaceNeon-Italic.otf"),
-    include_bytes!("../../../assets/fonts/MonaspaceNeon-BoldItalic.otf"),
-    // MAPLE_FACES: these four.
-    include_bytes!("../../../assets/fonts/MapleMono-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/MapleMono-Bold.ttf"),
-    include_bytes!("../../../assets/fonts/MapleMono-Italic.ttf"),
-    include_bytes!("../../../assets/fonts/MapleMono-BoldItalic.ttf"),
-    include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/IBMPlexMono-Bold.ttf"),
-    include_bytes!("../../../assets/fonts/IBMPlexMono-Italic.ttf"),
-    include_bytes!("../../../assets/fonts/IBMPlexMono-BoldItalic.ttf"),
-    include_bytes!("../../../assets/fonts/Iosevka-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/Iosevka-Bold.ttf"),
-    include_bytes!("../../../assets/fonts/Iosevka-Italic.ttf"),
-    include_bytes!("../../../assets/fonts/Iosevka-BoldItalic.ttf"),
-];
 
 struct Arguments {
     server: bool,
@@ -395,6 +350,30 @@ fn interface_font_family(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Shar
     with_window_defaults(config, is_set).ui_font_family.into()
 }
 
+/// The font families the config uses: the interface font, the terminal font when `font_family` is set, and the
+/// editor's when `editor_font_family` names one. Bundled or not; [`fonts`] loads only the bundled ones.
+fn config_font_families(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut families = vec![interface_font_family(config, is_set).to_string()];
+    if is_set("font_family") {
+        families.push(config.font_family.clone());
+    }
+    families.extend(config.editor.font_family.clone());
+    families
+}
+
+/// Gives the text system, at start, the bundled fonts the config uses and the ones every window needs.
+fn load_config_fonts(config: &Config, is_set: &dyn Fn(&str) -> bool, cx: &App) -> Result<(), String> {
+    let families = config_font_families(config, is_set);
+    fonts::load_start(families.iter().map(String::as_str), cx)
+}
+
+/// Loads the bundled fonts a changed config uses that are not loaded yet (a family chosen in Settings).
+pub(crate) fn ensure_config_fonts(config: &Config, is_set: &dyn Fn(&str) -> bool, cx: &App) {
+    for family in config_font_families(config, is_set) {
+        fonts::ensure(&family, cx);
+    }
+}
+
 /// What the window says when it cannot reach its session server: the server's own reason, which the launcher reads
 /// from what a failed server wrote (`boltty::session`). The `startup-error-hidden` fault puts back the bare timeout.
 fn startup_message(message: String) -> String {
@@ -457,19 +436,9 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     }
     // Grayscale anti-aliasing, as today's window draws text: sub-pixel colour fringes would tint every glyph edge.
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
-    let dropped_maple = crate::control_record::Faults::from_environment().coding_font_dropped();
-    cx.text_system()
-        .add_fonts(
-            FONTS
-                .iter()
-                .enumerate()
-                // The planted `coding-font-dropped` leaves Maple Mono's four faces out.
-                .filter(|(place, _)| !(dropped_maple && MAPLE_FACES.contains(place)))
-                .map(|(_, bytes)| Cow::Borrowed(*bytes))
-                .collect(),
-        )
-        .map_err(|e| format!("loading the bundled fonts: {e}"))?;
     let named = settings_names(args.config.as_deref());
+    // Only the bundled fonts this config uses are loaded; another one is loaded when it is chosen (fonts::ensure).
+    load_config_fonts(&config, &|name| named.iter().any(|set| set == name), cx)?;
     let text = text_settings(&config, &|name| named.iter().any(|set| set == name));
     let (text, font_notice) = usable_text(text, &cx.text_system().all_font_names());
     if let Some(message) = &font_notice {
@@ -660,7 +629,9 @@ mod tests {
     fn the_terminal_text_defaults_to_the_rulebooks_font() {
         // The old window's defaults (Geist Mono 11 pt, 1.25) do not apply to a file that sets nothing.
         let config = Config::window_from_json("{}").expect("an empty config is valid");
-        let unset = text_settings(&config, &|_| false);
+        // An unset font_family is left empty here and becomes the bundled JetBrains Mono in usable_text.
+        let installed = vec!["JetBrains Mono".to_owned(), "DejaVu Sans Mono".to_owned()];
+        let (unset, _) = usable_text(text_settings(&config, &|_| false), &installed);
         assert_eq!(
             (unset.family.as_ref(), unset.size, unset.line_height),
             ("JetBrains Mono", 16.0, 1.2)

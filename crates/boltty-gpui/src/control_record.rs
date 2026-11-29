@@ -272,6 +272,8 @@ pub enum Faults {
     RevertWholeFile,
     GitTicksMissing,
     FitPrimaryGlyphs,
+    LoadAllFonts,
+    LazyFontNotLoaded,
     ResetKeepsValue,
     ResetShownAtDefault,
     PageResetClearsModels,
@@ -548,6 +550,8 @@ impl Faults {
             "revert-whole-file" => Self::RevertWholeFile,
             "git-ticks-missing" => Self::GitTicksMissing,
             "fit-primary-glyphs" => Self::FitPrimaryGlyphs,
+            "load-all-fonts" => Self::LoadAllFonts,
+            "lazy-font-not-loaded" => Self::LazyFontNotLoaded,
             "reset-keeps-value" => Self::ResetKeepsValue,
             "reset-shown-at-default" => Self::ResetShownAtDefault,
             "page-reset-clears-models" => Self::PageResetClearsModels,
@@ -1642,6 +1646,16 @@ impl Faults {
         self == Self::FitPrimaryGlyphs
     }
 
+    /// Every bundled font is given to the text system at start, as before fonts were loaded when chosen.
+    pub fn load_all_fonts(self) -> bool {
+        self == Self::LoadAllFonts
+    }
+
+    /// A bundled font chosen in Settings is not loaded, so the terminal falls back to another family.
+    pub fn lazy_font_not_loaded(self) -> bool {
+        self == Self::LazyFontNotLoaded
+    }
+
     /// A row's Reset to default writes the value it shows instead of taking the key out of the file.
     pub fn reset_keeps_value(self) -> bool {
         self == Self::ResetKeepsValue
@@ -2368,6 +2382,9 @@ impl Writer {
             for (key, value) in fields {
                 line[key.as_str()] = value.clone();
             }
+        }
+        if screen == "main-window" {
+            line["fonts_loaded"] = json!(crate::fonts::loaded());
         }
         line
     }
