@@ -36,10 +36,6 @@ use crate::{
 const POLL: Duration = Duration::from_millis(40);
 /// Files larger than this are not given to a language server (the same limit as colours).
 const MAX_LSP_BYTES: usize = boltty_syntax::MAX_BYTES;
-/// The popups' widths, logical px.
-const POPUP_WIDTH: f32 = 360.0;
-const MENU_WIDTH: f32 = 260.0;
-const CARD_WIDTH: f32 = 420.0;
 /// How long the chip reads "restarting" after a restart that came and went between two looks.
 const RESTART_SHOWN: Duration = Duration::from_millis(500);
 /// Most completion items shown at once.
@@ -1395,11 +1391,11 @@ impl EditorView {
                 };
                 div()
                     .absolute()
-                    .left(px(super::MARK_LEFT))
-                    .right(px(super::MARK_RIGHT))
+                    .left(px(t::EDITOR_MARK_LEFT))
+                    .right(px(t::EDITOR_MARK_RIGHT))
                     .top(gpui::relative(one.line as f32 / count.max(1) as f32))
-                    .h(px(super::MARK_HEIGHT))
-                    .rounded(px(super::MARK_RADIUS))
+                    .h(px(t::EDITOR_MARK_HEIGHT))
+                    .rounded(px(t::EDITOR_MARK_RADIUS))
                     .bg(ink)
                     .into_any_element()
             })
@@ -1544,12 +1540,12 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .gap(px(t::SPACE_8))
-                .min_h(px(super::NOTICE_HEIGHT))
+                .min_h(px(t::EDITOR_NOTICE_HEIGHT))
                 .px(px(t::SPACE_12))
                 .py(px(t::SPACE_4))
                 .bg(paint(self.colors.card, 1.0))
                 .font_family(crate::controls::interface_font())
-                .text_size(px(super::BREADCRUMB_TEXT))
+                .text_size(px(t::EDITOR_BREADCRUMB_TEXT))
                 .text_color(paint(self.colors.foreground, 1.0))
                 .child(div().flex_1().min_w_0().child(escaped(&text)))
                 .child(self.kit.build(SCREEN, open, window, cx))
@@ -1589,17 +1585,28 @@ impl EditorView {
             self.problem_rows()
         };
         let ids = LSP_IDS + 100 * self.slot + 40;
+        // The drawer: a 32 high header, then the rows (24 high), 176 high in all as the mockup draws it.
         let mut list = div()
             .relative()
             .flex_none()
             .flex()
             .flex_col()
-            .max_h(px(super::PROBLEMS_HEIGHT))
+            .h(px(t::EDITOR_PROBLEMS_HEIGHT))
+            .overflow_hidden()
             .px(px(t::SPACE_6))
-            .py(px(t::SPACE_4))
             .bg(paint(self.colors.card, 1.0))
             .font_family(crate::controls::interface_font())
-            .text_size(px(t::TEXT_UI));
+            .text_size(px(t::TEXT_UI))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(t::EDITOR_PROBLEMS_HEADER))
+                    .px(px(t::SPACE_6))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("Problems ({})", rows.len())),
+            );
         if rows.is_empty() {
             list = list.child(
                 div()
@@ -1620,6 +1627,7 @@ impl EditorView {
             let entity = cx.entity();
             let target = row.clone();
             let control = Control::new(Kind::ListRow, ids + index as u32 % 50, shown.clone())
+                .height(t::EDITOR_LIST_ROW_HEIGHT)
                 .group(PROBLEMS_GROUP)
                 .on_click(move |_, cx| {
                     entity.update(cx, |view, cx| view.go_to_problem(&target, cx))
@@ -1698,6 +1706,7 @@ impl EditorView {
             for (index, label) in shown.iter().take(COMPLETION_ROWS).enumerate() {
                 let entity = cx.entity();
                 let control = Control::new(Kind::ListRow, ids + index as u32, escaped(label))
+                    .height(t::EDITOR_LIST_ROW_HEIGHT)
                     .group(COMPLETION_GROUP)
                     .checked(index == selected)
                     .on_click(move |_, cx| {
@@ -1710,7 +1719,7 @@ impl EditorView {
                     });
                 list = list.child(self.kit.build(SCREEN, control, window, cx));
             }
-            let list = card(list, POPUP_WIDTH, &self.colors)
+            let list = card(list, t::EDITOR_COMPLETION_WIDTH, &self.colors)
                 .child(record.landmark("editor-completion", slot));
             out.push(float(below, list.into_any_element()));
         } else {
@@ -1756,8 +1765,8 @@ impl EditorView {
                 .with_highlights(bold);
                 body = body.child(div().child(styled));
             }
-            let body =
-                card(body, POPUP_WIDTH, &self.colors).child(record.landmark("editor-hover", slot));
+            let body = card(body, t::EDITOR_COMPLETION_WIDTH, &self.colors)
+                .child(record.landmark("editor-hover", slot));
             out.push(float(below, body.into_any_element()));
         } else {
             record.landmark_absent("editor-hover", slot);
@@ -1791,7 +1800,7 @@ impl EditorView {
                 div()
                     .relative()
                     .child(StyledText::new(label).with_highlights(highlights)),
-                POPUP_WIDTH,
+                t::EDITOR_COMPLETION_WIDTH,
                 &self.colors,
             )
             .child(record.landmark("editor-signature", slot));
@@ -1844,7 +1853,7 @@ impl EditorView {
                             .child(self.kit.build(SCREEN, quick, window, cx))
                             .child(self.kit.build(SCREEN, problems, window, cx)),
                     ),
-                CARD_WIDTH,
+                t::EDITOR_CARD_WIDTH,
                 &self.colors,
             )
             .child(record.landmark("editor-error-card", slot));
@@ -1876,7 +1885,7 @@ impl EditorView {
                 div()
                     .relative()
                     .child(self.kit.build(SCREEN, field, window, cx)),
-                MENU_WIDTH,
+                t::EDITOR_MENU_WIDTH,
                 &self.colors,
             )
             .child(record.landmark("editor-rename", slot));
@@ -1903,7 +1912,7 @@ impl EditorView {
                 .on_click(move |_, cx| entity.update(cx, |view, cx| view.run_action(index, cx)));
                 menu = menu.child(self.kit.build(SCREEN, control, window, cx));
             }
-            let body = card(menu, MENU_WIDTH, &self.colors)
+            let body = card(menu, t::EDITOR_MENU_WIDTH, &self.colors)
                 .child(record.landmark("editor-code-actions", slot));
             out.push(float(below, body.into_any_element()));
         } else {
@@ -1962,7 +1971,7 @@ impl EditorView {
                             .child(self.kit.build(SCREEN, look, window, cx))
                             .child(self.kit.build(SCREEN, open, window, cx)),
                     ),
-                CARD_WIDTH,
+                t::EDITOR_CARD_WIDTH,
                 &self.colors,
             )
             .child(record.landmark_with_text("editor-server-card", slot, text));
@@ -1983,8 +1992,8 @@ impl EditorView {
                 .absolute()
                 .top(px(t::SPACE_24))
                 .left(px(t::SPACE_24))
-                .w(px(POPUP_WIDTH))
-                .h(px(POPUP_WIDTH / 2.0))
+                .w(px(t::EDITOR_COMPLETION_WIDTH))
+                .h(px(t::EDITOR_COMPLETION_WIDTH / 2.0))
                 .bg(paint(self.colors.card, 1.0))
                 .child(self.kit.record().landmark("editor-text", 900 + self.slot))
                 .into_any_element(),
@@ -2009,9 +2018,9 @@ impl EditorView {
         let content = super::line_content(&tab.editor, line);
         let drawn = super::DrawnLine::new(&content);
         let column = drawn.column(at - rope.line_to_char(line));
-        let x = f32::from(bounds.origin.x) + super::TEXT_INSET + column as f32 * layout.advance;
+        let x = f32::from(bounds.origin.x) + t::EDITOR_TEXT_INSET + column as f32 * layout.advance;
         let y =
-            f32::from(bounds.origin.y) + super::CODE_TOP + (line - tab.top) as f32 * layout.line;
+            f32::from(bounds.origin.y) + t::EDITOR_CODE_TOP + (line - tab.top) as f32 * layout.line;
         if y > f32::from(bounds.origin.y + bounds.size.height) {
             return None;
         }

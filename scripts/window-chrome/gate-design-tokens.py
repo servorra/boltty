@@ -35,9 +35,14 @@ named HIH, so the active tab's label is "HIH", all flat-topped capitals):
   selection-colour   a drag over the pane's first text row fills with the theme's selection colour, +-3 levels
 The tab, status and meta heights and the selection need the landmarks of RECORD.md; a missing one fails its check.
 
+Check 3, the token table: every token of TOKEN_TABLE below is in crates/boltty-gpui/src/tokens.rs (a number, or the
+name of another token) with the value rulebook-tokens.json gives its entry. A value decided for the window and kept
+outside the token module, or a token that drifts from its decision, fails. Expected: every entry equal.
+
 Planted faults (--simulate --fault NAME; each must fail the check named):
   tab-too-tall    the tabs 2 px too tall (simulated window)           -> tab-height
   loose-literal   a `.rounded(px(9.))` in fixtures/loose-literal.rs  -> loose-numbers
+  token-drift     fixtures/token-drift.rs over tokens.rs: an agent card 340 wide -> token-table
 """
 
 import os
@@ -70,6 +75,7 @@ FAULT = arg("--fault")
 FAULTS = {
     "tab-too-tall": "tab-height",
     "loose-literal": "loose-numbers",
+    "token-drift": "token-table",
     "pane-rounded": "pane-radius",  # the panes drawn with the old 14 px corners
     "palette-row-short": "palette-row-height",  # G3: a palette row 2 px short (--floating)
     "palette-text-big": "palette-row-cap-height",  # G3: palette row text 2 px too large (--floating)
@@ -275,6 +281,77 @@ def check_sources():
         "0",
         f"{len(hits)} ({summary}); {len(allowed)} allowed",
     )
+
+
+# tokens.rs name -> (rulebook-tokens.json section, entry, field): the decided values the token module must hold.
+TOKEN_TABLE = {
+    "SETTINGS_CHANGED_DOT": ("settings", "changed_dot", "px"),
+    "AI_MODEL_FIELD_WIDTH": ("settings", "ai_model_field_width", "px"),
+    "HELP_PANEL_WIDTH": ("help_panel", "width", "px"),
+    "AGENT_CARD_WIDTH": ("agent_cards", "width", "px"),
+    "AGENT_CARD_RADIUS": ("agent_cards", "radius", "px"),
+    "AGENT_CARDS_ABOVE_INPUT": ("agent_cards", "above_input", "px"),
+    "AGENT_CARD_HEADER_HEIGHT": ("agent_cards", "header_height", "px"),
+    "EDITOR_BAR_ITEM_HEIGHT": ("editor", "bar_item_height", "px"),
+    "CODE_TEXT_MIX": ("editor", "code_text_mix", "value"),
+    "EDITOR_TAB_STRIP_HEIGHT": ("editor", "tab_strip_height", "px"),
+    "EDITOR_BREADCRUMB_HEIGHT": ("editor", "breadcrumb_height", "px"),
+    "EDITOR_GUTTER_WIDTH": ("editor", "gutter_width", "px"),
+    "EDITOR_GIT_BAR_WIDTH": ("editor", "git_bar_width", "px"),
+    "EDITOR_NUMBERS_WIDTH": ("editor", "numbers_width", "px"),
+    "EDITOR_FOLD_WIDTH": ("editor", "fold_width", "px"),
+    "EDITOR_MARKS_WIDTH": ("editor", "marks_width", "px"),
+    "EDITOR_BAR_HEIGHT": ("editor", "bar_height", "px"),
+    "EDITOR_FIND_WIDTH": ("editor", "find_width", "px"),
+    "EDITOR_FIND_FIELD_HEIGHT": ("editor", "find_field_height", "px"),
+    "EDITOR_PROBLEMS_HEIGHT": ("editor", "problems_height", "px"),
+    "EDITOR_PROBLEMS_HEADER": ("editor", "problems_header", "px"),
+    "EDITOR_LIST_ROW_HEIGHT": ("editor", "problems_row", "px"),
+    "EDITOR_COMPLETION_WIDTH": ("editor", "completion_width", "px"),
+    "EDITOR_CARD_WIDTH": ("editor", "card_width_min", "px"),
+    "EDITOR_REVIEW_BAR_HEIGHT": ("editor", "review_bar_height", "px"),
+    "EDITOR_HUNK_BAND_HEIGHT": ("editor", "hunk_band_height", "px"),
+}
+TOKEN_CONST = re.compile(r"^pub const ([A-Z0-9_]+): f32 = ([A-Za-z0-9_.]+);", re.MULTILINE)
+
+
+def token_values(text):
+    """{name: value} of the token module's `pub const NAME: f32 = <number or NAME>;` lines, names resolved."""
+    raw = dict(TOKEN_CONST.findall(text))
+    values = {}
+
+    def resolve(name, seen=()):
+        expression = raw.get(name)
+        if expression is None or name in seen:
+            return None
+        try:
+            return float(expression)
+        except ValueError:
+            return resolve(expression, (*seen, name))
+
+    for name in raw:
+        value = resolve(name)
+        if value is not None:
+            values[name] = value
+    return values
+
+
+def check_token_table():
+    table = expected_values.load_tokens()
+    values = token_values((REPO / "crates/boltty-gpui/src/tokens.rs").read_text())
+    if FAULT == "token-drift":
+        values.update(token_values((HERE / "fixtures/token-drift.rs").read_text()))
+    wrong = []
+    for name, (section, entry, field) in TOKEN_TABLE.items():
+        want = table.get(section, {}).get(entry, {}).get(field)
+        got = values.get(name)
+        if want is None:
+            wrong.append(f"{section}.{entry} missing from rulebook-tokens.json")
+        elif got is None:
+            wrong.append(f"{name} not in tokens.rs (want {want})")
+        elif abs(got - float(want)) > 1e-6:
+            wrong.append(f"{name} {got:g} (want {want})")
+    record("token-table", not wrong, f"{len(TOKEN_TABLE)} tokens as decided", "; ".join(wrong) or "all equal")
 
 
 def blank(text):
@@ -1502,6 +1579,9 @@ def main():
         sys.exit(1)
     check_sources()
     if FAULT == "loose-literal":
+        return
+    check_token_table()
+    if FAULT == "token-drift":
         return
     if not SIMULATE:
         for tool in ("Xvfb", "xdotool", "ffmpeg"):

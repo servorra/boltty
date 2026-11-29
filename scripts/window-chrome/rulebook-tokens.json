@@ -136,7 +136,9 @@
     "group_label_weight": {"value": 500, "src": "mockup .sec font-weight 500; rulebook:58 medium"},
     "footer_height": {"px": 44, "src": "rulebook:101 h_dialog_header, as the title bar (the mockup's 56 loses); contract"},
     "footer_inset": {"px": 28, "src": "mockup .ft padding 0 12px 0 28px"},
-    "footer_button_inset": {"px": 12, "src": "mockup .ft padding 0 12px 0 28px"}
+    "footer_button_inset": {"px": 12, "src": "mockup .ft padding 0 12px 0 28px"},
+    "changed_dot": {"px": 6, "src": "editor-plan.md 13.1 (\"a dot\"; no size given): the Settings kit's choice, a circle in the focus ring's colour left of the title, tokens.rs SETTINGS_CHANGED_DOT"},
+    "ai_model_field_width": {"px": 280, "src": "mockups/ai-help.html model editor fields 280; scripts/ai-help/gate_ai_settings.py S1"}
   },
   "palette": {"width": {"px": 560, "src": "rulebook:22"}},
   "floating": {
@@ -212,5 +214,55 @@
       "own_colour": false, "src": "rulebook:240-241"
     }
   },
-  "gaps": []
+  "editor": {
+    "about": {"value": "The code editor pane (editor-plan.md 12 W2; the mockup's sizes win where they differ from older rulebook values, as for Settings).", "src": "the code editor; scripts/editor/gate_pane.py W2"},
+    "tab_strip_height": {"px": 40, "src": "mockups/editor.html, its Sizes note (\"Editor tab strip 40\")"},
+    "tab_height": {"px": 28, "src": "mockups/editor.html, its Sizes note"},
+    "tab_radius": {"px": 8, "src": "editor-plan.md 12 W2 (\"tabs 28 (radius 8, unsaved dot 8)\")"},
+    "unsaved_dot": {"px": 8, "src": "editor-plan.md 12 W2"},
+    "breadcrumb_height": {"px": 24, "src": "mockups/editor.html, its Sizes note (\"Breadcrumb 24\")"},
+    "code_text": {"px": 13, "src": "mockups/editor.html, its Sizes note (\"Code 13 px on 19 px lines\")"},
+    "line_height": {"px": 19, "src": "mockups/editor.html, its Sizes note"},
+    "gutter_width": {"px": 60, "src": "mockups/editor.html, its Sizes note (\"Gutter 60: git bar 3, numbers, fold marker 18\")"},
+    "git_bar_width": {"px": 3, "src": "mockups/editor.html, its Sizes note"},
+    "numbers_width": {"px": 36, "src": "mockups/editor.html .no width 36"},
+    "fold_width": {"px": 18, "src": "mockups/editor.html, its Sizes note"},
+    "marks_width": {"px": 12, "src": "mockups/editor.html, its Sizes note (\"Marks column 12\")"},
+    "bar_height": {"px": 28, "src": "mockups/editor.html, its Sizes note (\"Editor bar 28\")"},
+    "bar_item_height": {"px": 24, "src": "lead, 2026-11-27 (Y1 A): the 24 px hit-box rule over the mockup .bi 22"},
+    "completion_row": {"px": 24, "src": "mockups/editor.html, its Sizes note (\"Completion rows 24\")"},
+    "completion_width": {"px": 440, "src": "mockups/editor.html, its Sizes note"},
+    "card_width_min": {"px": 440, "src": "mockups/editor.html, its Sizes note (\"Hover and error cards 440 to 460 wide\")"},
+    "card_width_max": {"px": 460, "src": "mockups/editor.html, its Sizes note"},
+    "find_width": {"px": 430, "src": "mockups/editor.html, its Sizes note (\"Find widget 430 wide with 28 fields\")"},
+    "find_field_height": {"px": 28, "src": "mockups/editor.html, its Sizes note"},
+    "outline_width": {"px": 272, "src": "editor-plan.md 12 W2 (\"outline menu 272 with 28 px rows\")"},
+    "outline_row": {"px": 28, "src": "editor-plan.md 12 W2"},
+    "problems_height": {"px": 176, "src": "mockups/editor.html, its Sizes note (\"Problems drawer 176 with a 32 header and 24 rows\")"},
+    "problems_header": {"px": 32, "src": "mockups/editor.html, its Sizes note"},
+    "problems_row": {"px": 24, "src": "mockups/editor.html, its Sizes note"},
+    "review_bar_height": {"px": 36, "src": "mockups/editor.html, its Sizes note (\"Review bar 36 and hunk bands 28\")"},
+    "hunk_band_height": {"px": 28, "src": "mockups/editor.html, its Sizes note"},
+    "code_text_mix": {"value": 0.94, "src": "tokens.rs CODE_TEXT_MIX, the mockup's --term (#e8e8e8 dark, #1f1f1f light); the maintainer's choice A, 2026-11-27"},
+    "dark_comment": {"value": "#737373", "src": "Y70 B (Marc, 2026-11-27): one neutral step lighter than #5d5d5d"},
+    "dark_line_number": {"value": "#525252", "src": "Y70 B: one neutral step lighter than #4c4c4c"},
+    "light_comment": {"value": "#adadad", "src": "mockups/editor.html :root --com (unchanged)"},
+    "light_line_number": {"value": "#c1c1c1", "src": "mockups/editor.html :root --gut (unchanged)"}
+  },
+  "agent_cards": {
+    "about": {"value": "Agent event cards (needs you, done, stopped) in the window, bottom right.", "src": "side panels (Marc, 2026-11-27); editor-plan.md 13.4"},
+    "width": {"px": 360, "src": "mockups/editor.html .cards width 360; its screen 9 note (\"360 wide, radius 10, 8 apart\")"},
+    "radius": {"px": 10, "src": "mockups/editor.html screen 9 note; rulebook:79 radius_lg"},
+    "gap": {"px": 8, "src": "mockups/editor.html .cards gap 8"},
+    "right": {"px": 12, "src": "mockups/editor.html .cards right 12"},
+    "above_input": {"px": 88, "src": "tokens.rs AGENT_CARDS_ABOVE_INPUT, from the status line's top, so the cards clear a pane's input (75 tall); the mockup's .cards bottom 84 is measured from the window's bottom edge"},
+    "most_shown": {"value": 3, "src": "mockups/editor.html screen 9 note (\"at most three and then a +N more pill\")"},
+    "header_height": {"px": 36, "src": "mockups/agent-view.html (\"header 36\"), tokens.rs AGENT_CARD_HEADER_HEIGHT"}
+  },
+  "help_panel": {
+    "width": {"px": 360, "src": "mockups/ai-help.html .help width 360; AI help (Y54: its own 360 px column)"}
+  },
+  "gaps": [
+    "settings.changed_dot: 13.1 says a changed row shows a dot but gives no size; 6 is the kit's choice"
+  ]
 }

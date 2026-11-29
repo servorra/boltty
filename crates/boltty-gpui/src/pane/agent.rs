@@ -784,6 +784,8 @@ impl TerminalPane {
                 .flex_none()
                 .px(px(t::AGENT_PROMPT_INSET))
                 .pt(px(t::SPACE_8))
+                // The rows' own gap below it, so its border never meets the prompt box's corner.
+                .pb(px(t::AGENT_ROW_GAP))
                 .child(self.kit.build(SCREEN, button, window, cx))
                 .into_any_element(),
         )

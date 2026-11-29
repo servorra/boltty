@@ -17,9 +17,6 @@ use gpui::Task;
 use super::*;
 use crate::controls::Group;
 
-/// The review bar's height and one hunk band's (the mockup's).
-const REVIEW_BAR_HEIGHT: f32 = 36.0;
-const HUNK_BAND_HEIGHT: f32 = 28.0;
 /// Control ids: 100 per pane: the bar's two buttons, the file-changed bar's two, then two per hunk band.
 const REVIEW_IDS: u32 = 26_000;
 const MAX_BANDS: usize = 44;
@@ -375,11 +372,11 @@ impl EditorView {
             .flex()
             .items_center()
             .gap(px(t::SPACE_8))
-            .h(px(REVIEW_BAR_HEIGHT))
+            .h(px(t::EDITOR_REVIEW_BAR_HEIGHT))
             .px(px(t::SPACE_12))
             .bg(paint(self.colors.card, 1.0))
             .font_family(crate::controls::interface_font())
-            .text_size(px(BREADCRUMB_TEXT))
+            .text_size(px(t::EDITOR_BREADCRUMB_TEXT))
             .text_color(paint(self.colors.foreground, 1.0))
             .child(
                 div()
@@ -454,7 +451,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .gap(px(t::SPACE_8))
-                .h(px(HUNK_BAND_HEIGHT))
+                .h(px(t::EDITOR_HUNK_BAND_HEIGHT))
                 .px(px(t::SPACE_12))
                 .bg(if ring {
                     paint(self.colors.accent, 0.18)
@@ -462,7 +459,7 @@ impl EditorView {
                     paint(self.colors.card, 1.0)
                 })
                 .font_family(crate::controls::interface_font())
-                .text_size(px(BREADCRUMB_TEXT))
+                .text_size(px(t::EDITOR_BREADCRUMB_TEXT))
                 .text_color(paint(self.colors.foreground, 1.0))
                 .child(
                     div()
@@ -601,12 +598,12 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .gap(px(t::SPACE_8))
-                .min_h(px(NOTICE_HEIGHT))
+                .min_h(px(t::EDITOR_NOTICE_HEIGHT))
                 .px(px(t::SPACE_12))
                 .py(px(t::SPACE_4))
                 .bg(paint(self.colors.card, 1.0))
                 .font_family(crate::controls::interface_font())
-                .text_size(px(BREADCRUMB_TEXT))
+                .text_size(px(t::EDITOR_BREADCRUMB_TEXT))
                 .text_color(paint(self.colors.foreground, 1.0))
                 .child(div().flex_1().min_w_0().child(text))
                 .children((!refused).then(|| self.kit.build(SCREEN, keep, window, cx)))

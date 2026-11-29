@@ -11,12 +11,13 @@ use boltty_state::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::settings::{ButtonAction, Changes, PageContext, Row, text, whole_number};
+use crate::{
+    settings::{ButtonAction, Changes, PageContext, Row, text, whole_number},
+    tokens as t,
+};
 
 /// The record's group of the model editor's controls.
 pub const EDITOR_GROUP: &str = "ai-model-editor";
-/// The model editor's fields are wider than the Settings field, so an endpoint fits (the mockup's 280).
-const EDITOR_FIELD_WIDTH: f32 = 280.0;
 /// What a model choice row shows when it follows the default model.
 pub const SAME_AS_DEFAULT: &str = "Same as default";
 
@@ -176,7 +177,7 @@ fn editor(context: &PageContext<'_>, ai: &AiConfig, place: usize) -> Vec<Row> {
         let ai = ai.clone();
         Row::field("ai_models", label.to_owned(), description.to_owned(), now.to_owned(), text)
             .record_group(EDITOR_GROUP)
-            .field_width(EDITOR_FIELD_WIDTH)
+            .field_width(t::AI_MODEL_FIELD_WIDTH)
             .user_data()
             .writes(move |value| edited(&ai, place, value.as_str().unwrap_or_default(), set))
     };
@@ -207,7 +208,7 @@ fn editor(context: &PageContext<'_>, ai: &AiConfig, place: usize) -> Vec<Row> {
         )
         .secret()
         .record_group(EDITOR_GROUP)
-        .field_width(EDITOR_FIELD_WIDTH)
+        .field_width(t::AI_MODEL_FIELD_WIDTH)
     } else {
         Row::buttons(
             "Key",

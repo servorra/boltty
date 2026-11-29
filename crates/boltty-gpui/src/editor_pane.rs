@@ -55,39 +55,6 @@ const TAB_IDS: u32 = 24_000;
 const TAB_GROUP: crate::controls::Group = crate::controls::Group::horizontal("editor-tabs");
 /// The editor bar's items: 10 per pane from here.
 const BAR_ITEM_IDS: u32 = 21_000;
-/// The mockup's sizes, in logical px.
-const TAB_STRIP_HEIGHT: f32 = 40.0;
-const TAB_MAX_WIDTH: f32 = 200.0;
-/// The find widget's match count keeps this much room, so the row does not move as the count changes.
-const FIND_COUNT_WIDTH: f32 = 64.0;
-/// The one-line notice under the tabs (a failed save, a refused close).
-const NOTICE_HEIGHT: f32 = 32.0;
-/// The Problems drawer's most height before it scrolls.
-const PROBLEMS_HEIGHT: f32 = 160.0;
-/// A problem's underline.
-const SQUIGGLE_HEIGHT: f32 = 2.0;
-const TAB_END: f32 = 20.0;
-const BREADCRUMB_HEIGHT: f32 = 24.0;
-const BREADCRUMB_TEXT: f32 = 11.5;
-const GUTTER_WIDTH: f32 = 60.0;
-const GIT_BAR_WIDTH: f32 = 3.0;
-const NUMBERS_WIDTH: f32 = 36.0;
-const FOLD_WIDTH: f32 = 18.0;
-const TEXT_INSET: f32 = 4.0;
-const CODE_TOP: f32 = 6.0;
-const MARKS_WIDTH: f32 = 12.0;
-/// A find match's tick in the marks column: the column's right half (6 of its 12 px, 1 px from its edge), 3 high.
-const MARK_LEFT: f32 = 6.0;
-const MARK_RIGHT: f32 = 1.0;
-const MARK_HEIGHT: f32 = 3.0;
-const MARK_RADIUS: f32 = 1.0;
-const BAR_HEIGHT: f32 = 28.0;
-const BAR_ITEM_HEIGHT: f32 = 22.0;
-const CURSOR_WIDTH: f32 = 2.0;
-/// The find widget (mockup `.find`): 430 wide, 24 in from the code's right edge, fields 28 high.
-const FIND_WIDTH: f32 = 430.0;
-const FIND_RIGHT: f32 = 24.0;
-const FIND_FIELD_HEIGHT: f32 = 28.0;
 /// The find widget's controls: 20 per pane from here.
 const FIND_IDS: u32 = 22_000;
 /// The arrow-key group of the find widget's two fields.
@@ -106,15 +73,6 @@ const WHEEL_LINES: f32 = 3.0;
 const GPUI_LINES_PER_NOTCH: f32 = 3.0;
 /// Columns a tab advances to.
 const TAB_SIZE: usize = 4;
-/// Today's colour formulas (studio.rs `syntax_colors`): the share of the way from one colour to the other.
-const NUMBER_MIX: f32 = 0.6;
-const COMMENT_MIX: f32 = 0.51;
-const GUTTER_MIX: f32 = 0.39;
-const CARET_LINE_MIX: f32 = 0.035;
-/// In dark themes comments and line numbers sit one step lighter (Marc, 2026-11-27, Y70 B): in Graphite dark
-/// #737373 and #525252 instead of #5d5d5d and #4c4c4c.
-const DARK_COMMENT_MIX: f32 = 0.664;
-const DARK_GUTTER_MIX: f32 = 0.434;
 
 /// What an editor pane tells the window.
 pub enum EditorEvent {
@@ -148,24 +106,24 @@ pub fn syntax_colors(theme: &Theme) -> SyntaxColors {
         function: rgb(theme.ansi[4]),
         type_: rgb(theme.ansi[3]),
         string: rgb(theme.ansi[2]),
-        number: mix(rgb(theme.ansi[1]), rgb(theme.ansi[3]), NUMBER_MIX),
+        number: mix(rgb(theme.ansi[1]), rgb(theme.ansi[3]), t::EDITOR_NUMBER_MIX),
         constant: rgb(theme.ansi[6]),
         comment: mix(
             background,
             muted,
             // The planted fault `comments-old-grey`: dark comments keep the grey of before Y70 B.
             if dark && !crate::control_record::Faults::from_environment().comments_old_grey() {
-                DARK_COMMENT_MIX
+                t::EDITOR_DARK_COMMENT_MIX
             } else {
-                COMMENT_MIX
+                t::EDITOR_COMMENT_MIX
             },
         ),
         gutter: mix_rounded(
             background,
             muted,
-            if dark { DARK_GUTTER_MIX } else { GUTTER_MIX },
+            if dark { t::EDITOR_DARK_GUTTER_MIX } else { t::EDITOR_GUTTER_MIX },
         ),
-        current_line: mix(background, muted, CARET_LINE_MIX),
+        current_line: mix(background, muted, t::EDITOR_CARET_LINE_MIX),
     }
 }
 
@@ -781,7 +739,7 @@ impl EditorView {
     fn rows(&self) -> usize {
         let layout = self.layout.get();
         match layout.bounds {
-            Some(bounds) if layout.line > 0.0 => ((f32::from(bounds.size.height) - CODE_TOP)
+            Some(bounds) if layout.line > 0.0 => ((f32::from(bounds.size.height) - t::EDITOR_CODE_TOP)
                 / layout.line)
                 .floor()
                 .max(1.0) as usize,
@@ -935,12 +893,12 @@ impl EditorView {
         let bounds = layout.bounds?;
         let tab = self.tab();
         let doc = tab.editor.document();
-        let y = f32::from(position.y - bounds.origin.y) - CODE_TOP;
+        let y = f32::from(position.y - bounds.origin.y) - t::EDITOR_CODE_TOP;
         let row = (y / layout.line.max(1.0)).floor().max(0.0) as usize;
         let line = (tab.top + row).min(doc.line_count().saturating_sub(1));
         let content = line_content(&tab.editor, line);
         let drawn = DrawnLine::new(&content);
-        let x = f32::from(position.x - bounds.origin.x) - TEXT_INSET;
+        let x = f32::from(position.x - bounds.origin.x) - t::EDITOR_TEXT_INSET;
         let index = drawn.index_at(x / layout.advance.max(1.0));
         Some(doc.rope().line_to_char(line) + index)
     }
@@ -1088,7 +1046,7 @@ impl EditorView {
         let caret = paint(self.colors.foreground, 1.0);
         let label = format!("Go to line (1 to {lines})");
         let mut field = Control::new(Kind::Field, GOTO_IDS + self.slot, label)
-            .height(FIND_FIELD_HEIGHT)
+            .height(t::EDITOR_FIND_FIELD_HEIGHT)
             .group(GOTO_GROUP)
             .field_text(typed.clone())
             .focus(self.goto_focus.clone());
@@ -1112,8 +1070,8 @@ impl EditorView {
             div()
                 .absolute()
                 .top_0()
-                .right(px(FIND_RIGHT + MARKS_WIDTH))
-                .w(px(FIND_WIDTH))
+                .right(px(t::EDITOR_FIND_RIGHT + t::EDITOR_MARKS_WIDTH))
+                .w(px(t::EDITOR_FIND_WIDTH))
                 .p(px(t::SPACE_6))
                 .bg(paint(self.colors.background, 1.0))
                 .rounded_b(px(t::RADIUS_MEDIUM))
@@ -1254,7 +1212,7 @@ impl EditorView {
         let caret_colour = paint(self.colors.foreground, 1.0);
         let field = |id: u32, label: &str, text: &str, focus: &FocusHandle, window: &Window| {
             let control = Control::new(Kind::Field, id, label.to_owned())
-                .height(FIND_FIELD_HEIGHT)
+                .height(t::EDITOR_FIND_FIELD_HEIGHT)
                 .group(FIND_GROUP)
                 .field_text(text.to_owned())
                 .focus(focus.clone());
@@ -1349,7 +1307,7 @@ impl EditorView {
             .child(
                 div()
                     .flex_none()
-                    .min_w(px(FIND_COUNT_WIDTH))
+                    .min_w(px(t::EDITOR_FIND_COUNT_WIDTH))
                     .text_size(px(t::TEXT_STATUS))
                     .text_color(paint(self.colors.muted_foreground, 1.0))
                     .child(count),
@@ -1370,8 +1328,8 @@ impl EditorView {
         let mut widget = div()
             .absolute()
             .top_0()
-            .right(px(FIND_RIGHT + MARKS_WIDTH))
-            .w(px(FIND_WIDTH))
+            .right(px(t::EDITOR_FIND_RIGHT + t::EDITOR_MARKS_WIDTH))
+            .w(px(t::EDITOR_FIND_WIDTH))
             .flex()
             .flex_col()
             .gap(px(t::SPACE_4))
@@ -1459,7 +1417,7 @@ impl EditorView {
             .flex()
             .items_center()
             .gap(px(t::SPACE_2))
-            .h(px(TAB_STRIP_HEIGHT))
+            .h(px(t::EDITOR_TAB_STRIP_HEIGHT))
             .pl(px(t::SPACE_8))
             .pr(px(t::SPACE_6))
             .font_family(crate::controls::interface_font())
@@ -1486,7 +1444,7 @@ impl EditorView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(TAB_END))
+                    .size(px(t::EDITOR_TAB_END))
                     .child(
                         div()
                             .relative()
@@ -1546,7 +1504,7 @@ impl EditorView {
                 div()
                     .relative()
                     .flex_none()
-                    .max_w(px(TAB_MAX_WIDTH))
+                    .max_w(px(t::EDITOR_TAB_MAX_WIDTH))
                     .child(self.kit.build(SCREEN, tab, window, cx))
                     .child(record.landmark_with_text("editor-tab", index_id, name)),
             );
@@ -1584,12 +1542,12 @@ impl EditorView {
                 .flex_none()
                 .flex()
                 .items_center()
-                .min_h(px(NOTICE_HEIGHT))
+                .min_h(px(t::EDITOR_NOTICE_HEIGHT))
                 .px(px(t::SPACE_12))
                 .py(px(t::SPACE_4))
                 .bg(paint(self.colors.card, 1.0))
                 .font_family(crate::controls::interface_font())
-                .text_size(px(BREADCRUMB_TEXT))
+                .text_size(px(t::EDITOR_BREADCRUMB_TEXT))
                 .text_color(paint(self.colors.err, 1.0))
                 .child(escaped(&text))
                 .child(edge(
@@ -1613,12 +1571,12 @@ impl EditorView {
             .flex()
             .items_center()
             .gap(px(t::SPACE_8))
-            .min_h(px(NOTICE_HEIGHT))
+            .min_h(px(t::EDITOR_NOTICE_HEIGHT))
             .px(px(t::SPACE_12))
             .py(px(t::SPACE_4))
             .bg(paint(self.colors.card, 1.0))
             .font_family(crate::controls::interface_font())
-            .text_size(px(BREADCRUMB_TEXT))
+            .text_size(px(t::EDITOR_BREADCRUMB_TEXT))
             .text_color(paint(self.colors.foreground, 1.0))
             .child(
                 div()
@@ -1659,12 +1617,12 @@ impl EditorView {
             .flex_none()
             .flex()
             .items_center()
-            .h(px(BREADCRUMB_HEIGHT))
+            .h(px(t::EDITOR_BREADCRUMB_HEIGHT))
             .px(px(t::SPACE_12))
             .overflow_hidden()
             .whitespace_nowrap()
             .font_family(crate::controls::interface_font())
-            .text_size(px(BREADCRUMB_TEXT))
+            .text_size(px(t::EDITOR_BREADCRUMB_TEXT))
             .text_color(paint(self.colors.muted_foreground, 1.0))
             .child(text.clone())
             .child(
@@ -1734,7 +1692,7 @@ impl EditorView {
             .flex()
             .items_center()
             .gap(px(t::SPACE_2))
-            .h(px(BAR_HEIGHT))
+            .h(px(t::EDITOR_BAR_HEIGHT))
             .px(px(t::SPACE_6))
             .overflow_hidden()
             .whitespace_nowrap()
@@ -1747,7 +1705,7 @@ impl EditorView {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .h(px(BAR_ITEM_HEIGHT))
+                    .h(px(t::EDITOR_BAR_ITEM_HEIGHT))
                     .px(px(t::SPACE_6))
                     .child(escaped(&note)),
             );
@@ -1807,9 +1765,9 @@ impl EditorView {
         let layout = self.layout.clone();
         let faults = self.faults;
         let gutter_width = if faults.gutter_short() {
-            GUTTER_WIDTH - 4.0
+            t::EDITOR_GUTTER_WIDTH - 4.0
         } else {
-            GUTTER_WIDTH
+            t::EDITOR_GUTTER_WIDTH
         };
         let previous = layout.get();
         if previous.line != line || previous.advance != advance {
@@ -1948,7 +1906,7 @@ impl EditorView {
                 .flex_1()
                 .min_w_0()
                 .h(px(line))
-                .pl(px(TEXT_INSET))
+                .pl(px(t::EDITOR_TEXT_INSET))
                 .overflow_hidden();
             // Selections on this line, the line break counted as one more column when selected.
             for &(anchor, head) in &selections {
@@ -1976,7 +1934,7 @@ impl EditorView {
                             .absolute()
                             .top_0()
                             .h(px(line))
-                            .left(px(TEXT_INSET + from as f32 * advance))
+                            .left(px(t::EDITOR_TEXT_INSET + from as f32 * advance))
                             .w(px((to - from) as f32 * advance))
                             .bg(colour(palette.selection)),
                     );
@@ -1991,7 +1949,7 @@ impl EditorView {
                     div()
                         .absolute()
                         .top_0()
-                        .left(px(TEXT_INSET + column as f32 * advance))
+                        .left(px(t::EDITOR_TEXT_INSET + column as f32 * advance))
                         .h(px(line))
                         .bg(colour(palette.background))
                         .underline()
@@ -2015,7 +1973,7 @@ impl EditorView {
                             .absolute()
                             .top_0()
                             .h(px(line))
-                            .left(px(TEXT_INSET + from as f32 * advance))
+                            .left(px(t::EDITOR_TEXT_INSET + from as f32 * advance))
                             .w(px((to - from) as f32 * advance))
                             .bg(crate::grid_element::colour_alpha(
                                 palette.ansi[3],
@@ -2038,8 +1996,8 @@ impl EditorView {
                             .absolute()
                             .top_0()
                             .h(px(line))
-                            .left(px(TEXT_INSET + column as f32 * advance))
-                            .w(px(CURSOR_WIDTH))
+                            .left(px(t::EDITOR_TEXT_INSET + column as f32 * advance))
+                            .w(px(t::EDITOR_CURSOR_WIDTH))
                             .bg(colour(palette.cursor)),
                     );
                 }
@@ -2078,12 +2036,12 @@ impl EditorView {
                 .child(
                     div()
                         .flex_none()
-                        .w(px(NUMBERS_WIDTH))
+                        .w(px(t::EDITOR_NUMBERS_WIDTH))
                         .flex()
                         .justify_end()
                         .child((number + 1).to_string()),
                 )
-                .child(div().flex_none().w(px(FOLD_WIDTH)));
+                .child(div().flex_none().w(px(t::EDITOR_FOLD_WIDTH)));
             // A problem's squiggle under its columns: errors in the error colour, the rest in ANSI yellow.
             for &(_, start, end, severity) in squiggles.iter().filter(|s| s.0 == number) {
                 let (from, to) = (drawn.column(start), drawn.column(end).max(drawn.column(start) + 1));
@@ -2092,9 +2050,9 @@ impl EditorView {
                     div()
                         .absolute()
                         .bottom_0()
-                        .left(px(TEXT_INSET + from as f32 * advance))
+                        .left(px(t::EDITOR_TEXT_INSET + from as f32 * advance))
                         .w(px((to - from) as f32 * advance))
-                        .h(px(SQUIGGLE_HEIGHT))
+                        .h(px(t::EDITOR_SQUIGGLE_HEIGHT))
                         .bg(ink),
                 );
             }
@@ -2121,13 +2079,13 @@ impl EditorView {
                 // in the window less the box's, both rounded as drawn.
                 text_bounds.map_or(0, |bounds| {
                     let top = f32::from(bounds.origin.y);
-                    ((top + CODE_TOP + row as f32 * line) * scale).round() as i64
+                    ((top + t::EDITOR_CODE_TOP + row as f32 * line) * scale).round() as i64
                         - (top * scale).round() as i64
                 })
             })
             .collect();
         let left = text_bounds.map_or(0, |bounds| {
-            ((f32::from(bounds.origin.x) + TEXT_INSET) * scale).round() as i64
+            ((f32::from(bounds.origin.x) + t::EDITOR_TEXT_INSET) * scale).round() as i64
         });
         let marked = tab.marked.clone().unwrap_or_default();
         self.frames += 1;
@@ -2157,9 +2115,9 @@ impl EditorView {
         let mut gutter_fields = serde_json::Map::new();
         gutter_fields.insert("git".into(), self.git_record());
         // Widths in device px, as the record writes every box.
-        gutter_fields.insert("git_bar".into(), json!(GIT_BAR_WIDTH * scale));
-        gutter_fields.insert("numbers".into(), json!(NUMBERS_WIDTH * scale));
-        gutter_fields.insert("fold".into(), json!(FOLD_WIDTH * scale));
+        gutter_fields.insert("git_bar".into(), json!(t::EDITOR_GIT_BAR_WIDTH * scale));
+        gutter_fields.insert("numbers".into(), json!(t::EDITOR_NUMBERS_WIDTH * scale));
+        gutter_fields.insert("fold".into(), json!(t::EDITOR_FOLD_WIDTH * scale));
         record.set_landmark_fields("editor-gutter", slot, gutter_fields);
         // Marks: one per line holding a find match, at its place in the column.
         let marks_height = text_bounds.map_or(0.0, |b| f32::from(b.size.height));
@@ -2189,7 +2147,7 @@ impl EditorView {
             .top_0()
             .bottom_0()
             .right_0()
-            .w(px(MARKS_WIDTH))
+            .w(px(t::EDITOR_MARKS_WIDTH))
             .child(edge(
                 Edge::Left,
                 t::hairline(scale),
@@ -2207,11 +2165,11 @@ impl EditorView {
             .children(mark_lines.iter().map(|&l| {
                 div()
                     .absolute()
-                    .left(px(MARK_LEFT))
-                    .right(px(MARK_RIGHT))
+                    .left(px(t::EDITOR_MARK_LEFT))
+                    .right(px(t::EDITOR_MARK_RIGHT))
                     .top(gpui::relative(l as f32 / count.max(1) as f32))
-                    .h(px(MARK_HEIGHT))
-                    .rounded(px(MARK_RADIUS))
+                    .h(px(t::EDITOR_MARK_HEIGHT))
+                    .rounded(px(t::EDITOR_MARK_RADIUS))
                     .bg(colour(palette.ansi[3]))
             }))
             .children(self.git_ticks(count))
@@ -2225,7 +2183,7 @@ impl EditorView {
             .top_0()
             .bottom_0()
             .left(px(gutter_width))
-            .right(px(MARKS_WIDTH))
+            .right(px(t::EDITOR_MARKS_WIDTH))
             .children(peek)
             .child(record.landmark_with_fields("editor-spans", slot, {
                 let mut fields = serde_json::Map::new();
@@ -2273,8 +2231,8 @@ impl EditorView {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .pt(px(CODE_TOP))
-            .pr(px(MARKS_WIDTH))
+            .pt(px(t::EDITOR_CODE_TOP))
+            .pr(px(t::EDITOR_MARKS_WIDTH))
             .font(font)
             .text_size(px(font_size))
             .line_height(px(line))
@@ -2472,8 +2430,8 @@ impl EntityInputHandler for EditorView {
         let column = DrawnLine::new(&content).column(at - rope.line_to_char(line));
         let origin = element_bounds.origin
             + point(
-                px(TEXT_INSET + column as f32 * layout.advance),
-                px(CODE_TOP + row as f32 * layout.line),
+                px(t::EDITOR_TEXT_INSET + column as f32 * layout.advance),
+                px(t::EDITOR_CODE_TOP + row as f32 * layout.line),
             );
         Some(Bounds::new(
             origin,

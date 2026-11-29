@@ -263,6 +263,8 @@ pub const SETTINGS_ROW_PADDING_Y: f32 = 14.0;
 pub const SETTINGS_CONTROL_GAP: f32 = SPACE_24;
 /// The dot before a changed setting's title (editor-plan.md 13.1): a circle in the focus ring's colour.
 pub const SETTINGS_CHANGED_DOT: f32 = 6.0;
+/// The AI help model editor's fields, wider than a Settings field so an endpoint fits (mockups/ai-help.html: 280).
+pub const AI_MODEL_FIELD_WIDTH: f32 = 280.0;
 /// Between a row's title and its description.
 pub const SETTINGS_TITLE_GAP: f32 = 3.0;
 /// A group's label: the room above it (after the previous group) and under it.
@@ -489,3 +491,75 @@ mod tests {
         assert_eq!(frame(&theme.colors), [36, 36, 36, 255]);
     }
 }
+
+// ----- The code editor pane (mockups/editor.html; editor-plan.md 12 W2). -----
+
+/// The tab strip (mockups/editor.html, Sizes: 40).
+pub const EDITOR_TAB_STRIP_HEIGHT: f32 = 40.0;
+/// A tab's widest, its name cut short past it.
+pub const EDITOR_TAB_MAX_WIDTH: f32 = 200.0;
+/// The find widget's match count keeps this much room, so the row does not move as it changes.
+pub const EDITOR_FIND_COUNT_WIDTH: f32 = 64.0;
+/// The one-line notice under the tabs (a failed save, a refused close, a missing server).
+pub const EDITOR_NOTICE_HEIGHT: f32 = 32.0;
+/// The Problems drawer (mockups/editor.html: 176, a 32 header and 24 rows).
+pub const EDITOR_PROBLEMS_HEIGHT: f32 = 176.0;
+/// A problem's underline.
+pub const EDITOR_SQUIGGLE_HEIGHT: f32 = 2.0;
+/// A tab's end slot: its close button or its unsaved dot.
+pub const EDITOR_TAB_END: f32 = 20.0;
+/// The breadcrumb row (mockups/editor.html: 24).
+pub const EDITOR_BREADCRUMB_HEIGHT: f32 = 24.0;
+/// The breadcrumb's text.
+pub const EDITOR_BREADCRUMB_TEXT: f32 = 11.5;
+/// The gutter (mockups/editor.html: 60): git bar, numbers and folds.
+pub const EDITOR_GUTTER_WIDTH: f32 = 60.0;
+/// The gutter's git bar.
+pub const EDITOR_GIT_BAR_WIDTH: f32 = 3.0;
+/// The gutter's line numbers, right-aligned in it.
+pub const EDITOR_NUMBERS_WIDTH: f32 = 36.0;
+/// The gutter's fold chevrons.
+pub const EDITOR_FOLD_WIDTH: f32 = 18.0;
+/// The code's left inset after the gutter.
+pub const EDITOR_TEXT_INSET: f32 = 4.0;
+/// The code's top inset (mockups/editor.html .code padding-top 6).
+pub const EDITOR_CODE_TOP: f32 = 6.0;
+/// The marks column (Y67: a 12 px marks column, no minimap).
+pub const EDITOR_MARKS_WIDTH: f32 = 12.0;
+/// A tick in the marks column: its right half (6 of 12 px), 1 px from the edge, 3 high.
+pub const EDITOR_MARK_LEFT: f32 = 6.0;
+pub const EDITOR_MARK_RIGHT: f32 = 1.0;
+pub const EDITOR_MARK_HEIGHT: f32 = 3.0;
+pub const EDITOR_MARK_RADIUS: f32 = 1.0;
+/// The editor bar (mockups/editor.html: 28).
+pub const EDITOR_BAR_HEIGHT: f32 = 28.0;
+/// The code's cursor.
+pub const EDITOR_CURSOR_WIDTH: f32 = 2.0;
+/// The find widget (mockups/editor.html: 430) with its 28 high fields.
+pub const EDITOR_FIND_WIDTH: f32 = 430.0;
+/// The find widget's distance from the code's right edge.
+pub const EDITOR_FIND_RIGHT: f32 = 24.0;
+pub const EDITOR_FIND_FIELD_HEIGHT: f32 = 28.0;
+/// Token colours: numbers this share of the way from ANSI 1 to ANSI 3.
+pub const EDITOR_NUMBER_MIX: f32 = 0.6;
+/// Comments, line numbers and the caret's line: this share of the way from the background to muted_foreground.
+pub const EDITOR_COMMENT_MIX: f32 = 0.51;
+pub const EDITOR_GUTTER_MIX: f32 = 0.39;
+pub const EDITOR_CARET_LINE_MIX: f32 = 0.035;
+/// In dark themes comments and line numbers sit one step lighter (Y70 B): in Graphite dark #737373 and #525252.
+pub const EDITOR_DARK_COMMENT_MIX: f32 = 0.664;
+pub const EDITOR_DARK_GUTTER_MIX: f32 = 0.434;
+/// The review bar over an agent's changes (mockups/editor.html: 36).
+pub const EDITOR_REVIEW_BAR_HEIGHT: f32 = 36.0;
+/// A change's band with its Accept and Reject (mockups/editor.html: 28).
+pub const EDITOR_HUNK_BAND_HEIGHT: f32 = 28.0;
+/// The completion list, hover and signature popups (mockups/editor.html: 440).
+pub const EDITOR_COMPLETION_WIDTH: f32 = 440.0;
+/// The error card and the server card (mockups/editor.html: 440 to 460).
+pub const EDITOR_CARD_WIDTH: f32 = 440.0;
+/// The code actions menu and the rename field.
+pub const EDITOR_MENU_WIDTH: f32 = 260.0;
+/// A Problems row and a completion row (mockups/editor.html: 24).
+pub const EDITOR_LIST_ROW_HEIGHT: f32 = 24.0;
+/// The Problems drawer's header (mockups/editor.html: 32).
+pub const EDITOR_PROBLEMS_HEADER: f32 = 32.0;
