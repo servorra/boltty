@@ -1,41 +1,42 @@
-# Boltty icon and logo
+# Boltty icon
 
-The app icon, symbolic icon, logo lockups and favicon for Boltty. The drawing is Boltty the robot standing in a
-terminal window, head tilted and breaking out through the top of the frame.
+The app icon, symbolic icon and favicon for Boltty. The drawing is a bolt in a terminal: an amber enamel bolt with a
+gold edge, set into brushed dark aluminium, with a lit block cursor beside it.
 
 ## Files
 
 | File | Use |
 |---|---|
-| `hicolor/scalable/apps/boltty.svg` | Master app icon (full drawing, 512 unit canvas). Install as the scalable icon. |
-| `hicolor/<N>x<N>/apps/boltty.png` | App icon PNGs for 16, 22, 24, 32, 48, 64, 128, 256 and 512 px. Sizes up to 32 px are rendered from the small-size drawing, larger sizes from the master. |
-| `source/boltty-small.svg` | Small-size drawing: heavier window frame, bigger eyes, no title-bar dots, brow flaps or antenna arcs. Source for the 16 to 32 px PNGs and the favicon. Do not use it above 32 px. |
-| `hicolor/symbolic/apps/boltty-symbolic.svg` | One-colour icon for panels and trays, drawn on a 16 px grid in `currentColor`: the head above an open-topped window outline. |
-| `favicon/favicon-16x16.png`, `favicon/favicon-32x32.png`, `favicon/favicon.ico` | Favicon PNGs and an .ico holding both sizes, from the small-size drawing. |
+| `hicolor/scalable/apps/boltty.svg` | The app icon with every detail, on a 1024 unit canvas. Install as the scalable icon. |
+| `hicolor/<N>x<N>/apps/boltty.png` | App icon PNGs for 16, 22, 24, 32, 48, 64, 128, 256 and 512 px. |
+| `hicolor/symbolic/apps/boltty-symbolic.svg` | One-colour icon for panels and trays, on a 16 px grid in `currentColor`: the bolt and the cursor. |
+| `source/boltty-16.svg`, `-22`, `-24`, `-32` | One drawing for each small size, edges on whole pixels. Each is the source of the PNG of its size; do not scale them up. |
+| `source/boltty-mid.svg` | Source of the 48 and 64 px PNGs: the full drawing without its finest detail. |
+| `source/boltty-1024.svg` | The full drawing framed for the macOS icon grid (an 824 px body on 1024), for platforms that use it. |
+| `favicon/favicon-16x16.png`, `favicon/favicon-32x32.png`, `favicon/favicon.ico` | Favicon PNGs from the 16 and 32 px drawings, and an .ico holding both. |
+
+The 128, 256 and 512 px PNGs are rendered from the scalable icon. From 48 px up the icon's body fills nine tenths of
+the canvas, so it keeps its size from one file to the next.
+
+## Rendering
+
+The SVGs use only what librsvg draws. Render each PNG with `rsvg-convert -w N -h N`, from the source named above.
 
 All SVGs are plain SVG with a `viewBox`, one `title`, no editor metadata and no scripts, and are under 20 KB each.
-The wordmark is Inter SemiBold (SIL Open Font License, shipped in `assets/fonts`) converted to outlines, so it
-renders the same without the font installed.
 
 ## Colours
 
 | Name | Hex | Where |
 |---|---|---|
-| Graphite screen | `#141414` | Window screen, outline around the robot, wordmark on light backgrounds |
-| Graphite frame | `#242424` | Window frame and title bar |
-| Frame edge | `#383838` | Thin edge of the frame (full drawing); `#7d776e` on the small-size drawing |
-| Stone | `#d9d2c7` | Head housings, torso, highlights |
-| Stone dark | `#b0a79b` | Jaw, neck, shoulders, arms, brow flaps |
-| Amber | `#e3a363` | Eyes, antenna light, chest display and charge meter, prompt cursor |
-| Wordmark on dark | `#ebe6de` | The word "Boltty" on dark backgrounds |
-| White | `#ffffff` | The light background the on-light files are made for |
+| Amber enamel | `#ffe680`, `#ffbc1f`, `#f06c00` | The bolt, light at the top to deep at the tip |
+| Gold edge | `#fff3c9`, `#d9a93f`, `#8c611b` | The wire around the bolt |
+| Aluminium | `#7a7d87` to `#17181c` | The body, brushed, with a bright machined edge |
+| Face | `#16171b` to `#292b32` | The sunken face the bolt is set in |
+| Cursor | `#fff3d6` | The lit cursor |
 
-## Clear space and minimum size
+## Use
 
-- Keep clear space on all four sides of a lockup equal to half the height of the capital C in the word. In the
-  horizontal lockup that is about 24 % of the lockup's height; in the 2x horizontal PNG, 58 px.
-- Nothing else (text, edges of the page, other logos) goes inside that space.
-- Do not shrink the horizontal lockup below 28 px tall or the stacked lockup below 64 px wide; below that, use the
-  icon alone, or the symbolic icon where the surface wants one colour.
-- Use the coloured lockups on dark or white. On any other background use a one-colour lockup.
-- Do not recolour the robot, stretch the lockup, or redraw the head.
+- Keep clear space around the icon of at least an eighth of its width.
+- Below 48 px use the PNG or drawing made for that size; do not scale the full drawing down.
+- Where a surface wants one colour, use the symbolic icon.
+- Do not recolour the icon, redraw the bolt or move the cursor.

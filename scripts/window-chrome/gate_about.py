@@ -55,13 +55,19 @@ Checks:
                     channel, and differs from it with neither open by at least 20.
   A8 keyboard       dark: Escape with About open: the "about" landmark absent within 1 s, then `echo a87-$((40+47))`
                     and Return print a87-87 within 5 s.
+  A9 credit         dark, About open from the menu (Marc, 2026-11-29, Y100 A: the credit line Boltty carries in
+                    NOTICE and the README): the landmark "about-credit" has exactly the text
+                    "Created by Marc Mironescu (@rustytensor)"
+                    with no full stop; its box lies inside the "about" box; its top is at or below the bottom of
+                    "about-version" and at most 16s below it; and no other text landmark of the dialog (about-name,
+                    about-licence, about-title) starts between the two.
 
 Prints one "PASS An name" or "FAIL An name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT), each failing its check:
   title-icon-missing A1, icon-from-master A1 (the scalable master drawn at 16 px instead of the small-size drawing),
   app-menu-dead A2 (the button draws but its click does nothing, so A3 fails too), palette-no-about A4,
   about-version-stale A5 (a fixed version string), about-logo-missing A6, about-raw-colours A7 (the dark theme's
-  colours in light), about-esc-dead A8.
+  colours in light), about-esc-dead A8, about-credit-missing A9 (the dialog draws no credit line).
 
 Usage: gate_about.py [--app PATH] [--fault NAME] [--only An] [--keep]
 """
@@ -110,6 +116,7 @@ NAMES = {
     "A6": "logo",
     "A7": "tokens",
     "A8": "keyboard",
+    "A9": "credit",
 }
 FAULTS = {
     "title-icon-missing": "A1",
@@ -120,6 +127,7 @@ FAULTS = {
     "about-logo-missing": "A6",
     "about-raw-colours": "A7",
     "about-esc-dead": "A8",
+    "about-credit-missing": "A9",
 }
 # app-menu-dead also fails A3 (no menu, so no About from it); FAULTS names the check each fault is aimed at.
 ALSO_FAILS = {"app-menu-dead": ["A3"]}
@@ -140,6 +148,8 @@ ECHO_SECONDS = 5.0
 SETTLE_SECONDS = 1.0
 ECHO, ECHOED = "echo a87-$((40+47))", "a87-87"
 LICENCE = "MIT OR Apache-2.0"
+CREDIT = "Created by Marc Mironescu (@rustytensor)"
+CREDIT_GAP = 16
 
 results = {}
 
@@ -564,6 +574,42 @@ def open_about_from_palette(win):
         raise Fail(f"Return on About Boltty shows no dialog within {SHOW_SECONDS:g} s")
 
 
+def credit(win, scale, problems):
+    """A9: the credit line, exact, inside the dialog and directly under the version."""
+    s = scale
+    text = landmark_text(win, "about-credit")
+    if text != CREDIT:
+        note(problems, "A9", f"about-credit is {text!r}, want {CREDIT!r}")
+    about = shown_box(win, "about")
+    version = shown_box(win, "about-version")
+    box = shown_box(win, "about-credit")
+    if not box:
+        note(problems, "A9", "no about-credit landmark box")
+        return
+    if about and not (
+        about[0] <= box[0]
+        and about[1] <= box[1]
+        and box[0] + box[2] <= about[0] + about[2]
+        and box[1] + box[3] <= about[1] + about[3]
+    ):
+        note(problems, "A9", f"the credit {box} is not inside the dialog {about}")
+    if not version:
+        note(problems, "A9", "no about-version landmark box to place the credit under")
+        return
+    below = version[1] + version[3]
+    gap = box[1] - below
+    if not 0 <= gap <= CREDIT_GAP * s:
+        note(
+            problems,
+            "A9",
+            f"the credit's top is {gap} px below the version's bottom (0 to {CREDIT_GAP * s:g})",
+        )
+    for other in ("about-name", "about-licence", "about-title"):
+        top = (shown_box(win, other) or [0, -1])[1]
+        if below <= top < box[1]:
+            note(problems, "A9", f"{other} starts between the version and the credit")
+
+
 def version_wanted():
     said = subprocess.run(
         [str(APP), "--version"], capture_output=True, text=True, check=False
@@ -632,7 +678,7 @@ def dark_window(problems):
             win.away()
         except Fail as error:
             note(problems, "A2", str(error))
-        # A3, then A5, A6, A7 (dark) and A8 on the dialog it opens.
+        # A3, then A5, A9, A6, A7 (dark) and A8 on the dialog it opens.
         try:
             open_about_from_menu(win)
             if menu_items(win):
@@ -640,7 +686,9 @@ def dark_window(problems):
         except Fail as error:
             note(problems, "A3", str(error))
             not_reached(
-                problems, ("A5", "A6", "A7", "A8"), "no About dialog from the menu"
+                problems,
+                ("A5", "A6", "A7", "A8", "A9"),
+                "no About dialog from the menu",
             )
             return
         built, cargo = version_wanted()
@@ -658,6 +706,7 @@ def dark_window(problems):
             text = landmark_text(win, name)
             if text != want:
                 note(problems, "A5", f"{name} is {text!r}, want {want!r}")
+        credit(win, 1, problems)
         logo(win, 1, "dark", problems)
         tokens(win, 1, "dark", problems)
         if not close_about(win):
@@ -714,7 +763,7 @@ def main():
         return 2
     problems = {}
     windows = [
-        (("A1", "A2", "A3", "A5", "A6", "A7", "A8"), dark_window),
+        (("A1", "A2", "A3", "A5", "A6", "A7", "A8", "A9"), dark_window),
         (("A1", "A4", "A7"), light_window),
         (("A1", "A6", "A7"), big_window),
     ]

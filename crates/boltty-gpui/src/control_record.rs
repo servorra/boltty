@@ -287,6 +287,7 @@ pub enum Faults {
     AboutLogoMissing,
     AboutRawColours,
     AboutEscDead,
+    AboutCreditMissing,
     ResetKeepsValue,
     ResetShownAtDefault,
     PageResetClearsModels,
@@ -623,6 +624,7 @@ impl Faults {
             "about-logo-missing" => Self::AboutLogoMissing,
             "about-raw-colours" => Self::AboutRawColours,
             "about-esc-dead" => Self::AboutEscDead,
+            "about-credit-missing" => Self::AboutCreditMissing,
             "reset-keeps-value" => Self::ResetKeepsValue,
             "reset-shown-at-default" => Self::ResetShownAtDefault,
             "page-reset-clears-models" => Self::PageResetClearsModels,
@@ -1838,6 +1840,11 @@ impl Faults {
     /// Escape does not close the About dialog.
     pub fn about_esc_dead(self) -> bool {
         self == Self::AboutEscDead
+    }
+
+    /// The About dialog draws no credit line.
+    pub fn about_credit_missing(self) -> bool {
+        self == Self::AboutCreditMissing
     }
 
     /// A row's Reset to default writes the value it shows instead of taking the key out of the file.

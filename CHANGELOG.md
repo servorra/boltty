@@ -97,8 +97,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
   (`files_tree_lines`, Settings > Appearance, and L while the tree has the keyboard). Its rows indent 18 px a level
   and show names without file icons. A button at the top of the Files tab picks the lines from a menu. Settings >
   Appearance also has the side tabs' `side_tab_lines`.
-- Boltty's robot sits at the left of the title bar and opens the app menu: Settings and About Boltty. The About dialog
-  shows the logo, the version of the build and the licence; the palette's "About Boltty" opens it too.
+- Boltty's icon sits at the left of the title bar and opens the app menu: Settings and About Boltty. The About dialog
+  shows the logo, the version of the build, who created Boltty and the licence; the palette's "About Boltty"
+  opens it too.
 - Git marks in the editor: the gutter's bar and ticks in the marks column show the lines added, changed and removed against
   HEAD, and Ctrl+K Ctrl+R puts back HEAD's lines for the marks the selection touches, as one undo step. The Files tree
   marks files modified, untracked or added, and dims ignored ones. All of it is read through gix, never the git
@@ -163,7 +164,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
   column selection, Ctrl+Shift+L), undo that groups typing and keeps the selections, VS Code's keys and line
   operations, comments, indentation, closing brackets, find and replace with regex, case and whole word, Enter that
   keeps a CRLF file's line ends, and a clipboard that spreads lines across cursors. No window uses it yet.
-- Boltty's icon and logo: the robot standing in a terminal window, head tilted and breaking out through the top. The
+- Boltty's icon and logo, Enamel: an amber enamel bolt with a gold edge set into brushed dark aluminium, with a lit
+  block cursor beside it, drawn separately for each small size. The
   packages install the app icon at every size and the one-colour symbolic icon, the desktop entry and the window's
   app id both name it, and the README shows the logo.
 - Ask in the input: Shell | Agent | Ask, Ctrl+Shift+K. A question comes back as one proposed command in the input,

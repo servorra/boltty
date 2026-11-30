@@ -1,11 +1,12 @@
-//! The robot in the title bar and the About Boltty dialog.
+//! The app icon in the title bar and the About Boltty dialog.
 //!
-//! The title bar's first control is Boltty's robot icon, the "Boltty menu" button: a click opens the app menu
+//! The title bar's first control is Boltty's app icon, the "Boltty menu" button: a click opens the app menu
 //! (`app_menu.rs`). The icon is the small-size drawing of the app icon (assets/icons/hicolor: 16 px, 24 px at a scale
 //! of 1.5, 32 px at 2), not the scalable master scaled down, which loses its lines at that size.
 //!
 //! About Boltty (from the app menu or the palette) is a dialog over the dimmed window, like Settings: a header titled
-//! "About Boltty" with a Close button, then the robot, the name, the build's version and the licence. Escape, Close
+//! "About Boltty" with a Close button, then the app icon, the name, the build's version, the credit line and the
+//! licence. Escape, Close
 //! or a click on the dim layer closes it, and the keyboard goes back to what had it.
 
 use std::sync::{Arc, OnceLock};
@@ -23,13 +24,13 @@ use crate::{
     tokens as t,
 };
 
-/// The title bar's robot button, a control of the main window.
+/// The title bar's app icon button, a control of the main window.
 pub(super) const TITLE_ICON_ID: u32 = 27_100;
 /// The dialog's Close button.
 const CLOSE_ID: u32 = 27_110;
 const BUTTON_GROUP: Group = Group::horizontal("app-menu-button");
 const DIALOG_GROUP: Group = Group::horizontal("about");
-/// The robot's size in the title bar and in the dialog, logical px. In the bar it is centred in the standard icon
+/// The app icon's size in the title bar and in the dialog, logical px. In the bar it is centred in the standard icon
 /// button, whose fill shows around it.
 const TITLE_ICON_SIZE: f32 = 16.0;
 const LOGO_SIZE: f32 = 64.0;
@@ -38,6 +39,8 @@ const DIALOG_WIDTH: f32 = 360.0;
 /// The name's size under the logo.
 const NAME_SIZE: f32 = 18.0;
 const LICENCE: &str = "MIT OR Apache-2.0";
+/// Who made Boltty, shown under the version: the same credit NOTICE and the README carry.
+const CREDIT: &str = "Created by Marc Mironescu (@rustytensor)";
 /// The version the planted `about-version-stale` shows, as a dialog written once and never updated would.
 const STALE_VERSION: &str = "1.8.0";
 /// The colours the planted `about-raw-colours` draws with: the dark theme's, whatever the theme.
@@ -109,7 +112,7 @@ pub(super) struct AboutDialog {
 }
 
 impl MainWindow {
-    /// The title bar's first control: the robot, which opens the app menu.
+    /// The title bar's first control: the app icon, which opens the app menu.
     pub(super) fn title_icon(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let record = self.kit.record();
         let faults = record.faults();
@@ -123,7 +126,7 @@ impl MainWindow {
         if let Some(picture) = picture {
             face = face.child(img(picture).size(px(TITLE_ICON_SIZE)));
         }
-        // The control lays its content out from the left of its inside (inside its border): the robot is centred in
+        // The control lays its content out from the left of its inside (inside its border): the icon is centred in
         // the whole of it, so it lands in the middle of the button.
         let face = div()
             .size_full()
@@ -193,6 +196,7 @@ impl MainWindow {
                 "about-logo",
                 "about-name",
                 "about-version",
+                "about-credit",
                 "about-licence",
             ] {
                 record.landmark_absent(name, 0);
@@ -263,7 +267,7 @@ impl MainWindow {
                 .child(words.clone())
                 .child(record.landmark_with_text(name, 0, words))
         };
-        let body = div()
+        let mut body = div()
             .flex()
             .flex_col()
             .items_center()
@@ -283,14 +287,25 @@ impl MainWindow {
                 t::TEXT_UI,
                 muted,
                 t::WEIGHT_REGULAR,
-            ))
-            .child(line(
-                "about-licence",
-                LICENCE.into(),
+            ));
+        if faults.about_credit_missing() {
+            record.landmark_absent("about-credit", 0);
+        } else {
+            body = body.child(line(
+                "about-credit",
+                CREDIT.into(),
                 t::TEXT_UI,
                 muted,
                 t::WEIGHT_REGULAR,
             ));
+        }
+        let body = body.child(line(
+            "about-licence",
+            LICENCE.into(),
+            t::TEXT_UI,
+            muted,
+            t::WEIGHT_REGULAR,
+        ));
 
         let viewport = window.viewport_size();
         let whole = |value: f32| (value * scale).round() / scale;
