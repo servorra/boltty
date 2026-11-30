@@ -9,7 +9,7 @@
 #
 # CARGO_TARGET_DIR is honoured when set, so a local build can reuse the project's one build cache.
 pkgname=boltty-git
-_branch=gpui-g3
+_branch=main
 pkgver=1.7.0.r159.gcb10a55
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents (git checkout)'
