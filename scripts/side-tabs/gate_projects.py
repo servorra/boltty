@@ -35,18 +35,29 @@ Expected results, fixed before the run (seconds are the longest wait):
   J1 found       core: project_gate.rs. window: tabs 0 (~/HIH), 1 (cd work/app), 2 (cd forks/app), 3 (cd tools),
                  4 (cd wt), 5 (cd plain): within 5 s the side-tab-group projects are exactly ["work/app",
                  "forks/app", "tools", "wt", "Other"] in that order, one header each.
-  J2 belongs     J1's window, tab 3 focused, its shell in tools/src: within 3 s files-root's text is "~/HIH/tools";
-                 the drawn side-tab-rows are exactly tab 3's; README clicked in Files opens an editor whose editor-tab
-                 "README" is drawn. Tab 1 focused: within 3 s files-root is "~/HIH/work/app" and the README tab is
-                 not drawn (box [0,0,0,0] or absent). Tab 3 focused again: it is drawn again.
+  J2 belongs     J1's window, tab 3 focused, its shell in tools/src: within 3 s files-root's text is "~/HIH/tools".
+                 Headers clicked where they differ from "tools open, every other project folded" (each within 2 s):
+                 the workspace's active index is still 3, every folded header has needs_you 0, and the drawn
+                 side-tab-rows are exactly tab 3's. A click on Other's header: within 2 s Other has folded false,
+                 the drawn rows are exactly tabs 0, 3 and 5, and the active index is still 3 (a header folds in place
+                 and never switches project). README clicked in Files opens an editor whose editor-tab "README" is
+                 drawn. Tab 1 focused: within 3 s files-root is "~/HIH/work/app" and the README tab is not drawn (box
+                 [0,0,0,0] or absent). Tab 3 focused again: it is drawn again.
   J3 switch      J1's window plus tab 6 (cd work/app/src): tab 6 focused, then tab 3. Ctrl+Alt+P: within 2 s the
                  screen project-switcher lists menu-items exactly ["work/app", "forks/app", "tools", "wt", "Other"];
                  a click on "work/app" makes the workspace's active index 6 (the project's last-focused tab, not its
-                 first) within 2 s; then side-tab-group work/app has folded false and tools folded true, and the
-                 switcher button's label is "work/app".
-  J4 folded      J1's window, tab 3 focused: side-tab-group Other has folded true, terminals 2, editors 0, needs_you
-                 0. `printf '\\a'` in tab 5 (Other): within 3 s Other's needs_you is 1, and with the switcher open
-                 its project-switcher-row for Other has needs_you 1.
+                 first) within 2 s, and the switcher button's label is "work/app". What the switcher does to the
+                 headers' fold state is not checked yet (Y110).
+  J4 folded      J1's window, tab 3 focused, Other folded by a click on its header when it is open: within 2 s
+                 side-tab-group Other has folded true, terminals 2, editors 0, needs_you 0, and the active index is
+                 still 3. `printf '\\a'` in tab 5 (Other): within 3 s Other's needs_you is 1, Other is still folded and
+                 tab 5's side-tab-row is drawn (a folded project still lists the tabs that need you), and with the
+                 switcher open its project-switcher-row for Other has needs_you 1.
+
+Folding follows the side tabs hierarchy design Marc approved on 2026-11-29 (mockups/side-tabs-hierarchy.html, gate
+scripts/side-tabs/gate_hierarchy_side.py): a header folds or opens its project in place, any number can be open, and
+a tab change folds or opens nothing. How a project met for the first time is folded is the builder's choice, so the
+gate sets the folds it checks by clicking headers.
   J5 off         a window with tab_groups none, tabs 0 (~/HIH), 1 (cd work/app), 2 (cd tools/src), tab 2 focused:
                  no side-tab-group is drawn, every tab's side-tab-row is drawn, no project-switcher button, Ctrl+Alt+P
                  opens no project-switcher screen within 1 s, and files-root is "~/HIH/tools/src".
@@ -58,8 +69,8 @@ Expected results, fixed before the run (seconds are the longest wait):
 
 Prints one "PASS Jn name" or "FAIL Jn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (BOLTTY_CONTROL_FAULT), each must fail exactly its check:
-  group-by-name J1   tree-ignores-project J2   switch-first-tab J3   folded-hides-needs J4   off-still-filters J5
-  label-raw J6       tab-stuck-in-group J7
+  group-by-name J1   tree-ignores-project J2   header-switches-project J2   switch-first-tab J3
+  folded-hides-needs J4   off-still-filters J5   label-raw J6   tab-stuck-in-group J7
 """
 
 import os
@@ -115,6 +126,7 @@ NAMES = {
 FAULTS = {
     "group-by-name": "J1",
     "tree-ignores-project": "J2",
+    "header-switches-project": "J2",
     "switch-first-tab": "J3",
     "folded-hides-needs": "J4",
     "off-still-filters": "J5",
@@ -179,6 +191,24 @@ def focus_tab(win, index):
     win.owner.call(3, "workspace_set", revision=space["revision"], groups=space["groups"], active=index)
     until(lambda: win.workspace()["active"] == index, f"tab {index} active", 5)
     time.sleep(0.6)
+
+
+def set_fold(win, project, folded):
+    """Clicks `project`'s header when its fold state is not `folded`; returns why it failed, or None."""
+    line = header(win, project)
+    if line is None:
+        return f"no {project} header"
+    if line.get("folded") is folded:
+        return None
+    win.click_box(line["box"])
+    if not wait(lambda: (header(win, project) or {}).get("folded") is folded, 2):
+        return f"{project} header {header(win, project)} after a click, want folded {folded}"
+    return None
+
+
+def drawn_rows(win):
+    """The workspace indexes of the terminal tabs whose side-tab-row is drawn."""
+    return sorted(tab for tab, line in win.rows_by_tab().items() if drawn(line) and line.get("kind") != "editor")
 
 
 def files_root(win):
@@ -269,9 +299,25 @@ def j2(win):
     win.send(3, "cd src\n")
     if not wait(lambda: files_root(win) == "~/HIH/tools", 3):
         wrong.append(f"files-root {files_root(win)!r} with tools active, want '~/HIH/tools'")
-    rows = {tab: line for tab, line in win.rows_by_tab().items() if drawn(line) and line.get("kind") != "editor"}
-    if sorted(rows) != [3]:
-        wrong.append(f"drawn rows for tabs {sorted(rows)}, want [3]")
+    for project in GROUPS:
+        why = set_fold(win, project, project != "tools")
+        if why:
+            wrong.append(why)
+    time.sleep(0.6)
+    if win.workspace()["active"] != 3:
+        wrong.append(f"active tab {win.workspace()['active']} after header clicks, want 3")
+    waiting = {h.get("project"): h.get("needs_you") for h in headers(win) if h.get("folded") and h.get("needs_you")}
+    if waiting:
+        wrong.append(f"folded headers with tabs that need you: {waiting}, want none")
+    if drawn_rows(win) != [3]:
+        wrong.append(f"drawn rows for tabs {drawn_rows(win)} with only tools open, want [3]")
+    why = set_fold(win, "Other", False)
+    if why:
+        wrong.append(why)
+    elif not wait(lambda: drawn_rows(win) == [0, 3, 5], 2):
+        wrong.append(f"drawn rows for tabs {drawn_rows(win)} with tools and Other open, want [0, 3, 5]")
+    if win.workspace()["active"] != 3:
+        wrong.append(f"active tab {win.workspace()['active']} after opening Other's header, want 3")
     row = wait(lambda: next((c for c in win.controls() if c.get("label") == "README" and c.get("kind") == "list-row"
                              and c.get("group") != "side-tabs"), None), 6)
     if row is None:
@@ -314,11 +360,6 @@ def j3(win):
     if not wait(lambda: win.workspace()["active"] == six, 2):
         wrong.append(f"active tab {win.workspace()['active']}, want {six} (work/app's last-focused)")
     time.sleep(0.6)
-    work, tools = header(win, "work/app"), header(win, "tools")
-    if not work or work.get("folded") is not False:
-        wrong.append(f"work/app header {work}, want folded false")
-    if not tools or tools.get("folded") is not True:
-        wrong.append(f"tools header {tools}, want folded true")
     button = switcher_button(win)
     if not button or button.get("label") != "work/app":
         wrong.append(f"switcher button {button}, want label 'work/app'")
@@ -328,14 +369,26 @@ def j3(win):
 def j4(win):
     wrong = []
     focus_tab(win, 3)
-    other = wait(lambda: header(win, "Other"), 3)
+    wait(lambda: header(win, "Other"), 3)
+    why = set_fold(win, "Other", True)
+    if why:
+        wrong.append(why)
+    other = header(win, "Other")
     want = {"folded": True, "terminals": 2, "editors": 0, "needs_you": 0}
     got = {k: (other or {}).get(k) for k in want}
     if got != want:
         wrong.append(f"Other header {got}, want {want}")
+    if win.workspace()["active"] != 3:
+        wrong.append(f"active tab {win.workspace()['active']} after folding Other, want 3")
     win.send(5, "printf '\\a'\n")
-    if not wait(lambda: (header(win, "Other") or {}).get("needs_you") == 1, 3):
-        wrong.append(f"Other needs_you {(header(win, 'Other') or {}).get('needs_you')} after a bell, want 1")
+
+    def rang():
+        other = header(win, "Other") or {}
+        return other.get("needs_you") == 1 and other.get("folded") is True and 5 in drawn_rows(win)
+
+    if not wait(rang, 3):
+        wrong.append(f"after a bell in tab 5: Other header {header(win, 'Other')}, drawn rows {drawn_rows(win)}; "
+                     "want needs_you 1, folded true and tab 5's row drawn")
     win.x("windowfocus", "--sync", win.wid)
     win.key("ctrl+alt+p")
     rows = wait(lambda: {line.get("project"): line for line in win.landmark_lines("project-switcher-row").values()

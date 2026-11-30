@@ -135,11 +135,13 @@ A project is the git work tree of a tab's focused pane's folder, keyed by its to
 (`boltty_state::project`). Groups come in the order of their first tab, `Other` (tabs in no project) last.
 
 - `side-tab-group` (one per project header, `index` in that order) has `"text"` and `"project"` (the project's
-  label, escaped, `Other` outside any), `"folded"` (true for every project but the active tab's), `"terminals"` and
-  `"editors"` (the project's tab and editor tab counts) and `"needs_you"` (how many of its tabs need you). Written
-  for every project, folded or not; none with `tab_groups` none.
-- `side-tab-row` is drawn only for the active project's tabs (every tab with `tab_groups` none); a folded project's
-  rows are written with box `[0,0,0,0]` and all their fields, `"group"` the project's label.
+  label, escaped, `Other` outside any), `"folded"` (the header's fold state: set by a click on the header or kept
+  from the last run; a tab change folds or opens no project), `"terminals"` and `"editors"` (the project's tab and
+  editor tab counts) and `"needs_you"` (how many of its tabs need you). Written for every project, folded or not;
+  none with `tab_groups` none. Folding follows the side tabs hierarchy (`scripts/side-tabs/gate_hierarchy_side.py`).
+- `side-tab-row` is drawn for every tab of an open project and for the tabs that need you in a folded one (every
+  tab with `tab_groups` none); a folded project's other rows are written with box `[0,0,0,0]` and all their fields,
+  `"group"` the project's label.
 - The project switcher: a `button` in group `project-switcher` in the title bar, labelled with the active project's
   label; absent with `tab_groups` none or top tabs. Ctrl+Alt+P or a click opens the popover screen
   `project-switcher`: a `field` (the filter) and one `menu-item` per project, labelled with its label, in group

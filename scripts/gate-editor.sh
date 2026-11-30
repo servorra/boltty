@@ -139,6 +139,7 @@ FAULTS=(
   "scripts/editor/gate_config.py:settings-row-lies:C2"
   "scripts/side-tabs/gate_projects.py:group-by-name:J1"
   "scripts/side-tabs/gate_projects.py:tree-ignores-project:J2"
+  "scripts/side-tabs/gate_projects.py:header-switches-project:J2"
   "scripts/side-tabs/gate_projects.py:switch-first-tab:J3"
   "scripts/side-tabs/gate_projects.py:folded-hides-needs:J4"
   "scripts/side-tabs/gate_projects.py:off-still-filters:J5"
