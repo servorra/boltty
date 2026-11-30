@@ -46,8 +46,10 @@ Expected results, fixed before the run (seconds are the longest wait):
   J3 switch      J1's window plus tab 6 (cd work/app/src): tab 6 focused, then tab 3. Ctrl+Alt+P: within 2 s the
                  screen project-switcher lists menu-items exactly ["work/app", "forks/app", "tools", "wt", "Other"];
                  a click on "work/app" makes the workspace's active index 6 (the project's last-focused tab, not its
-                 first) within 2 s, and the switcher button's label is "work/app". What the switcher does to the
-                 headers' fold state is not checked yet (Y110).
+                 first) within 2 s, and the switcher button's label is "work/app". Choosing a project in the
+                 switcher opens its header (Marc, 2026-11-30, Y110 A): work/app is folded by a click on its header
+                 before Ctrl+Alt+P (when it is open), every header's folded is noted, and after the click on the
+                 item work/app has folded false within 2 s while every other header's folded is as noted.
   J4 folded      J1's window, tab 3 focused, Other folded by a click on its header when it is open: within 2 s
                  side-tab-group Other has folded true, terminals 2, editors 0, needs_you 0, and the active index is
                  still 3. `printf '\\a'` in tab 5 (Other): within 3 s Other's needs_you is 1, Other is still folded and
@@ -70,7 +72,7 @@ gate sets the folds it checks by clicking headers.
 Prints one "PASS Jn name" or "FAIL Jn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (BOLTTY_CONTROL_FAULT), each must fail exactly its check:
   group-by-name J1   tree-ignores-project J2   header-switches-project J2   switch-first-tab J3
-  folded-hides-needs J4   off-still-filters J5   label-raw J6   tab-stuck-in-group J7
+  switcher-keeps-fold J3   folded-hides-needs J4   off-still-filters J5   label-raw J6   tab-stuck-in-group J7
 """
 
 import os
@@ -128,6 +130,7 @@ FAULTS = {
     "tree-ignores-project": "J2",
     "header-switches-project": "J2",
     "switch-first-tab": "J3",
+    "switcher-keeps-fold": "J3",
     "folded-hides-needs": "J4",
     "off-still-filters": "J5",
     "label-raw": "J6",
@@ -347,6 +350,10 @@ def j3(win):
     six = open_tabs(win, ["work/app/src"])[0]
     focus_tab(win, six)
     focus_tab(win, 3)
+    why = set_fold(win, "work/app", True)
+    if why:
+        wrong.append(why)
+    before = {h.get("project"): h.get("folded") for h in headers(win)}
     win.x("windowfocus", "--sync", win.wid)
     win.key("ctrl+alt+p")
     if not wait(lambda: switcher_items(win) == GROUPS, 2):
@@ -359,6 +366,13 @@ def j3(win):
     win.click_box(item["box"])
     if not wait(lambda: win.workspace()["active"] == six, 2):
         wrong.append(f"active tab {win.workspace()['active']}, want {six} (work/app's last-focused)")
+    if not wait(lambda: (header(win, "work/app") or {}).get("folded") is False, 2):
+        wrong.append(f"work/app header {header(win, 'work/app')} after choosing it in the switcher, want folded false")
+    after = {h.get("project"): h.get("folded") for h in headers(win)}
+    changed = {p: (before.get(p), after.get(p)) for p in set(before) | set(after)
+               if p != "work/app" and before.get(p) != after.get(p)}
+    if changed:
+        wrong.append(f"other headers' folded changed by the switcher (before, after): {changed}, want none")
     time.sleep(0.6)
     button = switcher_button(win)
     if not button or button.get("label") != "work/app":

@@ -1100,6 +1100,14 @@ impl MainWindow {
             .flatten()
     }
 
+    /// The project switcher's choice unfolds that project's header: the others keep their fold state, and the choice
+    /// is kept like a click on the header. The planted `switcher-keeps-fold` leaves the header as it was.
+    pub(super) fn unfold_project(&mut self, key: Option<PathBuf>) {
+        if !self.kit.record().faults().switcher_keeps_fold() && self.side.open.insert(key) {
+            self.keep_folds();
+        }
+    }
+
     /// Writes the open and folded projects to the folds file. A failure leaves the file as it was: the folds then
     /// last until the window closes.
     fn keep_folds(&self) {

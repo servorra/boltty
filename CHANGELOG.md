@@ -88,6 +88,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Choosing a project in the project switcher (Ctrl+Alt+P) opens its header in the side tabs; the other projects stay
+  as they were.
 - The side tabs are a tree with Git graph lines (the approved hierarchy mockup): every project has a header that
   folds or opens in place, any number of them open at once and kept for the next start, a folded project still lists
   the tabs that need you, a split tab lists its panes by their titles (one click goes there), Ctrl+1 to 9 go to tabs

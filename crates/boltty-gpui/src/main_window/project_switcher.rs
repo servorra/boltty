@@ -1,7 +1,7 @@
 //! The project switcher (grouping per project): Ctrl+Alt+P, or the title bar's project button, opens a list of the
 //! window's projects in the side column's order with a filter above it. The arrows move, Enter or a click brings the
-//! chosen project's last-focused tab forward; each row shows how many tabs the project has and how many need you.
-//! With grouping off there are no projects, so there is no button and the key opens nothing.
+//! chosen project's last-focused tab forward and unfolds its header; each row shows how many tabs the project has and
+//! how many need you. With grouping off there are no projects, so there is no button and the key opens nothing.
 
 use std::path::PathBuf;
 
@@ -170,7 +170,7 @@ impl MainWindow {
         true
     }
 
-    /// Closes the switcher and brings shown row `row`'s project forward.
+    /// Closes the switcher, brings shown row `row`'s project forward and unfolds its header.
     fn pick_project(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         let key: Option<Option<PathBuf>> = self
             .switcher_sections(cx)
@@ -178,9 +178,13 @@ impl MainWindow {
             .nth(row)
             .map(|section| section.key);
         self.close_popover(window, cx);
-        let Some(tab) = key.and_then(|key| self.project_tab(&key)) else {
+        let Some((key, tab)) = key.and_then(|key| {
+            let tab = self.project_tab(&key)?;
+            Some((key, tab))
+        }) else {
             return;
         };
+        self.unfold_project(key);
         self.act(window, cx, move |this, _, _| this.select_tab(tab));
     }
 

@@ -367,6 +367,7 @@ pub enum Faults {
     FilesRowOffersCards,
     FilesPickerWritesSide,
     SwitchFirstTab,
+    SwitcherKeepsFold,
     FoldedHidesNeeds,
     OffStillFilters,
     LabelRaw,
@@ -445,6 +446,7 @@ impl Faults {
             "files-picker-writes-side" => Self::FilesPickerWritesSide,
             "reset-keeps-key" => Self::ResetKeepsValue,
             "switch-first-tab" => Self::SwitchFirstTab,
+            "switcher-keeps-fold" => Self::SwitcherKeepsFold,
             "folded-hides-needs" => Self::FoldedHidesNeeds,
             "off-still-filters" => Self::OffStillFilters,
             "label-raw" => Self::LabelRaw,
@@ -952,6 +954,11 @@ impl Faults {
     /// Choosing a project in the switcher focuses its first tab, not its last-focused one.
     pub fn switch_first_tab(self) -> bool {
         self == Self::SwitchFirstTab
+    }
+
+    /// Choosing a project in the switcher leaves its header folded or open as it was.
+    pub fn switcher_keeps_fold(self) -> bool {
+        self == Self::SwitcherKeepsFold
     }
 
     /// A folded project's group counts no pane as needing you.
