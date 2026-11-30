@@ -75,7 +75,6 @@ const DRAWINGS: [(u32, &[u8]); 6] = [
         include_bytes!("../../../../assets/icons/hicolor/128x128/apps/boltty.png"),
     ),
 ];
-static MASTER: &[u8] = include_bytes!("../../../../assets/icons/hicolor/scalable/apps/boltty.svg");
 
 /// The app icon drawn at `size` logical px: the drawing made for that many device pixels (16 px at a scale of 1, 24
 /// at 1.5, 32 at 2), else the next larger one. Each file is decoded once.
@@ -97,12 +96,11 @@ fn icon_image(size: f32, scale: f32) -> Arc<Image> {
         .clone()
 }
 
-/// The scalable master as an image: what the planted `icon-from-master` draws in the title bar.
+/// The full drawing scaled down: what the planted `icon-from-master` draws in the title bar. It is the 128 px PNG, a
+/// render of the scalable master, because the master itself (1024 units, with filters) takes seconds to rasterise
+/// and would leave the button blank.
 fn master_image() -> Arc<Image> {
-    static MASTER_IMAGE: OnceLock<Arc<Image>> = OnceLock::new();
-    MASTER_IMAGE
-        .get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Svg, MASTER.to_vec())))
-        .clone()
+    icon_image(DRAWINGS[DRAWINGS.len() - 1].0 as f32, 1.0)
 }
 
 /// The open About dialog: its keyboard handle, and what had the keyboard before it opened.

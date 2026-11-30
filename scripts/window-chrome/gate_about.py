@@ -18,10 +18,13 @@ Three windows (side_window.SideWindow; the third at scale 2 through GPUI_X11_SCA
 Checks:
   A1 title-icon     In every window the control "Boltty menu" is the standard bar IconButton, [8s, 6s, 28s, 28s]
                     (SPACE_8 from the bar's left, BUTTON_HEIGHT_BAR 28 centred in the 40 px bar), left of every other
-                    title-bar control; the landmark "title-icon" is the robot centred in it, [14s, 12s, 16s, 16s]; and
+                    title-bar control; the landmark "title-icon" is the icon centred in it, [14s, 12s, 16s, 16s]; and
                     its pixels match the bundled PNG of the small-size drawing at 16s (16x16 at scale 1, 24x24 at
                     1.5, 32x32 at 2) over the button's rest fill (the pixel at (11s, 20s), inside the button and
-                    clear of the robot). The expected value was 24 px at [8s, 8s] until 2026-11-28: a 24 px robot
+                    clear of the icon). A failure says which way it fails: "nothing drawn" when every pixel of the
+                    box is within 8 per channel of one another, and "nearer the full drawing" when the box is closer
+                    to the 512 px PNG (a render of the scalable master) scaled to 16s than to the small-size PNG. The
+                    expected value was 24 px at [8s, 8s] until 2026-11-28: a 24 px robot
                     in the 28 px button covers the fill that gate-controls.py reads (the commonest grey in the box)
                     and the corners it measures the radius at, so the two gates could not both pass; the maintainer chose
                     16 px in the standard button (Y87, A).
@@ -64,10 +67,16 @@ Checks:
 
 Prints one "PASS An name" or "FAIL An name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT), each failing its check:
-  title-icon-missing A1, icon-from-master A1 (the scalable master drawn at 16 px instead of the small-size drawing),
+  title-icon-missing A1 ("nothing drawn"), icon-from-master A1 ("nearer the full drawing": the master's full drawing
+  shown at 16 px instead of the small-size drawing; drawn from a render of the master, since the 1024 px scalable
+  file with its filters takes seconds to rasterise and would still be blank when the gate looks),
   app-menu-dead A2 (the button draws but its click does nothing, so A3 fails too), palette-no-about A4,
   about-version-stale A5 (a fixed version string), about-logo-missing A6, about-raw-colours A7 (the dark theme's
   colours in light), about-esc-dead A8, about-credit-missing A9 (the dialog draws no credit line).
+
+With --fault, a fault that names its reason (FAULT_REASONS) must fail its check with that reason: otherwise the gate
+prints "WRONG-REASON fault NAME: why" and exits 3, so a fault that fails for another fault's reason is not counted
+as caught.
 
 Usage: gate_about.py [--app PATH] [--fault NAME] [--only An] [--keep]
 """
@@ -129,6 +138,13 @@ FAULTS = {
     "about-esc-dead": "A8",
     "about-credit-missing": "A9",
 }
+# The reason a fault must fail its check with (a phrase of that check's message).
+FAULT_REASONS = {
+    "title-icon-missing": "nothing drawn",
+    "icon-from-master": "nearer the full drawing",
+}
+BLANK_SPREAD = 8
+MASTER_RENDER = 512
 # app-menu-dead also fails A3 (no menu, so no About from it); FAULTS names the check each fault is aimed at.
 ALSO_FAILS = {"app-menu-dead": ["A3"]}
 
@@ -338,6 +354,16 @@ def reference(size, background):
     return np.asarray(Image.alpha_composite(base, icon).convert("RGB")).astype(int)
 
 
+def master_reference(size, background):
+    """The scalable master's full drawing at size x size (its 512 px render, scaled down) over `background`."""
+    icon = Image.open(
+        ICONS / f"{MASTER_RENDER}x{MASTER_RENDER}/apps/boltty.png"
+    ).convert("RGBA")
+    icon = icon.resize((size, size), Image.Resampling.LANCZOS)
+    base = Image.new("RGBA", icon.size, tuple(int(v) for v in background) + (255,))
+    return np.asarray(Image.alpha_composite(base, icon).convert("RGB")).astype(int)
+
+
 def crop(image, box):
     x, y, w, h = box
     return image[y : y + h, x : x + w]
@@ -404,13 +430,22 @@ def title_icon(win, scale, problems):
     image = win.shot("icon")
     background = image[round(20 * s), round(11 * s)]
     size = round(16 * s)
-    diff = mean_difference(crop(image, box), reference(size, background))
-    if diff is None or diff > MATCH_MEAN:
+    shown = crop(image, box)
+    spread = int((shown.reshape(-1, 3).max(0) - shown.reshape(-1, 3).min(0)).max())
+    if spread <= BLANK_SPREAD:
         note(
             problems,
             "A1",
-            f"at scale {s:g} the icon differs from the {size} px PNG by {diff} (at most {MATCH_MEAN:g})",
+            f"at scale {s:g} nothing drawn in the icon box (every pixel within {spread} of one another)",
         )
+        return
+    diff = mean_difference(shown, reference(size, background))
+    if diff is None or diff > MATCH_MEAN:
+        full = mean_difference(shown, master_reference(size, background))
+        why = f"at scale {s:g} the icon differs from the {size} px PNG by {diff} (at most {MATCH_MEAN:g})"
+        if full is not None and diff is not None and full < diff:
+            why += f"; it is nearer the full drawing (the {MASTER_RENDER} px PNG scaled, off by {full:.1f})"
+        note(problems, "A1", why)
 
 
 def logo(win, scale, theme, problems):
@@ -783,6 +818,15 @@ def main():
             check(number, not found, "; ".join(found))
     passed = all(results.get(n) for n in NAMES if wanted(n))
     print("PASS" if passed else "FAIL")
+    reason = FAULT_REASONS.get(FAULT)
+    aimed = FAULTS.get(FAULT)
+    if reason and wanted(aimed):
+        found = problems.get(aimed, [])
+        if not any(reason in why for why in found):
+            print(
+                f"WRONG-REASON fault {FAULT}: {aimed} did not fail with {reason!r} ({'; '.join(found) or 'it passed'})"
+            )
+            return 3
     return 0 if passed else 1
 
 
