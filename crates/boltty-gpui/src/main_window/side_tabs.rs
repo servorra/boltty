@@ -702,6 +702,16 @@ impl MainWindow {
 
     /// Called at the start of every frame: the active tab's output counts as seen.
     pub(super) fn side_tabs_frame(&mut self, cx: &App) {
+        // Only the active tab's panes are drawn; the others fetch their screens only now and then (link.rs).
+        let shown = self
+            .workspace
+            .groups
+            .get(self.workspace.active)
+            .map(|group| group.layout.leaves())
+            .unwrap_or_default();
+        for (id, pane) in &self.panes {
+            pane.0.read(cx).set_shown(shown.contains(id));
+        }
         if let Some(group) = self.workspace.groups.get(self.workspace.active) {
             for id in group.layout.leaves() {
                 if let Some(pane) = self.panes.get(&id) {

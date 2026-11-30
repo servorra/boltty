@@ -155,6 +155,8 @@ pub enum Faults {
     ImageStaysOnScroll,
     ImageDeleteIgnored,
     ImagePixelsPerPlacement,
+    SessionWideNotice,
+    HiddenPanesFetch,
     ImageChannelsSwapped,
     ImageLimitsOff,
     ImageIdleRedraw,
@@ -512,6 +514,8 @@ impl Faults {
             "image-stays-on-scroll" => Self::ImageStaysOnScroll,
             "image-delete-ignored" => Self::ImageDeleteIgnored,
             "image-pixels-per-placement" => Self::ImagePixelsPerPlacement,
+            "session-wide-notice" => Self::SessionWideNotice,
+            "hidden-panes-fetch" => Self::HiddenPanesFetch,
             "image-channels-swapped" => Self::ImageChannelsSwapped,
             "image-limits-off" => Self::ImageLimitsOff,
             "image-idle-redraw" => Self::ImageIdleRedraw,
@@ -1230,6 +1234,16 @@ impl Faults {
     /// An image's pixels fetched again for each of its placements.
     pub fn image_pixels_per_placement(self) -> bool {
         self == Self::ImagePixelsPerPlacement
+    }
+
+    /// Every pane woken by any pane's change, as before per-pane notices.
+    pub fn session_wide_notice(self) -> bool {
+        self == Self::SessionWideNotice
+    }
+
+    /// Panes on hidden tabs fetching every change, as if shown.
+    pub fn hidden_panes_fetch(self) -> bool {
+        self == Self::HiddenPanesFetch
     }
 
     /// Images drawn with their red and blue channels swapped.

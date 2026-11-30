@@ -6,6 +6,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Many open panes no longer keep the session server busy. A pane on a tab you are not looking at fetches its screen
+  at most every 2 seconds (enough for the tab's unread mark) and at once when you switch to it, and each pane now
+  waits for its own changes only, where before output in any pane made every pane ask for its screen again. With
+  about 40 panes and a few busy agents the server used three to four cores.
 - The help panel no longer shows an answer's ``` fence lines and commands as text above its command cards: each
   fenced block is drawn only as its card, in the place it stood, and a block left unclosed at the end of an answer
   still becomes a card.

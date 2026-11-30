@@ -465,6 +465,11 @@ impl TerminalPane {
         self.outputs
     }
 
+    /// Says whether the pane is on the tab shown now, so a hidden pane fetches its screen only now and then.
+    pub fn set_shown(&self, shown: bool) {
+        self._link.set_shown(shown);
+    }
+
     /// The newest finished block's command and exit code, if any block on the screen has finished.
     pub fn last_finished(&self) -> Option<(String, i64)> {
         self.blocks["blocks"]

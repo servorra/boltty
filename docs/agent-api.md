@@ -143,14 +143,15 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.36","executable":"64768:1234567"},"row_delta":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.37","executable":"64768:1234567"},"row_delta":true,"pane_changes":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
 In the v3 hello result, `build.executable` is the device and inode of the server's
 running executable (null if unreadable); a window running a different file warns
 that its server is another build. `row_delta: true` says the server accepts
-known_rows/known_cols on snapshot.
+known_rows/known_cols on snapshot. `pane_changes: true` says it accepts `tab_id` on
+window_changes.
 
 Socket `hello` accepts optional `client_name` and `model` strings (1–128 UTF-8
 bytes, not whitespace-only, no control characters). Existing hello responses are
@@ -164,6 +165,9 @@ Request: `{"v":3,"id":"1","op":"window_changes","after":0,"timeout_ms":1000}` Re
 Authenticated `window_changes` waits up to 0–1000 ms and returns
 a result such as `{"revision":42,"changed":true}` (`changed:false` on timeout).
 Pass the previous revision as `after`.
+With `tab_id`, the revision is that tab's own generation and only that tab's changes
+end the wait, so a window's panes are not woken by each other's output; a tab that is
+gone answers `changed:true` at once. Without it the revision is the whole session's.
 Notices contain no output bytes. Raw PTY updates notify only after the grid changes,
 without waiting for the agent masking stream to release a prefix. Windows use a
 separate authenticated connection so waiting cannot block input RPCs. Old servers
@@ -229,7 +233,7 @@ Request: `{"v":3,"id":"1","op":"clipboard_reply","tab_id":"t0","request_id":1,"d
 | --- | --- |
 | workspace_get / workspace_set | Layout, focus, active group and revision; stale update revisions conflict |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |
-| window_changes | Owner-only change revision; after/timeout_ms (0–1000); no terminal payload |
+| window_changes | Owner-only change revision; after/timeout_ms (0–1000); optional tab_id waits for that tab's own generation; no terminal payload |
 | snapshot | Owner-display-masked cells/cursor/images; unconfirmed prefixes remain visible; known_generation/known_images avoid retransfers; known_rows (one `boltty_core::row_hash` per held row) with known_cols, when both match the terminal's size, gets `delta: true` with empty `snapshot.cells` and `changed_rows` as `[row, cells]` pairs; block_anchors accompanies changed snapshots |
 | history | Raw retained history with offset/limit (at most 64), total and next_offset |
 | scroll | Signed delta; returns display_offset |

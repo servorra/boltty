@@ -30,6 +30,9 @@ mod anchor_tests;
 #[cfg(test)]
 #[path = "readiness_tests.rs"]
 mod readiness_tests;
+#[cfg(test)]
+#[path = "pane_changes_tests.rs"]
+mod pane_changes_tests;
 
 use crate::{
     TerminalSnapshot, Workspace,
@@ -607,7 +610,7 @@ impl Engine {
         let allowed: &[&str] = match op {
             "workspace_get" | "shell_defaults" | "look_state" | "finished_shells" => &[],
             "workspace_set" => &["revision", "groups", "active"],
-            "window_changes" => &["after", "timeout_ms"],
+            "window_changes" => &["after", "timeout_ms", "tab_id"],
             "snapshot" => &["tab_id", "known_generation", "known_images", "known_rows", "known_cols"],
             "history" => &["tab_id", "offset", "limit"],
             "scroll" => &["tab_id", "delta"],
@@ -636,6 +639,16 @@ impl Engine {
         if op == "window_changes" {
             let after=number(args,"after",0,u64::MAX)?;
             let timeout=optional_number(args,"timeout_ms",0,1000,1000)?;
+            // With a tab, the revision is that tab's generation and only its own changes end the wait. A tab that
+            // is already gone answers "changed" at once, so the window's next fetch reports it.
+            if args.get("tab_id").is_some() {
+                let tab_id=string(args,"tab_id")?;
+                let Ok(tab)=self.tab(tab_id,true) else {
+                    return Ok(json!({"revision":after.wrapping_add(1),"changed":true}));
+                };
+                let (revision,changed)=window_changes::wait_tab(&self.0.1.window_signal,&tab,after,Duration::from_millis(timeout));
+                return Ok(json!({"revision":revision,"changed":changed}));
+            }
             let revision=self.0.1.window_signal.wait(after,Duration::from_millis(timeout));
             return Ok(json!({"revision":revision,"changed":revision!=after}));
         }
