@@ -6,6 +6,7 @@ use boltty_render::{Layer,TextRun,TextMetrics};
 pub struct PaneAccess{pub id:String,pub label:String,pub allowed:bool}
 fn r(x:f32,y:f32,w:f32,h:f32)->PixelRect{PixelRect{x,y,w,h}}
 fn clipped(hits:&mut Vec<Hit>,g:&Geometry){hits.retain_mut(|hit|{let top=hit.rect.y.max(g.body.y);let bottom=(hit.rect.y+hit.rect.h).min(g.body.y+g.body.h);hit.rect.y=top;hit.rect.h=(bottom-top).max(0.0);hit.rect.h>0.0});}
+#[allow(clippy::too_many_arguments)]
 pub(super) fn agents(window:[u32;2],g:&Geometry,t:&Theme,panes:&[PaneAccess],masking_ready:bool,scroll:f32,pointer:(f64,f64),pressed:bool,measure:&mut dyn FnMut(&TextRun)->TextMetrics)->(Vec<Layer>,Vec<Hit>,f32){
     let mut p=Paint::empty(t,measure,g.scale,window,pointer,pressed);let s=g.scale;let mut hits=vec![];let mut y=65.0-scroll;
     p.out.scene.layers.push(Layer::Clip(Some(g.body.array())));

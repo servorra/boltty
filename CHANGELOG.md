@@ -6,6 +6,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Turning AI features off and quickly on again no longer leaves the window with them off: an agent summary asked for
+  before the switch is not taken as the server's word any more.
 - Tab moves through the title bar line by line, left to right: before, a taller control such as the search field
   came first and a tab's small Close button came after Settings.
 - Copying a selection in an agent's Terminal view no longer crashes on empty lines.
@@ -74,9 +76,27 @@ The new window, built on gpui-ce, becomes usable for daily work.
   be a real folder).
 - The session server removes the shell-integration folders (`shell-<version>-<uid>` under the runtime folder) of
   older Boltty versions once nothing uses them, instead of keeping one for every version that ever ran.
+- The Arch package built from a release (`packaging/arch`) ships the new window, as the `-git` package does: it builds
+  and installs `boltty-gpui` beside `boltty`, and the application launcher opens it.
 
 ### Added
 
+- The side tabs are a tree with Git graph lines (the approved hierarchy mockup): every project has a header that
+  folds or opens in place, any number of them open at once and kept for the next start, a folded project still lists
+  the tabs that need you, a split tab lists its panes by their titles (one click goes there), Ctrl+1 to 9 go to tabs
+  in the list's order with the numbers shown while Ctrl is held, and the filter searches every project, its counts
+  saying "M of N". The session server now keeps each pane's title (OSC 0 and 2) and reports it in `terminal_info`;
+  a running server shows titles once it has been restarted.
+- The side tabs draw their tree in the style picked: Git graph, quiet, trace (the way to the current tab in blue),
+  cards (the current project's tabs as cards) or off (`side_tab_lines`). L and Shift+L step through the styles while a
+  side tab row has the keyboard, and the line style button beside the filter picks one from a menu. With side tabs,
+  Ctrl+Tab opens a switcher that goes through the tabs by recent use and moves only when Ctrl is released. A needs-you
+  dot stays steady between status checks, and the window redraws only when something it shows has changed.
+
+- The tools panel's Files tree draws hierarchy lines, in Git graph (the default), quiet, trace or off
+  (`files_tree_lines`, Settings > Appearance, and L while the tree has the keyboard). Its rows indent 18 px a level
+  and show names without file icons. A button at the top of the Files tab picks the lines from a menu. Settings >
+  Appearance also has the side tabs' `side_tab_lines`.
 - Boltty's robot sits at the left of the title bar and opens the app menu: Settings and About Boltty. The About dialog
   shows the logo, the version of the build and the licence; the palette's "About Boltty" opens it too.
 - Git marks in the editor: the gutter's bar and ticks in the marks column show the lines added, changed and removed against
@@ -246,6 +266,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Changed
 
+- Post-AI mode is now "AI features" on Settings > General: turning it off gives the plain terminal it gave. AI
+  features are on by default, and at first start a card says so ("Keep them on" or "Turn off", saved with the new key
+  `ai_features_asked`, so it shows once); an unanswered card leaves them on and shows again next time. The config key `post_ai`, the `--post-ai` flag and the socket operation keep their names. The refusals read
+  "agents are off (AI features are turned off)" and "ai help is off (AI features are turned off)", and the docs page
+  is docs/ai-features.md.
 - Settings has the approved layout: a section list with icons under "Settings", a title bar with the page's name and
   Close, one setting per row with a line between rows and descriptions that wrap, and a footer with Open settings
   file. The window behind it is dimmed, and a click there closes it; in a narrow window the panel shrinks to fit.

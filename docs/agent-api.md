@@ -143,7 +143,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.29","executable":"64768:1234567"},"row_delta":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.30","executable":"64768:1234567"},"row_delta":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -253,7 +253,8 @@ block IDs; evicted cursors return not_found, not the v4 events gap format.
 
 `terminal_info` also returns nullable `program`: the validated foreground process
 invocation name (argv[0] basename), so invoking sh through a bash symlink displays
-sh. Other arguments are never read into this field. It also returns nullable
+sh. Other arguments are never read into this field. It also returns nullable `title`, the window title the
+program set last (OSC 0 or 2), masked like `program`, and nullable
 `agent_tool`, the name set by `agent_tool_set` ([agent pane](agent-pane.md)). The existing resolved `exe`
 path remains unchanged for callers that need it.
 

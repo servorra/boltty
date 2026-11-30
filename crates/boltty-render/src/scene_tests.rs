@@ -280,10 +280,10 @@ fn scene_opacity() {
 #[test]
 fn scene_pixels() {
     let mut scene = fixture();
-    if std::env::var_os("BOLTTY_SCENE_FAULT").is_some() {
-        if let Layer::Shape(shape) = &mut scene.layers[3] {
-            shape.radius = 0.;
-        }
+    if std::env::var_os("BOLTTY_SCENE_FAULT").is_some()
+        && let Layer::Shape(shape) = &mut scene.layers[3]
+    {
+        shape.radius = 0.;
     }
     let pixels = offscreen_scene(&scene, 1240, 760).unwrap();
     assert_eq!(pixels.len(), 1240 * 760 * 4);
@@ -333,7 +333,7 @@ fn scene_pixels() {
     );
     assert!(
         pixels
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .all(|p| p[..3].iter().all(|c| *c <= p[3])),
         "non-premultiplied output"
     );

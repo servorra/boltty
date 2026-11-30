@@ -128,7 +128,7 @@ fn l2_argv_without_a_shell() {
     let marker = work().join("marker");
     let last = format!("a;touch {}", marker.display());
     let clock = Clock::manual();
-    let client = Client::start(config("echo", "fake.log", &[last.clone()]), clock);
+    let client = Client::start(config("echo", "fake.log", std::slice::from_ref(&last)), clock);
     assert_eq!(client.wait_ready(wait()), Ok(()), "L2: echo is ready");
     thread::sleep(Duration::from_millis(300));
     leave("last-argument.txt", &last);

@@ -187,15 +187,14 @@ impl Compose {
             if self.suggestions()?.is_empty() { return Err("no suggestions".into()); }
             return Ok(ComposeEvent::None);
         }
-        if modifiers.control_key() {
-            if let Key::Character(ch) = key {
+        if modifiers.control_key()
+            && let Key::Character(ch) = key {
                 if ch.eq_ignore_ascii_case("s") { return Ok(ComposeEvent::None); }
                 if ch.eq_ignore_ascii_case("a") && modifiers.alt_key() {
                     self.add_current_word()?;
                     return Ok(ComposeEvent::None);
                 }
             }
-        }
         // All edits enter through this controller, so every undo/redo state is
         // already bounded. Preflight insertions before the editor sees them.
         if !modifiers.control_key() && !modifiers.alt_key() && !modifiers.super_key() {
@@ -308,9 +307,8 @@ impl Compose {
             for cell in draft.editor.visible_byte_cells(&editor_rect) {
                 if cell.row >= frame.rows || cell.col >= frame.cols { continue; }
                 if !draft.flagged.iter().any(|w| w.range.contains(&cell.byte)) { continue; }
-                if let Some(last) = underlines.last_mut() {
-                    if last.row == cell.row && last.end_col == cell.col { last.end_col += 1; continue; }
-                }
+                if let Some(last) = underlines.last_mut()
+                    && last.row == cell.row && last.end_col == cell.col { last.end_col += 1; continue; }
                 underlines.push(Underline { row: cell.row, start_col: cell.col, end_col: cell.col + 1, color: [255, 96, 96] });
             }
         }

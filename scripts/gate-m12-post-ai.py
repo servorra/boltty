@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""M12 Post-AI checks against a real private server and owner connection."""
+"""M12 Post-AI checks against a real private server and owner connection.
+
+The refusal reads "agents are off (AI features are turned off)": Marc renamed the mode AI features (off) on
+2026-11-29, and the words a user reads changed with it; the op keeps the name post_ai.
+"""
 import json
 import os
 from pathlib import Path
@@ -37,7 +41,7 @@ def run():
                 with agent.makefile('rb') as stream:
                     response = json.loads(stream.readline(65537))
                 require(response.get('ok') is False and response.get('error', {}).get('message') ==
-                        'agents are off (Post-AI mode)', 'agent hello refusal')
+                        'agents are off (AI features are turned off)', 'agent hello refusal')
             owner = subprocess.Popen([helper, 'owner', path], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             owner.stdin.write(b'{"v":3,"op":"hello","args":{}}\n')
@@ -46,7 +50,7 @@ def run():
             result = json.loads(owner.stdout.readline(65537))
             require(result.get('ok') is True, 'owner hello')
             mcp = subprocess.run([app, 'mcp', '--socket', path], input=b'', capture_output=True, timeout=10)
-            require(mcp.returncode == 2 and b'agents are off (Post-AI mode)' in mcp.stderr,
+            require(mcp.returncode == 2 and b'agents are off (AI features are turned off)' in mcp.stderr,
                     'MCP exit and refusal message')
             print('PASS: Post-AI agent hello refused, owner hello accepted, MCP exit 2')
         finally:

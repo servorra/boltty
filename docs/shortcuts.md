@@ -6,7 +6,7 @@ agent access and cancels waits, but does not kill running commands.
 
 During the [startup greeting](robot.md), any key or click skips the robot **and still acts
 normally**. In the standalone `boltty +hello` window, a key or click closes the replay.
-[Post-AI mode](post-ai.md) blocks agent requests at the server. Agent controls may remain visible
+Turning [AI features](ai-features.md) off blocks agent requests at the server. Agent controls may remain visible
 until the window's plain-terminal view is connected.
 
 ## Window
@@ -35,7 +35,9 @@ until the window's plain-terminal view is connected.
 | `Ctrl++` | Zoom in |
 | `Ctrl+-` | Zoom out |
 | `Ctrl+0` | Reset zoom |
-| `Ctrl+Tab` | Next terminal tab group |
+| `Ctrl+Tab` | Next terminal tab group; with side tabs, the switcher: Tab steps through the tabs by recent use while Ctrl is held, releasing Ctrl goes to the selected one, Ctrl+Shift+Tab steps back, Escape closes it |
+| `Ctrl+1` to `Ctrl+9` | With side tabs: go to that tab in the list's order from the top, folded projects' tabs counted; the numbers show while Ctrl is held |
+| `L`, `Shift+L` | With side tabs, while a side tab row has the keyboard: the next or previous line style (Git graph, quiet, trace, cards, off) |
 | `Ctrl+Alt+P` | Open the project switcher (side tabs grouped per project); Enter brings the chosen project's last-focused tab forward |
 | `Shift+PageUp` / `Shift+PageDown` | Scroll a terminal's history a page up or down (on the alternate screen the keys go to the program) |
 | `Shift+Home` / `Shift+End` | Scroll a terminal's history to the oldest or the newest row; in a command input that holds text they select instead |
@@ -97,7 +99,7 @@ The mouse works as in Ptyxis (VTE). See [the terminal](terminal.md#mouse) for wh
 The menu opens at the pointer, flipped up or left to stay in the window. Its rows, top to bottom:
 Open link and Copy link (over a link); Copy, Paste, Select all; Copy command, Copy output and Run
 again (over a finished command); Find…, Split right, Split below, Start an agent here…, Agent access;
-Reset terminal, Reset and clear; Close pane. Post-AI mode leaves out the two agent rows. Rows that
+Reset terminal, Reset and clear; Close pane. With AI features off the two agent rows are left out. Rows that
 can't act are greyed (Copy with nothing selected). Up and Down move the highlight, Enter runs it,
 Escape or a click outside closes the menu, and that click does nothing else. In an editor pane the
 menu has Cut, Copy, Paste, Select all, Find, Split right, Split below and Close pane.

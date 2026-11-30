@@ -345,7 +345,7 @@ impl App {
                 Ok(reply) => {
                     self.applied_post_ai = reply["post_ai"].as_bool().unwrap_or(true);
                     self.config.post_ai = self.applied_post_ai;
-                    if !requested && self.applied_post_ai{if let Some(panel)=&mut self.settings{panel.error=Some("The server keeps Post-AI on until restarted.".into());}}
+                    if !requested && self.applied_post_ai&& let Some(panel)=&mut self.settings{panel.error=Some("The server keeps Post-AI on until restarted.".into());}
                     self.studio.drag=None;
                     if let Err(error)=self.resize_panes(){self.status=Some(error);}
                 }
@@ -530,12 +530,11 @@ impl App {
         self.sync_groups()?;
         let layout = self.pixel_layout()?;
         self.files.viewport = Some(layout.clone());
-        if self.minimum_window!=Some(layout.minimum_window_px) {
-            if let Some(window)=&self.window {
+        if self.minimum_window!=Some(layout.minimum_window_px)
+            && let Some(window)=&self.window {
                 window.set_min_inner_size(Some(PhysicalSize::new(layout.minimum_window_px[0],layout.minimum_window_px[1])));
                 self.minimum_window=Some(layout.minimum_window_px);
             }
-        }
         let layouts=self.groups.iter().map(|g|self.pixel_layout_for(&g.layout)).collect::<Result<Vec<_>,_>>()?;
         for layout in layouts {
             for pane in &layout.panes {
@@ -637,7 +636,7 @@ impl App {
             .ok_or("split target was closed")?;
         let root = self.terminal_rect()?;
         let mut candidate = group.layout.clone();
-        candidate.split(&target, "__new__".into(), axis.clone(), root.clone())?;
+        candidate.split(&target, "__new__".into(), axis, root.clone())?;
         let proposed = self.layout_with(&candidate)?;
         if !proposed.fits_minimum || proposed.panes.iter().any(|p| p.rows < 3 || p.cols < 8) {
             return Err("Split needs at least 3 rows and 8 columns in every pane".into());
@@ -712,13 +711,12 @@ impl App {
     }
     fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.search.active_target().is_some() || self.compose.active_target().is_some() || self.files.focus != TERMINALS || self.files.modal() || self.panels.open { return Ok(()); }
-        if !bytes.is_empty() {
-            if let Some(id) = self.focused().map(str::to_owned) {
+        if !bytes.is_empty()
+            && let Some(id) = self.focused().map(str::to_owned) {
                 self.engine.input(&id, bytes).map_err(|e| e.message)?;
                 self.sent_input=true;
                 self.follow_input(&id);
             }
-        }
         Ok(())
     }
     fn key(&mut self, key: &Key, text: Option<&str>) -> Result<(), String> {
@@ -925,7 +923,7 @@ impl App {
         // These keys go to the program like any other key; only their encoding depends on DECCKM.
         let cursor_key = boltty::input::reads_app_cursor(key);
         let app_cursor = self.focused().is_some_and(|id| {
-            if cursor_key { if let Ok(fresh) = self.engine.snapshot(id) { return fresh.app_cursor; } }
+            if cursor_key && let Ok(fresh) = self.engine.snapshot(id) { return fresh.app_cursor; }
             self.app_cursor(id)
         });
         self.send(&key_bytes(
@@ -988,7 +986,7 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
                 if let Some(events)=&self.window_events{events.received();}
                 let revision=self.revision;
                 if let Err(error)=self.sync_groups(){self.status=Some(error);}
-                if revision!=self.revision{if let Err(error)=self.resize_panes(){self.status=Some(error);}}
+                if revision!=self.revision&& let Err(error)=self.resize_panes(){self.status=Some(error);}
                 self.terminal_dirty=true;self.persist_dirty=true;self.frame_clock.invalidate();
             },
             window_events::WindowNotice::Unavailable(error)=>{
@@ -1203,9 +1201,8 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
                     self.input.on_ime(&event);
                     Ok(())
                 } else if !self.files.modal() && self.search.active_target().is_some() {
-                    if let Ime::Commit(text) = &event {
-                        if let Err(error) = self.search.text(&self.engine, text) { self.status = Some(error); }
-                    }
+                    if let Ime::Commit(text) = &event
+                        && let Err(error) = self.search.text(&self.engine, text) { self.status = Some(error); }
                     self.input.on_ime(&event);
                     Ok(())
                 } else if self.files.modal() || self.files.focus != TERMINALS {
@@ -1233,7 +1230,7 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
             }
             WindowEvent::Focused(focused) => {
                 if !focused{self.pointer_pressed=false;}
-                if focused != self.window_focused { if let Err(e) = self.terminal_focus(focused) { self.status = Some(e); } }
+                if focused != self.window_focused && let Err(e) = self.terminal_focus(focused) { self.status = Some(e); }
                 self.window_focused = focused;
                 self.blink_start = Instant::now();
                 if focused {
@@ -1291,9 +1288,8 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(clock) = &mut self.gate_clock {
-            if let Err(error) = clock.poll() { self.fail(event_loop, error); return; }
-        }
+        if let Some(clock) = &mut self.gate_clock
+            && let Err(error) = clock.poll() { self.fail(event_loop, error); return; }
         if self.engine.is_closed() && self.has_local_work() {
             self.groups.clear();
             self.sizes.clear();
@@ -1312,12 +1308,11 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
             self.poll_settings();
             self.sync_post_ai();
             let system_light = self.window.as_ref().is_some_and(|w| boltty::platform::system_light(w));
-            if let Some(runtime) = &mut self.theme_runtime {
-                if runtime.poll(&self.config, system_light) {
+            if let Some(runtime) = &mut self.theme_runtime
+                && runtime.poll(&self.config, system_light) {
                     if let Some(error) = runtime.error() { self.status = Some(error.to_owned()); }
                     self.frame_clock.invalidate();
                 }
-            }
             self.next_settings=Instant::now()+Duration::from_millis(500);
         }
         if Instant::now() >= self.next_polish {
@@ -1350,13 +1345,11 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
         if !self.is_suspended(){
             // A blink phase change is a frame; once blinking rests there are none.
             if self.cursor_visible() != self.blink_shown { self.frame_clock.invalidate(); }
-            if self.window_focused {
-                if let Some(at) = self.blink.next_change(self.blink_start, Instant::now()) { wake = wake.min(at); }
-            }
-            if self.frame_clock.request_due(now){if let Some(window)=&self.window{window.request_redraw();}}
-            if self.gate_clock.is_none() {
-                if let Some(deadline)=self.frame_clock.deadline(now){wake=wake.min(deadline);}
-            }
+            if self.window_focused
+                && let Some(at) = self.blink.next_change(self.blink_start, Instant::now()) { wake = wake.min(at); }
+            if self.frame_clock.request_due(now)&& let Some(window)=&self.window{window.request_redraw();}
+            if self.gate_clock.is_none()
+                && let Some(deadline)=self.frame_clock.deadline(now){wake=wake.min(deadline);}
         }
         if self.gate_clock.is_some() { wake=wake.min(boltty::robot_gate_clock::RobotGateClock::poll_deadline()); }
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));

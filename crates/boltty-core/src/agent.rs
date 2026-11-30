@@ -403,6 +403,8 @@ impl super::masking::Policy {
                 .map(|cut| mask(&context.as_bytes()[..cut]))
                 .transpose()?;
             for ((out, original), range) in merged.iter_mut().zip(&original).zip(ranges) {
+                // `index` addresses the output, the original line and the masked context together.
+                #[allow(clippy::needless_range_loop)]
                 for index in 0..range.len() {
                     let position = range.start + index;
                     let pending = cut.is_some_and(|cut| position < cut)

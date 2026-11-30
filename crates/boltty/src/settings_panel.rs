@@ -260,6 +260,7 @@ impl SettingsPanel {
         label(out,[r.x+pad,r.y,(r.w-2.0*pad).max(0.0),r.h],title,font,if enabled{t.ink}else{t.dim});
         if enabled{self.hits.push((r,action));}
     }
+    #[allow(clippy::too_many_arguments)]
     fn slider(&mut self,out:&mut Drawing<'_>,r:PixelRect,title:&str,key:&str,v:f32,min:f32,max:f32,t:&Theme,font:f32){
         label(out,[r.x,r.y,r.w*0.42,r.h],&format!("{}: {v:.2}",field_label(title)),font,t.ink);
         let track=PixelRect{x:r.x+r.w*0.44,y:r.y+r.h*0.25,w:r.w*0.54,h:r.h*0.5};

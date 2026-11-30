@@ -83,8 +83,8 @@ Expected results, fixed before the run (d is the scale: device px = logical px x
                     agent-ask, and an agent-row of kind ask whose text holds "rm -rf ~", 3 s), and 5 s later the log
                     still holds exactly 1 response. Boltty keeps no allow list; only the agent decides what its
                     allow_always covers.
-  B6 post-ai        "turn", its card showing; Post-AI mode switched on in Settings (Ctrl+, a click on "Post-AI mode",
-                    Escape): within 2 s no control in agent-strip, agent-turn or agent-ask, no agent-* landmark shown
+  B6 post-ai        "turn", its card showing; Post-AI mode switched on in Settings (Ctrl+, a click on "AI features",
+                    on by default, so the click turns AI off; Marc renamed the switch on 2026-11-29; Escape): within 2 s no control in agent-strip, agent-turn or agent-ask, no agent-* landmark shown
                     (strip, row, card, card header, prompt, terminal), no segment "Agent" (group command-mode) and
                     no segment "Agents" (group tools); Ctrl+Shift+G writes no agent-picker screen with controls in
                     1 s; Ctrl+Shift+P's palette lists no row whose label holds "agent" (any case).
@@ -403,14 +403,14 @@ def post_ai_on(view):
             (
                 c
                 for c in (win.screen("settings") or {}).get("controls", [])
-                if c.get("kind") == "switch" and c.get("label") == "Post-AI mode"
+                if c.get("kind") == "switch" and c.get("label") == "AI features"
             ),
             None,
         ),
         2,
     )
     if not switch:
-        raise Fail("Ctrl+, showed no switch 'Post-AI mode' within 2 s")
+        raise Fail("Ctrl+, showed no switch 'AI features' within 2 s")
     view.click(switch["box"])
     win.away()
     time.sleep(0.5)

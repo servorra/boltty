@@ -77,7 +77,7 @@ Pick one for dark and one for light, and Boltty follows your system. Save, impor
 - **Find** with Ctrl+Shift+F searches everything still on screen and in scrollback, including wrapped lines.
 - **An editor with change review.** Ctrl+Shift+O opens a file. When an agent proposes changes, you accept or reject each one.
 - **Compose** with Ctrl+Shift+Enter: a spell-checked box for long prompts.
-- **Post-AI mode.** `boltty --post-ai`, or one switch in Settings, makes Boltty a plain terminal: agents are refused and every agent control disappears. [More](docs/post-ai.md).
+- **AI features, switched off in one click.** They are on by default and nothing is sent to a model until you add one; the first start says so once, and the "AI features" switch in Settings turns them off. Off (or with `boltty --post-ai`), Boltty is a plain terminal: agents are refused and every agent control disappears. [More](docs/ai-features.md).
 - **Saved history.** Every command, who ran it and its masked output are kept in one SQLite file you can search, export and edit: `boltty history`. [More](docs/history.md).
 - **Boltty the robot** says hello the first time you start (7 s; any key skips it). `boltty +hello` brings him back. [More](docs/robot.md).
 

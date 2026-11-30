@@ -299,37 +299,33 @@ fn valid_arguments(value: &Value, schema: &Value) -> bool {
     if !valid_type {
         return false;
     }
-    if let Some(choices) = schema["enum"].as_array() {
-        if !choices.contains(value) {
+    if let Some(choices) = schema["enum"].as_array()
+        && !choices.contains(value) {
             return false;
         }
-    }
-    if let Some(n) = value.as_u64() {
-        if schema["minimum"].as_u64().is_some_and(|min| n < min)
-            || schema["maximum"].as_u64().is_some_and(|max| n > max)
+    if let Some(n) = value.as_u64()
+        && (schema["minimum"].as_u64().is_some_and(|min| n < min)
+            || schema["maximum"].as_u64().is_some_and(|max| n > max))
         {
             return false;
         }
-    }
-    if let Some(text) = value.as_str() {
-        if schema["maxLength"]
+    if let Some(text) = value.as_str()
+        && schema["maxLength"]
             .as_u64()
             .is_some_and(|max| text.chars().count() as u64 > max)
         {
             return false;
         }
-    }
-    if let Some(items) = value.as_array() {
-        if schema["minItems"]
+    if let Some(items) = value.as_array()
+        && (schema["minItems"]
             .as_u64()
             .is_some_and(|min| (items.len() as u64) < min)
             || items
                 .iter()
-                .any(|item| !valid_arguments(item, &schema["items"]))
+                .any(|item| !valid_arguments(item, &schema["items"])))
         {
             return false;
         }
-    }
     if let Some(object) = value.as_object() {
         if schema["required"].as_array().is_some_and(|keys| {
             keys.iter()

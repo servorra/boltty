@@ -69,6 +69,11 @@ fn logical_of(bounds: Bounds<Pixels>) -> [f32; 4] {
     ]
 }
 
+/// [`device_box`] of bounds measured in a frame.
+pub fn device_box_of(bounds: Bounds<Pixels>, scale: f32) -> DeviceBox {
+    device_box(logical_of(bounds), scale)
+}
+
 /// The fault the gates plant (`BOLTTY_CONTROL_FAULT`), if any: a build without the `control-faults` feature has none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Faults {
@@ -289,6 +294,39 @@ pub enum Faults {
     DefaultTwice,
     RowResetWholeList,
     DisabledFullOpacity,
+    LabelLow,
+    SlowPaint,
+    AiFeaturesOldLabel,
+    AiFeaturesInverted,
+    StaleLookFollowed,
+    CardSkipped,
+    CardAutoChoice,
+    CardNotModal,
+    CardNotSaved,
+    EscTurnsOff,
+    NoAnswerTurnsOff,
+    ResetKeepsOff,
+    CardRawColours,
+    FoldedProjectHidden,
+    HeaderSwitchesProject,
+    RefoldOnSwitch,
+    FoldedHidesWaiting,
+    PaneRowClickDead,
+    PaneRowsSingle,
+    FilterCurrentProject,
+    NumbersSkipFolded,
+    LInTerminal,
+    PickerNoWrite,
+    SwitcherInListOrder,
+    SwitchBeforeRelease,
+    LinesWrongLevelColour,
+    GuideOffHalfPixel,
+    TurnRadius4,
+    LinesFullOpacity,
+    TraceRouteMissing,
+    CardsDrawLines,
+    OffDrawsLines,
+    FoldsForgottenOnRestart,
     AiField120,
     AiSettingNotWritten,
     KeyFieldRecordsText,
@@ -297,6 +335,14 @@ pub enum Faults {
     TimeoutIgnoresConfig,
     GroupByName,
     TreeIgnoresProject,
+    FilesFollowSide,
+    IndentTwelve,
+    LineUnderName,
+    ColourByDepthOff,
+    TraceThroughClosed,
+    FilesLinesFullOpacity,
+    FilesRowOffersCards,
+    FilesPickerWritesSide,
     SwitchFirstTab,
     FoldedHidesNeeds,
     OffStillFilters,
@@ -366,6 +412,15 @@ impl Faults {
             "tab-switch-unsaved" => Self::TabSwitchUnsaved,
             "group-by-name" => Self::GroupByName,
             "tree-ignores-project" => Self::TreeIgnoresProject,
+            "files-follow-side" => Self::FilesFollowSide,
+            "indent-12" => Self::IndentTwelve,
+            "line-under-name" => Self::LineUnderName,
+            "colour-by-depth-off" => Self::ColourByDepthOff,
+            "trace-through-closed" => Self::TraceThroughClosed,
+            "files-lines-full-opacity" => Self::FilesLinesFullOpacity,
+            "files-row-offers-cards" => Self::FilesRowOffersCards,
+            "files-picker-writes-side" => Self::FilesPickerWritesSide,
+            "reset-keeps-key" => Self::ResetKeepsValue,
             "switch-first-tab" => Self::SwitchFirstTab,
             "folded-hides-needs" => Self::FoldedHidesNeeds,
             "off-still-filters" => Self::OffStillFilters,
@@ -579,6 +634,39 @@ impl Faults {
             "default-twice" => Self::DefaultTwice,
             "row-reset-whole-list" => Self::RowResetWholeList,
             "disabled-full-opacity" => Self::DisabledFullOpacity,
+            "label-low" => Self::LabelLow,
+            "slow-paint" => Self::SlowPaint,
+            "ai-features-old-label" => Self::AiFeaturesOldLabel,
+            "ai-features-inverted" => Self::AiFeaturesInverted,
+            "stale-look-followed" => Self::StaleLookFollowed,
+            "card-skipped" => Self::CardSkipped,
+            "card-auto-choice" => Self::CardAutoChoice,
+            "card-not-modal" => Self::CardNotModal,
+            "card-not-saved" => Self::CardNotSaved,
+            "esc-turns-off" => Self::EscTurnsOff,
+            "no-answer-turns-off" => Self::NoAnswerTurnsOff,
+            "reset-keeps-off" => Self::ResetKeepsOff,
+            "card-raw-colours" => Self::CardRawColours,
+            "folded-project-hidden" => Self::FoldedProjectHidden,
+            "header-switches-project" => Self::HeaderSwitchesProject,
+            "refold-on-switch" => Self::RefoldOnSwitch,
+            "folded-hides-waiting" => Self::FoldedHidesWaiting,
+            "pane-row-click-dead" => Self::PaneRowClickDead,
+            "pane-rows-single" => Self::PaneRowsSingle,
+            "filter-current-project" => Self::FilterCurrentProject,
+            "numbers-skip-folded" => Self::NumbersSkipFolded,
+            "l-in-terminal" => Self::LInTerminal,
+            "picker-no-write" => Self::PickerNoWrite,
+            "switcher-in-list-order" => Self::SwitcherInListOrder,
+            "switch-before-release" => Self::SwitchBeforeRelease,
+            "lines-wrong-level-colour" => Self::LinesWrongLevelColour,
+            "guide-off-half-pixel" => Self::GuideOffHalfPixel,
+            "turn-radius-4" => Self::TurnRadius4,
+            "lines-full-opacity" => Self::LinesFullOpacity,
+            "trace-route-missing" => Self::TraceRouteMissing,
+            "cards-draw-lines" => Self::CardsDrawLines,
+            "off-draws-lines" => Self::OffDrawsLines,
+            "folds-forgotten-on-restart" => Self::FoldsForgottenOnRestart,
             "ai-field-120" => Self::AiField120,
             "ai-setting-not-written" => Self::AiSettingNotWritten,
             "key-field-records-text" => Self::KeyFieldRecordsText,
@@ -773,6 +861,46 @@ impl Faults {
     /// The Files tree rooted at the focused pane's folder even when grouping per project.
     pub fn tree_ignores_project(self) -> bool {
         self == Self::TreeIgnoresProject
+    }
+
+    /// The Files tree drawn in the side tabs' line style, not its own.
+    pub fn files_follow_side(self) -> bool {
+        self == Self::FilesFollowSide
+    }
+
+    /// The Files tree indented 12 a level, as before the hierarchy lines.
+    pub fn indent_twelve(self) -> bool {
+        self == Self::IndentTwelve
+    }
+
+    /// A Files tree line that runs on under its row's name.
+    pub fn line_under_name(self) -> bool {
+        self == Self::LineUnderName
+    }
+
+    /// Git graph colouring each line by its child's level.
+    pub fn colour_by_depth_off(self) -> bool {
+        self == Self::ColourByDepthOff
+    }
+
+    /// Trace's route running on past the closed folder that hides the selected file.
+    pub fn trace_through_closed(self) -> bool {
+        self == Self::TraceThroughClosed
+    }
+
+    /// The Files tree's lines drawn opaque.
+    pub fn files_lines_full_opacity(self) -> bool {
+        self == Self::FilesLinesFullOpacity
+    }
+
+    /// The Files tab's line style picker saving its pick as the side tabs' style.
+    pub fn files_picker_writes_side(self) -> bool {
+        self == Self::FilesPickerWritesSide
+    }
+
+    /// Files tree lines in Settings offering Cards.
+    pub fn files_row_offers_cards(self) -> bool {
+        self == Self::FilesRowOffersCards
     }
 
     /// Choosing a project in the switcher focuses its first tab, not its last-focused one.
@@ -1749,6 +1877,172 @@ impl Faults {
         self == Self::DisabledFullOpacity
     }
 
+    /// Every control's label is drawn one device pixel low.
+    pub fn label_low(self) -> bool {
+        self == Self::LabelLow
+    }
+
+    /// Every paint of the window takes 60 ms longer.
+    pub fn slow_paint(self) -> bool {
+        self == Self::SlowPaint
+    }
+
+    /// Settings > General's AI features switch carries its old label (the mode's name before 2026-11-29) again.
+    pub fn ai_features_old_label(self) -> bool {
+        self == Self::AiFeaturesOldLabel
+    }
+
+    /// The AI features switch shows post_ai itself instead of its opposite.
+    pub fn ai_features_inverted(self) -> bool {
+        self == Self::AiFeaturesInverted
+    }
+
+    /// The window follows an agent look's post_ai even when the look was asked before the window changed it, so a
+    /// quick off and on can leave AI features off.
+    pub fn stale_look_followed(self) -> bool {
+        self == Self::StaleLookFollowed
+    }
+
+    /// The first-start card never shows.
+    pub fn card_skipped(self) -> bool {
+        self == Self::CardSkipped
+    }
+
+    /// The first-start card chooses "Turn off" by itself after a second.
+    pub fn card_auto_choice(self) -> bool {
+        self == Self::CardAutoChoice
+    }
+
+    /// The first-start card leaves the keyboard with the pane, so typed keys reach the shell.
+    pub fn card_not_modal(self) -> bool {
+        self == Self::CardNotModal
+    }
+
+    /// The first-start card's answer applies to the window but is not written to the settings file.
+    pub fn card_not_saved(self) -> bool {
+        self == Self::CardNotSaved
+    }
+
+    /// Escape on the first-start card turns AI features off instead of keeping them on.
+    pub fn esc_turns_off(self) -> bool {
+        self == Self::EscTurnsOff
+    }
+
+    /// A settings file without post_ai (the card unanswered) reads as AI features off.
+    pub fn no_answer_turns_off(self) -> bool {
+        self == Self::NoAnswerTurnsOff
+    }
+
+    /// Reset to default on the AI features row writes post_ai true again instead of removing it.
+    pub fn reset_keeps_off(self) -> bool {
+        self == Self::ResetKeepsOff
+    }
+
+    /// The first-start card is drawn in the dark theme's colours whatever the theme.
+    pub fn card_raw_colours(self) -> bool {
+        self == Self::CardRawColours
+    }
+
+    /// The side tabs leave folded projects out, as they did before every project was shown.
+    pub fn folded_project_hidden(self) -> bool {
+        self == Self::FoldedProjectHidden
+    }
+
+    /// A click on a project's header in the side tabs also switches to that project's tab.
+    pub fn header_switches_project(self) -> bool {
+        self == Self::HeaderSwitchesProject
+    }
+
+    /// Showing another tab folds every project but the shown tab's.
+    pub fn refold_on_switch(self) -> bool {
+        self == Self::RefoldOnSwitch
+    }
+
+    /// A folded project lists none of its tabs, the ones that need you included.
+    pub fn folded_hides_waiting(self) -> bool {
+        self == Self::FoldedHidesWaiting
+    }
+
+    /// A click on a side tab's pane row does nothing.
+    pub fn pane_row_click_dead(self) -> bool {
+        self == Self::PaneRowClickDead
+    }
+
+    /// A tab with one pane gets a pane row too.
+    pub fn pane_rows_single(self) -> bool {
+        self == Self::PaneRowsSingle
+    }
+
+    /// The side tabs' filter searches only the shown tab's project.
+    pub fn filter_current_project(self) -> bool {
+        self == Self::FilterCurrentProject
+    }
+
+    /// Ctrl+1..9 count only the tabs drawn, so a folded project's tabs get no number.
+    pub fn numbers_skip_folded(self) -> bool {
+        self == Self::NumbersSkipFolded
+    }
+
+    /// L steps the side tabs' line style also while a terminal has the keyboard.
+    pub fn l_in_terminal(self) -> bool {
+        self == Self::LInTerminal
+    }
+
+    /// The line style picker draws the style it was given but does not write it to the settings file.
+    pub fn picker_no_write(self) -> bool {
+        self == Self::PickerNoWrite
+    }
+
+    /// The Ctrl+Tab switcher lists tabs in list order instead of by recent use.
+    pub fn switcher_in_list_order(self) -> bool {
+        self == Self::SwitcherInListOrder
+    }
+
+    /// The Ctrl+Tab switcher shows each selected tab at once instead of when Ctrl is released.
+    pub fn switch_before_release(self) -> bool {
+        self == Self::SwitchBeforeRelease
+    }
+
+    /// Git graph colours a line by its child's level instead of its parent's.
+    pub fn lines_wrong_level_colour(self) -> bool {
+        self == Self::LinesWrongLevelColour
+    }
+
+    /// A guide's centre sits on a whole pixel, so a 1 px line covers two half-lit columns.
+    pub fn guide_off_half_pixel(self) -> bool {
+        self == Self::GuideOffHalfPixel
+    }
+
+    /// The turn into a child is a quarter circle of 4 px instead of 8.
+    pub fn turn_radius_4(self) -> bool {
+        self == Self::TurnRadius4
+    }
+
+    /// The side tabs' lines are drawn at full opacity.
+    pub fn lines_full_opacity(self) -> bool {
+        self == Self::LinesFullOpacity
+    }
+
+    /// Trace draws no route.
+    pub fn trace_route_missing(self) -> bool {
+        self == Self::TraceRouteMissing
+    }
+
+    /// The Cards style draws the lines too.
+    pub fn cards_draw_lines(self) -> bool {
+        self == Self::CardsDrawLines
+    }
+
+    /// The Off style draws the lines too.
+    pub fn off_draws_lines(self) -> bool {
+        self == Self::OffDrawsLines
+    }
+
+    /// The side tabs forget which projects were open when the window starts again.
+    pub fn folds_forgotten_on_restart(self) -> bool {
+        self == Self::FoldsForgottenOnRestart
+    }
+
     /// AI help's model editor draws its fields at the Settings field width (120) instead of 280.
     pub fn ai_field_120(self) -> bool {
         self == Self::AiField120
@@ -1852,6 +2146,8 @@ pub struct ControlSpec {
     /// The shortcut the control shows beside its label (a palette row's, the search box's), as the key table spells
     /// it; written as `keys` when there is one.
     pub keys: Option<String>,
+    /// A muted word at a menu item's right end (a style that is the default); written as `detail` when set.
+    pub detail: Option<String>,
     /// A slider's `[value, min, max]`, written as `value`, `min` and `max`.
     pub slider: Option<[f64; 3]>,
     /// The control lies in its screen's scrolling body (see [`ControlRecord::screen_body`]).
@@ -2053,6 +2349,23 @@ impl ControlRecord {
             .size_full()
             .child(overlay)
             .into_any_element()
+    }
+
+    /// A landmark whose box the caller measured while painting this frame, its line carrying `fields`.
+    pub fn measured_landmark(
+        &self,
+        name: &'static str,
+        index: u32,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        fields: serde_json::Map<String, Value>,
+    ) {
+        if let Some(writer) = &self.0 {
+            let mut writer = writer.borrow_mut();
+            let measured = device_box_of(bounds, scale);
+            writer.frame.landmarks.insert((name, index), measured);
+            writer.frame.landmark_fields.insert((name, index), fields);
+        }
     }
 
     /// A measuring child for a landmark (`title-bar`, `status-line`, `pane`, `status-count`, `meta-text`,
@@ -2413,6 +2726,9 @@ impl Writer {
                 if let Some(keys) = &spec.keys {
                     line["keys"] = json!(keys);
                 }
+                if let Some(detail) = &spec.detail {
+                    line["detail"] = json!(detail);
+                }
                 if let Some([value, min, max]) = spec.slider {
                     line["value"] = json!(value);
                     line["min"] = json!(min);
@@ -2569,6 +2885,7 @@ mod tests {
             focus: None,
             field_text: None,
             keys: None,
+            detail: None,
             slider: None,
             scrolls: false,
             cursor: "pointer",

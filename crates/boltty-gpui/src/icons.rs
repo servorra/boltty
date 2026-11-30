@@ -69,6 +69,8 @@ pub enum Icon {
     Message,
     /// More: a block's actions open the right-click menu with it.
     More,
+    /// A tree with its connecting lines: the line style picker's button.
+    TreeLines,
 }
 
 impl Icon {
@@ -107,9 +109,13 @@ impl Icon {
             Icon::Keyboard => KEYBOARD,
             Icon::Message => MESSAGE,
             Icon::More => MORE,
+            Icon::TreeLines => TREE_LINES,
         }
     }
 }
+
+/// A guide with two turns into two rows, on Lucide's grid; Lucide has no such glyph.
+const TREE_LINES: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4v12a3 3 0 0 0 3 3h3M5 9a3 3 0 0 0 3 3h3M15 12h6M15 19h6M3 4h4" /></svg>"##;
 
 /// Lucide `palette`.
 const PALETTE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" /><circle cx="13.5" cy="6.5" r=".5" fill="#000" /><circle cx="17.5" cy="10.5" r=".5" fill="#000" /><circle cx="6.5" cy="12.5" r=".5" fill="#000" /><circle cx="8.5" cy="7.5" r=".5" fill="#000" /></svg>"##;

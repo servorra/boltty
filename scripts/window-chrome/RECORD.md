@@ -148,6 +148,20 @@ A project is the git work tree of a tab's focused pane's folder, keyed by its to
   editor belongs to the pane it opened beside, so to that pane's tab and project, whatever the file's own
   repository); the others are written with box `[0,0,0,0]`.
 
+## Hierarchy lines (`scripts/side-tabs/gate_hierarchy_files.py`, `gate_hierarchy_side.py`)
+
+- `files-tree-node`: one landmark per row of the Files tree, `index` in list order, its box the row's. Fields `"id"`
+  and `"path"` (the path below the tree's root, "/"-joined), `"parent"` (the holding folder's path, null at the top),
+  `"level"` (the depth, 0 at the top), `"folder"` (bool), `"open"` (folders), `"anchor"` (the box a guide starts
+  under or a line ends at: a folder's chevron, a file's name) and `"row"`. Rows no longer drawn are written absent.
+- `files-tree-lines` (index 0): `"style"`, the lines drawn now (`graph`, `quiet`, `trace` or `off`).
+- The tree's rows are `list-row` controls in group `files`, labelled with the name. A click on a folder's row opens
+  or closes it and gives that row the keyboard.
+- The line style picker is the popover screen `line-style`, with the screen field `"list"` (`side-tabs` or `files`).
+  Its rows are `menu-item` controls labelled with the style's name, `checked` on the style in use; the default style's
+  row has `"detail": "default"` (a menu item's muted word at its right end). The Files tab's button is the
+  `icon-button` `Files line style` on the main window.
+
 ## Checked by the gates
 
 `whole-pixels` fails when a box has a fractional number. `hit-box` fails when `hit` differs from `box`, or is smaller
@@ -212,7 +226,8 @@ page's rows follow as controls. Everything below is new for G4 unless marked Y26
   included), `settings-title` (the page's name in it, with `text`), `settings-group-label` (the label's text line box,
   `index` in reading order), `settings-row` (each setting's row, `index` in reading order on the open page),
   `settings-row-title` and `settings-row-description` (the row's title line box and its description's box, which
-  wraps; `index` as its row), `settings-divider` (each hairline between two rows of a group, `index` in reading order)
+  wraps; `index` as its row; the description's landmark has `text`, the description as drawn, which
+  `scripts/settings/gate_post_ai_live.py` reads for the AI features row), `settings-divider` (each hairline between two rows of a group, `index` in reading order)
   and `settings-footer` (with `text` "Changes apply and save as you go."). Rows scrolled out of the body keep their
   landmarks with the boxes they would have. The card landmarks (`settings-card*`, `settings-tab-pill`) are gone.
 - **Checked by the gates**: `settings-*` rows of `gate-design-tokens.py`, every page in `gate-controls.py`, the
@@ -284,3 +299,11 @@ The `main-window` screen line has the field `fonts_loaded`: the family names of 
 given gpui's text system so far, sorted, each family once (all its faces count as one). At start, with the default
 config, it is `["Inter", "JetBrains Mono", "Symbols Nerd Font Mono"]`; a font chosen later (Settings, the config file)
 joins it when it is loaded, and a per-character fallback never adds a bundled coding font.
+
+## AI features first-start card (`scripts/settings/gate_ai_first_start.py`)
+
+- `ai-first-start` is a landmark, index 0: the card's box, with the fields `title` (empty: the card has no title line)
+  and `text` (the body) as drawn. It is absent while no card shows.
+- The card's buttons are controls of the `main-window` screen in group `ai-first-start`: a `button` "Keep them on"
+  (`primary` true) and a `button` "Turn off", in that order.
+- While the card shows, the `main-window` screen's `focus` is null until Tab moves it to one of the buttons.

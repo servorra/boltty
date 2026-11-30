@@ -333,17 +333,17 @@ impl Client {
             (1, op)
         };
         let value = self.exchange(v, op, args)?;
-        if v == 1 && op == "close_tab" {
-            if let Some(tab) = args["tab_id"].as_str() {
-                let mut cache = self.0.cache.lock().unwrap();
-                cache.snapshots.remove(tab);
-                let retained: HashSet<u64> = cache
-                    .snapshots
-                    .values()
-                    .flat_map(|(_, s)| s.images.iter().map(|i| i.image_key))
-                    .collect();
-                cache.pixels.retain(|key, _| retained.contains(key));
-            }
+        if v == 1 && op == "close_tab"
+            && let Some(tab) = args["tab_id"].as_str()
+        {
+            let mut cache = self.0.cache.lock().unwrap();
+            cache.snapshots.remove(tab);
+            let retained: HashSet<u64> = cache
+                .snapshots
+                .values()
+                .flat_map(|(_, s)| s.images.iter().map(|i| i.image_key))
+                .collect();
+            cache.pixels.retain(|key, _| retained.contains(key));
         }
         Ok(value)
     }

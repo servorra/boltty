@@ -43,9 +43,10 @@ struct ClipboardState {
     queue: VecDeque<(u64, String, ClipboardRequest)>,
     pending: BTreeMap<u64, (String, ClipboardFormatter)>,
 }
-/// The grid's events: replies to the program, clipboard requests, and the bells it rang (a count).
+/// The grid's events: replies to the program, clipboard requests, the bells it rang (a count) and the window title
+/// it set (OSC 0 or 2), which the side tabs show for a pane.
 #[derive(Clone)]
-struct Listener(SyncSender<Vec<u8>>, Arc<Mutex<ClipboardState>>, Arc<AtomicU64>);
+struct Listener(SyncSender<Vec<u8>>, Arc<Mutex<ClipboardState>>, Arc<AtomicU64>, Arc<Mutex<Option<String>>>);
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         let request = match event {
@@ -55,6 +56,14 @@ impl EventListener for Listener {
             }
             Event::Bell => {
                 self.2.fetch_add(1, Ordering::AcqRel);
+                return;
+            }
+            Event::Title(title) => {
+                *self.3.lock().unwrap() = Some(title);
+                return;
+            }
+            Event::ResetTitle => {
+                *self.3.lock().unwrap() = None;
                 return;
             }
             Event::ClipboardStore(ClipboardType::Clipboard, s) if s.len() <= 1024 * 1024 => ClipboardRequest::Write(s),
@@ -104,13 +113,17 @@ pub(crate) struct BlockEvent {
     pub duration_ms: Option<u64>,
     pub focused_tab_at_completion: Option<String>,
 }
+/// The focused window's connection and its focused tab, shared with the engine.
+pub(crate) type FocusTracker = Arc<Mutex<Option<(u64, String)>>>;
+/// Masks the logical lines in place (with each line's wrap flag and the live cursor, if any); false withholds them.
+pub(crate) type LineMask<'a> = dyn Fn(&mut [String], &[bool], Option<(usize, usize)>) -> bool + 'a;
 #[derive(Default)]
 struct Observer {
     cwd: Option<String>,
     blocks: VecDeque<Block>,
     active: Option<Block>,
     started: Option<Instant>,
-    focus: Option<Arc<Mutex<Option<(u64, String)>>>>,
+    focus: Option<FocusTracker>,
     next: u64,
     evicted: u64,
     command_id: String,
@@ -381,14 +394,18 @@ pub(crate) struct Terminal {
     bells_answered: u64,
     /// Notifications the program sent since it started.
     notices_sent: u64,
+    /// The window title the program set last, unmasked: the caller masks it.
+    title: Arc<Mutex<Option<String>>>,
 }
 impl Terminal {
     pub fn new(rows: usize, cols: usize) -> Self {
         let (tx, responses) = mpsc::sync_channel(64);
         let clipboard = Arc::new(Mutex::new(ClipboardState::default()));
         let bells = Arc::new(AtomicU64::new(0));
+        let title = Arc::new(Mutex::new(None));
         Self {
-            term: Term::new(Config { osc52: Osc52::CopyPaste, ..Config::default() }, &Size(rows, cols), Listener(tx.clone(), clipboard.clone(), bells.clone())),
+            term: Term::new(Config { osc52: Osc52::CopyPaste, ..Config::default() }, &Size(rows, cols),
+                Listener(tx.clone(), clipboard.clone(), bells.clone(), title.clone())),
             processor: ansi::Processor::new(),
             parser: vte::Parser::new(),
             observer: Observer {
@@ -404,7 +421,12 @@ impl Terminal {
             bells,
             bells_answered: 0,
             notices_sent: 0,
+            title,
         }
+    }
+    /// The window title the program set last (OSC 0 or 2), unmasked; None when it set none or reset it.
+    pub(crate) fn title(&self) -> Option<String> {
+        self.title.lock().unwrap().clone()
     }
     /// The notifications the program sent since the last call, title and body, unmasked: the caller masks them.
     pub(crate) fn take_notices(&mut self) -> Vec<(String, String)> {
@@ -444,10 +466,10 @@ impl Terminal {
                 ClipboardRequest::Write(data) if write => serde_json::json!({"id":id,"kind":"write","data":base64::engine::general_purpose::STANDARD.encode(mask(&data)?.as_bytes())}),
                 ClipboardRequest::Read(formatter) if read => {
                     // A missing desktop helper must not permanently fill the queue.
-                    if state.pending.len() >= 8 {
-                        if let Some(oldest) = state.pending.keys().next().copied() {
-                            state.pending.remove(&oldest);
-                        }
+                    if state.pending.len() >= 8
+                        && let Some(oldest) = state.pending.keys().next().copied()
+                    {
+                        state.pending.remove(&oldest);
                     }
                     state.pending.insert(id, (origin, formatter));
                     serde_json::json!({"id":id,"kind":"read"})
@@ -477,7 +499,7 @@ impl Terminal {
     }
     pub(crate) fn feed_masked(
         &mut self, command: &str, bytes: &[u8],
-        mask: &dyn Fn(&mut [String], &[bool], Option<(usize, usize)>) -> bool,
+        mask: &LineMask<'_>,
     ) -> Vec<Vec<u8>> {
         if !bytes.is_empty() {
             self.generation += 1;
@@ -573,7 +595,7 @@ impl Terminal {
         }
     }
     fn record_marker(&mut self, marker: u8,
-        mask: &dyn Fn(&mut [String], &[bool], Option<(usize, usize)>) -> bool,
+        mask: &LineMask<'_>,
     ) {
         let nest = std::mem::take(&mut self.observer.nest_line);
         if self.term.mode().contains(TermMode::ALT_SCREEN) { return; }
@@ -604,6 +626,8 @@ impl Terminal {
                         }
                     }
                     let mut command = String::new();
+                    // `i` indexes both `lines` and `wraps`, and is compared with `start` and `row`.
+                    #[allow(clippy::needless_range_loop)]
                     for i in start..=row {
                         let first = if i == start { column } else { 0 };
                         let last = if i == row { byte } else { lines.get(i)?.len() };
@@ -695,6 +719,7 @@ impl Terminal {
     }
     /// Current display viewport, matching snapshot coordinates. Policy and
     /// masking belong to the caller, before it slices or paginates text.
+    #[cfg(test)]
     pub(crate) fn screen_text(&self) -> Vec<String> {
         let offset = self.term.grid().display_offset();
         (0..self.size.0)
@@ -788,28 +813,6 @@ impl Terminal {
             }
         }
         Some((self.term.grid().history_size() + row, bytes))
-    }
-    pub(crate) fn screen_wraps(&self) -> Vec<bool> {
-        let offset = self.term.grid().display_offset();
-        (0..self.size.0)
-            .map(|row| {
-                self.term.grid()
-                    [Point::new(Line(row as i32 - offset as i32), Column(self.size.1 - 1))]
-                .flags
-                .contains(Flags::WRAPLINE)
-            })
-            .collect()
-    }
-    pub(crate) fn history_wraps(&self) -> Vec<bool> {
-        let total = self.term.grid().history_size();
-        (0..total)
-            .map(|row| {
-                self.term.grid()
-                    [Point::new(Line(row as i32 - total as i32), Column(self.size.1 - 1))]
-                .flags
-                .contains(Flags::WRAPLINE)
-            })
-            .collect()
     }
     pub fn resize(&mut self, rows: usize, cols: usize) {
         if self.size.0 == rows && self.size.1 == cols {
@@ -938,7 +941,7 @@ impl Terminal {
     pub fn cwd(&self) -> Option<String> {
         self.observer.cwd.clone()
     }
-    pub fn set_focus_tracker(&mut self, focus: Arc<Mutex<Option<(u64, String)>>>) {
+    pub fn set_focus_tracker(&mut self, focus: FocusTracker) {
         self.observer.focus = Some(focus);
     }
     /// Saved history: turn recording of sealed blocks on or off.
@@ -991,7 +994,7 @@ impl Terminal {
             .filter(|_| normal)
             .filter(|b| b.prompt_line.is_some_and(|p| p >= oldest)
                 && b.command_line.is_some_and(|c| c >= top && c < top + self.size.0 as u64))
-            .take(64).map(|b| Self::card_json(b)).collect();
+            .take(64).map(Self::card_json).collect();
         // The block whose command row has scrolled above the viewport while its output still shows
         // at the top (the window's sticky command line).
         let sticky = self.observer.blocks.iter().chain(self.observer.active.iter()).rev().filter(|_| normal)
@@ -1028,25 +1031,6 @@ impl Terminal {
             self.generation += 1;
         }
         target
-    }
-    pub fn history(&self, offset: usize, limit: usize) -> (usize, Vec<String>) {
-        let total = self.term.grid().history_size();
-        let mut lines = Vec::new();
-        for index in offset..offset.saturating_add(limit).min(total) {
-            let row = Line(index as i32 - total as i32);
-            let mut text = String::new();
-            for col in 0..self.size.1 {
-                let cell = &self.term.grid()[Point::new(row, Column(col))];
-                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    text.push(cell.c);
-                    if let Some(extra) = cell.zerowidth() {
-                        text.extend(extra.iter().copied());
-                    }
-                }
-            }
-            lines.push(text.trim_end_matches(' ').to_owned());
-        }
-        (total, lines)
     }
     /// Replace secret-bearing cells using full masked logical context. Keep the
     /// raw grid, widths, colours and cursor intact; never parse replacement stars.
@@ -1349,3 +1333,18 @@ impl LogicalLayout {
     }
 }
 
+#[cfg(test)]
+mod title_tests {
+    use super::Terminal;
+
+    /// OSC 0 and OSC 2 set the window title the server keeps for the pane, the later one replacing the earlier.
+    #[test]
+    fn the_title_a_program_sets_is_kept() {
+        let mut terminal = Terminal::new(24, 80);
+        assert_eq!(terminal.title(), None);
+        terminal.feed("", b"\x1b]0;cargo-watch\x07");
+        assert_eq!(terminal.title().as_deref(), Some("cargo-watch"));
+        terminal.feed("", b"\x1b]2;make serve\x1b\\");
+        assert_eq!(terminal.title().as_deref(), Some("make serve"));
+    }
+}

@@ -30,6 +30,23 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
 import chrome_harness
 from chrome_harness import Conn, Fail, RealWindow, start_xvfb, until
+from boltty_config_xml import with_ai_choice
+
+
+def add_ai_choice(path):
+    """Gives a settings file the gate wrote itself (XML or JSON) the AI features choice post_ai false, unless it
+    makes one (post_ai or ai_features_asked): see boltty_config_xml.with_ai_choice."""
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".json":
+        data = json.loads(text)
+        if "post_ai" not in data and "ai_features_asked" not in data:
+            path.write_text(json.dumps({**data, "post_ai": False}), encoding="utf-8")
+        return
+    if "<post_ai>" in text or "<ai_features_asked>" in text or "</boltty>" not in text:
+        return
+    # Last, before the root's end, so the lines a gate counts (a key's "line N") keep their numbers.
+    end = text.rindex("</boltty>")
+    path.write_text(text[:end] + "  <post_ai>false</post_ai>\n" + text[end:], encoding="utf-8")
 
 SCREEN = "main-window"
 # The untrusted folder name: each character the window must never draw or record raw, once, inside a name long
@@ -102,13 +119,21 @@ class SideWindow(RealWindow):
         keep=False,
         config_file=None,
         screen=None,
+        args=(),
+        ask_ai=False,
     ):
         """config_file, when given, makes the window's settings file instead of the JSON one: a function that takes
         the work folder and returns the path to pass to --config, or None to pass no --config, so the window uses
         its default settings file ($XDG_CONFIG_HOME/boltty/config.xml, under the work folder). screen, when given,
         is the Xvfb screen as WxH (for a window made wider than the default later); by default it is the window's
-        size plus 200 px each way."""
+        size plus 200 px each way. args are added to the window's command line (such as --post-ai).
+
+        Unless ask_ai is true, the settings file gets an explicit AI features choice (post_ai false, AI on) when it
+        makes none, so the first-start card (Y93 C) never holds the keyboard of a gate that is not about it; a
+        config_file function's file is completed after it is written. ask_ai true leaves the file as given."""
         self.extra_env = dict(extra_env or {})
+        self.args = list(args)
+        self.ask_ai = ask_ai
         self.config_file = config_file
         self.screen_size = screen
         super().__init__(1, work, app, config, fault, keep)
@@ -156,13 +181,19 @@ class SideWindow(RealWindow):
         env.update(self.extra_env)
         if self.fault:
             env["BOLTTY_CONTROL_FAULT"] = self.fault
+        ask_ai = getattr(self, "ask_ai", False)
         if self.config_file:
             config = self.config_file(self.work)
+            if config is not None and not ask_ai:
+                add_ai_choice(Path(config))
         else:
             config = self.work / "config.json"
-            config.write_text(json.dumps(self.config), encoding="utf-8")
+            settings = self.config if ask_ai else with_ai_choice(self.config)
+            config.write_text(json.dumps(settings), encoding="utf-8")
         self.config_path = config
-        xvfb, env["DISPLAY"] = start_xvfb(f"{self.screen_size or f'{self.pw + 200}x{self.ph + 200}'}x24")
+        # Subclasses that call RealWindow.__init__ themselves may not set screen_size.
+        screen = getattr(self, "screen_size", None)
+        xvfb, env["DISPLAY"] = start_xvfb(f"{screen or f'{self.pw + 200}x{self.ph + 200}'}x24")
         self.procs.append(xvfb)
         self.env = env
         sock = self.work / "window.sock"
@@ -175,6 +206,8 @@ class SideWindow(RealWindow):
                 *(["--config", str(config)] if config else []),
                 "--size",
                 f"{chrome_harness.LOGICAL_W}x{chrome_harness.LOGICAL_H}",
+                # Subclasses that call RealWindow.__init__ themselves (the scaled windows) have no args.
+                *getattr(self, "args", ()),
             ],
             env=env,
             cwd=str(home),

@@ -1,6 +1,6 @@
 pkgbase = boltty
 	pkgdesc = GPU-rendered terminal for coding agents
-	pkgver = 2.0.0dev.29
+	pkgver = 2.0.0dev.30
 	pkgrel = 1
 	url = https://git.servorra.com/servorra/boltty
 	arch = x86_64
@@ -15,11 +15,16 @@ pkgbase = boltty
 	depends = libxkbcommon
 	depends = vulkan-icd-loader
 	depends = wayland
+	depends = fontconfig
+	depends = freetype2
+	depends = libxcb
+	depends = libxkbcommon-x11
 	optdepends = libx11: X11 sessions
-	optdepends = libxkbcommon-x11: keyboard input on X11
 	optdepends = libxcursor: mouse cursors on X11
 	optdepends = libglvnd: EGL when Vulkan is not available
-	source = boltty-2.0.0dev.29.tar.gz::https://git.servorra.com/servorra/boltty/archive/v2.0.0-dev.29/boltty-2.0.0dev.29.tar.gz
+	options = !debug
+	options = !lto
+	source = boltty-2.0.0dev.30.tar.gz::https://git.servorra.com/servorra/boltty/archive/v2.0.0-dev.30/boltty-2.0.0dev.30.tar.gz
 	sha256sums = SKIP
 
 pkgname = boltty

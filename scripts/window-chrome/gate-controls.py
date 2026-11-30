@@ -26,13 +26,14 @@ Checks, for each screen and scale (the check's name is the first word after FAIL
   border-width  under keyboard focus, at the middle of the left edge: the border is one device pixel in ring, the pixel
                 inside it is the focus fill, outside it the 2 px ring (round(2 x scale) device px) at 25 %.
   text-centring the label's baseline, fitted to the label's own ink rows against the Inter file at 100 x size, sits
-                where the cap height's middle falls on the box's middle, +-0.5 device px.
+                on the device row where the cap height's middle falls on the box's middle, snapped as the renderer snaps
+                it (snapped_baseline), +-0.5 device px.
   icon-centring the icon's ink is centred in the box +-0.5 logical px (0.5 x the scale in device px), and its box is
                 16 or 14 px x the scale.
   rest-colour, hover-colour, pressed-colour, focus-colour  the fill per state (a field and a switch keep their look).
   disabled      a disabled control takes no hover fill and its label's ink is at most halfway to the foreground.
   hit-box       the record's hit box is its drawn box and at least 24 x 24 logical px; the pointer 1 device px inside
-                each edge hovers the control and 1 device px outside it does not.
+                each edge hovers the control, and moved from there to 1 device px outside it, the hover goes.
   release       pressing a control fires nothing; moving out before the release fires nothing and leaves the screen
                 open; releasing inside fires the control exactly once, by "release". On the main window the active
                 tab is the last one, not the first, when the checks start, and a release outside also leaves the
@@ -128,6 +129,8 @@ FAULTS = {
     # locked row's selected segment (Settings > General, Layout) then shows its full raised fill (--screens
     # settings-general).
     "disabled-full-opacity": "rest-colour",
+    # A window fault: every control's label drawn one device pixel low, a whole row off where it should snap to.
+    "label-low": "text-centring",
 }
 # The cursor theme's images (cursor_shape.Shapes), loaded in main for a real window.
 SHAPES = None
@@ -580,6 +583,12 @@ EDITOR_SCREENS = {
 ROWS_FILE = HERE.parent / "settings/rows.json"
 
 
+def switch_shows(row, value):
+    """Whether a switch row shows checked for the stored `value`: the opposite for rows.json's inverted rows (AI
+    features, checked while post_ai is false; Marc renamed the Post-AI switch on 2026-11-29)."""
+    return bool(value) != bool(row.get("inverted"))
+
+
 def open_settings_page(label):
     """Opens Settings with Ctrl+, and shows one page through its item in the section list (a list-row of group
     settings-pages, RECORD.md), as a person would."""
@@ -922,8 +931,17 @@ def reference_rows(label, px, weight):
     return _REFERENCE[key]
 
 
+def snapped_baseline(centred):
+    """The device row a window should put a baseline on, for a centred position in device px. gpui-ce draws every
+    glyph's baseline on a whole device pixel (window.rs quantize_glyph_origin: one vertical subpixel position, halves
+    rounded toward zero), so an exactly centred baseline is not drawable: at 1.5 a 32 px button's is 0.45 px between
+    two rows. Judged against the row it should snap to, the check keeps its tolerance for the ink fit alone."""
+    return math.ceil(centred - 0.5)
+
+
 def baseline_offset(a, ctl, scale, background):
-    """Measured baseline minus the baseline of a label whose cap height is centred in the box, in device px."""
+    """Measured baseline minus the one the window should draw, in device px: that of a label whose cap height is
+    centred in the box, snapped to its device row (snapped_baseline)."""
     kind = ctl["kind"]
     px, weight = KINDS[kind][2] * scale, KINDS[kind][3]
     if kind == "tab" and ctl.get("checked"):
@@ -952,7 +970,7 @@ def baseline_offset(a, ctl, scale, background):
     expected = y + h / 2 + INTER_CAP / INTER_UPM * px / 2
     candidates = np.arange(expected - 3, expected + 3, 0.01)
     errors = [((predicted(b) - measured) ** 2).sum() for b in candidates]
-    return float(candidates[int(np.argmin(errors))] - expected)
+    return float(candidates[int(np.argmin(errors))] - snapped_baseline(expected))
 
 
 def icon_centre_offset(a, ctl, background):
@@ -1234,7 +1252,12 @@ class Screen:
         if ctl["kind"] == "segment":
             return self.tray_colour(a, ctl)
         x, y, w, h = ctl["box"]
-        return grey(a, x - ring_width(self.s) - 2, y + h / 2)
+        # The ground is read just beyond the focus ring, one pixel clear of it, except for the agent view's prompt
+        # field: its prompt box draws its outline 4 logical px outside the field (SPACE_4 inside a box with a one-pixel
+        # edge), which at 1x is two pixels beyond the 2 px ring. That field's ground is the box's fill, one pixel
+        # beyond the ring.
+        clear = 1 if self.name == "agent-view" and ctl["kind"] == "field" else 2
+        return grey(a, x - ring_width(self.s) - clear, y + h / 2)
 
     def tray_colour(self, a, ctl):
         """The switcher tray's colour, read off another unselected segment of the same switcher (a segment's own
@@ -1334,6 +1357,15 @@ class Screen:
             )
         except Fail:
             return False
+
+    def wait_leave(self, cid, timeout):
+        """Waits until the record no longer shows control `cid` hovered, at most `timeout` seconds."""
+        try:
+            until(
+                lambda: (self.control(cid) or {}).get("state") != "hover", "", timeout
+            )
+        except Fail:
+            pass
 
     # Each check below reads the record taken when the screen opened.
     def static_checks(self):
@@ -1443,7 +1475,7 @@ class Screen:
                     "text-centring",
                     off is not None and abs(off) <= CENTRE_TOL,
                     name_of(c),
-                    f"baseline within {CENTRE_TOL} px of the centred one",
+                    f"baseline within {CENTRE_TOL} px of the row the centred one snaps to",
                     "no ink" if off is None else f"{off:+.2f} px",
                 )
             if c.get("icon"):
@@ -1575,19 +1607,6 @@ class Screen:
                 ((ex, y + h - 1), (ex, y + h)),
             )
             for (ix, iy), (ox, oy) in probes:
-                if not any(
-                    d["id"] != cid and inside(d["box"], ox, oy) for d in self.controls()
-                ):
-                    self.win.move(ox, oy)
-                    time.sleep(0.25)
-                    st = (self.control(cid) or {}).get("state")
-                    self.ok(
-                        "hit-box",
-                        st != "hover",
-                        f"{name_of(c)} pointer at {ox},{oy}, 1 px outside",
-                        "not hovered",
-                        st,
-                    )
                 self.win.move(ix, iy)
                 st = self.wait_state(cid, "hover", 1.5)
                 self.ok(
@@ -1597,6 +1616,22 @@ class Screen:
                     "hover",
                     (self.control(cid) or {}).get("state"),
                 )
+                if not any(
+                    d["id"] != cid and inside(d["box"], ox, oy) for d in self.controls()
+                ):
+                    # From inside, hovered, to 1 px outside: the record follows the pointer a frame later, a busy
+                    # machine much later, so the hover is given as long to go as it was given to come. A hit box that
+                    # reaches the outside point keeps it.
+                    self.win.move(ox, oy)
+                    self.wait_leave(cid, 1.5)
+                    st = (self.control(cid) or {}).get("state")
+                    self.ok(
+                        "hit-box",
+                        st != "hover",
+                        f"{name_of(c)} pointer at {ox},{oy}, 1 px outside",
+                        "not hovered",
+                        st,
+                    )
 
     def outside_fill(self, ctl, x, y, bg):
         """What lies just outside a control's edge: its container, or the rest fill of a neighbouring row drawn in
@@ -2688,7 +2723,7 @@ class Screen:
                             )
                             or {}
                         ).get("checked")
-                        == first["initial"]
+                        == switch_shows(first, first["initial"])
                         or None
                     ),
                     "",
@@ -2767,7 +2802,7 @@ class Screen:
             f"{got!r}",
         )
         want = {
-            "switch": row["expect"],
+            "switch": switch_shows(row, row["expect"]),
             "segment": True,
             "field": str(row["set"]),
             "slider": row["expect"],
@@ -2947,7 +2982,7 @@ class Screen:
             until(
                 lambda: (
                     (self.control(control["id"]) or {}).get("checked")
-                    == values[row["key"]]
+                    == switch_shows(row, values[row["key"]])
                     or None
                 ),
                 "",
@@ -2958,9 +2993,9 @@ class Screen:
         shown = (self.control(control["id"]) or {}).get("checked") if control else None
         self.ok(
             "config-live",
-            shown == values[row["key"]],
+            shown == switch_shows(row, values[row["key"]]),
             f"{row['label']} after the file was edited",
-            f"the window shows {values[row['key']]!r}",
+            f"the window shows {switch_shows(row, values[row['key']])!r}",
             f"{shown!r}",
         )
 
@@ -3025,6 +3060,7 @@ class Screen:
                 "ask-chip-out-of-tab-order": [self.tab_checks],
                 "help-card-out-of-tab-order": [self.tab_checks],
                 "disabled-full-opacity": [self.rest_checks],
+                "label-low": [self.rest_checks],
             }[FAULT]
         for step in steps:
             try:

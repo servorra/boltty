@@ -79,6 +79,9 @@ def check(work, bins, pixels=False):
                XDG_CACHE_HOME=str(work / 'cache'), SHELL='/bin/sh')
     require(env.get('DISPLAY'), 'a private X display (run under xvfb-run)')
     config = work / 'config.xml'
+    # The session server reads its own settings file: give it the AI features choice too (Y93 C, AI on).
+    (work / 'config' / 'boltty').mkdir(parents=True, exist_ok=True)
+    config_xml.write(work / 'config' / 'boltty' / 'config.xml', {})
     config_xml.write(config, dict(columns=124, rows=37, theme='dark', restore_layout=False, animations=False,
                                   startup_animation=False, cursor_blink='off', osc52_write=False, osc52_read=False))
     (work / 'reader.py').write_text(READER)

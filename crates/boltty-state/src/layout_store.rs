@@ -30,7 +30,10 @@ fn inspect_layout(layout: &Layout, ids: &mut BTreeSet<String>, depth: usize) -> 
     Ok(())
 }
 
-fn validate(value: &Value) -> Result<(Vec<WorkspaceGroup>, usize, BTreeMap<String, (String, usize, usize)>), String> {
+/// A checked saved layout: its groups, the active group and the terminals by id.
+type Validated = (Vec<WorkspaceGroup>, usize, BTreeMap<String, (String, usize, usize)>);
+
+fn validate(value: &Value) -> Result<Validated, String> {
     let object = value.as_object().ok_or("saved layout must be an object")?;
     if object.len() != 4 || value["version"] != 1 { return Err("invalid saved layout version or fields".into()); }
     let groups: Vec<WorkspaceGroup> = serde_json::from_value(value["groups"].clone()).map_err(|_| "invalid saved groups")?;

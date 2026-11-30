@@ -148,6 +148,8 @@ pub struct Control {
     group: Option<Group>,
     /// A shortcut shown at a row's right end.
     keys: Option<SharedString>,
+    /// A muted word at a menu item's right end, in the interface font: "default" beside a style.
+    detail: Option<SharedString>,
     /// A row's width is its container's; other kinds size to their content unless given one.
     width: Option<f32>,
     /// A field's text and caret, drawn by its owner.
@@ -157,6 +159,9 @@ pub struct Control {
     /// A row of a tree: how deep it sits, and its chevron (open or closed) for a folder, none for a file, whose
     /// chevron's room stays so names line up.
     tree: Option<(usize, Option<bool>)>,
+    /// A tree row's indent a level, and where the element its hierarchy lines end at leaves its box: a folder's
+    /// chevron, a file's name.
+    tree_anchor: Option<(f32, crate::tree_lines::Slot)>,
     /// The focus of an owner that handles the control's keys itself (a field's editor).
     focus: Option<FocusHandle>,
     action: Option<Action>,
@@ -197,10 +202,12 @@ impl Control {
             },
             group: None,
             keys: None,
+            detail: None,
             width: None,
             content: None,
             trailing: None,
             tree: None,
+            tree_anchor: None,
             focus: None,
             action: None,
             inside: None,
@@ -311,6 +318,13 @@ impl Control {
         self
     }
 
+    /// A muted word at the row's right end, written to the record as `detail`.
+    #[must_use]
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
     #[must_use]
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
@@ -326,6 +340,13 @@ impl Control {
     #[must_use]
     pub fn tree(mut self, depth: usize, chevron: Option<bool>) -> Self {
         self.tree = Some((depth, chevron));
+        self
+    }
+
+    /// A tree row under hierarchy lines: `indent` px a level, and its anchor's box left in `anchor`.
+    #[must_use]
+    pub fn tree_anchor(mut self, indent: f32, anchor: crate::tree_lines::Slot) -> Self {
+        self.tree_anchor = Some((indent, anchor));
         self
     }
 
@@ -465,6 +486,15 @@ impl Kit {
         let stops = self.stops.borrow();
         let stop = stops.iter().find(|stop| stop.focus.is_focused(window))?;
         Some((stop.screen, stop.id, stop.bounds.get()?))
+    }
+
+    /// Whether the keyboard is on one of a group's controls built so far in this frame. Unlike `focused_control`, it
+    /// answers during the frame that builds them, before any is drawn.
+    pub fn group_has_focus(&self, screen: &'static str, group: Group, window: &Window) -> bool {
+        self.groups
+            .borrow()
+            .get(&(screen, group.name))
+            .is_some_and(|handles| handles.iter().any(|handle| handle.is_focused(window)))
     }
 
     /// Gives the keyboard to a group's control by its place among the group's enabled controls.
@@ -618,6 +648,7 @@ impl Kit {
             focus: Some(focus.clone()),
             field_text: control.field_text.clone(),
             keys: control.keys.as_ref().map(ToString::to_string),
+            detail: control.detail.as_ref().map(ToString::to_string),
             slider: control.slider,
             scrolls: control.scrolls,
             cursor: cursor_name(cursor),
@@ -993,6 +1024,15 @@ impl Kit {
                 .relative()
                 .child(self.record.part(screen, control.id, Part::Label))
         };
+        if self.record.faults().label_low() {
+            // The planted fault: the label one device pixel below where it belongs.
+            return div()
+                .relative()
+                .min_w_0()
+                .top(px(t::hairline(scale)))
+                .child(label)
+                .into_any_element();
+        }
         label.into_any_element()
     }
 
@@ -1043,9 +1083,17 @@ impl Kit {
             inner = inner.justify_center();
         }
         if let Some((depth, chevron)) = control.tree {
-            // The rulebook's list row: 12 px a level of indent, a 12 px chevron, then the icon.
-            inner = inner.pl(px(t::SPACE_8 + depth as f32 * t::ROW_INDENT));
-            let mut room = div().flex_none().size(px(t::ROW_CHEVRON_SIZE));
+            // The rulebook's list row: 12 px a level of indent (a tree with hierarchy lines gives its own), a 12 px
+            // chevron, then the icon.
+            let indent = control
+                .tree_anchor
+                .as_ref()
+                .map_or(t::ROW_INDENT, |(indent, _)| *indent);
+            inner = inner.pl(px(t::SPACE_8 + depth as f32 * indent));
+            let mut room = div().relative().flex_none().size(px(t::ROW_CHEVRON_SIZE));
+            if let (Some(_), Some((_, anchor))) = (chevron, &control.tree_anchor) {
+                room = room.child(crate::tree_lines::measure(anchor.clone()));
+            }
             if let Some(open) = chevron {
                 let icon = if open {
                     Icon::ChevronDown
@@ -1114,7 +1162,18 @@ impl Kit {
             // The owner's text and caret (a field's), or a row's own lines; the control only frames them.
             inner = inner.child(div().flex_1().min_w_0().child(content));
         } else if !kind.is_icon_only() && !control.label.is_empty() {
-            inner = inner.child(self.label(screen, control, ink, scale));
+            let label = self.label(screen, control, ink, scale);
+            // A file's hierarchy line ends at its name.
+            inner = match (control.tree, &control.tree_anchor) {
+                (Some((_, None)), Some((_, anchor))) => inner.child(
+                    div()
+                        .relative()
+                        .min_w_0()
+                        .child(label)
+                        .child(crate::tree_lines::measure(anchor.clone())),
+                ),
+                _ => inner.child(label),
+            };
         }
         if control.tab_row {
             // A tab row's close button lies over its right end, on the card colour, and only while it shows.
@@ -1140,6 +1199,16 @@ impl Kit {
                     .text_size(px(kind.text_size()))
                     .text_color(paint(colors.muted_foreground, 1.0))
                     .child(keys.clone()),
+            );
+        }
+        if let Some(detail) = &control.detail {
+            inner = inner.child(
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .text_size(px(t::TEXT_DESCRIPTION))
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(detail.clone()),
             );
         }
         if let Some(trailing) = trailing {

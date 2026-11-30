@@ -55,4 +55,4 @@ Result: the planted export corruption failed; the normal gate passed on its firs
 A focused follow-up `cargo test -j 8 -p boltty --lib recreated_theme_clears_old_error`
 also passed: deleting an invalid file and recreating it through save_new clears its old
 error immediately, including when the next reload sees unchanged bytes.
-No full suite, GPU check or executable Post-AI enforcement check was run.
+No full suite, GPU check or executable check of the AI features off enforcement was run.

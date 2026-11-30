@@ -24,10 +24,10 @@ use boltty_state::themes::{Appearance, Color, Colors, Theme};
 use boltty_syntax::{Syntax, Token};
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, ElementInputHandler, EntityInputHandler,
-    EventEmitter, FocusHandle, FontFeatures, HighlightStyle, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
-    Render, ScrollDelta, ScrollWheelEvent, Styled, StyledText, UTF16Selection, Window, canvas, div,
-    point, px, size,
+    EventEmitter, FocusHandle, FontFeatures, FontStyle, HighlightStyle, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels,
+    Point, Render, ScrollDelta, ScrollWheelEvent, Styled, StyledText, UTF16Selection, Window,
+    canvas, div, point, px, size,
 };
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthChar;
@@ -1905,11 +1905,15 @@ impl EditorView {
                     Token::Comment => Some(colours.comment),
                     Token::Plain => None,
                 };
+                // Comments use the editor font's italic face (the 2026-11-13 syntax design). Every bundled font but
+                // Fira Code ships one; without one the font system picks the nearest face, the upright one.
+                let font_style = matches!(token, Token::Comment).then_some(FontStyle::Italic);
                 if let Some(rgb) = colour_of {
                     highlights.push((
                         drawn.bytes[a]..drawn.bytes[b],
                         HighlightStyle {
                             color: Some(colour(rgb)),
+                            font_style,
                             ..HighlightStyle::default()
                         },
                     ));

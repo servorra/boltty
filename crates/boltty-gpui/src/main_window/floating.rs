@@ -82,11 +82,17 @@ impl MainWindow {
         if screen == super::app_menu::SCREEN {
             return self.app_menu(window, cx);
         }
+        if screen == super::tab_switcher::SCREEN {
+            return self.tab_switcher(window, cx);
+        }
         if screen == super::font_menu::SCREEN {
             return self.font_menu(window, cx);
         }
         if screen == super::model_menu::SCREEN {
             return self.model_menu(window, cx);
+        }
+        if screen == super::line_style_menu::MENU_SCREEN {
+            return self.line_style_menu(window, cx);
         }
         if screen == super::project_switcher::SCREEN_NAME {
             return self.project_switcher(window, cx);

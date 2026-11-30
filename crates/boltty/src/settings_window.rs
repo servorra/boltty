@@ -19,9 +19,8 @@ impl App {
             Effect::StopAgents=>{self.call("v4.revoke_all",json!({}))?;for allowed in self.studio.permissions.values_mut(){*allowed=false;}self.status=Some("Agent access revoked; pending waits cancelled".into());Ok(())},
             Effect::ResumeAgents=>{self.call("v4.resume_agents",json!({}))?;self.status=Some("New agents allowed; grant pane permissions separately".into());Ok(())},
             Effect::Open(path)=>{
-                if !path.exists() {
-                    if let Some(panel)=&self.settings {panel.store.export(&path)?;}
-                }
+                if !path.exists()
+                    && let Some(panel)=&self.settings {panel.store.export(&path)?;}
                 boltty::platform::open_settings_file(&path)
             },
             Effect::Access(id)=>{

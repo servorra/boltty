@@ -48,8 +48,8 @@ def settings_values(tokens, scale):
 def offsets(tokens, scale):
     """Where the measured ink starts, in device px, each from the edge its rule names.
 
-    The checks measure on the Appearance page: its first row is "Tabs" (a T), its group labels "Layout" and "Theme"
-    (an L and a T, both flat-topped capitals at the cap height); the title is measured on the Terminal page (a T);
+    The checks measure on the Appearance page: its first row is "Tools panel" (a T), its group labels "Panels" and
+    "Theme" (a P and a T, both flat-topped capitals at the cap height); the title is measured on the Terminal page (a T);
     the footer's text starts with "C" and the section list's heading with "S"."""
     settings = tokens["settings"]
     title = tokens["text"]["text_title"]

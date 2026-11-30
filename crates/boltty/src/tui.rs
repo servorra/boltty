@@ -449,11 +449,10 @@ fn render(frame: &mut Frame<'_>, editor: &Editor) {
         for (y, row) in rows.iter().skip(editor.top).take(body_height as usize).enumerate() {
             let rect = Rect::new(0, y as u16 + 1, area.width, 1);
             frame.render_widget(Paragraph::new(row.line.clone()).scroll((0, editor.left.min(u16::MAX as usize) as u16)), rect);
-            if let Some(column) = row.cursor {
-                if column >= editor.left && column - editor.left < area.width as usize {
+            if let Some(column) = row.cursor
+                && column >= editor.left && column - editor.left < area.width as usize {
                     frame.set_cursor_position(((column - editor.left) as u16, y as u16 + 1));
                 }
-            }
         }
     }
     let status = if editor.confirm {

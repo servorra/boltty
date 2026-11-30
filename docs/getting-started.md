@@ -20,7 +20,7 @@ moves tabs down the left, hides the status line or brings back the older command
 
 [Boltty the robot](robot.md) greets you once for 7 seconds, then for 1.2 seconds on later windows.
 Any key or click skips it and still acts normally. [Themes](themes.md) describe the built-in
-palettes and user files; [Post-AI mode](post-ai.md) describes the plain-terminal option.
+palettes and user files; [AI features](ai-features.md) describes turning them off for a plain terminal.
 
 ## Agents and safety
 

@@ -69,7 +69,7 @@ pub(super) fn icon(p:&mut Paint<'_>,kind:&str,rect:PixelRect,mut color:Color,s:f
     if Section::ALL.iter().any(|section|section.title()==kind){color[3]=(color[3] as f32*0.8).round() as u8;}
     let transform=Matrix4::scale(s,s,1.0).then(Matrix4::translate(rect.x,rect.y,0.0));
     let stroke=PathStroke{width:if kind=="check"{2.0}else if kind=="close" || kind=="chevron"{1.6}else{1.4},color};
-    let mut paths=vec![VectorPath{path:path.build(),fill:None,stroke:Some(stroke.clone()),transform}];
+    let mut paths=vec![VectorPath{path:path.build(),fill:None,stroke:Some(stroke),transform}];
     if let Some(path)=fill{paths.push(VectorPath{path,fill:Some(color),stroke:Some(stroke),transform});}
     p.out.scene.layers.push(Layer::Vector(VectorLayer{paths,clip:rect.array(),opacity:1.0}));
 }
@@ -82,13 +82,16 @@ fn hover(p:&mut Paint<'_>,rect:PixelRect,pointer:(f64,f64),pressed:bool,theme:&T
 }
 /// Frame and Terminal controls. Other pages are supplied by the Settings controller;
 /// the live entry remains hidden until that controller is complete.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(window:[u32;2],scale:f32,section:Section,theme:&Theme,config:&Config,pointer:(f64,f64),pressed:bool,measure:&mut dyn FnMut(&TextRun)->TextMetrics)->Frame{
     draw_pages(geometry(window,scale),window,section,theme,config,pointer,pressed,measure,&Section::ALL)
 }
+#[allow(clippy::too_many_arguments)]
 pub fn draw_live(window:[u32;2],scale:f32,section:Section,theme:&Theme,config:&Config,pointer:(f64,f64),pressed:bool,measure:&mut dyn FnMut(&TextRun)->TextMetrics)->Frame{
     draw_pages(geometry(window,scale),window,section,theme,config,pointer,pressed,measure,&Section::ALL)
 }
 /// The live panel, fitted below the window's title bar (`top` px).
+#[allow(clippy::too_many_arguments)]
 pub fn draw_fitted(window:[u32;2],scale:f32,top:f32,section:Section,theme:&Theme,config:&Config,pointer:(f64,f64),pressed:bool,measure:&mut dyn FnMut(&TextRun)->TextMetrics)->Frame{
     draw_pages(fit(window,scale,top),window,section,theme,config,pointer,pressed,measure,&Section::ALL)
 }
@@ -123,6 +126,7 @@ pub(super) fn level(g:&Geometry,control:PixelRect)->PixelRect{PixelRect{y:contro
 pub(super) fn row_fits(g:&Geometry,y:f32)->bool{fits(g,y,54.0)}
 /// Whether `h` page px from page y end above the page's bottom edge (a heading, a card, a line of text).
 pub(super) fn fits(g:&Geometry,y:f32,h:f32)->bool{g.panel.y+(y+h)*g.scale<=g.body.y+g.body.h+0.5}
+#[allow(clippy::too_many_arguments)]
 pub(super) fn row(p:&mut Paint<'_>,g:&Geometry,theme:&Theme,y:f32,width:f32,label:&str,description:&str,last:bool)->PixelRect{
     row_noted(p,g,theme,y,width,label,description,None,last)
 }

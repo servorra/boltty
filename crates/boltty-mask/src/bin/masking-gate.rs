@@ -142,7 +142,7 @@ impl Data {
         });
         // Twelve distinct Unicode scalar values, generated at runtime.
         let mut unicode = vec![0; 36];
-        for (i, chunk) in unicode.chunks_exact_mut(3).enumerate() {
+        for (i, chunk) in unicode.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             let scalar = char::from_u32(0x4e00 + ((seed as u32).wrapping_add(i as u32) % 1000))
                 .unwrap_or('雪');
             scalar.encode_utf8(chunk);

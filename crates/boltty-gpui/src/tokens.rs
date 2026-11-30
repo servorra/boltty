@@ -92,6 +92,8 @@ pub const MENU_ITEM_HEIGHT: f32 = 28.0;
 /// font file's advances) with its icon and "Ctrl+Shift+G" (JetBrains Mono 12 px, 86.4), needs 263 with the popover's
 /// padding and the row's padding and gaps; 272 is the next multiple of 8, so the label never ends in an ellipsis.
 pub const MENU_WIDTH: f32 = 272.0;
+/// The line style picker's width, from the approved mockup: its rows hold a style's name and "default".
+pub const LINE_STYLE_MENU_WIDTH: f32 = 200.0;
 /// Palette results.
 pub const PALETTE_ROW_HEIGHT: f32 = 36.0;
 /// The palette's search field.
@@ -189,6 +191,31 @@ pub const SEARCH_BOX_WIDTH: f32 = 320.0;
 pub const DIVIDER_HIT_WIDTH: f32 = SPACE_8;
 /// Inside the side column, around its header and list.
 pub const SIDE_COLUMN_PADDING: f32 = SPACE_8;
+// The side tabs as a tree (mockups/side-tabs-hierarchy.html, approved 2026-11-29).
+/// A project's header row (.ghead height 28).
+pub const SIDE_TREE_HEAD_HEIGHT: f32 = 28.0;
+/// The header's room before its chevron (.ghead padding-left 4).
+pub const SIDE_TREE_HEAD_PAD_LEFT: f32 = 4.0;
+/// The header's chevron (.ghead .chev 12 px).
+pub const SIDE_TREE_CHEVRON: f32 = 12.0;
+/// A tab row's room on its left for the line from its header (.row padding-left 24).
+pub const SIDE_TREE_TAB_INDENT: f32 = 24.0;
+/// A pane row (.pane-row height 28).
+pub const SIDE_PANE_ROW_HEIGHT: f32 = 28.0;
+/// A pane row's room on its left for the line from its tab (.pane-row padding-left 52).
+pub const SIDE_PANE_INDENT: f32 = 52.0;
+/// A pane row's icon (.ico.xs 16 px, radius 5).
+pub const SIDE_PANE_ICON: f32 = 16.0;
+pub const SIDE_PANE_ICON_RADIUS: f32 = 5.0;
+/// A tab's number while Ctrl is held (.num: 18 px high, radius 5, 6 px in from the row's right, 10.5 px text).
+pub const TAB_NUMBER_SIZE: f32 = 18.0;
+pub const TAB_NUMBER_RADIUS: f32 = 5.0;
+pub const TAB_NUMBER_INSET: f32 = 6.0;
+pub const TAB_NUMBER_TEXT: f32 = 10.5;
+/// The Cards style: the shown project's tabs as cards (.cards .row min-height 56) and other projects' tabs one line
+/// each (.line-row height 28).
+pub const SIDE_CARD_HEIGHT: f32 = 56.0;
+pub const SIDE_LINE_ROW_HEIGHT: f32 = 28.0;
 /// Inside each pane, around the terminal grid.
 pub const PANE_PADDING: f32 = SPACE_12;
 /// The agent strip over a pane that runs an agent tool (agent-view mockup: "Strip 40 high").
@@ -212,6 +239,30 @@ pub const AGENT_PROMPT_INSET: f32 = SPACE_12;
 pub const AGENT_PROMPT_LINE: f32 = 18.0;
 /// A list row: indent per level, chevron, icon, and the gap between them.
 pub const ROW_INDENT: f32 = SPACE_12;
+/// The Files tree's indent a level: room for the 8 px turn of its hierarchy lines (the mockup's 18).
+pub const TREE_INDENT: f32 = 18.0;
+/// The hierarchy lines (the approved mockup's drawing): the turn's radius, the lines' widths and dots, how far short
+/// of its anchor a line stops (a file or plain tab, a folder or split tab, the same in Git graph), where the start
+/// dot sits under the guide's top, how far down a tall row its line meets it, and each style's opacity.
+pub const TREE_LINE_TURN: f32 = 8.0;
+pub const TREE_LINE_WIDTH: f32 = 1.0;
+pub const TREE_LINE_GRAPH_WIDTH: f32 = 1.5;
+pub const TREE_LINE_ROUTE_WIDTH: f32 = 1.5;
+pub const TREE_LINE_START_DOT: f32 = 2.0;
+pub const TREE_LINE_START_DOT_DROP: f32 = 2.5;
+pub const TREE_LINE_BRANCH_DOT: f32 = 2.5;
+pub const TREE_LINE_LEAF_GAP: f32 = 5.0;
+pub const TREE_LINE_BRANCH_GAP: f32 = 2.0;
+pub const TREE_LINE_BRANCH_GAP_GRAPH: f32 = 3.0;
+/// How far the planted fault `line-under-name` runs a line under its row's name.
+pub const TREE_LINE_UNDER_ANCHOR: f32 = 4.0;
+pub const TREE_LINE_ROW_REACH: f32 = 48.0;
+pub const TREE_LINE_GRAPH_OPACITY: f32 = 0.78;
+pub const TREE_LINE_QUIET_OPACITY_DARK: f32 = 0.18;
+pub const TREE_LINE_QUIET_OPACITY_LIGHT: f32 = 0.30;
+pub const TREE_LINE_TRACE_OPACITY_DARK: f32 = 0.14;
+pub const TREE_LINE_TRACE_OPACITY_LIGHT: f32 = 0.24;
+pub const TREE_LINE_ROUTE_OPACITY: f32 = 0.9;
 pub const ROW_CHEVRON_SIZE: f32 = 12.0;
 pub const ROW_ICON_SIZE: f32 = 16.0;
 pub const ROW_GAP: f32 = SPACE_8;

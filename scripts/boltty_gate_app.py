@@ -1,8 +1,8 @@
 """Which Boltty the gate harnesses drive, and the environment every one of them must use.
 
 BOLTTY_BIN names another window binary (boltty-gpui) to drive instead of today's boltty from the build folder. That
-binary is also its own session server (`--server --socket PATH`), as today's boltty is. Features it does not have
-yet (tabs, chrome, the startup robot, cursor blinking) are skipped by the gates, which say so in their output.
+binary is also its own session server (`--server --socket PATH`), as today's boltty is. A gate that leaves a check
+out for it says so in its output.
 
 isolated_env() is the environment for any window or server a gate starts: no variable that reaches the user's
 desktop session (a Wayland display, the D-Bus session bus) and nothing that looks like a credential.
@@ -243,11 +243,6 @@ def gpui_cell(family, size_pt, height_scale, scale=1.0):
     size = size_pt * 4 / 3
     advance = font['hmtx'][font.getBestCmap()[ord('m')]][0] / font['head'].unitsPerEm
     return advance * size * scale, round(size * height_scale * scale)
-
-
-def single_pane():
-    """True when the window under test has one pane and no chrome (boltty-gpui in its first milestone)."""
-    return override() is not None
 
 
 # Error output of the windows and servers a gate starts, kept in its scratch folder instead of /dev/null, so a window

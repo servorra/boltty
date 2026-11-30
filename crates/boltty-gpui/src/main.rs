@@ -53,6 +53,7 @@ mod settings;
 // The controls and the window chrome use the rest of the table.
 #[allow(dead_code)]
 mod tokens;
+mod tree_lines;
 mod window_theme;
 
 use std::{
@@ -217,6 +218,21 @@ fn open_tab(
 /// rather than the old window's. An unreadable or broken file sets nothing: `Config::load` has already reported it
 /// and used the defaults. A bad value of a setting that falls back on its own (`tab_groups`, `new_window_panes`)
 /// leaves the others set, as `Config::load` does.
+/// Whether the settings file reads as settings: true when there is none, false when it is there but does not parse
+/// (the first-start card then never asks, since its answer would overwrite the file).
+fn settings_file_reads(explicit: Option<&Path>) -> bool {
+    let Some(path) = explicit
+        .map(Path::to_owned)
+        .or_else(boltty_state::platform::settings_path)
+    else {
+        return true;
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Config::from_file(&path, &text).is_ok(),
+        Err(_) => true,
+    }
+}
+
 fn settings_names(explicit: Option<&Path>) -> Vec<String> {
     let Some(path) = explicit
         .map(Path::to_owned)
@@ -451,21 +467,38 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         args.overrides,
     )
     .map_err(startup_message)?;
-    // Post-AI comes from the config or --post-ai, and the session server has the last word, as behind today's window:
-    // a server already in Post-AI keeps every window it serves there.
+    let named = settings_names(args.config.as_deref());
+    let faults = crate::control_record::Faults::from_environment();
+    // AI features are on unless the file turns them off (Marc, 2026-11-29): a file without post_ai is on the default,
+    // and one with neither post_ai nor ai_features_asked shows the first-start card. --post-ai keeps them off, and the
+    // session server has the last word, as behind today's window: a server already holding them off keeps every
+    // window it serves that way.
+    let is_set = |name: &str| named.iter().any(|set| set == name);
+    let ai_off = main_window::first_start::file_ai_off(&config, &is_set, faults);
+    let ask_ai = main_window::first_start::asks(
+        &is_set,
+        settings_file_reads(args.config.as_deref()),
+        args.overrides.post_ai,
+        faults,
+    );
     let policy = client
         .exchange(
             4,
             "post_ai",
-            &json!({"enabled": config.post_ai || args.overrides.post_ai, "force": args.overrides.post_ai}),
+            &json!({"enabled": ai_off || args.overrides.post_ai, "force": args.overrides.post_ai}),
         )
-        .map_err(|e| format!("asking the session server for its Post-AI mode: {}", e.message))?;
+        .map_err(|e| {
+            format!(
+                "asking the session server whether AI features are on: {}",
+                e.message
+            )
+        })?;
     let post_ai = policy["post_ai"]
         .as_bool()
-        .ok_or("the session server's Post-AI reply has no post_ai flag")?;
+        .ok_or("the session server's reply on AI features has no post_ai flag")?;
     // AI help's models and settings go to the session server, which asks the models; keys stay in the keyring.
     // The planted fault `postai-calls-model` sends them in Post-AI mode too, so a model can be asked there.
-    let calls_anyway = crate::control_record::Faults::from_environment().postai_calls_model();
+    let calls_anyway = faults.postai_calls_model();
     if (!post_ai || calls_anyway)
         && let Err(error) = client.exchange(4, "ai_models_set", &config.ai.to_json())
     {
@@ -473,7 +506,6 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     }
     // Grayscale anti-aliasing, as today's window draws text: sub-pixel colour fringes would tint every glyph edge.
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
-    let named = settings_names(args.config.as_deref());
     // Only the bundled fonts this config uses are loaded; another one is loaded when it is chosen (fonts::ensure).
     load_config_fonts(&config, &|name| named.iter().any(|set| set == name), cx)?;
     let text = text_settings(&config, &|name| named.iter().any(|set| set == name));
@@ -522,6 +554,8 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         kit: Kit::new(record, colors.clone(), config.animations),
         colors,
         post_ai,
+        ask_ai,
+        file_ai_off: ai_off,
         overrides: args.overrides,
         gnome_blink,
         live,
@@ -548,6 +582,11 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         },
         layout_file: layout_file.map(|file| (file, socket.clone())),
         syntax: editor_pane::syntax_colors(&theme),
+        tree_lines: tree_lines::Looks {
+            side_tabs: config.side_tab_lines,
+            files_tree: config.files_tree_lines,
+            colours: tree_lines::Colours::of(&theme),
+        },
         editor_settings: config.editor.clone(),
         language_servers: config.language_servers.clone(),
         lsp_restarts: config.lsp.restarts,

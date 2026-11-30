@@ -1,19 +1,22 @@
 # Maintainer: Marc Mironescu
 pkgname=boltty
-pkgver=2.0.0dev.29
+pkgver=2.0.0dev.30
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
 url='https://git.servorra.com/servorra/boltty'
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
 license=('MIT OR Apache-2.0' 'OFL-1.1' 'Bitstream-Vera')
-# The window opens libxkbcommon, Vulkan or EGL, and Wayland or X11 at run time.
-depends=('glibc' 'libgcc' 'sqlite' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader' 'wayland')
+# The windows open libxkbcommon, Vulkan or EGL, and Wayland or X11 at run time.
+depends=('glibc' 'libgcc' 'sqlite' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader' 'wayland'
+         'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11')
 makedepends=('cargo')
 optdepends=('libx11: X11 sessions'
-            'libxkbcommon-x11: keyboard input on X11'
             'libxcursor: mouse cursors on X11'
             'libglvnd: EGL when Vulkan is not available')
+# Release builds carry no debug information, so there is nothing for a split debug package. makepkg's LTO
+# turns the C code the crates build (tree-sitter, wayland glue) into GCC bitcode Rust's linker cannot read.
+options=('!debug' '!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
@@ -27,7 +30,7 @@ build() {
     cd "$pkgname-$pkgver"
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR=target
-    cargo build --frozen --release -p boltty --bin boltty
+    cargo build --frozen --release -j 8 -p boltty --bin boltty -p boltty-gpui --bin boltty-gpui
 }
 
 check() {
@@ -38,7 +41,10 @@ check() {
 package() {
     cd "$pkgname-$pkgver"
     install -Dm755 target/release/boltty "$pkgdir/usr/bin/boltty"
+    install -Dm755 target/release/boltty-gpui "$pkgdir/usr/bin/boltty-gpui"
+    # The launcher opens the gpui-ce window.
     install -Dm644 packaging/linux/boltty.desktop "$pkgdir/usr/share/applications/boltty.desktop"
+    sed -i 's/^Exec=boltty$/Exec=boltty-gpui/' "$pkgdir/usr/share/applications/boltty.desktop"
     install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml \
         "$pkgdir/usr/share/metainfo/com.servorra.Boltty.metainfo.xml"
     # The icon cache is refreshed by pacman's own gtk-update-icon-cache hook, so no install script is needed.

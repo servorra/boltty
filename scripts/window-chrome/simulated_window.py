@@ -7,6 +7,7 @@ pane_text, menu_point, close, and the numbers scale, pw, ph.
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -291,9 +292,15 @@ class SimWindow:
             self._record()
 
     def _order(self):
+        # As the window walks its controls (controls.rs Kit::reading_order): by the centre line of each box, rounded
+        # half up as Rust rounds, then its left, so controls of different heights side by side read as one line.
         enabled = [c for c in self._controls() if c["enabled"]]
         ordered = sorted(
-            enabled, key=lambda c: (round(c["box"][1]), round(c["box"][0]))
+            enabled,
+            key=lambda c: (
+                math.floor(c["box"][1] + c["box"][3] / 2 + 0.5),
+                round(c["box"][0]),
+            ),
         )
         if self.fault == "tab-skip" and len(ordered) > 2:
             del ordered[2]

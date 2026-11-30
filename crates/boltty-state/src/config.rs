@@ -13,7 +13,11 @@ pub struct Config {
     pub theme: ThemePreference,
     pub theme_dark: String,
     pub theme_light: String,
+    /// AI features off (true). The default, false, has them on (Marc, 2026-11-29).
     pub post_ai: bool,
+    /// Whether the first-start card has been answered: with neither this nor post_ai in the file, the window says
+    /// that AI features are on and offers to turn them off.
+    pub ai_features_asked: bool,
     pub colors: BTreeMap<String, crate::look::Color>,
     pub columns: usize,
     pub rows: usize,
@@ -34,6 +38,10 @@ pub struct Config {
     pub tab_style: TabStyle,
     /// Side tabs under the name of their repository, or in tab order with no groups.
     pub tab_groups: TabGroups,
+    /// The hierarchy lines of the side tabs.
+    pub side_tab_lines: LineStyle,
+    /// The hierarchy lines of the tools panel's Files tree (never Cards).
+    pub files_tree_lines: LineStyle,
     /// The window edge the side tabs sit on (with `tab_style` vertical).
     pub side_tabs_side: PanelSide,
     /// The window edge the tools panel sits on; Auto is right with side tabs, left with top tabs.
@@ -116,6 +124,43 @@ pub enum TabStyle { #[default] Horizontal, Vertical }
 pub enum TabGroups { #[default] Project, Flat }
 /// The message for a `tab_groups` value other than the two it takes.
 pub const TAB_GROUPS_ERROR: &str = "tab_groups must be \"project\" or \"none\"";
+/// How hierarchy lines are drawn, in the side tabs (`side_tab_lines`) and in the tools panel's Files tree
+/// (`files_tree_lines`). Cards lists the current project's tabs as cards with no lines, so the Files tree has none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineStyle { #[default] Graph, Quiet, Trace, Cards, Off }
+impl LineStyle {
+    /// The side tabs' styles, in the order L steps through them.
+    pub const SIDE_TABS: &'static [LineStyle] = &[Self::Graph, Self::Quiet, Self::Trace, Self::Cards, Self::Off];
+    /// The Files tree's styles, in the same order.
+    pub const FILES_TREE: &'static [LineStyle] = &[Self::Graph, Self::Quiet, Self::Trace, Self::Off];
+
+    /// The style as the settings file spells it.
+    pub fn name(self) -> &'static str {
+        match self { Self::Graph => "graph", Self::Quiet => "quiet", Self::Trace => "trace", Self::Cards => "cards", Self::Off => "off" }
+    }
+
+    /// The style as Settings words it.
+    pub fn label(self) -> &'static str {
+        match self { Self::Graph => "Git graph", Self::Quiet => "Quiet", Self::Trace => "Trace", Self::Cards => "Cards", Self::Off => "Off" }
+    }
+
+    /// The style among `offered` the settings file spells `name`.
+    pub fn named(name: &str, offered: &[LineStyle]) -> Option<LineStyle> {
+        offered.iter().copied().find(|style| style.name() == name)
+    }
+
+    /// The next style among `offered`, or with `back` the one before, round and round (L and Shift+L).
+    pub fn step(self, back: bool, offered: &[LineStyle]) -> LineStyle {
+        let count = offered.len();
+        let place = offered.iter().position(|&style| style == self).unwrap_or(0);
+        let next = if back { place + count - 1 } else { place + 1 };
+        offered.get(next % count.max(1)).copied().unwrap_or(self)
+    }
+}
+/// The message for a `side_tab_lines` value other than the five it takes.
+pub const SIDE_TAB_LINES_ERROR: &str = "side_tab_lines must be \"graph\", \"quiet\", \"trace\", \"cards\" or \"off\"";
+/// The message for a `files_tree_lines` value other than the four it takes.
+pub const FILES_TREE_LINES_ERROR: &str = "files_tree_lines must be \"graph\", \"quiet\", \"trace\" or \"off\"";
 /// An edge of the window a side panel sits on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PanelSide { #[default] Left, Right }
@@ -307,6 +352,7 @@ impl Default for Config {
             theme_dark: "stone-dark".into(),
             theme_light: "stone-light".into(),
             post_ai: false,
+            ai_features_asked: false,
             colors: BTreeMap::new(),
             columns: 80,
             rows: 24,
@@ -324,6 +370,8 @@ impl Default for Config {
             tools_panel: true,
             tab_style: TabStyle::Horizontal,
             tab_groups: TabGroups::Project,
+            side_tab_lines: LineStyle::Graph,
+            files_tree_lines: LineStyle::Graph,
             side_tabs_side: PanelSide::Left,
             tools_panel_side: ToolsSide::Auto,
             side_panel_order: PanelOrder::TabsOutside,
@@ -567,6 +615,10 @@ impl Config {
                 "post_ai" => {
                     config.post_ai = value.as_bool().ok_or("post_ai must be a boolean")?;
                 }
+                "ai_features_asked" => {
+                    config.ai_features_asked =
+                        value.as_bool().ok_or("ai_features_asked must be a boolean")?;
+                }
                 "colors" => {
                     let colors = value.as_object().ok_or("colors must be an object")?;
                     for (token, value) in colors {
@@ -686,6 +738,19 @@ impl Config {
                         Some("tabs-outside") => PanelOrder::TabsOutside,
                         Some("tools-outside") => PanelOrder::ToolsOutside,
                         _ => return Err("side_panel_order must be \"tabs-outside\" or \"tools-outside\"".into()),
+                    };
+                }
+                "side_tab_lines" | "files_tree_lines" => {
+                    let (offered, error, slot) = if key == "side_tab_lines" {
+                        (LineStyle::SIDE_TABS, SIDE_TAB_LINES_ERROR, &mut config.side_tab_lines)
+                    } else {
+                        (LineStyle::FILES_TREE, FILES_TREE_LINES_ERROR, &mut config.files_tree_lines)
+                    };
+                    *slot = match value.as_str().and_then(|name| LineStyle::named(name, offered)) {
+                        Some(style) => style,
+                        // The planted fault `bad-lines-value-silent` takes any other value as Git graph without a word.
+                        None if crate::faults::planted("bad-lines-value-silent") => LineStyle::Graph,
+                        None => return Err(error.into()),
                     };
                 }
                 "tools_panel" => {
@@ -865,7 +930,7 @@ impl Config {
         }
         config.ai.check()?;
         // The old rails key reads into tools_panel; tools_panel wins when both are present.
-        if !object.contains_key("tools_panel") { if let Some(rails) = legacy_rails { config.tools_panel = rails; } }
+        if !object.contains_key("tools_panel") && let Some(rails) = legacy_rails { config.tools_panel = rails; }
         // The new logical-pixel key wins independent of JSON key order.
         if object.contains_key("font_size") { config.font_size_pt = config.font_size * 0.75; }
         else { config.font_size = config.font_size_pt * 4.0 / 3.0; }
@@ -989,6 +1054,8 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("command_input", Text("editor"), Choices(&["editor", "classic"])),
         setting("block_style", Text("quiet"), Choices(&["quiet", "cards"])),
         setting("status_line", Text("show"), Choices(&["show", "hide"])),
+        setting("side_tab_lines", Text("graph"), Choices(&["graph", "quiet", "trace", "cards", "off"])),
+        setting("files_tree_lines", Text("graph"), Choices(&["graph", "quiet", "trace", "off"])),
         SettingDefault { also: &["font_size_pt"], window: true, ..setting("font_size", Whole(16), Range::Number(8.0, 32.0)) },
         SettingDefault { window: true, ..setting("font_family", Text("JetBrains Mono"), Free) },
         setting("font_ligatures", Bool(false), Free),

@@ -135,7 +135,7 @@ pub fn presentation(layout:&Layout,state:&LookState,theme:&Theme,font_px:f32,poi
             for q in &quiet{super::chrome::quiet_over(&mut p,q,layout,pane,data,state);}
         }
         // Block cursor in the cursor colour; the off half of a blink draws none.
-        if focus && state.cursor_visible{if let Some((row,col))=cursor.filter(|(row,col)|*row<pane.rows && *col<pane.cols){
+        if focus && state.cursor_visible&& let Some((row,col))=cursor.filter(|(row,col)|*row<pane.rows && *col<pane.cols){
             let x=origin[0]+col as f32*layout.cell_px[0] as f32;let y=origin[1]+data.breath.as_ref().map_or(row as f32*layout.cell_px[1] as f32,|b|b.tops[row]);
             p.shape(r(x,y,layout.cell_px[0] as f32,layout.cell_px[1] as f32),0.0,term.cursor,None);
             let cell=&data.snapshot.cells[row*data.snapshot.cols+col];
@@ -143,9 +143,9 @@ pub fn presentation(layout:&Layout,state:&LookState,theme:&Theme,font_px:f32,poi
             if cell.ch!=' ' {
                 p.text(r(x,y,layout.cell_px[0] as f32,layout.cell_px[1] as f32),&cell.ch.to_string(),font_px,term.background,weight,true);
                 // An italic comment glyph stays italic under the cursor.
-                if cell.style&boltty_core::STYLE_ITALIC!=0{if let Some(Layer::Text(run))=p.out.scene.layers.last_mut(){run.italic=true;}}
+                if cell.style&boltty_core::STYLE_ITALIC!=0&& let Some(Layer::Text(run))=p.out.scene.layers.last_mut(){run.italic=true;}
             }
-        }}
+        }
         if !state.block_cards{super::chrome::sticky(&mut p,layout,pane,data,&term);}
         scrollbar(&mut p,pane,data,&term);
     }
@@ -154,7 +154,7 @@ pub fn presentation(layout:&Layout,state:&LookState,theme:&Theme,font_px:f32,poi
     super::chrome::status_line(&mut p,layout,state);
     super::chrome::title_bar(&mut p,layout,state);
     for panel in &state.panels{if panel.id!="palette" && panel.id!="search"{calm_panel(&mut p,layout,panel,font_px);}}
-    if let Some((id,query,total))=&state.find{if let Some(pane)=layout.panes.iter().find(|pane|pane.id==*id){find_bar(&mut p,pane,query,*total);}}
+    if let Some((id,query,total))=&state.find&& let Some(pane)=layout.panes.iter().find(|pane|pane.id==*id){find_bar(&mut p,pane,query,*total);}
     let _=(Appearance::Dark,shadow_color as fn(&Theme)->Color);
     p.out
 }
@@ -186,7 +186,7 @@ fn breathing_grid(p:&mut Paint,breath:&super::breath::Breath,pane:&look::PaneLay
         let part=boltty_core::TerminalSnapshot{rows:n,cols,cells:snapshot.cells[start*cols..(start+n)*cols].to_vec(),cursor:None,images:Vec::new(),
             app_cursor:snapshot.app_cursor,cursor_shape:snapshot.cursor_shape,modes:snapshot.modes,history:snapshot.history,display_offset:snapshot.display_offset,
             wrapped:snapshot.wrapped.iter().filter(|r|**r>=start&&**r<start+n).map(|r|r-start).collect()};
-        let lines=underlines.iter().filter(|u|u.row>=start&&u.row<start+n).map(|u|boltty_render::Underline{row:u.row-start,..u.clone()}).collect();
+        let lines=underlines.iter().filter(|u|u.row>=start&&u.row<start+n).map(|u|boltty_render::Underline{row:u.row-start,..*u}).collect();
         p.out.scene.layers.push(Layer::Grid(GridLayer{origin:[origin[0],y],clip:clip.array(),snapshot:part,underlines:lines,opacity:1.0}));
     }
 }

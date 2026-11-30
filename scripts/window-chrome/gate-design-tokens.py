@@ -1123,7 +1123,7 @@ def floating_checks(win, e):
 
 # ---------------------------------------------------------------- G4: the Settings window
 
-SETTINGS_PAGE = "Appearance"  # its first row is "Tabs", its group labels "Layout" and "Theme": flat-topped capitals, as the expected offsets assume
+SETTINGS_PAGE = "Appearance"  # its first row is "Tools panel", its group labels "Panels" and "Theme": flat-topped capitals, as the expected offsets assume
 TITLE_PAGE = "Terminal"  # the page whose name the title check measures: a T, as the expected offset assumes
 
 

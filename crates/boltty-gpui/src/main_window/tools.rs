@@ -3,30 +3,39 @@
 //! foot. What it shows is read with the window's once-a-second look at the server and drawn only when it changed.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     path::Path,
     rc::Rc,
 };
 
-use boltty::config::{AgentTool, Tool};
+use boltty::config::{AgentTool, LineStyle, Tool};
 use boltty_api::Client;
 use boltty_state::files_tree::{self, TreeRow};
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div, px};
-use serde_json::Value;
+use gpui::{
+    AnyElement, App, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Styled,
+    Window, div, px,
+};
+use serde_json::{Map, Value, json};
 
-use super::{MainWindow, SCREEN};
+use super::{MainWindow, SCREEN, line_style_menu::LineList};
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind, Switcher},
     icons::Icon,
-    request_log, tokens as t,
+    request_log, tokens as t, tree_lines,
 };
 
 /// Control ids: the switcher's segments, the tree's rows, the agents' rows, the access switches.
 const SEGMENT_IDS: u32 = 50;
+/// The Files tab's line style button.
+const FILES_LINE_STYLE_ID: u32 = 49;
 const TREE_IDS: u32 = 1000;
 const AGENT_IDS: u32 = 3000;
 const ACCESS_IDS: u32 = 4000;
+/// The tree's rows' control group, and the landmark each of them is recorded as.
+const FILES_GROUP: &str = "files";
+const FILES_NODE: &str = "files-tree-node";
 /// How many recent events the Recent tool lists, newest first.
 const RECENT_SHOWN: usize = 20;
 
@@ -78,16 +87,33 @@ pub(super) struct Tools {
     /// The folders opened in the Files tree, by path.
     tree_open: BTreeSet<String>,
     agent_programs: Vec<AgentTool>,
+    /// The hierarchy lines' styles and colours, the settings and theme in use.
+    pub(super) lines: tree_lines::Looks,
+    /// The file last chosen in the Files tree, by path: its row is marked, and Trace draws its route to it.
+    selected: Option<String>,
+    /// The list whose line style picker is open, or was open last.
+    pub(super) line_menu: Option<LineList>,
+    /// The most tree nodes a frame has recorded: the rest are written absent when fewer are drawn.
+    most_nodes: Cell<u32>,
 }
 
 impl Tools {
-    pub(super) fn new(open: bool, listed: Vec<Tool>, agent_programs: Vec<AgentTool>) -> Self {
+    pub(super) fn new(
+        open: bool,
+        listed: Vec<Tool>,
+        agent_programs: Vec<AgentTool>,
+        lines: tree_lines::Looks,
+    ) -> Self {
         Tools {
             open,
             tool: listed.first().copied().unwrap_or(Tool::Files),
             listed,
             tree_open: BTreeSet::new(),
             agent_programs,
+            lines,
+            selected: None,
+            line_menu: None,
+            most_nodes: Cell::new(0),
         }
     }
 }
@@ -204,6 +230,14 @@ fn agents(look: &Value) -> Vec<(u64, String, bool, Option<String>)> {
         .collect()
 }
 
+/// `path` below the tree's root `root`, its parts joined by "/"; the whole path when it is not below it.
+fn below_root(path: &str, root: &str) -> String {
+    Path::new(path).strip_prefix(root).map_or_else(
+        |_| path.to_owned(),
+        |below| below.to_string_lossy().into_owned(),
+    )
+}
+
 /// An event's age as the Recent tool words it: seconds, then minutes, then hours.
 fn age_text(age_ms: u64) -> String {
     let seconds = age_ms / 1000;
@@ -271,11 +305,38 @@ impl MainWindow {
         self.read_now(cx);
     }
 
-    fn toggle_folder(&mut self, path: String, cx: &mut Context<Self>) {
+    /// A click on the folder at row `index`: it opens or closes, and the tree takes the keyboard there, so L
+    /// steps its lines.
+    fn toggle_folder(
+        &mut self,
+        path: String,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.kit
+            .focus_in_group(SCREEN, Group::vertical(FILES_GROUP), index, window, cx);
         if !self.tools.tree_open.remove(&path) {
             self.tools.tree_open.insert(path);
         }
         self.read_now(cx);
+    }
+
+    /// L and Shift+L while the Files tree has the keyboard: the next line style, or the one before, saved as
+    /// `files_tree_lines`.
+    fn files_tree_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+        if keystroke.key != "l" || modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        let next = self
+            .tools
+            .lines
+            .files_tree
+            .step(modifiers.shift, LineStyle::FILES_TREE);
+        self.store_settings(&vec![("files_tree_lines", Some(json!(next.name())))], cx);
+        cx.stop_propagation();
     }
 
     /// Reads the panel's data at once, so a choice shows in the next frame rather than at the next look.
@@ -322,10 +383,14 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.tools_shown() {
+            self.files_nodes_absent(0);
             return None;
         }
         let offered = self.offered_tools();
         let shown = self.shown_tool()?;
+        if shown != Tool::Files {
+            self.files_nodes_absent(0);
+        }
         let data = &self.status.tools;
         let title = match shown {
             Tool::Files if data.folder.is_empty() => "Files".to_owned(),
@@ -373,6 +438,19 @@ impl MainWindow {
                 }
             }),
         };
+        // The Files tab's title row ends with its line style picker's button.
+        let lines_button = (shown == Tool::Files).then(|| {
+            let this = cx.entity();
+            let control = Control::new(Kind::IconButton, FILES_LINE_STYLE_ID, "Files line style")
+                .icon(Icon::TreeLines)
+                .tooltip("Line style (L)")
+                .on_click(move |window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.open_line_style(LineList::Files, FILES_LINE_STYLE_ID, window, cx);
+                    });
+                });
+            self.kit.build(SCREEN, control, window, cx)
+        });
         Some(
             div()
                 .flex()
@@ -388,15 +466,22 @@ impl MainWindow {
                         .flex_none()
                         .items_center()
                         .h(px(t::BUTTON_HEIGHT_DEFAULT))
-                        .px(px(t::SPACE_8))
-                        .text_size(px(t::TEXT_TITLE))
-                        .font_weight(gpui::FontWeight(f32::from(t::WEIGHT_MEDIUM)))
-                        .relative()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(title)
-                        .children(root_mark),
+                        .gap(px(t::SPACE_4))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .px(px(t::SPACE_8))
+                                .text_size(px(t::TEXT_TITLE))
+                                .font_weight(gpui::FontWeight(f32::from(t::WEIGHT_MEDIUM)))
+                                .relative()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(title)
+                                .children(root_mark),
+                        )
+                        .children(lines_button),
                 )
                 .child(
                     // The body clips what scrolls out of it, one focus ring's width outside its rows, so a focused
@@ -429,45 +514,151 @@ impl MainWindow {
             .into_any_element()
     }
 
+    /// Writes the tree's node landmarks from `from` on absent, as many as any frame has drawn.
+    fn files_nodes_absent(&self, from: u32) {
+        for index in from..self.tools.most_nodes.get() {
+            self.kit.record().landmark_absent(FILES_NODE, index);
+        }
+    }
+
+    /// The Files tree: a row for each file and folder, under hierarchy lines in `files_tree_lines`' style (the
+    /// planted `files-follow-side` takes the side tabs' style).
     fn files_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let data = &self.status.tools;
         if data.tree.is_empty() {
+            self.files_nodes_absent(0);
             return self.quiet_line(if data.folder.is_empty() {
                 "No folder to show"
             } else {
                 "This folder is empty"
             });
         }
-        let mut list = div().flex().flex_col();
+        let record = self.kit.record().clone();
+        let faults = record.faults();
+        let looks = self.tools.lines;
+        let style = if faults.files_follow_side() {
+            looks.side_tabs
+        } else {
+            looks.files_tree
+        };
+        let indent = if faults.indent_twelve() {
+            t::ROW_INDENT
+        } else {
+            t::TREE_INDENT
+        };
+        // Each row's path below the tree's root, "/"-joined, and the row of the folder holding it.
+        let below: Vec<String> = data
+            .tree
+            .iter()
+            .map(|row| below_root(&row.path, &data.folder))
+            .collect();
+        let mut holders: Vec<usize> = Vec::new();
+        let mut nodes = Vec::new();
+        let mut list = div().relative().flex().flex_col();
         let this = cx.entity();
         for (index, row) in data.tree.iter().enumerate() {
+            let (row_slot, anchor) = (tree_lines::Slot::default(), tree_lines::Slot::default());
             let mut control =
                 Control::new(Kind::ListRow, TREE_IDS + index as u32, row.name.clone())
-                    .icon(if row.dir { Icon::Folder } else { Icon::File })
                     .tree(row.depth, row.dir.then_some(row.open))
-                    .group(Group::vertical("files"));
+                    .tree_anchor(indent, anchor.clone())
+                    .group(Group::vertical(FILES_GROUP));
+            if self.tools.selected.as_deref() == Some(row.path.as_str()) {
+                control = control.checked(true);
+            }
             // A folder opens and closes; a file opens in an editor pane beside the focused pane.
             let (this, path) = (this.clone(), row.path.clone());
             control = if row.dir {
-                control.on_click(move |_, cx| {
+                control.on_click(move |window, cx| {
                     let path = path.clone();
-                    this.update(cx, |this, cx| this.toggle_folder(path, cx));
+                    this.update(cx, |this, cx| this.toggle_folder(path, index, window, cx));
                 })
             } else {
                 control.on_click(move |window, cx| {
-                    this.update(cx, |this, cx| this.open_editor_preview(&path, window, cx));
+                    this.update(cx, |this, cx| {
+                        this.tools.selected = Some(path.clone());
+                        this.open_editor_preview(&path, window, cx);
+                        cx.notify();
+                    });
                 })
             };
             let built = self.kit.build(SCREEN, control, window, cx);
             let state = data.git.get(index).copied().flatten();
-            list = list.child(self.files_git_row(index, state, &row.name, built));
+            list = list.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(self.files_git_row(index, state, &row.name, built))
+                    .child(tree_lines::measure(row_slot.clone())),
+            );
+            holders.truncate(row.depth);
+            let mut fields = Map::new();
+            fields.insert("id".into(), json!(below[index]));
+            fields.insert("path".into(), json!(below[index]));
+            if row.dir {
+                fields.insert("open".into(), json!(row.open));
+            }
+            nodes.push(tree_lines::Node {
+                parent: holders.last().copied(),
+                level: row.depth,
+                branch: row.dir,
+                row: row_slot,
+                anchor,
+                fields,
+            });
+            holders.push(index);
         }
+        let count = u32::try_from(nodes.len()).unwrap_or(u32::MAX);
+        self.files_nodes_absent(count);
+        self.tools
+            .most_nodes
+            .set(self.tools.most_nodes.get().max(count));
         for index in data.tree.len()..data.tree.len() + 64 {
-            self.kit
-                .record()
-                .landmark_absent("files-status", index as u32);
+            record.landmark_absent("files-status", index as u32);
         }
-        list.into_any_element()
+        let (current, current_hidden) = self.traced_row(&below, &data.folder);
+        let mut drawn = Map::new();
+        drawn.insert("style".into(), json!(style.name()));
+        list.child(tree_lines::lines(tree_lines::Lines {
+            nodes,
+            style,
+            current,
+            current_hidden,
+            colours: looks.colours,
+            landmark: FILES_NODE,
+            record: record.clone(),
+            faults: tree_lines::Faults {
+                under_anchor: faults.line_under_name(),
+                colour_off_by_level: faults.colour_by_depth_off(),
+                route_past_closed: faults.trace_through_closed(),
+                full_opacity: faults.files_lines_full_opacity(),
+                ..tree_lines::Faults::default()
+            },
+        }))
+        .child(record.landmark_with_fields("files-tree-lines", 0, drawn))
+        .on_key_down(
+            cx.listener(|this, event: &KeyDownEvent, _, cx| this.files_tree_key(event, cx)),
+        )
+        .into_any_element()
+    }
+
+    /// The row Trace draws its route to: the chosen file's, or the closed folder's that hides it (then the second
+    /// value is true).
+    fn traced_row(&self, below: &[String], root: &str) -> (Option<usize>, bool) {
+        let Some(selected) = self.tools.selected.as_deref() else {
+            return (None, false);
+        };
+        let chosen = below_root(selected, root);
+        let mut path = chosen.as_str();
+        loop {
+            if let Some(row) = below.iter().position(|row| row == path) {
+                return (Some(row), path != chosen);
+            }
+            match path.rsplit_once('/') {
+                Some((folder, _)) => path = folder,
+                None => return (None, false),
+            }
+        }
     }
 
     /// A finished command's exit code, from the newest finished block on its pane's screen with the same command.

@@ -121,9 +121,11 @@ fn write_mode(dir: &Path, key: &str, editor: bool) {
     if editor { let _ = std::fs::write(path, b"editor\n"); } else { let _ = std::fs::remove_file(path); }
 }
 
+/// A shell's argv with the integration, and the extra environment it needs.
+pub(crate) type Integration = (Vec<String>, Vec<(String, String)>);
 /// The argv and extra environment that start `argv` (a lone bash or zsh) with the integration,
 /// or None to start it as given.
-pub(crate) fn integrate(argv: &[String], tab_id: &str) -> Option<(Vec<String>, Vec<(String, String)>)> {
+pub(crate) fn integrate(argv: &[String], tab_id: &str) -> Option<Integration> {
     let [shell] = argv else { return None; };
     let name = Path::new(shell).file_name()?.to_str()?;
     let dir = dir()?;
@@ -148,9 +150,8 @@ pub(crate) fn integrate(argv: &[String], tab_id: &str) -> Option<(Vec<String>, V
 /// Forget a closed pane's mode file.
 pub(crate) fn forget(tab_id: &str) {
     let key = pane_key(tab_id);
-    if PANES.lock().is_ok_and(|mut panes| panes.remove(&key)) {
-        if let Some(dir) = DIR.get().and_then(|d| d.as_deref()) { write_mode(dir, &key, false); }
-    }
+    if PANES.lock().is_ok_and(|mut panes| panes.remove(&key))
+        && let Some(dir) = DIR.get().and_then(|d| d.as_deref()) { write_mode(dir, &key, false); }
 }
 /// Editor mode (no shell prompt) or classic mode (the shell's own prompt) for every pane, now and later.
 pub fn set_editor(editor: bool) {

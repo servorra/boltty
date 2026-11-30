@@ -28,6 +28,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 FORM = r"[0-9]+\.[0-9]+\.[0-9]+(-(rc|dev)\.[0-9]+)?"
 SPEC = ROOT / "packaging/fedora/boltty.spec"
 META = ROOT / "packaging/linux/com.servorra.Boltty.metainfo.xml"
+# Files the version bump edits and commits.
+VERSION_FILES = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "docs/agent-api.md",
+    "packaging/arch/PKGBUILD",
+    "packaging/arch/.SRCINFO",
+    "packaging/fedora/boltty.spec",
+    str(META.relative_to(ROOT)),
+]
 
 
 def sub1(path, pattern, repl, flags=re.MULTILINE):
@@ -46,6 +56,22 @@ def main():
     ap.add_argument("--tag", action="store_true")
     ap.add_argument("--message")
     a = ap.parse_args()
+    if a.tag:
+        # The commit stages these files whole, so an unstaged edit in one of them (someone's work in
+        # progress) would go into the commit under its message. Refuse instead.
+        dirty = subprocess.run(
+            ["git", "diff", "--name-only", "--", *VERSION_FILES],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        if dirty:
+            sys.exit(
+                "FAIL: unstaged changes in files the version bump commits: "
+                + ", ".join(dirty)
+                + " (stage them for this commit or wait until they are done)"
+            )
     new = a.version.removeprefix("v")
     if not re.fullmatch(FORM, new):
         sys.exit(f"FAIL: {new!r} is not 1.2.3, 1.2.3-rc.N or 1.2.3-dev.N")
@@ -127,17 +153,8 @@ def main():
         sys.exit(
             f"FAIL: packaging-version.py --check: {got.stdout.strip()} {got.stderr.strip()}"
         )
-    files = [
-        "Cargo.toml",
-        "Cargo.lock",
-        "docs/agent-api.md",
-        "packaging/arch/PKGBUILD",
-        "packaging/arch/.SRCINFO",
-        "packaging/fedora/boltty.spec",
-        str(META.relative_to(ROOT)),
-    ]
     if a.tag:
-        subprocess.run(["git", "add", *files], cwd=ROOT, check=True)
+        subprocess.run(["git", "add", *VERSION_FILES], cwd=ROOT, check=True)
         subprocess.run(
             ["git", "commit", "-q", "-m", a.message or f"Version {new}"],
             cwd=ROOT,

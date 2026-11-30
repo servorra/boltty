@@ -15,12 +15,12 @@
 //! of them is escaped ([`escape`]) before it is drawn or recorded.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-use boltty::config::{AgentTool, TabGroups};
+use boltty::config::{AgentTool, LineStyle, TabGroups};
 use boltty_api::Client;
 use boltty_state::{blocks::home_short, pane_input};
 use gpui::{
@@ -34,14 +34,22 @@ use crate::{
     control_look::{paint, with_alpha},
     controls::{Control, Group, Kind, interface_font},
     icons::Icon,
-    request_log, tokens as t,
+    request_log, tokens as t, tree_lines,
 };
 
 /// Control ids: the filter field, then a row per tab and a close button per tab, by the tab's index.
 const FILTER_ID: u32 = 6990;
+/// The side head's line style button.
+const LINE_STYLE_ID: u32 = 6995;
 const FIRST_ROW_ID: u32 = 7000;
 const FIRST_CLOSE_ID: u32 = 8000;
+/// A pane row per pane of a split tab, by its place in the list, up to this many.
+const FIRST_PANE_ID: u32 = 8300;
+const MAX_PANE_ROWS: u32 = 200;
 const ROWS: Group = Group::vertical("side-tabs");
+const PANES: Group = Group::vertical("side-panes");
+/// The landmark of each node of the list as a tree (tree_lines.rs).
+const NODES: &str = "side-tree-node";
 const FILTER_PLACEHOLDER: &str = "Filter tabs";
 /// The group of tabs whose folder is in no project; it always comes last.
 pub(super) const OTHER_GROUP: &str = "Other";
@@ -73,12 +81,51 @@ pub(super) struct SideTabs {
     /// The pane last seen focused in the active tab, and for each pane when it last became that (a running count),
     /// so the project switcher can bring back a project's last-focused tab.
     active_pane: Option<String>,
-    activations: HashMap<String, u64>,
+    pub(super) activations: HashMap<String, u64>,
     activation: u64,
     /// The first project each pane was seen in (for the planted fault `tab-stuck-in-group`).
     first_project: HashMap<String, PathBuf>,
     /// What is typed in the open project switcher's filter.
     pub(super) switch_filter: String,
+    /// The projects open in the list, by key; the others are folded to their header. Kept in the state folder, so
+    /// a restart opens the same ones (Marc, R6 A).
+    open: BTreeSet<Option<PathBuf>>,
+    /// The projects the list has met, open or folded: a project met for the first time takes its kept state, or
+    /// opens when it holds the shown tab.
+    known: BTreeSet<Option<PathBuf>>,
+    /// The open and folded projects kept from the last run, by project folder ("" for Other).
+    kept: Option<BTreeMap<String, bool>>,
+    /// Ctrl is held: the tabs' numbers show.
+    ctrl_held: bool,
+    /// Panes whose program asked for input, by pane id: the program, and how many looks since found it not waiting.
+    asked: HashMap<String, (Option<String>, u8)>,
+    /// The Ctrl+Tab switcher while it shows (tab_switcher.rs).
+    pub(super) switcher: Option<super::tab_switcher::TabSwitcher>,
+    /// The most pane rows, tree nodes and numbers a frame has drawn: the rest are written absent.
+    most_panes: u32,
+    most_nodes: u32,
+}
+
+/// The file the open and folded projects are kept in, beside the robot's first-meeting marker in the state folder.
+fn folds_file() -> Option<PathBuf> {
+    boltty_state::platform::robot_marker_path()?
+        .parent()
+        .map(|folder| folder.join("side-folds.json"))
+}
+
+/// A project's key as the folds file names it: its folder, or "" for Other.
+fn fold_name(key: &Option<PathBuf>) -> String {
+    key.as_ref()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The kept open and folded projects; none when there is no file or it does not read.
+fn read_folds() -> BTreeMap<String, bool> {
+    folds_file()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 /// One project's group in the side column, in the order drawn: projects in the order of their first tab, Other last.
@@ -110,8 +157,28 @@ impl SideTabs {
             activation: 0,
             first_project: HashMap::new(),
             switch_filter: String::new(),
+            open: BTreeSet::new(),
+            known: BTreeSet::new(),
+            kept: None,
+            ctrl_held: false,
+            asked: HashMap::new(),
+            switcher: None,
+            most_panes: 0,
+            most_nodes: 0,
         }
     }
+}
+
+/// What the list shows of one project (or, with grouping off, of every tab): whether it is open, the tabs drawn
+/// under its header and those folded away, and how many tabs match the filter.
+struct Shown {
+    section: Option<usize>,
+    /// Its header is drawn; false for a project the filter finds nothing in, whose tabs are all hidden.
+    head: bool,
+    open: bool,
+    drawn: Vec<usize>,
+    hidden: Vec<usize>,
+    matched: usize,
 }
 
 /// What the look at the server found for one tab's focused pane.
@@ -127,15 +194,51 @@ pub(super) struct PaneLook {
     program: Option<String>,
     /// The foreground program is the pane's shell (or unknown).
     at_shell: bool,
-    /// The server's input state (`running`, `waiting`, `exited`), when it answered.
-    input: Option<String>,
-    waiting: bool,
+    /// The program has exited.
+    exited: bool,
+    /// The program asks for input: it waits to read (a full-screen one only under the planted `idle-needs-you`),
+    /// and keeps asking until two looks in a row find it not waiting ([`MainWindow::steady_needs`]). The look keeps
+    /// only what the column draws, so a look that changes nothing drawn draws no frame.
+    asks: bool,
     /// The program rang the bell since the last key typed into the pane.
     bell: bool,
-    /// The program draws on the alternate screen (an editor, a pager, htop).
-    alternate: bool,
     /// Bells rung and notifications sent by the program so far (the server's count).
     attention: u64,
+}
+
+/// Whether a waiting program asks for input: a full-screen one (on the alternate screen) waiting for a key is idle,
+/// unless the planted `idle-needs-you` says otherwise.
+fn asks(waiting: bool, alternate: bool, idle_needs_you: bool) -> bool {
+    waiting && (!alternate || idle_needs_you)
+}
+
+/// How many looks in a row must find a program not waiting before its tab stops showing "needs you": a program that
+/// reads again after each key would otherwise flip to working and back.
+const NEEDS_YOU_HOLD: u8 = 2;
+
+impl SideTabs {
+    /// Holds "needs you" steady: a pane whose program asked keeps asking until [`NEEDS_YOU_HOLD`] looks in a row find
+    /// it not waiting, and stops at once when it exits, another program comes to the front or the shell is back.
+    /// Called on every look before it is compared with the last one, so the memory advances even when nothing else
+    /// changed, and the look keeps the steady value.
+    pub(super) fn steady_needs(&mut self, looks: &mut BTreeMap<String, PaneLook>) {
+        self.asked
+            .retain(|id, (program, _)| looks.get(id).is_some_and(|look| look.program == *program));
+        for (id, look) in looks.iter_mut() {
+            if look.asks {
+                self.asked.insert(id.clone(), (look.program.clone(), 0));
+            } else if look.exited || look.at_shell {
+                self.asked.remove(id);
+            } else if let Some((_, misses)) = self.asked.get_mut(id) {
+                *misses += 1;
+                if *misses >= NEEDS_YOU_HOLD {
+                    self.asked.remove(id);
+                } else {
+                    look.asks = true;
+                }
+            }
+        }
+    }
 }
 
 /// Replaces every control character, and every bidirectional embedding, override or isolate, by U+FFFD: text from a
@@ -184,20 +287,23 @@ pub(super) fn read_pane_look(
         .as_deref()
         .is_none_or(|program| Some(program) == shell_name.as_deref() || SHELLS.contains(&program));
     let input = request_log::exchange(client, 4, "input_state", &json!({"tab_id": id})).ok();
+    let waiting = input.as_ref().is_some_and(|reply| reply["waiting"] == true);
+    let alternate = input
+        .as_ref()
+        .is_some_and(|reply| reply["alternate_screen"] == true);
+    // A full-screen program waiting for a key is idle, not asking (Y32); the planted `idle-needs-you` counts it.
+    let idle_needs_you = crate::control_record::Faults::from_environment().idle_needs_you();
     PaneLook {
         sub: escape(&sub),
         branch: branch.is_some(),
         project,
         program,
         at_shell,
-        input: input
+        exited: input
             .as_ref()
-            .and_then(|reply| reply["state"].as_str().map(str::to_owned)),
-        waiting: input.as_ref().is_some_and(|reply| reply["waiting"] == true),
+            .is_some_and(|reply| reply["state"] == "exited"),
+        asks: asks(waiting, alternate, idle_needs_you),
         bell: input.as_ref().is_some_and(|reply| reply["bell"] == true),
-        alternate: input
-            .as_ref()
-            .is_some_and(|reply| reply["alternate_screen"] == true),
         attention: input
             .as_ref()
             .and_then(|reply| reply["attention"].as_u64())
@@ -276,18 +382,16 @@ pub(super) fn state_of(
     look: &PaneLook,
     last: Option<&(String, i64)>,
     tools: &[AgentTool],
-    idle_needs_you: bool,
     called: bool,
 ) -> RowState {
-    if look.input.as_deref() == Some("exited") {
+    if look.exited {
         return RowState::Quiet;
     }
     if called {
         return RowState::Waiting;
     }
     if !look.at_shell {
-        let asks = look.waiting && (!look.alternate || idle_needs_you);
-        return if asks {
+        return if look.asks {
             RowState::Waiting
         } else {
             RowState::Working
@@ -346,9 +450,12 @@ struct Row {
     agent: bool,
     state: RowState,
     unread: bool,
+    /// A tab with two or more panes: each pane's id and title, in the tab's order.
+    panes: Vec<(String, String)>,
 }
 
 impl Row {
+    /// Whether the filter finds the row: in its title, its panes' titles, its branch or folder, or its project's name.
     fn matches(&self, filter: &str) -> bool {
         if filter.is_empty() {
             return true;
@@ -357,6 +464,7 @@ impl Row {
         [Some(&self.title), Some(&self.sub), self.group.as_ref()]
             .into_iter()
             .flatten()
+            .chain(self.panes.iter().map(|(_, title)| title))
             .any(|text| text.to_lowercase().contains(&filter))
     }
 }
@@ -563,13 +671,7 @@ impl MainWindow {
             }
             _ => look.bell,
         };
-        state_of(
-            look,
-            last.as_ref(),
-            &self.agent_programs,
-            faults.idle_needs_you(),
-            called,
-        )
+        state_of(look, last.as_ref(), &self.agent_programs, called)
     }
 
     /// The tabs with output the user has not seen: not the active one, and a pane of it has shown new screens since
@@ -607,6 +709,10 @@ impl MainWindow {
                     .activations
                     .insert(group.focus.clone(), self.side.activation);
                 self.side.active_pane = Some(group.focus.clone());
+                // The planted `refold-on-switch` folds every project but the shown tab's, as the column once did.
+                if self.kit.record().faults().refold_on_switch() && !self.side.known.is_empty() {
+                    self.side.open = BTreeSet::from([self.tab_project(self.workspace.active)]);
+                }
             }
         }
         for group in &self.workspace.groups {
@@ -624,6 +730,7 @@ impl MainWindow {
         }
         self.agent_tabs_frame();
         self.side.unread_shown = self.unread_tabs(cx);
+        self.meet_projects(cx);
     }
 
     /// Keys while the filter field has the keyboard: typed text, Backspace, and Escape, which clears the field (and
@@ -634,11 +741,54 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+        // Ctrl+Tab and Ctrl+Shift+Tab open and step the switcher with side tabs; Escape closes it.
+        if self.vertical() && modifiers.control && !modifiers.alt && keystroke.key == "tab" {
+            self.step_tab_switcher(modifiers.shift, window, cx);
+            return true;
+        }
+        if keystroke.key == "escape" && self.cancel_tab_switcher(window, cx) {
+            return true;
+        }
+        // Ctrl+1..9 go to the tab of that number in the list's order, folded ones counted.
+        if self.vertical()
+            && modifiers.control
+            && !modifiers.shift
+            && !modifiers.alt
+            && let Some(number) = keystroke
+                .key
+                .parse::<usize>()
+                .ok()
+                .filter(|number| (1..=9).contains(number))
+        {
+            if let Some(tab) = self.numbered_tab(number, cx) {
+                self.act(window, cx, move |this, _, _| this.select_tab(tab));
+            }
+            return true;
+        }
+        // L steps to the next line style and Shift+L back, while a row of the side tabs has the keyboard; in a
+        // terminal, an editor or the filter field it is an ordinary letter (the planted `l-in-terminal` takes it
+        // everywhere but the filter).
+        if self.vertical()
+            && keystroke.key == "l"
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+            && !self.side.field.is_focused(window)
+            && (self.side_has_keyboard(window) || self.kit.record().faults().l_in_terminal())
+        {
+            let next = self
+                .tools
+                .lines
+                .side_tabs
+                .step(modifiers.shift, LineStyle::SIDE_TABS);
+            self.store_settings(&vec![("side_tab_lines", Some(json!(next.name())))], cx);
+            return true;
+        }
         if !self.vertical() || !self.side.field.is_focused(window) {
             return false;
         }
-        let keystroke = &event.keystroke;
-        let modifiers = &keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
             return false;
         }
@@ -646,6 +796,25 @@ impl MainWindow {
             "escape" if !self.side.filter.is_empty() => self.side.filter.clear(),
             "backspace" => {
                 self.side.filter.pop();
+            }
+            // Enter goes to the first match, opens its project and clears the field.
+            "enter" if !self.side.filter.is_empty() => {
+                let sections = self.project_sections(cx);
+                let rows = self.side_rows(&sections, cx);
+                let filter = self.side.filter.clone();
+                let first = self
+                    .side_plan(&sections, &rows, &filter)
+                    .iter()
+                    .find_map(|shown| shown.drawn.first().copied());
+                self.side.filter.clear();
+                if let Some(tab) = first {
+                    let key = self.tab_project(tab);
+                    if self.grouped() && self.side.open.insert(key) {
+                        self.keep_folds();
+                    }
+                    // The change gives the keyboard to the tab's pane (after_change).
+                    self.act(window, cx, move |this, _, _| this.select_tab(tab));
+                }
             }
             "escape" | "tab" | "enter" => return false,
             _ => match keystroke.key_char.as_deref() {
@@ -700,8 +869,32 @@ impl MainWindow {
                     Some(session) => session_mark(session.name.as_deref(), &self.agent_programs),
                     None => mark_of(look.program.as_deref(), &self.agent_programs),
                 };
+                // Pane rows only for a tab with two or more panes (every tab under the planted `pane-rows-single`).
+                let leaves = self.workspace.groups[index].layout.leaves();
+                let least = if self.kit.record().faults().pane_rows_single() {
+                    1
+                } else {
+                    2
+                };
+                let panes = if leaves.len() >= least {
+                    leaves
+                        .into_iter()
+                        .map(|id| {
+                            let title = self
+                                .status
+                                .pane_titles
+                                .get(&id)
+                                .cloned()
+                                .unwrap_or_else(|| self.tab_title(index));
+                            (id, title)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 Row {
                     tab: index,
+                    panes,
                     title: self.tab_title(index),
                     group: grouped.then(|| {
                         sections
@@ -720,27 +913,235 @@ impl MainWindow {
             .collect()
     }
 
-    /// What the column shows, in order: each project section (its index in `sections`, None with grouping off) with
-    /// the tabs drawn under it and the tabs folded away. Grouped, only the active tab's project shows its rows; with
-    /// grouping off every tab is drawn (only the active project's under the planted fault `off-still-filters`).
-    fn side_plan(&self, sections: &[Section]) -> Vec<(Option<usize>, Vec<usize>, Vec<usize>)> {
+    /// What the column shows, in order. Grouped, every project has a header: an open project shows its tabs, a
+    /// folded one only those that need you; while the filter has text, the projects with a match open for them and
+    /// the others are left out. With grouping off every tab is one list (only the active project's under the planted
+    /// fault `off-still-filters`).
+    fn side_plan(&self, sections: &[Section], rows: &[Row], filter: &str) -> Vec<Shown> {
+        let faults = self.kit.record().faults();
         let active = self.tab_project(self.workspace.active);
+        let filtering = !filter.is_empty();
         if self.grouped() {
             return sections
                 .iter()
                 .enumerate()
-                .map(|(place, section)| {
-                    let open = section.key == active;
-                    let (drawn, folded): (Vec<usize>, Vec<usize>) =
-                        section.tabs.iter().copied().partition(|_| open);
-                    (Some(place), drawn, folded)
+                .filter_map(|(place, section)| {
+                    // The planted `filter-current-project` searches the shown tab's project only.
+                    let searched = !faults.filter_current_project() || section.key == active;
+                    let matches: Vec<usize> = section
+                        .tabs
+                        .iter()
+                        .copied()
+                        .filter(|&tab| searched && rows[tab].matches(filter))
+                        .collect();
+                    // A project with no match is left out while the filter has text; its tabs stay in the record
+                    // as hidden rows.
+                    if filtering && matches.is_empty() {
+                        return Some(Shown {
+                            section: Some(place),
+                            head: false,
+                            open: false,
+                            drawn: Vec::new(),
+                            hidden: section.tabs.clone(),
+                            matched: 0,
+                        });
+                    }
+                    let open = filtering || self.side.open.contains(&section.key);
+                    // The planted `folded-project-hidden` leaves a folded project out, as the column did before.
+                    if !open && faults.folded_project_hidden() {
+                        return None;
+                    }
+                    let drawn: Vec<usize> = if filtering {
+                        matches.clone()
+                    } else if open {
+                        section.tabs.clone()
+                    } else if faults.folded_hides_waiting() {
+                        Vec::new()
+                    } else {
+                        section
+                            .tabs
+                            .iter()
+                            .copied()
+                            .filter(|&tab| rows[tab].state == RowState::Waiting)
+                            .collect()
+                    };
+                    let hidden = section
+                        .tabs
+                        .iter()
+                        .copied()
+                        .filter(|tab| !drawn.contains(tab))
+                        .collect();
+                    Some(Shown {
+                        section: Some(place),
+                        head: true,
+                        open,
+                        drawn,
+                        hidden,
+                        matched: matches.len(),
+                    })
                 })
                 .collect();
         }
-        let filters = self.kit.record().faults().off_still_filters();
-        let (drawn, folded): (Vec<usize>, Vec<usize>) = (0..self.workspace.groups.len())
-            .partition(|&tab| !filters || self.tab_project(tab) == active);
-        vec![(None, drawn, folded)]
+        let filters = faults.off_still_filters();
+        let (drawn, hidden): (Vec<usize>, Vec<usize>) =
+            (0..self.workspace.groups.len()).partition(|&tab| {
+                (!filters || self.tab_project(tab) == active) && rows[tab].matches(filter)
+            });
+        let matched = drawn.len();
+        vec![Shown {
+            section: None,
+            head: false,
+            open: true,
+            drawn,
+            hidden,
+            matched,
+        }]
+    }
+
+    /// The tabs in the list's order from the top, folded ones included, as Ctrl+1..9 count them: by project with
+    /// grouping on, in tab order with it off. The planted `numbers-skip-folded` counts the drawn tabs only.
+    fn list_order(&self, sections: &[Section], plan: &[Shown]) -> Vec<usize> {
+        if self.kit.record().faults().numbers_skip_folded() {
+            return plan.iter().flat_map(|shown| shown.drawn.clone()).collect();
+        }
+        if self.grouped() {
+            sections
+                .iter()
+                .flat_map(|section| section.tabs.clone())
+                .collect()
+        } else {
+            (0..self.workspace.groups.len()).collect()
+        }
+    }
+
+    /// The tab Ctrl+`number` goes to with side tabs: the `number`th in the list's order.
+    fn numbered_tab(&self, number: usize, cx: &App) -> Option<usize> {
+        let sections = if self.grouped() {
+            self.project_sections(cx)
+        } else {
+            Vec::new()
+        };
+        let rows = self.side_rows(&sections, cx);
+        let plan = self.side_plan(&sections, &rows, "");
+        self.list_order(&sections, &plan)
+            .get(number.checked_sub(1)?)
+            .copied()
+    }
+
+    /// Whether a tab row or a pane row of the side tabs has the keyboard (a click or Ctrl+F6 gives it to them).
+    fn side_has_keyboard(&self, window: &Window) -> bool {
+        self.kit
+            .focused_control(window)
+            .is_some_and(|(screen, id, _)| {
+                screen == SCREEN
+                    && ((FIRST_ROW_ID..FIRST_CLOSE_ID).contains(&id)
+                        || (FIRST_PANE_ID..FIRST_PANE_ID + MAX_PANE_ROWS).contains(&id))
+            })
+    }
+
+    /// Every pane of a tab with two or more panes, for the look to read their titles.
+    pub(super) fn split_leaves(&self) -> Vec<String> {
+        self.workspace
+            .groups
+            .iter()
+            .map(|group| group.layout.leaves())
+            .filter(|leaves| leaves.len() >= 2)
+            .flatten()
+            .collect()
+    }
+
+    /// Ctrl went down or up: the tabs' numbers show while it is held, and its release takes the Ctrl+Tab switcher to
+    /// its selected tab.
+    pub(super) fn side_modifiers(
+        &mut self,
+        ctrl: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.side.ctrl_held != ctrl {
+            self.side.ctrl_held = ctrl;
+            if self.vertical() {
+                cx.notify();
+            }
+        }
+        if !ctrl {
+            self.release_tab_switcher(window, cx);
+        }
+    }
+
+    /// A click on a project's header: it folds or opens in place, and the choice is kept. The planted
+    /// `header-switches-project` also shows that project's tab.
+    fn toggle_project(&mut self, key: Option<PathBuf>, cx: &mut Context<Self>) -> Option<usize> {
+        if !self.side.open.remove(&key) {
+            self.side.open.insert(key.clone());
+        }
+        self.keep_folds();
+        cx.notify();
+        self.kit
+            .record()
+            .faults()
+            .header_switches_project()
+            .then(|| self.project_tab(&key))
+            .flatten()
+    }
+
+    /// Writes the open and folded projects to the folds file. A failure leaves the file as it was: the folds then
+    /// last until the window closes.
+    fn keep_folds(&self) {
+        let Some(path) = folds_file() else {
+            return;
+        };
+        let mut folds = read_folds();
+        for key in &self.side.known {
+            folds.insert(fold_name(key), self.side.open.contains(key));
+        }
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        if let Ok(text) = serde_json::to_string(&folds) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+
+    /// Projects the list meets for the first time take their kept state; one without any opens when it holds the
+    /// shown tab, and is folded otherwise. Waits for the first look, which says where each tab is. The planted
+    /// `folds-forgotten-on-restart` keeps nothing from the last run.
+    fn meet_projects(&mut self, cx: &App) {
+        let looked = self
+            .workspace
+            .groups
+            .iter()
+            .any(|group| self.status.side.contains_key(&group.focus));
+        if !looked || !self.grouped() {
+            return;
+        }
+        let faults = self.kit.record().faults();
+        if self.side.kept.is_none() {
+            self.side.kept = Some(if faults.folds_forgotten_on_restart() {
+                BTreeMap::new()
+            } else {
+                read_folds()
+            });
+        }
+        let active = self.tab_project(self.workspace.active);
+        let mut met = false;
+        for section in self.project_sections(cx) {
+            if !self.side.known.insert(section.key.clone()) {
+                continue;
+            }
+            met = true;
+            let kept = self
+                .side
+                .kept
+                .as_ref()
+                .and_then(|kept| kept.get(&fold_name(&section.key)).copied());
+            if kept.unwrap_or(section.key == active) {
+                self.side.open.insert(section.key);
+            }
+        }
+        if met {
+            self.keep_folds();
+        }
     }
 
     /// How many open editor tabs show a file of project `key` (None: Other).
@@ -751,14 +1152,34 @@ impl MainWindow {
             .count()
     }
 
-    /// A project's header: its label, and at the right how many of its tabs need you (folded, how many tabs it has
-    /// when none does). Its landmark carries the label and the project's counts.
-    fn side_group_head(&self, section: &Section, folded: bool, index: u32, cx: &App) -> AnyElement {
+    /// A project's header: a chevron, its label and at the right end its count: the tab count, "N need you" while
+    /// it is folded with tabs that need you, "M of N" while the filter has text. A click folds or opens it in place.
+    /// Its landmark carries the label, the fold state and the counts; `slots` measure the row and the chevron.
+    fn side_group_head(
+        &self,
+        section: &Section,
+        shown: &Shown,
+        filtering: bool,
+        index: u32,
+        slots: (tree_lines::Slot, tree_lines::Slot),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = &self.colors;
+        let folded = !shown.open;
         let needs_you = if folded && self.kit.record().faults().folded_hides_needs() {
             0
         } else {
             section.needs_you
+        };
+        let (count, ink) = if folded && needs_you > 0 {
+            (format!("{needs_you} needs you"), colors.agent)
+        } else if filtering {
+            (
+                format!("{} of {}", shown.matched, section.tabs.len()),
+                colors.muted_foreground,
+            )
+        } else {
+            (section.tabs.len().to_string(), colors.muted_foreground)
         };
         let mut fields = Map::new();
         fields.insert("project".into(), json!(section.label));
@@ -769,40 +1190,70 @@ impl MainWindow {
             json!(self.project_editors(&section.key, cx)),
         );
         fields.insert("needs_you".into(), json!(needs_you));
+        fields.insert("count".into(), json!(count));
         let record = self.kit.record();
         record.set_landmark_fields("side-tab-group", index, fields);
-        let count = if needs_you > 0 {
-            Some((format!("{needs_you} needs you"), colors.agent))
-        } else {
-            folded.then(|| (section.tabs.len().to_string(), colors.muted_foreground))
-        };
+        let chevron = div()
+            .relative()
+            .flex_none()
+            .size(px(t::SIDE_TREE_CHEVRON))
+            .child(
+                svg()
+                    .data(
+                        if folded {
+                            Icon::ChevronRight
+                        } else {
+                            Icon::ChevronDown
+                        }
+                        .svg(),
+                    )
+                    .size(px(t::SIDE_TREE_CHEVRON))
+                    .text_color(paint(colors.muted_foreground, 1.0)),
+            )
+            .child(tree_lines::measure(slots.1));
+        let key = section.key.clone();
+        let this = cx.entity();
         div()
+            .id(("side-tab-group", index as usize))
             .relative()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(t::SPACE_4))
-            .px(px(t::SPACE_8))
-            .pt(px(t::SPACE_8))
-            .pb(px(t::SPACE_4))
+            .gap(px(t::SPACE_6))
+            .h(px(t::SIDE_TREE_HEAD_HEIGHT))
+            .pl(px(t::SIDE_TREE_HEAD_PAD_LEFT))
+            .pr(px(t::SPACE_8))
+            .rounded(px(t::RADIUS_MEDIUM))
+            .cursor_pointer()
             .text_size(px(t::SIDE_GROUP_TEXT))
             .text_color(paint(colors.muted_foreground, 1.0))
+            .child(chevron)
             .child(
                 div()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
+                    .font_weight(FontWeight(f32::from(t::WEIGHT_DIALOG_TITLE)))
                     .child(section.label.clone()),
             )
-            .children(count.map(|(text, ink)| {
+            .child(
                 div()
                     .ml_auto()
                     .flex_none()
                     .whitespace_nowrap()
                     .text_color(paint(ink, 1.0))
-                    .child(text)
-            }))
+                    .child(count),
+            )
+            .on_click(move |_, window, cx| {
+                let key = key.clone();
+                this.update(cx, |this, cx| {
+                    if let Some(tab) = this.toggle_project(key, cx) {
+                        this.act(window, cx, move |this, _, _| this.select_tab(tab));
+                    }
+                });
+            })
+            .child(tree_lines::measure(slots.0))
             .child(record.landmark_with_text("side-tab-group", index, section.label.clone()))
             .into_any_element()
     }
@@ -818,17 +1269,28 @@ impl MainWindow {
         } else {
             Vec::new()
         };
+        self.tab_switcher_closed();
         let rows = self.side_rows(&sections, cx);
-        let plan = self.side_plan(&sections);
         let filter = self.side.filter.clone();
+        let plan = self.side_plan(&sections, &rows, &filter);
         let drawn: Vec<&Row> = plan
             .iter()
-            .flat_map(|(_, drawn, _)| drawn.iter().map(|&tab| &rows[tab]))
-            .filter(|row| row.matches(&filter))
+            .flat_map(|shown| shown.drawn.iter().map(|&tab| &rows[tab]))
             .collect();
         let animate = self.side_animates(&drawn, window);
-        let active = self.tab_project(self.workspace.active);
         let folded = self.side_folded();
+        // Each tab's number for Ctrl+1..9, in the list's order with folded tabs counted; shown while Ctrl is held and
+        // the window has the keyboard (a release while it had not never arrives).
+        let order = self.list_order(&sections, &plan);
+        let numbers_shown = self.side.ctrl_held && window.is_window_active() && !folded;
+        let number_of = |tab: usize| {
+            order
+                .iter()
+                .position(|&other| other == tab)
+                .map(|place| place + 1)
+                .filter(|&number| number <= 9)
+        };
+        let tree = self.grouped() && !folded;
         let width = self.side_width();
         let pad_x = if folded {
             t::SPACE_6
@@ -839,6 +1301,7 @@ impl MainWindow {
         let record = self.kit.record().clone();
         let mut list = div()
             .id("side-tabs-list")
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -848,22 +1311,123 @@ impl MainWindow {
             .m(px(-t::FOCUS_RING_WIDTH))
             .p(px(t::FOCUS_RING_WIDTH))
             .overflow_y_scroll();
-        let (mut row_count, mut group_count) = (0_u32, 0_u32);
-        for (section, shown, folded_away) in &plan {
-            if let Some(section) = section.map(|place| &sections[place]).filter(|_| !folded) {
-                let head = self.side_group_head(section, section.key != active, group_count, cx);
+        let (mut row_count, mut group_count, mut pane_count) = (0_u32, 0_u32, 0_u32);
+        // The drawn tab rows so far: a row's place among the controls of its group.
+        let mut drawn_rows = 0_usize;
+        let mut nodes: Vec<tree_lines::Node> = Vec::new();
+        // The node Trace routes to: the shown tab's focused pane row, else its tab row, else its project's header.
+        let mut current: Option<(usize, u8)> = None;
+        let shown_tab = self.workspace.active;
+        let mut numbered = BTreeSet::new();
+        for shown in &plan {
+            let mut head_node = None;
+            let section = shown.section.map(|place| &sections[place]);
+            if let Some(section) = section.filter(|_| !folded && shown.head) {
+                let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
+                let head = self.side_group_head(
+                    section,
+                    shown,
+                    !filter.is_empty(),
+                    group_count,
+                    slots.clone(),
+                    cx,
+                );
                 list = list.child(head);
                 group_count += 1;
-            }
-            for row in shown.iter().map(|&tab| &rows[tab]) {
-                if !row.matches(&filter) {
-                    continue;
+                if tree {
+                    let mut fields = Map::new();
+                    fields.insert("id".into(), json!(format!("p:{}", section.label)));
+                    fields.insert("kind".into(), json!("project"));
+                    fields.insert("project".into(), json!(section.label));
+                    head_node = Some(nodes.len());
+                    if section.tabs.contains(&shown_tab) && current.is_none_or(|(_, rank)| rank < 1)
+                    {
+                        current = Some((nodes.len(), 1));
+                    }
+                    nodes.push(tree_lines::Node {
+                        parent: None,
+                        level: 0,
+                        branch: true,
+                        row: slots.0,
+                        anchor: slots.1,
+                        fields,
+                    });
                 }
-                list = list.child(self.side_row(row, row_count, inner, animate, window, cx));
+            }
+            for row in shown.drawn.iter().map(|&tab| &rows[tab]) {
+                let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
+                let number = number_of(row.tab).filter(|_| numbers_shown);
+                if let Some(number) = number {
+                    numbered.insert(number);
+                }
+                list = list.child(self.side_row(
+                    row,
+                    row_count,
+                    inner,
+                    animate,
+                    (slots.clone(), number, drawn_rows),
+                    window,
+                    cx,
+                ));
                 row_count += 1;
+                drawn_rows += 1;
+                let tab_node = nodes.len();
+                if tree {
+                    let mut fields = Map::new();
+                    fields.insert("id".into(), json!(format!("t:{}", row.tab)));
+                    fields.insert("kind".into(), json!("tab"));
+                    fields.insert("project".into(), json!(row.group));
+                    fields.insert("tab".into(), json!(row.tab));
+                    if row.tab == shown_tab && current.is_none_or(|(_, rank)| rank < 2) {
+                        current = Some((tab_node, 2));
+                    }
+                    nodes.push(tree_lines::Node {
+                        parent: head_node,
+                        level: 1,
+                        branch: !row.panes.is_empty(),
+                        row: slots.0,
+                        anchor: slots.1,
+                        fields,
+                    });
+                }
+                let focus = &self.workspace.groups[row.tab].focus;
+                for (pane, title) in &row.panes {
+                    let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
+                    let focused = pane == focus;
+                    list = list.child(self.side_pane_row(
+                        row.tab,
+                        (pane, title),
+                        focused,
+                        pane_count,
+                        inner,
+                        slots.clone(),
+                        cx,
+                        window,
+                    ));
+                    pane_count += 1;
+                    if tree {
+                        let mut fields = Map::new();
+                        fields.insert("id".into(), json!(format!("pane:{pane}")));
+                        fields.insert("kind".into(), json!("pane"));
+                        fields.insert("project".into(), json!(row.group));
+                        fields.insert("tab".into(), json!(row.tab));
+                        fields.insert("pane".into(), json!(pane));
+                        if row.tab == shown_tab && focused {
+                            current = Some((nodes.len(), 3));
+                        }
+                        nodes.push(tree_lines::Node {
+                            parent: Some(tab_node),
+                            level: 2,
+                            branch: false,
+                            row: slots.0,
+                            anchor: slots.1,
+                            fields,
+                        });
+                    }
+                }
             }
             // A folded project's rows are written with an empty box, so the record still says where each tab is.
-            for row in folded_away.iter().map(|&tab| &rows[tab]) {
+            for row in shown.hidden.iter().map(|&tab| &rows[tab]) {
                 record.landmark_absent("side-tab-row", row_count);
                 record.set_landmark_fields("side-tab-row", row_count, row_fields(row));
                 row_count += 1;
@@ -875,8 +1439,62 @@ impl MainWindow {
         for index in group_count..self.side.most_groups {
             record.landmark_absent("side-tab-group", index);
         }
+        for index in pane_count..self.side.most_panes {
+            record.landmark_absent("side-pane-row", index);
+        }
+        let node_count = nodes.len() as u32;
+        for index in node_count..self.side.most_nodes {
+            record.landmark_absent(NODES, index);
+        }
+        for number in (1..=9_usize).filter(|number| !numbered.contains(number)) {
+            record.landmark_absent("tab-number", number as u32);
+        }
         self.side.most_rows = self.side.most_rows.max(row_count);
         self.side.most_groups = self.side.most_groups.max(group_count);
+        self.side.most_panes = self.side.most_panes.max(pane_count);
+        self.side.most_nodes = self.side.most_nodes.max(node_count);
+        // The lines under the rows, and the style drawn now.
+        let looks = self.tools.lines;
+        let faults = self.kit.record().faults();
+        // Cards and Off draw no lines (the planted `cards-draw-lines` and `off-draws-lines` draw Git graph's), and
+        // Cards records no tree nodes.
+        let style = match looks.side_tabs {
+            _ if !tree => LineStyle::Off,
+            LineStyle::Cards if faults.cards_draw_lines() => LineStyle::Graph,
+            LineStyle::Off if faults.off_draws_lines() => LineStyle::Graph,
+            other => other,
+        };
+        let nodes = if looks.side_tabs == LineStyle::Cards && !faults.cards_draw_lines() {
+            for index in 0..self.side.most_nodes {
+                record.landmark_absent(NODES, index);
+            }
+            Vec::new()
+        } else {
+            nodes
+        };
+        let mut drawn_style = Map::new();
+        drawn_style.insert("style".into(), json!(looks.side_tabs.name()));
+        let current_hidden = current.is_some_and(|(_, rank)| rank < 2);
+        // The planted `trace-route-missing` gives Trace nothing to route to.
+        let current = current.filter(|_| !faults.trace_route_missing());
+        list = list
+            .child(tree_lines::lines(tree_lines::Lines {
+                nodes,
+                style,
+                current: current.map(|(node, _)| node),
+                current_hidden,
+                colours: looks.colours,
+                landmark: NODES,
+                record: record.clone(),
+                faults: tree_lines::Faults {
+                    colour_off_by_level: faults.lines_wrong_level_colour(),
+                    full_opacity: faults.lines_full_opacity(),
+                    guide_whole_pixel: faults.guide_off_half_pixel(),
+                    turn_radius_4: faults.turn_radius_4(),
+                    ..tree_lines::Faults::default()
+                },
+            }))
+            .child(record.landmark_with_fields("side-tab-lines", 0, drawn_style));
         let column = div()
             .relative()
             .flex()
@@ -943,31 +1561,65 @@ impl MainWindow {
                 .icon(Icon::Search)
                 .focus(self.side.field.clone())
                 .height(t::SIDE_FILTER_HEIGHT)
-                .width(inner - t::SPACE_4 - t::ICON_BUTTON_HEIGHT_BAR)
+                .width(
+                    inner
+                        - (t::SPACE_4 + t::ICON_BUTTON_HEIGHT_BAR)
+                            * if self.grouped() { 2.0 } else { 1.0 },
+                )
                 .field_text(filter)
                 .content(line);
             head = head.child(self.kit.build(SCREEN, field, window, cx));
+            // The line style picker (line_style_menu.rs), grouped per project only, where the list is a tree.
+            if self.grouped() {
+                let picker = cx.entity();
+                let lines = Control::new(Kind::IconButton, LINE_STYLE_ID, "Line style")
+                    .icon(Icon::TreeLines)
+                    .tooltip("Line style (L)")
+                    .on_click(move |window, cx| {
+                        picker.update(cx, |this, cx| {
+                            this.open_line_style(
+                                super::line_style_menu::LineList::SideTabs,
+                                LINE_STYLE_ID,
+                                window,
+                                cx,
+                            );
+                        });
+                    });
+                head = head.child(self.kit.build(SCREEN, lines, window, cx));
+            }
         }
         head.child(self.kit.build(SCREEN, new_tab, window, cx))
             .into_any_element()
     }
 
-    /// One tab's row, `place`-th on screen, `width` wide.
+    /// One tab's row, `place`-th on screen, `width` wide; `marks` are the slots that measure the row and its icon for
+    /// the lines, and the number Ctrl+1..9 show on it while Ctrl is held.
+    #[allow(clippy::too_many_arguments)]
     fn side_row(
         &self,
         row: &Row,
         place: u32,
         width: f32,
         animate: bool,
+        marks: ((tree_lines::Slot, tree_lines::Slot), Option<usize>, usize),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let ((row_slot, anchor_slot), number, drawn_place) = marks;
         let index = row.tab;
         let active = index == self.workspace.active;
         let folded = self.side_folded();
+        // The Cards style: the shown tab's project's tabs are cards, other projects' tabs one line each.
+        let cards = self.grouped() && !folded && self.tools.lines.side_tabs == LineStyle::Cards;
+        let card = cards && self.tab_project(index) == self.tab_project(self.workspace.active);
+        let one_line = cards && !card;
         let id = FIRST_ROW_ID + index as u32;
         let colors = &self.colors;
-        let icon = self.session_icon(row, active, animate);
+        let icon = div()
+            .relative()
+            .flex_none()
+            .child(self.session_icon(row, active, animate))
+            .child(tree_lines::measure(anchor_slot));
         let mut content = div()
             .flex()
             .items_center()
@@ -1007,7 +1659,7 @@ impl MainWindow {
                 .font_family(t::TERMINAL_FONT_FAMILY)
                 .text_size(px(t::SIDE_SUB_TEXT))
                 .text_color(paint(colors.muted_foreground, 1.0));
-            if !row.sub.is_empty() {
+            if !row.sub.is_empty() && !one_line {
                 sub = sub
                     .child(
                         svg()
@@ -1037,7 +1689,13 @@ impl MainWindow {
                         .child(row.state.label()),
                 );
             }
-            content = content.px(px(t::SPACE_8)).child(
+            // Grouped, the row leaves room on its left for the line from its project's header.
+            let indent = if self.grouped() && !cards {
+                t::SIDE_TREE_TAB_INDENT
+            } else {
+                t::SPACE_8
+            };
+            content = content.pl(px(indent)).pr(px(t::SPACE_8)).child(
                 div()
                     .flex()
                     .flex_col()
@@ -1053,12 +1711,21 @@ impl MainWindow {
             .tab_row()
             .group(ROWS)
             .checked(active)
-            .height(t::SIDE_TAB_ROW_HEIGHT)
+            .height(if card {
+                t::SIDE_CARD_HEIGHT
+            } else if one_line {
+                t::SIDE_LINE_ROW_HEIGHT
+            } else {
+                t::SIDE_TAB_ROW_HEIGHT
+            })
             .width(width)
             .content(content)
             .on_click(move |window, cx| {
+                // A click gives the side tabs the keyboard (L steps the lines): the tab shows, the row keeps it.
                 this.update(cx, |this, cx| {
                     this.act(window, cx, move |this, _, _| this.select_tab(index));
+                    this.kit
+                        .focus_in_group(SCREEN, ROWS, drawn_place, window, cx);
                 });
             });
         if !folded {
@@ -1082,14 +1749,154 @@ impl MainWindow {
             control = control.trailing(self.kit.build(SCREEN, close, window, cx));
         }
         let fields = row_fields(row);
-        div()
-            .relative()
-            .flex_none()
+        let mut holder = div().relative().flex_none();
+        if card {
+            holder = holder
+                .rounded(px(t::RADIUS_LARGE))
+                .border(px(t::BORDER_WIDTH))
+                .border_color(paint(colors.border, 1.0))
+                .bg(paint(colors.card, 1.0));
+        }
+        holder
             .child(self.kit.build(SCREEN, control, window, cx))
+            .children(number.map(|number| self.tab_number(number, index)))
+            .child(tree_lines::measure(row_slot))
             .child(
                 self.kit
                     .record()
                     .landmark_with_fields("side-tab-row", place, fields),
+            )
+            .into_any_element()
+    }
+
+    /// The number Ctrl+`number` goes to this tab with, over the row's right end while Ctrl is held.
+    fn tab_number(&self, number: usize, tab: usize) -> AnyElement {
+        let colors = &self.colors;
+        let mut fields = Map::new();
+        fields.insert("tab".into(), json!(tab));
+        div()
+            .absolute()
+            .top_0()
+            .right(px(t::TAB_NUMBER_INSET))
+            .h_full()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(t::TAB_NUMBER_SIZE))
+                    .h(px(t::TAB_NUMBER_SIZE))
+                    .rounded(px(t::TAB_NUMBER_RADIUS))
+                    .border(px(t::BORDER_WIDTH))
+                    .border_color(paint(colors.border, 1.0))
+                    .bg(paint(colors.card, 1.0))
+                    .font_family(t::TERMINAL_FONT_FAMILY)
+                    .text_size(px(t::TAB_NUMBER_TEXT))
+                    .text_color(paint(colors.foreground, 1.0))
+                    .child(number.to_string())
+                    .child(self.kit.record().landmark_with_fields(
+                        "tab-number",
+                        number as u32,
+                        fields,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// A pane of a tab with two or more panes, under its tab's row: a small icon and the pane's title, marked while
+    /// it is the shown tab's focused pane. A click shows its tab with it focused (the planted `pane-row-click-dead`
+    /// does nothing).
+    #[allow(clippy::too_many_arguments)]
+    fn side_pane_row(
+        &self,
+        tab: usize,
+        (pane, title): (&String, &String),
+        focused: bool,
+        place: u32,
+        width: f32,
+        (row_slot, anchor_slot): (tree_lines::Slot, tree_lines::Slot),
+        cx: &mut Context<Self>,
+        window: &mut Window,
+    ) -> AnyElement {
+        let colors = &self.colors;
+        let shown = focused && tab == self.workspace.active;
+        let icon = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(t::SIDE_PANE_ICON))
+            .rounded(px(t::SIDE_PANE_ICON_RADIUS))
+            .bg(paint(colors.muted, 1.0))
+            .child(
+                svg()
+                    .data(Icon::Terminal.svg())
+                    .size(px(t::SIDE_SUB_ICON_SIZE))
+                    .text_color(paint(colors.muted_foreground, 1.0)),
+            )
+            .child(tree_lines::measure(anchor_slot));
+        let ink = if shown {
+            colors.foreground
+        } else {
+            colors.muted_foreground
+        };
+        let content = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h_full()
+            .gap(px(t::SPACE_6))
+            .pl(px(t::SIDE_PANE_INDENT))
+            .pr(px(t::SPACE_8))
+            .child(icon)
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_family(interface_font())
+                    .text_size(px(t::SIDE_SUB_TEXT))
+                    .text_color(paint(ink, 1.0))
+                    .child(title.clone()),
+            );
+        let dead = self.kit.record().faults().pane_row_click_dead();
+        let this = cx.entity();
+        let target = pane.clone();
+        let control = Control::new(Kind::ListRow, FIRST_PANE_ID + place, title.clone())
+            .group(PANES)
+            .checked(shown)
+            .height(t::SIDE_PANE_ROW_HEIGHT)
+            .width(width)
+            .content(content)
+            .on_click(move |window, cx| {
+                if dead {
+                    return;
+                }
+                let target = target.clone();
+                this.update(cx, |this, cx| {
+                    this.act(window, cx, move |this, _, _| this.show_pane(&target));
+                    this.kit
+                        .focus_in_group(SCREEN, PANES, place as usize, window, cx);
+                });
+            });
+        let mut fields = Map::new();
+        fields.insert("tab".into(), json!(tab));
+        fields.insert("pane".into(), json!(pane));
+        fields.insert("focused".into(), json!(focused));
+        div()
+            .relative()
+            .flex_none()
+            .child(self.kit.build(SCREEN, control, window, cx))
+            .child(tree_lines::measure(row_slot))
+            .child(
+                self.kit
+                    .record()
+                    .landmark_with_fields("side-pane-row", place, fields),
             )
             .into_any_element()
     }
@@ -1254,8 +2061,8 @@ mod tests {
         PaneLook {
             program: program.map(str::to_owned),
             at_shell,
-            input: Some(input.into()),
-            waiting,
+            exited: input == "exited",
+            asks: waiting,
             ..PaneLook::default()
         }
     }
@@ -1274,57 +2081,40 @@ mod tests {
     fn states_follow_the_program_and_the_last_block() {
         let tools = [tool("pi", "/tmp/fake/pi")];
         let at_prompt = look(Some("bash"), true, "waiting", true);
+        assert_eq!(state_of(&at_prompt, None, &tools, false), RowState::Quiet);
         assert_eq!(
-            state_of(&at_prompt, None, &tools, false, false),
-            RowState::Quiet
-        );
-        assert_eq!(
-            state_of(&at_prompt, Some(&("false".into(), 1)), &tools, false, false),
+            state_of(&at_prompt, Some(&("false".into(), 1)), &tools, false),
             RowState::Failed(1)
         );
         assert_eq!(RowState::Failed(1).label(), "exit 1");
         assert_eq!(
-            state_of(&at_prompt, Some(&("true".into(), 0)), &tools, false, false),
+            state_of(&at_prompt, Some(&("true".into(), 0)), &tools, false),
             RowState::Quiet
         );
         assert_eq!(
-            state_of(
-                &at_prompt,
-                Some(&("pi --run x".into(), 0)),
-                &tools,
-                false,
-                false
-            ),
+            state_of(&at_prompt, Some(&("pi --run x".into(), 0)), &tools, false),
             RowState::Done
         );
         let cat = look(Some("cat"), false, "waiting", true);
-        assert_eq!(
-            state_of(&cat, None, &tools, false, false),
-            RowState::Waiting
-        );
+        assert_eq!(state_of(&cat, None, &tools, false), RowState::Waiting);
         assert_eq!(RowState::Waiting.label(), "needs you");
         // A full-screen program waiting for keys is idle, not asking; its bell asks.
         let vim = PaneLook {
-            alternate: true,
+            asks: asks(true, true, false),
             ..look(Some("nvim"), false, "waiting", true)
         };
-        assert_eq!(
-            state_of(&vim, None, &tools, false, false),
-            RowState::Working
-        );
-        assert_eq!(state_of(&vim, None, &tools, true, false), RowState::Waiting);
+        assert_eq!(state_of(&vim, None, &tools, false), RowState::Working);
+        let vim_fault = PaneLook {
+            asks: asks(true, true, true),
+            ..vim.clone()
+        };
+        assert_eq!(state_of(&vim_fault, None, &tools, false), RowState::Waiting);
         let rang = look(Some("sleep"), false, "running", false);
-        assert_eq!(
-            state_of(&rang, None, &tools, false, true),
-            RowState::Waiting
-        );
+        assert_eq!(state_of(&rang, None, &tools, true), RowState::Waiting);
         let busy = look(Some("sleep"), false, "running", false);
-        assert_eq!(
-            state_of(&busy, None, &tools, false, false),
-            RowState::Working
-        );
+        assert_eq!(state_of(&busy, None, &tools, false), RowState::Working);
         let gone = look(Some("sleep"), false, "exited", false);
-        assert_eq!(state_of(&gone, None, &tools, false, false), RowState::Quiet);
+        assert_eq!(state_of(&gone, None, &tools, false), RowState::Quiet);
     }
 
     #[test]
@@ -1350,6 +2140,7 @@ mod tests {
             agent: false,
             state: RowState::Quiet,
             unread: false,
+            panes: Vec::new(),
         }
     }
 

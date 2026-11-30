@@ -14,7 +14,6 @@ closes a pane, its tab when it was the last pane, and the window and server afte
   X2 a new tab (Ctrl+Shift+T), then `kill -9 $$` in its only pane (a shell killed by a signal): within 3 s its
      tab_id is gone and the window keeps running with the first tab's remaining pane.
   X3 `exit` in the last pane: within 5 s the window process exits with status 0 and the window's server exits.
-With BOLTTY_BIN (a one-pane window such as boltty-gpui) only X3 runs: X1 and X2 need two panes and a new tab.
 """
 import importlib.util, os, sys, tempfile, time
 from pathlib import Path
@@ -39,12 +38,16 @@ def focused(win):
     """The tab a typed marker lands in."""
     marker = f'focus-{time.monotonic_ns()}'
     win.type(f'echo {marker}\n')
-    for tab in tabs(win):
-        s = win.o.call(4, 'screen', tab_id=tab, history_offset=0, history_limit=64)
-        text = '\n'.join(l if isinstance(l, str) else l.get('text', '') for l in s.get('lines', []))
-        if text.count(marker) >= 2:
-            return tab
-    raise Fail('focused pane found')
+
+    def echoed():
+        for tab in tabs(win):
+            s = win.o.call(4, 'screen', tab_id=tab, history_offset=0, history_limit=64)
+            text = '\n'.join(l if isinstance(l, str) else l.get('text', '') for l in s.get('lines', []))
+            if text.count(marker) >= 2:
+                return tab
+        return None
+
+    return until(echoed, 'focused pane found', 5)
 
 
 def alive(pid):
@@ -75,11 +78,6 @@ def main():
     win = Window('exit', cursor_blink='off', new_window_panes=2)
     try:
         window = win.procs[1]
-        if t2.ONE_PANE:
-            require(len(tabs(win)) == 1, f'setup: the one-pane window starts with one pane: {tabs(win)}')
-            print('note: one-pane window: left out X1 and X2 (they need two panes and a new tab)')
-            last_pane(win, window)
-            return
         first = tabs(win)
         require(len(first) == 2, f'setup: the window starts with two panes: {first}')
         gone = focused(win)

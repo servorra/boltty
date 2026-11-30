@@ -57,5 +57,11 @@ makepkg -si
 makepkg --printsrcinfo > .SRCINFO
 ```
 
+It builds and installs both programs: `boltty-gpui`, the window, which the application launcher
+opens, and `boltty`, the command line (`boltty history`, `boltty mcp`). `packaging/arch-git`
+does the same from a git checkout.
+
 Commit `PKGBUILD` and `.SRCINFO` together. Publishing to the AUR is done by hand.
-`scripts/gate-p1-packages.sh` checks both packages in clean Debian, Ubuntu and Arch containers.
+`scripts/gate-p1-packages.sh` checks both packages in clean Debian, Ubuntu and Arch containers
+(`--arch`: the Arch package only), and `scripts/gate-linux-packaging.sh --arch` checks the
+desktop entry and both Arch `PKGBUILD` files without building them.

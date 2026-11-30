@@ -26,6 +26,7 @@ pub(super) fn general(p:&mut Paint<'_>,g:&Geometry,t:&Theme,cfg:&Config,forced_p
     end
 }
 
+#[allow(clippy::too_many_arguments)]
 fn color_row(p:&mut Paint<'_>,g:&Geometry,t:&Theme,y:f32,name:&str,color:Color,action:Action,hits:&mut Vec<Hit>){
     let s=g.scale;let c=&t.colors;
     if !super::settings_frame::fits(g,y,40.0){return;}

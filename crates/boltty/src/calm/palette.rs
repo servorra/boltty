@@ -104,11 +104,10 @@ pub fn entries(context:&Context,query:&str)->Vec<Entry>{
     ranked.sort_by_key(|(r,_)|*r);
     let mut out:Vec<_>=ranked.into_iter().map(|(_,entry)|entry).collect();
     let typed=query.trim();
-    if !typed.is_empty() && !typed.chars().any(char::is_control) {
-        if let Some(pane)=&context.terminal {
+    if !typed.is_empty() && !typed.chars().any(char::is_control)
+        && let Some(pane)=&context.terminal {
             out.push(Entry{group:"Run",label:format!("Run “{typed}” in {pane}"),keys:&[],command:Command::Run(typed.into())});
         }
-    }
     out
 }
 
@@ -148,9 +147,8 @@ impl Palette {
         if let Some(&(_,index))=self.rows.iter().find(|(rect,_)|rect.contains(x,y)){self.selected=index;}
     }
     pub fn click(&mut self,x:f64,y:f64,context:&Context)->Effect{
-        if let Some(&(_,index))=self.rows.iter().find(|(rect,_)|rect.contains(x,y)){
-            if let Some(entry)=entries(context,&self.query).into_iter().nth(index){self.close();return Effect::Run(entry.command);}
-        }
+        if let Some(&(_,index))=self.rows.iter().find(|(rect,_)|rect.contains(x,y))
+            && let Some(entry)=entries(context,&self.query).into_iter().nth(index){self.close();return Effect::Run(entry.command);}
         if self.dialog.is_some_and(|dialog|!dialog.contains(x,y)){self.close();return Effect::Close;}
         Effect::None
     }

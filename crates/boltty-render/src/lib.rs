@@ -293,10 +293,10 @@ impl TextPipeline {
                 }
                 let alpha: Vec<u8> = match image.content {
                     SwashContent::Mask => image.data.clone(),
-                    SwashContent::Color => image.data.chunks_exact(4).map(|p| p[3]).collect(),
+                    SwashContent::Color => image.data.as_chunks::<4>().0.iter().map(|p| p[3]).collect(),
                     SwashContent::SubpixelMask => image
                         .data
-                        .chunks_exact(4)
+                        .as_chunks::<4>().0.iter()
                         .map(|p| p[0].max(p[1]).max(p[2]))
                         .collect(),
                 };
@@ -421,22 +421,22 @@ impl TextPipeline {
                 underline.color, width, height,
             );
         }
-        if let Some((row, col)) = snapshot.cursor {
-            if row < snapshot.rows && col < snapshot.cols {
-                quad(
-                    &mut vertices,
-                    [
-                        col as f32 * self.cell_width as f32,
-                        (row + 1) as f32 * self.cell_height as f32 - 2.0,
-                        self.cell_width as f32,
-                        2.0,
-                    ],
-                    [0.5, 0.5, 0.0, 0.0],
-                    [255; 3],
-                    width,
-                    height,
-                );
-            }
+        if let Some((row, col)) = snapshot.cursor
+            && row < snapshot.rows && col < snapshot.cols
+        {
+            quad(
+                &mut vertices,
+                [
+                    col as f32 * self.cell_width as f32,
+                    (row + 1) as f32 * self.cell_height as f32 - 2.0,
+                    self.cell_width as f32,
+                    2.0,
+                ],
+                [0.5, 0.5, 0.0, 0.0],
+                [255; 3],
+                width,
+                height,
+            );
         }
         let vertex_count = (vertices.len() / 32) as u32;
         // Serialize floats explicitly: no unsafe casts or extra byte-casting crate.

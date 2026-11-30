@@ -353,11 +353,11 @@ impl Tab {
             self.safety.readiness.activity(&self.id);
             self.safety.window_signal.notify();
         }
-        if !responses.is_empty() {
-            if let Some(p) = &*self.process.lock().unwrap() {
-                for r in responses {
-                    let _ = p.input(r);
-                }
+        if !responses.is_empty()
+            && let Some(p) = &*self.process.lock().unwrap()
+        {
+            for r in responses {
+                let _ = p.input(r);
             }
         }
     }
@@ -408,10 +408,10 @@ impl Drop for Inner {
         self.1.stop.store(true, Ordering::Release);
         self.1.changed.notify_all();
         self.1.readiness.wake();
-        if let Some(handle) = self.2.get_mut().unwrap().take() {
-            if handle.thread().id() != std::thread::current().id() {
-                let _ = handle.join();
-            }
+        if let Some(handle) = self.2.get_mut().unwrap().take()
+            && handle.thread().id() != std::thread::current().id()
+        {
+            let _ = handle.join();
         }
         let s = self.0.get_mut().unwrap();
         for t in s.tabs.values() {
@@ -475,9 +475,8 @@ impl Engine {
     }
     /// A disconnected/unfocused window cannot clear another owner's focus.
     pub fn clear_window_focus(&self, connection: u64) {
-        if let Ok(mut focus) = self.0.3.lock() {
-            if focus.as_ref().is_some_and(|(owner, _)| *owner == connection) { *focus = None; }
-        }
+        if let Ok(mut focus) = self.0.3.lock()
+            && focus.as_ref().is_some_and(|(owner, _)| *owner == connection) { *focus = None; }
     }
     fn tab(&self, id: &str, trusted: bool) -> Result<Arc<Tab>, CoreError> {
         // Do not admit a fresh lease halfway through an epoch-wide revoke.
@@ -888,7 +887,7 @@ impl Engine {
                     match args.get(key) {
                         None | Some(Value::Null) => Ok(None),
                         Some(value) => value.as_f64().filter(|v| (1.0..=1000.0).contains(v)).map(Some)
-                            .ok_or_else(|| invalid(&format!("invalid {key}"))),
+                            .ok_or_else(|| invalid(format!("invalid {key}"))),
                     }
                 };
                 let cell = cell("cell_width")?.zip(cell("cell_height")?);
@@ -931,7 +930,8 @@ impl Engine {
                 let exe = exe.to_str().ok_or_else(|| invalid("terminal executable is not UTF-8"))?;
                 let agent_tool = tab.agent_tool.lock().unwrap().clone();
                 let terminal = tab.terminal.lock().unwrap();
-                Ok(json!({"cwd":cwd,"exe":exe,"program":program.map(|name|self.mask_message(&name)),"rows":terminal.size.0,"cols":terminal.size.1,"agent_tool":agent_tool}))
+                let title = terminal.title().map(|title| self.mask_message(&title));
+                Ok(json!({"cwd":cwd,"exe":exe,"program":program.map(|name|self.mask_message(&name)),"title":title,"rows":terminal.size.0,"cols":terminal.size.1,"agent_tool":agent_tool}))
             }
             "permission_get" => Ok(json!({"allow_agent":tab.allowed.load(Ordering::Acquire)})),
             "agent_tool_set" => {
@@ -1059,10 +1059,9 @@ impl Engine {
                         .current
                         .as_ref()
                         .and_then(|id| commands.all.get(id))
+                        && !c.state.lock().unwrap().done()
                     {
-                        if !c.state.lock().unwrap().done() {
-                            return Err(error("busy", "tab already running"));
-                        }
+                        return Err(error("busy", "tab already running"));
                     }
                     if commands.all.len() >= 1024 {
                         return Err(error("resource_limit", "command history limit reached"));

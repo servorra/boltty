@@ -285,7 +285,7 @@ def draw_card(canvas, theme, expected, box):
 
 def draw_text(canvas, theme, expected, left, box, text, role, muted=False, extra_px=0):
     px = (expected["cap_heights"][role]["size_px"] + extra_px) * expected["scale"]
-    baseline = box[1] + box[3] / 2 + INTER_CAP * px / 2
+    baseline = chrome_draw.label_baseline(box[1] + box[3] / 2, INTER_CAP * px)
     colour = theme.rgb["muted_foreground" if muted else "foreground"]
     canvas.text(left, baseline, text, 400, px, colour)
 

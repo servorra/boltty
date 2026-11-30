@@ -13,6 +13,9 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
 export CARGO_BUILD_JOBS=8
 export WGPU_BACKEND=vulkan
+# Boltty is built and packaged for Arch Linux only for now (Marc, 2026-11-29): the packaging
+# gate checks the Arch PKGBUILDs and leaves the Fedora RPM out.
+export BOLTTY_PACKAGING_ARCH_ONLY=1
 . scripts/gate-render-env.sh
 mkdir -p "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}" "$CARGO_TARGET_DIR" || exit 1
 scratch=$(mktemp -d "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/rc-gate.XXXXXXXX") || exit 1

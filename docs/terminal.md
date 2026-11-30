@@ -189,7 +189,7 @@ never Run; under each question it says what was sent with it and how many secret
 block's actions and in its right-click menu opens the panel with that block attached; Enter with nothing typed asks
 "Why did this fail?" for a block that failed and "What does this output mean?" for one that did not.
 
-In Post-AI mode there is no switch, no Agent mode, no Ask and no help panel.
+With AI features off there is no switch, no Agent mode, no Ask and no help panel.
 
 - Write as in an editor: click to place the caret, drag or Shift+arrows to select, Ctrl+Z and
   Ctrl+Shift+Z to undo and redo, Shift+Enter for another line (up to 8 show; more scroll).
@@ -289,8 +289,8 @@ alternate screen) and output without OSC 133 draw the plain grid. In `classic` m
 hairline sits above each command row (none above the first row; red, with "exit N" in the error
 colour, when the command failed), the command row is bold, and the folder, start time and duration
 are right-aligned on the command row. Hovering a block
-shows one floating bar over the meta text: **Copy output**, **Copy command**, **Run again**, **Ask agent** (not in
-Post-AI mode) and **⋯** (the right-click menu). When a block's command row has scrolled off the
+shows one floating bar over the meta text: **Copy output**, **Copy command**, **Run again**, **Ask agent** (not with
+AI features off) and **⋯** (the right-click menu). When a block's command row has scrolled off the
 top while its output still shows, a sticky line at the top of the pane names the command; while
 it runs it counts "running N s", redrawing once a second and no more. A running block whose
 command row is on screen counts the same way in its meta text. `block_style` `cards`

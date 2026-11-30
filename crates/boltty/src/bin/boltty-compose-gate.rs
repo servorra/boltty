@@ -167,9 +167,8 @@ fn run() -> Result<(), String> {
         "one input; success closes and retains draft")?;
     let mut observed = wait_file(&observed_a)?;
     // Change observed PTY data only; fixed expected bytes above never change.
-    if env::var("BOLTTY_GATE_FAULT").as_deref() == Ok("compose-send") {
-        if observed.starts_with(b"\x1b[200~") { observed.drain(..6); }
-    }
+    if env::var("BOLTTY_GATE_FAULT").as_deref() == Ok("compose-send")
+        && observed.starts_with(b"\x1b[200~") { observed.drain(..6); }
     require(PASTE.len() == 33 && observed == PASTE, "PTY default exact 33 bytes, no trailing Enter")?;
     let mut with_enter = Compose::new(dictionary, "en_US", Some(root.0.join("enter.txt")), true);
     with_enter.open(&b)?;
@@ -187,7 +186,7 @@ fn run() -> Result<(), String> {
     // A 100 KiB draft through the 64 KiB input path: sizes worked out by hand.
     // 6 + 102400 + 6 = 102412 bytes = 65536 + 36876.
     let mut big = b"\x1b[200~".to_vec();
-    big.extend(std::iter::repeat(b'a').take(100 * 1024));
+    big.extend(std::iter::repeat_n(b'a', 100 * 1024));
     big.extend_from_slice(b"\x1b[201~");
     let mut pieces: Vec<Vec<u8>> = Vec::new();
     boltty::compose::send_chunked(&big, 64 * 1024, |piece| { pieces.push(piece.to_vec()); Ok(()) })?;

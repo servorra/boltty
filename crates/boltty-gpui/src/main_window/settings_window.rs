@@ -423,13 +423,21 @@ impl MainWindow {
         self.overrides.apply(&mut before);
         self.overrides.apply(&mut after);
         let (before, after) = (&before, &after);
-        if after.post_ai != before.post_ai && !self.kit.record().faults().post_ai_ignored() {
-            self.apply_post_ai(after.post_ai, cx);
+        // Whether the file turns AI features off, a file without post_ai counting as on (first_start.rs), against
+        // what it said before: only a change of the file's answer reaches the server.
+        let faults = self.kit.record().faults();
+        let named = self.settings.keys_set();
+        let is_set = |name: &str| named.iter().any(|set| set == name);
+        let was_off = self.file_ai_off;
+        let now_off = super::first_start::file_ai_off(after, &is_set, faults);
+        self.file_ai_off = now_off;
+        if now_off != was_off && !faults.post_ai_ignored() {
+            self.apply_post_ai(now_off, cx);
         }
         self.apply_live(LiveSettings::from_config(after), cx);
-        // AI help's settings follow the file to the session server, and again once Post-AI mode is off. The planted
+        // AI help's settings follow the file to the session server, and again once AI features are on. The planted
         // fault `timeout-ignores-config` keeps the server on the settings it had.
-        if (after.ai != before.ai || (before.post_ai && !after.post_ai))
+        if (after.ai != before.ai || (was_off && !now_off))
             && !self.post_ai
             && !self.kit.record().faults().timeout_ignores_config()
             && let Err(error) =
@@ -450,6 +458,8 @@ impl MainWindow {
             self.side.folded = false;
         }
         self.tab_groups = after.tab_groups;
+        self.tools.lines.side_tabs = after.side_tab_lines;
+        self.tools.lines.files_tree = after.files_tree_lines;
         // The editor's settings and language servers apply to the open editor panes at once.
         if after.editor != before.editor
             || after.lsp != before.lsp
@@ -510,6 +520,7 @@ impl MainWindow {
             });
         }
         self.recolor_editors(editor_pane::syntax_colors(&theme), cx);
+        self.tools.lines.colours = crate::tree_lines::Colours::of(&theme);
         self.settings
             .set_themes(ThemeLists::of(&self.themes), theme.colors);
         cx.notify();
@@ -604,7 +615,7 @@ impl MainWindow {
     /// away or come back with it. The server has the last word: one started with --post-ai keeps it on, which
     /// Settings' banner then says, as today's window does, and from then on the General page shows the switch
     /// locked on.
-    fn apply_post_ai(&mut self, requested: bool, cx: &mut Context<Self>) {
+    pub(super) fn apply_post_ai(&mut self, requested: bool, cx: &mut Context<Self>) {
         let mut locked = self.settings.post_ai_locked();
         match request_log::exchange(&self.client, 4, "post_ai", &json!({"enabled": requested})) {
             Ok(reply) => {
@@ -613,10 +624,10 @@ impl MainWindow {
                 if !requested && self.post_ai {
                     locked = true;
                     self.settings
-                        .set_problem("The server keeps Post-AI on until restarted.".into());
+                        .set_problem("The server keeps AI features off until restarted.".into());
                 }
             }
-            Err(error) => self.notice = Some(format!("Post-AI mode: {}", error.message)),
+            Err(error) => self.notice = Some(format!("AI features: {}", error.message)),
         }
         self.post_ai_changed(locked, cx);
     }

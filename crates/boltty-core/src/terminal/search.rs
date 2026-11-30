@@ -27,6 +27,8 @@ impl Terminal {
         let mut recent = VecDeque::with_capacity(query.len());
         let grid = self.term.grid();
         let history = grid.history_size();
+        // `row` is the span's row and the grid line as well as the index into `lines`.
+        #[allow(clippy::needless_range_loop)]
         for row in 0..history + self.size.0 {
             let line = Line(row as i32 - history as i32);
             let mut offset = 0;

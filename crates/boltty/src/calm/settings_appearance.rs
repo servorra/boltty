@@ -20,6 +20,7 @@ fn from_hsl(h:f32,s:f32,l:f32,alpha:u8)->Color{
 pub(super) fn hex(c:Color)->String{if c[3]==255{format!("#{:02x}{:02x}{:02x}",c[0],c[1],c[2])}else{format!("#{:02x}{:02x}{:02x}{:02x}",c[0],c[1],c[2],c[3])}}
 /// A colour token's name in Settings: its config key in words ("muted_foreground" is "Muted foreground").
 pub(super) fn label(token:&str)->String{let text=token.replace('_'," ");let mut chars=text.chars();chars.next().map(|c|c.to_uppercase().collect::<String>()+chars.as_str()).unwrap_or_default()}
+#[allow(clippy::too_many_arguments)]
 fn button(p:&mut Paint<'_>,rect:PixelRect,text:&str,t:&Theme,s:f32,pointer:(f64,f64),pressed:bool,outline:bool){
     let fill=if rect.contains(pointer.0,pointer.1){if pressed{t.colors.pressed}else{t.colors.accent}}else{t.colors.background};
     if outline || rect.contains(pointer.0,pointer.1){p.shape(rect,8.0*s,fill,outline.then_some(t.colors.input));}
@@ -142,7 +143,8 @@ impl Editor{
     }
     pub fn field(&mut self,index:usize){self.focus=index;self.caret=self.values[index].len();self.all=true;}
     pub fn select_all(&mut self){self.all=true;}
-    pub fn insert(&mut self,text:&str){self.problem=None;let Some(value)=self.values.get_mut(self.focus)else{return;};let text:String=text.chars().filter(|c|!c.is_control()).take(4096).collect();if self.all{value.clear();self.caret=0;self.all=false;}if value.len()+text.len()>4096{return;}value.insert_str(self.caret,&text);self.caret+=text.len();}
+    pub fn insert(&mut self,text:&str){self.problem=None;let Some(value)=self.values.get_mut(self.focus)else{return;};let text:String=text.chars().filter(|c|!c.is_control()).take(4096).collect();if self.all{value.clear();self.caret=0;self.all=false;}
+        if value.len()+text.len()>4096{return;}value.insert_str(self.caret,&text);self.caret+=text.len();}
     pub fn key(&mut self,key:&Key,text:Option<&str>){
         if *key==Key::Named(NamedKey::Tab){self.focus=(self.focus+1)%(self.values.len()+2);if let Some(value)=self.values.get(self.focus){self.caret=value.len();self.all=true;}return;}
         let Some(value)=self.values.get_mut(self.focus)else{return;};
@@ -154,6 +156,7 @@ impl Editor{
             _=>if let Some(text)=text{self.insert(text);},
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(&self,window:[u32;2],g:&Geometry,t:&Theme,error:Option<&str>,pointer:(f64,f64),pressed:bool,measure:&mut dyn FnMut(&TextRun)->TextMetrics)->(Vec<Layer>,Vec<Hit>){
         let s=g.scale;let mut p=Paint::empty(t,measure,s,window,pointer,pressed);let mut hits=vec![];
         p.shape(g.panel,12.0*s,[0,0,0,100],None);
@@ -214,7 +217,7 @@ impl Editor{
         let shades:Vec<Color>=(0..9).map(|i|from_hsl(hue,sat,0.1+0.1*i as f32,base[3])).collect();
         let hues:Vec<Color>=(0..12).map(|i|from_hsl(hue+i as f32*30.0,sat.max(0.45),light.clamp(0.35,0.7),base[3])).collect();
         let own:Vec<Color>=match self.kind{
-            EditKind::Color(_)=>{let mut out:Vec<Color>=Vec::new();for token in COLOR_TOKENS{if let Some(color)=c.get(token){if !out.contains(&color){out.push(color);}}}out.truncate(16);out}
+            EditKind::Color(_)=>{let mut out:Vec<Color>=Vec::new();for token in COLOR_TOKENS{if let Some(color)=c.get(token)&& !out.contains(&color){out.push(color);}}out.truncate(16);out}
             _=>t.ansi.to_vec()};
         let own_name=if matches!(self.kind,EditKind::Color(_)){format!("{}'s window colours",t.name)}else{format!("{}'s terminal colours",t.name)};
         for (row,(name,colors)) in [("Shades of this colour",shades),("Hues",hues),(own_name.as_str(),own)].into_iter().enumerate(){

@@ -1,5 +1,5 @@
 {
- "about": "Settings pages and rows from the answers file (2026-11-17-g4-g5-answers.md), config.xml keys as the C1 gate fixes them. initial is the config value before the run, set is what the control is given, expect is the config value after. values, where a segmented row has it, is the config value each option stores, in the order of options. A stepper row (Font size) is two buttons labelled \u2212 and + with the value between them: set is the buttons pressed in turn, each a step to the next whole number, so 16 and + + give 18. A menu row (Terminal font) is a button labelled with the family in use that opens the popover screen font-menu: set is the menu item picked. The Keys page has no control.",
+ "about": "Settings pages and rows from the answers file (2026-11-17-g4-g5-answers.md), config.xml keys as the C1 gate fixes them. initial is the config value before the run, set is what the control is given, expect is the config value after. values, where a segmented row has it, is the config value each option stores, in the order of options. A stepper row (Font size) is two buttons labelled \u2212 and + with the value between them: set is the buttons pressed in turn, each a step to the next whole number, so 16 and + + give 18. A menu row (Terminal font) is a button labelled with the family in use that opens the popover screen font-menu: set is the menu item picked. The Keys page has no control. Where the tabs sit and how they are grouped (Tabs, Group by project) are on General, in its Layout group, since the side panels moved them from Appearance; their keys and values are unchanged. A switch with inverted true shows the opposite of its stored value (checked when the key is false): Marc renamed the Post-AI switch to AI features on 2026-11-29, on by default, so its switch is checked while post_ai is false; set and expect stay the stored value. Side tab lines and Files tree lines follow Status line on Appearance since the side tabs' hierarchy lines (mockups/side-tabs-hierarchy.html, whose labels, descriptions and choices these are, Git graph the default; the Files tree has no Cards).",
  "pages": [
   "General",
   "Appearance",
@@ -12,10 +12,47 @@
  "rows": [
   {
    "page": "General",
-   "label": "Post-AI mode",
-   "description": "A plain terminal with tabs and splits. No agents, no AI features.",
+   "label": "Tabs",
+   "description": "At the top of the window or down the side.",
+   "key": "tab_style",
+   "control": "segments",
+   "initial": "horizontal",
+   "set": "Side",
+   "expect": "vertical",
+   "options": [
+    "Top",
+    "Side"
+   ],
+   "values": [
+    "horizontal",
+    "vertical"
+   ]
+  },
+  {
+   "page": "General",
+   "label": "Group by project",
+   "description": "Terminals, editor tabs, files and agents together per project.",
+   "key": "tab_groups",
+   "control": "segments",
+   "initial": "project",
+   "set": "Off",
+   "expect": "none",
+   "options": [
+    "On",
+    "Off"
+   ],
+   "values": [
+    "project",
+    "none"
+   ]
+  },
+  {
+   "page": "General",
+   "label": "AI features",
+   "description": "Agents, Ask and the help panel. Off gives a plain terminal with tabs and splits.",
    "key": "post_ai",
    "control": "switch",
+   "inverted": true,
    "initial": false,
    "set": true,
    "expect": true,
@@ -103,42 +140,6 @@
   },
   {
    "page": "Appearance",
-   "label": "Tabs",
-   "description": "Along the top of the window, or stacked in a column on the left with each session's program, state and branch.",
-   "key": "tab_style",
-   "control": "segments",
-   "initial": "horizontal",
-   "set": "Side",
-   "expect": "vertical",
-   "options": [
-    "Top",
-    "Side"
-   ],
-   "values": [
-    "horizontal",
-    "vertical"
-   ]
-  },
-  {
-   "page": "Appearance",
-   "label": "Group side tabs by project",
-   "description": "Sessions in the same repository sit together under its name.",
-   "key": "tab_groups",
-   "control": "segments",
-   "initial": "project",
-   "set": "Off",
-   "expect": "none",
-   "options": [
-    "On",
-    "Off"
-   ],
-   "values": [
-    "project",
-    "none"
-   ]
-  },
-  {
-   "page": "Appearance",
    "label": "Tools panel",
    "description": "A panel beside the panes. Ctrl+Shift+B shows it or puts it away.",
    "key": "tools_panel",
@@ -199,6 +200,52 @@
    "values": [
     "show",
     "hide"
+   ]
+  },
+  {
+   "page": "Appearance",
+   "label": "Side tab lines",
+   "description": "How the side tabs draw projects, tabs and panes. L steps through them while the side tabs have the keyboard.",
+   "key": "side_tab_lines",
+   "control": "segments",
+   "initial": "graph",
+   "set": "Cards",
+   "expect": "cards",
+   "options": [
+    "Git graph",
+    "Quiet",
+    "Trace",
+    "Cards",
+    "Off"
+   ],
+   "values": [
+    "graph",
+    "quiet",
+    "trace",
+    "cards",
+    "off"
+   ]
+  },
+  {
+   "page": "Appearance",
+   "label": "Files tree lines",
+   "description": "How the tools panel's Files tree draws its folders. L steps through them while the tree has the keyboard.",
+   "key": "files_tree_lines",
+   "control": "segments",
+   "initial": "graph",
+   "set": "Quiet",
+   "expect": "quiet",
+   "options": [
+    "Git graph",
+    "Quiet",
+    "Trace",
+    "Off"
+   ],
+   "values": [
+    "graph",
+    "quiet",
+    "trace",
+    "off"
    ]
   },
   {

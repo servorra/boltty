@@ -56,7 +56,8 @@ Expected results, fixed before the run (seconds are the longest wait):
                   every check passes (record, whole pixels, heights, focus ring, colours, hit boxes, release, tab
                   order, Enter).
   E6 post-ai      with the Agents page's tool rows shown, Post-AI mode switched on (General page, a click on the
-                  switch "Post-AI mode") and the Agents page opened again: within 2 s no agent-tool-row shows and no
+                  switch "AI features", on by default, so the click turns AI off; Marc renamed the switch on
+                  2026-11-29) and the Agents page opened again: within 2 s no agent-tool-row shows and no
                   control's group starts "row:agents.", as the Keys page drops the agent shortcuts today.
 
 Prints one "PASS En name" or "FAIL En name: why" line per check, then PASS (exit 0) or FAIL (exit 1). The planted
@@ -253,13 +254,29 @@ def agent_controls(win):
     return [c for c in settings_controls(win) if (c.get("group") or "").startswith("row:agents.")]
 
 
+def scroll_towards(win, control):
+    """Turns the wheel over the Settings body towards `control`, as a user brings a row into view, and waits for the
+    record to say the body moved. False when it did not move (the end of the page)."""
+    px, py, pw, ph = (landmark_lines(win, "settings-panel").get(0) or {}).get("box")
+    _, y, _, h = control["box"]
+    before = settings_line(win).get("scroll", {}).get("top")
+    # Over the page column, clear of the section list, so the wheel scrolls the body.
+    win.wheel(px + pw * 3 // 4, py + ph // 2, 2, down=y + h / 2 > py + ph / 2)
+    return bool(wait_for(lambda: settings_line(win).get("scroll", {}).get("top") != before, 1.0))
+
+
 def field_of(win, index):
-    control = tool_fields(win).get(index)
-    if control is None:
-        raise Fail(f"no field row:agents.{index}.acp_command on the Agents page")
-    if control.get("visible") is False:
-        raise Fail(f"the field row:agents.{index}.acp_command is out of view")
-    return control
+    """The tool's field, scrolled into view: the tool rows come after the page's other groups, so they can start
+    below the fold."""
+    for _ in range(40):
+        control = tool_fields(win).get(index)
+        if control is None:
+            raise Fail(f"no field row:agents.{index}.acp_command on the Agents page")
+        if control.get("visible") is not False:
+            return control
+        if not scroll_towards(win, control):
+            break
+    raise Fail(f"the field row:agents.{index}.acp_command is out of view and the page does not scroll to it")
 
 
 def file_agents(path):
@@ -512,10 +529,10 @@ def e6(win):
         return
     open_page(win, "General")
     switch = next(
-        (c for c in settings_controls(win) if c.get("kind") == "switch" and c.get("label") == "Post-AI mode"), None
+        (c for c in settings_controls(win) if c.get("kind") == "switch" and c.get("label") == "AI features"), None
     )
     if switch is None:
-        check("E6", False, "no switch 'Post-AI mode' on the General page")
+        check("E6", False, "no switch 'AI features' on the General page")
         return
     click_box(win, switch["box"])
     win.away()

@@ -33,7 +33,7 @@ pub enum Effect { None, Close, Run(Item) }
 /// Rows 32 px apart with a highlight of radius 6 and 14 px labels (Ptyxis 50.1's popover menu).
 const WIDTH:f32=280.0;const ROW:f32=32.0;const PAD:f32=6.0;const RULE:f32=9.0;const HEAD:f32=24.0;
 /// The shadow reaches this far past the card: left/right, up, down.
-const SHADOW_SIDE:f32=6.0;const SHADOW_UP:f32=2.0;const SHADOW_DOWN:f32=10.0;
+const SHADOW_SIDE:f32=6.0;const SHADOW_DOWN:f32=10.0;
 
 #[derive(Default)]
 pub struct ContextMenu {

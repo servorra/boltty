@@ -251,7 +251,7 @@ pub fn parse_color(text: &str) -> Result<Color, String> {
         return Err("color must be #rrggbb or #rrggbbaa".into());
     }
     let mut color = [255; 4];
-    for (index, pair) in bytes[1..].chunks_exact(2).enumerate() {
+    for (index, pair) in bytes[1..].as_chunks::<2>().0.iter().enumerate() {
         let digit = |b: u8| {
             if b.is_ascii_digit() {
                 b - b'0'

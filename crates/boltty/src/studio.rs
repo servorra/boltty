@@ -208,14 +208,13 @@ impl App {
             }
         }
         // Reserve integral terminal rows for the dock, never resize PTYs to a guessed cell rectangle.
-        if let Some(target) = self.compose.active_target() {
-            if let Some(pane) = layout.panes.iter_mut().find(|p| p.id == target) {
+        if let Some(target) = self.compose.active_target()
+            && let Some(pane) = layout.panes.iter_mut().find(|p| p.id == target) {
                 let reserve = (layout.metrics.compose_dock_height / layout.cell_px[1] as f64).ceil() as usize;
                 let reserve = reserve.min(pane.rows.saturating_sub(3));
                 pane.rows -= reserve;
                 pane.grid_clip.h = pane.rows as f32 * layout.cell_px[1] as f32;
             }
-        }
         Ok(layout)
     }
     pub(super) fn dock(&self, layout: &look::Layout) -> Option<(PixelRect, Rect)> {
@@ -331,7 +330,7 @@ impl App {
         let (x, y) = self.mouse;
         let pane = layout.pane_at(x, y)?;
         if self.files.panes.contains_key(&pane.id) { return None; }
-        let s = layout.scale as f64;
+        let s = layout.scale;
         let right = (pane.rect.x + pane.rect.w) as f64;
         let bottom = (pane.grid_clip.y + pane.grid_clip.h) as f64;
         if x < right - 24.0 * s || x >= right || y < pane.rect.y as f64 || y >= bottom { return None; }
@@ -576,9 +575,8 @@ impl App {
             return Ok(());
         }
         if self.files.modal() { return Ok(()); }
-        if let Some(action) = self.studio.hits.iter().rev().find(|h| h.rect.contains(self.mouse.0, self.mouse.1)).map(|h| h.action.clone()) {
-            if !self.panels.open || matches!(action, HitAction::PaletteChoice(_)) { return self.activate_studio(action); }
-        }
+        if let Some(action) = self.studio.hits.iter().rev().find(|h| h.rect.contains(self.mouse.0, self.mouse.1)).map(|h| h.action.clone())
+            && (!self.panels.open || matches!(action, HitAction::PaletteChoice(_))) { return self.activate_studio(action); }
         if self.panels.open { return Ok(()); }
         if let Some(index) = layout.divider_at(self.mouse.0, self.mouse.1) {
             self.studio.drag = Some(Capture { layout, index, revision: self.revision, local: self.files.layout.clone() });
@@ -616,9 +614,8 @@ impl App {
     }
     pub(super) fn drag_studio(&mut self) -> Result<(), String> {
         if self.compose.active_target().is_some() {
-            if self.compose_dragging {
-                if let Some((rect, col, row)) = self.dock_point(&self.pixel_layout()?, true) { self.compose.drag(&rect, col, row)?; }
-            }
+            if self.compose_dragging
+                && let Some((rect, col, row)) = self.dock_point(&self.pixel_layout()?, true) { self.compose.drag(&rect, col, row)?; }
             return Ok(());
         }
         if let Some(capture) = self.studio.drag.take() {
@@ -646,11 +643,9 @@ impl App {
         if self.bars.dragging.is_some() { let layout = self.pixel_layout()?; self.command_drag(&layout); return Ok(()); }
         if let Some(id) = self.files.dragging.clone() {
             let layout = self.pixel_layout()?;
-            if let Some(pane) = layout.pane(&id) {
-                if let Some((col,row)) = point(pane, self.mouse, layout.cell_px, true) {
-                    if let Some(editor) = self.files.panes.get_mut(&id) { editor.drag(&local_rect(pane), col, row+EDITOR_TITLE_ROWS)?; }
-                }
-            }
+            if let Some(pane) = layout.pane(&id)
+                && let Some((col,row)) = point(pane, self.mouse, layout.cell_px, true)
+                    && let Some(editor) = self.files.panes.get_mut(&id) { editor.drag(&local_rect(pane), col, row+EDITOR_TITLE_ROWS)?; }
         }
         Ok(())
     }
@@ -665,7 +660,7 @@ impl App {
         if self.compose.active_target().is_some() {
             if self.dock_point(&layout, false).is_some() {
                 self.compose.scroll(lines.round() as i64, columns.round() as i64)?;
-                if self.config.animations { if let Some(old)=self.studio.snapshots.get("compose") { self.studio.scrolls.insert("compose".into(),Scroll { old:old.clone(),start:Instant::now() }); } }
+                if self.config.animations && let Some(old)=self.studio.snapshots.get("compose") { self.studio.scrolls.insert("compose".into(),Scroll { old:old.clone(),start:Instant::now() }); }
             }
             return Ok(());
         }
@@ -687,9 +682,8 @@ impl App {
             self.terminal_dirty = true;
             self.frame_clock.invalidate();
         }
-        if self.config.animations {
-            if let Some(old) = self.studio.snapshots.get(&id) { self.studio.scrolls.insert(id, Scroll { old: old.clone(), start: Instant::now() }); }
-        }
+        if self.config.animations
+            && let Some(old) = self.studio.snapshots.get(&id) { self.studio.scrolls.insert(id, Scroll { old: old.clone(), start: Instant::now() }); }
         Ok(())
     }
 
@@ -917,13 +911,12 @@ impl App {
                     state.mouse_owner = Some(match program { Some(program) => format!("{program} has the mouse"), None => "The program has the mouse".into() });
                 }
             }
-            if !view.agent_running && view.allow_agent && !self.applied_post_ai && !self.files.panes.contains_key(&pane.id) {
-                if let Some(tool) = self.studio.terminal_info.get(&pane.id).and_then(|info| info["agent_tool"].as_str()) {
+            if !view.agent_running && view.allow_agent && !self.applied_post_ai && !self.files.panes.contains_key(&pane.id)
+                && let Some(tool) = self.studio.terminal_info.get(&pane.id).and_then(|info| info["agent_tool"].as_str()) {
                     view.title = format!("{tool} · {}", view.title);
                     view.driver = String::new();
                     view.agent_running = true;
                 }
-            }
             if state.focused.as_deref() == Some(pane.id.as_str()) {
                 if let Some((row,col)) = snapshot.cursor.filter(|(r,c)| *r<pane.rows && *c<pane.cols) {
                     let to = [pane.grid_origin[0]+col as f32*layout.cell_px[0] as f32,pane.grid_origin[1]+row as f32*layout.cell_px[1] as f32];
@@ -937,26 +930,23 @@ impl App {
                     ime = Some(to);
                 } else { self.studio.cursors.remove(&pane.id); }
             } else { self.studio.cursors.remove(&pane.id); }
-            if !self.panels.open && !self.files.modal() && self.compose.active_target().is_none() && self.search.active_target().is_none() {
-                if let Some((col,row)) = self.pane_point(pane,layout.cell_px,false) {
-                    if let Some(hit) = window_tools::url_at(&snapshot,row,col) { view.underlines.push(Underline { row:hit.row,start_col:hit.start_col,end_col:hit.end_col.min(pane.cols),color:rgb(state.theme.link) }); }
-                }
-            }
-            if editor_rows.is_none() && self.search.active_target().is_none() {
-                if let Some(blocks) = self.studio.blocks.get(&pane.id) {
+            if !self.panels.open && !self.files.modal() && self.compose.active_target().is_none() && self.search.active_target().is_none()
+                && let Some((col,row)) = self.pane_point(pane,layout.cell_px,false)
+                    && let Some(hit) = window_tools::url_at(&snapshot,row,col) { view.underlines.push(Underline { row:hit.row,start_col:hit.start_col,end_col:hit.end_col.min(pane.cols),color:rgb(state.theme.link) }); }
+            if editor_rows.is_none() && self.search.active_target().is_none()
+                && let Some(blocks) = self.studio.blocks.get(&pane.id) {
                     view.blocks = matched_blocks(&snapshot,blocks);
                     let cwd = self.studio.terminal_info.get(&pane.id).and_then(|info|info["cwd"].as_str()).map(home_short).unwrap_or_default();
                     // The newest block's command as the screen shows it: the server's copy masks more strictly,
                     // so where its unmasked characters agree with the row's end, the row's text is used.
-                    if let (Some(card), Some(server)) = (view.blocks.last(), blocks["blocks"].as_array().and_then(|b| b.last())) {
-                        if let Some(command) = server["command"].as_str().map(str::trim).filter(|c| !c.is_empty() && server["block_id"].as_str() == Some(card.id.as_str())) {
+                    if let (Some(card), Some(server)) = (view.blocks.last(), blocks["blocks"].as_array().and_then(|b| b.last()))
+                        && let Some(command) = server["command"].as_str().map(str::trim).filter(|c| !c.is_empty() && server["block_id"].as_str() == Some(card.id.as_str())) {
                             let row = row_text(&snapshot, card.first_row);
                             let n = command.chars().count();
                             let tail: String = row.chars().rev().take(n).collect::<Vec<_>>().into_iter().rev().collect();
                             let agrees = tail.chars().count() == n && tail.chars().zip(command.chars()).all(|(a, b)| b == '*' || a == b);
                             self.studio.shown_commands.insert(pane.id.clone(), (card.id.clone(), if agrees { tail } else { command.to_owned() }));
                         }
-                    }
                     for block in blocks["blocks"].as_array().into_iter().flatten() {
                         let Some(id) = block["block_id"].as_str() else { continue; };
                         let folder = block["cwd"].as_str().map(home_short).unwrap_or_else(|| cwd.clone());
@@ -973,7 +963,6 @@ impl App {
                         view.sticky = Some(look::StickyLine { command: command.trim().to_owned(), running_s, duration_ms: sticky["duration_ms"].as_u64() });
                     }
                 }
-            }
             // Space between quiet blocks (Q4): the command input on, quiet blocks, the normal screen.
             if self.has_input(&pane.id) && !state.block_cards {
                 let lift = self.studio.lift.get(&pane.id).copied().unwrap_or(0.0);
@@ -984,17 +973,15 @@ impl App {
                     let ch = layout.cell_px[1] as f32;
                     if let Some(lift) = self.studio.lift.get_mut(&pane.id) { *lift = lift.min(breath.shift); }
                     // A block whose command row the lift moved out of view keeps its command in the sticky line.
-                    if view.sticky.is_none() {
-                        if let Some(card) = view.blocks.iter().find(|c| breath.tops[c.first_row] < 0.0 && breath.tops[c.last_row.min(snapshot.rows - 1)] + ch > ch) {
+                    if view.sticky.is_none()
+                        && let Some(card) = view.blocks.iter().find(|c| breath.tops[c.first_row] < 0.0 && breath.tops[c.last_row.min(snapshot.rows - 1)] + ch > ch) {
                             let running_s = state.block_meta.get(&(pane.id.clone(), card.id.clone())).and_then(|m| m.2).filter(|_| card.running);
                             view.sticky = Some(look::StickyLine { command: card.command.trim().to_owned(), running_s, duration_ms: card.duration_ms });
                         }
-                    }
-                    if state.focused.as_deref() == Some(pane.id.as_str()) {
-                        if let Some((row,col)) = snapshot.cursor.filter(|(r,c)| *r<pane.rows && *c<pane.cols) {
+                    if state.focused.as_deref() == Some(pane.id.as_str())
+                        && let Some((row,col)) = snapshot.cursor.filter(|(r,c)| *r<pane.rows && *c<pane.cols) {
                             ime = Some([pane.grid_origin[0]+col as f32*layout.cell_px[0] as f32, pane.grid_origin[1]+breath.tops[row]]);
                         }
-                    }
                     self.studio.breaths.insert(pane.id.clone(), breath.clone());
                     // Rows with space between them jump on the wheel: a stitched scroll has no blocks to space.
                     self.studio.scrolls.remove(&pane.id);
@@ -1004,17 +991,15 @@ impl App {
             self.studio.snapshots.insert(pane.id.clone(),snapshot.clone());
             if let Some(scroll) = self.studio.scrolls.get(&pane.id) {
                 let elapsed = scroll.start.elapsed().as_secs_f32()*1000.0;
-                if self.config.animations && elapsed < layout.metrics.scroll_ms {
-                    if let Some((stitched, from, to)) = stitch_region(&scroll.old,&snapshot,editor_rows.map_or(0,|_|1),editor_rows.map_or(snapshot.rows,|n|n+1),layout.cell_px[1] as f32) {
+                if self.config.animations && elapsed < layout.metrics.scroll_ms
+                    && let Some((stitched, from, to)) = stitch_region(&scroll.old,&snapshot,editor_rows.map_or(0,|_|1),editor_rows.map_or(snapshot.rows,|n|n+1),layout.cell_px[1] as f32) {
                         view.snapshot = stitched; view.scroll_px = look::ease_out_cubic(from,to,elapsed,layout.metrics.scroll_ms,true);
                         if let Some(rows)=editor_rows { scroll_clips.push(([pane.grid_origin[0],pane.grid_origin[1]-view.scroll_px],PixelRect { x:pane.grid_clip.x,y:pane.grid_clip.y+layout.cell_px[1] as f32,w:pane.grid_clip.w,h:rows as f32*layout.cell_px[1] as f32 })); }
                         view.blocks.clear(); view.underlines.clear(); view.cursor = None; view.snapshot.cursor = None;
                     }
-                }
             }
-            if !self.files.panes.contains_key(&pane.id) && view.scroll_px == 0.0 && self.search.active_target() != Some(pane.id.as_str()) {
-                if let Some(spans) = self.selection_spans(&pane.id, &snapshot) { highlight(&mut view.snapshot, &spans, state.terminal.selection.map(rgb).unwrap_or(rgb(state.theme.selection))); }
-            }
+            if !self.files.panes.contains_key(&pane.id) && view.scroll_px == 0.0 && self.search.active_target() != Some(pane.id.as_str())
+                && let Some(spans) = self.selection_spans(&pane.id, &snapshot) { highlight(&mut view.snapshot, &spans, state.terminal.selection.map(rgb).unwrap_or(rgb(state.theme.selection))); }
             self.studio.shown.insert(pane.id.clone(),(view.snapshot.clone(),view.scroll_px));
             view.snapshot.images.retain(|image| {
                 let left=image.x.max(image.clip_x); let right=image.x.saturating_add(image.cols).min(image.clip_x.saturating_add(image.clip_cols));
@@ -1045,7 +1030,7 @@ impl App {
             let driving = |id: &String| self.studio.metadata["drivers"].as_array().is_some_and(|d| d.iter().any(|d| d["tab_id"].as_str() == Some(id.as_str()) && d["running"] == true));
             let tool = |id: &String| self.studio.terminal_info.get(id).and_then(|info| info["agent_tool"].as_str()).filter(|_| self.studio.permissions.get(id).copied().unwrap_or(false)).map(str::to_owned);
             let agent = !self.applied_post_ai && leaves.iter().any(|id| driving(id) || tool(id).is_some());
-            if !self.applied_post_ai { if let Some(name) = tool(&group.focus) { title = format!("{name} · {title}"); } }
+            if !self.applied_post_ai && let Some(name) = tool(&group.focus) { title = format!("{name} · {title}"); }
             let path = cwd.as_deref().map(|cwd| match git_branch(cwd) { Some(branch) => format!("{} · ⎇ {branch}", home_short(cwd)), None => home_short(cwd) }).unwrap_or_default();
             let last = self.studio.blocks.get(&group.focus).and_then(|view| view["blocks"].as_array().and_then(|b| b.last()).or_else(|| view.get("sticky").filter(|s| s.is_object())));
             // The command as the pane shows it (the screen's lighter masking), when it is the same block.
@@ -1054,7 +1039,7 @@ impl App {
                 shown.or_else(|| b["command"].as_str().map(|c| c.trim().to_owned()))
             }).unwrap_or_default();
             // An agent tab reads as one (mockup: "Claude Code · agent access"), even though its program runs.
-            let agent_name = leaves.iter().find_map(|id| tool(id)).or_else(|| agent.then(|| "Agent".to_string()));
+            let agent_name = leaves.iter().find_map(tool).or_else(|| agent.then(|| "Agent".to_string()));
             let mut state_text = match agent_name.filter(|_| agent) { Some(name) => format!("{name} · agent access"), None if running => "running".to_string(), None => "terminal".to_string() };
             if leaves.len() > 1 { state_text = format!("{state_text} · {} panes", leaves.len()); }
             state.tabs.push(look::TabItem { id: first, panes: leaves.clone(), title, active: index == self.active, running, agent, path, last_command, state: state_text });
@@ -1106,14 +1091,13 @@ impl App {
             panel.opacity = look::ease_out_cubic(0.0,1.0,start.elapsed().as_secs_f32()*1000.0,layout.metrics.panel_ms,self.config.animations);
             panel.rise_px = layout.metrics.panel_rise as f32*(1.0-panel.opacity);
             if panel.id == "compose" || panel.id.starts_with("review-") { panel.rect.h = (panel.rect.h-panel.rise_px).max(0.0); }
-            if let Some(id)=panel.id.strip_prefix("review-") {
-                if let Some(review)=self.studio.reviews.get_mut(id) { review.content.y+=panel.rise_px; review.content.h=(review.content.h-panel.rise_px).max(0.0); }
-            }
+            if let Some(id)=panel.id.strip_prefix("review-")
+                && let Some(review)=self.studio.reviews.get_mut(id) { review.content.y+=panel.rise_px; review.content.h=(review.content.h-panel.rise_px).max(0.0); }
         }
         let mut compose_cursor = None;
         let mut compose_animation=None;
-        if let Some(card) = state.panels.iter().find(|p| p.id == "compose") {
-            if let Some((row,col)) = card.snapshot.as_ref().and_then(|s|s.cursor) {
+        if let Some(card) = state.panels.iter().find(|p| p.id == "compose")
+            && let Some((row,col)) = card.snapshot.as_ref().and_then(|s|s.cursor) {
                 let m = layout.metrics;
                 let to = [card.rect.x+m.panel_padding as f32+col as f32*layout.cell_px[0] as f32,
                     card.rect.y+card.rise_px+(m.panel_padding+m.panel_header) as f32+row as f32*layout.cell_px[1] as f32];
@@ -1132,27 +1116,24 @@ impl App {
                     compose_cursor=Some(Shape { rect:[x,y,layout.cell_px[0] as f32,m.cursor_width as f32],radius:m.cursor_radius as f32,fill:Fill::Solid(look::Theme::fade(state.theme.accent,card.opacity)),border:None,shadow:None });
                 }
             }
-        }
-        if let Some(card)=state.panels.iter().find(|p|p.id=="compose") {
-            if let Some(snapshot)=&card.snapshot {
+        if let Some(card)=state.panels.iter().find(|p|p.id=="compose")
+            && let Some(snapshot)=&card.snapshot {
                 if let Some(scroll)=self.studio.scrolls.get("compose") {
                     let elapsed=scroll.start.elapsed().as_secs_f32()*1000.0;
                     let mut end=snapshot.rows;
                     if snapshot.rows==scroll.old.rows && snapshot.cols==scroll.old.cols {
                         while end>1 && snapshot.cells[(end-1)*snapshot.cols..end*snapshot.cols].iter().zip(&scroll.old.cells[(end-1)*snapshot.cols..end*snapshot.cols]).all(|(a,b)|a.ch==b.ch && a.fg==b.fg && a.bg==b.bg && a.color_source==b.color_source) { end-=1; }
-                        if elapsed<layout.metrics.scroll_ms {
-                            if let Some((stitched,from,to))=stitch_region(&scroll.old,snapshot,1,end,layout.cell_px[1] as f32) {
+                        if elapsed<layout.metrics.scroll_ms
+                            && let Some((stitched,from,to))=stitch_region(&scroll.old,snapshot,1,end,layout.cell_px[1] as f32) {
                                 let offset=look::ease_out_cubic(from,to,elapsed,layout.metrics.scroll_ms,self.config.animations);
                                 let origin=[card.rect.x+layout.metrics.panel_padding as f32,card.rect.y+card.rise_px+(layout.metrics.panel_padding+layout.metrics.panel_header) as f32];
                                 let clip=PixelRect { x:origin[0],y:origin[1]+layout.cell_px[1] as f32,w:(card.rect.w-2.0*layout.metrics.panel_padding as f32).max(0.0),h:end.saturating_sub(1) as f32*layout.cell_px[1] as f32 };
                                 compose_animation=Some((origin,offset,clip,stitched,card.opacity)); compose_cursor=None;
                             }
-                        }
                     }
                 }
                 self.studio.snapshots.insert("compose".into(),snapshot.clone());
             }
-        }
         self.update_card_actions(&layout,&mut state,now);
         if self.context_menu.open && (layout.pane(&self.context_menu.pane).is_none() || self.mouse_overlay()) { self.context_menu.close(); }
         let terminal_px=self.metrics()?.font_px;
@@ -1165,18 +1146,17 @@ impl App {
         let trace_scene=Instant::now();
         if let Some((origin,offset,clip,stitched,opacity))=compose_animation {
             for layer in &mut presentation.scene.layers {
-                if let Layer::Grid(grid)=layer { if grid.origin==origin {
+                if let Layer::Grid(grid)=layer && grid.origin==origin {
                     let start=1; let end=start+(clip.h/layout.cell_px[1] as f32) as usize;
                     for cell in &mut grid.snapshot.cells[start*grid.snapshot.cols..end*grid.snapshot.cols] { cell.ch=' '; }
                     grid.underlines.clear();
-                } }
+                }
             }
             presentation.scene.layers.push(Layer::Grid(GridLayer { origin:[origin[0],origin[1]-offset],clip:clip.array(),snapshot:stitched,underlines:Vec::new(),opacity }));
         }
         for layer in &mut presentation.scene.layers {
-            if let Layer::Grid(grid)=layer {
-                if let Some((_,clip))=scroll_clips.iter().find(|(origin,_)|*origin==grid.origin) { grid.clip=clip.array(); }
-            }
+            if let Layer::Grid(grid)=layer
+                && let Some((_,clip))=scroll_clips.iter().find(|(origin,_)|*origin==grid.origin) { grid.clip=clip.array(); }
         }
         // The generic builder accepts terminal fixtures. Remove terminal-only controls
         // from local editor cards using its exact shared hit geometry, not guessed pixels.

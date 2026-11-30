@@ -11,7 +11,7 @@ One root <boltty version="1">, one element per setting, text values:
   agents           <agents><agent><name>Claude Code</name><command>claude</command></agent>...</agents>
 The legacy keys font_size_pt and rails are written as plain elements, as older gates pass them.
 
-dump(dict) -> text, write(path, dict), loads(text) -> dict, load(path) -> dict (empty dict when the file is missing
+dump(dict) -> text, write(path, dict) (which adds the AI features choice, see with_ai_choice), loads(text) -> dict, load(path) -> dict (empty dict when the file is missing
 or not well-formed, as the harnesses' saved() did for config.json). loads() gives the same Python values json.loads
 gave for the old config.json: booleans as bool, integers as int, other numbers as float.
 """
@@ -58,8 +58,18 @@ def dump(cfg):
     return '\n'.join(out) + '\n'
 
 
-def write(path, cfg):
-    Path(path).write_text(dump(cfg))
+def with_ai_choice(cfg):
+    """`cfg` with the AI features choice made, unless it makes one itself: post_ai false (AI on). A config without
+    post_ai (or ai_features_asked) shows a first-start card that holds the keyboard (Marc, 2026-11-29: AI features on
+    by default, the card says so and offers to turn them off), so every gate's window gets an explicit choice;
+    scripts/settings/gate_ai_first_start.py passes ask_ai=True to see the card."""
+    if 'post_ai' in cfg or 'ai_features_asked' in cfg:
+        return cfg
+    return {**cfg, 'post_ai': False}
+
+
+def write(path, cfg, ask_ai=False):
+    Path(path).write_text(dump(cfg if ask_ai else with_ai_choice(cfg)))
 
 
 def _number(text):

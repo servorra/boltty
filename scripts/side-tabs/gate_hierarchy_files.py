@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Gate for the hierarchy lines in the tools panel's Files tree, and the two Settings rows for the line styles.
 
-Marc approved the mockup on 2026-11-29: mockups/side-tabs-hierarchy.html
-("Hierarchy lines"). The Files tree has its own setting (R4 C), files_tree_lines, with the values graph,
+Marc approved the mockup (side-tabs-hierarchy.html) on 2026-11-29
+The Files tree has its own setting (R4 C), files_tree_lines, with the values graph,
 quiet, trace and off (no cards: cards is a way of listing tabs), default graph (the maintainer, Y1 A); rows indent 18 px a
 level (12 px before) to make room for the 8 px turn; a folder's line ends at its chevron and a file's runs on to its
 name. The line model and the pixel checks are scripts/side-tabs/tree_lines.py.
@@ -62,11 +62,18 @@ Expected results, fixed before the run (seconds are the longest wait):
   F8 bad-value        a window started with side_tab_lines "zigzag": its error output names side_tab_lines and each of
                       graph, quiet, trace, cards, off; one started with files_tree_lines "cards": its error output names
                       files_tree_lines and each of graph, quiet, trace, off (Y33: config errors say how to fix them).
+  F9 picker           style graph; a click on the icon-button "Files line style" (at the right of the Files title):
+                      within 2 s the popover screen "line-style" with the screen field "list" "files" and exactly the
+                      menu-items Git graph, Quiet, Trace, Off, Git graph alone checked and alone with detail
+                      "default"; Escape: no menu-item within 1 s and the style still graph; opened again, a click on
+                      Quiet: within 1 s files-tree-lines style quiet and files_tree_lines "quiet", side_tab_lines not
+                      in the file, the side tabs' style graph (or none drawn), and the screen gone.
 
 Prints one "PASS Fn name" or "FAIL Fn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (BOLTTY_CONTROL_FAULT, a boltty-gpui built with control-faults); each must make its check fail:
   files-follow-side F1   indent-12 F2   line-under-name F3   colour-by-depth-off F4   trace-through-closed F5
   files-lines-full-opacity F6   reset-keeps-key F7   files-row-offers-cards F7   bad-lines-value-silent F8
+  files-picker-writes-side F9
 """
 
 import json
@@ -147,6 +154,7 @@ NAMES = {
     "F6": "pixels",
     "F7": "settings-rows",
     "F8": "bad-value",
+    "F9": "picker",
 }
 FAULTS = {
     "files-follow-side": ["F1"],
@@ -158,6 +166,7 @@ FAULTS = {
     "reset-keeps-key": ["F7"],
     "files-row-offers-cards": ["F7"],
     "bad-lines-value-silent": ["F8"],
+    "files-picker-writes-side": ["F9"],
 }
 results = {}
 pending = {}
@@ -736,6 +745,67 @@ def f8():
     check("F8", not wrong, "; ".join(wrong))
 
 
+def f9(win):
+    wrong = []
+    set_style(win, "graph")
+    button = next(
+        (
+            c
+            for c in win.controls()
+            if c.get("kind") == "icon-button" and c.get("label") == "Files line style"
+        ),
+        None,
+    )
+    if button is None:
+        check("F9", False, "no icon-button 'Files line style'")
+        return
+
+    def items():
+        screen = win.screen("line-style") or {}
+        return [c for c in screen.get("controls", []) if c.get("kind") == "menu-item"]
+
+    win.click_box(button["box"])
+    wait(items, 2)
+    screen = win.screen("line-style") or {}
+    got = [(c.get("label"), c.get("checked"), c.get("detail")) for c in items()]
+    want = [
+        (label, label == "Git graph", "default" if label == "Git graph" else None)
+        for label in tree_lines.FILES_STYLE_LABELS
+    ]
+    if screen.get("list") != "files" or got != want:
+        wrong.append(f"list {screen.get('list')!r}, items {got}, want 'files', {want}")
+    win.key("Escape")
+    if not wait(lambda: not items(), 1) or files_style(win) != "graph":
+        wrong.append(
+            f"Escape: menu items {len(items())}, files style {files_style(win)}; want none and graph"
+        )
+    win.click_box(button["box"])
+    wait(items, 2)
+    quiet = next((c for c in items() if c.get("label") == "Quiet"), None)
+    if quiet is None:
+        wrong.append("the reopened menu has no Quiet")
+    else:
+        win.click_box(quiet["box"])
+        win.away()
+        if not wait(
+            lambda: (
+                files_style(win) == "quiet"
+                and stored(win).get("files_tree_lines") == "quiet"
+            ),
+            1,
+        ):
+            wrong.append(
+                f"after Quiet: files style {files_style(win)}, files_tree_lines {stored(win).get('files_tree_lines')!r}"
+            )
+        if "side_tab_lines" in stored(win) or side_style(win) not in (None, "graph"):
+            wrong.append(
+                f"after Quiet the side tabs changed: side_tab_lines {stored(win).get('side_tab_lines')!r}, style {side_style(win)}"
+            )
+        if items():
+            wrong.append("the line-style screen is still listed after the pick")
+    check("F9", not wrong, "; ".join(wrong))
+
+
 def dark_window(win):
     theme = tree_lines.graphite("dark")
     for number, step in (
@@ -746,6 +816,7 @@ def dark_window(win):
         ("F5", lambda: f5(win, theme)),
         ("F6", lambda: f6(win, theme, "dark")),
         ("F7", lambda: f7(win)),
+        ("F9", lambda: f9(win)),
     ):
         if chosen(number):
             try:

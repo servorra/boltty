@@ -139,7 +139,9 @@ SCALES = (1, 1.25, 1.6, 2)
 THEME = json.loads((REPO / 'assets/themes/stone-dark.json').read_text())
 MAG, YEL = (255, 0, 255), (255, 255, 0)
 TERM_TEXT = 'Kiln Hollow Mimic'
-CFG = dict(restore_layout=False, startup_animation=False, history=False, animations=False, cursor_blink='off')
+# post_ai false: AI on, the AI features choice made, so the first-start card (Y93 C) never holds the keyboard.
+CFG = dict(restore_layout=False, startup_animation=False, history=False, animations=False, cursor_blink='off',
+           post_ai=False)
 BASHRC = '[ -f /etc/bashrc ] && . /etc/bashrc\nPATH="$HOME/bin:$PATH"\nPS1=\'$ \'\ncd ~/Kiln\n'
 PROG = r'''#!/usr/bin/python3 -I
 # c3prog LOG: alternate screen, cursor hidden; magenta cells (1,1) and (21,11), yellow at the last cell,

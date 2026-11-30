@@ -23,9 +23,8 @@ impl WindowEvents {
                 match lane.exchange(3,"window_changes",&json!({"after":revision,"timeout_ms":1000})) {
                     Ok(result)=>{
                         let Some(next)=result["revision"].as_u64() else{let _=proxy.send_event(WindowNotice::Unavailable("Invalid window change notice".into()));break;};
-                        if next!=revision && !queued.swap(true,Ordering::AcqRel){
-                            if proxy.send_event(WindowNotice::Changed).is_err(){break;}
-                        }
+                        if next!=revision && !queued.swap(true,Ordering::AcqRel)
+                            && proxy.send_event(WindowNotice::Changed).is_err(){break;}
                         revision=next;
                     },
                     Err(error)=>{if !stopping.load(Ordering::Acquire){let _=proxy.send_event(WindowNotice::Unavailable(error.message));}break;},

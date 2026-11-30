@@ -26,7 +26,7 @@ Panel 780×600, centred at (230,80). RGB tolerance is 3 per channel.
 | Each of General, Appearance, Terminal, Editor, Agents, History, Keys | the nav name, found by its word | At a point right of the longest nav name on each name's line: the open page's row is the theme's sidebar_accent, every other row its sidebar (Stone: (26,24,21) and (15,13,11)) |
 | Theme picker row: Stone in the Dark (left) column | found by its word in the left half of the Appearance body, scrolling if needed | theme_dark becomes stone-dark; body pixel (997,600) changes from (1,2,3) to Stone's background (20,18,16) |
 | Follow the system On / Off | its On / Off words on the Follow row | Config theme becomes system, then dark or light (the system's mode); body pixel (997,600) is that theme's background, stone-dark (20,18,16) or stone-light (251,250,248) |
-| Post-AI mode switch (General) | the switch at the right of the "Post-AI mode" label's row | Saved post_ai true, then false; on: at least 60 px of the theme's primary (235,230,223) in the switch's area; off: fewer than 5 primary px and at least 30 px of the knob's muted_foreground (160,151,141) |
+| AI features switch (General; then labelled with the old name for the mode, since renamed) | the switch at the right of that label's row | Saved post_ai true, then false; on: at least 60 px of the theme's primary (235,230,223) in the switch's area; off: fewer than 5 primary px and at least 30 px of the knob's muted_foreground (160,151,141) |
 | Font size field (Appearance) | the field showing 14 on the "Font size" row | Ctrl+A, "13", Enter: saved font_size becomes 13 (one step down, as the old minus did) |
 | Tools panel Off / On (Appearance) | the Off, then the On word on the "Tools panel" row | Saved tools_panel "off", then "on" or absent, never rails; pixel (128,700) changes sidebar (15,13,11) → background (20,18,16) → sidebar |
 | Agents page Remove button | found by its word "Remove" | At least 20 px of the button's border, input over background (49,45,41), within 16 × 12 px of the word |
@@ -49,7 +49,7 @@ History, Keys, and rows moved. These checks no longer click fixed points of the 
 
 - Settings opens with Ctrl+, (was the gear at (1217,19)); the frame, nav and page box come from the C1 gate's
   `open_settings`. Nav names are found by their words (was (330,154+34×index)); all seven pages are opened.
-- Post-AI: the switch moved to the right of its row (the old point (955,197) read (20,18,16) where (235,230,223)
+- AI features switch: it moved to the right of its row (the old point (955,197) read (20,18,16) where (235,230,223)
   was expected). The label row is found by OCR and the switch is the rightmost mark on it (C1 `label_at`,
   `row_band`, `rightmost_mark`).
 - Size minus at (888,288) is gone: Font size is a field on Appearance. Typing 13 into it keeps the old outcome,

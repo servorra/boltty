@@ -9,15 +9,17 @@ the switcher now. The line model and the pixel checks are scripts/side-tabs/tree
 
 Usage: gate_hierarchy_side.py [--app PATH] [--only H1,H2,...] [--fault NAME] [--keep]
 
-Windows: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
-side tabs harness (side_window.py), config {tab_style vertical, tab_groups project, tools_panel on, command_input
+Windows (1600 x 800 logical): boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
+side tabs harness (side_window.py), config {tab_style vertical, tab_groups project, tools_panel off, command_input
 classic, theme dark (light for the light window), restore_layout false, new_window_panes 1, startup_animation false,
 animations false, cursor_blink off}. In ~/HIH the gate makes three git repositories: boltty (branch gpui-g3), lotus
 (main) and fieldmarshal (main). Tabs, by workspace index: 0 cd boltty, then split with Ctrl+Shift+D and the new pane
 cd'd to boltty too and titled "cargo-watch" (OSC 0); 1 lotus; 2 boltty; 3 lotus; 4 fieldmarshal; 5 lotus;
 6 fieldmarshal. Projects come in the order of their first tab: boltty, lotus, fieldmarshal. The list order of the tabs
 is then 0, 2 | 1, 3, 5 | 4, 6, so Ctrl+1..7 go to workspace indexes 0, 2, 1, 3, 5, 4, 6 (workspace order would give
-0..6). Tab 0 is focused at the start; only boltty is open (nothing saved yet).
+0..6). The fixture ends with tab 0 focused and, by header clicks, boltty open and lotus and fieldmarshal folded (how
+a project met for the first time is folded is the builder's choice). tools_panel is off, so split tab 0 keeps its 60
+columns a pane without the side column giving way (Y27).
 
 Record contract (to go into scripts/window-chrome/RECORD.md, "Hierarchy lines"):
   side-tree-node     one landmark per node drawn in the list, index in list order, written in every style but cards:
@@ -38,7 +40,8 @@ Record contract (to go into scripts/window-chrome/RECORD.md, "Hierarchy lines"):
                      index it goes to; absent otherwise.
   line-style picker  an icon-button "Line style" in the side column's head opens the popover screen "line-style":
                      one menu-item per style, labelled Git graph, Quiet, Trace, Cards, Off, checked on the style in
-                     use, Git graph's with "detail" "default".
+                     use, Git graph's with "detail" "default"; the screen line's field "list" is "side-tabs" (the
+                     Files tree's "Files line style" button opens the same screen with "files").
   tab-switcher       while the switcher shows: the popover screen "tab-switcher", and one landmark "tab-switcher-row"
                      per tab, index in the switcher's order, with "tab" (workspace index), "project" and "selected".
 
@@ -127,9 +130,14 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "scripts/window-chrome"))
+import chrome_harness
 import tree_lines
 from chrome_harness import Fail, RealWindow, until
 from side_window import SideWindow
+
+# 1600 logical px wide: beside the 236 px side column, split tab 0's two panes keep 60 columns each (about 600 px a
+# pane at the fixture font, so at least about 1440 in all), and the side column never gives way (Y27) to its rail.
+chrome_harness.LOGICAL_W = 1600
 
 ARGS = sys.argv[1:]
 
@@ -264,7 +272,8 @@ def config(theme):
         "theme": theme,
         "tab_style": "vertical",
         "tab_groups": "project",
-        "tools_panel": "on",
+        # Off: with it, split tab 0's two panes cannot keep 60 columns each and the side column gives way (Y27).
+        "tools_panel": "off",
         "command_input": "classic",
         "restore_layout": False,
         "new_window_panes": 1,
@@ -311,7 +320,8 @@ def with_window(theme, step, scale=1):
             shutil.rmtree(work, ignore_errors=True)
 
 
-def open_fixture_tabs(win):
+def open_fixture_tabs(win, fold=True):
+    """Opens the docstring's tabs; with `fold`, ends with boltty open and lotus and fieldmarshal folded."""
     win.send(0, "cd ~/HIH/boltty\n")
     until(
         lambda: win.cwd(win.pane_of(0)).endswith("/HIH/boltty"), "tab 0 in boltty", 10
@@ -319,7 +329,13 @@ def open_fixture_tabs(win):
     first = win.pane_of(0)
     win.key("ctrl+shift+d")
     until(lambda: win.pane_of(0) != first, "tab 0 split", 10)
-    win.send(0, f"cd ~/HIH/boltty; printf '\\033]0;{PANE_TITLE}\\007'\n")
+    # The system bashrc's PROMPT_COMMAND sets the title back to user@host:path at every prompt. Only Boltty's own
+    # prompt hooks (its OSC 7 folder report and prompt marks) are kept, so the pane keeps the title the gate sets.
+    win.send(
+        0,
+        "cd ~/HIH/boltty; PROMPT_COMMAND=(__boltty_precmd __boltty_prompt); "
+        f"printf '\\033]0;{PANE_TITLE}\\007'\n",
+    )
     until(
         lambda: win.cwd(win.pane_of(0)).endswith("/HIH/boltty"),
         "tab 0's second pane in boltty",
@@ -334,6 +350,12 @@ def open_fixture_tabs(win):
             10,
         )
     focus_tab(win, 0)
+    if fold:
+        # How a project met for the first time is folded is not fixed by the mockup; the checks start from one state.
+        for project, want in (("boltty", False), ("lotus", True), ("fieldmarshal", True)):
+            set_folded(win, project, want)
+            if folded(win, project) is not want:
+                raise Fail(f"the fixture could not set {project} folded {want}")
 
 
 def focus_tab(win, index):
@@ -762,6 +784,11 @@ def h10(win):
         2
     ] != "default":
         wrong.append(f"menu items {got}, want {want}")
+    # The Files tree's picker opens the same screen with "list" "files".
+    if (win.screen("line-style") or {}).get("list") != "side-tabs":
+        wrong.append(
+            f"the line-style screen's list is {(win.screen('line-style') or {}).get('list')!r}, want 'side-tabs'"
+        )
     trace = next((c for c in items() if c.get("label") == "Trace"), None)
     if trace:
         win.click_box(trace["box"])
@@ -964,16 +991,18 @@ def restart_check():
         if before != {"boltty": False, "lotus": False, "fieldmarshal": True}:
             check("H17", False, f"before the restart the folds were {before}")
             return
-        # The second window must not read the first one's socket or record.
+        # The second window must not read the first one's socket or record, and opens its frame trace only new.
         scale = work / "scale-1"
-        for stale in [scale / "controls.jsonl", *scale.glob("window.sock*")]:
+        stale_files = [scale / "controls.jsonl", scale / "frames.csv"]
+        for stale in [*stale_files, *scale.glob("window.sock*")]:
             stale.unlink(missing_ok=True)
         second = SideWindow(
             work, APP, config("dark"), fault=FAULT, extra_env=env, keep=KEEP
         )
         try:
             until(lambda: second.screen("main-window"), "the second window draws", 20)
-            open_fixture_tabs(second)
+            # No folding here: what is folded must come from the first window's kept state.
+            open_fixture_tabs(second, fold=False)
             want = {"boltty": False, "lotus": False, "fieldmarshal": True}
             wait(lambda: {p: folded(second, p) for p in PROJECTS} == want, 3)
             after = {p: folded(second, p) for p in PROJECTS}

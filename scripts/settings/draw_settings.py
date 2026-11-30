@@ -49,8 +49,9 @@ FONT_FAMILIES = tuple(
     sorted(("JetBrains Mono", "Geist Mono", "Liberation Mono"), key=str.casefold)
 )
 GROUPS = {  # the group label above a row, where one starts a group
-    "Post-AI mode": "Startup",
+    "AI features": "Startup",
     "Tabs": "Layout",
+    "Tools panel": "Panels",
     "Follow the system": "Theme",
     "Font size": "Text",
     "Opacity": "Window",
@@ -343,7 +344,8 @@ class Settings:
             h = e["controls"][kind]["height"]["device_rounded"]
             w = self._control_width(row)
             if kind == "switch":
-                extra = {"checked": bool(value)}
+                # rows.json's inverted switch (AI features) shows the opposite of its key (post_ai).
+                extra = {"checked": bool(value) != bool(row.get("inverted"))}
             elif kind == "field":
                 extra = {"field_text": config_model.display_text(value)}
             else:
@@ -569,8 +571,8 @@ def draw_text(canvas, colour, left, top, text, px, weight):
 
 
 def draw_centred_text(canvas, colour, left, box, text, px, weight):
-    """Text whose cap height is centred in the box."""
-    baseline = box[1] + box[3] / 2 + metrics(weight)[1] * px / 2
+    """Text whose cap height is centred in the box, as a control's label (chrome_draw.label_baseline)."""
+    baseline = chrome_draw.label_baseline(box[1] + box[3] / 2, metrics(weight)[1] * px)
     canvas.text(left, baseline, text, weight, px, colour)
 
 

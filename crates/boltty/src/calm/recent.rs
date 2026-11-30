@@ -7,11 +7,13 @@ pub fn uptime_label(seconds:u64)->String {
     if seconds<3600{format!("server up · {} min",seconds/60)}else{format!("server up · {} h",seconds/3600)}
 }
 pub fn pane_label(tab:&str,index:usize)->String{format!("{tab} · pane {}",index+1)}
+/// One recent entry: its age in ms, the item, and for a typed command its (tab, command).
+pub type RecentEntry = (u64, TimelineItem, Option<(String, String)>);
 /// Each entry: age, the item, and for a typed command its (tab, command) so the window
 /// can add the exit badge it knows from the pane's command cards.
 /// A command an agent ran (through the API, or a configured agent tool typed into its
 /// pane) is credited to the agent by name, not to the pane.
-pub fn human_recent(records:&Value,labels:&BTreeMap<String,String>,agents:&Value,tools:&[crate::config::AgentTool])->Vec<(u64,TimelineItem,Option<(String,String)>)>{
+pub fn human_recent(records:&Value,labels:&BTreeMap<String,String>,agents:&Value,tools:&[crate::config::AgentTool])->Vec<RecentEntry>{
     let mut out=Vec::new();
     for record in records.as_array().into_iter().flatten(){
         let mut tab=record["tab_id"].as_str().unwrap_or("");

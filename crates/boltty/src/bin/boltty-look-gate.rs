@@ -149,7 +149,7 @@ fn run() -> Result<(), String> {
     let mut scene = look::scene(&shown,&state);
     if env::var("BOLTTY_GATE_FAULT").as_deref() == Ok("look") {
         for layer in &mut scene.layers {
-            if let Layer::Shape(shape) = layer { if shape.rect == [220.0,50.0,740.0,345.0] { shape.radius = 0.0; } }
+            if let Layer::Shape(shape) = layer && shape.rect == [220.0,50.0,740.0,345.0] { shape.radius = 0.0; }
         }
     }
     let rgba = offscreen_scene(&scene,1240,760)?;

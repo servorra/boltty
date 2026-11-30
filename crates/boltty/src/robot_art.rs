@@ -410,6 +410,7 @@ fn face_light(time: f32, yaw: f32, start: f32, duration: f32, front_shade: f32) 
         1. - front_shade * (1. - progress(time, start, duration, OUT)),
     ]
 }
+#[allow(clippy::too_many_arguments)]
 fn box_paths(
     out: &mut Art,
     w: f32,
@@ -669,8 +670,8 @@ pub(super) fn draw(
         clip: rect,
         opacity: 1.,
     })];
-    if pose.torso_yaw == -90. {
-        if let Some(origin) = torso_front_m.project([48., 51., 0.]) {
+    if pose.torso_yaw == -90.
+        && let Some(origin) = torso_front_m.project([48., 51., 0.]) {
             layers.push(Layer::Text(TextRun {
                 text: "CLK-1".into(),
                 origin,
@@ -682,7 +683,6 @@ pub(super) fn draw(
                 ..TextRun::default()
             }));
         }
-    }
     let mut word = TextRun {
         text: "Boltty".into(),
         px: 26. * scale,

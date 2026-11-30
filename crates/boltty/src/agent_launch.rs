@@ -96,7 +96,7 @@ pub fn place_right(client: &Client, id: &str) -> Result<bool, String> {
         let size = client.exchange(3, "terminal_info", &json!({"tab_id":target})).ok()
             .and_then(|info| Some((info["rows"].as_u64()? as usize, info["cols"].as_u64()? as usize)));
         let index = workspace.groups.iter().position(|g| g.layout.contains(&target));
-        let fits = size.is_some_and(|(rows, cols)| cols >= 2 * boltty_core::layout::MIN_COLUMNS + 1 && rows >= boltty_core::layout::MIN_ROWS);
+        let fits = size.is_some_and(|(rows, cols)| cols > 2 * boltty_core::layout::MIN_COLUMNS && rows >= boltty_core::layout::MIN_ROWS);
         let mut layout = match index { Some(index) if fits => workspace.groups[index].layout.clone(), _ => {
             if let Some(own) = workspace.groups.iter().position(|g| g.layout.contains(id)) { workspace.active = own; }
             return client.workspace_set(&workspace).map(|_| false).map_err(|e| e.message);

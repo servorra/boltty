@@ -24,7 +24,7 @@ impl Blink {
     }
     /// Whether the cursor shows `elapsed` after the last restart.
     pub fn visible(&self, elapsed: Duration) -> bool {
-        !self.enabled || elapsed >= self.timeout || (elapsed.as_nanos() / self.half.as_nanos()) % 2 == 0
+        !self.enabled || elapsed >= self.timeout || (elapsed.as_nanos() / self.half.as_nanos()).is_multiple_of(2)
     }
     /// When, after `start`, the cursor next appears or disappears; None once it rests.
     pub fn next_change(&self, start: Instant, now: Instant) -> Option<Instant> {

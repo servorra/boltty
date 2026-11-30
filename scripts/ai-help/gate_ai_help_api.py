@@ -28,7 +28,9 @@ API contract (protocol v4; errors {"ok": false, "error": {"code", "message"}}), 
   event ai_update  the v4 events op delivers {"kind": "ai_update", "tab_id", "turn", "text", "state"} to owner
                    connections only.
   From an agent connection every one of the seven fails with code permission_denied, message "owner operation". In
-  Post-AI mode every connection gets code permission_denied, message "ai help is off (Post-AI mode)", and no request
+  Post-AI mode every connection gets code permission_denied, message "ai help is off (AI features are turned off)"
+  (the words the user reads; Marc renamed the mode AI features, off, on 2026-11-29; the op keeps the name post_ai),
+  and no request
   is made. The stop key (v4 revoke_all) and Post-AI switched on (v4 post_ai {enabled: true}) close every open stream.
   The request body sends recent output as the last ai_context_lines lines of the pane, not counting empty lines at
   its end, inside <terminal_output>...</terminal_output>; with ai_send_shell_folder on it names the shell (from
@@ -42,7 +44,7 @@ as JSON text; seconds are the longest wait):
      for agents     events while the owner asks there on `propose` (10 s); the owner's own events for it hold an
                      ai_update with state done (the control). Fault ai-update-to-agents.
   H3  Post-AI        A --post-ai server: the owner's ai_models_set and ai_ask fail with permission_denied "ai help is
-                     off (Post-AI mode)"; 2 s later the fake's log holds no request. Fault postai-ask.
+                     off (AI features are turned off)"; 2 s later the fake's log holds no request. Fault postai-ask.
   H4  Post-AI live   `slow`: once the fake has the request (5 s), v4 post_ai {enabled: true}: the fake's end line for it
                      is disconnected within 1 s of the call; after post_ai {enabled: false}, the answer's turn is
                      cancelled. Fault postai-live-keeps-stream.
@@ -108,7 +110,7 @@ KEEP = "--keep" in ARGS
 SECRET = kit.OUTPUT_SECRET
 OPS = ("ai_models_set", "ai_ask", "ai_cancel", "ai_conversation", "ai_clear", "ai_test", "ai_key_status")
 OWNER_ONLY = ("permission_denied", "owner operation")
-POST_AI = ("permission_denied", "ai help is off (Post-AI mode)")
+POST_AI = ("permission_denied", "ai help is off (AI features are turned off)")
 
 NAMES = {
     "H1": "owner-only",
@@ -198,6 +200,13 @@ class Server:
         self.fake = kit.FakeModel(scenario, folder=self.work / "fake").__enter__()
         runtime = self.work / "runtime"
         runtime.mkdir(mode=0o700)
+        # The server's own settings file makes the AI features choice (post_ai false, AI on): AI features are
+        # off by default since Y93 C, and this gate is about the server with them on (--post-ai turns them off).
+        settings = self.work / "config/boltty"
+        settings.mkdir(parents=True)
+        (settings / "config.xml").write_text(
+            '<?xml version="1.0"?>\n<boltty version="1">\n  <post_ai>false</post_ai>\n</boltty>\n', encoding="utf-8"
+        )
         env = {
             "HOME": str(self.home),
             "PATH": "/usr/bin:/bin",

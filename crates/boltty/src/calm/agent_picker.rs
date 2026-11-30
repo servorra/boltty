@@ -51,21 +51,20 @@ impl AgentPicker {
             Key::Named(NamedKey::Escape)=>{self.close();Effect::Close}
             Key::Named(NamedKey::ArrowDown)=>{self.step(context,true);Effect::None}
             Key::Named(NamedKey::ArrowUp)=>{self.step(context,false);Effect::None}
-            Key::Named(NamedKey::Tab|NamedKey::ArrowLeft|NamedKey::ArrowRight)=>{self.tab=!self.tab;Effect::None}
+            Key::Named(NamedKey::Tab|NamedKey::ArrowLeft|NamedKey::ArrowRight)=>{self.tab = !self.tab;Effect::None}
             Key::Named(NamedKey::Enter)=>self.start(context,self.selected),
             _=>Effect::None,
         }
     }
     pub fn click(&mut self,x:f64,y:f64,context:&Context)->Effect{
         if let Some(&(_,index))=self.rows.iter().find(|(rect,_)|rect.contains(x,y)){return self.start(context,index);}
-        if self.open_in.is_some_and(|rect|rect.contains(x,y)){self.tab=!self.tab;return Effect::None;}
+        if self.open_in.is_some_and(|rect|rect.contains(x,y)){self.tab = !self.tab;return Effect::None;}
         if self.dialog.is_some_and(|dialog|!dialog.contains(x,y)){self.close();return Effect::Close;}
         Effect::None
     }
     pub fn pointer(&mut self,x:f64,y:f64,context:&Context){
-        if let Some(&(_,index))=self.rows.iter().find(|(rect,_)|rect.contains(x,y)){
-            if context.tools.get(index).is_some_and(|t|t.found){self.selected=index;}
-        }
+        if let Some(&(_,index))=self.rows.iter().find(|(rect,_)|rect.contains(x,y))
+            && context.tools.get(index).is_some_and(|t|t.found){self.selected=index;}
     }
 
     pub fn draw(&mut self,layout:&Layout,theme:&Theme,context:&Context,pointer:(f64,f64),pressed:bool,measure:&mut dyn FnMut(&TextRun)->TextMetrics)->Vec<Layer>{

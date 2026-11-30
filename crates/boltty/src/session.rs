@@ -47,16 +47,14 @@ fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path>, p
     let mut deadline = Instant::now() + Duration::from_secs(10);
     let mut failure: Option<String> = None;
     loop {
-        if failure.is_none() {
-            if let Ok(Ok(status)) = exit.try_recv() {
-                if !status.success() {
+        if failure.is_none()
+            && let Ok(Ok(status)) = exit.try_recv()
+                && !status.success() {
                     // A server that lost the instance lock to another launcher exits too, and the winner's socket
                     // appears soon after: wait a little longer for it before giving this server's reason.
                     failure = Some(startup_failure(&mut reasons, status));
                     deadline = deadline.min(Instant::now() + Duration::from_secs(2));
                 }
-            }
-        }
         match connect(socket) {
             Ok(client) => {
                 if !owner {

@@ -102,10 +102,12 @@ pub(crate) fn outline(lang: Language, tree: &Tree, text: &str) -> Vec<(String, u
                 || kind.ends_with("_declaration")
                 || kind == "function_item"
                 || kind == "method";
-            if named && !kind.starts_with("variable") && !kind.starts_with("lexical") {
-                if let Some(name) = name_of(node, text) {
-                    out.push((name, node.start_position().row + 1));
-                }
+            if named
+                && !kind.starts_with("variable")
+                && !kind.starts_with("lexical")
+                && let Some(name) = name_of(node, text)
+            {
+                out.push((name, node.start_position().row + 1));
             }
         });
     }

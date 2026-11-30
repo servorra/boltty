@@ -7,8 +7,8 @@ use serde_json::{Map, Number, Value};
 use std::{fs, io::Write, path::Path};
 
 /// Settings whose element text is true or false.
-const BOOL: [&str; 11] = ["post_ai", "startup_animation", "compose_send_enter", "osc52_write", "osc52_read",
-    "restore_layout", "animations", "rails", "history", "ai_send_shell_folder", "font_ligatures"];
+const BOOL: [&str; 12] = ["post_ai", "ai_features_asked", "startup_animation", "compose_send_enter", "osc52_write",
+    "osc52_read", "restore_layout", "animations", "rails", "history", "ai_send_shell_folder", "font_ligatures"];
 /// Settings written as whole numbers.
 const INT: [&str; 18] = ["columns", "rows", "notify_after_seconds", "history_days", "history_output_kib",
     "cursor_blink_time_ms", "cursor_blink_timeout_s", "new_window_panes", "ai_context_lines", "ai_block_lines",
@@ -50,8 +50,8 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
     if root.tag_name().name() != "boltty" {
         return Err(format!("line {}: the root element must be <boltty>, not <{}>", line(root), root.tag_name().name()));
     }
-    if let Some(version) = root.attribute("version") {
-        if version.trim() != "1" { return Err(format!("line {}: version {version} is newer than this Boltty reads (1)", line(root))); }
+    if let Some(version) = root.attribute("version") && version.trim() != "1" {
+        return Err(format!("line {}: version {version} is newer than this Boltty reads (1)", line(root)));
     }
     let mut out: Vec<Entry> = Vec::new();
     for node in root.children() {
@@ -92,7 +92,7 @@ fn text_of(node: roxmltree::Node) -> Result<String, String> {
     let mut text = String::new();
     for child in node.children() {
         if child.is_element() { return Err(format!("<{}> holds text, not <{}>", node.tag_name().name(), child.tag_name().name())); }
-        if let Some(t) = child.text() { if child.is_text() { text.push_str(t); } }
+        if let Some(t) = child.text() && child.is_text() { text.push_str(t); }
     }
     Ok(text.trim().to_owned())
 }

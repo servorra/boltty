@@ -1,28 +1,38 @@
 #!/usr/bin/env python3
 """Measures a Boltty binary's speed from outside, the same way for any build, on a private Xvfb display.
 
-  speed.py BINARY [--runs 3] [--scale 1] [--keys 200] [--out FILE.json]
+  speed.py BINARY [--runs 3] [--scale 1] [--keys 200] [--out FILE.json] [--fault NAME]
 
 Five numbers per run, then the median and the spread (lowest..highest) over the runs:
   start      launch to the first drawing on screen (ms)
   memory     resident memory of every process running BINARY, 2 s after the first frame (MiB)
   idle       drawing bursts seen in 10 s with nothing happening (cursor blink and animations off)
-  key p50/99 XTest key press to the echoed character changing on screen (ms), over --keys keys
+  key p50/99 XTest key press to the end of the window's paint that puts the echoed character on screen (ms), over
+             --keys keys
   cat        time for `cat` of 100 MB of mixed text to finish writing into the pane (s)
 
 With --scene palette the window first gets two tabs and four panes (Ctrl+Shift+D, T, D) and the command palette
-(Ctrl+Shift+P), and a sixth number is added: the time from that key press to the palette's first frame (ms). Then
-memory and idle are measured with the palette open, the key number is the time from a typed letter or a Backspace
-to the palette's changed pixels, and cat runs in a pane behind it.
+(Ctrl+Shift+P), and a sixth number is added: the time from that key press to the end of the paint that puts the
+palette's first frame on screen (ms). Then memory and idle are measured with the palette open, the key number is the
+paint of a typed letter or a Backspace in the palette, and cat runs in a pane behind it.
 
 --scene settings is the same with Settings (Ctrl+comma) in place of the palette. Settings has no text to type into
-on its opening page, so the key number is the time from Tab or Shift+Tab to the moved focus ring: the two presses
+on its opening page, so the key number is the paint of the moved focus ring after Tab or Shift+Tab: the two presses
 before measuring put the ring on the first two controls, and the measured keys alternate between them.
+
+The key and popover numbers are Boltty's own part (Marc, Y90 A, 2026-11-29): the press to the end of the paint, read
+from the window's frame log (BOLTTY_FRAME_TRACE: a `draw` line at the end of each paint, a `clock` line giving the
+log's zero as Unix time). The paint taken is the last one ending before the changed pixels were seen, so no paint
+that could have shown the change is left out; without one the run fails. The time until the pixels reach an X client
+also holds the X server's and the renderer's presenting, which on this Xvfb setup with software rendering Boltty does
+not control and which moves with the machine's load; it is measured and printed beside each number (*_screen_ms) for
+information and is not judged.
 
 The pane runs a stand-in shell (SHELL points at a small program in the work folder) that echoes each key back at
 the start of the line and, when told, runs cat on the text file and records how long it took. Drawing is seen
 through the X DAMAGE extension on the root window; a key counts as shown when the pixels where the echo lands
 have changed. The 100 MB file is made once from a fixed seed, so every run and every binary reads the same bytes.
+--fault gives the window a planted fault (BOLTTY_CONTROL_FAULT; `slow-paint` makes every paint take 60 ms longer).
 """
 
 import argparse
@@ -74,6 +84,8 @@ SCENES = {
 }
 SETTLE_SECONDS = 15
 SCREEN = (1600, 1000)
+# How much later than the screen change a paint may seem to end: the two clocks are lined up through Unix time.
+CLOCK_SLACK_S = 0.001
 
 STAND_IN_SHELL = r"""#!/usr/bin/python3 -I
 import os, select, subprocess, sys, time, tty
@@ -215,8 +227,10 @@ def changed_box(before, after):
 class Session:
     """One Xvfb display, one window of the binary under test, with a private home."""
 
-    def __init__(self, binary, scale, work):
+    def __init__(self, binary, scale, work, fault=None):
         self.binary, self.work = binary, work
+        # Unix time minus the monotonic clock the XTest presses are timed on, to line the frame log up with them.
+        self.clock_offset = time.time() - time.monotonic()
         for name in ('home', 'config', 'state', 'runtime'):
             (work / name).mkdir(mode=0o700)
         shell = work / 'stand-in-shell'
@@ -252,9 +266,12 @@ class Session:
             'GPUI_X11_SCALE_FACTOR': f'{scale:g}',
             'WINIT_X11_SCALE_FACTOR': f'{scale:g}',
             'LP_NUM_THREADS': '8',
-            # Today's Boltty also writes its own frame log here; other builds may ignore it.
+            # The window's frame log: the end of each paint, which the key and popover numbers are timed to.
             'BOLTTY_FRAME_TRACE': str(work / 'frames.csv'),
         }
+        if fault:
+            # The window reads planted faults only while it writes its control record.
+            self.env.update(BOLTTY_CONTROL_FAULT=fault, BOLTTY_CONTROL_RECORD=str(work / 'controls.jsonl'))
         render_env(self.env)
         self.config = config
         self.app = None
@@ -303,8 +320,24 @@ class Session:
         ids = result.stdout.split()
         return ids[0] if ids else None
 
+    def paint_ends(self):
+        """When each paint in the frame log ended, on the monotonic clock."""
+        rows = [row for row in trace_rows(self.work) if len(row) == 3]
+        clock = next((int(row[1]) for row in rows if row[0] == 'clock'), None)
+        if clock is None:
+            raise RuntimeError('the window writes no frame log (BOLTTY_FRAME_TRACE) with a clock line')
+        return [(clock + int(row[1])) / 1e6 - self.clock_offset for row in rows if row[0] == 'draw']
+
+    def own_ms(self, ends, pressed, seen, what):
+        """ms from the press to the end of the last paint before `what` was seen on screen: Boltty's own part."""
+        shown = [end for end in ends if pressed < end <= seen + CLOCK_SLACK_S]
+        if not shown:
+            raise RuntimeError(f'the frame log has no paint between the key press and {what} on screen')
+        return (max(shown) - pressed) * 1000
+
     def open_scene(self, scene):
-        """Two tabs and four panes, then the scene's window. Returns ms from its key press to its first frame."""
+        """Two tabs and four panes, then the scene's window. Returns ms from its key press to the end of the paint of
+        its first frame, and to that frame on screen."""
         for chord in SCENE_CHORDS:
             self.x.chord(*chord)
             until(lambda: self.x.wait_damage(0.5) is None, 'the layout to settle', SETTLE_SECONDS)
@@ -318,11 +351,13 @@ class Session:
             if np.any(self.x.grab(0, 0, *SCREEN) != before):
                 break
         until(lambda: self.x.wait_damage(0.5) is None, f'the {scene} window to settle', SETTLE_SECONDS)
-        return (seen - pressed) * 1000
+        own = self.own_ms(self.paint_ends(), pressed, seen, f'the {scene} window')
+        return own, (seen - pressed) * 1000
 
     def latency(self, keys, rng, pair=(('b',), ('a',)), prepare=()):
         """Echo latency in ms for `keys` key presses, alternating the two key combinations of `pair` so each changes
-        the pixels. The `prepare` presses come first, so the second key of `pair` changes the same pixels every time."""
+        the pixels: to the end of the paint, and to the screen. The `prepare` presses come first, so the second key of
+        `pair` changes the same pixels every time."""
         for combination in prepare:
             self.x.chord(*combination)
             self.x.count_damage(0.5)
@@ -338,7 +373,7 @@ class Session:
         x0, y0, x1, y1 = box
         x0, y0 = max(0, x0 - 2), max(0, y0 - 2)
         width, height = min(SCREEN[0], x1 + 2) - x0, min(SCREEN[1], y1 + 2) - y0
-        samples = []
+        presses = []
         for index in range(keys):
             self.x.count_damage(0.03 + rng.random() * 0.05)
             previous = self.x.grab(x0, y0, width, height)
@@ -348,9 +383,11 @@ class Session:
                 if seen is None:
                     raise RuntimeError(f'key {index + 1} of {keys} never showed on screen')
                 if np.any(self.x.grab(x0, y0, width, height) != previous):
-                    samples.append((seen - pressed) * 1000)
+                    presses.append((pressed, seen))
                     break
-        return samples, box
+        ends = self.paint_ends()
+        own = [self.own_ms(ends, pressed, seen, f'key {n + 1}') for n, (pressed, seen) in enumerate(presses)]
+        return own, [(seen - pressed) * 1000 for pressed, seen in presses], box
 
     def cat_seconds(self):
         took = self.work / 'cat-took'
@@ -395,31 +432,34 @@ def percentile(values, share):
     return ordered[min(len(ordered) - 1, round(share * (len(ordered) - 1)))]
 
 
-def one_run(binary, scale, keys, seed, scene):
+def one_run(binary, scale, keys, seed, scene, fault=None):
     with tempfile.TemporaryDirectory(prefix='speed-', dir=DATA_DIR) as folder:
-        session = Session(binary, scale, Path(folder))
+        session = Session(binary, scale, Path(folder), fault)
         try:
             start_ms = session.start()
             time.sleep(2)
-            popover_ms = session.open_scene(scene) if scene else None
+            popover_ms, popover_screen_ms = session.open_scene(scene) if scene else (None, None)
             time.sleep(2 if scene else 0)
             memory = resident_mib(session.work)
             idle_from = trace_frames(session.work)
             idle = session.x.count_damage(IDLE_SECONDS)
             idle_trace = trace_frames(session.work) - idle_from
             timed = SCENES[scene] if scene else dict(pair=(('b',), ('a',)), prepare=())
-            samples, box = session.latency(keys, random.Random(seed), timed['pair'], timed['prepare'])
+            samples, on_screen, box = session.latency(keys, random.Random(seed), timed['pair'], timed['prepare'])
             cat = session.cat_seconds()
             trace_start = trace_first_frame_ms(session.work, session.launched_unix)
         finally:
             session.close()
     return {
         'popover_ms': popover_ms,
+        'popover_screen_ms': popover_screen_ms,
         'start_ms': start_ms,
         'memory_mib': memory,
         'idle_draws': idle,
         'key_p50_ms': statistics.median(samples),
         'key_p99_ms': percentile(samples, 0.99),
+        'key_screen_p50_ms': statistics.median(on_screen),
+        'key_screen_p99_ms': percentile(on_screen, 0.99),
         'cat_s': cat,
         'echo_box': box,
         'keys': len(samples),
@@ -432,8 +472,10 @@ NUMBERS = [
     ('start_ms', 'start to first frame', 'ms', 1),
     ('memory_mib', 'memory after start', 'MiB', 1),
     ('idle_draws', 'drawing in 10 s idle', 'bursts', 0),
-    ('key_p50_ms', 'key to screen p50', 'ms', 2),
-    ('key_p99_ms', 'key to screen p99', 'ms', 2),
+    ('key_p50_ms', 'key to paint end p50', 'ms', 2),
+    ('key_p99_ms', 'key to paint end p99', 'ms', 2),
+    ('key_screen_p50_ms', 'on screen p50 (info)', 'ms', 2),
+    ('key_screen_p99_ms', 'on screen p99 (info)', 'ms', 2),
     ('cat_s', 'cat 100 MB', 's', 2),
 ]
 
@@ -448,8 +490,15 @@ def main():
     parser.add_argument(
         '--scene', choices=sorted(SCENES), help='open two tabs, four panes and the palette or the Settings window first'
     )
+    parser.add_argument('--fault', help='a planted window fault (BOLTTY_CONTROL_FAULT), to prove a check fails')
     args = parser.parse_args()
-    numbers = NUMBERS + [('popover_ms', SCENES[args.scene]['label'], 'ms', 1)] if args.scene else NUMBERS
+    numbers = NUMBERS
+    if args.scene:
+        label = SCENES[args.scene]['label']
+        numbers = NUMBERS + [
+            ('popover_ms', f'{label}, painted', 'ms', 1),
+            ('popover_screen_ms', f'{label}, on screen (info)', 'ms', 1),
+        ]
     if not os.access(args.binary, os.X_OK):
         parser.error(f'{args.binary} is not an executable file')
     if args.runs < 1 or args.keys < 2:
@@ -460,7 +509,7 @@ def main():
     print(f'binary {args.binary} ({version}), scale {args.scale:g}, {args.runs} runs, {args.keys} keys each')
     runs = []
     for number in range(args.runs):
-        result = one_run(args.binary, args.scale, args.keys, TEXT_SEED + number, args.scene)
+        result = one_run(args.binary, args.scale, args.keys, TEXT_SEED + number, args.scene, args.fault)
         runs.append(result)
         print(f'run {number + 1}: ' + ', '.join(f'{key} {result[key]:.{digits}f}' for key, _, _, digits in numbers))
         if result['trace_start_ms'] is not None:

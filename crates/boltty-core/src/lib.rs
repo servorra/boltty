@@ -11,7 +11,7 @@ pub mod shell;
 mod terminal;
 pub(crate) use engine::{Command, Tab};
 pub use engine::{CoreError, Engine, set_request_connection};
-pub const POST_AI_REASON: &str = "agents are off (Post-AI mode)";
+pub const POST_AI_REASON: &str = "agents are off (AI features are turned off)";
 use serde::{Deserialize, Serialize};
 pub use session::{Workspace, WorkspaceGroup};
 /// Original SGR colour selection, before inverse-video swaps foreground/background.

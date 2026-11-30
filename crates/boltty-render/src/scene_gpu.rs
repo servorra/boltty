@@ -165,6 +165,7 @@ impl Frame {
             Ok(())
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn shape(
         &mut self,
         rect: [f32; 4],
@@ -291,6 +292,7 @@ fn valid_text(text: &TextRun) -> bool {
 
 // Both measurement and painting use this exact cosmic-text layout. Tracking is
 // converted from physical pixels to EM only at the cosmic-text boundary.
+#[allow(clippy::too_many_arguments)]
 fn shape_buffer(
     fonts: &mut FontSystem,
     text: &str,
@@ -648,10 +650,10 @@ impl Painter {
         }
         let data: Vec<u8> = match image.content {
             SwashContent::Mask => image.data.clone(),
-            SwashContent::Color => image.data.chunks_exact(4).map(|p| p[3]).collect(),
+            SwashContent::Color => image.data.as_chunks::<4>().0.iter().map(|p| p[3]).collect(),
             SwashContent::SubpixelMask => image
                 .data
-                .chunks_exact(4)
+                .as_chunks::<4>().0.iter()
                 .map(|p| p[0].max(p[1]).max(p[2]))
                 .collect(),
         };
@@ -686,6 +688,7 @@ impl Painter {
         self.glyphs.insert(key, result.clone());
         Ok(result)
     }
+    #[allow(clippy::too_many_arguments)]
     fn shape_text(
         &mut self,
         text: &str,
@@ -1216,6 +1219,7 @@ impl Painter {
         debug_assert!(self.images.values().map(|i| i.bytes).sum::<usize>() <= MAX_IMAGES);
         Ok(frame)
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         device: &wgpu::Device,

@@ -166,6 +166,14 @@ class Canvas:
         )
 
 
+def label_baseline(middle, cap_px):
+    """The baseline of a control's label: its cap height centred on `middle`, then on a whole device pixel as the
+    window's renderer puts every glyph's baseline (gpui-ce quantize_glyph_origin: one vertical subpixel position,
+    halves toward zero), which is where the controls gate expects it. Other simulated text stays where it is put: the
+    design gate measures its glyphs as this drawing places them."""
+    return math.ceil(middle + cap_px / 2 - 0.5)
+
+
 @functools.lru_cache(maxsize=None)
 def font_at(weight, size_px):
     """A font of the given weight at the supersampled size; the same few are asked for thousands of times."""
@@ -630,7 +638,7 @@ def draw_control(
         canvas.plus(control["icon"], 1.75 * s, ink, fade)
     if control["label_box"]:
         px = spec["text_px"] * s
-        baseline = y + h / 2 + INTER_CAP / INTER_UNITS * px / 2
+        baseline = label_baseline(y + h / 2, INTER_CAP / INTER_UNITS * px)
         canvas.text(
             control["label_left"],
             baseline,
@@ -767,7 +775,7 @@ def draw_popover(canvas, theme, expected, popover, states, keyboard):
                 box, spec["radius"]["device"], theme.rgb["ring"], 1.0, outline=1
             )
         px = spec["text_px"] * s
-        baseline = box[1] + box[3] / 2 + INTER_CAP / INTER_UNITS * px / 2
+        baseline = label_baseline(box[1] + box[3] / 2, INTER_CAP / INTER_UNITS * px)
         canvas.text(
             box[0] + round_half_up(8 * s),
             baseline,

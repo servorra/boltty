@@ -54,6 +54,7 @@ pub struct Bar{
     pub popup:Option<Popup>,
 }
 /// Layers and hit areas for one pane's input, drawn over the pane's bottom rows.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(layout:&Layout,theme:&Theme,terminal:&crate::config::TerminalColors,font_px:f32,bar:&Bar,pointer:(f64,f64),pressed:bool,
     measure:&mut dyn FnMut(&TextRun)->TextMetrics)->(Vec<Layer>,Vec<Hotspot>){
     let Some(g)=bar.geometry else{return (Vec::new(),Vec::new());};
@@ -132,8 +133,8 @@ pub fn draw(layout:&Layout,theme:&Theme,terminal:&crate::config::TerminalColors,
         }
         let clip=r(g.text_x,g.line_y,cols as f32*g.cell[0],rows as f32*lh);
         p.out.scene.layers.push(Layer::Grid(GridLayer{origin:[g.text_x,g.line_y],clip:clip.array(),snapshot,underlines:Vec::new(),opacity:1.0}));
-        if let Some((line,col))=bar.caret{
-            if line>=bar.top_line && line<bar.top_line+rows && col>=bar.left_col && col-bar.left_col<=cols{
+        if let Some((line,col))=bar.caret
+            && line>=bar.top_line && line<bar.top_line+rows && col>=bar.left_col && col-bar.left_col<=cols{
                 // A filled block in the foreground colour (mockup .caret: 7.5 x 16 px); the character
                 // under it, if any, is drawn in the background colour.
                 let cx=g.text_x+(col-bar.left_col) as f32*g.cell[0];let cy=g.line_y+(line-bar.top_line) as f32*lh;
@@ -145,7 +146,6 @@ pub fn draw(layout:&Layout,theme:&Theme,terminal:&crate::config::TerminalColors,
                 let one=boltty_core::TerminalSnapshot{rows:1,cols:1,cells:vec![cell],..Default::default()};
                 p.out.scene.layers.push(Layer::Grid(GridLayer{origin:[cx,cy],clip:block.array(),snapshot:one,underlines:Vec::new(),opacity:1.0}));
             }
-        }
         if let Some(notice)=&bar.notice{
             let w=p.width(notice,11.0*s,400);
             p.text(r((right_edge-132.0*s-w).max(g.text_x),g.chips_y,w+1.0,ch),notice,11.0*s,c.err,400,false);

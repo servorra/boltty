@@ -304,6 +304,7 @@ fn client(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch(
     engine: &Engine,
     request: &Value,
@@ -350,7 +351,7 @@ fn dispatch(
         return error(id, "invalid_request", "v must be an integer");
     }
     let version = obj["v"].as_u64().unwrap();
-    if !matches!(version, 1 | 2 | 3 | 4) {
+    if !matches!(version, 1..=4) {
         return error(
             id,
             "unsupported_version",
@@ -371,10 +372,10 @@ fn dispatch(
             return error(id, "invalid_request", "Unknown hello field");
         }
         for field in ["client_name", "model"] {
-            if let Some(value)=obj.get(field) {
-                if !value.as_str().is_some_and(|s| !s.trim().is_empty() && s.len()<=128 && !s.chars().any(char::is_control)) {
-                    return error(id,"invalid_request","Hello labels must be nonempty strings of at most 128 bytes without controls");
-                }
+            if let Some(value)=obj.get(field)
+                && !value.as_str().is_some_and(|s| !s.trim().is_empty() && s.len()<=128 && !s.chars().any(char::is_control))
+            {
+                return error(id,"invalid_request","Hello labels must be nonempty strings of at most 128 bytes without controls");
             }
         }
         if !*owner {
@@ -461,7 +462,7 @@ fn dispatch(
                 Err(err) => error(id, &err.code, &err.message),
             };
         }
-        return match engine.owner_request(op, &request) {
+        return match engine.owner_request(op, request) {
             Ok(result) => json!({"id":id,"ok":true,"result":result}),
             Err(err) => error(id, &err.code, &err.message),
         };
@@ -481,7 +482,7 @@ fn dispatch(
     } else {
         op
     };
-    match engine.request(op, &request, *owner) {
+    match engine.request(op, request, *owner) {
         Ok(result) => json!({"id":id,"ok":true,"result":result}),
         Err(err) => error(id, &err.code, &err.message),
     }

@@ -21,6 +21,8 @@ use super::MainWindow;
 use crate::{
     editor_pane::{EditorEvent, EditorSetup, EditorView, SharedLsp},
     grid_element::colour,
+    palette::Palette,
+    window_theme::window_theme,
 };
 use boltty_core::layout::Axis;
 
@@ -49,6 +51,9 @@ pub(super) struct Editors {
     closed: std::cell::RefCell<Vec<(u32, u32)>>,
     /// The agent's change under review in an editor pane, and whose it is.
     pub(super) review: Option<super::review::Link>,
+    /// The editor panes' palette, from the window theme alone (see [`MainWindow::editor_palette`]); None until an
+    /// editor pane first needs it.
+    palette: Option<Palette>,
 }
 
 /// How a file is opened: as a preview tab, at a place, read-only for being outside the project.
@@ -85,6 +90,7 @@ impl Editors {
             refused: None,
             closed: std::cell::RefCell::default(),
             review: None,
+            palette: None,
         }
     }
 }
@@ -102,11 +108,41 @@ impl MainWindow {
     /// Gives every editor pane the window's colours, after the theme or the terminal colours changed.
     pub(super) fn recolor_editors(&mut self, syntax: SyntaxColors, cx: &mut Context<Self>) {
         self.editors.syntax = syntax;
+        let palette = self.editor_palette();
         for attached in &self.editors.attached {
             attached.view.update(cx, |view, cx| {
-                view.set_colors(self.palette.clone(), syntax, self.colors.clone(), cx);
+                view.set_colors(palette.clone(), syntax, self.colors.clone(), cx);
             });
         }
+    }
+
+    /// The editor panes' palette: the window theme's colours with none of `terminal_colors`, which colours the
+    /// terminal panes only. Editor colours follow the window theme (docs/config.md, "Editor colours"), so a
+    /// terminal colour scheme never reaches an editor's background, selection, caret or find marks. The theme is
+    /// resolved as [`MainWindow::apply_theme`] does; while it cannot be (the window shows why), the last palette
+    /// worked out stays.
+    fn editor_palette(&mut self) -> Palette {
+        let resolved = self.settings.config().cloned().and_then(|mut config| {
+            self.overrides.apply(&mut config);
+            let named = self.settings.keys_set();
+            let is_set = |name: &str| named.iter().any(|set| set == name);
+            let theme = window_theme(
+                &config,
+                &is_set,
+                &self.themes,
+                self.theme_preview.as_deref(),
+            )
+            .ok()?;
+            config.terminal_colors = Default::default();
+            Some(Palette::from_config(&config, &theme))
+        });
+        if let Some(palette) = resolved {
+            self.editors.palette = Some(palette);
+        }
+        self.editors
+            .palette
+            .clone()
+            .unwrap_or_else(|| self.palette.clone())
     }
 
     /// Opens a file in a lasting tab of the editor pane beside the focused terminal pane and gives it the keyboard.
@@ -239,12 +275,13 @@ impl MainWindow {
             cx.notify();
             return;
         }
+        let palette = self.editor_palette();
         let setup = EditorSetup {
             path: Path::new(path).to_path_buf(),
             editor,
             preview: opening.preview,
             lsp: Rc::clone(&self.editors.lsp),
-            palette: self.palette.clone(),
+            palette,
             text: self.text.clone(),
             syntax: self.editors.syntax,
             colors: self.colors.clone(),
@@ -426,7 +463,13 @@ impl MainWindow {
                             .flex()
                             .size_full()
                             .overflow_hidden()
-                            .bg(colour(self.palette.background))
+                            .bg(colour(
+                                self.editors
+                                    .palette
+                                    .as_ref()
+                                    .unwrap_or(&self.palette)
+                                    .background,
+                            ))
                             .child(attached.view.clone()),
                     )
                     // The landmark measures the pane's box; flush panes have no border, the divider before it does.

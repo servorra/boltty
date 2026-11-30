@@ -530,7 +530,7 @@ fn decode(c: &Controls, bytes: &[u8]) -> Result<Image, &'static str> {
         match info.color_type {
             png::ColorType::Rgba => rgba.extend_from_slice(samples),
             png::ColorType::Rgb => {
-                for p in samples.chunks_exact(3) {
+                for p in samples.as_chunks::<3>().0 {
                     rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
                 }
             }
@@ -540,7 +540,7 @@ fn decode(c: &Controls, bytes: &[u8]) -> Result<Image, &'static str> {
                 }
             }
             png::ColorType::GrayscaleAlpha => {
-                for p in samples.chunks_exact(2) {
+                for p in samples.as_chunks::<2>().0 {
                     rgba.extend_from_slice(&[p[0], p[0], p[0], p[1]]);
                 }
             }
@@ -562,7 +562,7 @@ fn decode(c: &Controls, bytes: &[u8]) -> Result<Image, &'static str> {
             bytes.to_vec()
         } else {
             let mut rgba = Vec::with_capacity(size);
-            for p in bytes.chunks_exact(3) {
+            for p in bytes.as_chunks::<3>().0 {
                 rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
             }
             rgba

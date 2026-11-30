@@ -29,7 +29,7 @@ pub fn scan_palettes()->Vec<(String,serde_json::Value)>{
         let mut section="";let mut name=None;
         for line in text.lines().map(str::trim){
             if line.starts_with('[') && line.ends_with(']'){section=&line[1..line.len()-1];continue;}
-            if section=="Palette"{if let Some(v)=line.strip_prefix("Name="){name=Some(v.trim().to_owned());}}
+            if section=="Palette"&& let Some(v)=line.strip_prefix("Name="){name=Some(v.trim().to_owned());}
         }
         let name=name.filter(|n|!n.is_empty()).unwrap_or_else(||path.file_stem().map(|s|s.to_string_lossy().into_owned()).unwrap_or_default());
         out.push((name.chars().filter(|c|!c.is_control()).take(80).collect(),value));
@@ -115,6 +115,7 @@ pub(super) fn layout_group(p:&mut Paint<'_>,g0:&Geometry,t:&Theme,cfg:&Config,hi
 
 /// One picker row (mockup .th): name, and a chip of the theme's background with four dots
 /// in its ansi 1, 2, 4, 3 (red, green, blue, yellow).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn theme_row(p:&mut Paint<'_>,rect:PixelRect,t:&Theme,name:&str,chip_bg:Color,dots:[Color;4],saved:bool,lit:bool,s:f32){
     let c=&t.colors;
     p.shape(rect,8.0*s,c.card,Some(c.border));

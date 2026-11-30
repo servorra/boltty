@@ -1,7 +1,7 @@
 //! Appearance: the window's panels and blocks, theme, text and opacity. Where the tabs and the side panels sit is
 //! General's Layout group.
 
-use boltty_state::config::{BlockStyle, CommandInput};
+use boltty_state::config::{BlockStyle, CommandInput, LineStyle};
 use serde_json::json;
 
 use crate::{
@@ -55,6 +55,32 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         // Spelled "show" and "hide" in the file.
         &[("Show", json!("show")), ("Hide", json!("hide"))],
         &json!(if config.status_line { "show" } else { "hide" }),
+    ));
+    // The planted `files-row-offers-cards` fault offers the Files tree the side tabs' styles.
+    let files_styles = if context.faults.files_row_offers_cards() {
+        LineStyle::SIDE_TABS
+    } else {
+        LineStyle::FILES_TREE
+    };
+    let styles = |offered: &[LineStyle]| {
+        offered
+            .iter()
+            .map(|style| (style.label(), json!(style.name())))
+            .collect::<Vec<_>>()
+    };
+    rows.push(Row::segments(
+        "side_tab_lines",
+        "Side tab lines",
+        "How the side tabs draw projects, tabs and panes. L steps through them while the side tabs have the keyboard.",
+        &styles(LineStyle::SIDE_TABS),
+        &json!(config.side_tab_lines.name()),
+    ));
+    rows.push(Row::segments(
+        "files_tree_lines",
+        "Files tree lines",
+        "How the tools panel's Files tree draws its folders. L steps through them while the tree has the keyboard.",
+        &styles(files_styles),
+        &json!(config.files_tree_lines.name()),
     ));
     rows.extend([
         Row::stepper(

@@ -1,7 +1,7 @@
 //! Cell-based controls drawn by the existing terminal renderer.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use boltty_api::Client;
-use boltty_core::{TerminalSnapshot, platform::Clipboard};
+use boltty_core::platform::Clipboard;
 use serde_json::{Value, json};
 use winit::keyboard::{Key, NamedKey};
 
@@ -140,9 +140,6 @@ impl Panels {
         Some(PanelState { id: "palette".into(), rect, title: "Command palette · ↑ ↓ Enter · Esc".into(), lines,
             snapshot: None, underlines: Vec::new(), opacity: 1.0, rise_px: 0.0 })
     }
-    pub fn width(&self, cols: usize) -> usize {
-        if self.visible && cols >= 64 { 32 } else { 0 }
-    }
     fn call(engine: &Client, action: &str, args: &Value) -> Result<Value, String> {
         engine
             .palette_action(action, args, true)
@@ -268,11 +265,10 @@ impl Panels {
         self.preedit.clear();
     }
     pub fn text(&mut self, text: &str) {
-        if let Some(prompt) = &mut self.prompt {
-            if prompt.text.len().saturating_add(text.len()) <= 8192 {
+        if let Some(prompt) = &mut self.prompt
+            && prompt.text.len().saturating_add(text.len()) <= 8192 {
                 prompt.text.push_str(text);
             }
-        }
     }
     pub fn preedit(&mut self, text: &str) {
         self.preedit = text.chars().take(128).collect();
@@ -318,11 +314,10 @@ impl Panels {
                     self.report(result);
                 }
                 _ if !composing => {
-                    if let Some(text) = text {
-                        if !text.chars().any(char::is_control) {
+                    if let Some(text) = text
+                        && !text.chars().any(char::is_control) {
                             self.text(text);
                         }
-                    }
                 }
                 _ => {}
             }
@@ -470,108 +465,5 @@ impl Panels {
                 }
             }
         }
-    }
-    pub fn draw(&mut self, frame: &mut TerminalSnapshot, width: usize) {
-        self.rebuild_lines();
-        if width > 0 {
-            let col = frame.cols - width;
-            for (row, (text, _)) in self
-                .lines
-                .iter()
-                .skip(self.scroll)
-                .take(frame.rows.saturating_sub(2))
-                .enumerate()
-            {
-                paint(frame, row + 1, col, width, text, false);
-            }
-            paint(frame, frame.rows - 1, col, width, &self.message, true);
-        }
-        if self.open {
-            // Images are not allowed to paint over the modal input surface.
-            frame.images.clear();
-            frame.cursor = None;
-            let target = format!(
-                "Target {} / block {} / task {}",
-                self.tab,
-                self.view["selection"]["block_id"]
-                    .as_str()
-                    .unwrap_or("none"),
-                self.task.as_deref().unwrap_or("none")
-            );
-            paint(frame, 0, 0, frame.cols, &target, true);
-            paint(
-                frame,
-                1,
-                0,
-                frame.cols,
-                "Palette: Up/Down, Enter; Escape cancels",
-                true,
-            );
-            if let Some(prompt) = &self.prompt {
-                paint(
-                    frame,
-                    2,
-                    0,
-                    frame.cols,
-                    if prompt.action == "rerun" {
-                        "Rerun NEW terminal: edit JSON argv + absolute cwd; Enter confirms"
-                    } else {
-                        "Send label (queues only); Enter confirms"
-                    },
-                    true,
-                );
-                // Show the end of a long editable prompt, not an unbounded snapshot.
-                let tail: String = prompt
-                    .text
-                    .chars()
-                    .rev()
-                    .take(frame.cols.saturating_sub(1))
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect();
-                paint(frame, 3, 0, frame.cols, &format!("{tail}_"), true);
-                paint(frame, 4, 0, frame.cols, &self.preedit, true);
-            } else {
-                for (i, action) in ACTIONS.iter().enumerate() {
-                    paint(
-                        frame,
-                        i + 2,
-                        0,
-                        frame.cols,
-                        &format!("{} {action}", if i == self.choice { ">" } else { " " }),
-                        i == self.choice,
-                    );
-                }
-            }
-            paint(frame, frame.rows - 1, 0, frame.cols, &self.message, true);
-        }
-    }
-}
-fn paint(
-    frame: &mut TerminalSnapshot,
-    row: usize,
-    col: usize,
-    width: usize,
-    text: &str,
-    selected: bool,
-) {
-    if row >= frame.rows {
-        return;
-    }
-    let mut chars = text.chars();
-    for x in col..(col + width).min(frame.cols) {
-        let cell = &mut frame.cells[row * frame.cols + x];
-        cell.ch = chars
-            .next()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .unwrap_or(' ');
-        cell.bg = if selected {
-            [50, 80, 120]
-        } else {
-            [35, 40, 48]
-        };
-        cell.fg = [235, 235, 235];
-        cell.color_source = None;
     }
 }

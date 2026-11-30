@@ -1,4 +1,4 @@
-# Post-AI server and runtime wiring
+# AI features off: server and runtime wiring
 
 Gate: `scripts/gate-m12-postai.sh` (headless; no GPU or full regression suite).
 Run first with `BOLTTY_POSTAI_FAULT=1`: the gate turns the policy back off before
@@ -6,7 +6,7 @@ an agent hello, which must fail the expected-refusal check.
 
 Expected before running:
 - With config `post_ai: true` or `--post-ai`, agent hello returns permission_denied
-  and exactly `agents are off (Post-AI mode)`. Skipping hello cannot bypass it.
+  and exactly `agents are off (AI features are turned off)` (the wording since 2026-11-29). Skipping hello cannot bypass it.
 - Owners authenticate before hello and can still list/open/close tabs.
 - Enabling through owner RPC cancels a pending 30-second event wait and closes
   an idle agent socket within 2 seconds; existing shells/owner connections stay alive.
@@ -20,7 +20,7 @@ Expected before running:
 Implementation: v4 owner-only `post_ai` takes boolean `enabled` and optional
 boolean `force`; replies with effective `post_ai`. A CLI force lasts until the
 server restarts, including when a window attaches to an existing server. Turning
-ordinary Post-AI off does not restore revoked tab permissions or clear the safety
+AI features on again (without a force) does not restore revoked tab permissions or clear the safety
 latch: the owner can explicitly resume agents and grant tab permissions.
 
 Theme data is held in `App.theme_runtime`; the existing 500 ms settings timer

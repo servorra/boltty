@@ -542,9 +542,8 @@ impl EditorPane {
     }
 
     pub fn draw_with(&mut self, frame: &mut TerminalSnapshot, rect: &Rect, focused: bool, colors: Option<&SyntaxColors>) -> DrawInfo {
-        if focused && !self.was_focused {
-            if let Err(error) = self.refresh() { self.error = Some(error); }
-        }
+        if focused && !self.was_focused
+            && let Err(error) = self.refresh() { self.error = Some(error); }
         self.was_focused = focused;
         let (text_rows, review_rows) = self.geometry(rect);
         // Panes drawn with window colours get a line-number gutter: one blank column, the numbers right-aligned in
@@ -718,9 +717,8 @@ fn review_buttons() -> [(usize, &'static str, &'static str); 6] {
 }
 fn put(frame: &mut TerminalSnapshot, row: usize, col: usize, ch: char, bg: [u8; 3]) {
     if row >= frame.rows || col >= frame.cols { return; }
-    if let Some(index) = row.checked_mul(frame.cols).and_then(|i| i.checked_add(col)) {
-        if let Some(cell) = frame.cells.get_mut(index) { *cell = Cell { ch, fg: [220, 220, 225], bg, color_source: None, style: 0 }; }
-    }
+    if let Some(index) = row.checked_mul(frame.cols).and_then(|i| i.checked_add(col))
+        && let Some(cell) = frame.cells.get_mut(index) { *cell = Cell { ch, fg: [220, 220, 225], bg, color_source: None, style: 0 }; }
 }
 /// Give one source cell its token colour; comments are italic (block and box glyphs stay upright).
 fn tint(frame: &mut TerminalSnapshot, row: usize, col: usize, fg: [u8; 3], token: Token) {

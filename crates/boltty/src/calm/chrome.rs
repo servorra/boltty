@@ -40,10 +40,12 @@ fn spaced_width(p:&mut Paint,text:&str,px:f32,weight:u16,extra:f32)->f32{
     let space=p.width(" ",px,weight)+extra*p.scale;
     text.split(' ').map(|w|p.width(w,px,weight)).sum::<f32>()+space*(text.split(' ').count()-1) as f32
 }
+#[allow(clippy::too_many_arguments)]
 fn spaced_by(p:&mut Paint,x:f32,y:f32,h:f32,text:&str,px:f32,color:Color,weight:u16,extra:f32){
     let space=p.width(" ",px,weight)+extra*p.scale;let mut x=x;
     for word in text.split(' '){let w=p.width(word,px,weight);p.text(r(x,y,w+0.5,h),word,px,color,weight,false);x+=w+space;}
 }
+#[allow(clippy::too_many_arguments)]
 fn spaced(p:&mut Paint,x:f32,y:f32,h:f32,text:&str,px:f32,color:Color,weight:u16){
     let space=p.width(" ",px,weight)+2.0*p.scale;let mut x=x;
     for word in text.split(' '){let w=p.width(word,px,weight);p.text(r(x,y,w+0.5,h),word,px,color,weight,false);x+=w+space;}
@@ -195,7 +197,7 @@ pub(super) fn tools_panel(p:&mut Paint,layout:&Layout,state:&LookState){
             // Tool tabs 32 px tall (R1: controls at least 32), radius 8, labels 14 px.
             let seg=r(inner.x+8.0*s+i as f32*(seg_w+gap),(foot_y+8.0*s).round(),seg_w,(32.0*s).round());let on=state.tool==Some(*tool);
             if on{p.shape(seg,8.0*s,c.muted,None);}else if hovered(p,seg){p.shape(seg,8.0*s,blend(c.sidebar,c.muted,0.6),None);}
-            let label=tool.label();let tw=p.width(label,14.0*s,on.then_some(500).unwrap_or(400));
+            let label=tool.label();let tw=p.width(label,14.0*s,if on { 500 } else { 400 });
             p.text(r(seg.x+(seg.w-tw)/2.0,seg.y,tw+0.5,seg.h),label,14.0*s,if on{c.foreground}else{c.muted_foreground},if on{500}else{400},false);
             p.hit(seg,HitAction::Tool(*tool));
         }
@@ -231,7 +233,7 @@ fn files(p:&mut Paint,body:PixelRect,state:&LookState,faint:Color){
         if hovered(p,rect){p.shape(rect,6.0*s,if p.pressed{c.pressed}else{c.muted},None);}
         let indent=row.depth as f32*12.0*s;
         if row.dir{chevron(p,rect.x+6.0*s+indent,rect.y+10.5*s,row.open,faint);}
-        let tx=rect.x+6.0*s+indent+if row.dir{14.0*s}else{14.0*s};
+        let tx=rect.x+6.0*s+indent+14.0*s;
         p.text(r(tx,rect.y,(rect.x+rect.w-6.0*s-tx).max(0.0),rect.h),&row.name,14.0*s,if row.dir{c.foreground}else{c.muted_foreground},400,false);
         p.hit(rect,if row.dir{HitAction::TreeToggle(row.path.clone())}else{HitAction::OpenPath(row.path.clone())});
         y+=29.0*s;
@@ -332,7 +334,7 @@ pub(super) fn quiet_blocks(p:&mut Paint,layout:&Layout,pane:&look::PaneLayout,da
             // the chips' dim colour.
             if !cwd.is_empty(){left.push((cwd.clone(),if breath.is_some(){faint}else{c.muted_foreground},true));}
             if !time.is_empty(){left.push((time.clone(),faint,false));}
-            running_s=*running;
+            running_s = *running;
         }
         if let Some(n)=running_s.filter(|_|block.running){right.push((format!("running {n} s"),c.ok,true));}
         if failed{right.push((format!("exit {}",block.exit_code.unwrap_or(1)),c.err,false));}

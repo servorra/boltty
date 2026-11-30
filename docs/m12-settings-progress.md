@@ -3,7 +3,7 @@
 General, Appearance, Terminal, Agents and Keys use the new 780×600 frame.
 Open it from the sidebar or Ctrl+comma. No legacy Settings fallback exists.
 
-- General applies Post-AI server policy and hides agent UI. Pane A becomes
+- General's AI features switch, turned off, applies the server policy and hides agent UI. Pane A becomes
   (268,76,952,326), with 116 columns; normal mode returns it to 81 columns.
 - Appearance selects themes, edits/resets colours, and saves/exports/imports through
   ThemeStore. Built-ins remain unchanged; exported/imported bytes are preserved.
@@ -11,7 +11,7 @@ Open it from the sidebar or Ctrl+comma. No legacy Settings fallback exists.
 - Agents displays masking and named pane permissions. Stop revokes access and
   blocks new agents. Resume does not silently restore pane permissions.
 - Keys lists only available shortcuts in key chips. Agents and agent shortcuts
-  disappear in Post-AI. Long pages support the wheel and Page Up/Down.
+  disappear with AI features off. Long pages support the wheel and Page Up/Down.
 
 ## Checks
 

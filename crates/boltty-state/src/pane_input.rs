@@ -71,6 +71,9 @@ pub struct PaneInput {
 /// One character of the text as drawn: the character, its bash colour role, and whether it is selected.
 pub type Shown = (char, Tok, bool);
 
+/// The completion list as drawn: its items (shown text and kind), the highlighted one, and the column of the word.
+pub type PopupView = (Vec<(String, &'static str)>, usize, usize);
+
 /// The input as the window draws it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
@@ -81,7 +84,7 @@ pub struct View {
     pub ghost: String,
     pub notice: Option<String>,
     /// The completion list's items (shown text and kind), the highlighted one, and the column of the word.
-    pub popup: Option<(Vec<(String, &'static str)>, usize, usize)>,
+    pub popup: Option<PopupView>,
 }
 
 /// Why a pane's input steps aside now, from the prompt state the server sends with each snapshot (`prompt` of the

@@ -43,8 +43,8 @@ Expected results, fixed before the run (seconds are the longest wait):
                   last hook answered: neither the bar showing nor a click types anything into the pane. Then, as
                   the control that the log works, one byte "z" sent to the pane (owner API input) reaches it
                   within 2 s.
-  F4 Post-AI      Post-AI mode switched on in Settings (Ctrl+, then a click on the switch "Post-AI mode", then
-                  Escape): within 2 s no agent-strip shows; a hook call with --timeout 10 answers "ask", exit 0,
+  F4 Post-AI      Post-AI mode switched on in Settings (Ctrl+, then a click on the switch "AI features", on by
+                  default, so the click turns AI off; Marc renamed the switch on 2026-11-29; then Escape): within 2 s no agent-strip shows; a hook call with --timeout 10 answers "ask", exit 0,
                   within 3 s of starting, and while it runs (sampled every 0.1 s) no agent-question landmark shows
                   and no question control is listed.
   F5 strip height the agent-strip is 40 logical px high, as the Blocks view's (B1) and the mockup's (its 40 px box
@@ -108,6 +108,7 @@ class ScaledWindow(SideWindow):
     def __init__(self, scale, work, app, fault=None, keep=False, config_file=None):
         self.extra_env = {"GPUI_X11_SCALE_FACTOR": f"{scale:g}"}
         self.config_file = config_file
+        self.screen_size = None  # SideWindow._start reads it; the default screen is the window's size plus 200
         RealWindow.__init__(self, scale, work, app, {}, fault, keep)
 
 
@@ -380,14 +381,14 @@ def post_ai_on(win):
             (
                 c
                 for c in (win.screen("settings") or {}).get("controls", [])
-                if c.get("kind") == "switch" and c.get("label") == "Post-AI mode"
+                if c.get("kind") == "switch" and c.get("label") == "AI features"
             ),
             None,
         ),
         2,
     )
     if not switch:
-        raise Fail("Ctrl+, showed no switch 'Post-AI mode' within 2 s")
+        raise Fail("Ctrl+, showed no switch 'AI features' within 2 s")
     win.click_box(switch["box"])
     win.away()
     time.sleep(0.5)

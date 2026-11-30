@@ -177,6 +177,22 @@ impl Policy {
         })
     }
 }
+
+impl Drop for Policy {
+    fn drop(&mut self) {
+        for (_, value) in self
+            .environment
+            .iter_mut()
+            .chain(self.extra.get_mut().unwrap().iter_mut())
+        {
+            // Best effort for the captured copy; matcher storage wipes itself.
+            let mut bytes = std::mem::take(value).into_bytes();
+            bytes.fill(0);
+            std::hint::black_box(&bytes);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,20 +263,5 @@ mod tests {
         // The reads overlapped the flood, and the secret was on screen, masked, in at least the last one.
         assert!(reads > 1, "only {reads} read during the flood");
         assert!(masked_seen > 0, "no read showed the secret's line masked");
-    }
-}
-
-impl Drop for Policy {
-    fn drop(&mut self) {
-        for (_, value) in self
-            .environment
-            .iter_mut()
-            .chain(self.extra.get_mut().unwrap().iter_mut())
-        {
-            // Best effort for the captured copy; matcher storage wipes itself.
-            let mut bytes = std::mem::take(value).into_bytes();
-            bytes.fill(0);
-            std::hint::black_box(&bytes);
-        }
     }
 }

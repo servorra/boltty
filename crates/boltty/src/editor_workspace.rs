@@ -154,25 +154,6 @@ impl EditorWorkspace {
         }
         Ok(())
     }
-    pub fn draw(&mut self, frame: &mut TerminalSnapshot, root: Rect) {
-        self.views.clear();
-        for (id, rect) in self.layout.rectangles(root) {
-            if let Some(pane) = self.panes.get_mut(&id) {
-                let info = pane.draw(frame, &rect, self.focus == id && self.prompt.is_none());
-                self.views.insert(id, (rect, info));
-            }
-        }
-        if let Some(prompt) = &self.prompt {
-            frame.images.clear();
-            frame.cursor = None;
-            let label = if prompt.import { "Load changes JSON path" } else { "Open local file path[:line[:col]]" };
-            let title = format!("{label} — Enter confirms; Escape cancels — target {}", prompt.target);
-            let tail: String = prompt.text.chars().rev().take(frame.cols.saturating_sub(1)).collect::<Vec<_>>().into_iter().rev().collect();
-            for (row, text) in [title, format!("{tail}_"), self.preedit.clone()].iter().enumerate() {
-                paint(frame, row, text);
-            }
-        }
-    }
 }
 fn parse_location(text: &str) -> Result<(PathBuf, usize, usize), String> {
     if text.is_empty() { return Err("Enter a file path".into()); }
@@ -191,13 +172,4 @@ fn parse_location(text: &str) -> Result<(PathBuf, usize, usize), String> {
     if path.is_empty() { return Err("Enter a file path".into()); }
     let (line, column) = match suffix.as_slice() { [] => (1,1), [line] => (*line,1), [column,line] => (*line,*column), _ => unreachable!() };
     Ok((Path::new(path).to_path_buf(), line, column))
-}
-pub fn paint(frame: &mut TerminalSnapshot, row: usize, text: &str) {
-    if row >= frame.rows { return; }
-    let mut chars = text.chars();
-    for col in 0..frame.cols {
-        let cell = &mut frame.cells[row * frame.cols + col];
-        cell.ch = chars.next().map(|c| if c.is_control() { ' ' } else { c }).unwrap_or(' ');
-        cell.fg = [255,255,255]; cell.bg = [50,60,85]; cell.color_source = None;
-    }
 }

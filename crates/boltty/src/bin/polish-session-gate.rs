@@ -90,11 +90,9 @@ impl Drop for OffscreenWindows {
                 let mut ids: Vec<_> = workspace.groups.iter().flat_map(|g| g.layout.leaves()).collect();
                 // A never-used server exits only after the startup grace; create and close
                 // one private empty tab so cleanup does not leave it running.
-                if ids.is_empty() {
-                    if let Ok(tab) = client.request("open_tab", &json!({}), true) {
-                        if let Some(id) = tab["tab_id"].as_str() { ids.push(id.to_owned()); }
-                    }
-                }
+                if ids.is_empty()
+                    && let Ok(tab) = client.request("open_tab", &json!({}), true)
+                        && let Some(id) = tab["tab_id"].as_str() { ids.push(id.to_owned()); }
                 for id in ids { let _ = client.request("close_tab", &json!({"tab_id":id}), true); }
             }
             drop(client);

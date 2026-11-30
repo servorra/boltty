@@ -29,8 +29,8 @@ use boltty_state::{
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    Keystroke, MouseButton, MouseDownEvent, ParentElement, Render, Styled, Subscription, Task,
-    Window, WindowBackgroundAppearance, canvas, div, px,
+    Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement, Render, Styled,
+    Subscription, Task, Window, WindowBackgroundAppearance, canvas, div, px,
 };
 use serde_json::{Value, json};
 
@@ -50,10 +50,12 @@ mod drag;
 mod editors;
 mod files_git;
 mod find_bar;
+pub(crate) mod first_start;
 mod floating;
 mod font_menu;
 mod give_way;
 mod help_panel;
+mod line_style_menu;
 mod model_menu;
 mod open_file;
 mod pane_focus;
@@ -64,6 +66,7 @@ mod review;
 mod settings_window;
 mod side_panels;
 mod side_tabs;
+mod tab_switcher;
 #[cfg(feature = "test-popover")]
 mod test_popover;
 mod tools;
@@ -107,6 +110,8 @@ struct Status {
     revision: u64,
     /// Each tab's title: the folder of its focused pane, by pane id.
     folders: BTreeMap<String, String>,
+    /// Each pane of a tab with two or more panes: its title, by pane id (the side tabs' pane rows).
+    pane_titles: BTreeMap<String, String>,
     /// The server's uptime as the status line words it, which changes once a minute.
     uptime: String,
     masking_ready: bool,
@@ -131,6 +136,10 @@ pub struct WindowSetup {
     pub kit: Kit,
     pub colors: Colors,
     pub post_ai: bool,
+    /// The first-start card says AI features are on and offers to turn them off (first_start.rs).
+    pub ask_ai: bool,
+    /// Whether the settings file turns AI features off (a file without post_ai counts as off).
+    pub file_ai_off: bool,
     /// The command line's overrides (--post-ai holds the server in Post-AI mode until it restarts), applied over
     /// every config the window reads.
     pub overrides: StartupOverrides,
@@ -161,6 +170,8 @@ pub struct WindowSetup {
     pub layout_file: Option<(PathBuf, PathBuf)>,
     /// The editor panes' token colours, from the interface theme.
     pub syntax: boltty::editor::SyntaxColors,
+    /// The side tabs' and the Files tree's hierarchy lines: their styles and the theme's colours.
+    pub tree_lines: crate::tree_lines::Looks,
     /// The editor's `editor_*` settings and each language's server, for the editor panes' language servers.
     pub editor_settings: boltty_state::editor_config::EditorSettings,
     pub language_servers:
@@ -270,6 +281,10 @@ pub struct MainWindow {
     open_file: Option<open_file::OpenFilePrompt>,
     /// About Boltty while its dialog is open (about.rs).
     about: Option<about::AboutDialog>,
+    /// The first-start card, while it waits for an answer.
+    first_start: Option<first_start::FirstStart>,
+    /// Whether the settings file turned AI features off when the window last read it.
+    file_ai_off: bool,
     config_file: Option<PathBuf>,
     side: SideTabs,
     /// The open font menu's families, in its order, the setting it writes and the family it shows checked.
@@ -302,33 +317,38 @@ impl MainWindow {
             // The first look runs at once, so the status line, chips and tools are filled in with the window's
             // startup frames rather than a second later, when the window would otherwise be idle.
             loop {
-                let Ok((client, ids, query, inputs, (panes, notify_after, program_notices))) = this
-                    .update_in(cx, |this, window, cx| {
-                        let focused = this.focused_pane(window, cx);
-                        let inputs: Vec<String> = if this.inputs.is_some() {
-                            this.panes.keys().cloned().collect()
-                        } else {
-                            Vec::new()
-                        };
+                let Ok((
+                    client,
+                    (ids, splits),
+                    query,
+                    inputs,
+                    (panes, notify_after, program_notices),
+                )) = this.update_in(cx, |this, window, cx| {
+                    let focused = this.focused_pane(window, cx);
+                    let inputs: Vec<String> = if this.inputs.is_some() {
+                        this.panes.keys().cloned().collect()
+                    } else {
+                        Vec::new()
+                    };
+                    (
+                        this.client.clone(),
+                        (this.tab_focuses(), this.split_leaves()),
+                        this.tools_query(focused),
+                        inputs,
                         (
-                            this.client.clone(),
-                            this.tab_focuses(),
-                            this.tools_query(focused),
-                            inputs,
-                            (
-                                this.panes.keys().cloned().collect::<Vec<_>>(),
-                                this.live.notify_after_seconds,
-                                !this.kit.record().faults().program_notice_ignored(),
-                            ),
-                        )
-                    })
+                            this.panes.keys().cloned().collect::<Vec<_>>(),
+                            this.live.notify_after_seconds,
+                            !this.kit.record().faults().program_notice_ignored(),
+                        ),
+                    )
+                })
                 else {
                     break;
                 };
-                let (status, tracker, finished) = cx
+                let (mut status, tracker, finished) = cx
                     .background_executor()
                     .spawn(async move {
-                        let status = read_status(&client, &ids, &inputs, &query);
+                        let status = read_status(&client, &ids, &splits, &inputs, &query);
                         // Finished commands are read in every pane, shown or not, as today's window does; each
                         // that ran long enough has sent its desktop notice by the time this returns.
                         let finished =
@@ -360,6 +380,8 @@ impl MainWindow {
                         cx.notify();
                     }
                     let moved = status.revision != this.workspace.revision;
+                    // A tab's "needs you" holds across one look that finds its program not waiting (side_tabs.rs).
+                    this.side.steady_needs(&mut status.side);
                     if status != this.status {
                         this.status = status;
                         cx.notify();
@@ -448,7 +470,12 @@ impl MainWindow {
             help: help_panel::HelpPanel::default(),
             agent_tools: AgentTools::new(setup.agent_programs.clone(), setup.agent_pane_access),
             agent_programs: setup.agent_programs.clone(),
-            tools: Tools::new(setup.tools_open, setup.tools, setup.agent_programs),
+            tools: Tools::new(
+                setup.tools_open,
+                setup.tools,
+                setup.agent_programs,
+                setup.tree_lines,
+            ),
             inputs: setup
                 .command_input
                 .then(|| SharedInput::new(&setup.line_input_programs)),
@@ -469,6 +496,8 @@ impl MainWindow {
             agent_cards: agent_cards::AgentCards::default(),
             open_file: None,
             about: None,
+            first_start: None,
+            file_ai_off: setup.file_ai_off,
             sides: side_panels::Sides {
                 tabs: setup.side_tabs_side,
                 tools: setup.tools_panel_side,
@@ -488,6 +517,10 @@ impl MainWindow {
             _activation: cx.observe_window_activation(window, |_, _, cx| cx.notify()),
             agent_tabs: agent_tabs::AgentTabs::start(window, cx),
         };
+        if setup.ask_ai {
+            let faults = this.kit.record().faults();
+            this.first_start = Some(first_start::FirstStart::open(faults, window, cx));
+        }
         this.after_change(window, cx);
         if setup.opens_with >= 2 {
             // After the first frame, so the new pane is sized from the measured one.
@@ -916,8 +949,11 @@ impl MainWindow {
 
     /// A window-wide shortcut from boltty-state's table, if this window handles it; the rest go to the pane.
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // The About dialog, then the Open file prompt, take every key while open.
-        if self.about_key(event, window, cx) || self.open_file_key(event, window, cx) {
+        // The first-start card, the About dialog, then the Open file prompt, take every key while open.
+        if self.first_start_key(event, window, cx)
+            || self.about_key(event, window, cx)
+            || self.open_file_key(event, window, cx)
+        {
             cx.stop_propagation();
             return;
         }
@@ -1351,9 +1387,14 @@ impl MainWindow {
     fn frame_end(&mut self) -> AnyElement {
         let started = self.draw_started.take();
         let trace = Rc::clone(&self.trace);
+        // The planted fault `slow-paint`: the paint takes this much longer, before its end is logged.
+        let slow = self.kit.record().faults().slow_paint();
         canvas(
             |_, _, _| (),
             move |_, (), _, _| {
+                if slow {
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                }
                 let mut trace = trace.borrow_mut();
                 if let Some(started) = started {
                     trace.drawn(started.elapsed().as_micros());
@@ -1393,6 +1434,12 @@ impl Render for MainWindow {
             .font_family(interface_font())
             .text_color(paint(self.colors.foreground, 1.0))
             .capture_key_down(cx.listener(Self::shortcut))
+            // The side tabs' numbers show while Ctrl is held.
+            .on_modifiers_changed(
+                cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
+                    this.side_modifiers(event.modifiers.control, window, cx);
+                }),
+            )
             .child(title_bar)
             .child(self.hairline(Axis::Rows, scale))
             .child(body)
@@ -1401,6 +1448,7 @@ impl Render for MainWindow {
             .children(self.open_file_layer(window, cx))
             .children(self.settings_layer(window, cx))
             .children(self.about_layer(window, cx))
+            .children(self.first_start_layer(window, cx))
             .children(self.floating_layer(window, cx))
             .child(crate::popover::shadow_warmup())
             .child(Self::drag_listener(cx))
@@ -1463,6 +1511,7 @@ pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
 fn read_status(
     client: &Client,
     focuses: &[String],
+    splits: &[String],
     inputs: &[String],
     query: &ToolsQuery,
 ) -> Status {
@@ -1473,7 +1522,7 @@ fn read_status(
         .map_or(0, |workspace| workspace.revision);
     // One terminal_info per pane, shared by the tab titles, the chips and the side tabs.
     let mut infos: BTreeMap<String, Value> = BTreeMap::new();
-    for id in focuses.iter().chain(inputs) {
+    for id in focuses.iter().chain(splits).chain(inputs) {
         if !infos.contains_key(id)
             && let Ok(info) =
                 request_log::exchange(client, 3, "terminal_info", &json!({"tab_id": id}))
@@ -1501,9 +1550,23 @@ fn read_status(
             )
         })
         .collect();
+    // Each pane of a split tab by its own title (OSC 0 or 2), or else its folder's name, for the side tabs' pane rows.
+    let pane_titles = splits
+        .iter()
+        .filter_map(|id| {
+            let info = infos.get(id)?;
+            let title = info["title"]
+                .as_str()
+                .filter(|title| !title.is_empty())
+                .map(str::to_owned)
+                .or_else(|| folder_name(info["cwd"].as_str()?))?;
+            Some((id.clone(), escape(&title)))
+        })
+        .collect();
     Status {
         revision,
         folders,
+        pane_titles,
         uptime: boltty::calm::uptime_label(look["uptime_ms"].as_u64().unwrap_or(0) / 1000),
         masking_ready: look["masking_ready"].as_bool().unwrap_or(false),
         agents: look["agents"].as_array().map_or(0, Vec::len),

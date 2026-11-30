@@ -18,6 +18,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # scripts/, the harnesses' shared helpers
+from boltty_config_xml import with_ai_choice
 from boltty_gate_app import clean_up_on_exit, closed, render_env, start_xvfb, stop_processes, window_servers
 
 LOGICAL_W, LOGICAL_H = 1200, 800
@@ -147,7 +148,9 @@ class RealWindow:
         if self.fault:
             env["BOLTTY_CONTROL_FAULT"] = self.fault
         config = self.work / "config.json"
-        config.write_text(json.dumps(self.config), encoding="utf-8")
+        # Every window gets an explicit AI features choice (AI on) unless the gate looks at the first-start card.
+        settings = self.config if getattr(self, "ask_ai", False) else with_ai_choice(self.config)
+        config.write_text(json.dumps(settings), encoding="utf-8")
         self.config_path = (
             config  # the file the window edits: the Settings round trip reads it
         )

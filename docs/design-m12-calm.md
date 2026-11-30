@@ -1,4 +1,4 @@
-# M12: the calm look, themes, Post-AI mode
+# M12: the calm look, themes, AI features off
 
 Marc rejected v0.6.1's look on 2026-11-04: buttons did not click, some text was too small, and it felt "odd". The
 terminal was sluggish: the window redrew nonstop (fixed on branch m11-idle). He then chose a web-style component kit's structure and
@@ -86,18 +86,18 @@ A theme is a JSON file. Built-in themes ship inside the binary; user themes live
 - **Contrast:** every built-in theme's text colours keep 4.5:1 or more on their surfaces (WCAG AA), checked by the
   gate. AI Bedazzled is exempt only where its cliché needs it, and the gate lists those tokens.
 
-## Post-AI mode
+## AI features off
 
-A plain terminal with tabs and splits, for purists. Settings > General > "Post-AI mode": "A plain terminal with
-tabs and splits. No agents, no AI features. For coding and AI purists." Config `post_ai: true`, or start with
-`boltty --post-ai`.
+A plain terminal with tabs and splits, for purists. Settings > General > "AI features", turned off (renamed on
+2026-11-29; on by default, with a card about them at first start): "Agents, Ask and the help panel. Off gives a plain terminal with tabs and splits."
+Config `post_ai: true`, or start with `boltty --post-ai`.
 
 - **Gone:**
   - the Agents group and the right column;
   - agent badges, access switches, Take over, Ask agent, compose to an agent, and the pending-change review;
   - the MCP server.
 - **Agents are refused at the door.** The server rejects every agent `hello` with the error
-  `agents are off (Post-AI mode)`, and `boltty mcp` exits with status 2 and the same message.
+  `agents are off (AI features are turned off)`, and `boltty mcp` exits with status 2 and the same message.
 - **Kept:**
   - tabs, splits, panes and command cards (shell integration, without Ask agent);
   - search, the palette, Settings, the editor and themes;
@@ -235,9 +235,9 @@ column are shown. Every expected value below was worked out from the numbers abo
     - The Catppuccin colours equal upstream palette.json, version pinned in the gate.
     - Every text colour of every built-in theme except AI Bedazzled and Unicorn Vomit is at least 4.5:1 on its surface.
     - Save as new, then export, then import gives an identical file.
-11. **Post-AI mode.**
+11. **AI features off.**
     - `post_ai: true` lays out with no right column: pane A = (268, 76, 952, 326), 116 columns.
-    - An agent hello is refused with `agents are off (Post-AI mode)`.
+    - An agent hello is refused with `agents are off (AI features are turned off)`.
     - `boltty mcp` exits 2 with that message.
     - The owner API still works.
 12. **Planted faults:**
@@ -262,7 +262,7 @@ release v1.9.1), plus OFL-Geist.txt. Marc approved Geist on 2026-11-04.
 - **boltty-editor:**
   - the app: layout, every component exactly as on the sheets, the sidebar and its data, the top bar, the right
     column;
-  - Post-AI mode, and pointer routing for every control;
+  - AI features off, and pointer routing for every control;
   - docs;
   - built on m11-idle, the redraw fix.
 - **boltty-build:**

@@ -53,7 +53,8 @@ Interface fixed by this gate.
              Window colours also has a "Reset" button that removes that token's override.
   Every change is written to config.xml within 3 s and applied at once in the same window process (no restart);
   a row whose setting takes effect later says so ("applies to new panes" / "after restart").
-    General     Post-AI mode (switch, post_ai), Restore layout (switch, restore_layout), Robot greeting (switch,
+    General     Post-AI mode (switch, post_ai; on boltty-gpui "AI features", on by default, shown as the opposite of
+                post_ai: Marc renamed it on 2026-11-29), Restore layout (switch, restore_layout), Robot greeting (switch,
                 startup_animation), Animations (switch, animations), Notify after (field, notify_after_seconds),
                 Columns (field, columns), Rows (field, rows)
     Appearance  Follow the system On | Off and the theme lists of the Q1 gate (theme, theme_dark, theme_light), the
@@ -134,7 +135,7 @@ Expected results, fixed before the work.
                at most 0.9 x the rows; Window colours: the accent swatch (#b8327a) set to #3a7bd5 gives colors
                {accent #3a7bd5, err #d2462c} and a #3a7bd5 swatch on screen; Reset on the err swatch's row gives
                colors {accent #3a7bd5}; Opacity 1 -> 0.85 (last, so no pixel check above sees the alpha).
-     General   post_ai true (last: Post-AI mode turns agents off).
+     General   post_ai true (last: the switch turns agents off; on boltty-gpui a click on "AI features").
      The window process is the same one from S0 to here.
   X1 the final config.xml: root <boltty version="1">, exactly the 37 keys, each equal to EXPECT (the values above),
      no font_size_pt and no rails; tools children all <tool>, agents children <agent> with exactly <name> and
@@ -691,7 +692,10 @@ def settings_story():
         appearance_page(win)
         open_settings(win, 'S1 General')
         page(win, 'General')
-        switch(win, 'Post-AI mode', 'post_ai', True, 'S1 General')
+        # boltty-gpui calls the switch "AI features" and it is on by default, so the click turns AI off and writes
+        # post_ai true as before (Marc renamed it on 2026-11-29); the legacy window keeps "Post-AI mode".
+        gpui = t2.gate_app.override() is not None
+        switch(win, 'AI features' if gpui else 'Post-AI mode', 'post_ai', True, 'S1 General')
         print('ok: S1 every key set through Settings, saved and applied')
         got = final_check(win.config, want, 'X1')
         print('ok: X1 the final config.xml holds the 37 keys')

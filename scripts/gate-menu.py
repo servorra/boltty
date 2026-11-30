@@ -200,10 +200,11 @@ def screen_rows(win):
 
 
 def find_cell(win, text):
+    """The 1-based (column, row) of `text` on the pane's screen; None while it is not there, so until() asks again."""
     for i, line in enumerate(screen_rows(win)):
         if text in line:
             return line.index(text) + 1, i + 1
-    raise Fail(f'"{text}" on screen')
+    return None
 
 
 def bar_text(win, p):
@@ -342,7 +343,10 @@ def block_story(win, p):
 
 
 def reset_story(win, p):
-    win.type("clear; printf 'reset%s\\n\\033[?1000;1006h' word\n")
+    # Entered with the Return key, as a person does: after K13's shell marks boltty-gpui's command input takes the keys,
+    # and a newline inside `xdotool type` does not send its line.
+    win.type("clear; printf 'reset%s\\n\\033[?1000;1006h' word")
+    win.key('Return')
     col, row = until(lambda: find_cell(win, 'resetword'), 'K14 word printed')
     time.sleep(.5)
     if FAULT != 'reset':

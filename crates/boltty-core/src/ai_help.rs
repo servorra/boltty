@@ -9,8 +9,8 @@
 use super::*;
 use boltty_model as model;
 
-/// Post-AI mode's refusal.
-const POST_AI: &str = "ai help is off (Post-AI mode)";
+/// The refusal while AI features are turned off (post_ai).
+const POST_AI: &str = "ai help is off (AI features are turned off)";
 const NO_KEY_HERE: &str = "No key is stored for this endpoint: enter it again in Settings > AI help";
 const NO_KEYRING: &str = "No keyring: Boltty keeps keys in the system keyring. Install and start a Secret Service \
      (GNOME Keyring or KeePassXC), then enter the key again";
@@ -215,7 +215,7 @@ fn plain_text(output: &str) -> String {
             c => out.push(c),
         }
     }
-    let trimmed = out.trim_end_matches(|c: char| c == '\n' || c == ' ' || c == '\t');
+    let trimmed = out.trim_end_matches(['\n', ' ', '\t']);
     trimmed.to_owned()
 }
 

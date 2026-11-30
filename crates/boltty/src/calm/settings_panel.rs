@@ -12,6 +12,8 @@ use super::settings_layout::{PickItem,PickKind};
 pub use super::settings_access::PaneAccess;
 use std::path::PathBuf;
 pub enum ThemeAction{Save{slug:String,theme:Theme},Import{path:PathBuf,slug:String},Export{id:String,path:PathBuf}}
+// Theme carries a whole theme, but an Effect is returned once per input event and never stored.
+#[allow(clippy::large_enum_variant)]
 pub enum Effect{None,Changed,Open(PathBuf),Access(String),StopAgents,ResumeAgents,Theme(ThemeAction),
     /// The highlighted theme changed: redraw with its preview (nothing is saved).
     Preview}
@@ -43,7 +45,7 @@ impl SettingsPanel{
     /// The click targets of the last draw, in window pixels (read by the Settings geometry check).
     pub fn hits(&self)->&[Hit]{&self.hits}
     /// Settings opens on General, at the top.
-    pub fn toggle(&mut self){self.open=!self.open;if self.open{self.section=Section::General;self.scroll=0.0;}self.keyboard_focus=false;self.menu=false;self.focus=None;self.slider=None;self.editor=None;self.end_preview();self.palettes=None;self.schemes=Picker::default();}
+    pub fn toggle(&mut self){self.open = !self.open;if self.open{self.section=Section::General;self.scroll=0.0;}self.keyboard_focus=false;self.menu=false;self.focus=None;self.slider=None;self.editor=None;self.end_preview();self.palettes=None;self.schemes=Picker::default();}
     fn end_preview(&mut self){self.highlight=None;self.schemes.highlight=None;self.preview=(None,None);}
     /// The theme or terminal colours shown behind Settings while a picker row is highlighted.
     pub fn preview_theme(&self)->Option<&Theme>{self.preview.0.as_ref()}
@@ -136,7 +138,7 @@ impl SettingsPanel{
         Action::Pick(index)=>self.pick(index),
         Action::Close=>{self.open=false;self.menu=false;Effect::None},
         Action::OpenFile=>Effect::Open(self.store.path().to_owned()),
-        Action::FontMenu=>{self.menu=!self.menu;self.menu_scroll=self.fonts().iter().position(|f|*f==self.effective.font_family).unwrap_or(0).saturating_sub(4);self.focus=None;Effect::None},
+        Action::FontMenu=>{self.menu = !self.menu;self.menu_scroll=self.fonts().iter().position(|f|*f==self.effective.font_family).unwrap_or(0).saturating_sub(4);self.focus=None;Effect::None},
         Action::CellHeight(delta)=>self.save("cell_height_scale",json!((((self.effective.cell_height_scale+delta)*20.0).round()/20.0).clamp(1.0,2.0))),
         Action::Blink(mode)=>self.save("cursor_blink",json!(mode)),
         Action::TerminalColor(key)=>{let t=&self.effective.terminal_colors;let c=self.active_theme.as_ref().map(|t|t.colors.clone());
@@ -235,7 +237,7 @@ impl SettingsPanel{
                 let effect=if adding{self.editor=None;Effect::None}else{self.submit()};
                 if self.editor.is_some(){return effect;}
                 if !matches!(effect,Effect::None){return effect;}
-            }else if let Some(i)=hit{if let Action::Field(index)=self.hits[i].action{if let Some(editor)=&mut self.editor{editor.field(index);}}return Effect::None;}
+            }else if let Some(i)=hit{if let Action::Field(index)=self.hits[i].action&& let Some(editor)=&mut self.editor{editor.field(index);}return Effect::None;}
             else{return Effect::None;}
         }
         if let Some(i)=hit{let action=self.hits[i].action.clone();if self.menu && !matches!(action,Action::FontChoice(_)|Action::FontMenu){self.menu=false;return Effect::None;}
@@ -308,6 +310,7 @@ impl SettingsPanel{
         if self.editor.as_ref().is_none_or(|e|e.inline()){self.scroll=(self.scroll-lines as f32*48.0).clamp(0.0,self.max_scroll);self.focus=None;}}
     pub fn ime_position(&self)->Option<[f32;2]>{None}
     pub fn animation_deadline(&self)->Option<std::time::Instant>{None}
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self,layout:&Layout,theme:&Theme,config:&Config,access:&[PaneAccess],masking_ready:bool,themes:Option<&ThemeStore>,system_light:bool,pointer:(f64,f64),pressed:bool,measure:&mut dyn FnMut(&TextRun)->TextMetrics)->Vec<Layer>{
         if !self.open{return vec![];}self.effective=config.clone();self.active_theme=Some(theme.clone());self.system_light=system_light;
         let top=layout.top_bar.y+layout.top_bar.h;
@@ -385,14 +388,14 @@ impl SettingsPanel{
         }
         // The Colour scheme search field and rows draw their own focus (one ring on the field while it
         // takes the keys, a filled row while Up/Down preview it), so they never look selected twice.
-        if self.keyboard_focus{if let Some(hit)=self.focus.and_then(|i|frame.hits.get(i)).filter(|h|!matches!(h.action,Action::SchemeSearch|Action::SchemeRow(_))){
+        if self.keyboard_focus&& let Some(hit)=self.focus.and_then(|i|frame.hits.get(i)).filter(|h|!matches!(h.action,Action::SchemeSearch|Action::SchemeRow(_))){
             let mut rect=hit.rect;
             if matches!(hit.action,Action::Toggle(..)|Action::Access(_)) && rect.h>=60.0*s{
                 rect=PixelRect{x:rect.x+rect.w-32.0*s,y:rect.y+(rect.h-s-18.0*s)/2.0,w:32.0*s,h:18.0*s};
             }
             p.shape(PixelRect{x:rect.x-4.0*s,y:rect.y-4.0*s,w:rect.w+8.0*s,h:rect.h+8.0*s},8.0*s,[0;4],Some(theme.colors.ring));
             if let Some(Layer::Shape(shape))=p.out.scene.layers.last_mut(){shape.border=Some((2.0*s,theme.colors.ring));}
-        }}
+        }
         self.hits=frame.hits;frame.scene.layers.extend(p.out.scene.layers);
         if let Some(editor)=self.editor.as_ref().filter(|e|!e.inline()){let(layers,hits)=editor.draw(layout.window_px,&frame.geometry,theme,self.error.as_deref(),pointer,pressed,measure);frame.scene.layers.extend(layers);self.hits=hits;}
         frame.scene.layers

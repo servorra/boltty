@@ -156,10 +156,10 @@ pub fn selection_read(primary: bool) -> io::Result<Vec<u8>> {
                     Err(_) => return Err(io::Error::other("clipboard capture failed")),
                 }
             }
-            if eof {
-                if let Some(status) = child.try_wait().map_err(|_| io::Error::other("clipboard helper status unavailable"))? {
-                    return if status.success() { Ok(bytes) } else { Err(io::Error::other("clipboard read helper failed")) };
-                }
+            if eof
+                && let Some(status) = child.try_wait().map_err(|_| io::Error::other("clipboard helper status unavailable"))?
+            {
+                return if status.success() { Ok(bytes) } else { Err(io::Error::other("clipboard read helper failed")) };
             }
             thread::sleep(Duration::from_millis(5));
         }
@@ -349,10 +349,10 @@ impl LocalListener {
 }
 impl Drop for LocalListener {
     fn drop(&mut self) {
-        if let Ok(m) = fs::symlink_metadata(&self.path) {
-            if m.dev() == self.dev && m.ino() == self.ino && m.uid() == uid() {
-                let _ = fs::remove_file(&self.path);
-            }
+        if let Ok(m) = fs::symlink_metadata(&self.path)
+            && m.dev() == self.dev && m.ino() == self.ino && m.uid() == uid()
+        {
+            let _ = fs::remove_file(&self.path);
         }
     }
 }
@@ -526,20 +526,15 @@ impl Process {
         {
             let tty = &self.master;
             let group = unsafe { libc::tcgetpgrp(tty.as_raw_fd()) };
-            if group > 1 {
-                if let Ok(identity) = process_identity(group) {
-                    if identity.group == group && identity.session == shell.session
-                        && identity.start >= shell.start
-                    {
-                        if let Some(cwd) = identity_cwd(identity) {
-                            if unsafe { libc::tcgetpgrp(tty.as_raw_fd()) } == group
-                                && process_identity(group).ok() == Some(identity)
-                            {
-                                return Some(cwd);
-                            }
-                        }
-                    }
-                }
+            if group > 1
+                && let Ok(identity) = process_identity(group)
+                && identity.group == group && identity.session == shell.session
+                && identity.start >= shell.start
+                && let Some(cwd) = identity_cwd(identity)
+                && unsafe { libc::tcgetpgrp(tty.as_raw_fd()) } == group
+                && process_identity(group).ok() == Some(identity)
+            {
+                return Some(cwd);
             }
         }
         identity_cwd(shell)
@@ -687,7 +682,6 @@ pub(crate) fn spawn(
         .chain(image_protocol_env())
         .chain(extra_env.iter().cloned())
         .collect(),
-        ..Default::default()
     };
     // Reserve registry space before creating any child. Never discard roots:
     // descendants can outlive both their shell and its terminal tab.
@@ -748,14 +742,15 @@ pub(crate) fn spawn(
                 group_signal(pid, libc::SIGHUP);
                 deadline = Some(Instant::now() + Duration::from_millis(200));
             }
-            if let Some(d) = deadline {
-                if Instant::now() >= d && !killed {
-                    if let Some(fg) = foreground {
-                        group_signal(fg, libc::SIGKILL);
-                    }
-                    group_signal(pid, libc::SIGKILL);
-                    killed = true;
+            if let Some(d) = deadline
+                && Instant::now() >= d
+                && !killed
+            {
+                if let Some(fg) = foreground {
+                    group_signal(fg, libc::SIGKILL);
                 }
+                group_signal(pid, libc::SIGKILL);
+                killed = true;
             }
             for _ in 0..64 {
                 match rx.try_recv() {
@@ -775,10 +770,7 @@ pub(crate) fn spawn(
                     }
                     Err(e)
                         if e.kind() == io::ErrorKind::WouldBlock
-                            || e.kind() == io::ErrorKind::Interrupted =>
-                    {
-                        ()
-                    }
+                            || e.kind() == io::ErrorKind::Interrupted => {}
                     Err(_) => {
                         pending_count.fetch_sub(pending.len(), Ordering::AcqRel);
                         pending.clear();
@@ -1227,10 +1219,10 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
         }) {
             return Ok(false);
         }
-        if let Some(child) = chain.last() {
-            if current.start > child.start {
-                return Ok(false);
-            }
+        if let Some(child) = chain.last()
+            && current.start > child.start
+        {
+            return Ok(false);
         }
         chain.push(current);
         if current.pid == 1 && current.parent == 0 {
@@ -1766,6 +1758,43 @@ pub fn stop_server(child: &mut Child) -> io::Result<()> {
     Ok(())
 }
 
+/// Saved command history: `$XDG_DATA_HOME/boltty/history.sqlite3`, or under
+/// `$HOME/.local/share` when XDG_DATA_HOME is unset or empty.
+pub fn history_path() -> Option<PathBuf> {
+    let data = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|home| PathBuf::from(home).join(".local/share")))?;
+    data.is_absolute().then(|| data.join("boltty/history.sqlite3"))
+}
+
+/// Create the history directory (0700) and an empty owner-only file (0600) if missing.
+/// An existing file keeps its bytes; only its mode is narrowed.
+pub fn prepare_history_file(path: &Path) -> io::Result<()> {
+    let dir = path.parent().ok_or_else(|| io::Error::other("history file has no directory"))?;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    match fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            if fs::symlink_metadata(path)?.file_type().is_symlink() {
+                return Err(io::Error::other("history file is a symbolic link"));
+            }
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// This machine's host name, or an empty string when the system has none.
+pub fn host_name() -> String {
+    let mut bytes = [0u8; 256];
+    if unsafe { libc::gethostname(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
+        return String::new();
+    }
+    let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
 #[cfg(test)]
 mod runtime_directory_tests {
     use super::*;
@@ -1814,41 +1843,4 @@ mod runtime_directory_tests {
         assert_eq!(shell_quoted("/tmp/it's"), "'/tmp/it'\\''s'");
         assert_eq!(shell_quoted("/run/user/1000"), "/run/user/1000");
     }
-}
-
-/// Saved command history: `$XDG_DATA_HOME/boltty/history.sqlite3`, or under
-/// `$HOME/.local/share` when XDG_DATA_HOME is unset or empty.
-pub fn history_path() -> Option<PathBuf> {
-    let data = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|home| PathBuf::from(home).join(".local/share")))?;
-    data.is_absolute().then(|| data.join("boltty/history.sqlite3"))
-}
-
-/// Create the history directory (0700) and an empty owner-only file (0600) if missing.
-/// An existing file keeps its bytes; only its mode is narrowed.
-pub fn prepare_history_file(path: &Path) -> io::Result<()> {
-    let dir = path.parent().ok_or_else(|| io::Error::other("history file has no directory"))?;
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    match fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            if fs::symlink_metadata(path)?.file_type().is_symlink() {
-                return Err(io::Error::other("history file is a symbolic link"));
-            }
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// This machine's host name, or an empty string when the system has none.
-pub fn host_name() -> String {
-    let mut bytes = [0u8; 256];
-    if unsafe { libc::gethostname(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
-        return String::new();
-    }
-    let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
 }

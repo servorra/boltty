@@ -24,7 +24,8 @@ Interface fixed by this gate:
   Token colours, from the design (theme JSON read straight from assets/themes/, not through Boltty's loader):
     keyword k = ansi[5]   function f = ansi[4]   type t = ansi[3]   string s = ansi[2]
     constant / macro c = ansi[6]   plain p = colors.foreground
-    comment m = bg + 0.51 (colors.muted_foreground - bg) per channel, bg = colors.background, italic
+    comment m = bg + 0.51 (colors.muted_foreground - bg) per channel in a light theme, bg + 0.664 (...) in a dark
+              one, bg = colors.background, italic (dark: Marc's Y70 B, below)
     number n = 0.4 ansi[1] + 0.6 ansi[3] per channel
     (each channel rounded half up). comment and number are Marc's R2 "Mockup look" (2026-11-14, design section
     "Round 2", Q5); they replace comment = muted_foreground and number = ansi[1]. The mockup's own editor colours
@@ -43,6 +44,12 @@ Interface fixed by this gate:
     light themes: .4 (163,71,55) + .6 (128,94,37) = (142.0, 84.8, 44.2) -> #8e552c; stone-dark: .4 (226,115,95) +
     .6 (220,174,94) = (222.4, 150.4, 94.4) -> #de965e.) An implementation that rounds differently is off by at most 1
     per channel, far inside the judging residual of 3.
+    Dark comments since Y70 B (Marc, 2026-11-27, the editor plan: "comments and line numbers one step lighter in
+    dark"): bg + 0.664 (muted_foreground - bg), the editor's EDITOR_DARK_COMMENT_MIX, guarded by the editor gate's W8
+    (graphite-dark #737373, fault comments-old-grey). Worked out the same way: stone-dark (20 + .664 x 140,
+    18 + .664 x 133, 16 + .664 x 125) = (112.96, 106.31, 99.0) -> #716a63; graphite-dark 20 + .664 x 143 = 114.95 ->
+    #737373, W8's own value. The 0.51 figures above for stone-dark and graphite-dark were the expectation until
+    2026-11-29 (the maintainer's R1 A that day); the light themes keep 0.51.
   Markdown (the design names the language only; the Q3 design notes): a heading's
   text is keyword, inline code and fenced code are string, prose is plain.
 
@@ -76,7 +83,9 @@ be judged. A token with no ink at all reads "not drawn" (for example cut off at 
 Expected results, fixed before the work:
   C1 stone-dark window with terminal_colors set to Marc's Ptyxis "riley" palette: every judged token of all 12
      fixtures has its class colour from stone-dark.json (#c98ba6 k, #7ea3c4 f, #dcae5e t, #7fb685 s, #de965e n,
-     #6fb5a8 c, #5b5650 m, #ebe6df p).
+     #6fb5a8 c, #716a63 m (Y70 B; #5b5650 before), #ebe6df p), and each editor pane's background (the commonest
+     colour over its text rows) is stone-dark's #141210 within 2, not riley's #151a23 (added 2026-11-29: the editor
+     took the terminal's palette until then).
   C2 stone-light window: cursor_blink.rs and tokens.py match stone-light.json (#805c53 k, #526b7d f, #805e25 t,
      #426b4b s, #8e552c n, #416e63 c, #b2aca7 m, #2a2622 p).
   C3 italic comments: in cursor_blink.rs, the six lone `|` glyphs of the comment on line 8 lean right relative to
@@ -99,8 +108,9 @@ Expected results, fixed before the work:
      e. Ctrl+S: the file on disk equals the fixture with exactly those edits (computed here in Python).
      f. with the caret parked at line 1 column 1, the colour of every judged cell equals that of a brand-new
         editor pane opened on the saved file (a fresh full parse is the reference for the incremental one).
-  I1 0 frames (BOLTTY_FRAME_TRACE "phases" lines) from 1 s to 4 s after the last key of step d (the design's
-     "0 idle frames"; cursor blink off).
+  I1 0 frames (BOLTTY_FRAME_TRACE "phases" lines, boltty-gpui's "frame" lines) in 3 s of quiet that start at least
+     1 s after the last key of step d (the design's "0 idle frames"; cursor blink off). Until 2026-11-29 the window
+     was fixed at 1-4 s after the last key, which the checks between often outlast on boltty-gpui.
   P1 keystroke cost: 40 keys typed at 150 ms intervals at the end of line 40 of a 72 KB Rust file (studio.rs as of
      commit 3bfb857, blob 1f6734ca) and of the same bytes saved as .txt: the median of the frame trace's key-to-present latency is
      at most 5 ms higher for .rs (under a third of a 60 Hz frame; the design notes measured 0.43 ms re-parse plus
@@ -113,7 +123,7 @@ Planted faults (each changes only the gate's input; a correct build must FAIL):
   theme     C1 compares the dark window against stone-light.json
   edit      step a expects line 13 as comment but the harness types nothing
   italic    C3's "comment" sample is the plain `l`s of line 10 themselves
-  idle      one extra key (Right) at 2.5 s inside I1's quiet window
+  idle      one extra key (Right) 1.5 s into I1's quiet window
   language  tokens.py is opened under the name tokens.py.txt but still judged as Python
   oldmap    C1 expects the old comment colour, muted_foreground itself (the map before R2); a build with the new
             map draws comments at 51% of it, so the first comment line fails the ink check (on a build with the old
@@ -145,22 +155,27 @@ PERF_COMMIT = '3bfb857'
 
 
 def theme_colours(name, old=False):
-    """Class colours straight from the theme JSON (the design's map, comment and number as of Marc's R2 2026-11-14).
-    old=True gives the map before R2: comment = muted_foreground, number = ansi[1]."""
+    """Class colours straight from the theme JSON (the design's map, comment and number as of Marc's R2 2026-11-14,
+    dark comments as of his Y70 B 2026-11-27). old=True gives the map before R2: comment = muted_foreground,
+    number = ansi[1]."""
     d = json.loads((REPO / 'assets/themes' / f'{name}.json').read_text())
     rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
     mix = lambda x, y, t: tuple(math.floor(u + t * (v - u) + .5) for u, v in zip(x, y))
     a, c = d['ansi'], d['colors']
+    # Y70 B: comments one step lighter in dark (the editor's EDITOR_DARK_COMMENT_MIX, editor gate W8).
+    comment_mix = .664 if name.endswith('-dark') else .51
     pal = {'k': rgb(a[5]), 'f': rgb(a[4]), 't': rgb(a[3]), 's': rgb(a[2]), 'n': mix(rgb(a[1]), rgb(a[3]), .6),
-           'c': rgb(a[6]), 'm': mix(rgb(c['background']), rgb(c['muted_foreground']), .51), 'p': rgb(c['foreground'])}
+           'c': rgb(a[6]), 'm': mix(rgb(c['background']), rgb(c['muted_foreground']), comment_mix),
+           'p': rgb(c['foreground'])}
     if old:
         pal['m'], pal['n'] = rgb(c['muted_foreground']), rgb(a[1])
     return pal
 
 
 # The values worked out by hand in the docstring; the gate stops if the formulas above ever disagree with them.
-HAND = {'stone-dark': ('#5b5650', '#de965e'), 'stone-light': ('#b2aca7', '#8e552c'),
-        'graphite-dark': ('#5d5d5d', '#e89a5a'), 'graphite-light': ('#adadad', '#8e552c')}
+# Dark comments are Y70 B's (#716a63 and #737373, worked out in the docstring; #5b5650 and #5d5d5d before 2026-11-29).
+HAND = {'stone-dark': ('#716a63', '#de965e'), 'stone-light': ('#b2aca7', '#8e552c'),
+        'graphite-dark': ('#737373', '#e89a5a'), 'graphite-light': ('#adadad', '#8e552c')}
 
 
 NAMES = {'k': 'keyword', 'f': 'function', 't': 'type', 's': 'string', 'n': 'number', 'c': 'constant/macro',
@@ -359,11 +374,14 @@ def shot(win, name):
 
 
 def frames(win):
-    """Wall-clock times of drawn frames (one "phases" line per frame)."""
+    """Wall-clock times of drawn frames: today's window writes one "phases,TIME,..." line per frame, boltty-gpui one
+    "frame,0,TIME" line (its trace's event lines), read as gate-t2-terminal.py's frames() reads them. Reading only
+    "phases," lines left I1 with no frames to count on boltty-gpui, so its idle fault could not fail (2026-11-29)."""
     f = win.w / 'frames.csv'
     lines = f.read_text().splitlines() if f.exists() else []
     clock = next((int(l.split(',')[1]) for l in lines if l.startswith('clock,')), 0)
-    return [(clock + int(l.split(',')[1])) / 1e6 for l in lines if l.startswith('phases,')]
+    return [(clock + int(l.split(',')[1 if l.startswith('phases,') else 2])) / 1e6
+            for l in lines if l.startswith(('phases,', 'frame,'))]
 
 
 def latencies(win, since):
@@ -408,17 +426,25 @@ def solid_blocks(im):
 
 def geometry(im):
     """Cell grid from the marker blocks (line 1 cols 7-8, line 3 cols 27-28; the two blocks of a pair may be drawn
-    apart or as one rectangle). Returns (x0, y0, cw, ch), the pixel box of line 1 column 1, or None."""
+    apart or as one rectangle). Returns (x0, y0, cw, ch), the pixel box of line 1 column 1, or None.
+
+    Sizes are compared within 1 px: with a fractional cell (boltty-gpui's JetBrains Mono at 9.6 px) the two cells of a
+    pair draw 9 and 8 px wide with a seam between them, and the pairs on lines 1 and 3 fall on different pixel
+    phases. This only finds the grid; every judged colour below is unchanged."""
     rects = solid_blocks(im)
     found = []
+
+    def same_size(p, q):
+        return abs(p[2] - q[2]) <= 1 and p[3] == q[3]
+
     for a in rects:
         for c in rects:
-            if c[4] != a[4] or c[2:4] != a[2:4] or c[1] <= a[1] or c[0] <= a[0]:
+            if c[4] != a[4] or not same_size(a, c) or c[1] <= a[1] or c[0] <= a[0]:
                 continue
             cw, ch = (c[0] - a[0]) / 20, (c[1] - a[1]) / 2
             if not (4 <= cw <= 30 and 1.3 * cw <= ch <= 4 * cw):
                 continue
-            twin = lambda q: any(r[4] == q[4] and r[1] == q[1] and r[2:4] == q[2:4] and abs(r[0] - q[0] - cw) <= 1
+            twin = lambda q: any(r[4] == q[4] and r[1] == q[1] and same_size(r, q) and abs(r[0] - q[0] - cw) <= 1
                                  for r in rects)
             twin = twin(a) and twin(c)
             if twin or a[2] >= 1.6 * cw:
@@ -543,6 +569,13 @@ def fixture_story(win, palette, theme, files):
         lines = (FIX / judged_as).read_text().split('\n')
         geo = open_file(win, path, f'{theme}-{name}')
         im = shot(win, f'{theme}-{name}')
+        # The pane's own background follows the window theme too, never terminal_colors (C1's riley palette).
+        pane_bg = background(im, geo, len(lines))
+        want_bg = json.loads((REPO / 'assets/themes' / f'{theme}.json').read_text())['colors']['background']
+        want_rgb = tuple(int(want_bg[i:i + 2], 16) for i in (1, 3, 5))
+        require(max(abs(int(a) - b) for a, b in zip(pane_bg, want_rgb)) <= 2,
+                f'{name}: the editor pane\'s background is {hexc(pane_bg)}, want {theme}\'s {want_bg} (the window theme, '
+                f'never terminal_colors)')
         n = check_tokens(im, geo, name, lines, EXPECT[judged_as], palette, theme)
         if name == 'cursor_blink.rs':
             italic_check(im, geo, background(im, geo, len(lines)))
@@ -647,13 +680,16 @@ def edit_story(win, palette):
         if ln in RUST:
             check_tokens(im, geo, f'edit-d (mockup line {ln} now at {ln + 1})', model, {ln + 1: RUST[ln]},
                          palette, 'stone-dark')
-    # I1: nothing redraws once nothing changes
+    # I1: nothing redraws once nothing changes. The quiet window is 3 s from at least 1 s after the last key: the
+    # checks above take seconds on boltty-gpui, so a window fixed at 1-4 s after the last key was often already over
+    # here, and the idle fault's key (planted relative to it) fell outside it and could never fail I1 (2026-11-29).
+    quiet = max(time.time(), last_key + 1)
     if FAULT == 'idle':
-        time.sleep(max(0, last_key + 2.5 - time.time()))
+        time.sleep(max(0, quiet + 1.5 - time.time()))
         win.key('Right')
-    time.sleep(max(0, last_key + 4.5 - time.time()))
-    late = [t for t in frames(win) if last_key + 1 < t < last_key + 4]
-    require(not late, f'I1 0 frames 1-4 s after the last key: {len(late)}')
+    time.sleep(max(0, quiet + 3.5 - time.time()))
+    late = [t for t in frames(win) if quiet < t < quiet + 3]
+    require(not late, f'I1 0 frames in 3 s of quiet, from at least 1 s after the last key: {len(late)}')
     print('ok: idle')
     # e. save and compare the bytes on disk
     win.key('ctrl+s')

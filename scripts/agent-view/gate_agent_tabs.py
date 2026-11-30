@@ -65,7 +65,8 @@ Expected results, fixed before the run (seconds are the longest wait):
                    the only switch labelled "Agent access to ..." makes permission_get give not A within 1 s, and
                    agent_transcript then still has the same pid and the permission still waiting.
   T9 post-ai       "turn" waiting as in T6, the tools panel on Agents; Post-AI mode switched on in Settings (Ctrl+, a
-                   click on the switch "Post-AI mode", Escape): within 2 s tab 0's row has state "" and state_label "",
+                   click on the switch "AI features", on by default, so the click turns AI off; Marc renamed the
+                   switch on 2026-11-29; Escape): within 2 s tab 0's row has state "" and state_label "",
                    agent false; status-agents, agent-pane-info and every agent-change are absent; no segment
                    "Agents" in group tools.
 
@@ -265,14 +266,14 @@ class Agents:
                 (
                     c
                     for c in (win.screen("settings") or {}).get("controls", [])
-                    if c.get("kind") == "switch" and c.get("label") == "Post-AI mode"
+                    if c.get("kind") == "switch" and c.get("label") == "AI features"
                 ),
                 None,
             ),
             2,
         )
         if not switch:
-            raise Fail("Ctrl+, showed no switch 'Post-AI mode' within 2 s")
+            raise Fail("Ctrl+, showed no switch 'AI features' within 2 s")
         win.click_box(switch["box"])
         win.away()
         time.sleep(0.5)

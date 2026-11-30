@@ -23,7 +23,12 @@ view below the title bar. A thin thumb at the right of a long page shows how far
 
 ## Pages
 
-- **General:** Post-AI mode (`post_ai`; it applies server policy and hides agent UI immediately),
+- **General:** **AI features**, on by default, with a card about them once at first start ([AI features](ai-features.md);
+  "Agents, Ask and the help panel. Off gives a plain terminal with tabs
+  and splits."; the switch shows the opposite of `post_ai`, and turning it off applies the server policy and hides
+  agent UI at once; its Reset to default, shown while AI features are on, takes `post_ai` out of the file and keeps
+  `ai_features_asked`; a server started with `--post-ai` keeps them off and the switch says "Restart the server
+  without --post-ai to turn AI features on."),
   Restore layout, New windows open with (One pane | Two panes, `new_window_panes`, default One
   pane; it applies to the next new window, and a restored layout keeps its own panes), Robot
   greeting (`startup_animation`), Animations, Notify after (seconds), and the Columns and Rows of a
@@ -63,19 +68,19 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   colours (Down and Up preview one in the terminal, Enter or a click keeps it, Escape puts the saved
   colours back). See [colour schemes](terminal.md#colour-schemes).
 - **Editor:** the compose editor's spelling **Dictionary**, **Dictionary folder**, and **Enter after send**.
-- **Agents:** **New agent panes** Read + run | Off (`agent_pane_access`); **Notifications** (not in Post-AI mode): **Needs you**, **Done** and **Stopped** each a menu of Card and desktop, Card, Desktop and Nothing (`notify_needs_you`, `notify_done`, `notify_stopped`), **Card stays for** seconds (`notify_card_seconds`) and **Cards in** Bottom right | Top right (`notify_corner`); the agent tools (`agents`), one row
+- **Agents:** **New agent panes** Read + run | Off (`agent_pane_access`); **Notifications** (not with AI features off): **Needs you**, **Done** and **Stopped** each a menu of Card and desktop, Card, Desktop and Nothing (`notify_needs_you`, `notify_done`, `notify_stopped`), **Card stays for** seconds (`notify_card_seconds`) and **Cards in** Bottom right | Top right (`notify_corner`); the agent tools (`agents`), one row
   each with **Remove**, and **Add agent** (type the name, Tab, the command, Enter); then masking status,
   stop/resume actions and named per-pane access switches. Resume permits new agents but does not restore
   revoked pane permissions.
   In the gpui-ce window the Agents page shows **New agent panes** and one row per agent tool: it says whether the
   tool starts in Blocks or shows its own screen, and its field sets or clears the tool's `acp_command` (Enter saves,
   Escape puts the saved text back, an emptied field takes the command out). A tool without one names the adapter to
-  install; nothing on the page installs anything. The change applies to the open window at once. In Post-AI mode
-  the tool rows are hidden.
+  install; nothing on the page installs anything. The change applies to the open window at once. With AI features
+  off the tool rows are hidden.
 - **History:** **Save history**, **Keep for** (days, 0 keeps everything) and **Output per command** (KiB).
 - **Keys:** current shortcuts as right-aligned key chips; unavailable screens are omitted.
 
-Every page scrolls with the wheel or Page Up/Down. In Post-AI mode the Agents page keeps the agent settings (they apply once it is off) without the access
+Every page scrolls with the wheel or Page Up/Down. With AI features off the Agents page keeps the agent settings (they apply once they are on again) without the access
 rows, and the agent shortcuts are hidden. A window
 started with `--post-ai` shows the mode switch without effect and explains that the server must restart to
 turn it off. The old Settings modal is never used as a fallback. Ctrl+Shift+Escape still revokes agents.

@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """Private-display real-window idle and one-key echo frame check.
 
-With BOLTTY_BIN (a one-pane window such as boltty-gpui) only the tools-panel-off run applies.
-
 The reader program writes the key it reads to a file named 'received' in the pane's folder. With the tools panel
 on (the default) the Files tool lists that folder and re-reads it on the 1 s poll, so it shows 'received' and
 redraws exactly once (Q1 gate F1: a file created from outside appears in the tree). So the key costs its echo
 frames (1..2, the M12 design) plus one Files frame within the next second:
   tools_panel "off": 0 idle frames in 2 s; 1..2 frames in the 2 s after the key.
   default (Files shown): 0 idle frames in 2 s; 2..3 frames in the 2 s after the key (echo + the Files tree).
+The key is the first one after the pointer, so gpui-ce redraws the window whole for it (the change from pointer to
+keyboard input), which with the echo makes two frames.
+
+So that nothing else on screen changes while the frames are counted:
+  - the reader runs on the alternate screen, where a program waiting for input does not ask for the user, so its
+    tab's state stays the same before and after it reads the key;
+  - tabs are not grouped by project: the work folder lies in a git checkout, and with grouping the Files tool would
+    list the checkout's top, where the new file does not show;
+  - the idle count starts 4 s after the window has the keyboard, once its first once-a-second looks have drawn.
 """
 import json
 import os
@@ -60,9 +67,9 @@ def run(extra):
         env.update(HOME=str(work/'home'), XDG_CONFIG_HOME=str(work/'config'), XDG_STATE_HOME=str(work/'state'),
                    XDG_RUNTIME_DIR=str(work/'runtime'), XDG_DATA_HOME=str(work/'data'), XDG_CACHE_HOME=str(work/'cache'), SHELL='/bin/sh', WINIT_UNIX_BACKEND='x11', BOLTTY_FRAME_TRACE=str(trace))
         config=work/'config.xml'
-        config_xml.write(config,{'animations':False,'startup_animation':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'cursor_blink':'off',**extra})
+        config_xml.write(config,{'animations':False,'startup_animation':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'cursor_blink':'off','tab_groups':'none',**extra})
         reader=work/'reader.py'
-        reader.write_text("import os,tty,time\ntty.setraw(0)\nos.write(1,b'READY\\r\\n')\nb=os.read(0,1)\nopen('received','wb').write(b)\nos.write(1,b'ECHO:'+b+b'\\r\\n')\nwhile not os.path.exists('release'): time.sleep(.05)\n")
+        reader.write_text("import os,tty,time\ntty.setraw(0)\nos.write(1,b'\\x1b[?1049hREADY\\r\\n')\nb=os.read(0,1)\nopen('received','wb').write(b)\nos.write(1,b'ECHO:'+b+b'\\r\\n')\nwhile not os.path.exists('release'): time.sleep(.05)\n")
         sock=work/'server.sock'; children=[]; owner=None
         def launch(args, pipe=False):
             errors=app.window_log(work/f'{Path(str(args[0])).name}-{len(children)}.err')
@@ -95,7 +102,7 @@ def run(extra):
                 ids=result.stdout.decode().splitlines()
                 return ids[0] if result.returncode == 0 and ids else None
             wid=until(window_id,'window identity')
-            xdo('windowfocus','--sync',wid);time.sleep(.5)
+            xdo('windowfocus','--sync',wid);time.sleep(4)
             before=count();time.sleep(2);idle=count()-before
             require(idle==0,f'idle frames: expected 0, observed {idle}')
             xdo('key','--window',wid,'x')
@@ -120,11 +127,6 @@ def run(extra):
 def main():
     idle,frames=run({'tools_panel':'off'})
     require(1<=frames<=2,f'tools panel off: echo frames in 2 s: expected 1..2, observed {frames}')
-    if app.single_pane():
-        # One pane and no tools panel: the Files-tool half of this gate has nothing to look at.
-        print(f'PASS: one-pane window idle {idle} frames / 2 s; key echo {frames} frame(s) '
-              '(left out: the Files tool run, no tools panel in a one-pane window)')
-        return
     idle_on,frames_on=run({})
     require(idle_on==0,f'idle frames with the Files tool: expected 0, observed {idle_on}')
     require(2<=frames_on<=3,f'Files tool shown: echo + one Files frame in 2 s: expected 2..3, observed {frames_on}')

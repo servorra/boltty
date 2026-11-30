@@ -13,7 +13,10 @@ Runs boltty-gpui under Xvfb at scale 1 with a config.xml the gate writes, picks 
   P3 "Switch to top tabs": the side-tabs landmark is [0,0,0,0] within 5 s, config.xml holds tab_style "horizontal"
      and the other settings, and its mode is 0600.
   P4 no settings file yet, the window started without --config: picking the switch creates the default one,
-     $XDG_CONFIG_HOME/boltty/config.xml, holding only tab_style "vertical".
+     $XDG_CONFIG_HOME/boltty/config.xml, holding only tab_style "vertical" and the AI features answer. With no file
+     the first-start card shows first (Marc, 2026-11-29: AI features on by default, the card says so); the gate
+     closes it with Escape, which keeps the default and writes ai_features_asked "true" only, so that is the file's
+     other setting.
   P5 a settings file that does not parse: the window still switches (width 236), the file's bytes are unchanged, and
      the status line's notice says "not saved".
 
@@ -180,14 +183,18 @@ def run_missing_file(work):
 
     win = start(work, "missing", no_config)
     path = win.work / "config" / "boltty" / "config.xml"
+    answer = {"ai_features_asked": "true"}
     try:
+        # The first-start card holds the keyboard while no AI features choice is saved: Escape keeps the default (on).
+        win.key("Escape")
+        wait_for(lambda: path.exists() and all(settings(path).get(k) == v for k, v in answer.items()))
         palette_pick(win, "switch to", "Switch to side tabs")
         made = wait_for(lambda: path.exists() and side_width(win) == SIDE_WIDTH)
         saved = settings(path) if path.exists() else None
         check(
             "P4",
             "missing-file",
-            made and saved == {"tab_style": "vertical"},
+            made and saved == {"tab_style": "vertical", **answer},
             f"file {saved}",
         )
     finally:

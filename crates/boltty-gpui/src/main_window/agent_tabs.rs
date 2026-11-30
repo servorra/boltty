@@ -56,20 +56,34 @@ impl AgentTabs {
     pub(super) fn start(window: &mut Window, cx: &mut Context<MainWindow>) -> Self {
         let poll = cx.spawn_in(window, async move |this, cx| {
             loop {
-                let Ok(client) = this.update(cx, |this, _| this.client.clone()) else {
+                // The window's own post_ai as the request leaves: a reply is the server's word only if the window
+                // has not changed it since.
+                let Ok((client, asked_with)) =
+                    this.update(cx, |this, _| (this.client.clone(), this.post_ai))
+                else {
                     break;
                 };
                 let reply = cx
                     .background_executor()
-                    .spawn(
-                        async move { request_log::exchange(&client, 3, "agent_look", &json!({})) },
-                    )
+                    .spawn(async move {
+                        let reply = request_log::exchange(&client, 3, "agent_look", &json!({}));
+                        if let Some(delay) = look_delay() {
+                            std::thread::sleep(delay);
+                        }
+                        reply
+                    })
                     .await;
                 let applied = this.update(cx, |this, cx| {
-                    // Post-AI mode turned on at the server (by an owner's post_ai): the window follows it.
+                    // AI features turned off at the server (by an owner's post_ai): the window follows it. A reply
+                    // to a look sent before this window turned them on again is stale and is not followed, or a
+                    // quick off and on would leave the window off for good (the planted fault
+                    // `stale-look-followed` follows it anyway).
+                    let fresh = asked_with == this.post_ai
+                        || this.kit.record().faults().stale_look_followed();
                     if let Ok(reply) = &reply
                         && reply["post_ai"] == true
                         && !this.post_ai
+                        && fresh
                     {
                         this.follow_post_ai(cx);
                     }
@@ -99,6 +113,25 @@ impl AgentTabs {
             frozen: RefCell::new(None),
             _poll: poll,
         }
+    }
+}
+
+/// How long each `agent_look` reply is held after the server answered, before the window reads it: the gates'
+/// BOLTTY_AGENT_LOOK_DELAY_MS, read once, in a build with control-faults only, so a late reply can be staged.
+fn look_delay() -> Option<Duration> {
+    #[cfg(feature = "control-faults")]
+    {
+        static DELAY: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
+        *DELAY.get_or_init(|| {
+            std::env::var("BOLTTY_AGENT_LOOK_DELAY_MS")
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+                .map(Duration::from_millis)
+        })
+    }
+    #[cfg(not(feature = "control-faults"))]
+    {
+        None
     }
 }
 

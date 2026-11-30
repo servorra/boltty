@@ -345,6 +345,9 @@ pub struct Row {
     pub stored: Option<Value>,
     /// The value the row shows, as text, where its control has none (a language server's row: its command).
     pub shown: Option<String>,
+    /// A switch that shows the opposite of its key: checked while the key is false (AI features, whose key is
+    /// post_ai). A click writes the key as the switch shows it now, which is its opposite after the click.
+    pub inverted: bool,
 }
 
 /// A row's control, with its value now.
@@ -419,7 +422,21 @@ impl Row {
             own_reset: None,
             stored: None,
             shown: None,
+            inverted: false,
         }
+    }
+
+    /// A switch for a true-or-false key that it shows the opposite of: `on` is what the switch shows (true while the
+    /// key is false).
+    pub fn inverted_switch(
+        key: &'static str,
+        label: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+        on: bool,
+    ) -> Self {
+        let mut row = Self::new(key, label, description, RowControl::Switch { on });
+        row.inverted = true;
+        row
     }
 
     /// The value the settings file stores for this row, where the control shows other words (a menu).
@@ -726,7 +743,7 @@ impl Row {
             return Some(stored.clone());
         }
         match &self.control {
-            RowControl::Switch { on } => Some(json!(on)),
+            RowControl::Switch { on } => Some(json!(*on != self.inverted)),
             RowControl::Segments { options, chosen } => chosen
                 .and_then(|chosen| options.get(chosen))
                 .map(|(_, value)| value.clone()),
@@ -762,7 +779,7 @@ impl Row {
     /// one that follows the window theme.
     fn shown_for(&self, value: &Value) -> String {
         match &self.control {
-            RowControl::Switch { .. } => if value.as_bool() == Some(true) {
+            RowControl::Switch { .. } => if (value.as_bool() == Some(true)) != self.inverted {
                 "on"
             } else {
                 "off"
@@ -2019,6 +2036,9 @@ impl SettingsWindow {
                     .mx(px(t::SETTINGS_NAV_HEADING_INSET))
                     .mb(px(t::SETTINGS_NAV_HEADING_GAP))
                     .text_size(px(t::SETTINGS_NAV_HEADING_SIZE))
+                    // Inter's own line span, as the page's text has: the line box starts at the ascender, so the
+                    // heading's ink sits where the padding puts it, not lower by gpui's taller default line.
+                    .line_height(px(t::SETTINGS_NAV_HEADING_SIZE * t::INTER_LINE_SPAN))
                     .font_weight(FontWeight(f32::from(t::WEIGHT_DIALOG_TITLE)))
                     .child("Settings")
                     .child(record.landmark_with_text("settings-nav-heading", 0, "Settings".into())),
@@ -2037,7 +2057,15 @@ impl SettingsWindow {
                 .on_click(move |window, cx| host(Request::Page(page), window, cx));
             list = list.child(kit.build(SCREEN, item, window, cx));
         }
-        list.child(record.landmark("settings-nav", 0))
+        // The measuring child is the wrapper's, which has no edge of its own, so it measures the list's outer box,
+        // its right hairline included: the page column starts where the landmark ends.
+        div()
+            .relative()
+            .flex_none()
+            .w(px(t::SETTINGS_NAV_WIDTH))
+            .h_full()
+            .child(list)
+            .child(record.landmark("settings-nav", 0))
             .into_any_element()
     }
 
@@ -2324,7 +2352,11 @@ impl SettingsWindow {
             .font_weight(FontWeight(f32::from(t::WEIGHT_REGULAR)))
             .text_color(paint(colors.muted_foreground, 1.0))
             .child(row.description.clone())
-            .child(record.landmark("settings-row-description", place));
+            .child(record.landmark_with_text(
+                "settings-row-description",
+                place,
+                row.description.to_string(),
+            ));
         let description = if self.faults.descriptions_cut() {
             description
                 .overflow_hidden()
@@ -2412,7 +2444,8 @@ impl SettingsWindow {
         match &row.control {
             RowControl::Switch { on } => {
                 let host = Rc::clone(host);
-                let changes = row.changes(json!(!on));
+                // The key's value after the click: the opposite of what it holds now, which an inverted switch shows.
+                let changes = row.changes(json!(*on == row.inverted));
                 let enabled = row.enabled;
                 let mut switch = Control::new(Kind::Switch, id, label)
                     .checked(*on)

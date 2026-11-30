@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """T2 gate: the terminal feels like Ptyxis (Marc, 2026-11-12: "the same look and feel as Ptyxis").
 
-Usage: gate-t2-terminal.py [--fault scale|blink|colors|keys]
+Usage: gate-t2-terminal.py [--fault scale|blink|colors|keys|bold]
+The bold fault prints F2's bold line without SGR 1.
 A fault changes the run's input on purpose; the gate must then FAIL.
 
 Everything runs in a real Boltty window on a private Xvfb display at scale 1, with software Vulkan.
@@ -37,6 +38,18 @@ Expected results, fixed before the work from independent sources:
      so 25. JetBrains Mono, which Boltty bundles, replaced IBM Plex Mono on 2026-11-26: Plex is not installed on the
      build machine, so the windows fell back to another face and the cell checks measured that one.
   F2 bold (SGR 1) text has at least 1.3 times the ink pixels of the same text in regular (Ptyxis measured 1.57).
+     Ink: over 72 px by one row from the grid's left edge, the pixels whose red + green + blue is more than 150 above
+     the background's, in two rows of "MMMMMMMM" in C1's riley colours. boltty-gpui is held to gpui's own counts
+     instead, 493 in regular and 612 in bold, each within 2 %. They come from a reference program with none of
+     boltty-gpui's drawing code (2026-11-29, gpui-ce revision b327731): it loads the bundled
+     JetBrainsMono-Regular.ttf and -Bold.ttf, sets grey text rendering as the window does (gpui's default, colour
+     sub-pixels, gives 527 and 622), and draws both lines with shape_line at 11 x 4/3 px on 18 px rows, ligatures
+     off, #d6d2c4 on #151a23, on the same private X display and Vulkan driver. Starting on a whole pixel, where the
+     window's grid starts, it gave 493 and 612, and its two lines matched the window's pixel for pixel. Starting a
+     quarter, half and three quarters of a pixel further on it gave 470/628, 490/634 and 475/606 (bold 1.24 to 1.34
+     times regular, so 1.3 is out of reach where the grid starts); with the bold line in the regular face, bold
+     equalled regular every time. A change of the font files, the gpui-ce revision or the text rendering mode needs
+     new counts from such a program.
   B1 default config (cursor_blink "system", no GNOME settings readable in the test): after one key press the
      window draws at least 14 frames in the next 10 s (a 600 ms half-cycle gives 16-17) and 0 frames from
      11 s to 16 s, and the cursor cell shows the cursor colour at the end (blinking stops with it visible).
@@ -49,11 +62,10 @@ Expected results, fixed before the work from independent sources:
      Marc's screenshots). The lib test `cargo test -p boltty-render surface_format_hyprland_radv` must exist, feed
      that list in that order to the window's real format choice, and expect Bgra8Unorm.
 
-With BOLTTY_BIN (a one-pane window such as boltty-gpui) the pane's checks run: K1-K3, C1's cell colours and empty
-pane background, F2, B2. Left out, and listed in the output: I1 (a command of today's boltty, not the window), C1's
-sidebar check (no sidebar), F1 (its 25 px row is the font's natural height x 1.25; the one-pane window's line height
-is font size x cell_height_scale, which its own gate measures), C2 (built-in themes come with the Settings work),
-B1 (no cursor blinking yet) and the surface format lib test (today's renderer).
+With BOLTTY_BIN (boltty-gpui) the window's checks run. F1's cell there comes from the bundled font file, since its
+line height is the font size x cell_height_scale: 'm' advances 600 of 1000 units, so at 11 pt (11 x 4/3 = 14.67 px)
+14 cells are 14 x 8.8 = 123.2 px wide, and one row is round(14.67 x 1.25) = 18 px tall. Left out, and listed in the
+output: I1 (a command of today's boltty, not the window) and the surface format lib test (today's renderer).
 """
 import os, re, shutil, socket, json, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -67,7 +79,11 @@ _app_spec.loader.exec_module(gate_app)  # which window binary to drive (BOLTTY_B
 
 TARGET = Path(os.environ['CARGO_TARGET_DIR'])
 APP = gate_app.window_binary(TARGET / 'debug')
-ONE_PANE = gate_app.single_pane()
+GPUI = gate_app.override() is not None
+# F1's cell: today's window rounds the advance and scales the font's natural height (see F1 above); boltty-gpui's is
+# worked out from the bundled font file.
+CELL_W, CELL_H = gate_app.gpui_cell('JetBrains Mono', 11, 1.25) if GPUI else (9, 25)
+GPUI_INK = (493, 612)  # F2 on boltty-gpui: the regular and the bold line, from the reference program F2 describes
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 # The run's work folder: $BOLTTY_T2_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -307,15 +323,16 @@ def keys_story(win):
 
 def palette_line():
     blocks = ''.join(f'\\033[{40 + i}m  ' for i in range(1, 8)) + '\\033[0m'
-    return f"clear; printf 'MMMMMMMM\\n\\033[1mMMMMMMMM\\033[0m\\n{blocks}\\n'; sleep 30\n"
+    bold = '' if FAULT == 'bold' else '\\033[1m'
+    return f"clear; printf 'MMMMMMMM\\n{bold}MMMMMMMM\\033[0m\\n{blocks}\\n'; sleep 30\n"
 
 
 def colours_and_font(win, ansi, label, check_font, check_independent=None):
     win.type(palette_line())
     time.sleep(2)
     im = win.shot(label)
-    # Today's window has its tab bar above y 60; a one-pane window starts its grid at the top.
-    start = find_run(im, ansi[1], range(0 if ONE_PANE else 60, 800))
+    # Both windows have their tab or title bar above y 60.
+    start = find_run(im, ansi[1], range(60, 800))
     require(start, f'C {label}: red cell colour {ansi[1]} found on screen')
     x0, y0 = start
     W, H = im.size
@@ -325,29 +342,32 @@ def colours_and_font(win, ansi, label, check_font, check_independent=None):
     if check_independent:
         bg, sidebar = check_independent
         require(near(im.getpixel((x0 + 700, y0 + 200)), rgb(bg)), f'C {label}: empty pane background is {bg}')
-        if not ONE_PANE:
-            require(not near(im.getpixel((20, 600)), rgb(bg)), f'C {label}: sidebar keeps the theme colour')
+        require(not near(im.getpixel((20, 600)), rgb(bg)), f'C {label}: sidebar keeps the theme colour')
     if not check_font:
         return
     x_end = x0
     while x_end + 1 < W and any(near(im.getpixel((x_end + 1, y0 + 3)), rgb(ansi[i])) for i in range(1, 8)):
         x_end += 1
     width = x_end - x0 + 1
-    if not ONE_PANE:
-        require(abs(width - 126) <= 2, f'F1 14 cells are 126 px wide (observed {width})')
+    require(abs(width - 14 * CELL_W) <= 2, f'F1 14 cells are {14 * CELL_W:g} px wide (observed {width})')
     y_end = y0
     while y_end + 1 < H and near(im.getpixel((x0 + 2, y_end + 1)), rgb(ansi[1])):
         y_end += 1
     height = y_end - y0 + 1
-    if not ONE_PANE:
-        require(abs(height - 25) <= 1, f'F1 one cell row is 25 px tall (observed {height})')
+    require(abs(height - CELL_H) <= 1, f'F1 one cell row is {CELL_H} px tall (observed {height})')
     bgc = im.getpixel((x0 + 700, y0 + 200))
 
     def ink(y):
         return sum(1 for yy in range(y, y + height) for xx in range(x0, x0 + 72)
                    if sum(im.getpixel((xx, yy))) > sum(bgc) + 150)
     regular, bold = ink(y0 - 2 * height), ink(y0 - height)
-    require(regular > 0 and bold >= 1.3 * regular, f'F2 bold has 1.3x the ink of regular ({bold} vs {regular})')
+    if GPUI:
+        for face, count, want in zip(('regular', 'bold'), (regular, bold), GPUI_INK):
+            require(abs(count - want) <= .02 * want,
+                    f"F2 the {face} line has gpui's own {want} ink pixels within 2 % (observed {count}; regular "
+                    f'{regular}, bold {bold})')
+    else:
+        require(regular > 0 and bold >= 1.3 * regular, f'F2 bold has 1.3x the ink of regular ({bold} vs {regular})')
 
 
 def blink(win, mode):
@@ -386,11 +406,11 @@ def main():
     ]
     if FAULT == 'keys':
         stories = stories[:1]
-    if ONE_PANE:
-        stories = [story for story in stories if story[0] not in ('light', 'blink-default')]
-        print('note: one-pane window: left out I1, C1 sidebar, F1, C2 (light), B1 (blink-default), surface format')
+    if GPUI:
+        print('note: boltty-gpui: left out I1 (`terminal-colors import` is a command of today\'s boltty) and the '
+              'surface format lib test (today\'s renderer)')
     try:
-        if FAULT is None and not ONE_PANE:
+        if FAULT is None and not GPUI:
             pal = ROOT / 'riley.palette'
             pal.write_text(RILEY_PALETTE_FILE)
             r = subprocess.run([str(APP), 'terminal-colors', 'import', str(pal)], capture_output=True, text=True, timeout=30)
@@ -416,7 +436,7 @@ def main():
         gate_app.print_window_errors()
         print(f'FAIL: T2 unexpected {type(e).__name__}: {e}')
         return 1
-    if FAULT is None and not ONE_PANE:
+    if FAULT is None and not GPUI:
         r = subprocess.run(['cargo', 'test', '-q', '--offline', '-j', '8', '-p', 'boltty-render', '--lib',
                             'surface_format_hyprland_radv'], capture_output=True, text=True, timeout=1800)
         m = re.search(r'test result: ok\. (\d+) passed', r.stdout)

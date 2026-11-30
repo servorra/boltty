@@ -100,23 +100,50 @@ fn layout_rows(context: &PageContext<'_>) -> Vec<Row> {
 /// The General page's rows, in the order today's Settings shows them.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
-    // A server started with --post-ai keeps the mode on until it restarts: the switch shows it on and says how to
-    // turn it off, as today's Settings does.
+    // "AI features" shows the opposite of post_ai: checked while post_ai is false. A server started with --post-ai
+    // keeps AI features off until it restarts: the switch shows them off, disabled, and says how to turn them on.
+    let faults = context.faults;
+    // The planted fault `ai-features-old-label` puts back the label the switch had before 2026-11-29.
+    let label = if faults.ai_features_old_label() {
+        concat!("Post", "-AI mode")
+    } else {
+        "AI features"
+    };
     let post_ai = if context.post_ai_locked {
-        Row::switch(
+        Row::inverted_switch(
             "post_ai",
-            "Post-AI mode",
-            "Restart the server without --post-ai to turn this off.",
-            true,
+            label,
+            "Restart the server without --post-ai to turn AI features on.",
+            false,
         )
         .locked()
     } else {
-        Row::switch(
-            "post_ai",
-            "Post-AI mode",
-            "A plain terminal with tabs and splits. No agents, no AI features.",
-            config.post_ai,
-        )
+        // The switch shows AI features as the window has them: a file without post_ai has them on (the first-start
+        // card unanswered or kept on, or Reset to default). On is the default, so the row has a reset only while they
+        // are off, and its reset takes post_ai out of the file, which leaves ai_features_asked, so the card stays
+        // answered. The planted fault `reset-keeps-off` writes post_ai true again.
+        let reset = if faults.reset_keeps_off() {
+            vec![("post_ai", Some(json!(true)))]
+        } else {
+            vec![("post_ai", None)]
+        };
+        let row = if faults.ai_features_inverted() {
+            // The planted fault `ai-features-inverted`: the switch shows post_ai itself.
+            Row::switch(
+                "post_ai",
+                label,
+                "Agents, Ask and the help panel. Off gives a plain terminal with tabs and splits.",
+                context.post_ai,
+            )
+        } else {
+            Row::inverted_switch(
+                "post_ai",
+                label,
+                "Agents, Ask and the help panel. Off gives a plain terminal with tabs and splits.",
+                !context.post_ai,
+            )
+        };
+        row.own_reset(context.post_ai, "on", reset)
     };
     // Layout first, as the mockup's General page has it (editor-plan 13.3).
     let mut rows = layout_rows(context);

@@ -193,6 +193,7 @@ fn run(value: &str, px: f32, weight: u16, mono: bool, letter_spacing: f32) -> Te
 fn text_width(out: &mut Builder<'_>, value: &str, px: f32, weight: u16, mono: bool, spacing: f32) -> f32 {
     (out.measure)(&run(value,px,weight,mono,spacing)).width
 }
+#[allow(clippy::too_many_arguments)]
 fn styled_text(out: &mut Builder<'_>, r: PixelRect, value: &str, px: f32, color: [u8;4], weight: u16, mono: bool, spacing: f32) {
     if r.w<=0.0 || r.h<=0.0 {return;}
     let mut run=run(value,px,weight,mono,spacing);
@@ -230,6 +231,7 @@ fn chip(out: &mut Builder<'_>, t: &Theme, m: &super::Metrics, r: PixelRect, labe
     text(out, rect(r.x+pad, r.y, r.w-2.0*pad, r.h), label, m.small_font_px as f32, color, 600);
     if let Some(action) = action { hit(out, r, action); }
 }
+#[allow(clippy::too_many_arguments)]
 fn row(out: &mut Builder<'_>, t: &Theme, m: &super::Metrics, r: PixelRect, label: &str, count: &str, active: bool, color: [u8;4], action: HitAction) {
     let inset = m.control_gap as f32;
     if active {

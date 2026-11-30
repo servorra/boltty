@@ -28,7 +28,7 @@ no keys or logins: it starts the tool you installed, the same as typing its name
 - The **New git worktree** row is shown as "Coming next".
 - While the tool runs, a strip over the pane names it, with the pane's branch or folder and its state (working,
   needs you, done).
-- [Post-AI mode](post-ai.md) removes the button, the palette entries, the shortcut, the strip and the question bar.
+- Turning [AI features](ai-features.md) off removes the button, the palette entries, the shortcut, the strip and the question bar.
 
 ## Blocks
 
@@ -47,7 +47,7 @@ its terminal screen. A strip over the pane names the tool, the pane's branch or 
   copy all of it with **Copy all**.
 - An open tool row shows the tool's output in the terminal font, masked like everything else an agent shows: the
   first 200 lines, then **Show N more lines**.
-- Post-AI mode shows the pane's terminal and nothing of the agent.
+- With AI features off, the pane shows its terminal and nothing of the agent.
 
 ## Questions from an agent's permission hook
 
@@ -59,7 +59,7 @@ boltty-gpui hook ask --pane "$TAB_ID" --text "Run cargo test?" --options yes,no 
 
 The question shows as a bar on that pane, with one button per option. The hook prints one word and exits 0:
 `allow` after a click on Yes, `deny` after a click on No, and `ask` when nobody clicks before the timeout (default
-60 s, at most 600 s), in Post-AI mode, or with no Boltty to ask. `ask` means "leave it to the agent's own menu". The
+60 s, at most 600 s), with AI features off, or with no Boltty to ask. `ask` means "leave it to the agent's own menu". The
 hook never answers `allow` without a click, and the bar never types anything into the pane. It finds Boltty through
 `BOLTTY_SOCKET`, which Boltty sets for every program in its panes, and only a program running in that pane can ask
 there. `--pane` is the pane's tab id as the socket API names it.
@@ -77,7 +77,7 @@ boltty agent --list              # "name<TAB>command<TAB>found|not installed", i
 running Boltty (`--socket PATH`, default the usual socket) to open the pane; with no
 Boltty on the default socket it starts one first. It exits 0 when the pane opened,
 1 when the tool is not installed (no pane opens) or another error, and 2 for bad
-arguments or in Post-AI mode. It needs owner rights, so run it from a terminal
+arguments or with AI features off. It needs owner rights, so run it from a terminal
 outside Boltty's panes; inside Boltty use Ctrl+Shift+G.
 
 ## Config

@@ -30,8 +30,9 @@ API contract (protocol v4, arguments at the top level of the request like every 
   agent_cancel      owner only. {tab_id}: sends session/cancel.
   event agent_update  the v4 `events` operation delivers {"kind": "agent_update", "tab_id", "entry"} for every new or
                     changed entry, in order.
-  Post-AI mode      agent_start fails with code permission_denied and the server's Post-AI text, "agents are off
-                    (Post-AI mode)", and starts nothing. Switching Post-AI on (v4 post_ai) cancels every running turn
+  Post-AI mode      agent_start fails with code permission_denied and the server's refusal, "agents are off
+                    (AI features are turned off)", and starts nothing (the words the user reads; Marc renamed the
+                    mode AI features, off, on 2026-11-29; the op keeps the name post_ai). Switching Post-AI on (v4 post_ai) cancels every running turn
                     and ends every agent process.
   The stop key      v4 revoke_all (the M6 stop key) sends session/cancel to every agent, answers its waiting
                     permission requests "cancelled", and agent_prompt then fails with code permission_denied, message
@@ -42,7 +43,7 @@ agent sees it as 40 "*" (as the block actions gate's A3 expects of Copy output).
 
 Expected results, fixed before the run (seconds are the longest wait):
   P1 post-ai-start     with a --post-ai server, agent_start ("turn") fails with code permission_denied and message
-                       "agents are off (Post-AI mode)"; 2 s later the fake's log does not exist or is empty.
+                       "agents are off (AI features are turned off)"; 2 s later the fake's log does not exist or is empty.
   P2 answer-owner-only "ask-run", prompt "Run the test": once the transcript holds the permission (id P, state
                        waiting; 5 s), agent_answer {P, allow_once} from an agent connection fails with permission_denied
                        "owner operation", and 1 s later the log holds 0 permission responses. Then, as the control,
@@ -106,7 +107,7 @@ PYTHON = "/usr/bin/python3"
 FAKE = HERE / "fake_acp_agent.py"
 SECRET = "ghp_" + "A" * 36
 MASK = "*" * 40
-POST_AI_TEXT = "agents are off (Post-AI mode)"
+POST_AI_TEXT = "agents are off (AI features are turned off)"
 
 NAMES = {
     "P1": "post-ai-start",
@@ -214,6 +215,13 @@ class Server:
         self.home.mkdir()
         runtime = self.work / "runtime"
         runtime.mkdir(mode=0o700)
+        # The server's own settings file makes the AI features choice (post_ai false, AI on): AI features are
+        # off by default since Y93 C, and this gate is about the server with them on (--post-ai turns them off).
+        settings = self.work / "config/boltty"
+        settings.mkdir(parents=True)
+        (settings / "config.xml").write_text(
+            '<?xml version="1.0"?>\n<boltty version="1">\n  <post_ai>false</post_ai>\n</boltty>\n', encoding="utf-8"
+        )
         env = {
             "HOME": str(self.home),
             "PATH": "/usr/bin:/bin",

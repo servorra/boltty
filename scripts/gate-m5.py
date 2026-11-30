@@ -485,6 +485,8 @@ def main():
             regression_env = env.copy()
             regression_env.update(CARGO_TARGET_DIR=str(target), BOLTTY_BUILD_LOCK=str(lock), BOLTTY_GATE_BINARIES_READY='1')
             regression_env.pop('BOLTTY_GATE_FAULT', None)
+            # Arch Linux only for now (Marc, 2026-11-29): no Fedora RPM in the packaging regression.
+            regression_env['BOLTTY_PACKAGING_ARCH_ONLY'] = '1'
             for name in ('gate-m4.sh', 'gate-m6-masking.sh', 'gate-m7-core.sh', 'gate-linux-packaging.sh'):
                 require(subprocess.run(['bash', ROOT / 'scripts' / name], cwd=ROOT, env=regression_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=7200).returncode == 0, 'regression ' + name)
     print('PASS: M5 agent control and safety')

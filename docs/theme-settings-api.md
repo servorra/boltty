@@ -41,7 +41,7 @@ The picker includes background/foreground/muted/agent and all 16 ANSI swatches.
 
 **Runtime wiring is complete:** main parses `--post-ai`, reapplies overrides after
 Settings changes, and synchronizes the server policy. Server/MCP enforcement and the
-headless gate are described in [Post-AI results](m12-postai-results.md).
+headless gate are described in [the AI features off results](m12-postai-results.md).
 `App.theme_runtime` polls themes on the existing 500 ms settings timer; `active()` returns
 the last-good selected M12 theme. Scene/picker drawing remains with boltty-editor.
 Legacy-only colour tokens remain handled by `Config::resolved_theme`; semantic tokens use

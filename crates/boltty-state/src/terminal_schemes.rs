@@ -126,7 +126,7 @@ pub fn imported(config: &Path) -> Vec<Scheme> {
 
 pub fn import_text(text: &str, ext: &str) -> Result<TerminalColors, String> {
     let trimmed = text.trim_start();
-    let has_line = |f: &dyn Fn(&str) -> bool| text.lines().map(str::trim).any(|l| f(l));
+    let has_line = |f: &dyn Fn(&str) -> bool| text.lines().map(str::trim).any(f);
     if ext == "itermcolors" || trimmed.starts_with("<?xml") || trimmed.starts_with("<plist") || trimmed.starts_with("<!DOCTYPE plist") { return iterm(text); }
     if ext == "json" || trimmed.starts_with('{') { return windows_terminal(text); }
     if ext == "palette" || (has_line(&|l| l == "[Dark]") && has_line(&|l| l.starts_with("Color0="))) { return ptyxis(text); }
@@ -160,7 +160,7 @@ fn iterm(text: &str) -> Result<TerminalColors, String> {
     for (tag, body) in &tokens {
         match tag.as_str() {
             "dict" => { depth += 1; if depth == 2 { current = Some((key.clone(), BTreeMap::new())); } }
-            "/dict" => { if depth == 2 { if let Some((k, v)) = current.take() { entries.insert(k, v); } } depth = depth.saturating_sub(1); }
+            "/dict" => { if depth == 2 && let Some((k, v)) = current.take() { entries.insert(k, v); } depth = depth.saturating_sub(1); }
             "key" if depth == 1 => key = body.clone(),
             "key" if depth == 2 => inner_key = body.clone(),
             "real" | "integer" | "string" if depth == 2 => { if let Some((_, map)) = current.as_mut() { map.insert(inner_key.clone(), body.clone()); } }
@@ -285,7 +285,7 @@ fn toml_scheme(text: &str) -> Result<TerminalColors, String> {
         let one = |k: &str| flat.get(k).and_then(|v| v.first()).and_then(|v| color(v));
         let list = |k: &str| flat.get(k).map(|v| v.iter().map(|c| color(c)).collect::<Vec<_>>()).unwrap_or_default();
         let mut found = Found { background: one("colors.background"), foreground: one("colors.foreground"), cursor: one("colors.cursor_bg"), selection: one("colors.selection_bg"), ..Found::default() };
-        for (i, c) in list("colors.ansi").into_iter().chain(std::iter::repeat(None).take(8)).take(8).chain(list("colors.brights").into_iter().chain(std::iter::repeat(None).take(8)).take(8)).enumerate() { found.ansi[i] = c; }
+        for (i, c) in list("colors.ansi").into_iter().chain(std::iter::repeat_n(None, 8)).take(8).chain(list("colors.brights").into_iter().chain(std::iter::repeat_n(None, 8)).take(8)).enumerate() { found.ansi[i] = c; }
         return found.finish("WezTerm");
     }
     let flat: BTreeMap<String, String> = flat.into_iter().filter_map(|(k, v)| v.into_iter().next().map(|v| (k, v))).collect();
@@ -335,7 +335,7 @@ fn ghostty(text: &str) -> Result<TerminalColors, String> {
         let Some((key, value)) = line.split_once('=') else { continue; };
         let value = value.trim();
         match key.trim() {
-            "palette" => if let Some((n, c)) = value.split_once('=') { if let Ok(n) = n.trim().parse::<usize>() { if n < 16 { found.ansi[n] = color(c); } } },
+            "palette" => if let Some((n, c)) = value.split_once('=') && let Ok(n) = n.trim().parse::<usize>() && n < 16 { found.ansi[n] = color(c); },
             "background" => found.background = color(value),
             "foreground" => found.foreground = color(value),
             "cursor-color" => found.cursor = color(value),
@@ -358,7 +358,7 @@ fn kitty(text: &str) -> Result<TerminalColors, String> {
             "foreground" => found.foreground = c,
             "cursor" => found.cursor = c,
             "selection_background" => found.selection = c,
-            _ => if let Some(n) = key.strip_prefix("color").and_then(|n| n.parse::<usize>().ok()) { if n < 16 { found.ansi[n] = c; } },
+            _ => if let Some(n) = key.strip_prefix("color").and_then(|n| n.parse::<usize>().ok()) && n < 16 { found.ansi[n] = c; },
         }
     }
     found.finish("Kitty")
@@ -382,7 +382,7 @@ fn xresources(text: &str) -> Result<TerminalColors, String> {
             "background" => found.background = c,
             "foreground" => found.foreground = c,
             "cursorColor" => found.cursor = c,
-            _ => if let Some(n) = name.strip_prefix("color").and_then(|n| n.parse::<usize>().ok()) { if n < 16 { found.ansi[n] = c; } },
+            _ => if let Some(n) = name.strip_prefix("color").and_then(|n| n.parse::<usize>().ok()) && n < 16 { found.ansi[n] = c; },
         }
     }
     found.finish("Xresources")
