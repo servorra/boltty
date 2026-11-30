@@ -114,6 +114,8 @@ FAULTS=(
   "scripts/ai-help/gate_ai_panel.py:help-raw-control-bytes:P7"
   "scripts/ai-help/gate_ai_panel.py:help-card-out-of-tab-order:P8"
   "scripts/ai-help/gate_ai_panel.py:postai-shows-help:P9"
+  "scripts/ai-help/gate_ai_panel.py:help-fence-lines:P10"
+  "scripts/ai-help/gate_ai_panel.py:cards-after-prose:P10"
   "scripts/ai-help/gate_ai_settings.py:ai-field-120:S1"
   "scripts/ai-help/gate_ai_settings.py:ai-setting-not-written:S2"
   "scripts/ai-help/gate_ai_settings.py:key-field-records-text:S3"

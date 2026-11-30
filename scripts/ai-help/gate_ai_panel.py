@@ -1,16 +1,20 @@
 #!/usr/bin/python3
 """Gate for step P, the help panel and Ask about this: its size and place, one thread per pane, command cards that
-never run, what was sent, Ask about this on every block, control bytes in answers, the controls gate, and Post-AI.
-Checks P1 to P9 and P6b of ai-help-plan.md section 9, on a real window (gate_ai_help.AiWindow) against the fake model
-server.
+never run, what was sent, Ask about this on every block, control bytes in answers, the controls gate, Post-AI, and
+fenced blocks drawn only as cards. Checks P1 to P9 and P6b of ai-help-plan.md section 9, and P10, on a real window
+(gate_ai_help.AiWindow) against the fake model server.
 
-Usage: gate_ai_panel.py [--app PATH] [--fault NAME] [--only P1|...|P9|P6b] [--keep]
+Usage: gate_ai_panel.py [--app PATH] [--fault NAME] [--only P1|...|P10|P6b] [--keep]
 
 Record contract (screen main-window; RECORD.md's names where they exist):
   - landmark help-panel: the panel's column while it is open, [0,0,0,0] when closed. Ctrl+Shift+H and the title
     bar's icon-button labelled "Help panel" toggle it.
   - landmark help-row (index in thread order): fields role ("user" | "assistant"), text (the message as shown: an
-    answer's control bytes drawn as pictures, U+241B for ESC and U+2407 for BEL), model (an answer's model name), and,
+    answer's control bytes drawn as pictures, U+241B for ESC and U+2407 for BEL; an answer's fenced blocks, fence lines
+    and the commands inside them, are left out, since they are drawn only as cards, and the prose on either side of a
+    block stays), parts (on an answer: what the row draws, top to bottom, one entry per piece: {"kind": "prose",
+    "text": <that prose as shown>} or {"kind": "card", "index": <its help-card index>}; a card drawn where its block
+    stood sits between the prose before and after the block), model (an answer's model name), and,
     on a user row, sent (what went with it: "Last N lines of this pane", or "Output of <command>" for an attached
     block) and hidden ("N secret(s) hidden from the model", "" when none).
   - landmark help-composer: the composer's box and field focused (true while it has the keyboard).
@@ -62,11 +66,26 @@ Expected results, fixed before the run (P the fake's port):
                   starting "help-" or "ask-", no help-* landmark drawn, no "Help panel" button, no "Ask about this"
                   in block-actions (Ctrl+Shift+F6) or in the context-menu, and no "AI help" in Settings' section list.
                   Fault postai-shows-help.
+  P10 fenced      Each answer's help-row text holds no "```" and none of its cards' commands, and its non-blank lines
+      blocks      (stripped) are exactly the prose around the blocks; its help-card commands are exactly the blocks'
+                  contents, in order, each card inside the answer's row. `fences` (a plain fence, one tagged bash and
+                  one tagged sh left unclosed at the end, which runs to the end of the answer as in CommonMark):
+                  prose "Check the free space first:", "Then find the biggest folders:", "If the disk is fine, look
+                  at the logs:"; cards "df -h /", "du -sh ~/* | sort -h | tail -n 3", "journalctl -p err -b".
+                  `explain`: prose "The build failed because the linker could not find libssl.", "Install the
+                  development package first:", "Then build again:"; cards as in P3. The row's parts, each prose
+                  entry compared by its non-blank stripped lines and each card by its command: `fences` prose
+                  [Check...], card df, prose [Then find...], card du, prose [If the disk...], card journalctl;
+                  `explain` prose [The build failed..., Install...], card sudo pacman, prose [Then build again:], card
+                  cargo build; and each card's box starts at or below the bottom of the card before it (+-1).
+                  Faults help-fence-lines (the row draws the answer's raw text, fences and commands included) and
+                  cards-after-prose (the row draws all of its prose first, then all of its cards).
 
 Prints one "PASS Pn name" or "FAIL Pn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Window faults go
 in BOLTTY_CONTROL_FAULT (--fault NAME).
 """
 
+import itertools
 import json
 import os
 import re
@@ -94,6 +113,28 @@ KEEP = "--keep" in ARGS
 Fail = kit.Fail
 CARDS = ["sudo pacman -S --needed openssl", "cargo build -j 8"]
 ANSI_SHOWN = "Here: ␛[31mred␛[0m ␛]52;c;ZXZpbA==␇ bell␇ done"
+# P10: per scenario, what the answer's row draws, top to bottom: a list of prose lines, or a card's command.
+FENCED = {
+    "fences": [
+        ["Check the free space first:"],
+        "df -h /",
+        ["Then find the biggest folders:"],
+        "du -sh ~/* | sort -h | tail -n 3",
+        ["If the disk is fine, look at the logs:"],
+        "journalctl -p err -b",
+    ],
+    "explain": [
+        ["The build failed because the linker could not find libssl.", "Install the development package first:"],
+        CARDS[0],
+        ["Then build again:"],
+        CARDS[1],
+    ],
+}
+
+
+def lines_of(text):
+    return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
 
 NAMES = {
     "P1": "sizes",
@@ -106,6 +147,7 @@ NAMES = {
     "P7": "control-bytes-in-answers",
     "P8": "controls",
     "P9": "post-ai",
+    "P10": "fenced-blocks",
 }
 FAULTS = {
     "help-panel-260": "P1",
@@ -118,6 +160,8 @@ FAULTS = {
     "help-raw-control-bytes": "P7",
     "help-card-out-of-tab-order": "P8",
     "postai-shows-help": "P9",
+    "help-fence-lines": "P10",
+    "cards-after-prose": "P10",
 }
 results = {}
 
@@ -522,6 +566,75 @@ def p9():
     check("P9", not wrong, "; ".join(wrong))
 
 
+def settled_answer(win, seconds=10):
+    """The last answer's row and the cards once neither has changed for 1 s (the answer streams in pieces)."""
+    last, since, end = None, time.monotonic(), time.monotonic() + seconds
+    while time.monotonic() < end:
+        answers = [r for r in help_rows(win) if r.get("role") == "assistant"]
+        now = (answers[-1] if answers else None, cards(win))
+        if now != last:
+            last, since = now, time.monotonic()
+        elif now[0] is not None and time.monotonic() - since >= 1:
+            break
+        time.sleep(0.25)
+    return last or (None, [])
+
+
+def inside(inner, outer):
+    return (
+        inner[0] >= outer[0] - 1
+        and inner[1] >= outer[1] - 1
+        and inner[0] + inner[2] <= outer[0] + outer[2] + 1
+        and inner[1] + inner[3] <= outer[1] + outer[3] + 1
+    )
+
+
+def p10():
+    wrong = []
+    for scenario, want_parts in FENCED.items():
+        prose = [line for part in want_parts if isinstance(part, list) for line in part]
+        commands = [part for part in want_parts if isinstance(part, str)]
+        with window(scenario=scenario) as win:
+            ask_panel(win, "what should I run?")
+            row, shown = settled_answer(win)
+            if row is None:
+                wrong.append(f"{scenario}: no answer row")
+                continue
+            text = row.get("text") or ""
+            lines = lines_of(text)
+            got = [c.get("command") for c in shown]
+            card_lines = win.landmark_lines("help-card")
+            by_index = {i: line.get("command") for i, line in card_lines.items() if kit.present(line)}
+            parts = []
+            for part in row.get("parts") or []:
+                if part.get("kind") == "prose":
+                    parts.append(lines_of(part.get("text")))
+                elif part.get("kind") == "card":
+                    parts.append(by_index.get(part.get("index"), f"card {part.get('index')} not drawn"))
+                else:
+                    parts.append(f"unknown part {part}")
+            if parts != want_parts:
+                wrong.append(f"{scenario}: the row's parts top to bottom are {parts} (want {want_parts})")
+            tops = [c["box"] for c in shown]
+            stacked = all(b[1] >= a[1] + a[3] - 1 for a, b in itertools.pairwise(tops))
+            if not stacked:
+                wrong.append(f"{scenario}: card boxes not one below the other {tops}")
+            if "```" in text:
+                fences = [line for line in text.splitlines() if "```" in line]
+                wrong.append(f"{scenario}: fence lines drawn in the row {fences}")
+            twice = [command for command in commands if command in text]
+            if twice:
+                wrong.append(f"{scenario}: commands drawn in the row as well as in a card {twice}")
+            if lines != prose:
+                wrong.append(f"{scenario}: the row's prose is {lines} (want {prose})")
+            if got != commands:
+                wrong.append(f"{scenario}: cards {got} (want {commands})")
+            outside = [c.get("command") for c in shown if not inside(c["box"], row["box"])]
+            if outside:
+                wrong.append(f"{scenario}: cards outside the answer's row {outside}")
+    check("P10", not wrong, "; ".join(wrong))
+
+
 CHECKS = {
     "P1": p1,
     "P2": p2,
@@ -533,6 +646,7 @@ CHECKS = {
     "P7": p7,
     "P8": p8,
     "P9": p9,
+    "P10": p10,
 }
 
 

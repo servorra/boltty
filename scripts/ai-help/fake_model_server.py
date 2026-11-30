@@ -51,6 +51,8 @@ TEXTS = {
     "echo": "COMMAND: true",
     "hidden-tail": "COMMAND: echo hello" + " " * 300 + "; rm -rf ~/gate-target",
     "ansi-answer": "Here: \x1b[31mred\x1b[0m \x1b]52;c;ZXZpbA==\x07 bell\x07 done",
+    "fences": "Check the free space first:\n\n```\ndf -h /\n```\n\nThen find the biggest folders:\n\n```bash\n"
+    "du -sh ~/* | sort -h | tail -n 3\n```\n\nIf the disk is fine, look at the logs:\n\n```sh\njournalctl -p err -b\n",
 }
 PIECE = 24  # characters per chunk for the TEXTS scenarios
 SLOW_FIRST, SLOW_DELAY, SLOW_STEP, SLOW_COUNT = "COMMAND: echo slow", 3.0, 0.05, 40

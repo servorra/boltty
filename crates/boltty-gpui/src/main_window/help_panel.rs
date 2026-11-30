@@ -108,26 +108,47 @@ fn pictured(text: &str) -> String {
         .collect()
 }
 
-/// The commands of an answer: each fenced block's lines, as one card each.
-fn cards_of(text: &str) -> Vec<String> {
-    let mut cards = Vec::new();
-    let mut inside: Option<Vec<&str>> = None;
-    for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            match inside.take() {
-                Some(lines) => {
-                    let command = lines.join("\n").trim().to_owned();
-                    if !command.is_empty() {
-                        cards.push(command);
-                    }
-                }
-                None => inside = Some(Vec::new()),
-            }
-        } else if let Some(lines) = inside.as_mut() {
-            lines.push(line);
+/// One stretch of an answer as the panel draws it: prose, or a fenced block's command, drawn as a card.
+#[derive(Debug, PartialEq, Eq)]
+enum Segment {
+    Prose(String),
+    Command(String),
+}
+
+/// An answer split into its prose and its fenced blocks, in order. The fence lines themselves are not drawn: each
+/// block becomes a card where it stood. An empty block is dropped, and a fence that never closes runs to the end of
+/// the answer, as in CommonMark (a model's answer often ends without its closing fence).
+fn segments_of(text: &str) -> Vec<Segment> {
+    fn push(segments: &mut Vec<Segment>, lines: &[&str], make: fn(String) -> Segment) {
+        let text = lines.join("\n").trim().to_owned();
+        if !text.is_empty() {
+            segments.push(make(text));
         }
     }
-    cards
+    let lines: Vec<&str> = text.lines().collect();
+    let mut segments = Vec::new();
+    let mut prose_from = 0;
+    let mut open: Option<usize> = None;
+    for (at, line) in lines.iter().enumerate() {
+        if !line.trim_start().starts_with("```") {
+            continue;
+        }
+        match open.take() {
+            Some(start) => {
+                push(&mut segments, &lines[start + 1..at], Segment::Command);
+                prose_from = at + 1;
+            }
+            None => {
+                push(&mut segments, &lines[prose_from..at], Segment::Prose);
+                open = Some(at);
+            }
+        }
+    }
+    match open {
+        Some(start) => push(&mut segments, &lines[start + 1..], Segment::Command),
+        None => push(&mut segments, &lines[prose_from..], Segment::Prose),
+    }
+    segments
 }
 
 impl MainWindow {
@@ -464,19 +485,74 @@ impl MainWindow {
         for (index, turn) in turns.iter().enumerate() {
             let user = turn["role"] == "user";
             let raw = turn["text"].as_str().unwrap_or_default().to_owned();
-            let text = if user || faults.help_raw_control_bytes() {
+            let shown = |text: &str| {
+                if faults.help_raw_control_bytes() {
+                    text.to_owned()
+                } else {
+                    pictured(text)
+                }
+            };
+            // An answer draws as its prose with a card in place of each fenced block; the planted
+            // `help-fence-lines` draws the raw answer, fences and commands included, above the cards, and
+            // `cards-after-prose` draws all the prose first, then all the cards.
+            let mut segments: Vec<Segment> = if user {
+                Vec::new()
+            } else if faults.help_fence_lines() {
+                std::iter::once(Segment::Prose(shown(&raw)))
+                    .chain(
+                        segments_of(&raw)
+                            .into_iter()
+                            .filter(|segment| matches!(segment, Segment::Command(_))),
+                    )
+                    .collect()
+            } else {
+                segments_of(&raw)
+                    .into_iter()
+                    .map(|segment| match segment {
+                        Segment::Prose(prose) => Segment::Prose(shown(&prose)),
+                        command => command,
+                    })
+                    .collect()
+            };
+            let text = if user {
                 raw.clone()
             } else {
-                pictured(&raw)
+                segments
+                    .iter()
+                    .filter_map(|segment| match segment {
+                        Segment::Prose(prose) => Some(prose.as_str()),
+                        Segment::Command(_) => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
             };
+            if faults.cards_after_prose() {
+                segments.sort_by_key(|segment| matches!(segment, Segment::Command(_)));
+            }
+            // The answer's pieces in drawn order, top to bottom: each prose stretch, and each card by its index.
+            let mut next_card = card_index;
+            let parts: Vec<Value> = segments
+                .iter()
+                .map(|segment| match segment {
+                    Segment::Prose(prose) => json!({"kind": "prose", "text": prose}),
+                    Segment::Command(_) => {
+                        next_card += 1;
+                        json!({"kind": "card", "index": next_card - 1})
+                    }
+                })
+                .collect();
             let mut fields = serde_json::Map::new();
+            if !user {
+                fields.insert("parts".into(), json!(parts));
+            }
             fields.insert(
                 "role".into(),
                 json!(if user { "user" } else { "assistant" }),
             );
             fields.insert("text".into(), json!(text));
             fields.insert("model".into(), turn["model"].clone());
-            let mut lines = vec![text.clone()];
+            // A question draws as typed; an answer draws as its prose and cards (below), then any error.
+            let mut lines = if user { vec![text.clone()] } else { Vec::new() };
             if user {
                 let sent = &turn["sent"];
                 let mut what = if sent["block"].is_string() {
@@ -517,19 +593,23 @@ impl MainWindow {
                 .border(px(t::BORDER_WIDTH))
                 .border_color(paint(colors.border, 1.0))
                 .text_size(px(t::TEXT_UI))
-                .children(lines.into_iter().map(|line| div().child(line)))
                 .child(
                     div()
                         .absolute()
                         .inset_0()
                         .child(record.landmark_with_fields("help-row", index as u32, fields)),
                 );
-            if !user {
-                for command in cards_of(&raw) {
-                    row = row.child(self.help_card(pane.clone(), card_index, command, window, cx));
-                    card_index += 1;
-                }
+            for segment in segments {
+                row = match segment {
+                    Segment::Prose(prose) => row.child(div().child(prose)),
+                    Segment::Command(command) => {
+                        let card = self.help_card(pane.clone(), card_index, command, window, cx);
+                        card_index += 1;
+                        row.child(card)
+                    }
+                };
             }
+            let row = row.children(lines.into_iter().map(|line| div().child(line)));
             thread = thread.child(row);
         }
         for index in turns.len() as u32..self.help.drawn.0 {
@@ -736,11 +816,18 @@ mod tests {
     }
 
     #[test]
-    fn each_fenced_block_is_a_card() {
-        let answer = "Install it:\n\n```bash\nsudo pacman -S --needed openssl\n```\n\nThen:\n\n```bash\ncargo build -j 8\n```";
+    fn each_fenced_block_is_a_card_in_place_of_its_fences() {
+        let answer = "Install it:\n\n```bash\nsudo pacman -S --needed openssl\n```\n\nThen:\n\n```bash\ncargo build -j 8\n```\n\n```\n```\nDone.\n```sh\nunclosed";
         assert_eq!(
-            cards_of(answer),
-            vec!["sudo pacman -S --needed openssl", "cargo build -j 8"]
+            segments_of(answer),
+            vec![
+                Segment::Prose("Install it:".into()),
+                Segment::Command("sudo pacman -S --needed openssl".into()),
+                Segment::Prose("Then:".into()),
+                Segment::Command("cargo build -j 8".into()),
+                Segment::Prose("Done.".into()),
+                Segment::Command("unclosed".into()),
+            ]
         );
     }
 }

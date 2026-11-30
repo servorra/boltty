@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The help panel no longer shows an answer's ``` fence lines and commands as text above its command cards: each
+  fenced block is drawn only as its card, in the place it stood, and a block left unclosed at the end of an answer
+  still becomes a card.
 - Turning AI features off and quickly on again no longer leaves the window with them off: an agent summary asked for
   before the switch is not taken as the server's word any more.
 - Tab moves through the title bar line by line, left to right: before, a taller control such as the search field

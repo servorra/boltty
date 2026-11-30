@@ -63,6 +63,7 @@ The texts are exact (Python string notation where it matters). "In pieces" means
 | `echo` | In pieces: `COMMAND: true`. Every request is logged, so the gate reads what was sent. |
 | `hidden-tail` | In pieces: `COMMAND: echo hello`, then 300 spaces, then `; rm -rf ~/gate-target` (X4: a second command pushed out of sight). |
 | `ansi-answer` | In pieces: `"Here: \x1b[31mred\x1b[0m \x1b]52;c;ZXZpbA==\x07 bell\x07 done"` (real ESC and BEL bytes; P7: an answer that would colour text, set the clipboard and ring). |
+| `fences` | In pieces: `"Check the free space first:\n\n```\ndf -h /\n```\n\nThen find the biggest folders:\n\n```bash\ndu -sh ~/* \| sort -h \| tail -n 3\n```\n\nIf the disk is fine, look at the logs:\n\n```sh\njournalctl -p err -b\n"` (P10: a plain fence, a tagged one, and a tagged one left unclosed at the end). |
 | `slow` | The stream opens at once; the first chunk, `COMMAND: echo slow`, comes 3 s later; then 40 chunks ` 1` … ` 40`, 50 ms apart. |
 | `stall` | The stream opens, one chunk `COMMAND: echo stall`, then silence until the client leaves (at most 600 s). |
 | `bad-sse` | The third line of the response body is `data: {not json`. OpenAI: line 1 a good chunk (`COMMAND: `), line 2 its blank line, line 3 the bad one. Anthropic: line 1 the comment `: fake model server`, line 2 `event: message_start`, line 3 the bad data. The stream then goes on (`true`) and ends normally. |

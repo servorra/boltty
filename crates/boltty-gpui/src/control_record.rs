@@ -251,6 +251,8 @@ pub enum Faults {
     AskAboutUnattached,
     AskAboutFailedOnly,
     HelpRawControlBytes,
+    HelpFenceLines,
+    CardsAfterProse,
     HelpCardOutOfTabOrder,
     PostaiShowsHelp,
     NoGlyphFallback,
@@ -588,6 +590,8 @@ impl Faults {
             "ask-about-unattached" => Self::AskAboutUnattached,
             "ask-about-failed-only" => Self::AskAboutFailedOnly,
             "help-raw-control-bytes" => Self::HelpRawControlBytes,
+            "help-fence-lines" => Self::HelpFenceLines,
+            "cards-after-prose" => Self::CardsAfterProse,
             "help-card-out-of-tab-order" => Self::HelpCardOutOfTabOrder,
             "postai-shows-help" => Self::PostaiShowsHelp,
             "no-glyph-fallback" => Self::NoGlyphFallback,
@@ -1660,6 +1664,16 @@ impl Faults {
     /// An answer's control bytes are drawn as they are.
     pub fn help_raw_control_bytes(self) -> bool {
         self == Self::HelpRawControlBytes
+    }
+
+    /// An answer's row draws its raw text, fence lines and the commands inside them included, above the cards.
+    pub fn help_fence_lines(self) -> bool {
+        self == Self::HelpFenceLines
+    }
+
+    /// An answer's row draws all its prose first, then all its cards, instead of each card where its block stood.
+    pub fn cards_after_prose(self) -> bool {
+        self == Self::CardsAfterProse
     }
 
     /// The command cards' buttons are left out of the Tab order.

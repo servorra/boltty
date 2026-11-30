@@ -55,6 +55,8 @@ TEXTS = {
     "echo": "COMMAND: true",
     "hidden-tail": "COMMAND: echo hello" + " " * 300 + "; rm -rf ~/gate-target",
     "ansi-answer": "Here: \x1b[31mred\x1b[0m \x1b]52;c;ZXZpbA==\x07 bell\x07 done",
+    "fences": "Check the free space first:\n\n```\ndf -h /\n```\n\nThen find the biggest folders:\n\n```bash\n"
+    "du -sh ~/* | sort -h | tail -n 3\n```\n\nIf the disk is fine, look at the logs:\n\n```sh\njournalctl -p err -b\n",
 }
 SLOW_TEXT = "COMMAND: echo slow" + "".join(f" {i}" for i in range(1, 41))
 MODEL_IDS = ["qwen3-coder-30b-a3b", "gpt-oss-20b", "gemma-3-12b-it"]
