@@ -36,6 +36,39 @@ const ACCESS_IDS: u32 = 4000;
 /// The tree's rows' control group, and the landmark each of them is recorded as.
 const FILES_GROUP: &str = "files";
 const FILES_NODE: &str = "files-tree-node";
+/// The window's notice after Stop agents and after Resume agents.
+const STOPPED_NOTICE: &str = "Agent access revoked; pending waits cancelled";
+const RESUMED_NOTICE: &str = "New agents allowed; grant pane permissions separately";
+
+/// What each pane's access switches show now, by pane id: its input's switch, else its tools-panel row.
+fn shown_access(status: &super::Status) -> BTreeMap<String, bool> {
+    let mut shown: BTreeMap<String, bool> = status
+        .chips
+        .iter()
+        .map(|(id, chips)| (id.clone(), chips.access()))
+        .collect();
+    for (id, _, allowed) in &status.tools.access {
+        shown.entry(id.clone()).or_insert(*allowed);
+    }
+    shown
+}
+
+/// Puts the held switches back over what a look read (the planted fault `stop-stale-switches`; none held without it).
+pub(super) fn hold_access(held: Option<&BTreeMap<String, bool>>, status: &mut super::Status) {
+    let Some(held) = held else {
+        return;
+    };
+    for (id, chips) in &mut status.chips {
+        if let Some(&allowed) = held.get(id) {
+            chips.set_access(allowed);
+        }
+    }
+    for row in &mut status.tools.access {
+        if let Some(&allowed) = held.get(&row.0) {
+            row.2 = allowed;
+        }
+    }
+}
 /// How many recent events the Recent tool lists, newest first.
 const RECENT_SHOWN: usize = 20;
 
@@ -350,6 +383,7 @@ impl MainWindow {
         let look = request_log::exchange(&self.client, 3, "look_state", &serde_json::json!({}))
             .unwrap_or(Value::Null);
         self.status.tools = read_tools(&self.client, &look, &query);
+        hold_access(self.held_access.as_ref(), &mut self.status);
         cx.notify();
     }
 
@@ -374,6 +408,95 @@ impl MainWindow {
             cx.notify();
         }
         self.read_now(cx);
+    }
+
+    /// Ctrl+Shift+A and the palette's Pane agent access: flips the focused pane's agent access, the same switch as
+    /// the one in its input's chips row. The server's own value is the one flipped, so the two never disagree.
+    /// The owner may grant a pane again after Stop agents: only new agents wait for Resume agents.
+    pub(super) fn toggle_agent_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let faults = self.kit.record().faults();
+        if faults.toggle_refused_after_stop() && self.agents_stopped {
+            self.notice = Some("setting agent access: agents are stopped".to_owned());
+            cx.notify();
+            return;
+        }
+        let pane = if faults.toggle_first_pane() {
+            self.status.tools.access.first().map(|row| row.0.clone())
+        } else {
+            self.focused_pane(window, cx)
+        };
+        let Some(id) = pane else {
+            self.notice = Some("No pane has the keyboard to change its agent access".to_owned());
+            cx.notify();
+            return;
+        };
+        match self.client.agent_permission(&id) {
+            Ok(allowed) if faults.toggle_all_panes() => {
+                let all: Vec<String> = self.panes.keys().cloned().collect();
+                for other in all {
+                    self.set_access(&other, !allowed, cx);
+                }
+            }
+            Ok(allowed) => self.set_access(&id, !allowed, cx),
+            Err(error) => {
+                self.notice = Some(format!("reading agent access: {}", error.message));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Ctrl+Shift+Escape and the palette's Stop agents: the session server takes agent access from every pane,
+    /// cancels pending waits, agent turns and model answers, and lets no new agent start until Resume agents. Every
+    /// access switch shows off at once, as the server now has it. Running commands are left alone.
+    pub(super) fn stop_agents(&mut self, cx: &mut Context<Self>) {
+        let faults = self.kit.record().faults();
+        if faults.stop_stale_switches() {
+            self.held_access = Some(shown_access(&self.status));
+        }
+        let stopped = if faults.stop_local_only() {
+            Ok(())
+        } else {
+            self.client
+                .exchange(4, "revoke_all", &json!({}))
+                .map(|_| ())
+        };
+        match stopped {
+            Ok(()) => {
+                self.agents_stopped = true;
+                for chips in self.status.chips.values_mut() {
+                    chips.set_access(false);
+                }
+                for row in &mut self.status.tools.access {
+                    row.2 = false;
+                }
+                if faults.stop_kills_commands() {
+                    for id in self.panes.keys() {
+                        let _ = self.client.input(id, b"\x03");
+                    }
+                }
+                self.notice = (!faults.stop_no_notice()).then(|| STOPPED_NOTICE.to_owned());
+            }
+            Err(error) => self.notice = Some(format!("stopping agents: {}", error.message)),
+        }
+        hold_access(self.held_access.as_ref(), &mut self.status);
+        cx.notify();
+        self.read_now(cx);
+    }
+
+    /// The palette's Resume agents: new agents may start again. Pane access stays off until each pane is allowed
+    /// again with its switch or Ctrl+Shift+A.
+    pub(super) fn resume_agents(&mut self, cx: &mut Context<Self>) {
+        if self.kit.record().faults().resume_noop() {
+            return;
+        }
+        self.notice = Some(match self.client.exchange(4, "resume_agents", &json!({})) {
+            Ok(_) => {
+                self.agents_stopped = false;
+                RESUMED_NOTICE.to_owned()
+            }
+            Err(error) => format!("resuming agents: {}", error.message),
+        });
+        cx.notify();
     }
 
     /// The tools panel, or None while it is closed or gives way to the panes.

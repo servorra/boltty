@@ -172,7 +172,9 @@ settings plus the change.
 | `terminal_colors` | object | `{}` | `background`, `foreground`, `cursor`, `selection` (`#rrggbb`) and `ansi` (16 colours); the terminal's colours only, unset ones follow the theme; a colour scheme or `boltty import-colors` writes all 20; see [the terminal](terminal.md#colour-schemes) |
 | `agents` | list | Claude Code `claude`, Codex `codex`, Pi `pi` | Up to 32 `<agent>` elements, each with a `<name>` and a `<command>`: nonempty text of at most 256 bytes; the tools the [agent picker](agent-pane.md), the input's Agent mode and `boltty agent` can start. An `<agent>` may also have an `<acp_command>` (at most 4096 bytes): the command that starts the tool over the Agent Client Protocol, usually through an adapter you install; with it the tool starts in Blocks, run by the session server, and the command is split into words as a shell splits them (quotes and backslashes, nothing expanded). Boltty never installs or downloads an adapter |
 | `agent_pane_access` | string | `read+run` | `read+run` or `off`: agent access of a pane started for an agent |
-| `notify_needs_you`, `notify_done`, `notify_stopped` | string | `card-and-desktop` | How the window tells of an agent that needs you (a permission request, a hook question), is done (its turn ended, or it exited with status 0) or stopped: `card-and-desktop`, `card`, `desktop` or `nothing`. A card shows in the window's corner with the request's own answers, Open and Dismiss (and Restart on a stopped agent that can start again); a desktop notification goes out through `notify-send` only while the window is not focused, without actions, at most one per pane and kind every 10 seconds. With AI features off, neither shows |
+| `notify_needs_you` | string | `card-and-desktop` | How the window tells of an agent that needs you (a permission request, a hook question): `card-and-desktop`, `card`, `desktop` or `nothing`. A card shows in the window's corner with the request's own answers, Open and Dismiss (and Restart on a stopped agent that can start again); a desktop notification goes out through `notify-send` only while the window is not focused, without actions, at most one per pane and kind every 10 seconds. With AI features off, neither shows |
+| `notify_done` | string | `card-and-desktop` | The same for an agent that is done (its turn ended, or it exited with status 0), with the values of `notify_needs_you` |
+| `notify_stopped` | string | `card-and-desktop` | The same for an agent that stopped, with the values of `notify_needs_you` |
 | `notify_card_seconds` | integer | `8` | 2 to 60: how long a done or stopped card stays; the pointer on it holds it. A needs-you card stays until the request is answered anywhere |
 | `notify_corner` | string | `bottom-right` | `bottom-right` or `top-right`: where the cards stack, at most three, newest nearest the corner, then "+N more" |
 
@@ -310,6 +312,7 @@ The code editor's keys. Each has a Settings > Editor row with Boltty's default; 
 | `lsp_completion_delay_ms` | integer | `50` | 0 to 1000 |
 | `lsp_hover_delay_ms` | integer | `500` | 100 to 3000 |
 | `lsp_idle_stop_s` | integer | `60` | 5 to 3600: a server with no open file stops |
+| `language_servers` | object | Boltty's servers | one entry per language, as below |
 
 `language_servers` names each language's server. Boltty's defaults cover bash, c, cpp, csharp, css, go, html, java,
 javascript, kotlin, lua, markdown, php, python, ruby, rust, swift, toml, typescript, yaml and zig; an entry replaces
@@ -347,10 +350,13 @@ AI help asks a model of your own: Ask in the input proposes a command, and the h
   (OpenAI-compatible chat completions: LM Studio, Ollama, OpenRouter and most providers) or anthropic, and an http
   or https `url`. A model's key is never in this file: an entry with `key`, `api_key` or `token` is refused. Settings
   > AI help keeps keys in the system keyring.
-- `ai_default`, `ai_ask_model`, `ai_panel_model`: model names; leave the last two out for "Same as default".
 
 | Key | Default | Range |
 | --- | --- | --- |
+| `ai_models` | empty | a list of at most 32 models, as above |
+| `ai_default` | not set | the name of one of `ai_models`: it answers Ask and the help panel unless they have a model of their own; when neither is set, no model answers |
+| `ai_ask_model` | not set | the name of one of `ai_models` for Ask; not set is "Same as default" |
+| `ai_panel_model` | not set | the name of one of `ai_models` for the help panel; not set is "Same as default" |
 | `ai_send_shell_folder` | true | true or false: send the shell's name and the folder |
 | `ai_context_lines` | 50 | 0 to 2000 lines of the pane sent with a question |
 | `ai_block_lines` | 400 | 10 to 5000 lines of an attached block |

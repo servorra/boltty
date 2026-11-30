@@ -253,6 +253,24 @@ pub enum Faults {
     HelpRawControlBytes,
     HelpFenceLines,
     CardsAfterProse,
+    StopKeyUnbound,
+    StopLocalOnly,
+    StopAfterSideFilter,
+    StopAfterSettings,
+    StopAfterPopover,
+    StopAfterPalette,
+    StopAfterAbout,
+    StopAfterOpenFile,
+    StopAfterFirstStart,
+    PaletteStopNoop,
+    StopKillsCommands,
+    ToggleAllPanes,
+    ToggleFirstPane,
+    PaletteAccessNoop,
+    ToggleRefusedAfterStop,
+    StopStaleSwitches,
+    StopNoNotice,
+    ResumeNoop,
     HelpCardOutOfTabOrder,
     PostaiShowsHelp,
     NoGlyphFallback,
@@ -592,6 +610,24 @@ impl Faults {
             "help-raw-control-bytes" => Self::HelpRawControlBytes,
             "help-fence-lines" => Self::HelpFenceLines,
             "cards-after-prose" => Self::CardsAfterProse,
+            "stop-key-unbound" => Self::StopKeyUnbound,
+            "stop-local-only" => Self::StopLocalOnly,
+            "stop-after-side-filter" => Self::StopAfterSideFilter,
+            "stop-after-settings" => Self::StopAfterSettings,
+            "stop-after-popover" => Self::StopAfterPopover,
+            "stop-after-palette" => Self::StopAfterPalette,
+            "stop-after-about" => Self::StopAfterAbout,
+            "stop-after-open-file" => Self::StopAfterOpenFile,
+            "stop-after-first-start" => Self::StopAfterFirstStart,
+            "palette-stop-noop" => Self::PaletteStopNoop,
+            "stop-kills-commands" => Self::StopKillsCommands,
+            "toggle-all-panes" => Self::ToggleAllPanes,
+            "toggle-first-pane" => Self::ToggleFirstPane,
+            "palette-access-noop" => Self::PaletteAccessNoop,
+            "toggle-refused-after-stop" => Self::ToggleRefusedAfterStop,
+            "stop-stale-switches" => Self::StopStaleSwitches,
+            "stop-no-notice" => Self::StopNoNotice,
+            "resume-noop" => Self::ResumeNoop,
             "help-card-out-of-tab-order" => Self::HelpCardOutOfTabOrder,
             "postai-shows-help" => Self::PostaiShowsHelp,
             "no-glyph-fallback" => Self::NoGlyphFallback,
@@ -1674,6 +1710,96 @@ impl Faults {
     /// An answer's row draws all its prose first, then all its cards, instead of each card where its block stood.
     pub fn cards_after_prose(self) -> bool {
         self == Self::CardsAfterProse
+    }
+
+    /// Ctrl+Shift+Escape does nothing in the window.
+    pub fn stop_key_unbound(self) -> bool {
+        self == Self::StopKeyUnbound
+    }
+
+    /// Stop agents turns the window's switches off but never asks the session server to revoke anything.
+    pub fn stop_local_only(self) -> bool {
+        self == Self::StopLocalOnly
+    }
+
+    /// The side tabs' filter field takes Ctrl+Shift+Escape before the stop sees it.
+    pub fn stop_after_side_filter(self) -> bool {
+        self == Self::StopAfterSideFilter
+    }
+
+    /// Settings takes Ctrl+Shift+Escape before the stop sees it.
+    pub fn stop_after_settings(self) -> bool {
+        self == Self::StopAfterSettings
+    }
+
+    /// An open context menu takes Ctrl+Shift+Escape before the stop sees it.
+    pub fn stop_after_popover(self) -> bool {
+        self == Self::StopAfterPopover
+    }
+
+    /// The open command palette takes Ctrl+Shift+Escape before the stop sees it.
+    pub fn stop_after_palette(self) -> bool {
+        self == Self::StopAfterPalette
+    }
+
+    /// The About dialog takes Ctrl+Shift+Escape before the stop sees it.
+    pub fn stop_after_about(self) -> bool {
+        self == Self::StopAfterAbout
+    }
+
+    /// The Open file prompt takes Ctrl+Shift+Escape before the stop sees it.
+    pub fn stop_after_open_file(self) -> bool {
+        self == Self::StopAfterOpenFile
+    }
+
+    /// The first-start card takes Ctrl+Shift+Escape before the stop sees it.
+    pub fn stop_after_first_start(self) -> bool {
+        self == Self::StopAfterFirstStart
+    }
+
+    /// The palette's Stop agents row does nothing.
+    pub fn palette_stop_noop(self) -> bool {
+        self == Self::PaletteStopNoop
+    }
+
+    /// Stop agents also sends Ctrl-C to every pane.
+    pub fn stop_kills_commands(self) -> bool {
+        self == Self::StopKillsCommands
+    }
+
+    /// Ctrl+Shift+A flips every pane's agent access, not only the focused pane's.
+    pub fn toggle_all_panes(self) -> bool {
+        self == Self::ToggleAllPanes
+    }
+
+    /// Ctrl+Shift+A flips the first pane's agent access, whichever pane is focused.
+    pub fn toggle_first_pane(self) -> bool {
+        self == Self::ToggleFirstPane
+    }
+
+    /// The palette's Pane agent access row does nothing.
+    pub fn palette_access_noop(self) -> bool {
+        self == Self::PaletteAccessNoop
+    }
+
+    /// After Stop agents, Ctrl+Shift+A refuses to grant a pane until Resume agents.
+    pub fn toggle_refused_after_stop(self) -> bool {
+        self == Self::ToggleRefusedAfterStop
+    }
+
+    /// After Stop agents the access switches keep showing what they showed before it.
+    pub fn stop_stale_switches(self) -> bool {
+        self == Self::StopStaleSwitches
+    }
+
+    /// Stop agents shows no notice.
+    pub fn stop_no_notice(self) -> bool {
+        self == Self::StopNoNotice
+    }
+
+    /// The palette's Resume agents row does nothing.
+    pub fn resume_noop(self) -> bool {
+        self == Self::ResumeNoop
     }
 
     /// The command cards' buttons are left out of the Tab order.

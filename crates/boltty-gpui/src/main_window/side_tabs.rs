@@ -141,6 +141,11 @@ pub(super) struct Section {
 }
 
 impl SideTabs {
+    /// Whether the filter field has the keyboard.
+    pub(super) fn filter_focused(&self, window: &Window) -> bool {
+        self.field.is_focused(window)
+    }
+
     pub(super) fn new(field: FocusHandle) -> Self {
         SideTabs {
             folded: false,

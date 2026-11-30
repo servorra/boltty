@@ -26,7 +26,9 @@ palettes and user files; [AI features](ai-features.md) describes turning them of
 
 GUI terminals deny agents by default. Ctrl+Shift+A grants/revokes the focused
 terminal; Ctrl+Shift+Escape revokes all agents and cancels pending agent waits,
-even in a prompt. It does not kill running commands. Agent output reads are
+even in a prompt. It does not kill running commands. **Resume agents** in the
+command palette lets agents start again; grant each pane again with its switch or
+Ctrl+Shift+A. Agent output reads are
 masked, as are your terminal view, block copies, scrollback search and OSC 52 text.
 Owner raw-output archives remain available through the socket.
 [Read the limits](agent-api.md#masking-and-its-limits)

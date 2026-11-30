@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// The palette's name in the control record.
-const SCREEN: &str = "palette";
+pub(super) const SCREEN: &str = "palette";
 /// The title bar's search box, a control of the main window (3 is the Settings button beside it).
 pub(super) const SEARCH_BOX_ID: u32 = 4;
 /// The rows' control ids: this plus the row's place in the list.
@@ -56,6 +56,7 @@ fn icon_of(command: &Command) -> Icon {
         Command::ToggleToolsPanel | Command::ToggleSideTabs => Icon::Sidebar,
         Command::OpenSettings => Icon::Settings,
         Command::About => Icon::Agent,
+        Command::ResumeAgents => Icon::Shield,
         Command::GoToTab(_) | Command::Run(_) => Icon::Terminal,
         Command::Action(action) => match action {
             Action::FindInScrollback => Icon::Search,
@@ -270,6 +271,7 @@ impl MainWindow {
             Command::ToggleSideTabs => self.toggle_side_tabs(cx),
             Command::OpenSettings => self.open_settings_from_palette(window, cx),
             Command::About => self.open_about(window, cx),
+            Command::ResumeAgents => self.resume_agents(cx),
             Command::GoToTab(tab) => self.act(window, cx, move |this, _, _| this.select_tab(tab)),
             Command::Run(text) => self.act(window, cx, move |this, _, _| {
                 let pane = pane.ok_or("no pane had the keyboard to run the command in")?;
@@ -281,6 +283,12 @@ impl MainWindow {
             // the same way through the window as the key does, so the command does exactly what its shortcut does
             // and runs once. Deferred, because the press reaches this window, which is being updated now.
             Command::Action(action) => {
+                let faults = self.kit.record().faults();
+                if (action == Action::StopAgents && faults.palette_stop_noop())
+                    || (action == Action::ToggleAgentAccess && faults.palette_access_noop())
+                {
+                    return;
+                }
                 if let Some(chord) = chords_for(action).next() {
                     let stroke = keystroke_of(chord);
                     window.defer(cx, move |window, cx| {

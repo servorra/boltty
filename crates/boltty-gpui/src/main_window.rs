@@ -249,6 +249,10 @@ pub struct MainWindow {
     status: Status,
     /// The last action's failure, shown in the status line until the next action succeeds.
     notice: Option<String>,
+    /// Stop agents ran and Resume agents has not since, as this window last told the server.
+    agents_stopped: bool,
+    /// The access switches as they were at Stop agents, kept over later looks (the fault `stop-stale-switches`).
+    held_access: Option<BTreeMap<String, bool>>,
     /// The last long command to finish, shown in the status line (where no failure is) until the next action.
     finished: Option<String>,
     /// When the frame now being drawn started, while a frame trace is on.
@@ -382,6 +386,7 @@ impl MainWindow {
                     let moved = status.revision != this.workspace.revision;
                     // A tab's "needs you" holds across one look that finds its program not waiting (side_tabs.rs).
                     this.side.steady_needs(&mut status.side);
+                    tools::hold_access(this.held_access.as_ref(), &mut status);
                     if status != this.status {
                         this.status = status;
                         cx.notify();
@@ -462,6 +467,8 @@ impl MainWindow {
             panes: HashMap::new(),
             status: Status::default(),
             notice: setup.start_notice.clone(),
+            agents_stopped: false,
+            held_access: None,
             finished: None,
             draw_started: None,
             drag: None,
@@ -947,8 +954,31 @@ impl MainWindow {
         self.act(window, cx, move |this, _, _| this.close_terminals(&[tab]));
     }
 
+    /// Whether a planted fault lets an open overlay take Ctrl+Shift+Escape before the stop sees it.
+    fn stop_held_back(&self, window: &Window) -> bool {
+        let faults = self.kit.record().faults();
+        let screen = self.popover.screen();
+        (faults.stop_after_side_filter() && self.side.filter_focused(window))
+            || (faults.stop_after_settings() && self.settings.is_open())
+            || (faults.stop_after_popover() && screen == Some(context_menu::SCREEN))
+            || (faults.stop_after_palette() && screen == Some(command_palette::SCREEN))
+            || (faults.stop_after_about() && self.about.is_some())
+            || (faults.stop_after_open_file() && self.open_file.is_some())
+            || (faults.stop_after_first_start() && self.first_start.is_some())
+    }
+
     /// A window-wide shortcut from boltty-state's table, if this window handles it; the rest go to the pane.
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Stop agents comes before everything else, so that no card, dialog, prompt, Settings or field can hold it
+        // back: it must work whatever is open (docs/shortcuts.md).
+        if chord_of(&event.keystroke).and_then(action_for) == Some(Action::StopAgents)
+            && !self.kit.record().faults().stop_key_unbound()
+            && !self.stop_held_back(window)
+        {
+            self.stop_agents(cx);
+            cx.stop_propagation();
+            return;
+        }
         // The first-start card, the About dialog, then the Open file prompt, take every key while open.
         if self.first_start_key(event, window, cx)
             || self.about_key(event, window, cx)
@@ -1009,6 +1039,8 @@ impl MainWindow {
             Action::ToggleToolsPanel => self.toggle_tools(cx),
             Action::ToggleAsk => self.toggle_ask(window, cx),
             Action::ToggleHelp => self.toggle_help(window, cx),
+            // With AI features off the pane has no access switch, and the key goes to the pane.
+            Action::ToggleAgentAccess if !self.post_ai => self.toggle_agent_access(window, cx),
             Action::ToggleSettings => self.toggle_settings(window, cx),
             Action::OpenFile => self.open_file_prompt(window, cx),
             // Ctrl+Shift+F6: the keyboard goes to the actions of the focused pane's newest block.
@@ -1337,10 +1369,16 @@ impl MainWindow {
                         self.kit
                             .record()
                             .landmark_with_text("notice", 0, notice.clone()),
-                    ),
+                    )
+                    .child(self.kit.record().landmark_with_text(
+                        "window-notice",
+                        0,
+                        notice.clone(),
+                    )),
             );
         } else {
             self.kit.record().landmark_absent("notice", 0);
+            self.kit.record().landmark_absent("window-notice", 0);
         }
         let mut right = div().flex().flex_none().gap(px(t::SPACE_16)).child(word(
             if self.status.masking_ready {

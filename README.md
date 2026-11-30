@@ -27,6 +27,7 @@
 
 A coding agent only sees and types in the panes you open to it. Flip the switch next to a pane, or press **Ctrl+Shift+A**.
 **Ctrl+Shift+Escape** takes access away from every agent at once, even in the middle of a wait.
+**Resume agents** in the command palette lets them back in, pane by pane.
 The right column shows which agent is connected, what it ran, and which panes it can reach.
 
 Agents connect through a local socket API or `boltty mcp`. The full reference is in [the agent API](docs/agent-api.md).

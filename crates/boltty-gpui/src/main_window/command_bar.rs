@@ -48,6 +48,11 @@ impl Chips {
     pub(super) fn set_access(&mut self, allowed: bool) {
         self.access = allowed;
     }
+
+    /// Whether the pane's Agent access switch shows on.
+    pub(super) fn access(&self) -> bool {
+        self.access
+    }
 }
 
 /// Each pane's chips: its shell's folder and git branch, the shell's name and the pane's agent access. `infos` holds

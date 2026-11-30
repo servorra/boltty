@@ -32,6 +32,8 @@ pub enum Command {
     Run(String),
     /// Do what this action's shortcut does, as if it had been pressed in the pane the palette opened over.
     Action(Action),
+    /// Let new agents start again after Stop agents; pane access is granted again pane by pane.
+    ResumeAgents,
 }
 
 /// One row of the palette.
@@ -125,6 +127,14 @@ fn commands(context: &Context) -> Vec<Entry> {
         if !(agent && context.post_ai) {
             out.push(entry(label, action, Command::Action(action)));
         }
+    }
+    // Resume agents has no shortcut: it follows Stop agents, the command it undoes.
+    if !context.post_ai {
+        out.push(Entry {
+            label: "Resume agents".to_owned(),
+            keys: None,
+            command: Command::ResumeAgents,
+        });
     }
     for (index, (title, active)) in context.tabs.iter().enumerate() {
         if !active {
@@ -282,6 +292,7 @@ mod tests {
                 "Help panel",
                 "Pane agent access",
                 "Stop agents",
+                "Resume agents",
                 "Go to lotus"
             ]
         );
@@ -340,6 +351,7 @@ mod tests {
                 "Start an agent",
                 "Pane agent access",
                 "Stop agents",
+                "Resume agents",
                 "Run \u{201c}t\u{201d} in boltty \u{b7} pane 1"
             ]
         );
@@ -398,7 +410,12 @@ mod tests {
         assert_eq!(labels(&context, "tab"), ["New tab", "Switch to side tabs"]);
         assert_eq!(
             labels(&context, "agent"),
-            ["Start an agent", "Pane agent access", "Stop agents"]
+            [
+                "Start an agent",
+                "Pane agent access",
+                "Stop agents",
+                "Resume agents"
+            ]
         );
     }
 
@@ -411,6 +428,7 @@ mod tests {
         };
         assert_eq!(labels(&context, "agent"), Vec::<String>::new());
         assert_eq!(labels(&context, "stop"), Vec::<String>::new());
+        assert_eq!(labels(&context, "resume"), Vec::<String>::new());
     }
 
     /// Every shortcut of the key table but the palette's own is offered, showing that shortcut: a binding added
@@ -468,6 +486,7 @@ mod tests {
                 Some("Ctrl+Shift+H"),
                 Some("Ctrl+Shift+A"),
                 Some("Ctrl+Shift+Escape"),
+                None,
                 None
             ]
         );

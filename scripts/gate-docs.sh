@@ -48,13 +48,85 @@ def arms(text):
     return {name for names,_,_ in arm_details(text) for name in names}
 def operations(source, name, variable):
     return set().union(*(arms(b) for b in blocks(function(source,name),r'\bmatch\s+'+variable+r'\s*\{')))
+def table(source, name):
+    # A settings table's keys: the first string of each tuple in `const NAME: [...] = [...];`.
+    match = re.search(r'\bconst\s+' + name + r'\b[^=]*=\s*\[(.*?)\];', source, re.S)
+    names = set(re.findall(r'\(\s*"([a-z0-9_]+)"', match.group(1))) if match else set()
+    require(bool(names), 'source key table missing: ' + name)
+    return names
 def named(text):
     return set(re.findall(r'NamedKey::(\w+)',text))
+def binding_labels(source, planted):
+    # Every chord of the BINDINGS table. An entry this cannot read fails the gate instead of going unchecked.
+    match = re.search(r'\bconst\s+BINDINGS\b[^=]*=\s*&\[(.*?)\n\];', source, re.S)
+    require(match is not None, 'source key table missing: BINDINGS')
+    table_text = match.group(1)
+    if planted: table_text += '\n    bind(Mods::CTRL_ALT, Key::F(12), Action::ZoomReset),'
+    modifiers = {name: {m for m in ('ctrl','alt','shift') if re.search(r'\b'+m+r':\s*true', body)}
+                 for name, body in re.findall(r'\bconst\s+(\w+):\s*Self\s*=\s*Self\s*\{(.*?)\}', source, re.S)}
+    for alias, name in re.findall(r'\bconst\s+(\w+):\s*Mods\s*=\s*Mods::(\w+);', source):
+        if name in modifiers: modifiers[alias] = modifiers[name]
+    spelled = dict(re.findall(r'\bKey::(\w+)\s*=>\s*"([^"]+)"\.into\(\)', function(source,'label')))
+    entry = r"\bbind\(\s*(?:Mods::)?(\w+)\s*,\s*Key::(\w+)(?:\(\s*('(?:\\.|[^'\\])'|\d+)\s*\))?\s*,\s*Action::\w+"
+    entries = re.findall(entry, table_text)
+    require(bool(entries) and len(entries) == len(re.findall(r'\bbind\(', table_text)),
+            'a BINDINGS entry the gate cannot read')
+    labels = set()
+    for mods, key, value in entries:
+        require(mods in modifiers and (key in ('Char','F') or key in spelled),
+                f'a BINDINGS entry the gate cannot name: {mods}, {key}')
+        held = [m.title() for m in ('ctrl','alt','shift') if m in modifiers[mods]]
+        name = value[1:-1].removeprefix('\\').upper() if key == 'Char' else 'F'+value if key == 'F' else spelled[key]
+        labels.add('+'.join(held+[name]))
+    return labels
+def window_keys(side_source, tree_source):
+    # Keys the new window handles outside BINDINGS: the tab switcher, the tab numbers and the line style letters.
+    # Each is read from the condition that guards it; a handler written another way fails the gate.
+    def one(pattern, code, what):
+        found = list(re.finditer(pattern, code, re.S))
+        require(len(found) == 1, 'a new window key handler the gate cannot read: ' + what)
+        return found[0]
+    side = function(side_source,'side_filter_key')
+    # What follows this guard is the filter field's own typing.
+    guard = r'if !self\.vertical\(\) \|\| !self\.side\.field\.is_focused\(window\)'
+    side = side[:one(guard, side, "the filter field's guard").start()]
+    one(r'modifiers\.control\s*&&\s*!modifiers\.alt\s*&&\s*keystroke\.key\s*==\s*"tab"\s*\{\s*'
+        r'self\.step_tab_switcher\(modifiers\.shift\b', side, 'the tab switcher')
+    labels = {'Ctrl+Tab','Ctrl+Shift+Tab'}
+    first, last = one(r'modifiers\.control\s*&&\s*!modifiers\.shift\s*&&\s*!modifiers\.alt\s*&&\s*'
+                      r'let Some\(number\) = keystroke\s*\.key\s*\.parse::<usize>\(\)[^{]*?'
+                      r'\((\d)\.\.=(\d)\)\.contains\(number\)', side, 'the tab numbers').groups()
+    labels |= {f'Ctrl+{n}' for n in range(int(first), int(last)+1)}
+    side_letter = one(r'keystroke\.key\s*==\s*"([a-z])"\s*&&\s*!modifiers\.control\s*&&\s*!modifiers\.alt\b.*?'
+                      r'\.step\(modifiers\.shift,\s*LineStyle::SIDE_TABS\)', side,
+                      "the side tabs' line style letter").group(1)
+    compared = sorted(re.findall(r'keystroke\.key\s*[!=]=\s*"([^"]+)"', side))
+    require(compared == sorted(['escape','tab',side_letter]),
+            f'the side tabs compare the keys {compared}; the gate reads the switcher, the numbers and one letter')
+    tree = function(tree_source,'files_tree_key')
+    tree_letter = one(r'keystroke\.key\s*!=\s*"([a-z])"\s*\|\|\s*modifiers\.control\s*\|\|\s*modifiers\.alt\b[^{]*'
+                      r'\{\s*return;.*?\.step\(modifiers\.shift,\s*LineStyle::FILES_TREE\)', tree,
+                      "the Files tree's line style letter").group(1)
+    require(len(re.findall(r'keystroke\.key\b', tree)) == 1, 'the Files tree reads more than its line style letter')
+    for prefix, letter in (('Side tabs',side_letter), ('Files tree',tree_letter)):
+        labels |= {f'{prefix}:{letter.upper()}', f'{prefix}:Shift+{letter.upper()}'}
+    return labels
 
 fault = os.environ.get('BOLTTY_GATE_FAULT','')
-require(fault in ('','docs'), 'unknown documentation fault')
-config = function(read('crates/boltty/src/config.rs'),'from_json')
-keys = arms(blocks(config,r'match key\.as_str\(\)\s*\{')[0])
+require(fault in ('','docs','keys','window-keys'), 'unknown documentation fault')
+# Config::from_json reads through read_json, which matches most keys itself and hands the AI help and editor keys
+# to their own modules. A group the gate does not follow must fail it, or that group's keys would go unchecked.
+config = read('crates/boltty-state/src/config.rs')
+require('Self::read_json(' in function(config,'from_json'), 'Config::from_json no longer reads through read_json')
+reader = function(config,'read_json')
+groups = set(re.findall(r'crate::(\w+)::(?:\w+::)?owns\(key\)', reader))
+require(groups == {'ai_config','editor_config'},
+        f'config.rs hands keys to {sorted(groups)}; the gate follows ai_config and editor_config')
+keys = arms(blocks(reader,r'match key\.as_str\(\)\s*\{')[0])
+ai_config = read('crates/boltty-state/src/ai_config.rs')
+keys |= operations(ai_config,'apply','key') | table(ai_config,'NUMBERS')
+editor_config = read('crates/boltty-state/src/editor_config.rs')
+keys |= operations(editor_config,'apply','key') | table(editor_config,'NUMBERS') | table(editor_config,'BOOLS')
 doc_keys = set(re.findall(r'^\| `([a-z0-9_]+)` \|',read('docs/config.md'),re.M))
 if fault == 'docs': doc_keys.add('made_up_config_key')
 check('config keys',keys,doc_keys)
@@ -121,7 +193,20 @@ for block in blocks(tui,r'if ctrl\s*\{'):
     shortcuts.update('TUI:Ctrl+'+c.upper() for c in re.findall(r"KeyCode::Char\('([a-z])'\)",block))
 for movement in re.findall(r'((?:KeyCode::\w+\s*(?:\|\s*)?)+)=>\s*self\.move_cursor\(',tui):
     shortcuts.update('TUI:Shift+'+x for x in re.findall(r'KeyCode::(\w+)',movement))
-documented = set(re.findall(r'^\| `([^`]+)` \|',read('docs/shortcuts.md'),re.M))
+# The new window's shortcuts are a table of data. Each entry is written out as Chord::label writes it.
+shortcuts.update(binding_labels(read('crates/boltty-state/src/keys.rs'), planted=fault == 'keys'))
+side_tabs = read('crates/boltty-gpui/src/main_window/side_tabs.rs')
+files_tree = read('crates/boltty-gpui/src/main_window/tools.rs')
+if fault == 'window-keys':
+    # In memory, the Files tree answers another letter than the one the docs name.
+    require('keystroke.key != "l"' in files_tree, 'the window-keys fault found nothing to change')
+    files_tree = files_tree.replace('keystroke.key != "l"', 'keystroke.key != "k"')
+shortcuts.update(window_keys(side_tabs, files_tree))
+shortcut_text = read('docs/shortcuts.md')
+documented = set(re.findall(r'^\| `([^`]+)` \|',shortcut_text,re.M))
+# A run of Ctrl+digit chords may share one row: | `Ctrl+1` to `Ctrl+9` |.
+for first, last in re.findall(r'^\| `Ctrl\+(\d)` to `Ctrl\+(\d)` \|',shortcut_text,re.M):
+    documented.update(f'Ctrl+{n}' for n in range(int(first), int(last)+1))
 check('shortcuts',shortcuts,documented)
 
 engine=read('crates/boltty-core/src/engine.rs')

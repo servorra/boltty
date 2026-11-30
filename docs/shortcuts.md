@@ -2,7 +2,9 @@
 
 These are Boltty controls, not shell bindings. Prefixes below name the input
 context. **Ctrl+Shift+Escape is handled before every window modal**: it revokes
-agent access and cancels waits, but does not kill running commands.
+agent access and cancels waits, but does not kill running commands. No new agent
+starts until **Resume agents** in the command palette; each pane is then allowed
+again with its Agent access switch or Ctrl+Shift+A.
 
 During the [startup greeting](robot.md), any key or click skips the robot **and still acts
 normally**. In the standalone `boltty +hello` window, a key or click closes the replay.
@@ -21,7 +23,11 @@ until the window's plain-terminal view is connected.
 | `Ctrl+Shift+D` | Split right; with editor focus, prompt for another file |
 | `Ctrl+Shift+E` | Split below; with editor focus, prompt for another file |
 | `Ctrl+Shift+W` | Close focused pane; dirty editor refuses; last terminal closes its server |
-| `Ctrl+Alt+Left` / `Right` / `Up` / `Down` | Move the focus to the split beside the focused one in that direction; nothing moves at the tab's edge (new window) |
+| `Ctrl+Alt+Left` | Move the focus to the split to the left of the focused one; nothing moves at the tab's edge (new window) |
+| `Ctrl+Alt+Right` | Move the focus to the split to the right; nothing moves at the tab's edge (new window) |
+| `Ctrl+Alt+Up` | Move the focus to the split above; nothing moves at the tab's edge (new window) |
+| `Ctrl+Alt+Down` | Move the focus to the split below; nothing moves at the tab's edge (new window) |
+| `Ctrl+F6` | Move the keyboard from the pane into the window's controls, at the first in reading order (new window; plain F6 goes to the program) |
 | `Ctrl+Shift+A` | Toggle agent access to the focused terminal |
 | `Ctrl+Shift+G` | Open the [agent picker](agent-pane.md); Enter starts the highlighted tool |
 | `Ctrl+Shift+K` | The focused pane's input to Ask and back ([AI help](terminal.md)) |
@@ -36,8 +42,12 @@ until the window's plain-terminal view is connected.
 | `Ctrl+-` | Zoom out |
 | `Ctrl+0` | Reset zoom |
 | `Ctrl+Tab` | Next terminal tab group; with side tabs, the switcher: Tab steps through the tabs by recent use while Ctrl is held, releasing Ctrl goes to the selected one, Ctrl+Shift+Tab steps back, Escape closes it |
+| `Ctrl+Shift+Tab` | With side tabs: the switcher, stepping back; as the first press it opens on the least recently used tab |
 | `Ctrl+1` to `Ctrl+9` | With side tabs: go to that tab in the list's order from the top, folded projects' tabs counted; the numbers show while Ctrl is held |
-| `L`, `Shift+L` | With side tabs, while a side tab row has the keyboard: the next or previous line style (Git graph, quiet, trace, cards, off) |
+| `Side tabs:L` | While a side tab row has the keyboard: the next line style (Git graph, quiet, trace, cards, off) |
+| `Side tabs:Shift+L` | While a side tab row has the keyboard: the line style before |
+| `Files tree:L` | While the tools panel's Files tree has the keyboard (a click on a folder gives it): the next line style (Git graph, quiet, trace, off) |
+| `Files tree:Shift+L` | While the Files tree has the keyboard: the line style before |
 | `Ctrl+Alt+P` | Open the project switcher (side tabs grouped per project); Enter brings the chosen project's last-focused tab forward |
 | `Shift+PageUp` / `Shift+PageDown` | Scroll a terminal's history a page up or down (on the alternate screen the keys go to the program) |
 | `Shift+Home` / `Shift+End` | Scroll a terminal's history to the oldest or the newest row; in a command input that holds text they select instead |
