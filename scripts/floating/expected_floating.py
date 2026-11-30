@@ -25,7 +25,8 @@ import expected as chrome  # noqa: E402
 # The command palette's commands, in its list's order (boltty_state::command_palette, `commands` and
 # `SHORTCUT_COMMANDS`): the window's own commands, then every other action with a shortcut (Marc, Y34: the palette lists
 # every action that has a shortcut), the agent ones flagged because Post-AI mode leaves them out; then a "Go to" entry
-# for each tab but the active one.
+# for each tab but the active one. Compose has a shortcut but no row: the window has no compose box yet, so nothing in
+# it offers Compose (decided 2026-11-30; gate_compose_key.py checks it).
 PALETTE_OWN_COMMANDS = (
     "New tab",
     "Split right",
@@ -46,7 +47,6 @@ PALETTE_SHORTCUT_COMMANDS = (
     ("Paste", False),
     ("Find", False),
     ("Open file", False),
-    ("Compose", False),
     ("Larger text", False),
     ("Smaller text", False),
     ("Reset zoom", False),

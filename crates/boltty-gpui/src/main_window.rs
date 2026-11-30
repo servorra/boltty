@@ -1057,6 +1057,10 @@ impl MainWindow {
             Action::FocusRight => self.move_focus(pane_focus::Direction::Right, window, cx),
             Action::FocusUp => self.move_focus(pane_focus::Direction::Up, window, cx),
             Action::FocusDown => self.move_focus(pane_focus::Direction::Down, window, cx),
+            // This window has no compose box yet. Passed on, the chord reaches a running program as a plain Enter
+            // (the pane's key encoding drops the modifiers) and could send a half-typed prompt, so it is taken and
+            // does nothing.
+            Action::OpenCompose if !self.kit.record().faults().compose_key_to_pane() => {}
             _ => return,
         }
         cx.stop_propagation();

@@ -49,8 +49,9 @@ Marc's decisions of 2026-11-25:
      window's output, or the text of a "notice" or "error-banner" landmark, holds "chmod go-w <that path>".
   N10 palette-shortcuts (Y34). The palette lists every action with a shortcut. Ctrl+Shift+P, nothing typed, the list
      walked with Down to its end: its palette-row controls (group palette-rows) include "Find" with `keys`
-     "Ctrl+Shift+F", "Open file" "Ctrl+Shift+O", "Compose" "Ctrl+Shift+Enter", "Next session" "Ctrl+Tab" and "Start
-     an agent" "Ctrl+Shift+G" (the Keys page's names; the key table's first chord of each action, keys.rs).
+     "Ctrl+Shift+F", "Open file" "Ctrl+Shift+O", "Next session" "Ctrl+Tab" and "Start an agent" "Ctrl+Shift+G" (the
+     Keys page's names; the key table's first chord of each action, keys.rs). "Compose" was listed until the window
+     was decided to offer no Compose before it has a compose box (2026-11-30; gate_compose_key.py checks that).
 
 Housekeeping of the session server:
   N11 shell-folder-cleanup. A starting server removes the shell-integration folders no server and no shell uses, and
@@ -191,7 +192,6 @@ PALETTE_SCREENFUL = 15  # more rows than the palette shows at once (10 at 1200 x
 PALETTE_SHORTCUTS = {
     "Find": "Ctrl+Shift+F",
     "Open file": "Ctrl+Shift+O",
-    "Compose": "Ctrl+Shift+Enter",
     "Next session": "Ctrl+Tab",
     "Start an agent": "Ctrl+Shift+G",
 }

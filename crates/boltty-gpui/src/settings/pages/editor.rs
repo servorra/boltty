@@ -1,7 +1,8 @@
 //! Editor: the code editor's settings (editor-plan.md 13.1, in its table's order), its language servers, and
-//! spelling and sending in the compose editor. Every default and range comes from `config::DEFAULTS`.
+//! spelling and sending in the compose editor (shown only with the fault compose-key-to-pane: this window has no
+//! compose box yet). Every default and range comes from `config::DEFAULTS`.
 
-use boltty_state::config::{LineNumbers, NonUtf8Setting, Range, default_of};
+use boltty_state::config::{Config, LineNumbers, NonUtf8Setting, Range, default_of};
 use serde_json::json;
 
 use crate::settings::{PageContext, Row, text, whole_number};
@@ -180,7 +181,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     ];
     // One row per language, after the group's own settings.
     rows.extend(super::language_servers::rows(context));
-    rows.extend([
+    rows.push(
         Row::switch(
             "editor_git_marks",
             "Marks in the gutter",
@@ -188,6 +189,18 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             editor.git_marks,
         )
         .in_group("Git"),
+    );
+    // The compose settings drive only the old window's compose box; this window has none yet, so they are left out
+    // here (its key does nothing, main_window.rs). The planted fault compose-key-to-pane shows them again.
+    if crate::control_record::Faults::from_environment().compose_key_to_pane() {
+        rows.extend(compose_rows(config));
+    }
+    rows
+}
+
+/// The compose box's settings, in the group "Compose".
+fn compose_rows(config: &Config) -> [Row; 3] {
+    [
         Row::field(
             "compose_dictionary",
             "Dictionary",
@@ -210,8 +223,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "Press Enter in the pane after a draft is sent.",
             config.compose_send_enter,
         ),
-    ]);
-    rows
+    ]
 }
 
 /// A whole-number field with its range from the table: typed text outside it is not stored.

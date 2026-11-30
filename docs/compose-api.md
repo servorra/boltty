@@ -65,12 +65,15 @@ undo works. Ctrl+S never saves a draft file.
 Config gains `pub compose_dictionary: String` (en_US),
 `pub compose_dictionary_dir: PathBuf` (/usr/share/hunspell),
 `pub compose_send_enter: bool` (false), `pub compose_words: Option<PathBuf>`.
-The first three are settings (Settings > Editor); compose_words is resolved by load
+The first three are settings (Settings > Editor; the new window does not show them
+yet, since it has no compose box); compose_words is resolved by load
 from the config directory and is not a setting. from_json/default have no
 personal path. Missing personal path disables Add with a visible error.
 
 App owns Compose. Open only with a focused terminal (not a file editor), via
-Ctrl+Shift+Enter or local palette Compose. Capture terminal ID and pane rectangle;
+Ctrl+Shift+Enter or local palette Compose. (The new window, `boltty-gpui`, has no
+compose box yet: there the key does nothing and its palette has no Compose.)
+Capture terminal ID and pane rectangle;
 while open, keyboard/IME/mouse route only to Compose. Ctrl+Enter calls send_with
 once, whose closure calls Client::input exactly once. Ignore repeat send keys.
 A closed target is an error, not a fallback to current focus. Escape resets IME

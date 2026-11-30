@@ -36,7 +36,7 @@ until the window's plain-terminal view is connected.
 | `Ctrl+Shift+F` | Search retained terminal text, including soft wraps |
 | `Ctrl+Shift+C` | Copy the terminal selection to the clipboard |
 | `Ctrl+Shift+V` | Paste the clipboard into the focused terminal (bracketed when the program asks) |
-| `Ctrl+Shift+Enter` | Open compose docked to the focused terminal; does not send a draft |
+| `Ctrl+Shift+Enter` | Open compose docked to the focused terminal; does not send a draft. The new window has no compose box yet: there the key does nothing |
 | `Ctrl+=` | Zoom in |
 | `Ctrl++` | Zoom in |
 | `Ctrl+-` | Zoom out |

@@ -391,39 +391,6 @@
    "options": null
   },
   {
-   "page": "Editor",
-   "label": "Dictionary",
-   "description": "The spelling language of the compose editor.",
-   "key": "compose_dictionary",
-   "control": "field",
-   "initial": "en_US",
-   "set": "en_GB",
-   "expect": "en_GB",
-   "options": null
-  },
-  {
-   "page": "Editor",
-   "label": "Dictionary folder",
-   "description": "Where the spelling dictionaries are.",
-   "key": "compose_dictionary_dir",
-   "control": "field",
-   "initial": "/usr/share/hunspell",
-   "set": "/tmp/dictionaries",
-   "expect": "/tmp/dictionaries",
-   "options": null
-  },
-  {
-   "page": "Editor",
-   "label": "Enter after send",
-   "description": "Press Enter in the pane after a draft is sent.",
-   "key": "compose_send_enter",
-   "control": "switch",
-   "initial": false,
-   "set": true,
-   "expect": true,
-   "options": null
-  },
-  {
    "page": "Agents",
    "label": "New agent panes",
    "description": "What an agent started in a new pane may do.",

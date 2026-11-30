@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Ctrl+Shift+Enter in the new window no longer sends a plain Enter to the program in the pane, which could send a
+  half-typed prompt to an agent. The new window has no compose box yet, so the key does nothing there, and Compose
+  is left out of its palette, its Keys page and its Editor settings until it has one.
 - Many open panes no longer keep the session server busy. A pane on a tab you are not looking at fetches its screen
   at most every 2 seconds (enough for the tab's unread mark) and at once when you switch to it, and each pane now
   waits for its own changes only, where before output in any pane made every pane ask for its screen again. With

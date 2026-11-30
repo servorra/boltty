@@ -489,6 +489,9 @@ FLOATING_SCREENS = {
         harmless="New tab",
         adjacent=False,  # a modal list centred at the top: no opener beside it
         filter="ranked",  # best matches first (boltty_state::command_palette)
+        # What the filter check types. "se" matches at every rank (Settings starts with it, a word of Next session
+        # does, Close pane and Reset zoom hold it) and few enough commands that the run row after them is on screen.
+        query="se",
         run_row=True,  # and last, the offer to run the typed text in the pane
         idle=True,
     ),
@@ -2394,7 +2397,7 @@ class Screen:
         if not self.spec.get("filter") or not self.reopen():
             return
         labels = [c["label"] for c in self.controls()]
-        prefix = next(
+        prefix = self.spec.get("query") or next(
             (
                 p
                 for p in (label[:2].lower() for label in labels)
@@ -2429,10 +2432,17 @@ class Screen:
             want = want + [f"Run \u201c{prefix}\u201d in …"]
             if got and got[-1].startswith(f"Run \u201c{prefix}\u201d in "):
                 got = got[:-1] + [want[-1]]
-        if self.spec.get("filter") == "ranked":
-            # The palette draws its first PALETTE_VISIBLE_ROWS rows; the rest, the run row included, scroll. AI help's
-            # "Help panel" made "ne" match ten commands, so its run row is now the eleventh.
-            want = want[: expected_floating.PALETTE_VISIBLE_ROWS]
+        if self.spec.get("filter") == "ranked" and len(want) > expected_floating.PALETTE_VISIBLE_ROWS:
+            # The palette draws its first PALETTE_VISIBLE_ROWS rows. With the run row past them the check could not
+            # see it go (planted fault palette-no-run), so a query that no longer fits fails instead of passing.
+            self.ok(
+                "filter",
+                False,
+                f"typed {prefix!r}: the matches and the run row fit the visible rows",
+                f"at most {expected_floating.PALETTE_VISIBLE_ROWS} rows",
+                f"{len(want)} rows: pick another query",
+            )
+            return
         self.ok("filter", got == want, f"typed {prefix!r}", want, got)
 
     def idle_checks(self):

@@ -141,6 +141,7 @@ pub enum Faults {
     IdleNeedsYou,
     ConfigErrorNoFix,
     PaletteDropsFind,
+    ComposeKeyToPane,
     ShellCleanupIgnoresUse,
     NavDropsPage,
     CloseButtonDead,
@@ -502,6 +503,7 @@ impl Faults {
             "idle-needs-you" => Self::IdleNeedsYou,
             "config-error-no-fix" => Self::ConfigErrorNoFix,
             "palette-drops-find" => Self::PaletteDropsFind,
+            "compose-key-to-pane" => Self::ComposeKeyToPane,
             "shell-cleanup-ignores-use" => Self::ShellCleanupIgnoresUse,
             "nav-drops-page" => Self::NavDropsPage,
             "close-button-dead" => Self::CloseButtonDead,
@@ -1171,6 +1173,12 @@ impl Faults {
     /// The command palette without its "Find" row.
     pub fn palette_drops_find(self) -> bool {
         self == Self::PaletteDropsFind
+    }
+
+    /// Ctrl+Shift+Enter (Compose) passed on to the pane as before the window had a stop for it, which sends a plain
+    /// Enter to a running program; the palette and the Keys page offer Compose again.
+    pub fn compose_key_to_pane(self) -> bool {
+        self == Self::ComposeKeyToPane
     }
 
     /// A starting session server that removes old shell-integration folders even while a server or a shell uses them.

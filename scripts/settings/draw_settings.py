@@ -57,7 +57,6 @@ GROUPS = {  # the group label above a row, where one starts a group
     "Opacity": "Window",
     "Cursor blink": "Cursor",
     "Clipboard writes": "Clipboard",
-    "Dictionary": "Compose",
     "New agent panes": "New panes",
     "Save history": "History",
 }
