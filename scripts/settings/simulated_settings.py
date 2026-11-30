@@ -52,10 +52,10 @@ class SimSettingsWindow(SimFloatingWindow):
         self.menu_open, self.menu_return = False, None
         self.texts, self.select_all, self.error, self.shown = {}, False, "", None
         self.settings_expected = expected_settings.build(scale, theme)
-        self.config_path = Path(
-            config_path
-            or Path(tempfile.mkdtemp(prefix="settings-sim-")) / "config.json"
-        )
+        # Without a config_path the settings file lives in a scratch folder of the window's own. close() removes it;
+        # so does Python when the window is dropped or the program ends, for a caller that fails or never closes.
+        self.scratch = None if config_path else tempfile.TemporaryDirectory(prefix="settings-sim-")
+        self.config_path = Path(config_path) if config_path else Path(self.scratch.name) / "config.json"
         self.config = config_model.initial_config()
         config_model.write_config(self.config_path, self.config)
         self.file_seen = dict(self.config)
@@ -63,6 +63,11 @@ class SimSettingsWindow(SimFloatingWindow):
         super().__init__(scale, theme, None if self.settings_fault else fault)
         self._rebuild()
         self._record()
+
+    def close(self):
+        super().close()
+        if self.scratch:
+            self.scratch.cleanup()
 
     # -- the window --------------------------------------------------------------------------------------------
 
