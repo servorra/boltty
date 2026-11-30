@@ -100,6 +100,10 @@ popover object while it is open.
   `scripts/agent-view/gate_agent_settings.py` reads them. The find bar adds `find-match` (the current match's
   first run of cells in its pane; `[0,0,0,0]` while there is none or the bar is closed) and `find-count` (the count at
   the field's right end, with `"text"`: `""`, `No matches`, `1 match` or `N matches`; `[0,0,0,0]` while closed).
+  Landmark `window-notice` (index 0) has the box of the window's notice line as drawn and `"text"` its text; it is
+  written absent while no notice shows. After the stop key (Ctrl+Shift+Escape) or the palette's "Stop agents" row the
+  text is `Agent access revoked; pending waits cancelled`; after the palette's "Resume agents" row it is
+  `New agents allowed; grant pane permissions separately`. `scripts/agent-view/gate_agent_stop.py` reads it.
 - Frame: `{"record":"frame","n":N}` is allowed and ignored.
 
 ## Agent cards (`scripts/agent-view/gate_agent_cards.py`)
