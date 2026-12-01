@@ -6,6 +6,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Boltty starts again after its session server ended without cleaning up. A socket file left behind by a server
+  that is gone is replaced, under the server's lock, when it is a socket of ours in a private folder and nobody
+  answers on it. Anything else at that path (a file, a link, a socket of another user, a folder anyone can write
+  to) is refused with its full path and how to fix it, and never deleted. Before, the window stopped with
+  "cannot connect to session server".
 - Ctrl+Shift+Enter in the new window no longer sends a plain Enter to the program in the pane, which could send a
   half-typed prompt to an agent. The new window has no compose box yet, so the key does nothing there, and Compose
   is left out of its palette, its Keys page and its Editor settings until it has one.

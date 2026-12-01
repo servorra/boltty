@@ -19,6 +19,18 @@ pub fn owners_count_as_agents() -> bool {
     planted("owners-count-as-agents")
 }
 
+/// A stale socket is treated as before it could be replaced: the launcher starts no server over it, and a server
+/// does not remove it, so binding fails.
+pub fn stale_socket_refused() -> bool {
+    planted("stale-socket-refused")
+}
+
+/// The server, holding its instance lock, removes whatever is at the socket path (a folder excepted) before it binds,
+/// without looking at its kind, its owner or whether something listens; its check of the socket's folder stays.
+pub(crate) fn stale_socket_unlink_any() -> bool {
+    planted("stale-socket-unlink-any")
+}
+
 /// Whether the fault `name` is planted.
 pub(crate) fn planted(name: &str) -> bool {
     #[cfg(feature = "control-faults")]

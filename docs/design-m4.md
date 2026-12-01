@@ -72,11 +72,16 @@ drops its connection. A new window loads the existing workspace without creating
 extra shells. If there are no sessions yet, it creates the initial shell.
 
 `boltty` connects to a stable private socket and starts `boltty --server` on demand
-if the socket does not exist. `--server` is headless; `--headless --socket PATH`
-remains a supported foreground server entry point for existing clients/gates.
-A private instance lock prevents competing launchers from making two servers.
-An existing socket is never blindly removed or replaced. Stale/incompatible
-sockets produce an error instead of deleting an unknown service's endpoint.
+if nothing is at the socket path, or a stale socket is. `--server` is headless;
+`--headless --socket PATH` remains a supported foreground server entry point for
+existing clients/gates. A private instance lock prevents competing launchers from
+making two servers.
+An existing socket is replaced only under the instance lock, and only when it is a
+real socket owned by this user, in a private folder of this user's (mode 0700, not
+a link), whose connect is refused: a socket an ended server left behind. Anything
+else is refused with its full path and how to fix it, and never deleted: a link
+(even to a socket), a file, a FIFO, a folder, another user's socket, a socket in a
+shared or linked folder, a socket something listens on, or a held instance lock.
 The server is detached from the launching terminal with standard platform code.
 
 An empty new server has a 30-second startup grace. Once it has held any session,

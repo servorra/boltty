@@ -23,11 +23,13 @@ fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path>, p
     match connect(socket) {
         Ok(client) => return Ok((client, false)),
         Err(error) => {
-            // NotFound may mean a missing credential, not a missing socket.
-            // Never launch over any existing endpoint, even a stale one.
-            if error.kind() != io::ErrorKind::NotFound
-                || !matches!(std::fs::symlink_metadata(socket), Err(e) if e.kind() == io::ErrorKind::NotFound)
-            {
+            // NotFound may mean a missing credential, not a missing socket. A server is started only when nothing
+            // is at the path, or a stale socket is (one of ours that refuses connections, in a private folder of
+            // ours), which the new server replaces under its instance lock. Anything else is refused as it is.
+            let absent = error.kind() == io::ErrorKind::NotFound
+                && matches!(std::fs::symlink_metadata(socket), Err(e) if e.kind() == io::ErrorKind::NotFound);
+            let stale = !boltty_core::faults::stale_socket_refused() && platform::socket_is_stale(socket);
+            if !absent && !stale {
                 return Err(error);
             }
         }
@@ -121,7 +123,7 @@ pub fn connect_or_start(socket: &Path) -> Result<Client, String> {
 }
 
 pub fn connect_or_start_with_status(socket: &Path) -> Result<(Client, bool), String> {
-    connect_start(socket).map_err(|error| format!("cannot connect to session server: {error}"))
+    connect_start(socket).map_err(|error| format!("cannot connect to session server {}: {error}", socket.display()))
 }
 
 /// Shared startup path for graphical and offscreen windows.
@@ -131,7 +133,7 @@ pub fn prepare_window(socket: &Path, layout: Option<&Path>) -> Result<Client, St
 pub fn prepare_window_configured(socket: &Path, layout: Option<&Path>, config: Option<&Path>, flags: crate::config::StartupOverrides) -> Result<Client, String> {
     let guard = platform::StartupLock::acquire(socket).map_err(|e| format!("cannot lock window startup: {e}"))?;
     let (client, fresh) = connect_start_configured(socket, true, config, flags.post_ai)
-        .map_err(|e| format!("cannot connect to session server: {e}"))?;
+        .map_err(|e| format!("cannot connect to session server {}: {e}", socket.display()))?;
     let mut policy = crate::config::Config::load(config)?;
     flags.apply(&mut policy);
     // Enforce before restoring any shells, not only once the window is ready.
@@ -165,8 +167,18 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
         config.post_ai = settings.config().post_ai;
         flags.apply(&mut config);
     }
-    let _lock = platform::ServerLock::acquire(socket)
-        .map_err(|e| format!("cannot lock session server: {e}"))?;
+    let lock = platform::ServerLock::acquire(socket).map_err(|e| {
+        if e.kind() == io::ErrorKind::WouldBlock {
+            format!(
+                "cannot lock session server for {}: another session server for it is starting or running \
+                 ({}.lock is held)",
+                socket.display(),
+                socket.display()
+            )
+        } else {
+            format!("cannot lock session server for {}: {e}", socket.display())
+        }
+    })?;
     let token = platform::owner_token(socket, true)
         .map_err(|_| "cannot load owner capability".to_string())?;
     platform::install_shutdown_signals()
@@ -204,7 +216,7 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
             thread::park_timeout(Duration::from_millis(250));
         }
     });
-    let result = boltty_api::serve_owned(engine.0.clone(), socket, stop.clone(), token)
+    let result = boltty_api::serve_owned_locked(engine.0.clone(), socket, stop.clone(), token, &lock)
         .map_err(|e| format!("session server failed: {e}"));
     stop.store(true, std::sync::atomic::Ordering::Release);
     monitor.thread().unpark();

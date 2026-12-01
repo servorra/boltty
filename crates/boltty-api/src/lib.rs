@@ -42,7 +42,22 @@ mod status_tests;
 /// Serve v1 terminal operations and additive v2 actions until `stop` is set.
 /// Platform owns socket security/cleanup.
 pub fn serve(engine: Engine, path: &Path, stop: Arc<AtomicBool>) -> io::Result<()> {
-    serve_inner(engine, path, stop, None)
+    serve_inner(engine, path, stop, None, None)
+}
+
+/// As `serve_owned`, for a server that holds the instance lock `lock` of `path`: a stale socket left there by an ended
+/// server is replaced (`LocalListener::bind_locked`), and nothing else at the path is ever removed.
+pub fn serve_owned_locked(
+    engine: Engine,
+    path: &Path,
+    stop: Arc<AtomicBool>,
+    owner_token: String,
+    lock: &platform::ServerLock,
+) -> io::Result<()> {
+    engine
+        .add_mask_literal("BOLTTY_OWNER_TOKEN", &owner_token)
+        .map_err(|_| io::Error::other("Mask policy initialization failed"))?;
+    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), Some(lock))
 }
 
 pub fn serve_owned(
@@ -54,7 +69,7 @@ pub fn serve_owned(
     engine
         .add_mask_literal("BOLTTY_OWNER_TOKEN", &owner_token)
         .map_err(|_| io::Error::other("Mask policy initialization failed"))?;
-    serve_inner(engine, path, stop, Some(Arc::new(owner_token)))
+    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), None)
 }
 
 fn serve_inner(
@@ -62,8 +77,12 @@ fn serve_inner(
     path: &Path,
     stop: Arc<AtomicBool>,
     token: Option<Arc<String>>,
+    lock: Option<&platform::ServerLock>,
 ) -> io::Result<()> {
-    let listener = LocalListener::bind(path)?;
+    let listener = match lock {
+        Some(lock) => LocalListener::bind_locked(path, lock)?,
+        None => LocalListener::bind(path)?,
+    };
     let started = Instant::now();
     let mut empty_since = None;
     // Each client's control stream, its thread, and whether it counts against the agents' limit.

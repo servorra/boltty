@@ -76,9 +76,12 @@ to reconstruct arbitrary full-screen applications. Cap retained block text at
 
 Start with `boltty --headless --socket <path>`; GUI mode can use the same option.
 Default: `$XDG_RUNTIME_DIR/boltty/<instance>.sock`, in an owner-only directory.
-Require a private directory, bind with mode 0600, never unlink an existing socket
-blindly, and check peer UID on Linux. No TCP listener. Remove only the socket
-this process created. Socket access permits command execution as the app user.
+Require a private directory, bind with mode 0600, and check peer UID on Linux.
+An existing socket is replaced only under the server's instance lock, and only when
+it is a real socket owned by this user, in a private folder of this user's (mode
+0700, not a link), whose connect is refused; anything else at the path is refused
+with its full path and how to fix it, and never deleted. No TCP listener. On exit,
+remove only the socket this process created. Socket access permits command execution as the app user.
 
 UTF-8 JSON, one object per line, at most 1 MiB per line. Requests carry `v:1`, a
 connection-unique string `id`, and `op`. Responses echo `id` and contain either

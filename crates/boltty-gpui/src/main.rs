@@ -452,6 +452,11 @@ fn without_fix(message: String) -> String {
 }
 
 fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
+    // The one session fault the window's launcher reads itself: with it, a stale socket starts no server.
+    #[cfg(feature = "control-faults")]
+    if std::env::var("BOLTTY_CONTROL_FAULT").as_deref() == Ok("stale-socket-refused") {
+        boltty_core::faults::plant("stale-socket-refused");
+    }
     let socket = match args.socket {
         Some(path) => path,
         None => boltty_core::platform::default_socket()

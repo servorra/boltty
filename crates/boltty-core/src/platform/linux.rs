@@ -306,7 +306,7 @@ impl LocalListener {
                 "socket parent must be owned and private",
             ));
         }
-        // Never remove a pre-existing socket, even if apparently stale.
+        // Never removes anything at the path: only `bind_locked`, under the instance lock, replaces a stale socket.
         let inner = UnixListener::bind(path)?;
         let meta = fs::symlink_metadata(path)?;
         let listener = Self {
@@ -318,6 +318,67 @@ impl LocalListener {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
         listener.inner.set_nonblocking(true)?;
         Ok(listener)
+    }
+    /// Binds the session server's socket while `_lock` (the instance lock for this socket) is held. A socket that an
+    /// ended server left behind is replaced, and only that: a real socket, owned by this user, in a private folder of
+    /// this user's (mode 0700, no link), whose connect is refused, so nothing listens on it. Anything else at the path
+    /// is refused with its full path and how to fix it, and never deleted: a link (even to a socket), a file, a FIFO,
+    /// a folder, another user's socket, a socket in a shared or linked folder, a socket something listens on.
+    pub fn bind_locked(path: &Path, _lock: &ServerLock) -> io::Result<Self> {
+        use std::os::unix::fs::FileTypeExt;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or_else(|| io::Error::other("socket requires private parent directory"))?;
+        if matches!(fs::symlink_metadata(parent), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            fs::DirBuilder::new().mode(0o700).create(parent)?;
+        }
+        if let Some(problem) = socket_folder_problem(parent) {
+            return Err(problem);
+        }
+        if crate::faults::stale_socket_unlink_any() {
+            // The planted fault: whatever stands at the path goes, unexamined (a folder excepted).
+            if fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_dir()) {
+                let _ = fs::remove_file(path);
+            }
+            return Self::bind(path);
+        }
+        if let Some(problem) = socket_problem(path) {
+            return Err(problem);
+        }
+        if let Ok(found) = fs::symlink_metadata(path) {
+            match UnixStream::connect(path) {
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AddrInUse,
+                        format!(
+                            "{} is in use: something already listens on it; Boltty never replaces it: stop what \
+                             listens there, or start Boltty with another --socket",
+                            path.display()
+                        ),
+                    ));
+                }
+                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+                    // Stale: nothing listens. The folder is this user's alone, so only this user could have
+                    // swapped the file since it was looked at; remove it only if it is still the same socket.
+                    if !crate::faults::stale_socket_refused()
+                        && let Ok(now) = fs::symlink_metadata(path)
+                        && now.dev() == found.dev()
+                        && now.ino() == found.ino()
+                        && now.file_type().is_socket()
+                    {
+                        fs::remove_file(path)?;
+                    }
+                }
+                Err(error) => {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("{}: cannot tell whether a server listens on it: {error}", path.display()),
+                    ));
+                }
+            }
+        }
+        Self::bind(path).map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
     }
     pub fn accept(&self) -> io::Result<LocalStream> {
         let (stream, _) = self.inner.accept()?;
@@ -363,6 +424,9 @@ impl LocalStream {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .ok_or_else(|| io::Error::other("socket requires private parent directory"))?;
+        if let Some(problem) = socket_folder_problem(parent).or_else(|| socket_problem(path)) {
+            return Err(problem);
+        }
         private_directory(parent, false)?;
         let metadata = fs::symlink_metadata(path)?;
         if !metadata.file_type().is_socket() || metadata.uid() != uid() {
@@ -1254,13 +1318,13 @@ fn private_directory(path: &Path, create: bool) -> io::Result<File> {
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)?;
+        .open(path)
+        .map_err(|error| socket_folder_problem(path).unwrap_or(error))?;
     let meta = file.metadata()?;
     if !meta.is_dir() || meta.uid() != uid() || meta.mode() & 0o077 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "runtime directory must be owned and private",
-        ));
+        return Err(socket_folder_problem(path).unwrap_or_else(|| {
+            io::Error::new(io::ErrorKind::PermissionDenied, "runtime directory must be owned and private")
+        }));
     }
     Ok(file)
 }
@@ -1329,6 +1393,76 @@ fn folder_problem(path: &Path, meta: &fs::Metadata) -> Option<io::Error> {
         return None;
     };
     Some(io::Error::new(io::ErrorKind::PermissionDenied, message))
+}
+
+/// Why the folder `folder` may not hold a session server's socket, with what to do; None when it may, or when it does
+/// not exist yet (whoever binds creates it, mode 0700). It must be a real folder (not a link), this user's, and
+/// private (mode 0700: nobody else may enter it, so nobody else can swap what is in it).
+fn socket_folder_problem(folder: &Path) -> Option<io::Error> {
+    let shown = folder.display().to_string();
+    let quoted = shell_quoted(&shown);
+    let meta = match fs::symlink_metadata(folder) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => return Some(io::Error::new(error.kind(), format!("{shown}: {error}"))),
+    };
+    let message = if meta.file_type().is_symlink() {
+        format!(
+            "{shown} is a symbolic link; the socket's folder must be a real folder of your own: start Boltty with a \
+             --socket in a real folder, or replace the link with one (mkdir -m 700 {quoted})"
+        )
+    } else if !meta.is_dir() {
+        format!("{shown} is not a folder; move it away, or start Boltty with another --socket")
+    } else if meta.uid() != uid() {
+        format!(
+            "{shown} belongs to another user ({}), not to you ({}); start Boltty with a --socket in a folder of your own",
+            user_name(meta.uid()),
+            user_name(uid())
+        )
+    } else if meta.mode() & 0o077 != 0 {
+        format!(
+            "{shown} is open to other users (mode {:o}); the socket's folder must be private: chmod 700 {quoted}",
+            meta.mode() & 0o7777
+        )
+    } else {
+        return None;
+    };
+    Some(io::Error::new(io::ErrorKind::PermissionDenied, message))
+}
+
+/// Why the thing at a socket path may be neither used nor replaced, with what to do; None when nothing is there or it
+/// is a socket of this user's. Boltty never removes such a thing, so the message says to move it away.
+fn socket_problem(path: &Path) -> Option<io::Error> {
+    use std::os::unix::fs::FileTypeExt;
+    let shown = path.display();
+    let meta = fs::symlink_metadata(path).ok()?;
+    let what = if meta.file_type().is_symlink() {
+        "is a symbolic link, not a socket".to_owned()
+    } else if !meta.file_type().is_socket() {
+        "is not a socket".to_owned()
+    } else if meta.uid() != uid() {
+        format!("belongs to another user ({})", user_name(meta.uid()))
+    } else {
+        return None;
+    };
+    Some(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("{shown} {what}; Boltty never removes it: move it away, or start Boltty with another --socket"),
+    ))
+}
+
+/// Whether the socket at `path` is one an ended server left behind, which a new server may replace: a socket of this
+/// user's in a private folder of this user's, whose connect is refused.
+pub fn socket_is_stale(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return false;
+    };
+    if socket_folder_problem(parent).is_some() || socket_problem(path).is_some() {
+        return false;
+    }
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
+        && matches!(UnixStream::connect(path), Err(e) if e.kind() == io::ErrorKind::ConnectionRefused)
 }
 
 /// A path as a shell command takes it: as it is when it holds only plain characters, else in single quotes.
