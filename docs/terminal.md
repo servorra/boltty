@@ -173,6 +173,13 @@ Enter starts that tool in this pane with the text as its first prompt, Alt+Enter
 with an `acp_command` starts in Blocks, in the pane's folder; any other has its command typed into the shell with
 the text as its argument. Shell puts the input back. Ctrl+Shift+G still opens the [agent picker](agent-pane.md).
 
+The task reaches the agent as exactly one argument, quoted for the shell that reads the line: POSIX quotes for
+bash, sh, dash and zsh, fish's own for fish, and for a nested shell the rules of that shell. Control characters are
+left out (Tab too; a newline stays inside the quotes), and the command is typed only once the shell waits at its
+prompt. Refused, with the reason under the input and the task kept: a task that starts with "-" (the agent would
+read it as an option), a shell whose quoting Boltty does not know, and Enter in Agent or Ask mode while a program
+(python, `read`, a nested shell) reads the line: the text never goes to that program.
+
 Ask (Ctrl+Shift+K, or the switch's third segment) makes the input a question for a model of your own, set up in
 Settings > AI help ([config](config.md#ai-help)); a chip at the left of the switch names the model that answers
 (a click takes the next one). Enter asks, and "Working out a command" shows until the answer comes; Esc stops it and

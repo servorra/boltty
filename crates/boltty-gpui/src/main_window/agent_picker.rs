@@ -272,7 +272,8 @@ impl MainWindow {
             if tool.acp_command.is_some() {
                 self.start_acp_agent(id, source.unwrap_or_default(), tool, task, window, cx);
             } else {
-                self.type_agent_command(id, with_task(tool, task.as_deref()), window, cx);
+                // A task reaches a terminal tool on its command line, put there by the caller.
+                self.type_agent_command(id, tool, window, cx);
             }
         }
         result
@@ -310,20 +311,63 @@ impl MainWindow {
             cx.notify();
             return;
         };
+        let mut tool = tool;
+        let mut task = Some(text.clone());
+        if tool.acp_command.is_none() {
+            // The task goes on the command line, quoted for the shell that will read that line: the one at this
+            // pane's prompt (a nested shell included), or for a split the shell a new pane starts. Refused, the
+            // task stays in the input with the reason.
+            let shell = if split || faults.task_quote_env_shell() {
+                self.new_pane_shell()
+            } else {
+                self.reading_program(pane)
+            };
+            let task_faults = boltty::agent_launch::TaskFaults {
+                posix_only: faults.task_quote_posix_only(),
+                unknown_as_posix: faults.task_quote_unknown_as_posix(),
+                dash_typed: faults.task_dash_typed(),
+                controls_typed: faults.task_controls_typed(),
+            };
+            match boltty::agent_launch::task_line(&tool.command, &text, &shell, task_faults) {
+                Ok(line) => tool.command = line,
+                Err(reason) => {
+                    entity.update(cx, |pane, cx| pane.refuse_task(&text, reason, cx));
+                    return;
+                }
+            }
+            task = None;
+        }
         entity.update(cx, |pane, cx| pane.set_agent_mode(false, cx));
         let pane = pane.to_owned();
         self.act(window, cx, move |this, window, cx| {
             if split {
-                return this.start_agent(tool, false, Some(text), window, cx);
+                return this.start_agent(tool, false, task, window, cx);
             }
             check_installed(&tool)?;
             if tool.acp_command.is_some() {
-                this.start_acp_agent(pane.clone(), pane, tool, Some(text), window, cx);
+                this.start_acp_agent(pane.clone(), pane, tool, task, window, cx);
             } else {
-                this.type_agent_command(pane, with_task(tool, Some(&text)), window, cx);
+                this.type_agent_command(pane, tool, window, cx);
             }
             Ok(())
         });
+    }
+
+    /// The program that reads pane `pane`'s line now (its shell at the prompt, or a shell started in it), as the
+    /// server names it; the shell a new pane starts when the server cannot say.
+    fn reading_program(&self, pane: &str) -> String {
+        self.client.exchange(3, "terminal_info", &json!({"tab_id": pane}))
+            .ok()
+            .and_then(|reply| reply["program"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| self.new_pane_shell())
+    }
+
+    /// The shell the session server starts in a new pane.
+    fn new_pane_shell(&self) -> String {
+        self.client.exchange(3, "shell_defaults", &json!({}))
+            .ok()
+            .and_then(|reply| reply["argv"][0].as_str().map(str::to_owned))
+            .unwrap_or_default()
     }
 
     /// Starts `tool`'s ACP command as pane `id`'s agent in pane `source`'s folder, then sends `task`, off the window's
@@ -399,10 +443,11 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let client = self.client.clone();
+        let early = self.kit.record().faults().task_typed_before_prompt();
         cx.spawn_in(window, async move |this, cx| {
             let typed = cx
                 .background_executor()
-                .spawn(async move { boltty::agent_launch::type_command(&client, &id, &tool) })
+                .spawn(async move { boltty::agent_launch::type_line(&client, &id, &tool.command, early) })
                 .await;
             if let Err(message) = typed {
                 // A window closed meanwhile has no status line to show the failure in.
@@ -595,10 +640,3 @@ fn check_installed(tool: &AgentTool) -> Result<(), String> {
     ))
 }
 
-/// A terminal agent's command with the task as its argument, quoted for the shell, as `claude "task"` takes it.
-fn with_task(mut tool: AgentTool, task: Option<&str>) -> AgentTool {
-    if let Some(task) = task {
-        tool.command = format!("{} '{}'", tool.command, task.replace('\'', "'\\''"));
-    }
-    tool
-}

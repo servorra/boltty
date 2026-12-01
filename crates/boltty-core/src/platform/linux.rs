@@ -1551,14 +1551,10 @@ pub fn socket_is_stale(path: &Path) -> bool {
         && matches!(UnixStream::connect(path), Err(e) if e.kind() == io::ErrorKind::ConnectionRefused)
 }
 
-/// A path as a shell command takes it: as it is when it holds only plain characters, else in single quotes.
+/// A path as the user's shell takes it in a command a message suggests: as it is when it holds only plain
+/// characters, else in single quotes by that shell's rules, so a fish user never pastes a wrongly quoted command.
 fn shell_quoted(path: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+,:@%=".contains(c);
-    if !path.is_empty() && path.chars().all(plain) {
-        path.to_owned()
-    } else {
-        format!("'{}'", path.replace('\'', "'\\''"))
-    }
+    crate::shell_quote::for_users_shell(path)
 }
 
 /// The login name of a user ID, or "user N" when the system has none for it.
@@ -2059,8 +2055,10 @@ mod runtime_directory_tests {
         );
         fs::remove_dir_all(&base).unwrap();
         // A path a shell would split is quoted in the command, a quote in it escaped.
+        let rules = std::env::var("SHELL").ok().and_then(|shell| crate::shell_quote::rules_of(&shell));
+        let rules = rules.unwrap_or(crate::shell_quote::Rules::Posix);
         assert_eq!(shell_quoted("/tmp/my dir"), "'/tmp/my dir'");
-        assert_eq!(shell_quoted("/tmp/it's"), "'/tmp/it'\\''s'");
+        assert_eq!(shell_quoted("/tmp/it's"), crate::shell_quote::quote(rules, "/tmp/it's"));
         assert_eq!(shell_quoted("/run/user/1000"), "/run/user/1000");
     }
 }

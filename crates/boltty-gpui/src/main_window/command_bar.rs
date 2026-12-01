@@ -275,14 +275,25 @@ impl MainWindow {
             })
             .collect();
         fields.insert("wraps".into(), serde_json::Value::Array(wraps));
+        let record = self.kit.record();
+        // While a task or question is refused, the reason, for the gates (agent-task-refused); absent otherwise.
+        let refused = match &shown.refused {
+            Some(reason) => {
+                let mut why = serde_json::Map::new();
+                why.insert("text".into(), serde_json::Value::String(reason.clone()));
+                record.set_landmark_fields("agent-task-refused", 0, why);
+                record.landmark("agent-task-refused", 0)
+            }
+            None => {
+                record.landmark_absent("agent-task-refused", 0);
+                div().into_any_element()
+            }
+        };
         div()
             .absolute()
             .inset_0()
-            .child(
-                self.kit
-                    .record()
-                    .landmark_with_fields("command-input", 0, fields),
-            )
+            .child(record.landmark_with_fields("command-input", 0, fields))
+            .child(refused)
             .into_any_element()
     }
 

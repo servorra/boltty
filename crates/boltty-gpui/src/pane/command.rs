@@ -91,6 +91,8 @@ pub struct Input {
     pub(super) agent: bool,
     /// Which configured agent tool Agent mode starts: an index in the config's order.
     pub(super) agent_tool: usize,
+    /// Why the last task or question was not sent, while the input keeps it.
+    refused: Option<String>,
     /// Ask mode (AI help): the text is a question, and Enter asks the model for a command.
     pub(super) ask: bool,
     /// What Ask shows in this pane.
@@ -109,6 +111,7 @@ impl Input {
             handed: false,
             agent: false,
             agent_tool: 0,
+            refused: None,
             ask: false,
             asking: super::ask::Asking::default(),
         }
@@ -130,6 +133,8 @@ pub struct InputShown {
     pub ask: bool,
     /// What Ask shows.
     pub asking: super::ask::Asking,
+    /// Why the input's task or question was not sent, while it keeps the text.
+    pub refused: Option<String>,
 }
 
 impl TerminalPane {
@@ -244,6 +249,7 @@ impl TerminalPane {
             agent_tool: input.agent_tool,
             ask: input.ask,
             asking: input.asking.clone(),
+            refused: input.refused.clone(),
         })
     }
 
@@ -287,6 +293,46 @@ impl TerminalPane {
         }
         cx.notify();
         true
+    }
+
+    /// Enter in Agent or Ask mode while a program (a REPL, `read`, a nested shell) reads the line: the text was meant
+    /// for an agent or for Ask, so the program never gets it. The input keeps it and says why; an agent starts from a
+    /// shell prompt. The planted fault `agent-text-to-program` sends it to the program as before. True when taken.
+    fn mode_enter_in_program(
+        &mut self,
+        chord: boltty_state::keys::Chord,
+        program: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let fault = self.record.faults().agent_text_to_program();
+        let Some(input) = self.input.as_mut() else {
+            return false;
+        };
+        let enter = chord.key == Key::Enter && !chord.mods.shift && !chord.mods.ctrl;
+        if !enter || !(input.agent || input.ask) || fault {
+            return false;
+        }
+        // The name comes from the process table, which a program sets itself: no control character is kept.
+        let name: String = program.chars().filter(|c| !c.is_control()).collect();
+        let reason = if input.agent {
+            format!("{name} is reading this line, not a shell. Start the agent at a shell prompt.")
+        } else {
+            format!("{name} is reading this line, not a shell. Ask at a shell prompt.")
+        };
+        input.model.set_notice(reason.clone());
+        input.refused = Some(reason);
+        cx.notify();
+        true
+    }
+
+    /// The window refused the task `text` it took from the input: it goes back into the input, which says why.
+    pub(crate) fn refuse_task(&mut self, text: &str, reason: String, cx: &mut Context<Self>) {
+        if let Some(input) = self.input.as_mut() {
+            input.model.insert_text(text);
+            input.model.set_notice(reason.clone());
+            input.refused = Some(reason);
+            cx.notify();
+        }
     }
 
     /// Whether the cursor and the input's caret show now, as today's window blinks them: on and off while the window
@@ -338,6 +384,14 @@ impl TerminalPane {
         let Some(Ok(target)) = self.input_target() else {
             return;
         };
+        if let Some(input) = self.input.as_mut() {
+            input.refused = None;
+        }
+        if let Target::Program(program) = &target
+            && self.mode_enter_in_program(chord, program, cx)
+        {
+            return;
+        }
         if matches!(target, Target::Shell) {
             let plain = !chord.mods.shift && !chord.mods.ctrl && !chord.mods.alt;
             if plain && chord.key == Key::Escape && self.ask_escape(cx) {

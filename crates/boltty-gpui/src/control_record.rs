@@ -323,6 +323,13 @@ pub enum Faults {
     AiFeaturesOldLabel,
     AiFeaturesInverted,
     StaleLookFollowed,
+    TaskQuotePosixOnly,
+    TaskQuoteEnvShell,
+    TaskQuoteUnknownAsPosix,
+    TaskDashTyped,
+    TaskControlsTyped,
+    TaskTypedBeforePrompt,
+    AgentTextToProgram,
     CardSkipped,
     CardAutoChoice,
     CardNotModal,
@@ -689,6 +696,13 @@ impl Faults {
             "ai-features-old-label" => Self::AiFeaturesOldLabel,
             "ai-features-inverted" => Self::AiFeaturesInverted,
             "stale-look-followed" => Self::StaleLookFollowed,
+            "task-quote-posix-only" => Self::TaskQuotePosixOnly,
+            "task-quote-env-shell" => Self::TaskQuoteEnvShell,
+            "task-quote-unknown-as-posix" => Self::TaskQuoteUnknownAsPosix,
+            "task-dash-typed" => Self::TaskDashTyped,
+            "task-controls-typed" => Self::TaskControlsTyped,
+            "task-typed-before-prompt" => Self::TaskTypedBeforePrompt,
+            "agent-text-to-program" => Self::AgentTextToProgram,
             "card-skipped" => Self::CardSkipped,
             "card-auto-choice" => Self::CardAutoChoice,
             "card-not-modal" => Self::CardNotModal,
@@ -2077,6 +2091,41 @@ impl Faults {
     /// quick off and on can leave AI features off.
     pub fn stale_look_followed(self) -> bool {
         self == Self::StaleLookFollowed
+    }
+
+    /// An agent's task is quoted for POSIX shells whatever the shell.
+    pub fn task_quote_posix_only(self) -> bool {
+        self == Self::TaskQuotePosixOnly
+    }
+
+    /// An agent's task is quoted for $SHELL, not for the shell that reads the line.
+    pub fn task_quote_env_shell(self) -> bool {
+        self == Self::TaskQuoteEnvShell
+    }
+
+    /// An agent's task is quoted POSIX for a shell whose rules are unknown.
+    pub fn task_quote_unknown_as_posix(self) -> bool {
+        self == Self::TaskQuoteUnknownAsPosix
+    }
+
+    /// An agent's task that starts with "-" is typed.
+    pub fn task_dash_typed(self) -> bool {
+        self == Self::TaskDashTyped
+    }
+
+    /// An agent's task keeps its control characters.
+    pub fn task_controls_typed(self) -> bool {
+        self == Self::TaskControlsTyped
+    }
+
+    /// An agent's command is typed before the new shell's prompt.
+    pub fn task_typed_before_prompt(self) -> bool {
+        self == Self::TaskTypedBeforePrompt
+    }
+
+    /// Enter in Agent or Ask mode sends the text to a program reading a line.
+    pub fn agent_text_to_program(self) -> bool {
+        self == Self::AgentTextToProgram
     }
 
     /// The first-start card never shows.

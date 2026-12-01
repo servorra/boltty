@@ -404,6 +404,11 @@ impl PaneInput {
         }
     }
 
+    /// A line under the input that says why its text was not sent; the next key takes it away.
+    pub fn set_notice(&mut self, text: String) {
+        self.notice = Some(text);
+    }
+
     /// Text from the input method or a paste: line breaks kept, other control characters as spaces.
     pub fn insert_text(&mut self, text: &str) {
         let clean: String = text

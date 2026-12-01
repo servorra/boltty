@@ -6,6 +6,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Enter in Agent or Ask mode no longer sends the text to a program reading a line (a nested shell, python, `read`),
+  where a prompt for an agent ran as a command. The text stays in the input with the reason.
+- An agent's task is quoted for the shell that reads it. With fish, a task holding a backslash and a quote could
+  run a command of its own; now fish gets its own quoting, a shell Boltty cannot quote for is refused, a task
+  starting with "-" is refused, control characters are left out, and the command waits for the shell's prompt.
 - A program in a pane can no longer get the session owner's rights by detaching from the pane (setsid, a double
   fork, a tmux server started in the pane). The session server now adopts such programs, so they stay its
   descendants and the owner check refuses them, and it cleans them up when they exit. A program started for an

@@ -68,20 +68,84 @@ pub fn open(client: &Client, tool: &AgentTool, focused: Option<&str>, cwd: Optio
 
 /// The second half of `start`: types the tool's command into terminal `id`, closing the terminal when that fails.
 pub fn type_command(client: &Client, id: &str, tool: &AgentTool) -> Result<(), String> {
-    // Typed as a person would, once the shell has drawn its prompt (up to 1.5 s), so the
-    // terminal does not echo it twice. A slow shell still reads it when it is ready.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-    while std::time::Instant::now() < deadline {
-        let drawn = client.exchange(3, "history", &json!({"tab_id":id,"offset":0,"limit":64})).ok()
-            .is_some_and(|reply| reply["lines"].as_array().is_some_and(|lines| lines.iter().any(|l| l.as_str().is_some_and(|t| !t.trim().is_empty()))));
-        if drawn { break; }
+    type_line(client, id, &tool.command, false)
+}
+
+/// How long `type_line` waits for a new shell's prompt before it types anyway.
+const PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Types `line` and Enter into terminal `id` once its shell waits at its prompt (up to 15 s, then anyway), so a slow
+/// shell's start-up never reads it and the terminal does not echo it twice; a line of several lines goes as one
+/// bracketed paste when the shell has bracketed paste on. With `early` (the planted fault `task-typed-before-prompt`)
+/// it waits only for any drawn line, at most 1.5 s, as before. Closes the terminal when typing fails.
+pub fn type_line(client: &Client, id: &str, line: &str, early: bool) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let mut bracketed = false;
+    loop {
+        let ready = if early {
+            started.elapsed() >= std::time::Duration::from_millis(1500)
+                || client.exchange(3, "history", &json!({"tab_id":id,"offset":0,"limit":64})).ok()
+                    .is_some_and(|reply| reply["lines"].as_array().is_some_and(|lines| lines.iter()
+                        .any(|l| l.as_str().is_some_and(|t| !t.trim().is_empty()))))
+        } else {
+            let state = client.exchange(4, "input_state", &json!({"tab_id":id})).unwrap_or_default();
+            bracketed = state["bracketed_paste"] == true;
+            state["evidence"] == "prompt" || started.elapsed() >= PROMPT_WAIT
+        };
+        if ready { break; }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    if let Err(error) = client.input(id, format!("{}\r", tool.command).as_bytes()) {
+    let bytes = if bracketed && line.contains('\n') {
+        format!("\x1b[200~{line}\x1b[201~\r")
+    } else {
+        format!("{line}\r")
+    };
+    if let Err(error) = client.input(id, bytes.as_bytes()) {
         let _ = client.request("close_tab", &json!({"tab_id":id}), true);
         return Err(error.message);
     }
     Ok(())
+}
+
+/// The planted faults of the task-quoting gate that change how a task is put on the command line.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TaskFaults {
+    /// Every shell gets POSIX quotes (`task-quote-posix-only`).
+    pub posix_only: bool,
+    /// A shell whose rules are unknown gets POSIX quotes (`task-quote-unknown-as-posix`).
+    pub unknown_as_posix: bool,
+    /// A task starting with "-" is typed (`task-dash-typed`).
+    pub dash_typed: bool,
+    /// Control characters stay in the task (`task-controls-typed`).
+    pub controls_typed: bool,
+}
+
+/// The agent's command with `task` behind it as exactly one argument, quoted for the shell `shell` that will read the
+/// line (its program name or path). Control characters are left out first, Tab included; a newline stays, inside
+/// the quotes. Refused, with a reason that says what to do: a task that starts with "-" (the agent would read it as
+/// an option, and quoting cannot stop that), and a shell whose quoting rules Boltty does not know.
+pub fn task_line(command: &str, task: &str, shell: &str, faults: TaskFaults) -> Result<String, String> {
+    let task: String = if faults.controls_typed {
+        task.to_owned()
+    } else {
+        task.chars().filter(|c| !c.is_control() || *c == '\n').collect()
+    };
+    if !faults.dash_typed && task.trim_start().starts_with('-') {
+        return Err("The task starts with \"-\", so the agent would read it as an option. Start it with a word.".into());
+    }
+    use boltty_core::shell_quote::{Rules, quote, rules_of};
+    let rules = if faults.posix_only { Some(Rules::Posix) } else { rules_of(shell) };
+    let rules = match rules {
+        Some(rules) => rules,
+        None if faults.unknown_as_posix => Rules::Posix,
+        None => {
+            let name = Path::new(shell.trim_start_matches('-')).file_name().and_then(OsStr::to_str).unwrap_or(shell);
+            return Err(format!(
+                "Boltty cannot quote a task for {name}, the shell that would read it. Start the agent from bash, zsh or fish."
+            ));
+        }
+    };
+    Ok(format!("{command} {}", quote(rules, &task)))
 }
 
 /// Move a terminal the server opened as its own tab into a split to the right of the
@@ -125,6 +189,16 @@ mod tests {
         vec![AgentTool { name: "Claude Code".into(), command: "claude".into(), acp_command: None },
              AgentTool { name: "Aider".into(), command: "aider --no-auto-commits".into(), acp_command: None }]
     }
+    #[test]
+    fn a_task_is_one_argument_for_each_shell_or_refused() {
+        let line = |task, shell| task_line("stand-agent --model x", task, shell, TaskFaults::default());
+        assert_eq!(line("x\\' ; #", "bash").unwrap(), "stand-agent --model x 'x\\'\\'' ; #'");
+        assert_eq!(line("x\\' ; #", "/usr/bin/fish").unwrap(), "stand-agent --model x 'x\\\\\\' ; #'");
+        assert_eq!(line("a\tb\u{3}c", "zsh").unwrap(), "stand-agent --model x 'abc'");
+        assert!(line("-x", "bash").unwrap_err().contains("\"-\""));
+        assert!(line("hello", "nu").unwrap_err().contains("for nu,"));
+    }
+
     #[test]
     fn names_commands_and_programs() {
         let tools = tools();
