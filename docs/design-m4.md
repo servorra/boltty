@@ -113,8 +113,13 @@ by this server, or its process group/session, classifies the connection as AGENT
 regardless of the token. Keep terminal process/session identities beyond shell
 exit while descendants may survive; PID identities include start time to avoid
 mistaking PID reuse for provenance. A peer descending from the server itself is
-also agent-side, covering the spawn-to-registration race. Missing, inconsistent
-or unprovable ancestry fails closed. Check at accept and again at authentication;
+also agent-side, covering the spawn-to-registration race. The server is a child
+subreaper (PR_SET_CHILD_SUBREAPER), so a program that leaves its pane (setsid, a
+double fork, nohup, a tmux server it starts) is adopted by the server, not by
+init, when its parents exit, and stays agent-side. The server reaps the adopted
+processes that end, and only those: never a pane's program or a helper it waits
+for itself, so exit codes stay exact. When the server ends, its adopted processes
+live on. Missing, inconsistent or unprovable ancestry fails closed. Check at accept and again at authentication;
 an agent classification is sticky for the connection.
 
 OWNER requires BOTH a client outside all of this server's terminal ancestry and
@@ -124,7 +129,9 @@ an agent, including when its caller explicitly sends the real token. Do not
 upgrade an agent stream, proxy through an outside privileged helper, or retry a
 denied owner request on a privileged connection.
 
-Honest limit: same-UID processes outside Boltty are not sandboxed. This checks
+Honest limit: same-UID processes outside Boltty are not sandboxed, and a program
+a pane leaves running past a full restart of the server is no longer its
+descendant. This checks
 current ancestry and process-group/session membership, not arbitrary same-UID
 code execution. An agent with SSH access to a host can attach as owner of that
 host's server through sshd, including a local SSH login if one is available.

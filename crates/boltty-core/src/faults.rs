@@ -31,6 +31,17 @@ pub(crate) fn stale_socket_unlink_any() -> bool {
     planted("stale-socket-unlink-any")
 }
 
+/// The session server is no child subreaper, as before: a program that leaves its pane and whose parents exit goes
+/// to init, out of the server's reach. Everything else stays.
+pub(crate) fn owner_escape_setsid() -> bool {
+    planted("owner-escape-setsid")
+}
+
+/// The session server adopts the orphans of its panes but never reaps them, so they stay zombies.
+pub(crate) fn owner_escape_no_reap() -> bool {
+    planted("owner-escape-no-reap")
+}
+
 /// Whether the fault `name` is planted.
 pub(crate) fn planted(name: &str) -> bool {
     #[cfg(feature = "control-faults")]

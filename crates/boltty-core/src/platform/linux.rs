@@ -1232,6 +1232,92 @@ pub fn agent_peer(stream: &LocalStream) -> io::Result<AgentPeer> {
     Err(invalid())
 }
 
+/// How often the session server looks for adopted processes that have ended.
+const REAP_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Makes the session server a child subreaper (PR_SET_CHILD_SUBREAPER), so a program that leaves its pane (setsid,
+/// a double fork, nohup, a tmux server) stays the server's descendant when its parents exit, and `owner_eligible`'s
+/// walk up its parents meets the server and refuses it. Then starts the thread that reaps what the server adopts.
+/// The flag is not inherited by children, and when the server ends its adopted processes go on to the next
+/// subreaper or init, alive.
+pub fn adopt_orphans() -> io::Result<()> {
+    if !crate::faults::owner_escape_setsid() {
+        // SAFETY: PR_SET_CHILD_SUBREAPER takes one integer argument and touches no memory of this process.
+        if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    thread::Builder::new().name("boltty-reaper".into()).spawn(|| loop {
+        if !crate::faults::owner_escape_no_reap() {
+            reap_adopted();
+        }
+        thread::sleep(REAP_INTERVAL);
+    })?;
+    Ok(())
+}
+
+/// The state letter of process `pid` ('Z' for a zombie), from /proc/<pid>/stat.
+fn process_state(pid: i32) -> Option<char> {
+    let text = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    text.rsplit_once(')')?.1.split_whitespace().next()?.chars().next()
+}
+
+/// This process's children, from /proc/self/task/*/children (each thread lists the children it forked; adopted ones
+/// are listed too), or from every process's parent when the kernel has no such lists.
+fn own_children() -> Vec<i32> {
+    let me = std::process::id() as i32;
+    let mut found = Vec::new();
+    let mut listed = false;
+    if let Ok(tasks) = fs::read_dir("/proc/self/task") {
+        for task in tasks.flatten() {
+            if let Ok(text) = fs::read_to_string(task.path().join("children")) {
+                listed = true;
+                found.extend(text.split_whitespace().filter_map(|pid| pid.parse::<i32>().ok()));
+            }
+        }
+    }
+    if !listed && let Ok(processes) = fs::read_dir("/proc") {
+        for process in processes.flatten() {
+            let pid = process.file_name().to_str().and_then(|name| name.parse::<i32>().ok());
+            if let Some(pid) = pid
+                && process_identity(pid).is_ok_and(|identity| identity.parent == me)
+            {
+                found.push(pid);
+            }
+        }
+    }
+    found
+}
+
+/// Reaps the adopted processes that have ended, and only those, so no zombie is left and no exit status is taken from
+/// the code that waits for it. A zombie child is left alone when it is in the server's own session (a helper the
+/// server started, which its own code waits for) or when it is a pane's program the server registered (the pane's
+/// thread waits for it and reports its exit status). The registry's lock is held while deciding, as `spawn` holds it
+/// from before a pane's program starts until it is registered, so a pane's program is never mistaken for an orphan.
+fn reap_adopted() {
+    let Ok(roots) = pty_roots().lock() else {
+        return;
+    };
+    let Ok(server) = process_identity(std::process::id() as i32) else {
+        return;
+    };
+    for pid in own_children() {
+        if process_state(pid) != Some('Z') {
+            continue;
+        }
+        let Ok(child) = process_identity(pid) else {
+            continue;
+        };
+        let pane = roots.iter().any(|root| root.pid == pid && root.start.is_none_or(|start| start == child.start));
+        if child.parent != server.pid || child.session == server.session || pane {
+            continue;
+        }
+        let mut status = 0;
+        // SAFETY: `status` outlives the call; WNOHANG never blocks, and the pid is a zombie child of this process.
+        unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+    }
+}
+
 /// Kernel-proven owner provenance. A token alone is never owner authority.
 /// Unknown, changing or excessively deep ancestry is deliberately ineligible.
 pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {

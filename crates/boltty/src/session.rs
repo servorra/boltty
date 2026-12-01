@@ -181,6 +181,8 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
     })?;
     let token = platform::owner_token(socket, true)
         .map_err(|_| "cannot load owner capability".to_string())?;
+    // Programs that leave their panes stay the server's descendants, so they never pass as the owner.
+    platform::adopt_orphans().map_err(|e| format!("cannot adopt the panes' orphans: {e}"))?;
     platform::install_shutdown_signals()
         .map_err(|e| format!("cannot install shutdown signals: {e}"))?;
     struct Shutdown(Engine);

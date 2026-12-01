@@ -6,6 +6,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- A program in a pane can no longer get the session owner's rights by detaching from the pane (setsid, a double
+  fork, a tmux server started in the pane). The session server now adopts such programs, so they stay its
+  descendants and the owner check refuses them, and it cleans them up when they exit. A program started for an
+  agent by another service (ssh localhost, systemd-run) is still outside what Boltty can see.
 - Boltty starts again after its session server ended without cleaning up. A socket file left behind by a server
   that is gone is replaced, under the server's lock, when it is a socket of ours in a private folder and nobody
   answers on it. Anything else at that path (a file, a link, a socket of another user, a folder anyone can write
