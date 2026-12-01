@@ -6,6 +6,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Closing no longer loses unsaved editor files. Closing the last terminal (by its key, a menu, the palette, a tab's
+  x, `exit` or Ctrl+D) or the window itself now stops until each unsaved file is saved or discarded with the
+  editor's own question; closing any other terminal keeps its editors. Before, the window closed at once and the
+  typed text was gone.
 - Enter in Agent or Ask mode no longer sends the text to a program reading a line (a nested shell, python, `read`),
   where a prompt for an agent ran as a command. The text stays in the input with the reason.
 - An agent's task is quoted for the shell that reads it. With fish, a task holding a backslash and a quote could

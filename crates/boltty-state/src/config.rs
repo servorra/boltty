@@ -27,6 +27,8 @@ pub struct Config {
     pub compose_words: Option<PathBuf>,
     pub osc52_write: bool,
     pub osc52_read: bool,
+    /// Ask before a close that would end a running program, an agent or an unsent draft.
+    pub ask_before_closing: bool,
     pub notify_after_seconds: u64,
     pub restore_layout: bool,
     pub opacity: f32,
@@ -362,6 +364,7 @@ impl Default for Config {
             compose_words: None,
             osc52_write: true,
             osc52_read: false,
+            ask_before_closing: true,
             notify_after_seconds: 10,
             restore_layout: true,
             opacity: 0.94,
@@ -675,6 +678,9 @@ impl Config {
                 }
                 "osc52_write" => {
                     config.osc52_write = value.as_bool().ok_or("osc52_write must be a boolean")?;
+                }
+                "ask_before_closing" => {
+                    config.ask_before_closing = value.as_bool().ok_or("ask_before_closing must be a boolean")?;
                 }
                 "osc52_read" => {
                     config.osc52_read = value.as_bool().ok_or("osc52_read must be a boolean")?;
@@ -1072,6 +1078,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("cursor_blink_timeout_s", Whole(10), Free),
         setting("osc52_write", Bool(true), Free),
         setting("osc52_read", Bool(false), Free),
+        setting("ask_before_closing", Bool(true), Free),
         setting("terminal_colors", Unset, Free),
         // Editor
         setting("compose_dictionary", Text("en_US"), Free),

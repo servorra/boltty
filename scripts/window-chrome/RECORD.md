@@ -85,7 +85,10 @@ popover object while it is open.
   (index 0) has the question bar's box and `"text"` the question while a bar shows, absent otherwise; the
   `main-window` screen then lists one `button` per option in group `agent-question`, in the hook's order, labelled
   with the option's first letter in capitals (`Yes`, `No`). `scripts/agent-view/gate_agent_fallback.py` reads
-  them. For panes whose agent the session server runs (Agent Client Protocol), `side-tab-row` gives `state` and
+  them. Landmark `close-notice` (index 0) has the box and `"text"` of the notice under the title bar while unsaved
+  editor files hold a close (`Save or discard first: ...`), with a `main-window` button `Show`; absent otherwise.
+  `scripts/editor/gate_close_unsaved.py` reads it.
+  For panes whose agent the session server runs (Agent Client Protocol), `side-tab-row` gives `state` and
   `state_label` waiting / `needs you` while a permission request waits, working / `working` while a turn runs,
   done / `done` after a turn ended, failed / `exit N` once the agent stopped with exit code N other than 0, with
   `agent` true and `mark` the tool's; `unread` is true from a turn's end in a tab that was not active until it

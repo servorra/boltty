@@ -270,7 +270,9 @@ impl MainWindow {
             Command::SplitDown => self.act(window, cx, |this, window, cx| {
                 this.split(Axis::Rows, window, cx)
             }),
-            Command::ClosePane => self.act(window, cx, Self::close_pane),
+            Command::ClosePane => self.act(window, cx, |this, window, cx| {
+                this.close_pane(super::close_guard::Route::Palette, window, cx)
+            }),
             Command::ToggleToolsPanel => self.toggle_tools(cx),
             Command::ToggleSideTabs => self.toggle_side_tabs(cx),
             Command::OpenSettings => self.open_settings_from_palette(window, cx),

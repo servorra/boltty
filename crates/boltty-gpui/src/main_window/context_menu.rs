@@ -242,8 +242,8 @@ impl MainWindow {
             Item::SplitBelow => self.act(window, cx, |this, window, cx| {
                 this.split(Axis::Rows, window, cx)
             }),
-            Item::ClosePane => self.act(window, cx, move |this, _, _| {
-                this.close_terminals(std::slice::from_ref(&pane))
+            Item::ClosePane => self.act(window, cx, move |this, window, cx| {
+                this.request_close(vec![pane], super::close_guard::Route::Menu, window, cx)
             }),
             Item::Find => self.replay(Action::FindInScrollback, "Find", window, cx),
             Item::StartAgent => {

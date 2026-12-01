@@ -78,6 +78,7 @@ settings plus the change.
   <cursor_blink_timeout_s>10</cursor_blink_timeout_s>
   <osc52_write>true</osc52_write>
   <osc52_read>false</osc52_read>
+  <ask_before_closing>true</ask_before_closing>
   <terminal_colors>
     <background>#111111</background>
     <foreground>#fafafa</foreground>
@@ -139,6 +140,7 @@ settings plus the change.
 | `compose_send_enter` | boolean | false | Append one CR after the compose bracketed paste when true |
 | `osc52_write` | boolean | true | Allow programs to write up to 1 MiB of UTF-8 clipboard text |
 | `osc52_read` | boolean | false | Explicitly allow clipboard reads, capped at 64 KiB |
+| `ask_before_closing` | boolean | true | Ask before a close that would end a running program, an agent or an unsent draft. Unsaved editor files stop a close whatever this says |
 | `notify_after_seconds` | integer | 10 | Nonnegative u64 seconds; 0 disables command-finished notifications. A command that runs longer gets a desktop notice and a "Finished in <pane>, exit N" line in the status line |
 | `restore_layout` | boolean | true | Save/restore local terminal layout and directories; existing server state wins |
 | `new_window_panes` | integer | 1 | `1` or `2`: a new window opens with one pane, or two (one above the other); applies to the next new window, and a restored layout keeps its own panes. A bad value falls back to 1, keeps the other settings, and Settings shows the error with its line |

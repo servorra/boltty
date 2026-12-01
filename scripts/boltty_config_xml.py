@@ -20,7 +20,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 BOOL = {'post_ai', 'startup_animation', 'compose_send_enter', 'osc52_write', 'osc52_read', 'restore_layout',
-        'animations', 'rails', 'history'}
+        'animations', 'rails', 'history', 'ask_before_closing'}
 INT = {'columns', 'rows', 'notify_after_seconds', 'history_days', 'history_output_kib', 'cursor_blink_time_ms',
        'cursor_blink_timeout_s'}
 NUM = {'font_size', 'font_size_pt', 'opacity', 'cell_width_scale', 'cell_height_scale'}

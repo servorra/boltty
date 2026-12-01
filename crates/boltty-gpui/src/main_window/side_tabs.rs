@@ -1766,7 +1766,9 @@ impl MainWindow {
                 cx.stop_propagation();
                 let leaves = leaves.clone();
                 closer.update(cx, |this, cx| {
-                    this.act(window, cx, move |this, _, _| this.close_terminals(&leaves));
+                    this.act(window, cx, move |this, window, cx| {
+                        this.request_close(leaves, super::close_guard::Route::SideRow, window, cx)
+                    });
                 });
             });
             control = control.trailing(self.kit.build(SCREEN, close, window, cx));

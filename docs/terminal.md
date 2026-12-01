@@ -281,6 +281,19 @@ prompt line again after a resize, from the start of the row the cursor is on, so
 start before reflowing, and readline draws one clean prompt there. A prompt mark at column 0 always starts
 a line of its own, also after fish's padding of output that ended without a line break.
 
+## Closing
+
+Closing never loses unsaved work.
+
+**Unsaved editor files** stop a close of the last terminal or of the window, by every route: `Ctrl+Shift+W`, the
+pane's menu, the palette, the x on a tab in the title bar or the side tabs, `exit` or `Ctrl+D`, or the window
+manager's own close. The window stays, a notice under the title bar names the files (`Show` brings the editor's own
+question), and each file's Save / Don't save / Cancel answers it, one at a time; nothing discards them all. When
+the last is answered the close goes on; Cancel stops it. After `exit` the shell has ended already: the window stays
+on the editor, and Cancel opens a new shell beside it in the same folder. Closing any other terminal keeps its
+editors, which move beside another pane. The setting "Ask before closing" (Settings > Terminal, `ask_before_closing`)
+does not turn this off.
+
 ## Command blocks
 
 With `block_style` `quiet` (the default), commands that the shell marks with OSC 133 are drawn

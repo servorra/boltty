@@ -391,6 +391,17 @@
    "options": null
   },
   {
+   "page": "Terminal",
+   "label": "Ask before closing",
+   "description": "Ask before a close that would end a running program, an agent or a draft.",
+   "key": "ask_before_closing",
+   "control": "switch",
+   "initial": true,
+   "set": false,
+   "expect": false,
+   "options": null
+  },
+  {
    "page": "Agents",
    "label": "New agent panes",
    "description": "What an agent started in a new pane may do.",

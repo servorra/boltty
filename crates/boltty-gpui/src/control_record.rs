@@ -90,6 +90,18 @@ pub enum Faults {
     MarkerStays,
     SyntaxOffByOne,
     CloseDropsPending,
+    WmCloseUnguarded,
+    TitleXUnguarded,
+    SideXUnguarded,
+    ClosePaneUnguarded,
+    PaletteCloseUnguarded,
+    PaneFinishedUnguarded,
+    CancelAfterExitNoShell,
+    OneQuestionForAll,
+    OtherCloseAsks,
+    GuardFollowsSetting,
+    SavedStillAsks,
+    FilesAfterCommand,
     GutterShort,
     EditorFullRelayout,
     EscapesRaw,
@@ -420,6 +432,18 @@ impl Faults {
             "marker-stays" => Self::MarkerStays,
             "syntax-off-by-one" => Self::SyntaxOffByOne,
             "close-drops-pending" => Self::CloseDropsPending,
+            "wm-close-unguarded" => Self::WmCloseUnguarded,
+            "title-x-unguarded" => Self::TitleXUnguarded,
+            "side-x-unguarded" => Self::SideXUnguarded,
+            "close-pane-unguarded" => Self::ClosePaneUnguarded,
+            "palette-close-unguarded" => Self::PaletteCloseUnguarded,
+            "pane-finished-unguarded" => Self::PaneFinishedUnguarded,
+            "cancel-after-exit-no-shell" => Self::CancelAfterExitNoShell,
+            "one-question-for-all" => Self::OneQuestionForAll,
+            "other-close-asks" => Self::OtherCloseAsks,
+            "guard-follows-setting" => Self::GuardFollowsSetting,
+            "saved-still-asks" => Self::SavedStillAsks,
+            "files-after-command" => Self::FilesAfterCommand,
             "gutter-short" => Self::GutterShort,
             "editor-full-relayout" => Self::EditorFullRelayout,
             "escapes-raw" => Self::EscapesRaw,
@@ -905,6 +929,66 @@ impl Faults {
 
     pub fn close_drops_pending(self) -> bool {
         self == Self::CloseDropsPending
+    }
+
+    /// A window close (the window manager's) that ignores unsaved editor files.
+    pub fn wm_close_unguarded(self) -> bool {
+        self == Self::WmCloseUnguarded
+    }
+
+    /// A title bar tab's x that closes the last terminal with unsaved editor files open.
+    pub fn title_x_unguarded(self) -> bool {
+        self == Self::TitleXUnguarded
+    }
+
+    /// A side tab row's x that closes the last terminal with unsaved editor files open.
+    pub fn side_x_unguarded(self) -> bool {
+        self == Self::SideXUnguarded
+    }
+
+    /// Ctrl+Shift+W that closes the last terminal with unsaved editor files open.
+    pub fn close_pane_unguarded(self) -> bool {
+        self == Self::ClosePaneUnguarded
+    }
+
+    /// The palette's Close pane that closes the last terminal with unsaved editor files open.
+    pub fn palette_close_unguarded(self) -> bool {
+        self == Self::PaletteCloseUnguarded
+    }
+
+    /// A shell that ended (exit, Ctrl+D) closing the window with unsaved editor files open.
+    pub fn pane_finished_unguarded(self) -> bool {
+        self == Self::PaneFinishedUnguarded
+    }
+
+    /// Cancel, after the last shell ended, that opens no new shell.
+    pub fn cancel_after_exit_no_shell(self) -> bool {
+        self == Self::CancelAfterExitNoShell
+    }
+
+    /// One answer to the close question that applies to every unsaved file.
+    pub fn one_question_for_all(self) -> bool {
+        self == Self::OneQuestionForAll
+    }
+
+    /// Closing a terminal that is not the last also stops for unsaved editor files.
+    pub fn other_close_asks(self) -> bool {
+        self == Self::OtherCloseAsks
+    }
+
+    /// The guard for unsaved editor files that the setting "Ask before closing" turns off.
+    pub fn guard_follows_setting(self) -> bool {
+        self == Self::GuardFollowsSetting
+    }
+
+    /// The guard that also stops for editor files that are saved.
+    pub fn saved_still_asks(self) -> bool {
+        self == Self::SavedStillAsks
+    }
+
+    /// The question about running commands that comes before the one about unsaved files.
+    pub fn files_after_command(self) -> bool {
+        self == Self::FilesAfterCommand
     }
 
     /// The side column drawn `SIDE_COLUMN_FAULT_EXTRA` wider than its token.

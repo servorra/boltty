@@ -82,6 +82,21 @@ pub enum EditorEvent {
     ReviewDecided { edit: String, accepted: bool },
     /// Settings should open (a language server's "Settings > Editor").
     OpenSettings,
+    /// The close question (Save, Don't save, Cancel) was answered, so the window can go on with a close it holds.
+    CloseAnswered(CloseAnswer),
+}
+
+/// How the close question for an unsaved file was answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseAnswer {
+    /// Saved, and the tab closed.
+    Saved,
+    /// Not saved, and the tab closed.
+    Dropped,
+    /// Cancel: the file stays open and unsaved.
+    Cancelled,
+    /// Save failed: the file stays open, and the pane's notice says why.
+    Failed,
 }
 
 #[path = "editor_git.rs"]
@@ -588,19 +603,63 @@ impl EditorView {
         let Some(index) = self.asking_close.take() else {
             return;
         };
-        match answer {
+        let result = match answer {
             0 => {
                 let tab = &mut self.tabs[index];
                 let path = tab.path.display().to_string();
                 match tab.editor.save() {
-                    Ok(()) => self.drop_tab(index, cx),
-                    Err(error) => self.notice = Some(format!("saving {path}: {error}")),
+                    Ok(()) => {
+                        self.drop_tab(index, cx);
+                        CloseAnswer::Saved
+                    }
+                    Err(error) => {
+                        self.notice = Some(format!("saving {path}: {error}"));
+                        CloseAnswer::Failed
+                    }
                 }
             }
-            1 => self.drop_tab(index, cx),
-            _ => {}
-        }
+            1 => {
+                self.drop_tab(index, cx);
+                CloseAnswer::Dropped
+            }
+            _ => CloseAnswer::Cancelled,
+        };
+        cx.emit(EditorEvent::CloseAnswered(result));
         cx.notify();
+    }
+
+    /// The tabs the window must not lose, as (tab index, file name) in tab order: the ones with unsaved changes, or
+    /// with `all` every tab.
+    pub fn unsaved(&self, all: bool) -> Vec<(usize, String)> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| all || tab.editor.dirty())
+            .map(|(index, tab)| {
+                let name = tab
+                    .path
+                    .file_name()
+                    .map_or_else(|| tab.path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                (index, name)
+            })
+            .collect()
+    }
+
+    /// Shows the close question for tab `index`, as Ctrl+W on that tab does, and makes it the active one.
+    pub fn ask_close_of(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.tabs.len() {
+            self.active = index;
+            self.asking_close = Some(index);
+            cx.notify();
+        }
+    }
+
+    /// Answers the question for tab `index` as if its button were pressed: 0 Save, 1 Don't save, 2 Cancel.
+    pub fn answer_for(&mut self, index: usize, answer: u8, cx: &mut Context<Self>) {
+        if index < self.tabs.len() {
+            self.asking_close = Some(index);
+            self.answer_close(answer, cx);
+        }
     }
 
     /// The files of the pane's tabs, in tab order.

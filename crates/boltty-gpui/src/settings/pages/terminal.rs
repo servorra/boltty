@@ -54,6 +54,13 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "Programs in the terminal may read what you copied.",
             config.osc52_read,
         ),
+        Row::switch(
+            "ask_before_closing",
+            "Ask before closing",
+            "Ask before a close that would end a running program, an agent or a draft.",
+            config.ask_before_closing,
+        )
+        .in_group("Closing"),
         super::themes::scheme_row(context),
     ]
 }

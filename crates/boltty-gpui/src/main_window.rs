@@ -43,6 +43,7 @@ mod agent_tabs;
 mod app_menu;
 mod ask;
 mod command_bar;
+mod close_guard;
 mod command_palette;
 mod completion_list;
 mod context_menu;
@@ -202,6 +203,8 @@ pub struct LiveSettings {
     pub osc52_read: bool,
     /// A command that runs at least this long sends a desktop notice when it ends; 0 sends none.
     pub notify_after_seconds: u64,
+    /// Whether a close that would end something asks first (unsaved editor files stop a close either way).
+    pub ask_before_closing: bool,
 }
 
 impl LiveSettings {
@@ -213,6 +216,7 @@ impl LiveSettings {
             osc52_write: config.osc52_write,
             osc52_read: config.osc52_read,
             notify_after_seconds: config.notify_after_seconds,
+            ask_before_closing: config.ask_before_closing,
         }
     }
 }
@@ -310,6 +314,8 @@ pub struct MainWindow {
     _activation: Subscription,
     /// Agent sessions' states for the side tabs, status line and tools panel (agent_tabs.rs).
     agent_tabs: agent_tabs::AgentTabs,
+    /// A close that waits for unsaved editor files to be answered (close_guard.rs).
+    closing: Option<close_guard::Hold>,
 }
 
 impl MainWindow {
@@ -398,6 +404,7 @@ impl MainWindow {
                     if moved {
                         this.after_change(window, cx);
                     }
+                    this.close_tick(window, cx);
                 });
                 if applied.is_err() {
                     break;
@@ -523,7 +530,14 @@ impl MainWindow {
             _settings_poll: settings_poll,
             _activation: cx.observe_window_activation(window, |_, _, cx| cx.notify()),
             agent_tabs: agent_tabs::AgentTabs::start(window, cx),
+            closing: None,
         };
+        // The window manager's close stops while an editor holds unsaved files (close_guard.rs).
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |this, cx| this.window_close_requested(window, cx))
+                .unwrap_or(true)
+        });
         if setup.ask_ai {
             let faults = this.kit.record().faults();
             this.first_start = Some(first_start::FirstStart::open(faults, window, cx));
@@ -923,11 +937,16 @@ impl MainWindow {
         }
     }
 
-    fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+    fn close_pane(
+        &mut self,
+        route: close_guard::Route,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let target = self
             .focused_pane(window, cx)
             .ok_or("there is no pane to close")?;
-        self.close_terminals(&[target])
+        self.request_close(vec![target], route, window, cx)
     }
 
     /// Closes terminals on the server, which takes them out of the workspace.
@@ -951,7 +970,9 @@ impl MainWindow {
     fn pane_finished(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
         // Closing the last terminal is what lets the session server exit after it, as it does behind today's window.
         let tab = tab.to_owned();
-        self.act(window, cx, move |this, _, _| this.close_terminals(&[tab]));
+        self.act(window, cx, move |this, window, cx| {
+            this.request_close(vec![tab], close_guard::Route::Finished, window, cx)
+        });
     }
 
     /// Whether a planted fault lets an open overlay take Ctrl+Shift+Escape before the stop sees it.
@@ -1033,7 +1054,9 @@ impl MainWindow {
             }),
             Action::ClosePane => {
                 if !self.close_focused_editor(window, cx) {
-                    self.act(window, cx, Self::close_pane);
+                    self.act(window, cx, |this, window, cx| {
+                        this.close_pane(close_guard::Route::Key, window, cx)
+                    });
                 }
             }
             Action::ToggleToolsPanel => self.toggle_tools(cx),
@@ -1137,7 +1160,9 @@ impl MainWindow {
                     cx.stop_propagation();
                     let leaves = leaves.clone();
                     closer.update(cx, |this, cx| {
-                        this.act(window, cx, move |this, _, _| this.close_terminals(&leaves));
+                        this.act(window, cx, move |this, window, cx| {
+                            this.request_close(leaves, close_guard::Route::TitleTab, window, cx)
+                        });
                     });
                 });
             let selecter = this.clone();
@@ -1484,6 +1509,7 @@ impl Render for MainWindow {
             )
             .child(title_bar)
             .child(self.hairline(Axis::Rows, scale))
+            .children(self.close_notice(window, cx))
             .child(body)
             .children(self.status_line(scale))
             .children(self.agent_cards_layer(window, cx))

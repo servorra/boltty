@@ -302,6 +302,7 @@ impl MainWindow {
                 window.focus(&focus, cx);
             }
             EditorEvent::OpenSettings => this.open_settings(window, cx),
+            EditorEvent::CloseAnswered(answer) => this.close_answered(*answer, window, cx),
         });
         let focus = view.read(cx).focus_handle().clone();
         window.focus(&focus, cx);
@@ -412,6 +413,29 @@ impl MainWindow {
         };
         view.update(cx, EditorView::request_close);
         true
+    }
+
+    /// Shows the tab that draws editor pane `view`, which sits beside a terminal pane of some tab.
+    pub(super) fn reveal_editor(&mut self, view: &Entity<EditorView>) {
+        let Some(beside) = self
+            .editors
+            .attached
+            .iter()
+            .find(|attached| &attached.view == view)
+            .map(|attached| attached.beside.clone())
+        else {
+            return;
+        };
+        if let Some(index) = self
+            .workspace
+            .groups
+            .iter()
+            .position(|group| group.layout.contains(&beside))
+            && index != self.workspace.active
+        {
+            self.workspace.active = index;
+            let _ = self.save();
+        }
     }
 
     /// Editor panes whose terminal pane has gone move beside the active tab's focused pane, so none is lost.
