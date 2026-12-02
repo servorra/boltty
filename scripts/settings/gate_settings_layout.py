@@ -850,7 +850,12 @@ def font_size(win):
 
 
 def stepper(win, label):
-    return control(win, "button", label, "row:font_size")
+    """The font size row's `label` button, scrolled whole into view first: below the fold the footer covers it and
+    a click would land on the footer's "Open settings file"."""
+    return into_view(
+        win,
+        lambda c: c.get("kind") == "button" and c.get("label") == label and c.get("group") == "row:font_size",
+    )
 
 
 def font_stepper(start, presses):
