@@ -35,6 +35,8 @@ PALETTE_OWN_COMMANDS = (
     "Show or hide the tools panel",
 )
 PALETTE_SETTINGS = "Settings"
+# Right after Settings: the history panel's entry (it names Ctrl+R, the input's own key) and the About dialog.
+PALETTE_AFTER_SETTINGS = ("Search history", "About Boltty")
 PALETTE_SHORTCUT_COMMANDS = (
     ("Next session", False),
     # Grouping per project (Marc 2026-11-27, R3): the user switches between projects.
@@ -59,6 +61,8 @@ PALETTE_SHORTCUT_COMMANDS = (
     ("Help panel", True),
     ("Pane agent access", True),
     ("Stop agents", True),
+    # No shortcut: it follows Stop agents, the command it undoes.
+    ("Resume agents", True),
 )
 # The most rows the palette shows at once (crates/boltty-gpui/src/tokens.rs, PALETTE_VISIBLE_ROWS).
 PALETTE_VISIBLE_ROWS = 10
@@ -70,7 +74,7 @@ def palette_commands(other_tabs=(), side_tabs=False, post_ai=False):
     shortcuts = [label for label, agent in PALETTE_SHORTCUT_COMMANDS if not (agent and post_ai)]
     return (
         list(PALETTE_OWN_COMMANDS)
-        + [switch, PALETTE_SETTINGS]
+        + [switch, PALETTE_SETTINGS, *PALETTE_AFTER_SETTINGS]
         + shortcuts
         + [f"Go to {title}" for title in other_tabs]
     )
