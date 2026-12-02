@@ -404,7 +404,9 @@ def settings_story():
 
 def bad_story():
     value = '2' if FAULT == 'badvalue' else '3'
+    # post_ai false, as boltty_config_xml.write() adds it everywhere else: no first-start card covers the panes.
     text = (c1.GOOD_HEAD + f'  <new_window_panes>{value}</new_window_panes>\n'
+            '  <post_ai>false</post_ai>\n'
             '  <startup_animation>false</startup_animation>\n  <animations>false</animations>\n'
             '  <cursor_blink>off</cursor_blink>\n' + config_xml.dump(dict(terminal_colors=TERM)).splitlines()[2]
             + '\n</boltty>\n')
