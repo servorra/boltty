@@ -136,6 +136,11 @@ pub(crate) type Integration = (Vec<String>, Vec<(String, String)>);
 pub(crate) fn integrate(argv: &[String], tab_id: &str) -> Option<Integration> {
     let [shell] = argv else { return None; };
     let name = Path::new(shell).file_name()?.to_str()?;
+    // Only bash and zsh are integrated, so only they need the scripts folder; making it also removes other
+    // versions' folders, which a tab running some other program has no business doing.
+    if !matches!(name, "bash" | "zsh") && !crate::faults::shell_dir_any_program() {
+        return None;
+    }
     let dir = dir()?;
     let dir_text = dir.to_str()?.to_owned();
     let key = pane_key(tab_id);

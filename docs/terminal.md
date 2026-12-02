@@ -284,7 +284,8 @@ finishes with its exit status when the inner shell exits (`exit`, `logout` or Ct
 
 Boltty starts bash as `bash --init-file <boltty.bash> -i` (the script reads /etc/bash.bashrc, then ~/.bashrc) and zsh with its own `ZDOTDIR` that reads
 your `.zshenv` and `.zshrc` first, then adds the marks and OSC 7 folder reports. The scripts live in
-`$XDG_RUNTIME_DIR/boltty/shell-<version>-<uid>/`. In editor mode the prompt prints only the marks
+`$XDG_RUNTIME_DIR/boltty/shell-<version>-<uid>/`, made when the session server first starts bash or zsh in a tab;
+tabs running other programs neither make it nor clean up other versions' folders. In editor mode the prompt prints only the marks
 (the block's meta line shows the folder instead); in classic mode your own `PS1` (or zsh `PROMPT`)
 prints between them. A bash started inside a pane (a nested shell) sends the marks too if you add this
 line to `~/.bashrc`:

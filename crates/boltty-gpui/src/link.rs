@@ -10,8 +10,12 @@
 //! and busy programs in hidden tabs would otherwise keep it at work for screens nobody sees.
 //!
 //! While a command runs (no prompt mark waiting) the thread also asks the server who waits for the pane's input,
-//! every [`LINE_POLL`], for the command input inside REPLs (`input_state`'s `line_read`): a program can start or
-//! stop reading a line without writing anything, so no change notice would tell.
+//! for the command input inside REPLs (`input_state`'s `line_read`): a program can start or stop reading a line
+//! without writing anything, so no change notice would tell. It asks every [`LINE_POLL`] for [`LINE_BUSY`] after the
+//! pane last changed (a program that starts reading usually prints first) and every [`LINE_IDLE`] after that.
+//!
+//! The server's change wait also says when the pane's shell has finished, so the thread learns it without asking;
+//! a server that does not say it (and the planted fault `exit-poll`) is asked every [`EXIT_CHECK`] instead.
 
 use std::{
     sync::{
@@ -30,8 +34,17 @@ use crate::request_log;
 
 const GATHER: Duration = Duration::from_millis(4);
 const GATHER_NOTICES: usize = 100;
-/// How long the server holds a change request open before answering "nothing new".
+/// The longest change wait a server takes unless its hello says `long_waits`.
 const WAIT_MS: u64 = 1000;
+/// The longest change wait a server with `long_waits` takes.
+const LONG_WAIT_MS: u64 = 30_000;
+
+/// How long a pane with nothing to fetch or ask waits for a change. A change ends the wait at once, so only the
+/// requests of quiet panes are saved: a window links every tab of the workspace, also those another window shows.
+const QUIET_WAIT: Duration = Duration::from_secs(30);
+/// How long a hidden pane running a command waits: once its tab is shown, the thread asks who reads the pane's
+/// input at the latest this long after.
+const HIDDEN_RUNNING_WAIT: Duration = Duration::from_secs(3);
 
 pub enum Update {
     /// The screen, and the server's command blocks placed on it (from the same generation).
@@ -45,8 +58,12 @@ pub enum Update {
     Line(Value, Instant),
 }
 
-/// How often the thread asks who waits for input while a command runs.
+/// How often the thread asks who waits for input while a command runs and the pane changed lately.
 const LINE_POLL: Duration = Duration::from_millis(150);
+/// How long after the pane's last change the thread keeps asking every [`LINE_POLL`].
+const LINE_BUSY: Duration = Duration::from_secs(3);
+/// How often it asks once the pane has been still for [`LINE_BUSY`].
+const LINE_IDLE: Duration = Duration::from_secs(2);
 
 /// How often the thread asks whether the pane's shell has exited.
 const EXIT_CHECK: Duration = Duration::from_millis(250);
@@ -57,8 +74,8 @@ const EXIT_CHECK: Duration = Duration::from_millis(250);
 const HIDDEN_REFRESH: Duration = Duration::from_secs(2);
 
 /// How long the thread waits for a change while a hidden pane holds an older screen than the server, so that
-/// showing its tab fetches the current screen within this time.
-const PENDING_POLL: Duration = Duration::from_millis(40);
+/// showing its tab fetches the current screen within this time. A busy pane's next change ends the wait sooner.
+const PENDING_POLL: Duration = Duration::from_millis(400);
 
 pub struct Link {
     stop: Arc<AtomicBool>,
@@ -137,10 +154,16 @@ fn watch(
 ) {
     // A server that offers per-pane notices wakes this thread only for this pane's own changes; an older server
     // (or the planted fault `session-wide-notice`) wakes every pane for any pane's change.
-    let own_tab = (!crate::control_record::Faults::from_environment().session_wide_notice()
-        && request_log::exchange(lane, 3, "hello", &json!({}))
-            .is_ok_and(|hello| hello["pane_changes"] == true))
-    .then_some(tab);
+    let faults = crate::control_record::Faults::from_environment();
+    let hello = request_log::exchange(lane, 3, "hello", &json!({})).unwrap_or(Value::Null);
+    let own_tab = (!faults.session_wide_notice() && hello["pane_changes"] == true).then_some(tab);
+    // The pane's change wait reports the shell's end, so nothing has to ask for it.
+    let told_finished = own_tab.is_some() && hello["pane_finished"] == true && !faults.exit_poll();
+    let longest_wait = if hello["long_waits"] == true {
+        LONG_WAIT_MS
+    } else {
+        WAIT_MS
+    };
     let mut revision = 0;
     let mut exit_checked = Instant::now();
     let mut quiet_since = Instant::now();
@@ -172,10 +195,17 @@ fn watch(
     // The server holds a newer screen than the one sent last (a hidden pane waits for its next refresh).
     let mut pending = false;
     let mut fetched = Instant::now();
+    // When the pane last changed: who reads its input is asked often only for a while after.
+    let mut changed_at = Instant::now();
     while !stop.load(Ordering::Acquire) {
         let visible = shown.load(Ordering::Acquire);
+        let line_every = if changed_at.elapsed() < LINE_BUSY {
+            LINE_POLL
+        } else {
+            LINE_IDLE
+        };
         // Who reads the input matters only to the input bar under a shown pane.
-        if running && visible && line_asked.elapsed() >= LINE_POLL {
+        if running && visible && line_asked.elapsed() >= line_every {
             line_asked = Instant::now();
             let line = request_log::exchange(fetch, 4, "input_state", &json!({"tab_id": tab}))
                 .map(|reply| reply["line_read"].clone())
@@ -190,7 +220,7 @@ fn watch(
                 return;
             }
         }
-        if watch_exit && exit_checked.elapsed() >= EXIT_CHECK {
+        if watch_exit && !told_finished && exit_checked.elapsed() >= EXIT_CHECK {
             exit_checked = Instant::now();
             if shell_finished(fetch, tab) {
                 send(Update::Finished);
@@ -199,15 +229,24 @@ fn watch(
         }
         let wait = if pending {
             PENDING_POLL
+                .min(HIDDEN_REFRESH.saturating_sub(fetched.elapsed()))
+                .max(Duration::from_millis(1))
         } else if running && visible {
-            LINE_POLL
-        } else if watch_exit {
+            line_every
+                .saturating_sub(line_asked.elapsed())
+                .max(Duration::from_millis(1))
+        } else if watch_exit && !told_finished {
             EXIT_CHECK
+        } else if running {
+            HIDDEN_RUNNING_WAIT
         } else {
-            Duration::from_millis(WAIT_MS)
+            QUIET_WAIT
         };
-        let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(WAIT_MS);
-        let next = match wait_change(lane, own_tab, revision, wait_ms) {
+        // The server refuses a wait longer than it holds.
+        let wait_ms = u64::try_from(wait.as_millis())
+            .unwrap_or(longest_wait)
+            .clamp(1, longest_wait);
+        let (next, finished) = match wait_change(lane, own_tab, revision, wait_ms) {
             Ok(next) => next,
             Err(message) => {
                 if !stop.load(Ordering::Acquire) {
@@ -216,6 +255,10 @@ fn watch(
                 return;
             }
         };
+        if watch_exit && told_finished && finished {
+            send(Update::Finished);
+            return;
+        }
         if next != revision {
             revision = next;
             // A change after a quiet spell is drawn at once; inside a flood, gather before fetching.
@@ -223,6 +266,7 @@ fn watch(
                 revision = gather(lane, own_tab, revision);
             }
             quiet_since = Instant::now();
+            changed_at = Instant::now();
             pending = true;
         }
         // A shown pane fetches every change; a hidden one at most every HIDDEN_REFRESH, and at once when shown.
@@ -258,7 +302,7 @@ fn fetch_snapshot(
     fetch: &Client,
     tab: &str,
 ) -> Result<(TerminalSnapshot, Value), boltty_core::CoreError> {
-    request_log::note("snapshot");
+    request_log::note("snapshot", Some(tab));
     let before = fetch.pixels_received();
     let mut result = fetch.snapshot_with_blocks(tab);
     if crate::control_record::Faults::from_environment().image_pixels_per_placement()
@@ -275,7 +319,7 @@ fn fetch_snapshot(
         }
     }
     for _ in before..fetch.pixels_received() {
-        request_log::note("image_pixels");
+        request_log::note("image_pixels", Some(tab));
     }
     result
 }
@@ -290,17 +334,23 @@ fn shell_finished(client: &Client, tab: &str) -> bool {
 }
 
 /// Waits for the next change notice after `after`: this pane's own (its terminal generation) when `tab` is given,
-/// otherwise the whole session's.
-fn wait_change(lane: &Client, tab: Option<&str>, after: u64, timeout_ms: u64) -> Result<u64, String> {
+/// otherwise the whole session's. Returns the revision and whether the server says the pane's shell has finished.
+fn wait_change(
+    lane: &Client,
+    tab: Option<&str>,
+    after: u64,
+    timeout_ms: u64,
+) -> Result<(u64, bool), String> {
     let mut args = json!({"after": after, "timeout_ms": timeout_ms});
     if let Some(tab) = tab {
         args["tab_id"] = json!(tab);
     }
     let result = request_log::exchange(lane, 3, "window_changes", &args)
-    .map_err(|error| format!("waiting for pane changes: {}", error.message))?;
-    result["revision"]
+        .map_err(|error| format!("waiting for pane changes: {}", error.message))?;
+    let revision = result["revision"]
         .as_u64()
-        .ok_or_else(|| "the server sent an invalid change notice".to_owned())
+        .ok_or_else(|| "the server sent an invalid change notice".to_owned())?;
+    Ok((revision, result["finished"] == true))
 }
 
 /// Takes further change notices for up to 4 ms or 100 notices; returns the newest revision seen.
@@ -314,7 +364,7 @@ fn gather(lane: &Client, tab: Option<&str>, mut revision: u64) -> u64 {
         // The server's wait has millisecond resolution; one millisecond is the shortest wait it takes.
         let wait_ms = u64::try_from(left.as_millis()).unwrap_or(1).max(1);
         match wait_change(lane, tab, revision, wait_ms) {
-            Ok(next) if next != revision => revision = next,
+            Ok((next, _)) if next != revision => revision = next,
             _ => break,
         }
     }

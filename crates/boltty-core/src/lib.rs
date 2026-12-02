@@ -1,6 +1,7 @@
 //! Terminal state, command transcripts, and Linux platform lifecycle.
 mod engine;
 pub mod faults;
+mod mask_count;
 mod iterm;
 pub mod history;
 mod kitty;

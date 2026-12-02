@@ -44,6 +44,8 @@ fn look_state_tracks_real_connections() {
         thread::sleep(Duration::from_millis(10));
     };
     assert_eq!(owner.exchange(3, "auth", &json!({"token":TEST_TOKEN})).unwrap()["authenticated"], true);
+    // The owner's hello says that window_changes takes waits up to 30000 ms (a window keeps 1 s waits otherwise).
+    assert_eq!(owner.exchange(3, "hello", &json!({})).unwrap()["long_waits"], true);
     // Authenticated owners are absent from the connected-agent registry.
     let state = owner.exchange(3, "look_state", &json!({})).unwrap();
     assert_eq!(state["agents"].as_array().unwrap().len(), 0);

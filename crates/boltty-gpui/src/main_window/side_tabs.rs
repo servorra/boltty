@@ -9,8 +9,8 @@
 //! bar's first button folds it into a rail of icons. In the horizontal style the same states show as a dot before
 //! each top tab's title.
 //!
-//! What a row shows comes from the window's once-a-second look at the server ([`read_pane_look`]: one
-//! `terminal_info` and one `input_state` per tab's focused pane) and from the pane's own command blocks. Titles,
+//! What a row shows comes from the window's once-a-second look at the server ([`read_pane_look`]: the
+//! `terminal_info` and `input_state` of each tab's focused pane, all in the tick's one `status` request) and from the pane's own command blocks. Titles,
 //! branches, folders, project labels and program names come from the file system and from programs, so every piece
 //! of them is escaped ([`escape`]) before it is drawn or recorded.
 
@@ -21,7 +21,6 @@ use std::{
 };
 
 use boltty::config::{AgentTool, LineStyle, TabGroups};
-use boltty_api::Client;
 use boltty_state::{blocks::home_short, pane_input};
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
@@ -34,7 +33,7 @@ use crate::{
     control_look::{paint, with_alpha},
     controls::{Control, Group, Kind, interface_font},
     icons::Icon,
-    request_log, tokens as t, tree_lines,
+    tokens as t, tree_lines,
 };
 
 /// Control ids: the filter field, then a row per tab and a close button per tab, by the tab's index.
@@ -263,11 +262,10 @@ pub(super) fn escape(text: &str) -> String {
 }
 
 /// The pane's look for the side column, from its `terminal_info` reply (asked once for the chips and the column)
-/// and one `input_state` request.
+/// and its `input_state` reply.
 pub(super) fn read_pane_look(
-    client: &Client,
-    id: &str,
     info: Option<&Value>,
+    input: Option<Value>,
     home: Option<&str>,
 ) -> PaneLook {
     let info = info.cloned().unwrap_or_default();
@@ -291,7 +289,6 @@ pub(super) fn read_pane_look(
     let at_shell = program
         .as_deref()
         .is_none_or(|program| Some(program) == shell_name.as_deref() || SHELLS.contains(&program));
-    let input = request_log::exchange(client, 4, "input_state", &json!({"tab_id": id})).ok();
     let waiting = input.as_ref().is_some_and(|reply| reply["waiting"] == true);
     let alternate = input
         .as_ref()

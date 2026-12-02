@@ -2,6 +2,10 @@
 //! thread asks whether the pane has an agent, reads its transcript once, then follows the server's `agent_update`
 //! events and sends what changed, so the window thread never waits on the socket.
 //!
+//! While the pane has no agent the thread sleeps in one long `events` wait for the server's `agent_started` event, so
+//! an idle pane costs the server about one request in [`WAIT_FOR_AGENT_MS`] (a server without the event, and the
+//! planted fault `agent-poll`, are asked every [`LOOK_FOR_AGENT`] instead).
+//!
 //! Updates are gathered the way the pane's screen link gathers output: everything the server has queued is read
 //! before anything is sent, and only the newest version of each entry goes on (an agent streaming text sends the
 //! growing message again with every chunk). A gap in the events (the server's ring moved past us) reads the whole
@@ -21,8 +25,11 @@ use serde_json::{Value, json};
 
 use crate::request_log;
 
-/// How often the thread asks whether the pane has an agent while it has none.
+/// How often the thread asks whether the pane has an agent while it has none, from a server that does not say when
+/// one starts.
 const LOOK_FOR_AGENT: Duration = Duration::from_millis(200);
+/// How long one wait for an agent to start lasts before it is asked again (the server's longest wait).
+const WAIT_FOR_AGENT_MS: u64 = 30_000;
 /// How long one events request waits for something new.
 const WAIT_MS: u64 = 500;
 /// How often an idle thread checks that the agent is still there (Post-AI mode ends every agent).
@@ -112,13 +119,26 @@ type EventPage = (Vec<(usize, Entry)>, u64, bool);
 
 /// One page of the pane's events after `cursor`.
 fn events(lane: &Client, tab: &str, cursor: u64, timeout_ms: u64) -> Result<EventPage, String> {
-    let reply = request_log::exchange(
-        lane,
-        4,
-        "events",
-        &json!({"tab_id": tab, "after": cursor, "limit": PAGE, "timeout_ms": timeout_ms}),
-    )
-    .map_err(|error| error.message)?;
+    events_of(lane, tab, cursor, timeout_ms, None).map(|(page, _)| page)
+}
+
+/// One page of the pane's events after `cursor`, only of the given kinds when `kinds` is set; the last value says
+/// whether the page held any event at all.
+fn events_of(
+    lane: &Client,
+    tab: &str,
+    cursor: u64,
+    timeout_ms: u64,
+    kinds: Option<&[&str]>,
+) -> Result<(EventPage, bool), String> {
+    let mut args = json!({"tab_id": tab, "after": cursor, "limit": PAGE, "timeout_ms": timeout_ms});
+    if let Some(kinds) = kinds {
+        args["kinds"] = json!(kinds);
+    }
+    let reply = request_log::exchange(lane, 4, "events", &args).map_err(|error| error.message)?;
+    let any = reply["events"]
+        .as_array()
+        .is_some_and(|events| !events.is_empty());
     let updates = reply["events"]
         .as_array()
         .into_iter()
@@ -131,7 +151,26 @@ fn events(lane: &Client, tab: &str, cursor: u64, timeout_ms: u64) -> Result<Even
         })
         .collect();
     let next = reply["next_cursor"].as_u64().unwrap_or(cursor);
-    Ok((updates, next, reply["gap"] == Value::Bool(true)))
+    Ok(((updates, next, reply["gap"] == Value::Bool(true)), any))
+}
+
+/// Sleeps until an agent starts in the pane (the server's `agent_started` event after `cursor`), the thread is
+/// stopped, or a request fails. True when the pane may have an agent now.
+fn wait_for_agent(lane: &Client, tab: &str, mut cursor: u64, stop: &AtomicBool) -> bool {
+    while !stop.load(Ordering::Acquire) {
+        match events_of(
+            lane,
+            tab,
+            cursor,
+            WAIT_FOR_AGENT_MS,
+            Some(&["agent_started"]),
+        ) {
+            Ok(((_, _, gap), any)) if any || gap => return true,
+            Ok(((_, next, _), _)) => cursor = next,
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 /// The name of the pane's agent tool, as the picker or `agent_tool_set` set it.
@@ -161,6 +200,10 @@ fn follow(
 ) {
     let send = |update: AgentUpdate| sender.send_blocking(update).is_ok();
     let stopped = || stop.load(Ordering::Acquire);
+    // A server that publishes `agent_started` lets the thread sleep until an agent starts.
+    let waits = !crate::control_record::Faults::from_environment().agent_poll()
+        && request_log::exchange(lane, 3, "hello", &json!({}))
+            .is_ok_and(|hello| hello["agent_started"] == true);
     'pane: while !stopped() {
         // No agent yet: look again soon.
         let Ok(cursor) = newest(lane, tab) else {
@@ -177,6 +220,12 @@ fn follow(
                 )) {
                     return;
                 }
+            }
+            Ok(None) if waits => {
+                if !wait_for_agent(lane, tab, cursor, stop) {
+                    thread::sleep(LOOK_FOR_AGENT);
+                }
+                continue;
             }
             Ok(None) | Err(_) => {
                 thread::sleep(LOOK_FOR_AGENT);

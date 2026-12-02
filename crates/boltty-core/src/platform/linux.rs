@@ -510,8 +510,15 @@ impl Process {
     /// `sudo`), whether it was started with a script or code to run (any argument that is not an option: `node
     /// agent.js`, `python3 -c ...`), and the terminal's line discipline (ICANON, ECHO) from the master. The planted
     /// fault `repl-reader-unchecked` names the foreground group's leader instead of the blocked process.
-    pub(crate) fn line_reader(&self) -> Option<LineReader> {
-        let (wait, pid) = self.waiting_reader()?;
+    /// `hint` (the process found waiting last time) is looked at before the pane's other processes. Also returns how
+    /// it waits and its process ID, the hint for the next call.
+    pub(crate) fn line_reader_after(&self, hint: Option<i32>) -> (Option<LineReader>, Option<(InputWait, i32)>) {
+        let Some((wait, pid)) = self.waiting_reader(hint) else { return (None, None); };
+        (self.describe_reader(wait, pid), Some((wait, pid)))
+    }
+
+    /// The reader's name, whether it runs a script, and the terminal's line discipline as it is now.
+    pub(crate) fn describe_reader(&self, wait: InputWait, pid: i32) -> Option<LineReader> {
         let mut termios: libc::termios = unsafe { std::mem::zeroed() };
         // SAFETY: tcgetattr writes only into the termios we own; on a pty master Linux reports the slave's settings.
         if unsafe { libc::tcgetattr(self.master.as_raw_fd(), &mut termios) } != 0 {
@@ -541,10 +548,16 @@ impl Process {
         })
     }
 
+    /// The terminal's foreground process group, or 0 when the terminal cannot say (one ioctl, no /proc reads).
+    pub(crate) fn foreground_group(&self) -> i32 {
+        // SAFETY: tcgetpgrp only reads the terminal's foreground group.
+        unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) }.max(0)
+    }
+
     /// How the program waiting for input waits, and its process ID. Evidence only: the caller also applies its
     /// output-quiet interval. A sleeping read, or an event-loop wait watching for input, must target this PTY's
     /// slave, in its foreground group and original session. Missing procfs access is not input evidence.
-    fn waiting_reader(&self) -> Option<(InputWait, i32)> {
+    fn waiting_reader(&self, hint: Option<i32>) -> Option<(InputWait, i32)> {
         let root = self.identity?;
         let device = self.slave_device?;
         if self.stop.load(Ordering::Acquire) {
@@ -567,6 +580,20 @@ impl Process {
         // The foreground group leader is the common shell/read case. Validate
         // the same identity, slave and foreground evidence as the full scan.
         if let Some(wait)=process_identity(foreground).ok().and_then(&blocked){return Some(wait);}
+        // The process found waiting last time, which usually still is (a program run from a REPL in its group).
+        if let Some(pid)=hint.filter(|pid|*pid!=foreground && !crate::faults::proc_walk())
+            && let Some(wait)=process_identity(pid).ok().and_then(&blocked){return Some(wait);}
+        // Only the pane's own processes can be in its session: the session leader's descendants. Walking them reads a
+        // few files per process in the pane instead of every process on the machine. A kernel without the children
+        // lists falls back to the scan below.
+        if !crate::faults::proc_walk() && let Some(pids) = descendants(root.pid) {
+            for pid in pids {
+                if pid == foreground { continue; }
+                let Ok(identity) = process_identity(pid) else { continue; };
+                if let Some(wait)=blocked(identity){return Some(wait);}
+            }
+            return None;
+        }
         let entries = fs::read_dir("/proc").ok()?;
         for entry in entries.take(65_536).flatten() {
             let Some(pid) = entry
@@ -944,7 +971,7 @@ pub(crate) fn spawn(
     })
 }
 
-/// The program waiting for a terminal's input, as [`Process::line_reader`] finds it.
+/// The program waiting for a terminal's input, as [`Process::line_reader_after`] finds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LineReader {
     pub wait: InputWait,
@@ -1114,6 +1141,30 @@ struct ProcessIdentity {
     session: i32,
     start: u64,
 }
+/// The processes below `root` (not `root` itself), breadth first, from each thread's `children` list, at most 4096.
+/// None when `root`'s own lists cannot be read (a kernel built without them, or `root` gone).
+fn descendants(root: i32) -> Option<Vec<i32>> {
+    let children = |pid: i32| -> Option<Vec<i32>> {
+        let mut found = Vec::new();
+        let mut read = false;
+        for task in fs::read_dir(format!("/proc/{pid}/task")).ok()?.take(4096).flatten() {
+            let Ok(list) = fs::read_to_string(task.path().join("children")) else { continue; };
+            read = true;
+            found.extend(list.split_whitespace().filter_map(|pid| pid.parse::<i32>().ok()));
+        }
+        read.then_some(found)
+    };
+    let mut found = children(root)?;
+    let mut next = 0;
+    while next < found.len() && found.len() < 4096 {
+        let more = children(found[next]).unwrap_or_default();
+        found.extend(more);
+        next += 1;
+    }
+    found.truncate(4096);
+    Some(found)
+}
+
 /// The account's full name from the password file's comment field, else its login name.
 pub fn user_display_name() -> Option<String> {
     let uid = unsafe { libc::getuid() };

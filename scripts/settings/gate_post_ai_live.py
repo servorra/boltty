@@ -371,7 +371,7 @@ def post_ai_requests(win):
         return sum(
             1
             for line in Path(log).read_text(encoding="utf-8").splitlines()
-            if line.strip() == "post_ai"
+            if line.split()[:1] == ["post_ai"]
         )
     except (OSError, TypeError):
         return 0

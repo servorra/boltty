@@ -192,6 +192,7 @@ impl Engine {
                         let removed = state.tabs.remove(new_id);
                         if removed.is_some() {
                             state.workspace.remove(new_id);
+                            self.0.1.workspace_signal.notify();
                         }
                         removed
                     };

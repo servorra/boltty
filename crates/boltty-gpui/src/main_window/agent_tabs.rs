@@ -1,6 +1,7 @@
 //! Agents that speak the Agent Client Protocol, in the window's side tabs, status line and tools panel (the agent
 //! view's step S6). The session server keeps each pane's agent session; the window asks it four times a second for a
-//! short summary (`agent_look`) and shows from it:
+//! short summary (`agent_look`) while any pane has an agent, and otherwise takes the summary that came with the
+//! status tick's one request (once a second), and shows from it:
 //!
 //! - on the side tab, the pane's state: needs you while one of its permission requests waits, working while a turn
 //!   runs, done after a turn ended (unread until the pane is seen), failed once the agent stopped with an exit code
@@ -58,14 +59,34 @@ impl AgentTabs {
             loop {
                 // The window's own post_ai as the request leaves: a reply is the server's word only if the window
                 // has not changed it since.
-                let Ok((client, asked_with)) =
-                    this.update(cx, |this, _| (this.client.clone(), this.post_ai))
-                else {
+                // With no agent anywhere, the summary the status tick brought is enough. A pane of this window learns
+                // at once that an agent started in it (agent_link.rs), and from then on the window asks itself; an
+                // agent in another window's pane shows within a second.
+                let Ok((client, asked_with, ticked, quiet)) = this.update(cx, |this, cx| {
+                    let quiet = this.ticks_agent_look
+                        && this.agent_tabs.sessions.is_empty()
+                        && !this
+                            .panes
+                            .values()
+                            .any(|(pane, _)| pane.read(cx).agent_even_in_post_ai().is_some());
+                    // A tick's summary is used once, and its post_ai is the one that tick's request left with.
+                    let ticked = this.ticked_agent_look.take().filter(|_| quiet);
+                    let asked_with = ticked.as_ref().map_or(this.post_ai, |(asked, _)| *asked);
+                    (this.client.clone(), asked_with, ticked.map(|(_, look)| look), quiet)
+                }) else {
                     break;
                 };
+                // A quiet window waits for the next tick's summary rather than asking itself.
+                if quiet && ticked.is_none() {
+                    cx.background_executor().timer(POLL).await;
+                    continue;
+                }
                 let reply = cx
                     .background_executor()
                     .spawn(async move {
+                        if let Some(reply) = ticked {
+                            return Ok(reply);
+                        }
                         let reply = request_log::exchange(&client, 3, "agent_look", &json!({}));
                         if let Some(delay) = look_delay() {
                             std::thread::sleep(delay);

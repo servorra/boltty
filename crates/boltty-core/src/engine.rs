@@ -36,7 +36,7 @@ mod pane_changes_tests;
 
 use crate::{
     TerminalSnapshot, Workspace,
-    platform::{self, Control, InputWait, Process},
+    platform::{self, Control, Process},
     terminal::Terminal,
 };
 use base64::Engine as _;
@@ -110,6 +110,8 @@ struct ResultState {
     safe: VecDeque<u8>,
     safe_total: u64,
     masker: Option<boltty_mask::Masker>,
+    /// The planted fault `mask-twice`: a second masker the output goes through again after the first.
+    second: Option<boltty_mask::Masker>,
     masking_failed: bool,
     finished_event: bool,
     output: VecDeque<u8>,
@@ -136,6 +138,8 @@ pub(crate) struct Command {
     tab_id: String,
     allowed: Arc<AtomicBool>,
     safe_terminal: Arc<Mutex<Terminal>>,
+    /// The tab's own change notice: the end of the command ends the wait of the pane that shows it.
+    pane_signal: Arc<window_changes::WindowSignal>,
     /// Started by the window's owner connection: its pane closes when it ends, as in Ptyxis.
     owner: bool,
     /// The agent tool this command was started as (the first command after `agent_tool_set` marked its pane):
@@ -150,6 +154,7 @@ impl Command {
                 safe: VecDeque::new(),
                 safe_total: 0,
                 masker: tab.safety.policy.stream().ok(),
+                second: crate::faults::mask_twice().then(|| tab.safety.policy.stream().ok()).flatten(),
                 masking_failed: false,
                 finished_event: false,
                 output: VecDeque::new(),
@@ -165,6 +170,7 @@ impl Command {
             tab_id,
             allowed: tab.allowed.clone(),
             safe_terminal: tab.safe_terminal.clone(),
+            pane_signal: tab.pane_signal.clone(),
             owner,
             watched: if tab.tool_armed.swap(false, Ordering::AcqRel) {
                 tab.agent_tool.lock().unwrap().clone()
@@ -188,12 +194,24 @@ impl Command {
         if s.done() && !s.finished_event {
             s.finished_event = true;
             self.safety.window_signal.notify();
+            self.pane_signal.notify();
             self.safety.publish(&self.tab_id, &self.allowed, json!({"kind":"command_finished", "command_id":self.id,"exit_code":s.code,"signal":s.signal}));
         }
     }
     pub fn append(&self, bytes: &[u8]) {
         let mut s = self.state.lock().unwrap();
-        match s.masker.as_mut().map(|m| m.push(bytes)) {
+        // Each chunk of output goes through the command's masker once; the safe screen and the events take its
+        // result, so nothing masks the same bytes again.
+        crate::mask_count::note(&self.tab_id, bytes.len(), "output-command");
+        let pushed = s.masker.as_mut().map(|m| m.push(bytes));
+        let pushed = match (pushed, s.second.as_mut()) {
+            (Some(Ok(safe)), Some(second)) => {
+                crate::mask_count::note(&self.tab_id, safe.len(), "output-command");
+                Some(second.push(&safe))
+            }
+            (pushed, _) => pushed,
+        };
+        match pushed {
             Some(Ok(safe)) => self.append_safe(&mut s, &safe),
             _ => s.masking_failed = true,
         }
@@ -220,7 +238,14 @@ impl Command {
     pub fn drained(&self) {
         let mut s = self.state.lock().unwrap();
         if !s.drained {
-            match s.masker.as_mut().map(boltty_mask::Masker::finish) {
+            let mut finished = s.masker.as_mut().map(boltty_mask::Masker::finish);
+            if let (Some(Ok(safe)), Some(mut second)) = (&finished, s.second.take()) {
+                finished = Some(second.push(safe).and_then(|mut safe| {
+                    safe.extend(second.finish()?);
+                    Ok(safe)
+                }));
+            }
+            match finished {
                 Some(Ok(safe)) => self.append_safe(&mut s, &safe),
                 _ => s.masking_failed = true,
             }
@@ -261,6 +286,10 @@ pub(crate) struct Tab {
     ai: Mutex<ai_help::Conversation>,
     /// `agent_tool_set` marked the pane: the next command started in it is the agent tool, watched for its end.
     tool_armed: AtomicBool,
+    /// This tab's own change notice, so a window pane waiting for its tab is not woken by every other tab's output.
+    pane_signal: Arc<window_changes::WindowSignal>,
+    /// The last answer to who reads the pane's input, and what it was worked out from (agent.rs, `input_state`).
+    reader_cache: Mutex<Option<agent::ReaderCache>>,
 }
 impl Tab {
     fn new(
@@ -297,7 +326,21 @@ impl Tab {
             tool_armed: AtomicBool::new(false),
             agent: Mutex::new(None),
             ai: Mutex::new(ai_help::Conversation::default()),
+            pane_signal: Arc::new(window_changes::WindowSignal::new()),
+            reader_cache: Mutex::new(None),
         }
+    }
+    /// The command the window started in this tab (its shell) has exited and been read to the end: the window closes
+    /// the pane (`finished_shells`, and `finished` in the tab's `window_changes`).
+    pub(crate) fn shell_finished(&self) -> bool {
+        let commands = self.commands.lock().unwrap();
+        commands.current.as_ref().and_then(|id| commands.all.get(id))
+            .is_some_and(|c| c.owner && c.state.lock().unwrap().done())
+    }
+    /// Wakes the window: the pane waiting for this tab, and anything waiting for the whole session.
+    fn notify_window(&self) {
+        self.pane_signal.notify();
+        self.safety.window_signal.notify();
     }
     pub(crate) fn set_actor(&self, actor: String) {
         *self.last_actor.lock().unwrap() = actor;
@@ -369,7 +412,7 @@ impl Tab {
         if !bytes.is_empty() {
             *self.last_output.lock().unwrap()=Instant::now();
             self.safety.readiness.activity(&self.id);
-            self.safety.window_signal.notify();
+            self.notify_window();
         }
         if !responses.is_empty()
             && let Some(p) = &*self.process.lock().unwrap()
@@ -399,6 +442,7 @@ impl Tab {
             self.safety.status.close_tab(&self.id);
             self.safety
                 .publish(&self.id, &self.allowed, json!({"kind":"terminal_closed"}));
+            self.safety.forget_event_signal(&self.id);
         }
         let process = self.process.lock().unwrap().take();
         if let Some(p) = process {
@@ -424,7 +468,7 @@ struct Inner(
 impl Drop for Inner {
     fn drop(&mut self) {
         self.1.stop.store(true, Ordering::Release);
-        self.1.changed.notify_all();
+        self.1.wake_waits();
         self.1.readiness.wake();
         if let Some(handle) = self.2.get_mut().unwrap().take()
             && handle.thread().id() != std::thread::current().id()
@@ -529,7 +573,7 @@ impl Engine {
         let _guard = tab.lifecycle.lock().unwrap();
         tab.allowed.store(allowed, Ordering::Release);
         tab.permission.fetch_add(1, Ordering::AcqRel);
-        tab.safety.changed.notify_all();
+        tab.safety.wake_waits();
         tab.safety.window_signal.notify();
         for command in tab.commands.lock().unwrap().all.values() {
             command.changed.notify_all();
@@ -538,7 +582,8 @@ impl Engine {
     }
     pub fn snapshot(&self, tab_id: &str) -> Result<TerminalSnapshot, CoreError> {
         let tab = self.tab(tab_id, true)?;
-        let (text, screen) = tab.terminal.lock().unwrap().display_copy();
+        let whole = crate::faults::mask_whole_scrollback() || self.0.1.policy.spans_lines();
+        let (text, screen) = tab.terminal.lock().unwrap().display_window(whole, crate::faults::mask_screen_only());
         Ok(screen.masked(&self.0.1.policy.display_text(text)?))
     }
     pub fn input(&self, tab_id: &str, bytes: &[u8]) -> Result<(), CoreError> {
@@ -589,7 +634,7 @@ impl Engine {
     }
     pub fn shutdown(&self) {
         self.0.1.stop.store(true, Ordering::Release);
-        self.0.1.changed.notify_all();
+        self.0.1.wake_waits();
         self.0.1.readiness.wake();
         self.0.1.window_signal.notify();
         let tabs = {
@@ -615,7 +660,7 @@ impl Engine {
         let tab = self.tab(tab_id, true)?;
         tab.terminal.lock().unwrap().scroll(delta);
         tab.safe_terminal.lock().unwrap().scroll(delta);
-        self.0.1.window_signal.notify();
+        tab.notify_window();
         Ok(())
     }
 
@@ -649,6 +694,8 @@ impl Engine {
         let allowed: &[&str] = match op {
             "workspace_get" | "shell_defaults" | "look_state" | "finished_shells" => &[],
             "workspace_set" => &["revision", "groups", "active"],
+            "workspace_wait" => &["after", "timeout_ms"],
+            "status" => &["tab_ids"],
             "window_changes" => &["after", "timeout_ms", "tab_id"],
             "snapshot" => &["tab_id", "known_generation", "known_images", "known_rows", "known_cols"],
             "history" => &["tab_id", "offset", "limit"],
@@ -689,7 +736,8 @@ impl Engine {
         }
         if op == "window_changes" {
             let after=number(args,"after",0,u64::MAX)?;
-            let timeout=optional_number(args,"timeout_ms",0,1000,1000)?;
+            // A window waits long on an idle pane: a change ends the wait at once, so only quiet panes wait it out.
+            let timeout=optional_number(args,"timeout_ms",0,30_000,1000)?;
             // With a tab, the revision is that tab's generation and only its own changes end the wait. A tab that
             // is already gone answers "changed" at once, so the window's next fetch reports it.
             if args.get("tab_id").is_some() {
@@ -697,8 +745,11 @@ impl Engine {
                 let Ok(tab)=self.tab(tab_id,true) else {
                     return Ok(json!({"revision":after.wrapping_add(1),"changed":true}));
                 };
-                let (revision,changed)=window_changes::wait_tab(&self.0.1.window_signal,&tab,after,Duration::from_millis(timeout));
-                return Ok(json!({"revision":revision,"changed":changed}));
+                let (revision,changed,finished)=window_changes::wait_tab(&tab,after,Duration::from_millis(timeout));
+                // `finished` is there only once the shell has finished, so the reply is as before until then.
+                let mut reply=json!({"revision":revision,"changed":changed});
+                if finished{reply["finished"]=json!(true);}
+                return Ok(reply);
             }
             let revision=self.0.1.window_signal.wait(after,Duration::from_millis(timeout));
             return Ok(json!({"revision":revision,"changed":revision!=after}));
@@ -712,11 +763,7 @@ impl Engine {
         if op == "finished_shells" {
             // Tabs whose window-started process has exited and been read to the end.
             let s = self.0.0.lock().unwrap();
-            let ids: Vec<_> = s.tabs.iter().filter(|(_, tab)| {
-                let commands = tab.commands.lock().unwrap();
-                commands.current.as_ref().and_then(|id| commands.all.get(id))
-                    .is_some_and(|c| c.owner && c.state.lock().unwrap().done())
-            }).map(|(id, _)| id.clone()).collect();
+            let ids: Vec<_> = s.tabs.iter().filter(|(_, tab)| tab.shell_finished()).map(|(id, _)| id.clone()).collect();
             return Ok(json!({"tab_ids": ids}));
         }
         if op == "shell_defaults" {
@@ -730,6 +777,29 @@ impl Engine {
         }
         if op == "workspace_get" {
             return Ok(json!(self.0.0.lock().unwrap().workspace));
+        }
+        if op == "status" {
+            return self.status_request(args);
+        }
+        if op == "workspace_wait" {
+            // The workspace once its revision differs from `after`, or as it is when the timeout ends: a window
+            // follows tab switches made by other owners at once instead of polling for them.
+            let after = number(args, "after", 0, u64::MAX)?;
+            let timeout = optional_number(args, "timeout_ms", 0, 30000, 30000)?;
+            let deadline = Instant::now() + Duration::from_millis(timeout);
+            loop {
+                let seen = self.0.1.workspace_signal.current();
+                {
+                    let s = self.0.0.lock().unwrap();
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if s.workspace.revision != after || left.is_zero() || s.shutdown {
+                        return Ok(json!(s.workspace));
+                    }
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                // Every change notifies the signal; the short sleep only bounds a change made some other way.
+                self.0.1.workspace_signal.wait(seen, left.min(Duration::from_millis(500)));
+            }
         }
         if op == "workspace_set" {
             let revision = number(args, "revision", 0, u64::MAX)?;
@@ -749,6 +819,7 @@ impl Engine {
                 .ok_or_else(|| error("resource_limit", "workspace revision exhausted"))?;
             s.workspace = workspace;
             self.0.1.window_signal.notify();
+            self.0.1.workspace_signal.notify();
             return Ok(json!(s.workspace));
         }
         let tab_id = string(args, "tab_id")?;
@@ -829,15 +900,16 @@ impl Engine {
                         known.insert(value.as_u64().ok_or_else(|| invalid("invalid image key"))?);
                     }
                 }
-                let terminal = tab.terminal.lock().unwrap();
+                let mut terminal = tab.terminal.lock().unwrap();
                 let generation = terminal.generation;
                 if known_generation == Some(generation) {
                     return Ok(json!({"generation":generation,"unchanged":true}));
                 }
+                let whole = crate::faults::mask_whole_scrollback() || self.0.1.policy.spans_lines();
                 // Owner live view only: show provisional text, hide recognized secrets. The copies are masked
                 // after the lock is released, so the PTY feed runs while the masker works; nothing unmasked
                 // leaves this function. Placements clone only Arc headers, never their RGBA buffers.
-                let (text, screen) = terminal.display_copy();
+                let (text, screen) = terminal.display_window(whole, crate::faults::mask_screen_only());
                 let block_anchors = terminal.card_metadata();
                 drop(terminal);
                 let snapshot = screen.masked(&self.0.1.policy.display_text(text)?);
@@ -915,7 +987,7 @@ impl Engine {
                 };
                 tab.terminal.lock().unwrap().reset(clear);
                 tab.safe_terminal.lock().unwrap().reset(clear);
-                self.0.1.window_signal.notify();
+                tab.notify_window();
                 Ok(json!({}))
             }
             "scroll" => {
@@ -927,7 +999,7 @@ impl Engine {
                 let offset = tab.terminal.lock().unwrap().scroll(delta);
                 tab.safe_terminal.lock().unwrap().scroll(delta);
                 // The view moved: windows waiting on change notices fetch it, as after Engine::scroll and reset.
-                self.0.1.window_signal.notify();
+                tab.notify_window();
                 Ok(json!({"display_offset":offset}))
             }
             "input" => {
@@ -1020,6 +1092,41 @@ impl Engine {
         }
     }
 
+    /// One look for a window's status tick (`status`): the server's `look_state` and `agent_look`, the workspace's
+    /// revision, and for
+    /// each pane asked for its `terminal_info`, `input_state` and agent access, so the tick is one request however
+    /// many panes the window has. A pane that is gone, or whose terminal cannot say, answers its error instead.
+    fn status_request(&self, args: &Value) -> Result<Value, CoreError> {
+        let ids = args
+            .get("tab_ids")
+            .and_then(Value::as_array)
+            .filter(|ids| ids.len() <= 1024)
+            .ok_or_else(|| invalid("tab_ids must be an array of at most 1024 tab ids"))?;
+        let mut panes = serde_json::Map::new();
+        for id in ids {
+            let id = id.as_str().ok_or_else(|| invalid("tab_ids must be strings"))?;
+            if panes.contains_key(id) {
+                continue;
+            }
+            let Ok(tab) = self.tab(id, true) else {
+                panes.insert(id.to_owned(), json!({"error": {"code": "not_found", "message": "unknown tab"}}));
+                continue;
+            };
+            let info = match self.owner_request("terminal_info", &json!({"tab_id": id})) {
+                Ok(info) => info,
+                Err(e) => json!({"error": {"code": e.code, "message": e.message}}),
+            };
+            panes.insert(id.to_owned(), json!({
+                "info": info,
+                "input": tab.observe_input(),
+                "allow_agent": tab.allowed.load(Ordering::Acquire),
+            }));
+        }
+        let revision = self.0.0.lock().unwrap().workspace.revision;
+        Ok(json!({"look": self.look_state(), "agent_look": self.agent_look(), "workspace_revision": revision,
+            "panes": panes}))
+    }
+
     pub fn request(&self, op: &str, args: &Value, trusted: bool) -> Result<Value, CoreError> {
         self.check_agent_mode(trusted)?;
         if let Some(action) = op.strip_prefix("v4.") {
@@ -1072,6 +1179,7 @@ impl Engine {
                 Arc::new(Tab::new(rows, cols, allow, id.clone(), self.0.1.clone(), self.0.3.clone())),
             );
             s.workspace.add(id.clone());
+            self.0.1.workspace_signal.notify();
             return Ok(json!({"tab_id": id, "allow_agent": allow}));
         }
         if op == "list_tabs" {
@@ -1311,6 +1419,7 @@ impl Engine {
                 let mut s = self.0.0.lock().unwrap();
                 if s.tabs.remove(tab_id).is_some() {
                     s.workspace.remove(tab_id);
+                    self.0.1.workspace_signal.notify();
                 }
                 Ok(json!({"closed": true}))
             }

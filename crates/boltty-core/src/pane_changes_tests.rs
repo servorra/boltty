@@ -3,8 +3,9 @@
 //!
 //! The contract these checks hold the engine to, fixed before the code was written:
 //! - With `tab_id`, the reply is `{"revision": R, "changed": bool}`, R being that tab's terminal generation. It returns
-//!   as soon as the generation differs from `after` (`changed: true`), or after `timeout_ms` (0 to 1000) with
-//!   `revision == after` and `changed: false`. Output in other tabs does not end the wait.
+//!   as soon as the generation differs from `after` (`changed: true`), or after `timeout_ms` (0 to 30000, as for
+//!   `workspace_wait` and `events`; owner `hello` says `long_waits`) with `revision == after` and `changed: false`.
+//!   Output in other tabs does not end the wait, and output in the tab ends even a long wait at once.
 //! - A tab that is gone or closed ends the wait at once with `changed: true`.
 //! - Without `tab_id` the op keeps its session-wide revision.
 use super::*;
@@ -146,11 +147,37 @@ fn pane_changes_quiet_tab_times_out() {
         took >= Duration::from_millis(250),
         "P3: the wait ended after {took:?}"
     );
-    // P7, worked out before the run: timeout_ms keeps its range 0 to 1000 with tab_id: 1001 is invalid_request.
+    // P7, worked out before the run: timeout_ms runs 0 to 30000 with tab_id: 30000 is accepted (with an `after`
+    // that is not the current generation the reply comes at once, changed true), 30001 is invalid_request.
+    let started = Instant::now();
+    let reply = changes(engine, Some(&a), after + 1, 30000).unwrap();
+    assert_eq!(reply["changed"], true, "P7 30000: {reply}");
+    assert!(started.elapsed() < Duration::from_millis(200), "P7 30000 waited");
     assert_eq!(
-        changes(engine, Some(&a), after, 1001).unwrap_err().code,
+        changes(engine, Some(&a), after, 30001).unwrap_err().code,
         "invalid_request",
-        "P7"
+        "P7 30001"
+    );
+}
+
+#[test]
+fn pane_changes_long_wait_ends_at_output() {
+    let session = Session(Engine::new());
+    let engine = &session.0;
+    let a = open(engine);
+    thread_sleep(300);
+    let after = current(engine, Some(&a));
+    // P8, worked out before the run: A prints 0.5 s into a 30000 ms wait on A. The wait ends with changed true
+    // within 0.2 s of that output: no sooner than 450 ms (it waited for the output) and before 750 ms (0.5 s, up
+    // to 50 ms for sh to start, and the 0.2 s allowed).
+    run(engine, &a, "sleep 0.5; printf hello");
+    let started = Instant::now();
+    let reply = changes(engine, Some(&a), after, 30000).unwrap();
+    let took = started.elapsed();
+    assert_eq!(reply["changed"], true, "P8: {reply}");
+    assert!(
+        took >= Duration::from_millis(450) && took < Duration::from_millis(750),
+        "P8: the wait ended after {took:?}"
     );
 }
 

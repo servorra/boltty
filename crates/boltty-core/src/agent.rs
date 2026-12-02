@@ -1,5 +1,6 @@
 //! Version four operations and permission leases shared with legacy requests.
 use super::*;
+use crate::platform::{InputWait, LineReader};
 
 pub(super) fn optional_number(
     args: &Value,
@@ -19,7 +20,58 @@ pub(super) fn optional_number(
 /// than the gap between a working agent's spinner frames.
 pub(super) const POLL_QUIET: Duration = Duration::from_millis(1000);
 
+/// How long a pane's answer to who reads its input is kept while nothing it was worked out from changes: a program
+/// can start or stop reading without any output, input or change of foreground group, and is seen within this time.
+const READER_KEPT: Duration = Duration::from_secs(1);
+/// How long the planted fault `stale-input-cache` keeps an answer, whatever changes.
+const READER_KEPT_STALE: Duration = Duration::from_secs(30);
+
+/// One pane's last answer to who reads its input, with what it was worked out from: the terminal's foreground group
+/// and the times of the pane's last output and last typed input. While all three are the same and the answer is
+/// young, "nobody" is returned without reading /proc, and a process found waiting is only checked again (it still
+/// waits) before the pane's other processes are looked at. The terminal's modes and the reader's name are read anew
+/// every time, so a program that turns echo off is seen at once.
+pub(super) struct ReaderCache {
+    group: i32,
+    output: Instant,
+    input: Option<Instant>,
+    taken: Instant,
+    found: Option<(InputWait, i32)>,
+}
+
 impl Tab {
+    /// Who reads the pane's input, from the cache when nothing it depends on changed (see [`ReaderCache`]).
+    fn line_reader(&self) -> Option<LineReader> {
+        let process = self.process.lock().unwrap();
+        let process = process.as_ref()?;
+        // The planted fault `proc-walk` looks again on every call, over every process on the machine, as it once did.
+        if crate::faults::proc_walk() {
+            return process.line_reader_after(None).0;
+        }
+        let group = process.foreground_group();
+        let output = *self.last_output.lock().unwrap();
+        let input = *self.last_input.lock().unwrap();
+        let mut cache = self.reader_cache.lock().unwrap();
+        let kept = cache.as_ref().filter(|kept| {
+            if crate::faults::stale_input_cache() {
+                kept.taken.elapsed() < READER_KEPT_STALE
+            } else {
+                kept.group == group && kept.output == output && kept.input == input && kept.taken.elapsed() < READER_KEPT
+            }
+        });
+        match kept.map(|kept| kept.found) {
+            Some(None) => return None,
+            // The planted fault `stale-input-cache` trusts the old answer without looking again.
+            Some(Some((wait, pid))) if crate::faults::stale_input_cache() => return process.describe_reader(wait, pid),
+            _ => {}
+        }
+        let hint = cache.as_ref().and_then(|kept| kept.found).map(|(_, pid)| pid);
+        let taken = kept.map_or_else(Instant::now, |kept| kept.taken);
+        let (reader, found) = process.line_reader_after(hint);
+        *cache = Some(ReaderCache { group, output, input, taken, found });
+        reader
+    }
+
     fn input_state(&self) -> Value {
         let command = {
             let commands = self.commands.lock().unwrap();
@@ -45,7 +97,7 @@ impl Tab {
         // An explicit quiet shell prompt is already sufficient evidence; do not
         // scan every process on the desktop ten times a second to confirm it.
         let reader = (!prompt && !exited && quiet && after_input)
-            .then(|| self.process.lock().unwrap().as_ref().and_then(Process::line_reader))
+            .then(|| self.line_reader())
             .flatten();
         let wait = reader.as_ref().map(|reader| reader.wait);
         // An event loop sits in the same wait between the frames of a working
@@ -128,7 +180,7 @@ impl Engine {
             for c in tab.commands.lock().unwrap().all.values() { c.changed.notify_all(); }
         }
         self.0.1.deny_retained_events();
-        self.0.1.changed.notify_all();
+        self.0.1.wake_waits();
         self.cancel_agent_sessions(&state.tabs);
         // Post-AI mode closes the streams itself, after this revoke.
         if !self.post_ai() {

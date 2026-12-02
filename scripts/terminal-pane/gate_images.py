@@ -386,14 +386,24 @@ def i5(win):
     )
     for row, col in ((0, 0), (5, 10)):
         data += at(row, col) + kitty("a=p,i=77,c=4,r=2,C=1,q=2")
-    before = log.read_text().splitlines().count("image_pixels") if log.exists() else 0
+    before = (
+        [line.split()[:1] for line in log.read_text().splitlines()].count(
+            ["image_pixels"]
+        )
+        if log.exists()
+        else 0
+    )
     show(win, pane, "i5", data)
     both = [
         colour_soon(win, grid.centre(r, c, 4, 2), RED) for r, c in ((0, 0), (5, 10))
     ]
     time.sleep(1.0)
     fetched = (
-        log.read_text().splitlines().count("image_pixels") if log.exists() else 0
+        [line.split()[:1] for line in log.read_text().splitlines()].count(
+            ["image_pixels"]
+        )
+        if log.exists()
+        else 0
     ) - before
     check(
         "I5",

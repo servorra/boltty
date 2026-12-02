@@ -20,22 +20,31 @@ impl WindowSignal {
     }
 }
 
-/// Waits until one tab's terminal generation differs from `after`, or until `timeout`.
+/// The longest a tab wait sleeps before it looks at the generation again: the tab's own signal covers output,
+/// scrolling and resets; this catches any other change to the grid (a resize) without a signal of its own.
+const RECHECK:Duration=Duration::from_millis(100);
+
+/// Waits until one tab's terminal generation differs from `after`, or its shell has finished, or until `timeout`.
+/// Returns the generation, whether it changed, and whether the shell the window started in the tab has finished.
 ///
-/// Each pane of a window watches only its own tab, so output in one pane no longer wakes every other pane's
-/// connection (which then asked the server for its unchanged screen). The session-wide signal still carries the
-/// wake-ups; this only decides, inside the server, whether the change was this tab's. The revision is read before
-/// the generation, so a change between the two ends the next wait at once and is never missed.
-pub(super) fn wait_tab(signal:&WindowSignal,tab:&Tab,after:u64,timeout:Duration)->(u64,bool){
+/// Each pane of a window watches only its own tab and sleeps on that tab's own signal, so output in one pane wakes
+/// neither the other panes' connections nor their waits in the server. The signal's revision is read before the
+/// generation, so a change between the two ends the next wait at once and is never missed. The shell's end
+/// notifies the same signal, so the window learns it from this wait instead of asking `finished_shells` (the
+/// planted fault `exit-no-signal` never says it).
+pub(super) fn wait_tab(tab:&Tab,after:u64,timeout:Duration)->(u64,bool,bool){
     let deadline=Instant::now()+timeout;
+    let signal=if crate::faults::pane_wait_session_wide(){&tab.safety.window_signal}else{&*tab.pane_signal};
+    let finished=||!crate::faults::exit_no_signal() && tab.shell_finished();
     loop{
         let seen=signal.current();
         // A closed tab answers at once, so the window fetches and learns it is gone.
-        if tab.closed.load(Ordering::Acquire){return (after.wrapping_add(1),true);}
+        if tab.closed.load(Ordering::Acquire){return (after.wrapping_add(1),true,false);}
         let generation=tab.terminal.lock().unwrap().generation;
-        if generation!=after{return (generation,true);}
+        if generation!=after{return (generation,true,finished());}
+        if finished(){return (after,false,true);}
         let left=deadline.saturating_duration_since(Instant::now());
-        if left.is_zero(){return (after,false);}
-        signal.wait(seen,left);
+        if left.is_zero(){return (after,false,false);}
+        signal.wait(seen,left.min(RECHECK));
     }
 }

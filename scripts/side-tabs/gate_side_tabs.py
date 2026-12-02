@@ -1015,7 +1015,8 @@ def limits(work):
         )
         limit = panes * TICKS_IN_IDLE
         for op in ("terminal_info", "input_state"):
-            count = sum(1 for line in new if line.strip() == op)
+            # A line is the operation, then the tab id when the request names one.
+            count = sum(1 for line in new if line.split()[:1] == [op])
             R.check(
                 15,
                 count <= limit,

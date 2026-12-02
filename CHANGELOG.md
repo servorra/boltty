@@ -6,6 +6,15 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The session server no longer burns CPU with many panes open. Checking whether a pane's program waits for input
+  read every process on the machine, many times a second for every pane; it now looks only at the pane's own
+  programs and keeps the answer until something in the pane changes. Panes without an agent no longer poll for one,
+  a finished shell is reported when it finishes, tab switches reach the window at once, the status line asks once
+  for all panes, an idle pane waits for changes for up to 30 seconds, and masking only covers what changed while a
+  private key whose first line scrolled away stays masked. With 40 panes in tmux the server went from about 72% to
+  4% of a core when idle, and from about 425% to 245% with eight busy panes.
+- Starting a one-word program such as `cat` or `python3` no longer writes Boltty's shell scripts into the runtime
+  folder; only bash and zsh get them.
 - Closing no longer loses unsaved editor files. Closing the last terminal (by its key, a menu, the palette, a tab's
   x, `exit` or Ctrl+D) or the window itself now stops until each unsaved file is saved or discarded with the
   editor's own question; closing any other terminal keeps its editors. Before, the window closed at once and the

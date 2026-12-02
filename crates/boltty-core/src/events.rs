@@ -46,7 +46,11 @@ pub(super) struct Safety {
     events: Mutex<EventRing>,
     recent: Mutex<RecentRing>,
     pub changed: Condvar,
+    /// One signal per tab with a waiter: a wait for one tab's events sleeps on it, so other tabs' events do not wake it.
+    event_signals: Mutex<BTreeMap<String, Arc<window_changes::WindowSignal>>>,
     pub window_signal: window_changes::WindowSignal,
+    /// Moves with every change of the workspace (tabs opened or closed, `workspace_set`): `workspace_wait` sleeps on it.
+    pub workspace_signal: window_changes::WindowSignal,
     pub readiness: readiness::ReadinessSchedule,
     audit: Mutex<Audits>,
     pub history: std::sync::OnceLock<crate::history::History>,
@@ -74,7 +78,9 @@ impl Safety {
             events: Mutex::new(EventRing::default()),
             recent: Mutex::new(RecentRing::default()),
             changed: Condvar::new(),
+            event_signals: Mutex::new(BTreeMap::new()),
             window_signal: window_changes::WindowSignal::new(),
+            workspace_signal: window_changes::WindowSignal::new(),
             readiness: readiness::ReadinessSchedule::new(),
             audit: Mutex::new(Audits::default()),
             history: std::sync::OnceLock::new(),
@@ -128,6 +134,22 @@ impl Safety {
             event.allowed.store(false, Ordering::Release);
         }
     }
+    /// The signal of tab `tab_id`'s events, made on first use.
+    pub fn event_signal(&self, tab_id: &str) -> Arc<window_changes::WindowSignal> {
+        self.event_signals.lock().unwrap().entry(tab_id.to_owned())
+            .or_insert_with(|| Arc::new(window_changes::WindowSignal::new())).clone()
+    }
+    /// Forgets a closed tab's event signal (its waiters keep theirs until they end).
+    pub fn forget_event_signal(&self, tab_id: &str) {
+        self.event_signals.lock().unwrap().remove(tab_id);
+    }
+    /// Wakes every events wait, the session-wide ones and each tab's: permissions changed, or the server stops.
+    pub fn wake_waits(&self) {
+        self.changed.notify_all();
+        for signal in self.event_signals.lock().unwrap().values() {
+            signal.notify();
+        }
+    }
     pub fn wait_tick(&self, duration: Duration) {
         let ring = self.events.lock().unwrap();
         drop(self.changed.wait_timeout(ring, duration).unwrap());
@@ -160,6 +182,9 @@ impl Safety {
         }
         self.changed.notify_all();
         drop(ring);
+        if let Some(signal) = self.event_signals.lock().unwrap().get(tab_id) {
+            signal.notify();
+        }
         if window_change{self.window_signal.notify();}
     }
     pub fn output(
@@ -183,7 +208,19 @@ impl Safety {
 }
 impl Engine {
     pub(super) fn events_request(&self, args: &Value, trusted: bool) -> Result<Value, CoreError> {
-        fields(args, &["after", "limit", "timeout_ms", "tab_id"])?;
+        fields(args, &["after", "limit", "timeout_ms", "tab_id", "kinds"])?;
+        // Only these kinds of event, when given: the others are passed over (the cursor moves past them) and do not
+        // end the wait, so a pane waiting for its agent to start sleeps through its terminal's own events.
+        let kinds: Option<Vec<String>> = match args.get("kinds") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(values)) if values.len() <= 32 => Some(
+                values
+                    .iter()
+                    .map(|value| value.as_str().map(str::to_owned).ok_or_else(|| invalid("kinds must be strings")))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Some(_) => return Err(invalid("kinds must be an array of at most 32 strings")),
+        };
         let after = number(args, "after", 0, u64::MAX)?;
         let limit = optional_number(args, "limit", 1, 128, 128)? as usize;
         let timeout = optional_number(args, "timeout_ms", 0, 30000, 0)?;
@@ -208,7 +245,12 @@ impl Engine {
             for tab in tabs{tab.observe_input();}
         };
         observe();
+        // A wait for one tab's events sleeps on that tab's signal: the session's other tabs publish all the time.
+        let signal = tab_id.map(|id| safety.event_signal(id));
         let mut ring = safety.events.lock().unwrap();
+        // Events up to this one were looked at and passed over on an earlier pass of this wait; a wake looks only at
+        // the ones after it, so a long wait costs little however busy the other tabs are.
+        let mut passed = after;
         loop {
             if !trusted
                 && (epoch != safety.epoch.load(Ordering::Acquire)
@@ -220,14 +262,17 @@ impl Engine {
                 return Err(error("permission_denied", "agent permission changed"));
             }
             let oldest = ring.items.front().map_or(ring.next + 1, |e| e.seq);
-            let gap = after < oldest.saturating_sub(1) || after > ring.next;
+            // Events this wait already looked at and passed over are no gap when they leave the ring.
+            let gap = passed < oldest.saturating_sub(1) || after > ring.next;
             let mut page = Vec::new();
             let mut cursor = after.min(ring.next);
             let mut budget = 512 * 1024;
             // AI help's conversations are the owner's alone: an agent never sees them, not even with access.
             let ai_hidden = !trusted && !crate::faults::planted("ai-update-to-agents");
-            for event in ring.items.iter().filter(|e| e.seq > after) {
+            let from = ring.items.partition_point(|e| e.seq <= passed);
+            for event in ring.items.range(from..) {
                 if tab_id.is_some_and(|id| id != event.tab_id)
+                    || kinds.as_ref().is_some_and(|kinds| !kinds.iter().any(|kind| event.value["kind"] == kind.as_str()))
                     || (!trusted && !event.allowed.load(Ordering::Acquire))
                     || (ai_hidden && event.value["kind"] == "ai_update")
                 {
@@ -306,7 +351,19 @@ impl Engine {
                     json!({"events":page,"next_cursor":cursor,"oldest_cursor":oldest,"gap":gap}),
                 );
             }
-            let (next, timed) = safety.changed.wait_timeout(ring,deadline.saturating_duration_since(Instant::now())).unwrap();
+            passed = passed.max(cursor);
+            let left = deadline.saturating_duration_since(Instant::now());
+            if let Some(signal) = &signal {
+                // The revision is read while the ring is held, so an event published after this pass ends the
+                // wait at once.
+                let seen = signal.current();
+                drop(ring);
+                let woke = signal.wait(seen, left) != seen;
+                if !woke && Instant::now() >= deadline { observe(); }
+                ring = safety.events.lock().unwrap();
+                continue;
+            }
+            let (next, timed) = safety.changed.wait_timeout(ring,left).unwrap();
             ring = next;
             if timed.timed_out(){drop(ring);observe();ring=safety.events.lock().unwrap();}
         }

@@ -6,7 +6,6 @@
 
 use std::{cell::Cell, collections::BTreeMap, ops::Range, path::Path, rc::Rc};
 
-use boltty_api::Client;
 use boltty_state::{
     command_input::Tok,
     pane_input::{self, View},
@@ -56,11 +55,12 @@ impl Chips {
 }
 
 /// Each pane's chips: its shell's folder and git branch, the shell's name and the pane's agent access. `infos` holds
-/// each pane's `terminal_info` reply from this look, shared with the side tabs so a pane is asked once.
+/// each pane's `terminal_info` reply from this look, shared with the side tabs so a pane is asked once; `access`
+/// says whether a pane's agent access is on.
 pub(super) fn read_chips(
-    client: &Client,
     ids: &[String],
     infos: &BTreeMap<String, Value>,
+    access: &dyn Fn(&str) -> bool,
 ) -> BTreeMap<String, Chips> {
     let home = boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
     ids.iter()
@@ -81,10 +81,7 @@ pub(super) fn read_chips(
                     .and_then(|exe| Path::new(exe).file_name())
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default(),
-                access: {
-                    crate::request_log::note("permission_get");
-                    client.agent_permission(id).unwrap_or(false)
-                },
+                access: access(id),
             };
             (id.clone(), chips)
         })

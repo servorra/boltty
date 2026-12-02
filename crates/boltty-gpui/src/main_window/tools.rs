@@ -164,8 +164,26 @@ pub(super) struct ToolsQuery {
     project_root: bool,
 }
 
+impl ToolsQuery {
+    /// The panes whose agent access the shown tool lists: every pane's while the Agents tool is shown.
+    pub(super) fn access_ids(&self) -> Vec<String> {
+        if matches!(self.shown, Some(Tool::Agents)) && !self.post_ai {
+            self.labels.iter().map(|(id, _)| id.clone()).collect()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
 /// The panel's data for one look; `look` is the server's `look_state` reply.
-pub(super) fn read_tools(client: &Client, look: &Value, query: &ToolsQuery) -> ToolsData {
+/// The tools panel's data for the tool shown. `access` says whether a pane's agent access is on (from the status
+/// tick's one look, or asked at once).
+pub(super) fn read_tools(
+    client: &Client,
+    look: &Value,
+    query: &ToolsQuery,
+    access: &dyn Fn(&str) -> bool,
+) -> ToolsData {
     let mut data = ToolsData::default();
     let Some(shown) = query.shown else {
         return data;
@@ -223,14 +241,7 @@ pub(super) fn read_tools(client: &Client, look: &Value, query: &ToolsQuery) -> T
                 data.access = query
                     .labels
                     .iter()
-                    .map(|(id, label)| {
-                        request_log::note("permission_get");
-                        (
-                            id.clone(),
-                            label.clone(),
-                            client.agent_permission(id).unwrap_or(false),
-                        )
-                    })
+                    .map(|(id, label)| (id.clone(), label.clone(), access(id)))
                     .collect();
             }
         }
@@ -382,7 +393,12 @@ impl MainWindow {
         let query = self.tools_query(focused);
         let look = request_log::exchange(&self.client, 3, "look_state", &serde_json::json!({}))
             .unwrap_or(Value::Null);
-        self.status.tools = read_tools(&self.client, &look, &query);
+        let client = self.client.clone();
+        let access = |id: &str| {
+            request_log::note("permission_get", Some(id));
+            client.agent_permission(id).unwrap_or(false)
+        };
+        self.status.tools = read_tools(&self.client, &look, &query, &access);
         hold_access(self.held_access.as_ref(), &mut self.status);
         cx.notify();
     }

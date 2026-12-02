@@ -289,6 +289,7 @@ impl Client {
         let longest = if version == 4 && op == "ask" { 600_000 } else { 30_000 };
         let deadline = if (version == 1 && op == "wait")
             || (version == 4 && matches!(op, "wait_input" | "events" | "ask"))
+            || (version == 3 && matches!(op, "workspace_wait" | "window_changes"))
         {
             args["timeout_ms"]
                 .as_u64()

@@ -71,6 +71,7 @@ impl Policy {
     /// Undecided active suffixes are unavailable, never treated as end-of-stream.
     pub fn bytes(&self, bytes: &[u8], complete: bool) -> Result<Vec<u8>, CoreError> {
         let mut stream = self.stream()?;
+        crate::mask_count::note("-", bytes.len(), "read");
         let mut safe = stream
             .push(bytes)
             .map_err(|_| error("masking_unavailable", "masking failed"))?;
@@ -82,6 +83,11 @@ impl Policy {
             );
         }
         Ok(safe)
+    }
+    /// Whether a known secret value holds a line break, so a match could start lines above any line that shows it:
+    /// the owner's live view is then masked with the whole history (terminal.rs, `display_window`).
+    pub(super) fn spans_lines(&self) -> bool {
+        self.environment.iter().chain(self.extra.lock().unwrap().iter()).any(|(_, value)| value.contains(['\n', '\r']))
     }
     /// Only authenticated owner snapshots may show unconfirmed prefixes.
     pub(super) fn display_bytes(&self, bytes: &[u8]) -> Result<Vec<u8>, CoreError> {

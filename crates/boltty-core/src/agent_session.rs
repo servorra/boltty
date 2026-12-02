@@ -245,6 +245,10 @@ impl Engine {
         *slot = Some(session);
         let program = Path::new(&argv[0]).file_name().and_then(|n| n.to_str()).unwrap_or("agent");
         self.0.1.record_recent("agent_started", &tab.id, json!({"program": self.mask_message(program)}));
+        // The window's pane waits on its events for this, so it reads the transcript at once instead of polling.
+        if !crate::faults::no_agent_started_event() {
+            self.0.1.publish(&tab.id, &tab.allowed, json!({"kind": "agent_started", "pid": pid}));
+        }
         self.0.1.window_signal.notify();
         Ok(json!({"pid": pid}))
     }

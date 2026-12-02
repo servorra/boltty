@@ -170,6 +170,10 @@ pub enum Faults {
     ImagePixelsPerPlacement,
     SessionWideNotice,
     HiddenPanesFetch,
+    AgentPoll,
+    ExitPoll,
+    WorkspacePoll,
+    StatusPerPane,
     ImageChannelsSwapped,
     ImageLimitsOff,
     ImageIdleRedraw,
@@ -565,6 +569,10 @@ impl Faults {
             "image-pixels-per-placement" => Self::ImagePixelsPerPlacement,
             "session-wide-notice" => Self::SessionWideNotice,
             "hidden-panes-fetch" => Self::HiddenPanesFetch,
+            "agent-poll" => Self::AgentPoll,
+            "exit-poll" => Self::ExitPoll,
+            "workspace-poll" => Self::WorkspacePoll,
+            "status-per-pane" => Self::StatusPerPane,
             "image-channels-swapped" => Self::ImageChannelsSwapped,
             "image-limits-off" => Self::ImageLimitsOff,
             "image-idle-redraw" => Self::ImageIdleRedraw,
@@ -1385,6 +1393,29 @@ impl Faults {
     /// Panes on hidden tabs fetching every change, as if shown.
     pub fn hidden_panes_fetch(self) -> bool {
         self == Self::HiddenPanesFetch
+    }
+
+    /// A pane without an agent asks the server every 200 ms whether one has started, as before the
+    /// `agent_started` event.
+    pub fn agent_poll(self) -> bool {
+        self == Self::AgentPoll
+    }
+
+    /// A pane asks `finished_shells` every 250 ms whether its shell has exited, as before its change wait said so.
+    pub fn exit_poll(self) -> bool {
+        self == Self::ExitPoll
+    }
+
+    /// The window learns of a workspace change made elsewhere only from its once-a-second status tick, as before it
+    /// waited for the change.
+    pub fn workspace_poll(self) -> bool {
+        self == Self::WorkspacePoll
+    }
+
+    /// The status tick asks the server one request per pane and kind (terminal_info, input_state, permission_get),
+    /// as before the `status` op.
+    pub fn status_per_pane(self) -> bool {
+        self == Self::StatusPerPane
     }
 
     /// Images drawn with their red and blue channels swapped.

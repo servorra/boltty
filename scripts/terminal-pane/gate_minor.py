@@ -61,6 +61,14 @@ Housekeeping of the session server:
      shell-1.0-99999 (other names), shell-0.0.4-<uid> (a symlink to a folder outside) and shell-0.0.5-<uid> (a
      file). 5 s after the window's first frame: shell-0.0.1-<uid> is gone; every other entry, the symlink's target
      and each folder's file are untouched; and exactly one new shell-*-<uid> folder exists, the server's own.
+  N14 shell-folder-only-shells. Only a lone bash or zsh gets the shell integration, so only they make the server
+     install its scripts folder and clean up old ones. A private session server (--server, no window, its own HOME
+     and XDG folders, XDG_RUNTIME_DIR a folder of the gate's, mode 700) whose $XDG_RUNTIME_DIR/boltty/ holds an unused
+     shell-0.0.1-<uid> with one file: the owner opens a tab and runs a one-word argv in it, in turn /usr/bin/cat,
+     /usr/bin/python3 and tmux. 2 s after each, boltty/ holds no other shell-* entry and shell-0.0.1-<uid> and its
+     file are untouched. Control, last (the folder is made once per server): /bin/bash gives, within 2 s, exactly one
+     new shell-*-<uid> folder holding boltty.bash, and shell-0.0.1-<uid> is gone; a second such server running zsh
+     alone (when zsh is installed) gives one holding boltty.zsh.
 
 Programs' own notifications (Marc's Y32, "a notification"):
   N12 program-notice. Bash in Editor input, side tabs on, the window on a private session D-Bus whose
@@ -99,7 +107,8 @@ Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit
   chips-overflow N1, sticky-wrong-block N2, meta-overflow N3, settings-moves N4, middle-click-dead N5,
   startup-error-hidden N6, two-panes-at-start N7, idle-needs-you N8, config-error-no-fix N9, palette-drops-find N10,
   shell-cleanup-ignores-use N11, program-notice-ignored N12, missing-font-kept N13 (no sentence, and the system's
-  fallback face instead of JetBrains Mono).
+  fallback face instead of JetBrains Mono), shell-dir-any-program N14 (the scripts folder installed for any one-word
+  argv).
 """
 
 import fcntl
@@ -118,7 +127,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
-from chrome_harness import Fail, render_env, start_xvfb, until
+from chrome_harness import Conn, Fail, private_folder, render_env, start_xvfb, until
 from pane_api import blocks, click_output, cursor_row_text, to_shell, view, wait_for
 from side_window import SideWindow
 
@@ -212,6 +221,7 @@ NAMES = {
     "N11": "shell-folder-cleanup",
     "N12": "program-notice",
     "N13": "missing-font",
+    "N14": "shell-folder-only-shells",
 }
 
 results = {}
@@ -1212,6 +1222,149 @@ def missing_font():
     check("N13", not problems, "; ".join(problems))
 
 
+class ShellServer:
+    """A private session server with no window, for N14: its own HOME and XDG folders, its runtime folder `run`
+    (mode 700) holding an unused older scripts folder, and an owner connection."""
+
+    def __init__(self, work):
+        self.work = work
+        private_folder(work)
+        for name in (*FOLDERS, "run", "tmux"):
+            private_folder(work / name)
+        self.uid = os.getuid()
+        self.boltty = work / "run" / "boltty"
+        private_folder(self.boltty)
+        self.old = self.boltty / f"shell-0.0.1-{self.uid}"
+        private_folder(self.old)
+        (self.old / "boltty.bash").write_text("# an older server's scripts\n")
+        self.sock = work / "s.sock"
+        env = {
+            "PATH": FIXED_PATH,
+            "HOME": str(work / "home"),
+            "SHELL": "/bin/bash",
+            "XDG_CONFIG_HOME": str(work / "config"),
+            "XDG_DATA_HOME": str(work / "data"),
+            "XDG_STATE_HOME": str(work / "state"),
+            "XDG_CACHE_HOME": str(work / "cache"),
+            "XDG_RUNTIME_DIR": str(work / "run"),
+            "TMUX_TMPDIR": str(work / "tmux"),
+            "TERM": "xterm-256color",
+        }
+        if FAULT:
+            env["BOLTTY_CONTROL_FAULT"] = FAULT
+        self.process = subprocess.Popen(
+            [str(APP), "--server", "--socket", str(self.sock)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=(work / "server.err").open("wb"),
+        )
+
+        def ready():
+            if self.process.poll() is not None:
+                raise Fail(
+                    f"server exited: {(work / 'server.err').read_text(errors='replace')[-300:]}"
+                )
+            return Path(str(self.sock) + ".owner").exists()
+
+        until(ready, "the server's socket", 20)
+        self.owner = Conn(self.sock)
+        self.owner.call(
+            3, "auth", token=Path(str(self.sock) + ".owner").read_text().strip()
+        )
+
+    def run(self, argv):
+        """Starts `argv` alone in a new tab, as the owner."""
+        tab = self.owner.call(1, "open_tab", rows=24, cols=80)["tab_id"]
+        self.owner.call(1, "run", tab_id=tab, argv=argv, cwd=str(self.work / "home"))
+
+    def folders(self):
+        """The shell-* entries of the runtime folder's boltty/ other than the older one made beforehand."""
+        return sorted(
+            p.name
+            for p in self.boltty.iterdir()
+            if p.name.startswith("shell-") and p != self.old
+        )
+
+    def old_untouched(self):
+        return (
+            self.old.is_dir()
+            and (self.old / "boltty.bash").read_text()
+            == "# an older server's scripts\n"
+        )
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        # tmux's server outlives the pane; it is found by the same TMUX_TMPDIR.
+        subprocess.run(
+            ["tmux", "kill-server"],
+            env={"PATH": FIXED_PATH, "TMUX_TMPDIR": str(self.work / "tmux")},
+            check=False,
+            capture_output=True,
+        )
+
+
+def shell_folder_only_shells():
+    """N14: only a lone bash or zsh makes the server install its shell scripts folder (and clean up old ones)."""
+    problems = []
+    tmux = shutil.which("tmux", path=FIXED_PATH) or "/usr/bin/tmux"
+    work = Path(tempfile.mkdtemp(prefix="boltty-n14-"))
+    try:
+        server = ShellServer(work)
+        try:
+            for argv in (["/usr/bin/cat"], ["/usr/bin/python3"], [tmux]):
+                server.run(argv)
+                time.sleep(2)
+                if server.folders():
+                    problems.append(
+                        f"{argv[0]} alone made {server.folders()} in the runtime folder"
+                    )
+                if not server.old_untouched():
+                    problems.append(f"{argv[0]} alone removed or changed shell-0.0.1")
+                if problems:
+                    break
+            if not problems:
+                server.run(["/bin/bash"])
+                made = (
+                    wait_for(lambda: len(server.folders()) == 1, 2) and server.folders()
+                )
+                if not made or not (server.boltty / made[0] / "boltty.bash").is_file():
+                    problems.append(
+                        f"control: bash gave the folders {server.folders()}, want one holding boltty.bash"
+                    )
+                elif server.old.exists():
+                    problems.append(
+                        "control: bash's server left the unused shell-0.0.1"
+                    )
+        finally:
+            server.close()
+        zsh = shutil.which("zsh", path=FIXED_PATH)
+        if zsh and not problems:
+            second = ShellServer(work / "zsh")
+            try:
+                second.run([zsh])
+                made = (
+                    wait_for(lambda: len(second.folders()) == 1, 2) and second.folders()
+                )
+                if not made or not (second.boltty / made[0] / "boltty.zsh").is_file():
+                    problems.append(
+                        f"control: zsh gave the folders {second.folders()}, want one holding boltty.zsh"
+                    )
+            finally:
+                second.close()
+    except (Fail, OSError, KeyError, ValueError) as error:
+        problems.append(f"stopped: {error!r}")
+    finally:
+        if not KEEP:
+            shutil.rmtree(work, ignore_errors=True)
+    check("N14", not problems, "; ".join(problems))
+
+
 def main():
     side_tabs = config_writer(extra="  <tab_style>vertical</tab_style>\n")
     windows = {
@@ -1237,6 +1390,8 @@ def main():
         config_error_fix()
     if not ONLY or ONLY == "N11":
         shell_folder_cleanup()
+    if not ONLY or ONLY == "N14":
+        shell_folder_only_shells()
     if not ONLY or ONLY == "N13":
         try:
             missing_font()

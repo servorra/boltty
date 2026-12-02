@@ -126,6 +126,9 @@ struct Status {
     side: BTreeMap<String, PaneLook>,
     /// The panes whose agent tool runs now and the questions their hooks ask (agent_fallback.rs).
     agent: agent_fallback::AgentLook,
+    /// The server's `agent_look` reply that came with the tick's `status` request, for the agents' summary while no
+    /// pane has an agent (agent_tabs.rs).
+    agent_look: Option<Value>,
 }
 
 pub struct WindowSetup {
@@ -313,12 +316,19 @@ pub struct MainWindow {
     /// The Settings window over this one, open or closed, with the settings file's store.
     settings: SettingsWindow,
     _status: Task<()>,
+    /// Waits for the server's workspace to change (a tab switched or opened by another owner) and applies it at once.
+    _workspace_follow: Task<()>,
     /// Looks at the settings file for changes made outside the window.
     _settings_poll: Task<()>,
     /// Draws a frame when the window gains or loses focus, which starts or stops the badges' animation.
     _activation: Subscription,
     /// Agent sessions' states for the side tabs, status line and tools panel (agent_tabs.rs).
     agent_tabs: agent_tabs::AgentTabs,
+    /// The server's `agent_look` reply that came with the last status tick, kept out of `status` so it never draws
+    /// a frame by itself (agent_tabs.rs reads it), with the window's `post_ai` as that tick's request left.
+    ticked_agent_look: Option<(bool, Value)>,
+    /// Whether the status ticks bring that summary (a server that offers `status`); otherwise agent_tabs.rs asks.
+    ticks_agent_look: bool,
     /// A close that waits for unsaved editor files to be answered (close_guard.rs).
     closing: Option<close_guard::Hold>,
 }
@@ -329,11 +339,13 @@ impl MainWindow {
             // Which commands in each pane have finished, so one that ran long sends its notice once; it lives as
             // long as the window, which is attached to one server.
             let mut notifications = NotificationTracker::new();
+            // A server that offers `status` answers the whole look in one request (read_status).
+            let mut one_request: Option<bool> = None;
             // The first look runs at once, so the status line, chips and tools are filled in with the window's
             // startup frames rather than a second later, when the window would otherwise be idle.
             loop {
                 let Ok((
-                    client,
+                    (client, asked_with),
                     (ids, splits),
                     query,
                     inputs,
@@ -345,8 +357,11 @@ impl MainWindow {
                     } else {
                         Vec::new()
                     };
+                    if one_request.is_none() && this.kit.record().faults().status_per_pane() {
+                        one_request = Some(false);
+                    }
                     (
-                        this.client.clone(),
+                        (this.client.clone(), this.post_ai),
                         (this.tab_focuses(), this.split_leaves()),
                         this.tools_query(focused),
                         inputs,
@@ -360,10 +375,15 @@ impl MainWindow {
                 else {
                     break;
                 };
-                let (mut status, tracker, finished) = cx
+                let known = one_request;
+                let (mut status, tracker, finished, one) = cx
                     .background_executor()
                     .spawn(async move {
-                        let status = read_status(&client, &ids, &splits, &inputs, &query);
+                        let one = known.unwrap_or_else(|| {
+                            request_log::exchange(&client, 3, "hello", &json!({}))
+                                .is_ok_and(|hello| hello["status"] == true)
+                        });
+                        let status = read_status(&client, &ids, &splits, &inputs, &query, one);
                         // Finished commands are read in every pane, shown or not, as today's window does; each
                         // that ran long enough has sent its desktop notice by the time this returns.
                         let finished =
@@ -373,10 +393,11 @@ impl MainWindow {
                         if program_notices {
                             let _ = notifications.poll_program_notices(&client, notify_after > 0);
                         }
-                        (status, notifications, finished)
+                        (status, notifications, finished, one)
                     })
                     .await;
                 notifications = tracker;
+                one_request = Some(one);
                 let applied = this.update_in(cx, |this, window, cx| {
                     match finished {
                         Ok(finished) => {
@@ -394,6 +415,8 @@ impl MainWindow {
                         this.notice = Some(failure);
                         cx.notify();
                     }
+                    this.ticks_agent_look = status.agent_look.is_some();
+                    this.ticked_agent_look = status.agent_look.take().map(|look| (asked_with, look));
                     let moved = status.revision != this.workspace.revision;
                     // A tab's "needs you" holds across one look that finds its program not waiting (side_tabs.rs).
                     this.side.steady_needs(&mut status.side);
@@ -417,6 +440,7 @@ impl MainWindow {
                 cx.background_executor().timer(STATUS_INTERVAL).await;
             }
         });
+        let workspace_follow = Self::follow_workspace(window, cx);
         let settings_poll = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -533,9 +557,12 @@ impl MainWindow {
             give_way: give_way::GiveWay::default(),
             settings,
             _status: status,
+            _workspace_follow: workspace_follow,
             _settings_poll: settings_poll,
             _activation: cx.observe_window_activation(window, |_, _, cx| cx.notify()),
             agent_tabs: agent_tabs::AgentTabs::start(window, cx),
+            ticked_agent_look: None,
+            ticks_agent_look: false,
             closing: None,
         };
         // The window manager's close stops while an editor holds unsaved files (close_guard.rs).
@@ -704,6 +731,72 @@ impl MainWindow {
 
     /// After anything that changed the workspace: read it back, give the keyboard to the active tab's focused pane,
     /// and close the window when no pane is left.
+    /// Follows the server's workspace: one long `workspace_wait` on a connection of its own, renewed as each ends, so
+    /// a tab switched by another owner is shown (and the tab left stops fetching its screen) within a frame or two
+    /// instead of at the next status tick. A server without the wait, and the planted fault `workspace-poll`, leave
+    /// it to the status tick.
+    fn follow_workspace(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok((client, poll)) = this.update(cx, |this, _| {
+                (
+                    this.client.clone(),
+                    this.kit.record().faults().workspace_poll(),
+                )
+            }) else {
+                return;
+            };
+            if poll {
+                return;
+            }
+            let lane = cx
+                .background_executor()
+                .spawn(async move {
+                    let lane = client.fork_owner().ok()?;
+                    let hello = request_log::exchange(&lane, 3, "hello", &json!({})).ok()?;
+                    (hello["workspace_wait"] == true).then_some(lane)
+                })
+                .await;
+            let Some(lane) = lane else {
+                return;
+            };
+            loop {
+                let Ok(after) = this.update(cx, |this, _| this.workspace.revision) else {
+                    break;
+                };
+                let waiting = lane.clone();
+                let reply = cx
+                    .background_executor()
+                    .spawn(async move {
+                        request_log::exchange(
+                            &waiting,
+                            3,
+                            "workspace_wait",
+                            &json!({"after": after, "timeout_ms": 30_000}),
+                        )
+                    })
+                    .await;
+                let Ok(reply) = reply else {
+                    // The server went away or refused: the status tick still follows the workspace.
+                    break;
+                };
+                let revision = reply["revision"].as_u64();
+                let applied = this.update_in(cx, |this, window, cx| {
+                    if revision.is_some_and(|revision| revision != this.workspace.revision) {
+                        this.after_change(window, cx);
+                    }
+                    // Still behind (the window could not take the change): wait before asking again.
+                    revision.is_some_and(|revision| revision != this.workspace.revision)
+                });
+                match applied {
+                    Ok(true) => cx.background_executor().timer(STATUS_INTERVAL).await,
+                    Ok(false) => {}
+                    Err(_) => break,
+                }
+            }
+            lane.disconnect();
+        })
+    }
+
     fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(message) = self.sync(window, cx) {
             self.notice = Some(message);
@@ -1585,28 +1678,76 @@ pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
 
 /// One look at the server for the status line and the tab titles. A failed request leaves its part empty: the
 /// window keeps working, and the status line says only what it knows.
+///
+/// With `one_request` (a server that offers `status`) the whole look is one request: the server's look_state, the
+/// workspace's revision and each pane's terminal_info, input_state and agent access. Otherwise (an older server, or
+/// the planted fault `status-per-pane`) each of them is asked for on its own, per pane.
 fn read_status(
     client: &Client,
     focuses: &[String],
     splits: &[String],
     inputs: &[String],
     query: &ToolsQuery,
+    one_request: bool,
 ) -> Status {
-    let look = request_log::exchange(client, 3, "look_state", &json!({})).unwrap_or(Value::Null);
-    request_log::note("workspace_get");
-    let revision = client
-        .workspace_get()
-        .map_or(0, |workspace| workspace.revision);
+    let mut ids: Vec<String> = Vec::new();
+    for id in focuses
+        .iter()
+        .chain(splits)
+        .chain(inputs)
+        .chain(&query.access_ids())
+    {
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    let status = one_request
+        .then(|| request_log::exchange(client, 3, "status", &json!({"tab_ids": ids})).ok())
+        .flatten();
+    let (look, revision, panes) = match &status {
+        Some(status) => (
+            status["look"].clone(),
+            status["workspace_revision"].as_u64().unwrap_or(0),
+            status["panes"].clone(),
+        ),
+        None => {
+            let look =
+                request_log::exchange(client, 3, "look_state", &json!({})).unwrap_or(Value::Null);
+            request_log::note("workspace_get", None);
+            let revision = client
+                .workspace_get()
+                .map_or(0, |workspace| workspace.revision);
+            (look, revision, Value::Null)
+        }
+    };
+    let pane = |id: &str| panes.get(id).filter(|pane| pane.get("error").is_none());
     // One terminal_info per pane, shared by the tab titles, the chips and the side tabs.
     let mut infos: BTreeMap<String, Value> = BTreeMap::new();
     for id in focuses.iter().chain(splits).chain(inputs) {
-        if !infos.contains_key(id)
-            && let Ok(info) =
-                request_log::exchange(client, 3, "terminal_info", &json!({"tab_id": id}))
-        {
+        if infos.contains_key(id) {
+            continue;
+        }
+        let info = match &status {
+            Some(_) => pane(id)
+                .map(|pane| pane["info"].clone())
+                .filter(|info| info.get("error").is_none()),
+            None => request_log::exchange(client, 3, "terminal_info", &json!({"tab_id": id})).ok(),
+        };
+        if let Some(info) = info {
             infos.insert(id.clone(), info);
         }
     }
+    let input_of = |id: &str| match &status {
+        Some(_) => pane(id).map(|pane| pane["input"].clone()),
+        None => request_log::exchange(client, 4, "input_state", &json!({"tab_id": id})).ok(),
+    };
+    let access = |id: &str| match &status {
+        Some(_) => pane(id).is_some_and(|pane| pane["allow_agent"] == true),
+        None => {
+            request_log::note("permission_get", Some(id));
+            client.agent_permission(id).unwrap_or(false)
+        }
+    };
     let folders = focuses
         .iter()
         .filter_map(|id| {
@@ -1623,7 +1764,7 @@ fn read_status(
         .map(|id| {
             (
                 id.clone(),
-                read_pane_look(client, id, infos.get(id), home.as_deref()),
+                read_pane_look(infos.get(id), input_of(id), home.as_deref()),
             )
         })
         .collect();
@@ -1647,10 +1788,11 @@ fn read_status(
         uptime: boltty::calm::uptime_label(look["uptime_ms"].as_u64().unwrap_or(0) / 1000),
         masking_ready: look["masking_ready"].as_bool().unwrap_or(false),
         agents: look["agents"].as_array().map_or(0, Vec::len),
-        tools: read_tools(client, &look, query),
-        chips: read_chips(client, inputs, &infos),
+        tools: read_tools(client, &look, query, &access),
+        chips: read_chips(inputs, &infos, &access),
         side,
         agent: agent_fallback::read_agent_look(&look),
+        agent_look: status.as_ref().map(|status| status["agent_look"].clone()),
     }
 }
 

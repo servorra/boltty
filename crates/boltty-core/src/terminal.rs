@@ -424,6 +424,8 @@ pub(crate) struct Terminal {
     notices_sent: u64,
     /// The window title the program set last, unmasked: the caller masks it.
     title: Arc<Mutex<Option<String>>>,
+    /// Where an unclosed private key starts in the history, for masking the live view without the whole history.
+    key_scan: KeyScan,
 }
 impl Terminal {
     pub fn new(rows: usize, cols: usize) -> Self {
@@ -450,6 +452,7 @@ impl Terminal {
             bells_answered: 0,
             notices_sent: 0,
             title,
+            key_scan: KeyScan::default(),
         }
     }
     /// The window title the program set last (OSC 0 or 2), unmasked; None when it set none or reset it.
@@ -782,34 +785,7 @@ impl Terminal {
     /// whether it belongs to a literal. Never feed replacement bytes to a grid.
     pub(crate) fn text_context(&self) -> (usize, usize, Vec<String>, Vec<bool>, bool) {
         let total = self.term.grid().history_size();
-        let mut lines = Vec::new();
-        let mut wraps = Vec::new();
-        for row in -(total as i32)..self.size.0 as i32 {
-            let mut text = String::new();
-            for col in 0..self.size.1 {
-                let cell = &self.term.grid()[Point::new(Line(row), Column(col))];
-                if cell
-                    .flags
-                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-                {
-                    continue;
-                }
-                if cell.flags.contains(Flags::HIDDEN) {
-                    text.push(' ');
-                } else {
-                    text.push(cell.c);
-                    if let Some(extra) = cell.zerowidth() {
-                        text.extend(extra.iter().copied());
-                    }
-                }
-            }
-            lines.push(text);
-            wraps.push(
-                self.term.grid()[Point::new(Line(row), Column(self.size.1 - 1))]
-                    .flags
-                    .contains(Flags::WRAPLINE),
-            );
-        }
+        let (lines, wraps) = self.text_rows(0);
         (
             total,
             self.term.grid().display_offset(),
@@ -817,6 +793,121 @@ impl Terminal {
             wraps,
             total >= Config::default().scrolling_history,
         )
+    }
+    /// The text context's rows from index `from` (0 is the oldest line of the history) to the end of the screen,
+    /// with each row's wrap flag.
+    fn text_rows(&self, from: usize) -> (Vec<String>, Vec<bool>) {
+        let total = self.term.grid().history_size();
+        let first = from.min(total + self.size.0);
+        let mut lines = Vec::with_capacity(total + self.size.0 - first);
+        let mut wraps = Vec::with_capacity(total + self.size.0 - first);
+        for index in first..total + self.size.0 {
+            let (text, wrapped) = self.row_text(index as i32 - total as i32);
+            lines.push(text);
+            wraps.push(wrapped);
+        }
+        (lines, wraps)
+    }
+    /// One grid row's text as the text context holds it, and whether it wraps into the next row.
+    fn row_text(&self, row: i32) -> (String, bool) {
+        let grid = self.term.grid();
+        let mut text = String::new();
+        for col in 0..self.size.1 {
+            let cell = &grid[Point::new(Line(row), Column(col))];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            if cell.flags.contains(Flags::HIDDEN) {
+                text.push(' ');
+            } else {
+                text.push(cell.c);
+                if let Some(extra) = cell.zerowidth() {
+                    text.extend(extra.iter().copied());
+                }
+            }
+        }
+        (text, grid[Point::new(Line(row), Column(self.size.1 - 1))].flags.contains(Flags::WRAPLINE))
+    }
+    /// Reads the history lines added since the last call for private key BEGIN and END lines, so the start of a
+    /// key that is still open is known without reading the whole history again. The history is read again from its
+    /// start after a resize (which rewraps it) or when it shrank (cleared).
+    fn scan_keys(&mut self) {
+        let total = self.term.grid().history_size();
+        let evicted = self.term.grid().evicted_lines();
+        let end = evicted + total as u64;
+        let revision = self.term.grid().anchor_revision();
+        let scan = &mut self.key_scan;
+        // A clear or a scroll that moves rows under the history's numbering (the grid's anchor revision) may have
+        // changed lines already read, as a resize does: read the history again.
+        if scan.size != (self.size.0, self.size.1) || scan.scanned > end || scan.revision != revision {
+            *scan = KeyScan { size: (self.size.0, self.size.1), revision, scanned: evicted, open: None,
+                carry: String::new(), line_start: evicted };
+        }
+        let from = scan.scanned.max(evicted);
+        if from > scan.line_start && from != scan.scanned {
+            // Lines left the history before they were read: what follows starts a fresh logical line.
+            scan.carry.clear();
+            scan.line_start = from;
+        }
+        let mut scan = std::mem::take(&mut self.key_scan);
+        for absolute in from..end {
+            let (text, wrapped) = self.row_text((absolute - evicted) as i32 - total as i32);
+            let joined = std::mem::take(&mut scan.carry) + &text;
+            let mut marks: Vec<(usize, bool)> = joined.match_indices(KEY_BEGIN).map(|(at, _)| (at, true))
+                .chain(joined.match_indices(KEY_END).map(|(at, _)| (at, false)))
+                .filter(|(at, _)| joined[*at..].chars().take(KEY_NAME_WITHIN).collect::<String>().contains(KEY_NAME))
+                .collect();
+            marks.sort_unstable();
+            for (_, begin) in marks {
+                scan.open = begin.then_some(scan.line_start);
+            }
+            if wrapped {
+                // A marker can be split between this row and the next: the row's end goes with the next.
+                let mut cut = joined.len().saturating_sub(KEY_CARRY);
+                while !joined.is_char_boundary(cut) { cut += 1; }
+                scan.carry = joined[cut..].to_owned();
+            } else {
+                scan.line_start = absolute + 1;
+            }
+        }
+        scan.scanned = end;
+        self.key_scan = scan;
+    }
+    /// The owner's live view as [`Terminal::display_copy`] takes it, but with only the text the masker needs for
+    /// the rows shown: from the start of the logical line holding the first shown row, or from the line where a
+    /// private key that is not closed yet begins, when that is further up. Masking the shown screen then costs the
+    /// same however long the history is. With `whole` (a masking policy that could match across lines in another
+    /// way, or the planted fault `mask-whole-scrollback`) the whole history is copied, as `display_copy` does; with
+    /// `screen_only` (the planted fault `mask-screen-only`) an open key above the screen is not looked for.
+    pub(crate) fn display_window(&mut self, whole: bool, screen_only: bool) -> (TextCopy, ScreenCopy) {
+        if whole || self.term.mode().contains(TermMode::ALT_SCREEN) {
+            // The alternate screen has no history: its copy is the screen already.
+            return self.display_copy();
+        }
+        let total = self.term.grid().history_size();
+        let offset = self.term.grid().display_offset();
+        let mut start = total - offset.min(total);
+        if !screen_only {
+            self.scan_keys();
+            let evicted = self.term.grid().evicted_lines();
+            if let Some(open) = self.key_scan.open {
+                start = start.min(open.saturating_sub(evicted) as usize);
+            }
+        }
+        // Back to the start of the logical line: a secret can run on across wrapped rows.
+        while start > 0 && self.row_text(start as i32 - 1 - total as i32).1 {
+            start -= 1;
+        }
+        let (lines, wraps) = self.text_rows(start);
+        let truncated = start == 0 && total >= Config::default().scrolling_history;
+        let cursor = self.text_cursor().and_then(|(row, byte)| Some((row.checked_sub(start)?, byte)));
+        let text = TextCopy { lines, wraps, truncated, cursor };
+        let mut screen = self.screen_copy();
+        screen.first_row -= start;
+        (text, screen)
     }
     /// Byte position of the live cursor in text_context (not the scrolled view).
     pub(crate) fn text_cursor(&self) -> Option<(usize, usize)> {
@@ -1189,6 +1280,29 @@ fn cell_text_len(cell: &boltty_vt::term::cell::Cell) -> usize {
         cell.c.len_utf8() + cell.zerowidth().into_iter().flatten().map(|c| c.len_utf8()).sum::<usize>()
     }
 }
+/// The private key markers the masker knows (boltty-mask's PEM blocks), assembled so a scan for secrets does not
+/// take this file for one: a BEGIN or END marker counts when "PRIVATE KEY-----" follows within KEY_NAME_WITHIN
+/// characters (the longest is "-----BEGIN ENCRYPTED PRIVATE KEY-----").
+const KEY_BEGIN: &str = concat!("-----", "BEGIN ");
+const KEY_END: &str = concat!("-----", "END ");
+const KEY_NAME: &str = concat!("PRIVATE ", "KEY-----");
+const KEY_NAME_WITHIN: usize = 40;
+/// How much of a wrapped row's end is read again with the next row: more than the longest marker.
+const KEY_CARRY: usize = 64;
+
+/// What [`Terminal::scan_keys`] knows of the history, for one screen size and grid anchor revision: the lines read so far (absolute numbers, counting lines that
+/// have left the history), the first line of the logical line that holds an unclosed private key BEGIN, and the
+/// unfinished logical line at the end (its first line, and the end of its last row when that row wraps).
+#[derive(Default)]
+struct KeyScan {
+    size: (usize, usize),
+    revision: u64,
+    scanned: u64,
+    open: Option<u64>,
+    carry: String,
+    line_start: u64,
+}
+
 /// The terminal's logical text with what the masker needs beside it, copied out of the terminal.
 pub(crate) struct TextCopy {
     pub(crate) lines: Vec<String>,

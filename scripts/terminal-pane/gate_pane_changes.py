@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Gate for per-pane change notices: output in one pane must not wake every other pane of the window.
 
-Usage: gate_pane_changes.py [--app PATH] [--fault session-wide-notice|hidden-panes-fetch] [--keep]
+Usage: gate_pane_changes.py [--app PATH] [--fault session-wide-notice|hidden-panes-fetch|pane-wait-session-wide]
+                            [--keep]
 
 The session server answers the owner op window_changes with an optional tab_id: with it, the wait ends only when
 that tab's own terminal generation moves (or the tab is gone), and the v3 hello says "pane_changes": true. The
@@ -52,10 +53,27 @@ Expected results, fixed before the run:
                      workspace_set reply, at least 10 within 1 s (live again, about 45 a second), and two screenshots
                      of the pane 0.5 s apart, taken after that second, differ in at least 1 pixel (a new number).
 
+A second window (same settings) checks the server side of the same fix: a pane's wait for its own tab sleeps on that
+tab's signal inside the server, so output in one tab does not wake the server threads of the other waiting panes. 30
+tabs of one pane each, every shell at its prompt; the last tab runs
+`while :; do printf "%s\n" "$RANDOM$RANDOM$RANDOM"; done` and the first tab is made active (owner workspace_set), so
+the busy tab is hidden and its own snapshot fetches are throttled. 3 s later the gate measures for MEASURE_SECONDS
+(10 s) the CPU time (utime + stime of /proc/<server pid>/task/<tid>/stat, ticks of 1/100 s) of each server thread
+named agent-client (one per connection, where the waits run), and the busy tab's terminal generation (dG).
+
+  W8 waiting-panes-cpu  dG >= 50000 (the busy tab really printed), and the agent-client threads' CPU time, leaving out
+                     the 2 busiest threads, is at most 400 ticks in the 10 s. The 2 busiest wake on every change of the
+                     busy tab in either build (the busy pane's own wait and the window's session-wide one). Measured
+                     before this limit was set: fixed 44 ticks for the rest (1302 for all 123 threads), fault 4425
+                     (5653 for all), about 150 for each idle pane's thread; see W8_LIMIT_TICKS.
+
 Planted faults (a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT), each must make the run FAIL:
   session-wide-notice  puts the window's pane threads back on the session-wide form; W1 must FAIL. W3 is not covered
                        by any fault: the idle panes' extra requests cost the server little CPU, see W3_LIMIT_TICKS.
   hidden-panes-fetch   hidden panes fetch every change, as if shown; W5 must FAIL.
+  pane-wait-session-wide  planted in the session server the window starts: a pane's wait for its own tab sleeps on
+                       the session-wide change signal again, so every write wakes every waiting pane's server thread;
+                       W8 must FAIL.
 
 Prints one "PASS Wn name" or "FAIL Wn name: why" line per check, a "measured" line with the raw numbers, then PASS
 (exit 0) or FAIL (exit 1).
@@ -100,7 +118,7 @@ FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
 TMP = os.environ.get("BOLTTY_GATE_TMP") or os.environ.get("TMPDIR") or "/tmp"
 GATE_LOCK = os.environ.get("BOLTTY_GATE_LOCK") or f"{TMP}/boltty-gate.lock"
-FAULTS = {"session-wide-notice", "hidden-panes-fetch"}
+FAULTS = {"session-wide-notice", "hidden-panes-fetch", "pane-wait-session-wide"}
 
 TABS = 12
 IDLE_PANES = TABS - 1
@@ -121,6 +139,22 @@ BUSY_COMMAND = b"while :; do date +%N; sleep 0.02; done\r"
 # return "unchanged" and cost about 50 ticks, inside the runs' spread. So no limit separates the two builds; this one
 # is the fixed cost plus 30 % for a slower or busier machine, and catches only a gross regression.
 W3_LIMIT_TICKS = 900
+# The second window, for W8: many waiting panes and one hidden tab printing as fast as bash can.
+W8_TABS = 30
+W8_BUSY_COMMAND = b'while :; do printf "%s\\n" "$RANDOM$RANDOM$RANDOM"; done\r'
+W8_BUSY_MIN = 50_000
+# Measured with this scenario on the build machine (2026-11-30, 20 threads), in ticks of 1/100 s over the 10 s, the
+# agent-client threads (123 of them in each run) summed:
+#   fixed:  1317 and 1302 (in the second run the two busiest 959 and 299, all the others 44), busy generations
+#           1045208 and 925397;
+#   fault:  5385 and 5653 (in the second run the two busiest 953 and 275, all the others 4425, about 150 for each idle
+#           pane's thread),
+#           busy generations 280706 and 325983 (the woken threads slow the server's reading of the busy tab).
+# The two busiest threads wake on every change of the busy tab in both builds (the busy pane's own wait and the
+# window's session-wide one), so they are left out; what is left is the waiting panes' cost. 400 ticks is nine
+# times the fixed 44 and a tenth of the fault's 4425.
+W8_EXCLUDED_THREADS = 2
+W8_LIMIT_TICKS = 400
 FIXED_FOLDER = "/usr/bin:/bin"
 
 NAMES = {
@@ -131,7 +165,10 @@ NAMES = {
     "W5": "hidden-busy",
     "W6": "hidden-unread",
     "W7": "shown-again",
+    "W8": "waiting-panes-cpu",
 }
+FIRST_WINDOW = ("W1", "W2", "W3", "W4", "W5", "W6", "W7")
+SECOND_WINDOW = ("W8",)
 results: dict[str, bool] = {}
 
 
@@ -175,13 +212,29 @@ def cpu_ticks(pid: int) -> int:
     return int(fields[11]) + int(fields[12])
 
 
+def thread_ticks(pid: int, name: str) -> dict[str, int]:
+    """utime + stime of each thread of process `pid` whose name (comm) is `name`, in clock ticks, by thread id."""
+    ticks: dict[str, int] = {}
+    for task in Path(f"/proc/{pid}/task").iterdir():
+        try:
+            comm = (task / "comm").read_text(encoding="utf-8").strip()
+            stat = (task / "stat").read_text(encoding="ascii")
+        except OSError:
+            continue  # the thread ended between the listing and the read
+        if comm == name:
+            fields = stat[stat.rindex(")") + 2 :].split()
+            ticks[task.name] = int(fields[11]) + int(fields[12])
+    return ticks
+
+
 def snapshot_lines(log: Path) -> int:
     """How many "snapshot" requests the window has noted so far."""
     try:
         return sum(
             1
             for line in log.read_text(encoding="utf-8").splitlines()
-            if line.strip() == "snapshot"
+            # A line is the operation, then the tab id when the request names one.
+            if line.split()[:1] == ["snapshot"]
         )
     except OSError:
         return 0
@@ -318,6 +371,51 @@ def hidden(win: SideWindow, log: Path, busy: str) -> None:
     )
 
 
+def crowd(win: SideWindow, log: Path) -> None:
+    """Runs the 30-tab scenario and makes check W8."""
+    del log  # W8 reads the server's threads, not the request log
+    first = win.pane_of(0)
+    until(lambda: win.cwd(first).endswith("/HIH"), "the first shell starts", 20)
+    while len(win.workspace()["groups"]) < W8_TABS:
+        win.new_tab()
+    panes = win.panes()
+    if len(panes) != W8_TABS:
+        raise Fail(f"{len(panes)} panes open, want {W8_TABS}")
+    time.sleep(SETTLE_SECONDS)
+    busy = win.pane_of(W8_TABS - 1)
+    to_shell(win, busy, W8_BUSY_COMMAND)
+    activate(win, 0)
+    time.sleep(SETTLE_SECONDS)
+    server = int(win.server)
+    a0, c0, g0 = (
+        thread_ticks(server, "agent-client"),
+        cpu_ticks(server),
+        generation(win, busy),
+    )
+    time.sleep(MEASURE_SECONDS)
+    a1, c1, g1 = (
+        thread_ticks(server, "agent-client"),
+        cpu_ticks(server),
+        generation(win, busy),
+    )
+    # A thread that started during the 10 s counts from 0; one that ended is gone from both sides.
+    per_thread = sorted((a1[tid] - a0.get(tid, 0) for tid in a1), reverse=True)
+    clients, ticks, d_gen = sum(per_thread), c1 - c0, g1 - g0
+    rest = sum(per_thread[W8_EXCLUDED_THREADS:])
+    print(
+        f"measured: {W8_TABS} tabs, busy generations {d_gen}, {len(per_thread)} agent-client threads "
+        f"{clients} ticks (busiest {per_thread[:4]}, all but the {W8_EXCLUDED_THREADS} busiest {rest}), "
+        f"server {ticks} ticks in {MEASURE_SECONDS:g} s",
+        flush=True,
+    )
+    check(
+        "W8",
+        d_gen >= W8_BUSY_MIN and rest <= W8_LIMIT_TICKS,
+        f"agent-client threads but the {W8_EXCLUDED_THREADS} busiest {rest} ticks in {MEASURE_SECONDS:g} s "
+        f"(want <= {W8_LIMIT_TICKS}); busy generations {d_gen} (want >= {W8_BUSY_MIN})",
+    )
+
+
 def until_true(test: Callable[[], bool], seconds: float) -> bool:
     """True once `test()` is, polling every 50 ms for at most `seconds`."""
     end = time.monotonic() + seconds
@@ -329,8 +427,10 @@ def until_true(test: Callable[[], bool], seconds: float) -> bool:
         time.sleep(0.05)
 
 
-def with_window(app: Path, step: Callable[[SideWindow, Path], None]) -> None:
-    """Starts the window, runs `step`, and closes the window and its server however the step ends."""
+def with_window(
+    app: Path, step: Callable[[SideWindow, Path], None], numbers: tuple[str, ...]
+) -> None:
+    """Starts the window, runs `step` (checks `numbers`), and closes the window and its server however it ends."""
     work = Path(tempfile.mkdtemp(prefix="boltty-pane-changes-"))
     log = work / "requests.log"
     try:
@@ -353,7 +453,7 @@ def with_window(app: Path, step: Callable[[SideWindow, Path], None]) -> None:
         finally:
             win.close()
     except (Fail, KeyError, IndexError, TypeError, ValueError, OSError) as error:
-        for number in NAMES:
+        for number in numbers:
             if number not in results:
                 check(number, False, f"stopped: {error!r}")
     finally:
@@ -381,11 +481,11 @@ def main() -> int:
             f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gpui --features control-faults)"
         )
         return 1
-    (REPO / "tmp").mkdir(exist_ok=True)
-    pinned = Path(tempfile.mkdtemp(prefix="pane-changes-", dir=REPO / "tmp"))
+    pinned = Path(tempfile.mkdtemp(prefix="pane-changes-", dir=TMP))
     try:
         (app,) = pin_binaries([APP], pinned)
-        with_window(app, scenario)
+        with_window(app, scenario, FIRST_WINDOW)
+        with_window(app, crowd, SECOND_WINDOW)
     finally:
         shutil.rmtree(pinned, ignore_errors=True)
     passed = all(results.get(n) for n in NAMES)

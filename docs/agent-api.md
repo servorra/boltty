@@ -64,6 +64,12 @@ original cell coordinates, not indices into redacted UTF-8 strings. A partial
 oldest retained logical line may be hidden conservatively. Overlapping matches
 and unseparated token runs can hide more text than expected.
 
+The owner's live display is masked from the start of the logical line that holds its first shown row, or from the
+line where a private-key block that has not ended yet begins, when that is further up; the server keeps track of
+such a block in the history as lines scroll into it. A display snapshot then costs the same however long the
+history is. When a known literal holds a line break, the whole history is masked for each display snapshot, as
+before.
+
 **Not caught automatically:** unknown formats, short/lookalike prefixes, secrets
 created after server startup that match no built-in, changed environment values,
 or values a program encodes/transforms before printing. Base64 *transport*
@@ -143,7 +149,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.49","executable":"64768:1234567"},"row_delta":true,"pane_changes":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.50","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -151,7 +157,11 @@ In the v3 hello result, `build.executable` is the device and inode of the server
 running executable (null if unreadable); a window running a different file warns
 that its server is another build. `row_delta: true` says the server accepts
 known_rows/known_cols on snapshot. `pane_changes: true` says it accepts `tab_id` on
-window_changes.
+window_changes, and `pane_finished: true` that such a wait reports the tab's finished shell. `status: true`,
+`workspace_wait: true` and `agent_started: true` say it offers the `status` and `workspace_wait` operations and
+publishes `agent_started` events (v4 events, which also take `kinds`); a window falls back to asking per pane, to
+its status tick and to polling for an agent without them. `long_waits: true` says window_changes takes a
+timeout_ms up to 30,000 (before, 1,000).
 
 Socket `hello` accepts optional `client_name` and `model` strings (1–128 UTF-8
 bytes, not whitespace-only, no control characters). Existing hello responses are
@@ -167,7 +177,9 @@ a result such as `{"revision":42,"changed":true}` (`changed:false` on timeout).
 Pass the previous revision as `after`.
 With `tab_id`, the revision is that tab's own generation and only that tab's changes
 end the wait, so a window's panes are not woken by each other's output; a tab that is
-gone answers `changed:true` at once. Without it the revision is the whole session's.
+gone answers `changed:true` at once. When the shell the window started in that tab has exited and been read to the
+end, the wait ends at once and the result also holds `finished: true`, so the window closes the pane without asking
+`finished_shells`. Without `tab_id` the revision is the whole session's.
 Notices contain no output bytes. Raw PTY updates notify only after the grid changes,
 without waiting for the agent masking stream to release a prefix. Windows use a
 separate authenticated connection so waiting cannot block input RPCs. Old servers
@@ -234,8 +246,10 @@ Request: `{"v":3,"id":"1","op":"history_forget","command":"cargo test"}` Respons
 | Operation | Successful use / result |
 | --- | --- |
 | workspace_get / workspace_set | Layout, focus, active group and revision; stale update revisions conflict |
+| workspace_wait | `after` (a workspace revision) and optional timeout_ms 0–30,000 (default 30,000); returns the workspace, as workspace_get, once its revision differs from `after` (another owner switched, opened or closed a tab), or as it is when the timeout ends. Windows wait on a connection of their own |
+| status | `tab_ids` (at most 1,024); one look for a window's status tick: `look` (look_state), `agent_look`, `workspace_revision` and `panes`, by tab id, each `{info, input, allow_agent}` (its terminal_info, input_state and agent access) or `{error}` for a tab that is gone; an `info` the terminal cannot give is `{error}` too |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |
-| window_changes | Owner-only change revision; after/timeout_ms (0–1000); optional tab_id waits for that tab's own generation; no terminal payload |
+| window_changes | Owner-only change revision; after/timeout_ms (0–30,000, default 1,000); optional tab_id waits for that tab's own generation and adds `finished: true` once its window-started shell has finished; no terminal payload |
 | snapshot | Owner-display-masked cells/cursor/images; unconfirmed prefixes remain visible; known_generation/known_images avoid retransfers; known_rows (one `boltty_core::row_hash` per held row) with known_cols, when both match the terminal's size, gets `delta: true` with empty `snapshot.cells` and `changed_rows` as `[row, cells]` pairs; block_anchors accompanies changed snapshots |
 | history | Raw retained history with offset/limit (at most 64), total and next_offset |
 | scroll | Signed delta; returns display_offset |
@@ -319,7 +333,7 @@ Request: `{"v":4,"id":"1","op":"post_ai","enabled":true}` Response: `{"id":"1","
 | screen | lines, cursor, rows, cols and history {total,offset,next_offset,lines}; optional history_offset and history_limit 1–64 |
 | send_key | key: Enter, Ctrl-C, Up, Down, Left, Right, Escape, Tab, Backspace, Home, End, Delete, PageUp or PageDown; returns sent byte count |
 | paste | UTF-8 text up to 64 KiB; bracketed only when terminal mode enables it; returns sent byte count |
-| events | Required after cursor; optional tab_id, limit 1–128, timeout_ms 0–30,000; returns events, next_cursor, oldest_cursor, gap |
+| events | Required after cursor; optional tab_id, kinds (up to 32 event kinds: other events are passed over and do not end the wait), limit 1–128, timeout_ms 0–30,000; returns events, next_cursor, oldest_cursor, gap |
 | audit | Required tab_id, optional after/limit 1–128; records, oldest_cursor, next_cursor, evicted |
 | revoke_all | Revoke current agent grants, cancel waits and latch agent tab creation; returns revoked count and epoch |
 | resume_agents | Clear creation latch only; returns resumed:true; refused while AI features are off |
@@ -345,7 +359,13 @@ deadline, then parks. input_state and bounded wait_input calls refresh the evide
 An events request probes at entry and timeout; a silent readiness transition without
 PTY activity is detected on the next request/deadline, not by periodic idle scans.
 The event ring retains 1,024 entries with ordered cursors and kinds such as
-output_appended, command_finished, waiting_for_input and terminal_closed.
+output_appended, command_finished, waiting_for_input, terminal_closed and agent_started.
+A wait that passes over events (another tab's, or kinds not asked for) reports no gap when those leave the ring.
+
+Who reads the terminal's input is looked for in the pane's own process tree (the session leader's descendants),
+not in every process on the machine. The answer is kept for up to 1 s while the terminal's foreground group and the
+times of the pane's last output and last input stay the same, so a program that starts reading without any of them
+changing is seen within that second.
 Output events carry base64 data and offset; replay rechecks permissions. A gap
 means lost/invalid cursor history, never silently complete replay.
 
@@ -359,7 +379,7 @@ and passes on the person's answers to its permission requests. It never answers 
 
 | Operation | Who | Arguments and result |
 | --- | --- | --- |
-| agent_start | owner | tab_id, argv (the agent's ACP command, run as given, not through a shell), cwd (an absolute folder). Opens the session there; returns pid. Fails with permission_denied "agents are off (AI features are turned off)" while AI features are off, and busy while the pane's agent still runs |
+| agent_start | owner | tab_id, argv (the agent's ACP command, run as given, not through a shell), cwd (an absolute folder). Opens the session there, publishes an `agent_started` event {tab_id, pid} and returns pid. Fails with permission_denied "agents are off (AI features are turned off)" while AI features are off, and busy while the pane's agent still runs |
 | agent_prompt | owner | tab_id, text, optional blocks: up to 16 {tab_id, command_id} of finished commands whose output goes into the prompt after the text. The text and the output are masked as for an agent before the agent gets them. Returns once the prompt is sent; fails with permission_denied "agents stopped" after revoke_all until resume_agents |
 | agent_transcript | owner, or an agent connection with access to the pane | tab_id; returns entries, pid (null without an agent) and running. An agent connection reads every string masked; the owner reads the entries as they are |
 | agent_answer | owner | tab_id, permission_id (the tool call the request is about), option_id (one of the options it offered) |
