@@ -54,6 +54,8 @@ pub struct Config {
     pub tools: Vec<Tool>,
     /// An editor at the bottom of each pane, or the shell's own prompt.
     pub command_input: CommandInput,
+    /// What Ctrl+R does in the command input at a shell prompt.
+    pub history_ctrl_r: HistoryCtrlR,
     /// Quiet hairlines between commands, or the older cards.
     pub block_style: BlockStyle,
     /// Programs, beyond Boltty's own list, whose raw-mode reads the command input treats as a line editor's (a REPL
@@ -201,6 +203,20 @@ pub enum NotifyCorner { #[default] BottomRight, TopRight }
 pub const TOOLS_PANEL_SIDE_ERROR: &str = "tools_panel_side must be \"left\", \"right\" or \"auto\"";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandInput { #[default] Editor, Classic }
+/// What Ctrl+R does in the command input at a shell prompt (`history_ctrl_r`): Boltty's history panel unless the
+/// shell binds the key to something of its own, which then gets it (the default); always the panel; always the shell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HistoryCtrlR { #[default] PanelUnlessBound, Panel, Shell }
+impl HistoryCtrlR {
+    /// The config file's spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            HistoryCtrlR::PanelUnlessBound => "panel_unless_bound",
+            HistoryCtrlR::Panel => "panel",
+            HistoryCtrlR::Shell => "shell",
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BlockStyle { #[default] Quiet, Cards }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -380,6 +396,7 @@ impl Default for Config {
             side_panel_order: PanelOrder::TabsOutside,
             tools: TOOLS.iter().map(|t| t.0).collect(),
             command_input: CommandInput::Editor,
+            history_ctrl_r: HistoryCtrlR::PanelUnlessBound,
             block_style: BlockStyle::Quiet,
             line_input_programs: Vec::new(),
             status_line: true,
@@ -777,6 +794,14 @@ impl Config {
                     }
                     config.tools = TOOLS.iter().map(|t| t.0).filter(|t| chosen.contains(t)).collect();
                 }
+                "history_ctrl_r" => {
+                    config.history_ctrl_r = match value.as_str() {
+                        Some("panel_unless_bound") => HistoryCtrlR::PanelUnlessBound,
+                        Some("panel") => HistoryCtrlR::Panel,
+                        Some("shell") => HistoryCtrlR::Shell,
+                        _ => return Err("history_ctrl_r must be \"panel_unless_bound\", \"panel\" or \"shell\"".into()),
+                    };
+                }
                 "command_input" => {
                     config.command_input = match value.as_str() {
                         Some("editor") => CommandInput::Editor,
@@ -1079,6 +1104,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("osc52_write", Bool(true), Free),
         setting("osc52_read", Bool(false), Free),
         setting("ask_before_closing", Bool(true), Free),
+        setting("history_ctrl_r", Text("panel_unless_bound"), Choices(&["panel_unless_bound", "panel", "shell"])),
         setting("terminal_colors", Unset, Free),
         // Editor
         setting("compose_dictionary", Text("en_US"), Free),

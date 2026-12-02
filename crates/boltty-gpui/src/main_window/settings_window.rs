@@ -597,10 +597,11 @@ impl MainWindow {
             self.inputs = self
                 .overrides
                 .editor_mode(config)
-                .then(|| SharedInput::new(&config.line_input_programs));
+                .then(|| SharedInput::new(&config.line_input_programs, config.history_ctrl_r));
         }
         if let Some(inputs) = &self.inputs {
             inputs.set_line_editors(&config.line_input_programs);
+            inputs.set_history_ctrl_r(config.history_ctrl_r);
         }
         for (pane, _) in self.panes.values() {
             pane.update(cx, |pane, cx| {

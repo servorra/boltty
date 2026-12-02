@@ -573,6 +573,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         agent_pane_access: config.agent_pane_access,
         command_input: args.overrides.editor_mode(&config),
         line_input_programs: config.line_input_programs.clone(),
+        history_ctrl_r: config.history_ctrl_r,
         start_notice,
         // A new window opens with the panes the config asks for (one by default); a restored layout keeps its own.
         // The `two-panes-at-start` fault opens two when the file does not say, as the default did before.

@@ -18,6 +18,7 @@ use std::{
 use boltty_core::{MODE_ALT_SCREEN, MODE_BRACKETED_PASTE};
 use boltty_state::{
     command_input::{Highlighter, History},
+    config::HistoryCtrlR,
     keys::Key,
     pane_input::{self, Aside, PaneInput, Rules, Step, Target, View},
     shell_complete::{self, Shell},
@@ -38,16 +39,24 @@ pub struct SharedInput {
     /// The config's `line_input_programs`.
     line_editors: Rc<RefCell<Vec<String>>>,
     highlighter: Rc<RefCell<Option<Highlighter>>>,
+    /// The config's `history_ctrl_r`.
+    ctrl_r: Rc<std::cell::Cell<HistoryCtrlR>>,
 }
 
 impl SharedInput {
-    pub fn new(line_editors: &[String]) -> Self {
+    pub fn new(line_editors: &[String], ctrl_r: HistoryCtrlR) -> Self {
         Self {
             history: Rc::default(),
             programs: Rc::default(),
             line_editors: Rc::new(RefCell::new(line_editors.to_vec())),
             highlighter: Rc::new(RefCell::new(Highlighter::new())),
+            ctrl_r: Rc::new(std::cell::Cell::new(ctrl_r)),
         }
+    }
+
+    /// The config's `history_ctrl_r` changed.
+    pub fn set_history_ctrl_r(&self, ctrl_r: HistoryCtrlR) {
+        self.ctrl_r.set(ctrl_r);
     }
 
     /// The config's `line_input_programs` changed.
@@ -335,6 +344,106 @@ impl TerminalPane {
         }
     }
 
+    /// Ctrl+R in the input's Shell mode at a prompt asks the window for the history panel, searching for the input's
+    /// text; the shell gets nothing. In Agent and Ask mode the key does nothing. True when it was Ctrl+R.
+    ///
+    /// Which Ctrl+R (`history_ctrl_r`): by default the panel opens unless the shell's prompt mark says it binds Ctrl+R
+    /// to something of its own (fzf, atuin, a `bind -x`), or does not say; then the typed line is handed to the shell
+    /// without Enter,
+    /// followed by Ctrl+R, and the input steps aside until the next prompt. Text of several lines cannot be handed
+    /// over, so for it the panel opens whatever the shell binds.
+    fn history_panel_key(&mut self, chord: boltty_state::keys::Chord, cx: &mut Context<Self>) -> bool {
+        let ctrl_r = chord.key == Key::Char('r') && chord.mods.ctrl && !chord.mods.shift && !chord.mods.alt;
+        let faults = self.record.faults();
+        // Only a prompt mark that says Ctrl+R is the shell's own default search lets the panel open by default; a
+        // shell that does not say (fish has no such report) keeps the key, as it would in any terminal.
+        let bound = self.blocks["prompt"]["ctrl_r"] != "default";
+        let seq = self.blocks["prompt"]["seq"].as_u64().unwrap_or(0);
+        let Some(input) = self.input.as_mut().filter(|_| ctrl_r) else {
+            return false;
+        };
+        if input.agent || input.ask {
+            return true;
+        }
+        let several_lines = input.model.text().contains('\n');
+        let shell_gets_it = !faults.history_ignores_binding()
+            && !several_lines
+            && match input.shared.ctrl_r.get() {
+                HistoryCtrlR::PanelUnlessBound => bound,
+                HistoryCtrlR::Panel => false,
+                HistoryCtrlR::Shell => true,
+            };
+        if !shell_gets_it {
+            cx.emit(super::PaneEvent::HistoryPanel {
+                query: input.model.text().to_owned(),
+            });
+            return true;
+        }
+        // The planted fault `history-handover-enter` sends the line with Enter instead of the shell's Ctrl+R.
+        let end: &[u8] = if faults.history_handover_enter() { b"\r" } else { b"\x12" };
+        let bytes = input.model.hand_over_to_shell(seq, end);
+        input.sent_at = Some(Instant::now());
+        self.send(&bytes);
+        cx.notify();
+        true
+    }
+
+    /// The planted fault `history-grabs-programs`: Ctrl+R opens the history panel over any program, even while the
+    /// input steps aside. True when it did.
+    pub(super) fn history_grab(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let m = &keystroke.modifiers;
+        let ctrl_r = keystroke.key == "r" && m.control && !m.shift && !m.alt;
+        if !ctrl_r || !self.record.faults().history_grabs_programs() {
+            return false;
+        }
+        let Some(input) = self.input.as_ref() else {
+            return false;
+        };
+        cx.emit(super::PaneEvent::HistoryPanel {
+            query: input.model.text().to_owned(),
+        });
+        cx.stop_propagation();
+        true
+    }
+
+    /// The command input's text ("" with the classic input), which the history panel opens with.
+    pub(crate) fn history_query(&self) -> String {
+        self.input.as_ref().map(|input| input.model.text().to_owned()).unwrap_or_default()
+    }
+
+    /// A command taken from the history panel. Control characters other than tab and newline are left out first, so
+    /// a saved command never presses keys. With the command input it replaces the input's text as one undo step, so
+    /// one Ctrl+Z gives the old text back, and with `run` it is sent as Enter sends the input, but only to the shell
+    /// at its prompt: over a running program or a password read it waits in the input for the next prompt. With the
+    /// classic input it is pasted at the shell's prompt (a bracketed paste), and `run` adds Enter; over a program
+    /// nothing is sent.
+    pub(crate) fn take_history_command(&mut self, command: &str, run: bool, cx: &mut Context<Self>) {
+        let faults = self.record.faults();
+        let text = if faults.history_presses_keys() {
+            command.to_owned()
+        } else {
+            boltty_state::history_panel::input_text(command)
+        };
+        // The planted fault `history-enter-runs` runs whatever is taken, as Enter in the shell's own search does.
+        let run = run || faults.history_enter_runs();
+        let at_prompt = matches!(self.input_target(), Some(Ok(Target::Shell)));
+        if let Some(input) = self.input.as_mut() {
+            input.model.replace_text(&text);
+            if run && at_prompt {
+                self.submit_input();
+            }
+        } else if self.blocks["prompt"]["at_prompt"] == true {
+            let mut bytes = b"\x1b[200~".to_vec();
+            bytes.extend_from_slice(text.as_bytes());
+            bytes.extend_from_slice(b"\x1b[201~");
+            if run {
+                bytes.push(b'\r');
+            }
+            self.send(&bytes);
+        }
+        cx.notify();
+    }
+
     /// Whether the cursor and the input's caret show now, as today's window blinks them: on and off while the window
     /// has focus, until the blink timeout after the last key; steady without focus. Wakes the pane for the next
     /// change, so a resting blink draws no frames.
@@ -403,12 +512,26 @@ impl TerminalPane {
             if self.agent_enter(chord, cx) {
                 return;
             }
+            if self.history_panel_key(chord, cx) {
+                return;
+            }
         }
         let shared = self.record.faults().shared_history();
         let Some(input) = self.input.as_mut() else {
             return;
         };
         let program = matches!(target, Target::Program(_));
+        // Ctrl+R in a program reading a line (a nested shell, python, psql) is the program's own: it gets the typed
+        // line and Ctrl+R, and its keys go there until that line ends, as after Shift+Tab.
+        if program && chord.key == Key::Char('r') && chord.mods.ctrl && !chord.mods.shift && !chord.mods.alt {
+            let mut bytes = input.model.hand_over().unwrap_or_default();
+            // The planted fault `history-handover-enter` sends the line with Enter here too, as at the shell's prompt.
+            bytes.push(if self.record.faults().history_handover_enter() { b'\r' } else { 0x12 });
+            input.handed = true;
+            self.send(&bytes);
+            cx.notify();
+            return;
+        }
         // Shift+Tab in a program hands it the line, so its own completion takes over.
         if program
             && chord.key == Key::Tab

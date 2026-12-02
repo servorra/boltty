@@ -525,10 +525,13 @@ impl Process {
         };
         let comm = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?.trim_end().to_owned();
         let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-        let script = cmdline
-            .split(|byte| *byte == 0)
-            .skip(1)
-            .any(|arg| !arg.is_empty() && !arg.starts_with(b"-"));
+        // The value of an option that takes one (bash's --rcfile, python's -W, node's -r) is no script.
+        const TAKES_VALUE: &[&[u8]] = &[b"--rcfile", b"--init-file", b"-W", b"-X", b"-r", b"--require"];
+        let mut value_next = false;
+        let script = cmdline.split(|byte| *byte == 0).skip(1).any(|arg| {
+            let is_value = std::mem::replace(&mut value_next, TAKES_VALUE.contains(&arg));
+            !is_value && !arg.is_empty() && !arg.starts_with(b"-")
+        });
         Some(LineReader {
             wait,
             program: comm,

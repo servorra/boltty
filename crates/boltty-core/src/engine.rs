@@ -306,11 +306,12 @@ impl Tab {
     /// policy and capped. Raw text never leaves this function.
     fn save_history(&self) {
         let Some(history) = self.safety.history.get() else { return; };
+        // Blocks are sealed whether or not history is saved: the history panel lists the commands of this run
+        // from the server's memory, also with history off. Only saving to the file depends on the setting.
         let enabled = history.enabled();
         let needs_origin = {
             let mut terminal = self.terminal.lock().unwrap();
-            terminal.record_history(enabled);
-            if !enabled { return; }
+            terminal.record_history(true);
             terminal.needs_origin()
         };
         // Never hold the terminal lock while taking the process lock.
@@ -319,12 +320,26 @@ impl Tab {
         let sealed = self.terminal.lock().unwrap()
             .take_sealed(|block| (block.reported_cwd.clone().or_else(|| cwd.clone()), actor.clone()));
         for mut block in sealed {
+            let typed = block.command.clone();
             if self.safety.policy.block(&mut block, true).is_err() { continue; }
-            let cut = crate::history::cap_output(&mut block.output, history.output_cap());
+            // The masker changed the command, as it was read off the screen or now: it held a secret, so lists of
+            // commands leave it out.
+            let masked = block.command_masked || block.command != typed;
             let (cwd, actor) = block.origin.take().unwrap_or((None, "you".into()));
+            if let Some(command) = &block.command {
+                history.remember(crate::history::SessionRun {
+                    tab_id: self.id.clone(),
+                    run: crate::history::SavedRun {
+                        command: command.clone(), cwd: cwd.clone(), actor: actor.clone(),
+                        started_at: block.started_unix_ms, exit_code: block.exit_code, masked,
+                    },
+                });
+            }
+            if !enabled { continue; }
+            let cut = crate::history::cap_output(&mut block.output, history.output_cap());
             history.command(crate::history::Record {
                 tab_id: self.id.clone(), started_at: block.started_unix_ms, cwd, actor, command: block.command,
-                exit_code: block.exit_code, duration_ms: block.duration_ms, complete: block.complete,
+                masked, exit_code: block.exit_code, duration_ms: block.duration_ms, complete: block.complete,
                 output: block.output, output_truncated: cut || block.truncated,
             });
         }
@@ -604,6 +619,30 @@ impl Engine {
         Ok(())
     }
 
+    /// The history panel's list of a window's own commands: those finished in the tabs `tab_ids` while this
+    /// server ran, masked, with who ran them, whether or not history is saved; and whether it is saved.
+    fn history_runs(&self, args: &Value) -> Result<Value, CoreError> {
+        let tabs: Vec<String> = match args.get("tab_ids") {
+            Some(Value::Array(items)) if items.len() <= 4096 => items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned).ok_or_else(|| invalid("tab_ids holds a non-string")))
+                .collect::<Result<_, _>>()?,
+            _ => return Err(invalid("tab_ids must be a list of at most 4096 tab ids")),
+        };
+        let Some(history) = self.0.1.history.get() else {
+            return Ok(json!({"runs": [], "saving": false}));
+        };
+        let runs: Vec<Value> = history
+            .session_runs(&tabs)
+            .into_iter()
+            .map(|run| {
+                json!({"tab_id": run.tab_id, "command": run.run.command, "cwd": run.run.cwd, "actor": run.run.actor,
+                    "started_at": run.run.started_at, "exit_code": run.run.exit_code, "masked": run.run.masked})
+            })
+            .collect();
+        Ok(json!({"runs": runs, "saving": history.enabled()}))
+    }
+
     /// Owner-only operations. The transport must authenticate before calling.
     /// Deliberately separate from the unprivileged v1/v2 dispatcher.
     pub fn owner_request(&self, op: &str, args: &Value) -> Result<Value, CoreError> {
@@ -627,9 +666,21 @@ impl Engine {
             "clipboard_reply" => &["tab_id", "request_id", "data"],
             "question_answer" => &["question_id", "option"],
             "agent_look" => &[],
+            "history_runs" => &["tab_ids"],
+            "history_forget" => &["command"],
             _ => return Err(error("unknown_operation", "unknown operation")),
         };
         fields(args, allowed)?;
+        if op == "history_runs" {
+            return self.history_runs(args);
+        }
+        if op == "history_forget" {
+            let command = string(args, "command")?;
+            if let Some(history) = self.0.1.history.get() {
+                history.forget(command);
+            }
+            return Ok(json!({}));
+        }
         if op == "question_answer" {
             return self.answer_question(args);
         }

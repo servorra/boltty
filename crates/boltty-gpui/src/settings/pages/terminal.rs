@@ -14,6 +14,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         CursorBlink::On => "on",
         CursorBlink::Off => "off",
     };
+    let ctrl_r = config.history_ctrl_r.name();
     vec![
         Row::segments(
             "cursor_blink",
@@ -62,5 +63,17 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         )
         .in_group("Closing"),
         super::themes::scheme_row(context),
+        Row::segments(
+            "history_ctrl_r",
+            "Ctrl+R",
+            "What Ctrl+R does in the command input at a shell prompt.",
+            &[
+                ("Panel unless the shell binds it", json!("panel_unless_bound")),
+                ("Always the panel", json!("panel")),
+                ("Always the shell", json!("shell")),
+            ],
+            &json!(ctrl_r),
+        )
+        .in_group("History search"),
     ]
 }

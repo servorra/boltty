@@ -19,6 +19,9 @@ impl MainWindow {
         if let Some(taken) = self.completion_list_key(chord, window, cx) {
             return taken;
         }
+        if self.history_escape(chord, cx) {
+            return true;
+        }
         if self.popover.key(chord, &self.kit, window, cx) {
             cx.notify();
             return true;
@@ -59,6 +62,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.find_bar_frame(cx);
+        self.history_panel_frame();
         let screen = self.popover.screen()?;
         #[cfg(feature = "test-popover")]
         if super::test_popover::owns(screen) {
@@ -96,6 +100,9 @@ impl MainWindow {
         }
         if screen == super::project_switcher::SCREEN_NAME {
             return self.project_switcher(window, cx);
+        }
+        if screen == super::history_panel::SCREEN {
+            return self.history_panel(window, cx);
         }
         if screen == super::reset_confirm::SCREEN {
             return self.reset_confirm(window, cx);

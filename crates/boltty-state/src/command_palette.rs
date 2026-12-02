@@ -34,6 +34,8 @@ pub enum Command {
     Action(Action),
     /// Let new agents start again after Stop agents; pane access is granted again pane by pane.
     ResumeAgents,
+    /// Open the history panel over the pane the palette opened over, whatever its shell binds Ctrl+R to.
+    SearchHistory,
 }
 
 /// One row of the palette.
@@ -117,6 +119,12 @@ fn commands(context: &Context) -> Vec<Entry> {
             command: Command::ToggleSideTabs,
         },
         entry("Settings", Action::ToggleSettings, Command::OpenSettings),
+        // Ctrl+R is the command input's key, not a window shortcut, so it is named here.
+        Entry {
+            label: "Search history".to_owned(),
+            keys: Some("Ctrl+R".to_owned()),
+            command: Command::SearchHistory,
+        },
         Entry {
             label: "About Boltty".to_owned(),
             keys: None,
@@ -270,6 +278,7 @@ mod tests {
                 "Show or hide the tools panel",
                 "Switch to side tabs",
                 "Settings",
+                "Search history",
                 "About Boltty",
                 "Next session",
                 "Switch project",
@@ -326,7 +335,7 @@ mod tests {
     #[test]
     fn word_starts_come_before_letters_inside_and_ties_keep_the_list_order() {
         // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "to"/"the", "text" and "to" start words;
-        // "split", "settings", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent" and
+        // "split", "settings", "history", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent" and
         // "stop" only hold one.
         assert_eq!(
             labels(&two_tabs(), "t"),
@@ -342,6 +351,7 @@ mod tests {
                 "Split right",
                 "Split down",
                 "Settings",
+                "Search history",
                 "About Boltty",
                 "Next session",
                 "Switch project",
@@ -464,6 +474,7 @@ mod tests {
                 Some("Ctrl+Shift+B"),
                 None,
                 Some("Ctrl+,"),
+                Some("Ctrl+R"),
                 None,
                 Some("Ctrl+Tab"),
                 Some("Ctrl+Alt+P"),

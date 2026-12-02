@@ -18,6 +18,7 @@ pub mod context_menu;
 pub mod editor_config;
 mod faults;
 pub mod files_tree;
+pub mod history_panel;
 pub mod cursor_blink;
 pub mod layout_store;
 pub mod list_selection;

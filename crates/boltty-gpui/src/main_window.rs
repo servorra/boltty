@@ -56,6 +56,7 @@ mod floating;
 mod font_menu;
 mod give_way;
 mod help_panel;
+mod history_panel;
 mod line_style_menu;
 mod model_menu;
 mod open_file;
@@ -162,6 +163,8 @@ pub struct WindowSetup {
     pub command_input: bool,
     /// The config's `line_input_programs`: programs the command input also serves as line editors.
     pub line_input_programs: Vec<String>,
+    /// The config's `history_ctrl_r`: what Ctrl+R does in the command input at a shell prompt.
+    pub history_ctrl_r: boltty_state::config::HistoryCtrlR,
     /// What the status line says at start: a replaced terminal font, ignored config keys.
     pub start_notice: Option<String>,
     /// Panes the window's first tab opens with: 2 splits it down once the window has drawn (a new window, the
@@ -225,6 +228,8 @@ pub struct MainWindow {
     client: Client,
     /// The help panel beside the panes (AI help).
     help: help_panel::HelpPanel,
+    /// The history panel's state (Ctrl+R), kept while the window is open: its scope and switches survive closing it.
+    history: history_panel::HistoryPanel,
     palette: Palette,
     text: TextSettings,
     trace: SharedTrace,
@@ -448,6 +453,7 @@ impl MainWindow {
         });
         let mut this = Self {
             client: setup.client,
+            history: history_panel::HistoryPanel::default(),
             palette: setup.palette,
             text: setup.text,
             trace: setup.trace,
@@ -492,7 +498,7 @@ impl MainWindow {
             ),
             inputs: setup
                 .command_input
-                .then(|| SharedInput::new(&setup.line_input_programs)),
+                .then(|| SharedInput::new(&setup.line_input_programs, setup.history_ctrl_r)),
             popover: Popover::default(),
             find: None,
             palette_state: command_palette::PaletteState::default(),
@@ -688,6 +694,9 @@ impl MainWindow {
                 } => this.ask_about(&tab, block.clone(), command.clone(), *exit, window, cx),
                 PaneEvent::Review => this.open_review(pane, window, cx),
                 PaneEvent::OpenPath(link) => this.open_path_link(&tab, link.clone(), window, cx),
+                PaneEvent::HistoryPanel { query } => {
+                    this.open_history_panel(&tab, query.clone(), window, cx)
+                }
             },
         );
         Ok((pane, Subscription::join(events, focus_in)))

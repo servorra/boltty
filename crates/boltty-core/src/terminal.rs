@@ -83,6 +83,9 @@ pub(crate) struct Block {
     pub block_id: String,
     pub command_id: String,
     pub command: Option<String>,
+    /// The masker changed the command as it was read off the screen: it held a secret (saved history's `masked`).
+    #[serde(skip)]
+    pub command_masked: bool,
     /// Absolute retained-grid lines; null means absent, evicted or invalidated.
     pub prompt_line: Option<u64>,
     pub command_line: Option<u64>,
@@ -137,6 +140,14 @@ struct Observer {
     /// The last prompt's A mark said `redraw=1`: the shell draws its prompt line again after a resize (bash's
     /// readline and zsh's line editor do, from the row the cursor is on), so a resize clears that line first.
     prompt_redraws: bool,
+    /// What the last prompt's A mark said of Ctrl+R (`ctrl_r=default` or `ctrl_r=bound`): whether the shell still
+    /// binds it to its own history search. None when the mark did not say.
+    prompt_ctrl_r: Option<&'static str>,
+    /// Which prompt the last A mark belongs to (`n=PID.COUNT`, set once per prompt by Boltty's shell scripts), and the
+    /// one the prompt count last counted: readline and zle draw a prompt again with the same marks (after a `bind -x`
+    /// or a widget), and a prompt drawn again is not a new one.
+    prompt_number: Option<Vec<u8>>,
+    counted_number: Option<Vec<u8>>,
     /// An A or B mark came since the last C: a C now starts a new block. bash prints PS0 (and
     /// so C) once per command of a multi-line submission; only the first starts a block.
     prompted: bool,
@@ -315,6 +326,7 @@ impl vte::Perform for Observer {
                 self.nest_closed = false;
                 self.prompted = false;
                 self.prompt_waiting = false;
+                self.prompt_ctrl_r = None;
                 self.seal(None, false);
                 while self.blocks.len() >= 1024 {
                     self.blocks.pop_front();
@@ -325,6 +337,7 @@ impl vte::Perform for Observer {
                     block_id: format!("b{}", self.next),
                     command_id: self.command_id.clone(),
                     command: None,
+                    command_masked: false,
                     prompt_line: None,
                     command_line: None,
                     end_line: None,
@@ -343,6 +356,7 @@ impl vte::Perform for Observer {
             }
             Some(b"D") => {
                 self.prompt_waiting = false;
+                self.prompt_ctrl_r = None;
                 let code = params
                     .get(2)
                     .and_then(|p| std::str::from_utf8(p).ok())
@@ -364,11 +378,25 @@ impl vte::Perform for Observer {
             Some(mark @ (b"A" | b"B")) => {
                 if mark == b"A" {
                     self.prompt_redraws = params[2..].iter().any(|param| *param == b"redraw=1");
+                    // Kept from the last mark that said it (fish writes marks of its own beside Boltty's), and
+                    // forgotten when a command starts or ends, so a shell that does not say is not taken for one that did.
+                    if let Some(said) = params[2..].iter().find_map(|param| match *param {
+                        b"ctrl_r=default" => Some("default"),
+                        b"ctrl_r=bound" => Some("bound"),
+                        _ => None,
+                    }) {
+                        self.prompt_ctrl_r = Some(said);
+                    }
+                    self.prompt_number = params[2..].iter().find_map(|param| param.strip_prefix(b"n=")).map(<[u8]>::to_vec);
                 }
                 self.nest_closed = false;
                 self.prompted = true;
                 if mark == b"B" {
-                    self.prompt_seq += 1;
+                    let again = self.prompt_number.is_some() && self.prompt_number == self.counted_number;
+                    if !again {
+                        self.prompt_seq += 1;
+                        self.counted_number = self.prompt_number.clone();
+                    }
                     self.integrated = true;
                 }
                 self.prompt_waiting = true;
@@ -617,8 +645,10 @@ impl Terminal {
                     let start = usize::try_from(start.checked_sub(base)?).ok()?;
                     if start > row { return None; }
                     let (_, _, mut lines, wraps, truncated) = self.text_context();
+                    let typed = lines.get(start..=row)?.to_vec();
                     // The same logical context and undecided-prefix masking as `screen`.
                     if !mask(&mut lines, &wraps, Some((row, byte))) { return None; }
+                    let masked = truncated || lines.get(start..=row) != Some(&typed[..]);
                     if truncated {
                         for (i, text) in lines.iter_mut().enumerate() {
                             *text = "*".repeat(text.len());
@@ -636,14 +666,16 @@ impl Terminal {
                         command.push_str(if wraps[i] { part } else { part.trim_end_matches(' ') });
                         if i < row && !wraps[i] { command.push('\n'); }
                     }
-                    Some(command.trim_end_matches([' ', '\n']).to_owned())
+                    Some((command.trim_end_matches([' ', '\n']).to_owned(), masked))
                 });
+                let (command, masked) = command.map_or((None, false), |(text, masked)| (Some(text), masked));
                 if let Some(text)=command.as_ref().filter(|text|!text.trim().is_empty()) {
                     self.observer.command_starts.push_back(text.chars().take(128).collect());
                     while self.observer.command_starts.len()>20{self.observer.command_starts.pop_front();}
                 }
                 if let Some(block) = &mut self.observer.active {
                     block.command = command;
+                    block.command_masked = masked;
                     block.prompt_line = self.observer.prompt_start;
                     // No A/B means no card, even if a shell emits C alone.
                     block.command_line = self.observer.prompt_start.map(|_| line);
@@ -1003,7 +1035,7 @@ impl Terminal {
             .map(Self::card_json);
         // The shell's prompt as the marks tell it: the window's command input takes keys only at a prompt.
         let prompt = serde_json::json!({"integrated":self.observer.integrated,"seq":self.observer.prompt_seq,
-            "at_prompt":self.observer.prompt_waiting && self.observer.integrated});
+            "at_prompt":self.observer.prompt_waiting && self.observer.integrated,"ctrl_r":self.observer.prompt_ctrl_r});
         serde_json::json!({"viewport_line":top,"blocks":blocks,"sticky":sticky,"prompt":prompt})
     }
     fn card_json(b: &Block) -> serde_json::Value {

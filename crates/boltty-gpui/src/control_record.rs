@@ -342,6 +342,20 @@ pub enum Faults {
     TaskControlsTyped,
     TaskTypedBeforePrompt,
     AgentTextToProgram,
+    HistoryEnterRuns,
+    HistoryIgnoresBinding,
+    HistoryHandoverEnter,
+    HistoryGrabsPrograms,
+    HistoryListsSecrets,
+    HistoryHidesByStars,
+    HistoryShowsAgents,
+    HistoryStartsInRepository,
+    HistoryRanksMatches,
+    HistoryCountsTwice,
+    HistoryReadsOnDrawThread,
+    HistoryPressesKeys,
+    HistoryDeleteLeavesText,
+    HistoryDeleteOneRun,
     CardSkipped,
     CardAutoChoice,
     CardNotModal,
@@ -727,6 +741,20 @@ impl Faults {
             "task-controls-typed" => Self::TaskControlsTyped,
             "task-typed-before-prompt" => Self::TaskTypedBeforePrompt,
             "agent-text-to-program" => Self::AgentTextToProgram,
+            "history-enter-runs" => Self::HistoryEnterRuns,
+            "history-ignores-binding" => Self::HistoryIgnoresBinding,
+            "history-handover-enter" => Self::HistoryHandoverEnter,
+            "history-grabs-programs" => Self::HistoryGrabsPrograms,
+            "history-lists-secrets" => Self::HistoryListsSecrets,
+            "history-hides-by-stars" => Self::HistoryHidesByStars,
+            "history-shows-agents" => Self::HistoryShowsAgents,
+            "history-starts-in-repository" => Self::HistoryStartsInRepository,
+            "history-ranks-matches" => Self::HistoryRanksMatches,
+            "history-counts-twice" => Self::HistoryCountsTwice,
+            "history-reads-on-draw-thread" => Self::HistoryReadsOnDrawThread,
+            "history-presses-keys" => Self::HistoryPressesKeys,
+            "history-delete-leaves-text" => Self::HistoryDeleteLeavesText,
+            "history-delete-one-run" => Self::HistoryDeleteOneRun,
             "card-skipped" => Self::CardSkipped,
             "card-auto-choice" => Self::CardAutoChoice,
             "card-not-modal" => Self::CardNotModal,
@@ -2210,6 +2238,76 @@ impl Faults {
     /// Enter in Agent or Ask mode sends the text to a program reading a line.
     pub fn agent_text_to_program(self) -> bool {
         self == Self::AgentTextToProgram
+    }
+
+    /// Enter in the history panel runs the command too.
+    pub fn history_enter_runs(self) -> bool {
+        self == Self::HistoryEnterRuns
+    }
+
+    /// Ctrl+R opens the history panel whatever the shell binds it to.
+    pub fn history_ignores_binding(self) -> bool {
+        self == Self::HistoryIgnoresBinding
+    }
+
+    /// A line handed over to the shell's own Ctrl+R is sent with Enter.
+    pub fn history_handover_enter(self) -> bool {
+        self == Self::HistoryHandoverEnter
+    }
+
+    /// Ctrl+R opens the history panel over any program.
+    pub fn history_grabs_programs(self) -> bool {
+        self == Self::HistoryGrabsPrograms
+    }
+
+    /// The history panel lists masked commands.
+    pub fn history_lists_secrets(self) -> bool {
+        self == Self::HistoryListsSecrets
+    }
+
+    /// The history panel hides commands by "****" in their text, not by the masked flag.
+    pub fn history_hides_by_stars(self) -> bool {
+        self == Self::HistoryHidesByStars
+    }
+
+    /// The history panel lists agents' commands from the start.
+    pub fn history_shows_agents(self) -> bool {
+        self == Self::HistoryShowsAgents
+    }
+
+    /// The history panel's first scope is This repository.
+    pub fn history_starts_in_repository(self) -> bool {
+        self == Self::HistoryStartsInRepository
+    }
+
+    /// The history panel lists unbroken matches first.
+    pub fn history_ranks_matches(self) -> bool {
+        self == Self::HistoryRanksMatches
+    }
+
+    /// A run both in the history file and in the server's memory counts twice.
+    pub fn history_counts_twice(self) -> bool {
+        self == Self::HistoryCountsTwice
+    }
+
+    /// The history panel reads the history file while drawing.
+    pub fn history_reads_on_draw_thread(self) -> bool {
+        self == Self::HistoryReadsOnDrawThread
+    }
+
+    /// A command taken from the history panel keeps its control characters.
+    pub fn history_presses_keys(self) -> bool {
+        self == Self::HistoryPressesKeys
+    }
+
+    /// Deleting from the history panel removes rows without overwriting their text.
+    pub fn history_delete_leaves_text(self) -> bool {
+        self == Self::HistoryDeleteLeavesText
+    }
+
+    /// Deleting from the history panel removes only the shown run.
+    pub fn history_delete_one_run(self) -> bool {
+        self == Self::HistoryDeleteOneRun
     }
 
     /// The first-start card never shows.

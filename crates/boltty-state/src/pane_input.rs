@@ -409,6 +409,14 @@ impl PaneInput {
         self.notice = Some(text);
     }
 
+    /// The whole text replaced by `text` (a command taken from the history panel) as one undo step.
+    pub fn replace_text(&mut self, text: &str) {
+        self.popup = None;
+        let end = self.edit.text().len();
+        self.edit.replace(0..end, text);
+        self.edited();
+    }
+
     /// Text from the input method or a paste: line breaks kept, other control characters as spaces.
     pub fn insert_text(&mut self, text: &str) {
         let clean: String = text
@@ -488,6 +496,25 @@ impl PaneInput {
         self.edit = LineEdit::default();
         self.edited();
         Some(text)
+    }
+
+    /// Ctrl+R handed to the shell's own binding: the typed line as typed (a tab as Ctrl+V and a tab, so readline and
+    /// zle take it as text rather than completing), then `end` (Ctrl+R, which runs the shell's binding on that line).
+    /// No Enter: nothing runs. The input is left empty and steps aside until the prompt after `seq`.
+    pub fn hand_over_to_shell(&mut self, seq: u64, end: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for c in self.edit.text().chars().filter(|c| !c.is_control() || *c == '\t') {
+            if c == '\t' {
+                bytes.push(0x16);
+            }
+            let mut buffer = [0; 4];
+            bytes.extend_from_slice(c.encode_utf8(&mut buffer).as_bytes());
+        }
+        bytes.extend_from_slice(end);
+        self.sent_seq = seq;
+        self.edit = LineEdit::default();
+        self.edited();
+        bytes
     }
 
     /// Shift+Tab in a program: the text to hand to it as typed, without Enter, so its own completion and editing take

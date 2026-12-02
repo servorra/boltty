@@ -17,7 +17,11 @@ use std::{
 };
 
 /// `PRAGMA user_version` written by this build. A larger value means a newer Boltty.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
+/// A run of this many '*' in a command saved before the `masked` column existed (schema 1) marks it as masked: the
+/// masker replaces every byte of a secret with '*'. Used only when migrating such a file and when reading one that
+/// has not been migrated yet; newer rows carry the flag the server set when the masker changed the text.
+const OLD_MASK_RUN: &str = "********";
 const DAY_MS: i64 = 86_400_000;
 const RETENTION_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// JSON keys of one row, in order (also the CSV header).
@@ -40,6 +44,8 @@ CREATE TABLE commands (
   cwd TEXT,
   actor TEXT NOT NULL,
   command TEXT,
+  -- 1 when the masker changed the command: it held a secret, so lists of commands leave it out.
+  masked INTEGER NOT NULL DEFAULT 0,
   exit_code INTEGER,
   duration_ms INTEGER,
   complete INTEGER NOT NULL,
@@ -96,6 +102,8 @@ pub struct Record {
     pub cwd: Option<String>,
     pub actor: String,
     pub command: Option<String>,
+    /// The masker changed `command`: it held a secret.
+    pub masked: bool,
     pub exit_code: Option<i32>,
     pub duration_ms: Option<u64>,
     pub complete: bool,
@@ -125,6 +133,19 @@ struct Shared {
     writer: Mutex<Option<JoinHandle<()>>>,
     enabled: AtomicBool,
     cap: AtomicUsize,
+    /// The commands finished while this server runs, masked, whether or not history is saved: the history panel
+    /// lists a window's own commands from here, also with history off. Newest last, at most SESSION_RUNS.
+    session: Mutex<std::collections::VecDeque<SessionRun>>,
+}
+
+/// How many finished commands the server keeps in memory for the history panel.
+const SESSION_RUNS: usize = 10_000;
+
+/// One command finished in a tab of this server, masked, with the tab it ran in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionRun {
+    pub tab_id: String,
+    pub run: SavedRun,
 }
 
 /// The server's handle to the writer thread. Cheap to clone; sends never block.
@@ -141,6 +162,7 @@ impl History {
             writer: Mutex::new(None),
             enabled: AtomicBool::new(settings.enabled && path.is_some()),
             cap: AtomicUsize::new(settings.output_kib as usize * 1024),
+            session: Mutex::new(std::collections::VecDeque::new()),
         });
         let handle = thread::Builder::new().name("boltty-history".into())
             .spawn(move || Writer::new(path, settings, notice).run(receiver))
@@ -159,6 +181,21 @@ impl History {
     }
     pub fn command(&self, record: Record) {
         if self.enabled() { self.send(Message::Command(record)); }
+    }
+    /// Keeps a finished command (already masked) for this server's run, saved or not.
+    pub fn remember(&self, run: SessionRun) {
+        if run.run.command.trim().is_empty() { return; }
+        let mut session = self.0.session.lock().unwrap();
+        if session.len() >= SESSION_RUNS { session.pop_front(); }
+        session.push_back(run);
+    }
+    /// The commands finished in the tabs `tabs` while this server ran, oldest first.
+    pub fn session_runs(&self, tabs: &[String]) -> Vec<SessionRun> {
+        self.0.session.lock().unwrap().iter().filter(|run| tabs.contains(&run.tab_id)).cloned().collect()
+    }
+    /// Forgets every kept run of exactly `command` (the panel deleted it from the file too).
+    pub fn forget(&self, command: &str) {
+        self.0.session.lock().unwrap().retain(|run| run.run.command != command);
     }
     pub fn agent_event(&self, event: AgentEvent) {
         if self.enabled() { self.send(Message::Event(event)); }
@@ -260,9 +297,9 @@ impl Writer {
             for message in messages {
                 match message {
                     Message::Command(r) => {
-                        tx.prepare_cached("INSERT INTO commands (session_id, tab_id, started_at, cwd, actor, command, exit_code,
-                            duration_ms, complete, output, output_truncated) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?
-                            .execute(params![session, r.tab_id, r.started_at, r.cwd, r.actor, r.command, r.exit_code,
+                        tx.prepare_cached("INSERT INTO commands (session_id, tab_id, started_at, cwd, actor, command, masked, exit_code,
+                            duration_ms, complete, output, output_truncated) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?
+                            .execute(params![session, r.tab_id, r.started_at, r.cwd, r.actor, r.command, r.masked, r.exit_code,
                                 r.duration_ms.map(|d| d.min(i64::MAX as u64) as i64), r.complete, r.output, r.output_truncated])?;
                         let id = tx.last_insert_rowid();
                         tx.prepare_cached("UPDATE agent_events SET command_id = ?1
@@ -374,11 +411,25 @@ fn open_writer(path: &Path) -> Result<Opened, String> {
     configure(&connection).map_err(|e| e.to_string())?;
     if version < SCHEMA_VERSION {
         let tx = connection.unchecked_transaction().map_err(|e| e.to_string())?;
-        tx.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+        if version == 0 {
+            tx.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+        } else {
+            migrate(&tx, version).map_err(|e| e.to_string())?;
+        }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
     Ok(Opened::Ready(connection))
+}
+
+/// Brings a file of schema `from` (at least 1) up to SCHEMA_VERSION, inside the caller's transaction.
+fn migrate(connection: &Connection, from: i64) -> rusqlite::Result<()> {
+    if from < 2 {
+        // Rows saved before the flag existed: the only place the run-of-stars rule decides.
+        connection.execute_batch("ALTER TABLE commands ADD COLUMN masked INTEGER NOT NULL DEFAULT 0;")?;
+        connection.execute("UPDATE commands SET masked = 1 WHERE instr(command, ?1) > 0", [OLD_MASK_RUN])?;
+    }
+    Ok(())
 }
 
 fn configure(connection: &Connection) -> rusqlite::Result<()> {
@@ -428,6 +479,55 @@ pub fn recent_commands(path: &Path, limit: usize) -> Result<Vec<String>, String>
     let mut out: Vec<String> = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     out.reverse();
     Ok(out)
+}
+
+/// One saved run of a command, as the history panel lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedRun {
+    pub command: String,
+    pub cwd: Option<String>,
+    /// "you", or the name of the agent that ran it.
+    pub actor: String,
+    pub started_at: i64,
+    pub exit_code: Option<i32>,
+    /// The masker changed the command: it held a secret, and the panel only counts it.
+    pub masked: bool,
+}
+
+/// Every saved run with a command, oldest first, read without writing and never on a drawing thread (the history
+/// panel reads it on a background thread). A missing or empty file reads as no runs. A file of schema 1, which the
+/// server has not migrated yet, gets the masked flag from the run-of-stars rule, as the migration would give it.
+/// A file held by another process's lock answers its error ("database is locked") after `wait`.
+pub fn saved_runs(path: &Path, wait: Duration) -> Result<Vec<SavedRun>, String> {
+    if !path.exists() { return Ok(Vec::new()); }
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| e.to_string())?;
+    connection.busy_timeout(wait).map_err(|e| e.to_string())?;
+    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(|e| e.to_string())?;
+    if version == 0 { return Ok(Vec::new()); }
+    // A newer Boltty's file is read as this build reads its own (never written to); a read that fails says why.
+    let masked = if version >= 2 { "masked".to_owned() } else { format!("instr(command, '{OLD_MASK_RUN}') > 0") };
+    let sql = format!("SELECT command, cwd, actor, started_at, exit_code, {masked} FROM commands
+        WHERE command IS NOT NULL AND command != '' ORDER BY started_at, id");
+    let mut statement = connection.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = statement.query_map([], |row| Ok(SavedRun {
+        command: row.get(0)?,
+        cwd: row.get(1)?,
+        actor: row.get(2)?,
+        started_at: row.get(3)?,
+        exit_code: row.get::<_, Option<i64>>(4)?.and_then(|code| i32::try_from(code).ok()),
+        masked: row.get::<_, i64>(5)? != 0,
+    })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+/// How `Store::delete_command` deletes: every run with its text overwritten, as Boltty does; or, for the history
+/// panel gate's planted faults, every row without overwriting its text, or only the latest run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeleteHow {
+    All,
+    LeavingText,
+    Latest,
 }
 
 /// Direct file access for `boltty history`; no server needed.
@@ -492,6 +592,32 @@ impl Store {
         purge(connection).map_err(|e| e.to_string())?;
         Ok(removed)
     }
+    /// Every saved run of exactly `command`, whatever its folder or actor; returns how many there were. Their text
+    /// is overwritten in the file, its search index and its log, as `delete` does.
+    pub fn delete_command(&self, command: &str, how: DeleteHow) -> Result<usize, String> {
+        let Some(connection) = self.writable()? else { return Ok(0) };
+        if how == DeleteHow::LeavingText {
+            connection.pragma_update(None, "secure_delete", "OFF").map_err(|e| e.to_string())?;
+        }
+        let tx = connection.unchecked_transaction().map_err(|e| e.to_string())?;
+        let sql = if how == DeleteHow::Latest {
+            "DELETE FROM commands WHERE id = (SELECT id FROM commands WHERE command = ?1 ORDER BY started_at DESC, id DESC LIMIT 1)"
+        } else {
+            "DELETE FROM commands WHERE command = ?1"
+        };
+        let removed = tx.execute(sql, [command]).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        if how != DeleteHow::LeavingText {
+            purge(connection).map_err(|e| e.to_string())?;
+        }
+        Ok(removed)
+    }
+    /// How many saved runs of exactly `command` there are, whatever their folder or actor.
+    pub fn count_command(&self, command: &str) -> Result<usize, String> {
+        let Some(connection) = &self.connection else { return Ok(0) };
+        connection.query_row("SELECT count(*) FROM commands WHERE command = ?1", [command], |row| row.get::<_, i64>(0))
+            .map(|n| n.max(0) as usize).map_err(|e| e.to_string())
+    }
     /// Everything, or what started before `before` (Unix ms).
     pub fn clear(&self, before: Option<i64>) -> Result<usize, String> {
         let Some(connection) = self.writable()? else { return Ok(0) };
@@ -515,4 +641,36 @@ fn row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "output": row.get::<_, String>(9)?,
         "output_truncated": row.get::<_, i64>(10)? != 0,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file of schema 1 (no masked column) gets the column on opening for writing, set by the run-of-stars rule
+    /// for the rows it already holds; a reader of an unmigrated file sees the same flags.
+    #[test]
+    fn schema_one_is_migrated_with_masked_flags() {
+        let folder = std::env::temp_dir().join(format!("boltty-history-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("history.sqlite3");
+        let _ = std::fs::remove_file(&path);
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute_batch(SCHEMA).unwrap();
+            old.execute_batch("ALTER TABLE commands DROP COLUMN masked; PRAGMA user_version = 1;").unwrap();
+            old.execute("INSERT INTO sessions (started_at, host, version) VALUES (1, 'h', 'v')", []).unwrap();
+            for (at, command) in [(1, "export T=********"), (2, "ls **/*.rs"), (3, "make")] {
+                old.execute("INSERT INTO commands (session_id, tab_id, started_at, actor, command, complete, output,
+                    output_truncated) VALUES (1, 't', ?1, 'you', ?2, 1, '', 0)", params![at, command]).unwrap();
+            }
+        }
+        let flags = |runs: Vec<SavedRun>| runs.into_iter().map(|run| run.masked).collect::<Vec<_>>();
+        assert_eq!(flags(saved_runs(&path, Duration::from_secs(1)).unwrap()), [true, false, false]);
+        assert!(matches!(open_writer(&path), Ok(Opened::Ready(_))));
+        let version: i64 = Connection::open(&path).unwrap().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(flags(saved_runs(&path, Duration::from_secs(1)).unwrap()), [true, false, false]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

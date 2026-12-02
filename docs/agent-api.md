@@ -143,7 +143,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.45","executable":"64768:1234567"},"row_delta":true,"pane_changes":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.46","executable":"64768:1234567"},"row_delta":true,"pane_changes":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -228,6 +228,8 @@ Request: `{"v":3,"id":"1","op":"focus_set","tab_id":null}` Response: `{"id":"1",
 Request: `{"v":3,"id":"1","op":"window_search","tab_id":"t0","query":"hello","after":null,"backwards":false}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"clipboard_events","tab_id":"t0","write":true,"read":false}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"clipboard_reply","tab_id":"t0","request_id":1,"data":"d29ybGQ="}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"history_runs","tab_ids":["t0"]}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"history_forget","command":"cargo test"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
 | Operation | Successful use / result |
 | --- | --- |
@@ -240,6 +242,8 @@ Request: `{"v":3,"id":"1","op":"clipboard_reply","tab_id":"t0","request_id":1,"d
 | input | Base64 bytes, at most 64 KiB per request; returns {} |
 | resize | rows/cols in 1–1000, product at most 250,000; returns {} |
 | notices | Programs' notifications (OSC 9 and OSC 777) numbered after `after`: `notices` as `{seq, tab_id, title, body}` with title and body masked like the screen, and `last`, the newest number; the newest 64 are kept |
+| history_runs | `tab_ids` (at most 4096): the commands that finished in those terminals while this server ran, masked, oldest first, as `runs` of `{tab_id, command, cwd, actor, started_at, exit_code, masked}`, kept in memory (the newest 10,000) also with history off; and `saving`, whether history is saved. The window's history panel lists its own commands from here |
+| history_forget | `command`: the server forgets every kept run of exactly that command (after the history panel deleted it from the file); returns {} |
 | finished_shells | `tab_ids` of terminals whose process, started by the owner, has exited and been read to the end; the window closes their panes. A process an agent started is never listed, so its result stays readable |
 | reset | The window's Reset terminal: modes off, text kept; `clear: true` is Reset and clear (full reset, screen and history emptied); returns {} |
 | permission_get / permission_set | Read/set allow_agent on one terminal |

@@ -1,0 +1,383 @@
+//! The history panel's list (Ctrl+R): which commands it shows for a search, a scope and its two switches, each
+//! command once with its latest run and how often it ran.
+//!
+//! The runs come from the saved history file and from the server's memory of this window's own commands, both
+//! masked by the server and carrying who ran them. A run in both (a command this window ran while history was
+//! saved) counts once. Commands the masker changed are never listed, only counted. Matching keeps every row in time
+//! order: a row never moves because it matches better.
+use boltty_core::history::SavedRun;
+use std::collections::{HashMap, HashSet};
+
+/// Where the listed runs were made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scope {
+    #[default]
+    Everywhere,
+    /// The pane's repository, its worktrees included.
+    Repository,
+    /// The pane's folder alone.
+    Folder,
+}
+
+impl Scope {
+    /// The scope Alt+S moves to: Everywhere, This repository, This folder, and round again. A pane outside any
+    /// repository skips This repository.
+    pub fn next(self, in_repository: bool) -> Self {
+        match self {
+            Scope::Everywhere if in_repository => Scope::Repository,
+            Scope::Everywhere | Scope::Repository => Scope::Folder,
+            Scope::Folder => Scope::Everywhere,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Scope::Everywhere => "Everywhere",
+            Scope::Repository => "This repository",
+            Scope::Folder => "This folder",
+        }
+    }
+}
+
+/// What the list is asked for.
+#[derive(Clone, Debug, Default)]
+pub struct Query {
+    /// The search field's text: words, each of which must match.
+    pub text: String,
+    pub scope: Scope,
+    /// Alt+F: hide commands whose latest run (in the scope) failed.
+    pub hide_failed: bool,
+    /// Alt+A: list agents' runs too.
+    pub agents: bool,
+    /// The pane's folder.
+    pub folder: Option<String>,
+    /// The pane's repository: the main folder of its repository, the same for every worktree of it.
+    pub repository: Option<String>,
+    /// Planted faults of the history panel gate.
+    pub faults: ListFaults,
+}
+
+/// The history panel gate's planted faults that change the list (the window turns them on from its fault name).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ListFaults {
+    /// Masked commands are listed.
+    pub lists_secrets: bool,
+    /// Commands are hidden by "****" in their text instead of by the masked flag.
+    pub hides_by_stars: bool,
+    /// Commands holding the search unbroken come first.
+    pub ranks_matches: bool,
+}
+
+/// One listed command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// The command as saved (masked by the server; it may hold control characters, shown as marks).
+    pub command: String,
+    /// Its latest run in the scope.
+    pub latest: SavedRun,
+    /// How many runs of it are in the scope.
+    pub count: usize,
+    /// The agent that ran it, when only agents did (listed with Alt+A).
+    pub agent: Option<String>,
+}
+
+/// The list for one query.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+    /// Newest first.
+    pub rows: Vec<Row>,
+    /// Distinct commands in the scope that hold a hidden secret, which are not listed. The search words and Alt+F
+    /// do not change it.
+    pub hidden_secrets: usize,
+}
+
+/// The repository a folder belongs to, as the panel's This repository scope groups runs: the main folder of its
+/// repository, which a worktree shares with it (its `.git` file names its git folder, whose `commondir` leads to the
+/// main repository's `.git`). A submodule is its own repository. None outside any repository and for a folder that
+/// no longer exists.
+pub fn repository_of(folder: &str) -> Option<String> {
+    let top = crate::project::project_of(std::path::Path::new(folder))?;
+    let git = top.join(".git");
+    if git.is_dir() {
+        return Some(top.display().to_string());
+    }
+    let text = std::fs::read_to_string(&git).ok()?;
+    let linked = top.join(text.trim().strip_prefix("gitdir:")?.trim());
+    let common = std::fs::read_to_string(linked.join("commondir"))
+        .map_or_else(|_| linked.clone(), |common| linked.join(common.trim()))
+        .canonicalize()
+        .ok()?;
+    if common.file_name().is_some_and(|name| name == ".git") {
+        return common.parent().map(|main| main.display().to_string());
+    }
+    Some(top.display().to_string())
+}
+
+/// How long ago `at` was at `now` (both Unix ms), as a row shows it: minutes under an hour, hours under a day, then
+/// days; "now" under a minute.
+pub fn ago(now: i64, at: i64) -> String {
+    let minutes = (now - at).max(0) / 60_000;
+    match minutes {
+        0 => "now".into(),
+        1..=59 => format!("{minutes}m"),
+        60..=1439 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
+/// A folder as a row shows it: under the home folder as "~/...", else its whole path; "?" when unknown.
+pub fn folder_shown(folder: Option<&str>, home: Option<&str>) -> String {
+    let Some(folder) = folder else { return "?".into() };
+    match home.filter(|home| !home.is_empty()) {
+        Some(home) if folder == home => "~".into(),
+        Some(home) => folder
+            .strip_prefix(home)
+            .filter(|rest| rest.starts_with('/'))
+            .map_or_else(|| folder.to_owned(), |rest| format!("~{rest}")),
+        None => folder.to_owned(),
+    }
+}
+
+/// The runs of both sources, oldest first, each run once. A run is the same in both when its command, folder,
+/// actor and start time are.
+/// The planted fault `history-counts-twice` (`twice`) keeps both copies.
+pub fn merge(saved: Vec<SavedRun>, window: Vec<SavedRun>, twice: bool) -> Vec<SavedRun> {
+    let key = |run: &SavedRun| (run.command.clone(), run.cwd.clone(), run.actor.clone(), run.started_at);
+    let known: HashSet<_> = saved.iter().map(key).collect();
+    let mut runs = saved;
+    runs.extend(window.into_iter().filter(|run| twice || !known.contains(&key(run))));
+    runs.sort_by_key(|run| run.started_at);
+    runs
+}
+
+/// The command as the input takes it: control characters other than tab and newline left out, so a saved command
+/// can never press keys.
+pub fn input_text(command: &str) -> String {
+    command.chars().filter(|c| !c.is_control() || *c == '\t' || *c == '\n').collect()
+}
+
+/// The command as a row draws it: control characters other than tab and newline shown as marks (the Control
+/// Pictures block, U+2400 to U+2421, and U+FFFD for the C1 controls), so none is drawn raw.
+pub fn shown_text(command: &str) -> String {
+    command
+        .chars()
+        .map(|c| match c {
+            '\t' | '\n' => c,
+            '\u{0}'..='\u{1f}' => char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}'),
+            '\u{7f}' => '\u{2421}',
+            c if c.is_control() => '\u{fffd}',
+            c => c,
+        })
+        .collect()
+}
+
+/// The command on one line, as a row draws it: its lines (control characters as marks) joined by " ⏎ ", each
+/// line's leading and trailing blanks left out.
+pub fn one_line(command: &str) -> String {
+    shown_text(command).split('\n').map(str::trim).collect::<Vec<_>>().join(" \u{23ce} ")
+}
+
+/// Whether every word of `text` is in `command`: its letters in order, others allowed between them. A word with a
+/// capital letter matches case; one without does not.
+pub fn matches(command: &str, text: &str) -> bool {
+    let command = input_text(command);
+    text.split_whitespace().all(|word| {
+        let exact = word.chars().any(char::is_uppercase);
+        let mut letters = command.chars();
+        word.chars().all(|wanted| {
+            letters.any(|c| if exact { c == wanted } else { c.to_lowercase().eq(wanted.to_lowercase()) })
+        })
+    })
+}
+
+/// The list for `query` over `runs` (oldest first). `repository_of` gives a folder's repository (the main folder,
+/// the same for its worktrees), None outside any.
+pub fn list(runs: &[SavedRun], query: &Query, repository_of: &dyn Fn(&str) -> Option<String>) -> Listing {
+    let mut repositories: HashMap<String, Option<String>> = HashMap::new();
+    let mut in_scope = |run: &SavedRun| -> bool {
+        match query.scope {
+            Scope::Everywhere => true,
+            Scope::Folder => query.folder.is_some() && run.cwd == query.folder,
+            Scope::Repository => {
+                let (Some(want), Some(folder)) = (&query.repository, &run.cwd) else { return false };
+                repositories.entry(folder.clone()).or_insert_with(|| repository_of(folder)).as_ref() == Some(want)
+            }
+        }
+    };
+    let mut groups: HashMap<&str, (usize, &SavedRun, bool)> = HashMap::new();
+    let mut secrets: HashSet<&str> = HashSet::new();
+    for run in runs {
+        if !(query.agents || run.actor == "you") || !in_scope(run) {
+            continue;
+        }
+        let secret = if query.faults.hides_by_stars { run.command.contains("****") } else { run.masked };
+        if secret && !query.faults.lists_secrets {
+            secrets.insert(&run.command);
+            continue;
+        }
+        let entry = groups.entry(&run.command).or_insert((0, run, false));
+        entry.0 += 1;
+        if run.started_at >= entry.1.started_at {
+            entry.1 = run;
+        }
+        entry.2 |= run.actor == "you";
+    }
+    let mut rows: Vec<Row> = groups
+        .into_iter()
+        .filter(|(_, (_, latest, _))| !(query.hide_failed && latest.exit_code.is_some_and(|code| code != 0)))
+        .filter(|(command, _)| matches(command, &query.text))
+        .map(|(command, (count, latest, by_you))| Row {
+            command: command.to_owned(),
+            latest: latest.clone(),
+            count,
+            agent: (!by_you).then(|| latest.actor.clone()),
+        })
+        .collect();
+    rows.sort_by(|a, b| b.latest.started_at.cmp(&a.latest.started_at).then_with(|| a.command.cmp(&b.command)));
+    if query.faults.ranks_matches {
+        let needle = query.text.trim().to_lowercase();
+        rows.sort_by_key(|row| !row.command.to_lowercase().contains(&needle));
+    }
+    Listing { rows, hidden_secrets: secrets.len() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: i64 = 60_000;
+    const NOW: i64 = 1_000_000_000_000;
+
+    fn run(command: &str, folder: &str, ago: i64, exit: i32, actor: &str, masked: bool) -> SavedRun {
+        SavedRun {
+            command: command.into(),
+            cwd: Some(folder.into()),
+            actor: actor.into(),
+            started_at: NOW - ago,
+            exit_code: Some(exit),
+            masked,
+        }
+    }
+
+    /// The history panel gate's fixture rows h1 to h15.
+    fn fixture() -> Vec<SavedRun> {
+        let test = "cargo test -p boltty-state";
+        let mut runs = vec![
+            run("grep Cargo.toml", "/R", 3 * 1440 * MIN, 0, "you", false),
+            run("journalctl --user -n 200", "/O", 2 * 1440 * MIN, 0, "you", false),
+            run("cargo tree -i gix", "/R", 1440 * MIN, 0, "you", false),
+            run("cargo watch -x check", "/R/sub", 300 * MIN, 130, "you", false),
+            run("cargo build --release", "/W", 180 * MIN, 0, "you", false),
+            run(test, "/R", 120 * MIN, 0, "you", false),
+            run("python3 gate-controls.py", "/R", 90 * MIN, 1, "you", false),
+            run("for f in *.json; do\n  jq . \"$f\"\ndone", "/R", 60 * MIN, 0, "you", false),
+            run(test, "/O", 30 * MIN, 0, "you", false),
+            run(test, "/R", 20 * MIN, 0, "Claude Code", false),
+            run("cargo clippy --release", "/R", 11 * MIN, 0, "Claude Code", false),
+            run("export API_TOKEN=********************", "/R", 10 * MIN, 0, "you", true),
+            run("curl -H 'Authorization: Bearer ****************' localhost", "/O", 6 * MIN, 0, "you", true),
+            run("git status --short", "/R", 4 * MIN, 0, "you", false),
+            run(test, "/R", 2 * MIN, 101, "you", false),
+        ];
+        runs.sort_by_key(|run| run.started_at);
+        runs
+    }
+
+    fn repository_of(folder: &str) -> Option<String> {
+        (folder == "/W" || folder == "/R" || folder.starts_with("/R/")).then(|| "/R".into())
+    }
+
+    fn names(query: &Query) -> (Vec<String>, usize) {
+        let listing = list(&fixture(), query, &repository_of);
+        let rows = listing
+            .rows
+            .iter()
+            .map(|row| {
+                let word = row.command.split_whitespace().nth(1).unwrap_or("").trim_end_matches(';');
+                let name = if row.command.starts_with("cargo") { word } else { row.command.split(' ').next().unwrap() };
+                format!("{name}{}", if row.count > 1 { format!(" x{}", row.count) } else { String::new() })
+            })
+            .collect();
+        (rows, listing.hidden_secrets)
+    }
+
+    fn query(text: &str) -> Query {
+        Query { text: text.into(), folder: Some("/R".into()), repository: Some("/R".into()), ..Query::default() }
+    }
+
+    #[test]
+    fn hp1_cargo_everywhere_hides_secrets_and_agents() {
+        assert_eq!(names(&query("cargo")), (vec!["test x3".into(), "build".into(), "watch".into(), "tree".into(), "grep".into()], 2));
+    }
+
+    #[test]
+    fn hp2_empty_search_lists_nine() {
+        let (rows, _) = names(&query(""));
+        assert_eq!(rows, ["test x3", "git", "for", "python3", "build", "watch", "tree", "journalctl", "grep"]);
+    }
+
+    #[test]
+    fn hp3_words_case_and_letters_between() {
+        assert_eq!(names(&query("Cargo")).0, ["grep"]);
+        assert_eq!(names(&query("gix cargo")).0, ["tree"]);
+        assert_eq!(names(&query("crgbd")).0, ["build"]);
+        assert_eq!(names(&query("ct")).0, ["test x3", "python3", "watch", "tree", "journalctl", "grep"]);
+    }
+
+    #[test]
+    fn hp5_scopes() {
+        let mut q = query("cargo");
+        q.scope = Scope::Repository;
+        assert_eq!(names(&q).0, ["test x2", "build", "watch", "tree", "grep"]);
+        q.scope = Scope::Folder;
+        assert_eq!(names(&q).0, ["test x2", "tree", "grep"]);
+        let mut outside = query("cargo");
+        outside.folder = Some("/O".into());
+        outside.repository = None;
+        outside.scope = Scope::Folder;
+        let listing = list(&fixture(), &outside, &repository_of);
+        assert_eq!(listing.rows.len(), 1);
+        assert_eq!((listing.rows[0].count, listing.rows[0].latest.exit_code), (1, Some(0)));
+        assert_eq!(Scope::Everywhere.next(true), Scope::Repository);
+        assert_eq!(Scope::Repository.next(true), Scope::Folder);
+        assert_eq!(Scope::Folder.next(true), Scope::Everywhere);
+        assert_eq!(Scope::Everywhere.next(false), Scope::Folder);
+    }
+
+    #[test]
+    fn hp6_failed_and_agents() {
+        let mut q = query("cargo");
+        q.hide_failed = true;
+        assert_eq!(names(&q).0, ["build", "tree", "grep"]);
+        let mut q = query("cargo");
+        q.agents = true;
+        let listing = list(&fixture(), &q, &repository_of);
+        let clippy = listing.rows.iter().find(|row| row.command.contains("clippy")).unwrap();
+        assert_eq!(clippy.agent.as_deref(), Some("Claude Code"));
+        assert_eq!(listing.rows[0].count, 4);
+        assert_eq!(listing.rows[0].agent, None);
+    }
+
+    #[test]
+    fn hw1_a_run_in_both_sources_counts_once() {
+        let saved = vec![run("make", "/R", 5 * MIN, 0, "you", false)];
+        let window = vec![run("make", "/R", 5 * MIN, 0, "you", false), run("make", "/R", MIN, 0, "you", false)];
+        let runs = merge(saved, window, false);
+        assert_eq!(list(&runs, &query("make"), &repository_of).rows[0].count, 2);
+    }
+
+    #[test]
+    fn ago_and_folders_as_rows_show_them() {
+        assert_eq!(ago(NOW, NOW - 2 * MIN), "2m");
+        assert_eq!(ago(NOW, NOW - 300 * MIN), "5h");
+        assert_eq!(ago(NOW, NOW - 3 * 1440 * MIN), "3d");
+        assert_eq!(folder_shown(Some("/home/u/R"), Some("/home/u")), "~/R");
+        assert_eq!(folder_shown(Some("/home/uR"), Some("/home/u")), "/home/uR");
+    }
+
+    #[test]
+    fn hc_controls_never_reach_the_input() {
+        let hostile = "echo A\u{1b}[201~\u{3}\rtouch PWNED\u{7f}\u{9b}31m\u{8}B";
+        assert_eq!(input_text(hostile), "echo A[201~touch PWNED31mB");
+        assert!(!shown_text(hostile).chars().any(|c| c.is_control()));
+    }
+}

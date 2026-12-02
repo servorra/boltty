@@ -3,7 +3,9 @@
 # loads bash-completion on Arch), then adds OSC 133 prompt marks (A, B before the
 # command, C as it starts, D;status after it) and OSC 7 folder reports. With the window's
 # command input in editor mode the prompt prints only the marks; in classic mode the
-# user's own PS1 is printed between them. Nothing here forks at a prompt.
+# user's own PS1 is printed between them. The A mark also says whether Ctrl+R still runs readline's
+# reverse-search-history (ctrl_r=default) or something else the user or a tool bound to it (ctrl_r=bound): the window
+# then hands Ctrl+R to the shell instead of opening its own history panel. Nothing here forks at a prompt.
 #
 # A bash started inside a pane (a nested shell) gets the marks too when ~/.bashrc holds
 #   [ -n "$BOLTTY_SHELL_DIR" ] && . "$BOLTTY_SHELL_DIR/boltty.bash"
@@ -48,10 +50,19 @@ __boltty_prompt() {
     local s=$?
     # The user (or a prompt theme) changed PS1 since the last prompt: keep theirs.
     [[ $PS1 != "${__boltty_ps1-}" ]] && __boltty_user_ps1=$PS1
+    # `bind -q` names every key sequence that runs the function; its output goes through a file, as capturing it
+    # would fork.
+    local keys=$BOLTTY_SHELL_DIR/keys-$BOLTTY_TAB line= ctrl_r=bound
+    if bind -q reverse-search-history >"$keys" 2>/dev/null; then IFS= read -r line <"$keys"; fi
+    [[ $line == *'"\C-r"'* ]] && ctrl_r=default
+    # Each prompt gets its own number (this shell's PID and a count), so a prompt readline draws again after a
+    # `bind -x` reads as the same prompt, not a new one.
+    (( ++__boltty_prompt_n ))
+    local marks="redraw=1;ctrl_r=$ctrl_r;n=$$.$__boltty_prompt_n"
     if [[ -e $BOLTTY_SHELL_DIR/mode-$BOLTTY_TAB ]]; then
-        __boltty_ps1='\[\e]133;A;redraw=1\a\e]133;B\a\]'
+        __boltty_ps1='\[\e]133;A;'"$marks"'\a\e]133;B\a\]'
     else
-        __boltty_ps1='\[\e]133;A;redraw=1\a\]'"${__boltty_user_ps1-}"'\[\e]133;B\a\]'
+        __boltty_ps1='\[\e]133;A;'"$marks"'\a\]'"${__boltty_user_ps1-}"'\[\e]133;B\a\]'
     fi
     PS1=$__boltty_ps1
     [[ ${PROMPT_COMMAND[0]} == __boltty_precmd ]] || PROMPT_COMMAND=(__boltty_precmd "${PROMPT_COMMAND[@]}")

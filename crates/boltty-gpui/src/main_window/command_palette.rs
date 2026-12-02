@@ -57,6 +57,7 @@ fn icon_of(command: &Command) -> Icon {
         Command::OpenSettings => Icon::Settings,
         Command::About => Icon::Agent,
         Command::ResumeAgents => Icon::Shield,
+        Command::SearchHistory => Icon::Search,
         Command::GoToTab(_) | Command::Run(_) => Icon::Terminal,
         Command::Action(action) => match action {
             Action::FindInScrollback => Icon::Search,
@@ -278,6 +279,16 @@ impl MainWindow {
             Command::OpenSettings => self.open_settings_from_palette(window, cx),
             Command::About => self.open_about(window, cx),
             Command::ResumeAgents => self.resume_agents(cx),
+            Command::SearchHistory => {
+                if let Some(pane) = pane {
+                    let query = self
+                        .panes
+                        .get(&pane)
+                        .map(|(entity, _)| entity.read(cx).history_query())
+                        .unwrap_or_default();
+                    self.open_history_panel(&pane, query, window, cx);
+                }
+            }
             Command::GoToTab(tab) => self.act(window, cx, move |this, _, _| this.select_tab(tab)),
             Command::Run(text) => self.act(window, cx, move |this, _, _| {
                 let pane = pane.ok_or("no pane had the keyboard to run the command in")?;

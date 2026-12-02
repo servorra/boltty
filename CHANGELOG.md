@@ -109,6 +109,12 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- A history panel: Ctrl+R at a shell prompt searches the commands run before (every word must match, newest at
+  the bottom), with the folder, exit code and how often each ran; Alt+S changes the scope (everywhere, this
+  repository, this folder), Alt+F hides failed commands, Alt+A adds the commands agents ran. Enter puts the command
+  in the input, Ctrl+Enter runs it, Shift+Delete twice deletes every saved run of it. Commands that held a secret
+  are never listed. A shell whose Ctrl+R is bound to something else (fzf, atuin) keeps it, in bash, zsh and fish;
+  the palette's Search history always opens the panel. Setting: Ctrl+R in Settings > Terminal.
 - Choosing a project in the project switcher (Ctrl+Alt+P) opens its header in the side tabs; the other projects stay
   as they were.
 - The side tabs are a tree with Git graph lines (the approved hierarchy mockup): every project has a header that

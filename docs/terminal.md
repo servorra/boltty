@@ -180,6 +180,30 @@ prompt. Refused, with the reason under the input and the task kept: a task that 
 read it as an option), a shell whose quoting Boltty does not know, and Enter in Agent or Ask mode while a program
 (python, `read`, a nested shell) reads the line: the text never goes to that program.
 
+### History panel
+
+Ctrl+R in the input at a shell prompt opens the history panel: a search over the commands run before, newest at
+the bottom beside the field, the input's text as the first search. Every word must be in the command, its letters
+in order with others allowed between them; a word with a capital letter matches case; matches are listed by time
+alone. Each command shows once with its latest run (exit code, folder, how long ago) and how many times it ran in
+the scope; the line under the list shows the whole command and where it last ran. Up (or Ctrl+R) goes older, Down
+newer. Alt+S moves the scope (Everywhere, This repository with its worktrees, This folder), Alt+F hides commands
+whose last run failed, Alt+A adds the commands agents ran, marked with the agent's name; all three are kept while
+the window is open. Enter puts the command in the input as one undo step, Ctrl+Enter also runs it; a double click
+is Enter. Control characters other than tab and newline are shown as marks and never reach the input. Shift+Delete
+asks, and Shift+Delete again deletes every saved run of the command, its text overwritten in the file.
+
+The list comes from the [saved history](history.md) and from what this window ran, read off the drawing thread.
+Commands that held a secret are left out and counted. With `"history": false` only this window's commands are
+listed. The palette's "Search history" opens the panel whatever the shell binds Ctrl+R to; with the classic input a
+taken command is pasted at the prompt without Enter.
+
+Which Ctrl+R (`history_ctrl_r`): Boltty's shell scripts for bash, zsh and fish say at each prompt whether Ctrl+R
+still runs the shell's own history search (fish's history pager in fish). When it is bound to something else (fzf,
+atuin, a `bind -x`, a fish `bind`), or the shell does not say, the typed line is handed to the shell without Enter, followed by Ctrl+R, and the input steps aside
+until the next prompt. Text of several lines cannot be handed over, so for it the panel opens. Over a running
+program, python or psql included, Ctrl+R goes to the program with the typed line.
+
 Ask (Ctrl+Shift+K, or the switch's third segment) makes the input a question for a model of your own, set up in
 Settings > AI help ([config](config.md#ai-help)); a chip at the left of the switch names the model that answers
 (a click takes the next one). Enter asks, and "Working out a command" shows until the answer comes; Esc stops it and
@@ -279,7 +303,10 @@ of that left a broken copy of the prompt behind at every width change. bash's re
 prompt line again after a resize, from the start of the row the cursor is on, so Boltty's bash marks say
 `133;A;redraw=1`: on a resize at such a prompt Boltty empties the prompt's line and puts the cursor at its
 start before reflowing, and readline draws one clean prompt there. A prompt mark at column 0 always starts
-a line of its own, also after fish's padding of output that ended without a line break.
+a line of its own, also after fish's padding of output that ended without a line break. The bash and zsh marks
+also carry `ctrl_r=default` or `ctrl_r=bound` (whether Ctrl+R still runs the shell's own history search, read
+without a fork) and `n=PID.COUNT`, a number for each prompt: a prompt readline or zle draws again (after a
+`bind -x` or a widget) keeps its number and is not counted as a new prompt.
 
 ## Closing
 

@@ -1,5 +1,6 @@
 //! The shell integration Boltty ships for bash and zsh: OSC 133 prompt marks (A, B, C, D) and
-//! OSC 7 folder reports, so blocks and the window's command input work without user setup.
+//! OSC 7 folder reports, so blocks and the window's command input work without user setup. fish
+//! writes its own marks; for it Boltty adds only what the command input needs to know of Ctrl+R.
 //! The user's own rc file is read first. In the command input's editor mode the shell's own
 //! prompt is not printed (the block meta line replaces it); in classic mode it is, marks only.
 //! The mode is a file per pane the shell tests at every prompt, so a change applies at the next one.
@@ -16,6 +17,7 @@ const BASH: &str = include_str!("shell/boltty.bash");
 const ZSH: &str = include_str!("shell/boltty.zsh");
 const ZSHENV: &str = include_str!("shell/zshenv");
 const ZSHRC: &str = include_str!("shell/zshrc");
+const FISH: &str = include_str!("shell/boltty.fish");
 
 static EDITOR: AtomicBool = AtomicBool::new(true);
 static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -103,7 +105,13 @@ fn install(dir: &Path) -> std::io::Result<()> {
     for path in [dir.to_owned(), dir.join("zsh")] {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
     }
-    for (name, text) in [("boltty.bash", BASH), ("boltty.zsh", ZSH), ("zsh/.zshenv", ZSHENV), ("zsh/.zshrc", ZSHRC)] {
+    for (name, text) in [
+        ("boltty.bash", BASH),
+        ("boltty.zsh", ZSH),
+        ("boltty.fish", FISH),
+        ("zsh/.zshenv", ZSHENV),
+        ("zsh/.zshrc", ZSHRC),
+    ] {
         let path = dir.join(name);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
             let tmp = dir.join(format!(".{}.{}", name.replace('/', "_"), std::process::id()));
@@ -140,6 +148,13 @@ pub(crate) fn integrate(argv: &[String], tab_id: &str) -> Option<Integration> {
             }
             env.push(("ZDOTDIR".into(), format!("{dir_text}/zsh")));
             vec![shell.clone(), "-i".into()]
+        }
+        // After the user's config files, so a Ctrl+R binding of theirs is already there at the first prompt.
+        // The planted fault `history-fish-unreported` leaves fish without it, so it never says its Ctrl+R is fish's own.
+        "fish" if crate::faults::planted("history-fish-unreported") => return None,
+        "fish" => {
+            let script = crate::shell_quote::quote(crate::shell_quote::Rules::Fish, &format!("{dir_text}/boltty.fish"));
+            vec![shell.clone(), "--init-command".into(), format!("source {script}")]
         }
         _ => return None,
     };

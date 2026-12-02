@@ -208,6 +208,8 @@ pub enum PaneEvent {
     Review,
     /// Ctrl+click on a `path:line` in the output: open that file there.
     OpenPath(boltty_state::path_link::PathLink),
+    /// Ctrl+R in the input's Shell mode at a prompt: the history panel, searching for `query` (the input's text).
+    HistoryPanel { query: String },
 }
 
 impl EventEmitter<PaneEvent> for TerminalPane {}
@@ -640,6 +642,9 @@ impl TerminalPane {
                 self.scroll_history(scroll, cx);
             }
             cx.stop_propagation();
+            return;
+        }
+        if self.history_grab(keystroke, cx) {
             return;
         }
         if self.input_takes_keys() {

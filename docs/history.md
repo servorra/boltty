@@ -15,7 +15,10 @@ shell's end marker, a new prompt, or the shell exiting). When the server stops, 
 commands are saved as interrupted (no exit code, no duration).
 
 - **Secrets never reach the disk.** Commands and output are stored as the strict
-  masking policy shows them: each secret becomes stars of the same length.
+  masking policy shows them: each secret becomes stars of the same length. The column
+  `masked` is 1 for a command the masker changed; the history panel leaves those out.
+  A file from before the column existed gets it on first opening, set where the command
+  holds eight or more stars in a row.
 - **Who ran it:** `you` for lines you typed, or the agent's `client_name` (from its v4
   hello) when the agent's paste or key submitted the line.
 - **Agent actions:** the table `agent_events` keeps each acting agent request (paste,
