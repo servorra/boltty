@@ -159,6 +159,9 @@ pub fn run_server(socket: &Path) -> Result<(), String> {
     run_server_configured(socket, None, crate::config::StartupOverrides::default())
 }
 pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: crate::config::StartupOverrides) -> Result<(), String> {
+    // Before anything is created or bound: a /proc of another pid namespace makes every owner check read the wrong
+    // processes, so such a server does not start.
+    platform::check_proc_namespace()?;
     let mut config = crate::config::Config::load(config_path)?;
     flags.apply(&mut config);
     let settings_path = config_path.map(Path::to_owned).or_else(crate::platform::settings_path);

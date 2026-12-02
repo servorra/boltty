@@ -161,6 +161,11 @@ fn serve_inner(
                 thread::sleep(Duration::from_millis(10))
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            // A peer the server refuses (another user, or a process outside its pid namespace that it cannot see)
+            // is dropped; the server goes on serving the others.
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied && !boltty_core::faults::refused_peer_ends_server() => {
+                continue
+            }
             Err(err) => break Err(err),
         }
     };

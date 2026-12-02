@@ -396,7 +396,14 @@ impl LocalListener {
         if result < 0 {
             return Err(io::Error::last_os_error());
         }
-        if len as usize != std::mem::size_of_val(&cred) || cred.uid != uid() || cred.pid < 1 {
+        // A pid of 0 is a peer outside this server's pid namespace: the kernel cannot name it here, so the server
+        // cannot tell whether it comes from a pane, and shuts it out.
+        // The caller drops this connection and goes on serving: a peer that cannot be named is never a reason to stop.
+        let unseen_trusted = cred.pid == 0 && crate::faults::pidns_unseen_peer_trusted();
+        if len as usize != std::mem::size_of_val(&cred)
+            || cred.uid != uid()
+            || (cred.pid < 1 && !unseen_trusted)
+        {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "peer UID differs",
@@ -1222,7 +1229,14 @@ fn process_identity(pid: i32) -> io::Result<ProcessIdentity> {
         session: number(3)?,
         start,
     };
-    if identity.group < 1 || identity.session < 1 {
+    // A group or session of 0 is real: the process's leader is outside the reader's pid namespace, so the kernel
+    // cannot number it here. It is no pane's (a pane's shell has a session of its own in the server's namespace), and
+    // it matches no pane root, since a root's pid is never 0.
+    let zero_valid = !crate::faults::pidns_zero_refused();
+    if identity.group < 0
+        || identity.session < 0
+        || (!zero_valid && (identity.group < 1 || identity.session < 1))
+    {
         return Err(invalid());
     }
     Ok(identity)
@@ -1238,7 +1252,13 @@ pub struct AgentPeer {
 
 pub fn agent_peer(stream: &LocalStream) -> io::Result<AgentPeer> {
     let invalid = || io::Error::other("peer ancestry unavailable or changed");
-    let peer = stream.1.ok_or_else(invalid)?;
+    let Some(peer) = stream.1 else {
+        if crate::faults::pidns_unseen_peer_trusted() {
+            // The planted fault: a peer the server cannot see is let through with no ancestry at all.
+            return Ok(AgentPeer { pid: 0, ancestry: Vec::new(), terminal_roots: Vec::new() });
+        }
+        return Err(invalid());
+    };
     if process_identity(peer.pid).ok() != Some(peer) {
         return Err(invalid());
     }
@@ -1284,6 +1304,28 @@ pub fn agent_peer(stream: &LocalStream) -> io::Result<AgentPeer> {
         pid = current.parent;
     }
     Err(invalid())
+}
+
+/// Fails when this process's /proc belongs to another pid namespace: /proc/self/stat then names a pid that is not
+/// the one `getpid` returns, so every walk of a peer's parents would read the wrong processes and the owner rules
+/// could not be trusted. A server in a new pid namespace needs its own /proc (`unshare --pid --fork --mount-proc`).
+pub fn check_proc_namespace() -> Result<(), String> {
+    if crate::faults::pidns_foreign_proc() {
+        return Ok(());
+    }
+    let own = std::process::id();
+    let seen = fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|text| text.split_once(' ').and_then(|(pid, _)| pid.parse::<u32>().ok()));
+    match seen {
+        Some(pid) if pid == own => Ok(()),
+        _ => Err(format!(
+            "this process's /proc belongs to another pid namespace (it names process {} where this one is {own}); \
+             mount a /proc of this namespace, for example by starting the namespace with `unshare --pid --fork \
+             --mount-proc`",
+            seen.map_or_else(|| "none".to_owned(), |pid| pid.to_string())
+        )),
+    }
 }
 
 /// How often the session server looks for adopted processes that have ended.
@@ -1389,6 +1431,11 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
     {
         return Err(io::Error::last_os_error());
     }
+    if cred.pid == 0 && len as usize == std::mem::size_of_val(&cred) && cred.uid == uid()
+        && crate::faults::pidns_unseen_peer_trusted()
+    {
+        return Ok(true);
+    }
     if len as usize != std::mem::size_of_val(&cred) || cred.uid != uid() || cred.pid < 1 {
         return Ok(false);
     }
@@ -1411,6 +1458,9 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
             Ok(p) => p,
             Err(_) => return Ok(false),
         };
+        if current.session == 0 && crate::faults::pidns_zero_ends_walk() {
+            return Ok(true);
+        }
         if current.pid == server.pid || chain.iter().any(|p| p.pid == pid) {
             return Ok(false);
         }

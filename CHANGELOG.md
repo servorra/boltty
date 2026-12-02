@@ -6,6 +6,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- A connection the session server refuses (another user's, or a process outside its pid namespace) is dropped and
+  the server keeps serving; before, it ended the server and every shell it held.
+- Boltty works inside a new pid namespace (a container, or `unshare --pid --fork --mount-proc`): a process whose
+  session started outside it is no longer refused, a peer the server cannot see is shut out, and a server whose
+  /proc belongs to another namespace refuses to start and says how to fix it.
 - The session server no longer burns CPU with many panes open. Checking whether a pane's program waits for input
   read every process on the machine, many times a second for every pane; it now looks only at the pane's own
   programs and keeps the answer until something in the pane changes. Panes without an agent no longer poll for one,

@@ -122,6 +122,13 @@ for itself, so exit codes stay exact. When the server ends, its adopted processe
 live on. Missing, inconsistent or unprovable ancestry fails closed. Check at accept and again at authentication;
 an agent classification is sticky for the connection.
 
+In a new pid namespace (for example a container or `unshare --pid --fork --mount-proc`) a process whose session leader
+is outside the namespace reads process group 0 and session 0 in /proc. That is valid: it is no pane's (a pane's shell
+has a session of its own in the server's namespace) and matches no pane root, so the walk goes on to its parent. A peer
+whose SO_PEERCRED pid is 0, one the server cannot see, is shut out, since it cannot be told from a pane's program. A
+server whose /proc belongs to another pid namespace (its `/proc/self/stat` names a pid other than its own) refuses to
+start and names `/proc` and `--mount-proc`, because every walk would read the wrong processes.
+
 OWNER requires BOTH a client outside all of this server's terminal ancestry and
 a valid capability. Desktop-launched GUI clients and sshd-launched remote bridges
 can satisfy both. `boltty --stdio` launched inside a tab must instead bridge as

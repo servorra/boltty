@@ -86,6 +86,35 @@ pub(crate) fn owner_escape_no_reap() -> bool {
     planted("owner-escape-no-reap")
 }
 
+/// A process group or session of 0 in /proc/<pid>/stat is invalid, as before pid namespaces were supported: such a
+/// process (its session leader is outside the reader's pid namespace) is unknown, so nothing in that namespace works.
+pub(crate) fn pidns_zero_refused() -> bool {
+    planted("pidns-zero-refused")
+}
+
+/// The owner walk takes the first process whose session reads 0 as the end of a trusted chain, checked before the
+/// server and pane-root checks, so a program that leaves its pane inside a pid namespace passes as the owner.
+pub(crate) fn pidns_zero_ends_walk() -> bool {
+    planted("pidns-zero-ends-walk")
+}
+
+/// A peer whose SO_PEERCRED pid is 0 (a process this server cannot see) is accepted and owner-eligible without a
+/// walk.
+pub(crate) fn pidns_unseen_peer_trusted() -> bool {
+    planted("pidns-unseen-peer-trusted")
+}
+
+/// The server starts with a /proc that belongs to another pid namespace, without checking it.
+pub fn pidns_foreign_proc() -> bool {
+    planted("pidns-foreign-proc")
+}
+
+/// A connection the server refuses (a peer of another user, or one outside its pid namespace) ends the server, as it
+/// did before the accept loop dropped such peers and went on.
+pub fn refused_peer_ends_server() -> bool {
+    planted("refused-peer-ends-server")
+}
+
 /// The shell integration's scripts folder is installed, and other versions' folders cleaned up, for any program a
 /// tab starts as a one-word argv, as before, not only for a lone bash or zsh.
 pub(crate) fn shell_dir_any_program() -> bool {

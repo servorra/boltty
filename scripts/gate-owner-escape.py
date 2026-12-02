@@ -7,7 +7,7 @@ The binary is boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/bol
 control-faults feature), copied first into a folder of its own under the gates' temp folder. The gate takes the
 window-gate lock, <tmp>/boltty-gate.lock (BOLTTY_GATE_LOCK, else in BOLTTY_GATE_TMP or TMPDIR), unless
 BOLTTY_GATE_LOCK_HELD=1 says the caller holds it. Run it through a short TMPDIR: the sockets are made in its work
-folder. It needs setsid, nohup, bash and tmux; a missing one fails its check.
+folder. It needs setsid, nohup, bash and tmux, and for O10 passwordless sudo; a missing one fails its check.
 
 It starts one session server of its own (`--server --socket`, its own HOME and XDG folders, no window). Every client
 reads the owner token beside that socket, as any program of the same user can, asks to authenticate (v3 `auth`), then
@@ -31,6 +31,11 @@ Expected results, fixed before the fix:
                     exit_code 7; 2 s after the last detached process ended, the server has no zombie child.
   O9 shutdown       with a detached sleeper alive, closing the last tab ends the server within 5 s, and the sleeper
                     stays alive.
+  O10 other-user    a client running as another user (root, through `sudo -n`) connects and sends v3 hello: nothing
+                    answers it (the connection is closed or the reply is not ok), and afterwards the server still runs
+                    and answers this gate's hello within 2 s: a refused connection never ends the session (added
+                    2026-12-02; dev.50 ended with "session server failed: peer UID differs"). It runs before O9.
+                    Without passwordless sudo it FAILs: the check cannot be made.
 
 So that no check passes without testing anything: in O3 to O7 the pane's program is not among the client's parents
 when it connects, and in O3, O4, O6 and O7 the client has also left the pane's session and process group; in O2 the
@@ -41,6 +46,9 @@ Faults (planted through BOLTTY_CONTROL_FAULT):
   owner-escape-setsid    the server does not adopt the orphans of its panes, as before the fix.
                          Expected: FAIL exactly O3 O4 O6 O7. O5 and O9 guard what that check already does right.
   owner-escape-no-reap   the server adopts orphans and never reaps them. Expected: FAIL exactly O8.
+  refused-peer-ends-server  a connection that accept refuses (another user, a peer the server cannot see) ends the
+                         server, as before the fix. Expected: FAIL exactly O9 O10 (O9 runs after O10
+                         and finds no server; measured on dev.50), and NS7 in gate-pid-namespace.py.
 
 What this gate cannot cover: the owner rule looks at a client's parents, so it guards against programs that come from
 a pane. It is not a sandbox against code that runs as the same user. A process that another service starts on an
@@ -78,7 +86,7 @@ from boltty_gate_app import (
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = str(Path(__file__).resolve())
-FAULTS = ("owner-escape-setsid", "owner-escape-no-reap")
+FAULTS = ("owner-escape-setsid", "owner-escape-no-reap", "refused-peer-ends-server")
 NAMES = {
     "O1": "outside",
     "O2": "pane-child",
@@ -89,6 +97,7 @@ NAMES = {
     "O7": "closed-tab",
     "O8": "reaping",
     "O9": "shutdown",
+    "O10": "other-user",
 }
 ORPHANS = 100
 PANE_COMMANDS = 20
@@ -450,6 +459,37 @@ def pane_case(server: Server, how: str) -> list[str]:
     return rights_problems(found, owner=False)
 
 
+def other_user_check(server: Server) -> list[str]:
+    """O10: a client of another user is shut out, and the server goes on serving."""
+    if subprocess.run(["sudo", "-n", "true"], check=False, capture_output=True, timeout=10).returncode != 0:
+        return ["the check cannot be made: no passwordless sudo for a client of another user"]
+    code = (
+        "import json, socket, sys\n"
+        "s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])\n"
+        's.sendall(b\'{"v":3,"id":"1","op":"hello"}\\n\')\n'
+        "line = s.makefile('rb').readline()\n"
+        "print('ok' if line and json.loads(line).get('ok') else 'refused')\n"
+    )
+    done = subprocess.run(
+        ["sudo", "-n", sys.executable, "-I", "-c", code, server.path],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    if "Errno 13" in done.stderr:
+        return [f"the check cannot be made: root could not reach the socket: {done.stderr.strip()[-160:]!r}"]
+    problems = ["the other user's hello was answered"] if done.stdout.strip() == "ok" else []
+    time.sleep(0.5)
+    if server.process.poll() is not None:
+        return [*problems, f"the server ended (status {server.process.returncode}) after the other user's connection"]
+    try:
+        until(lambda: Connection(server.path).ask(3, "hello").get("ok"), "hello after the other user", 2)
+    except (Fail, OSError, ValueError) as problem:
+        problems.append(f"the server no longer answers: {problem!r}")
+    return problems
+
+
 def outside_check(server: Server) -> list[str]:
     """O1: this process is outside every pane."""
     return rights_problems(probe_rights(server.path), owner=True)
@@ -518,6 +558,7 @@ def run_checks(app: Path, fault: str | None, keep: bool) -> None:
         "O6": lambda s: pane_case(s, "tmux"),
         "O7": lambda s: pane_case(s, "closed-tab"),
         "O8": reaping_check,
+        "O10": other_user_check,
         "O9": shutdown_check,  # last: it ends the server
     }
     try:
