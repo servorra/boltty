@@ -295,7 +295,7 @@ impl MainWindow {
     }
 
     /// One terminal row's height in logical pixels, as the grid draws it.
-    fn line_height(&self) -> f32 {
+    pub(super) fn line_height(&self) -> f32 {
         self.text.size * self.text.line_height
     }
 
@@ -323,6 +323,8 @@ impl MainWindow {
         // The fact chips give way to the controls: a long folder or branch is cut with an ellipsis, so the agent
         // access switch and the Shell | Agent switch always stay inside the pane.
         let shrink = !self.kit.record().faults().chips_overflow();
+        // A closed compose box's draft, first, so it never gives way.
+        row = row.children(self.compose_chip(id, place, window, cx));
         let mut labels: Vec<String> = Vec::new();
         if !chips.folder.is_empty() {
             labels.push(chips.folder.clone());

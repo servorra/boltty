@@ -391,6 +391,14 @@ impl MainWindow {
         }
     }
 
+    /// Whether an editor pane (its text or one of its own controls) has the keyboard.
+    pub(super) fn editor_has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.editors
+            .attached
+            .iter()
+            .any(|attached| attached.view.read(cx).focus_handle().contains_focused(window, cx))
+    }
+
     /// Whether a field of an editor's find widget has the keyboard: Escape there is the editor's.
     pub(super) fn editor_find_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.editors

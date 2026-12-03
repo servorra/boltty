@@ -162,7 +162,7 @@ impl TerminalPane {
     }
 
     /// [`pane_input::decide`] for this pane with the evidence `line`.
-    fn decide_with(&self, line: Option<&Value>) -> Result<Target, Aside> {
+    pub(super) fn decide_with(&self, line: Option<&Value>) -> Result<Target, Aside> {
         let faults = self.record.faults();
         let (sent_seq, programs) = self.input.as_ref().map_or((0, Vec::new()), |input| {
             (
@@ -572,7 +572,7 @@ impl TerminalPane {
     /// Enter for a program reading a line: the evidence is asked for again first, and when the program no longer
     /// reads a line from the input (it went raw, another program reads, echo went off) nothing is sent and the text
     /// stays. The planted fault `no-enter-recheck` sends without asking.
-    fn submit_line(&mut self, target: &Target) {
+    pub(super) fn submit_line(&mut self, target: &Target) {
         if !self.record.faults().no_enter_recheck() {
             let asked = Instant::now();
             let fresh = crate::request_log::exchange(
@@ -652,7 +652,7 @@ impl TerminalPane {
         self.ask_text_changed();
     }
 
-    fn submit_input(&mut self) {
+    pub(super) fn submit_input(&mut self) {
         let bracketed = self
             .snapshot
             .as_ref()

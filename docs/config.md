@@ -104,6 +104,7 @@ settings plus the change.
   </terminal_colors>
   <compose_dictionary>en_US</compose_dictionary>
   <compose_dictionary_dir>/usr/share/hunspell</compose_dictionary_dir>
+  <compose_spell_check>true</compose_spell_check>
   <compose_send_enter>false</compose_send_enter>
   <agent_pane_access>read+run</agent_pane_access>
   <notify_needs_you>card-and-desktop</notify_needs_you>
@@ -137,7 +138,8 @@ settings plus the change.
 | `rows` | integer | 24 | 1–1000 inclusive; columns × rows must not exceed 250,000 |
 | `compose_dictionary` | string | `en_US` | 1–64 ASCII letters, digits, `_` or `-`; Hunspell dictionary basename |
 | `compose_dictionary_dir` | string | `/usr/share/hunspell` | Absolute directory containing the language's `.aff` and `.dic` files |
-| `compose_send_enter` | boolean | false | Append one CR after the compose bracketed paste when true |
+| `compose_spell_check` | boolean | true | Mark misspelled words in the new window's compose box (never over a shell's prompt). Settings > Editor, "Check spelling" |
+| `compose_send_enter` | boolean | false | After a compose send, press Enter: one CR after the paste to a program, or run the text from the input over a shell. Never in an agent's own screen. Settings > Editor, "Enter after sending" |
 | `osc52_write` | boolean | true | Allow programs to write up to 1 MiB of UTF-8 clipboard text |
 | `osc52_read` | boolean | false | Explicitly allow clipboard reads, capped at 64 KiB |
 | `ask_before_closing` | boolean | true | Ask before a close that would end a running program, an agent or an unsent draft. Unsaved editor files stop a close whatever this says |

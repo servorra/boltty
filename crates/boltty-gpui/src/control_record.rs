@@ -154,6 +154,20 @@ pub enum Faults {
     ConfigErrorNoFix,
     PaletteDropsFind,
     ComposeKeyToPane,
+    ComposeEnterToAgent,
+    ComposeAgentLaunchedOnly,
+    ComposeSendsIntoQuestion,
+    ComposeTypesUnbracketed,
+    ComposeSendsToSecret,
+    ComposeNoRecheck,
+    ComposeKeysLeak,
+    ComposePassesControls,
+    ComposeTwoDrafts,
+    ComposeSavesDraft,
+    ComposeCoversTerminal,
+    ComposeKeepsSentText,
+    ComposeClaimsChecked,
+    ComposeSpellsCode,
     ShellCleanupIgnoresUse,
     NavDropsPage,
     CloseButtonDead,
@@ -553,6 +567,20 @@ impl Faults {
             "config-error-no-fix" => Self::ConfigErrorNoFix,
             "palette-drops-find" => Self::PaletteDropsFind,
             "compose-key-to-pane" => Self::ComposeKeyToPane,
+            "compose-enter-to-agent" => Self::ComposeEnterToAgent,
+            "compose-agent-launched-only" => Self::ComposeAgentLaunchedOnly,
+            "compose-sends-into-question" => Self::ComposeSendsIntoQuestion,
+            "compose-types-unbracketed" => Self::ComposeTypesUnbracketed,
+            "compose-sends-to-secret" => Self::ComposeSendsToSecret,
+            "compose-no-recheck" => Self::ComposeNoRecheck,
+            "compose-keys-leak" => Self::ComposeKeysLeak,
+            "compose-passes-controls" => Self::ComposePassesControls,
+            "compose-two-drafts" => Self::ComposeTwoDrafts,
+            "compose-saves-draft" => Self::ComposeSavesDraft,
+            "compose-covers-terminal" => Self::ComposeCoversTerminal,
+            "compose-keeps-sent-text" => Self::ComposeKeepsSentText,
+            "compose-claims-checked" => Self::ComposeClaimsChecked,
+            "compose-spells-code" => Self::ComposeSpellsCode,
             "shell-cleanup-ignores-use" => Self::ShellCleanupIgnoresUse,
             "nav-drops-page" => Self::NavDropsPage,
             "close-button-dead" => Self::CloseButtonDead,
@@ -1309,10 +1337,65 @@ impl Faults {
         self == Self::PaletteDropsFind
     }
 
-    /// Ctrl+Shift+Enter (Compose) passed on to the pane as before the window had a stop for it, which sends a plain
-    /// Enter to a running program; the palette and the Keys page offer Compose again.
+    /// Ctrl+Shift+Enter, which opens and closes the compose box, also reaches the pane's program (a plain Enter).
     pub fn compose_key_to_pane(self) -> bool {
         self == Self::ComposeKeyToPane
+    }
+
+    /// The compose box model's planted faults.
+    pub fn compose_box(self) -> boltty_state::compose_box::Faults {
+        boltty_state::compose_box::Faults {
+            enter_to_agent: self == Self::ComposeEnterToAgent,
+            agent_launched_only: self == Self::ComposeAgentLaunchedOnly,
+            sends_into_question: self == Self::ComposeSendsIntoQuestion,
+            types_unbracketed: self == Self::ComposeTypesUnbracketed,
+            sends_to_secret: self == Self::ComposeSendsToSecret,
+        }
+    }
+
+    /// The first Ctrl+Enter after the box's program changed sends at once.
+    pub fn compose_no_recheck(self) -> bool {
+        self == Self::ComposeNoRecheck
+    }
+
+    /// Esc pressed in the compose box also reaches the pane's program.
+    pub fn compose_keys_leak(self) -> bool {
+        self == Self::ComposeKeysLeak
+    }
+
+    /// The compose box takes control characters.
+    pub fn compose_passes_controls(self) -> bool {
+        self == Self::ComposePassesControls
+    }
+
+    /// A shell gets a compose draft of its own beside its input's text.
+    pub fn compose_two_drafts(self) -> bool {
+        self == Self::ComposeTwoDrafts
+    }
+
+    /// Compose drafts are written to a file beside the config.
+    pub fn compose_saves_draft(self) -> bool {
+        self == Self::ComposeSavesDraft
+    }
+
+    /// The compose box lies over the terminal, which keeps its rows.
+    pub fn compose_covers_terminal(self) -> bool {
+        self == Self::ComposeCoversTerminal
+    }
+
+    /// The compose box keeps what it sent.
+    pub fn compose_keeps_sent_text(self) -> bool {
+        self == Self::ComposeKeepsSentText
+    }
+
+    /// Without a dictionary the compose box says nothing of it and counts "0 misspelled".
+    pub fn compose_claims_checked(self) -> bool {
+        self == Self::ComposeClaimsChecked
+    }
+
+    /// The compose box checks the spelling of code-like words too.
+    pub fn compose_spells_code(self) -> bool {
+        self == Self::ComposeSpellsCode
     }
 
     /// A starting session server that removes old shell-integration folders even while a server or a shell uses them.

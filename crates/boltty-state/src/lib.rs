@@ -11,6 +11,7 @@ pub mod agent_view;
 pub mod blocks;
 pub mod clipboard;
 pub mod command_palette;
+pub mod compose_box;
 pub mod command_input;
 pub mod config;
 pub mod config_xml;

@@ -1,6 +1,6 @@
 # Maintainer: Marc Mironescu
 pkgname=boltty
-pkgver=2.0.0dev.52
+pkgver=2.0.0dev.53
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
@@ -9,7 +9,7 @@ url='https://git.servorra.com/servorra/boltty'
 license=('MIT OR Apache-2.0' 'OFL-1.1' 'Bitstream-Vera')
 # The windows open libxkbcommon, Vulkan or EGL, and Wayland or X11 at run time.
 depends=('glibc' 'libgcc' 'sqlite' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader' 'wayland'
-         'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11')
+         'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11' 'hunspell-en_us')
 makedepends=('cargo')
 optdepends=('libx11: X11 sessions'
             'libxcursor: mouse cursors on X11'

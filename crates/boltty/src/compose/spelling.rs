@@ -49,6 +49,24 @@ impl Spellchecker {
         }).collect()
     }
 
+    /// Every run of letters, code-like words included: the new window's planted fault `compose-spells-code`.
+    pub fn flagged_including_code(&self, text: &str) -> Vec<Misspelling> {
+        let mut words = Vec::new();
+        let mut start = None;
+        for (index, ch) in text.char_indices() {
+            if ch.is_alphabetic() {
+                start.get_or_insert(index);
+            } else if let Some(begin) = start.take() {
+                words.push(begin..index);
+            }
+        }
+        if let Some(begin) = start { words.push(begin..text.len()); }
+        words.into_iter().filter_map(|range| {
+            let word = &text[range.clone()];
+            (!self.dictionary.check(word)).then(|| Misspelling { range, word: word.to_owned() })
+        }).collect()
+    }
+
     pub fn suggest(&self, word: &str) -> Vec<String> {
         let mut words = Vec::new();
         self.dictionary.suggest(word, &mut words);

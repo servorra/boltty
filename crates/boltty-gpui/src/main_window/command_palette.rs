@@ -204,10 +204,6 @@ impl MainWindow {
         if self.kit.record().faults().palette_drops_find() {
             found.retain(|entry| entry.command != Command::Action(Action::FindInScrollback));
         }
-        // No compose box in this window yet, and its key does nothing here (main_window.rs, shortcut).
-        if !self.kit.record().faults().compose_key_to_pane() {
-            found.retain(|entry| entry.command != Command::Action(Action::OpenCompose));
-        }
         found
     }
 

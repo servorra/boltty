@@ -50,6 +50,7 @@ fn icon_of(item: Item) -> Icon {
         Item::RunAgain => Icon::RunAgain,
         Item::AskAbout => Icon::Message,
         Item::Find => Icon::Search,
+        Item::Compose => Icon::Edit,
         Item::SplitRight => Icon::SplitRight,
         Item::SplitBelow => Icon::SplitDown,
         Item::StartAgent => Icon::Agent,
@@ -246,6 +247,7 @@ impl MainWindow {
                 this.request_close(vec![pane], super::close_guard::Route::Menu, window, cx)
             }),
             Item::Find => self.replay(Action::FindInScrollback, "Find", window, cx),
+            Item::Compose => self.open_compose(&pane, false, window, cx),
             Item::StartAgent => {
                 self.replay(Action::ToggleAgentPicker, "The agent picker", window, cx)
             }
@@ -341,6 +343,7 @@ impl MainWindow {
             | Item::SplitBelow
             | Item::ClosePane
             | Item::Find
+            | Item::Compose
             | Item::StartAgent => Ok(()),
         }
     }

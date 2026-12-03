@@ -659,6 +659,60 @@ impl Process {
         Ok(cwd)
     }
 
+    /// The innermost process of the terminal's foreground group: from the group leader down through its youngest
+    /// child in the same group and session, so `sh -c 'a; b'` gives `a` while it runs and then `b`. Its pid and start
+    /// time tell one run of a program from the next; its names are what an agent list can match (a script run
+    /// through an interpreter is named by its own file). None while no group of this terminal's session has it.
+    pub fn foreground(&self) -> Option<Foreground> {
+        let root = self.identity?;
+        // SAFETY: tcgetpgrp only reads the terminal's foreground group.
+        let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        if group <= 1 {
+            return None;
+        }
+        let mut current = process_identity(group).ok()?;
+        if current.group != group || current.session != root.session || current.start < root.start {
+            return None;
+        }
+        for _ in 0..64 {
+            let children = fs::read_to_string(format!("/proc/{0}/task/{0}/children", current.pid)).unwrap_or_default();
+            // Only a child whose input is this terminal counts: a helper the program runs with its input elsewhere
+            // (a hook, a pipe) is not what the terminal shows.
+            let on_terminal = |pid: i32| {
+                use std::os::unix::fs::MetadataExt;
+                self.slave_device.is_some_and(|device| {
+                    fs::metadata(format!("/proc/{pid}/fd/0")).is_ok_and(|input| input.rdev() == device)
+                })
+            };
+            let youngest = children
+                .split_whitespace()
+                .filter_map(|pid| pid.parse::<i32>().ok())
+                .filter_map(|pid| process_identity(pid).ok())
+                .filter(|child| child.group == group && child.session == root.session && on_terminal(child.pid))
+                .max_by_key(|child| child.start);
+            match youngest {
+                Some(child) => current = child,
+                None => break,
+            }
+        }
+        let comm = fs::read_to_string(format!("/proc/{}/comm", current.pid)).ok()?.trim_end().to_owned();
+        let cmdline = fs::read(format!("/proc/{}/cmdline", current.pid)).unwrap_or_default();
+        let base = |arg: &[u8]| {
+            let text = String::from_utf8_lossy(arg);
+            Path::new(text.as_ref()).file_name().map(|name| name.to_string_lossy().into_owned())
+        };
+        let mut args = cmdline.split(|byte| *byte == 0).filter(|arg| !arg.is_empty());
+        let mut names = vec![comm];
+        names.extend(args.next().and_then(base));
+        names.extend(args.find(|arg| !arg.starts_with(b"-")).and_then(base));
+        names.retain(|name| !name.is_empty() && name.len() <= 256 && !name.chars().any(char::is_control));
+        names.dedup();
+        // The group must still have the terminal: a program that ended meanwhile names nobody.
+        // SAFETY: as above.
+        (process_identity(current.pid).ok() == Some(current) && unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) } == group)
+            .then_some(Foreground { pid: current.pid, start: current.start, names })
+    }
+
     /// Invocation name of the foreground group leader, not the resolved binary
     /// symlink (for example, sh may execute the bash binary).
     pub fn foreground_program(&self) -> io::Result<String> {
@@ -976,6 +1030,17 @@ pub(crate) fn spawn(
         stop,
         join: Mutex::new(Some(join)),
     })
+}
+
+/// The innermost process of a terminal's foreground group, as [`Process::foreground`] finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Foreground {
+    pub pid: i32,
+    /// Its start time in clock ticks after boot: a new run under a reused pid has another.
+    pub start: u64,
+    /// `/proc/<pid>/comm`, then the base names of its first argument and of its first argument that is not an
+    /// option (the script an interpreter runs), without repeats.
+    pub names: Vec<String>,
 }
 
 /// The program waiting for a terminal's input, as [`Process::line_reader_after`] finds it.

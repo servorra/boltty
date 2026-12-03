@@ -1,6 +1,5 @@
-//! Editor: the code editor's settings (editor-plan.md 13.1, in its table's order), its language servers, and
-//! spelling and sending in the compose editor (shown only with the fault compose-key-to-pane: this window has no
-//! compose box yet). Every default and range comes from `config::DEFAULTS`.
+//! Editor: the code editor's settings (editor-plan.md 13.1, in its table's order), its language servers, and the
+//! compose box's spelling and sending. Every default and range comes from `config::DEFAULTS`.
 
 use boltty_state::config::{Config, LineNumbers, NonUtf8Setting, Range, default_of};
 use serde_json::json;
@@ -190,37 +189,39 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         )
         .in_group("Git"),
     );
-    // The compose settings drive only the old window's compose box; this window has none yet, so they are left out
-    // here (its key does nothing, main_window.rs). The planted fault compose-key-to-pane shows them again.
-    if crate::control_record::Faults::from_environment().compose_key_to_pane() {
-        rows.extend(compose_rows(config));
-    }
+    rows.extend(compose_rows(config));
     rows
 }
 
-/// The compose box's settings, in the group "Compose".
-fn compose_rows(config: &Config) -> [Row; 3] {
+/// The compose box's settings, in the group "Compose" (the approved compose mockup's Rules).
+fn compose_rows(config: &Config) -> [Row; 4] {
     [
+        Row::switch(
+            "compose_spell_check",
+            "Check spelling",
+            "Mark misspelled words in the compose box. Text over a shell's prompt is never checked.",
+            config.compose_spell_check,
+        )
+        .in_group("Compose"),
         Row::field(
             "compose_dictionary",
             "Dictionary",
-            "The spelling language of the compose editor.",
+            "The spelling language of the compose box, as its dictionary files are named.",
             config.compose_dictionary.clone(),
             text,
-        )
-        .in_group("Compose"),
+        ),
         // The settings model rejects a folder that is not absolute, so the plain text parser is enough here.
         Row::field(
             "compose_dictionary_dir",
             "Dictionary folder",
-            "Where the spelling dictionaries are.",
+            "Where the spelling dictionaries are (NAME.aff and NAME.dic).",
             config.compose_dictionary_dir.to_string_lossy().into_owned(),
             text,
         ),
         Row::switch(
             "compose_send_enter",
-            "Enter after send",
-            "Press Enter in the pane after a draft is sent.",
+            "Enter after sending",
+            "Press Enter after the draft is sent to a program, or run it from the input. Never in an agent's own screen.",
             config.compose_send_enter,
         ),
     ]

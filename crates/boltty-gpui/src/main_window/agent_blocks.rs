@@ -96,6 +96,7 @@ impl MainWindow {
             );
         }
         strip = strip.child(div().flex_1());
+        strip = strip.children(self.compose_strip_button(id, index, window, cx));
         if !state.is_empty() {
             strip = strip.child(
                 div()

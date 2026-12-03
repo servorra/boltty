@@ -322,6 +322,45 @@ on the editor, and Cancel opens a new shell beside it in the same folder. Closin
 editors, which move beside another pane. The setting "Ask before closing" (Settings > Terminal, `ask_before_closing`)
 does not turn this off.
 
+## Compose box
+
+Ctrl+Shift+Enter, "Compose" in the palette or the pane's right-click menu, and the Compose button on an agent's strip
+open a box for long text at the bottom of the pane, in the input's place: the terminal gets shorter, so the program
+redraws above it and nothing it shows is hidden. It opens eight lines high, grows with its text to half the pane, and
+its top edge drags; a pane that cannot keep three terminal rows under it gets a notice instead. The same key closes
+the box when it has the keyboard and gives it the keyboard when it is open without it; a click in the terminal gives
+the keyboard to the program and leaves the box open. An editor pane has no box.
+
+Keys typed in the box never reach the program: Enter is a new line, Ctrl+Z and Ctrl+Shift+Z undo and redo, Ctrl+A,
+Ctrl+C, Ctrl+X and Ctrl+V work on the text, Esc closes the box and keeps the draft. It holds at most 256 KiB, and
+control characters other than tab and newline are refused whole with a note. Drafts are kept per pane, in this
+window's memory only, never on disk, in history or in a log; a closed box with a draft shows "Compose · draft" on the
+agent strip or a "Draft · N lines" chip on the input.
+
+Ctrl+Enter does what the send button says, for the program the box is over, asked for again at that moment:
+
+| The pane shows | Button | What happens |
+|---|---|---|
+| An agent's own screen (a program named in the config's agent list, however it was started) | Paste | One bracketed paste into the agent's prompt; Boltty never presses Enter there |
+| The shell at its prompt, or a program the input serves (python, psql, a `read`) | Put in input | The text goes into the input; nothing runs. With `compose_send_enter` the button reads Run and runs it as the input would. Over a prompt the box and the input hold one text: the box opens with what was typed and leaves its text in the input |
+| An ACP agent (Blocks or its Terminal side) | Send | One prompt to the agent; during a turn it waits and goes when the turn ends |
+| Any other running program | Paste | One bracketed paste, then Enter with `compose_send_enter`. Without bracketed paste one line goes as typed keys; more lines, or a tab, are held |
+
+Sending is held, with a note saying why and the draft kept, while the agent's hook question or a permission card is
+open for the pane, while an agent has bracketed paste off (typed text could answer one of its menus), at a password
+prompt and after the pane's program exited. If the program changes while the box is open (the agent exits, another
+program starts), the button and note follow it, and the first Ctrl+Enter after the change only says what changed; the
+second sends. After a send the box is empty the next time, and one Ctrl+Z brings the sent text back.
+
+Spelling is checked for text to agents and programs, not over a shell's prompt or a program the input serves. Words
+that look like code are skipped: anything in backticks, paths, flags, names with digits, underscores, `::` or inner
+dots, and web addresses. F7 lists corrections for the word at or after the caret (arrows and Enter replace it, Esc
+closes the list first), a right click on a marked word gives the same list, and Ctrl+Alt+A adds the word to
+compose-words.txt beside the config file. Without a readable dictionary the box says so and how to fix it, and
+writing and sending work as before. Settings > Editor > Compose has Check spelling (`compose_spell_check`),
+Dictionary (`compose_dictionary`), Dictionary folder (`compose_dictionary_dir`) and Enter after sending
+(`compose_send_enter`); the Arch package requires `hunspell-en_us`.
+
 ## Command blocks
 
 With `block_style` `quiet` (the default), commands that the shell marks with OSC 133 are drawn

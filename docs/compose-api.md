@@ -71,8 +71,8 @@ from the config directory and is not a setting. from_json/default have no
 personal path. Missing personal path disables Add with a visible error.
 
 App owns Compose. Open only with a focused terminal (not a file editor), via
-Ctrl+Shift+Enter or local palette Compose. (The new window, `boltty-gpui`, has no
-compose box yet: there the key does nothing and its palette has no Compose.)
+Ctrl+Shift+Enter or local palette Compose. (The new window, `boltty-gpui`, has its own
+compose box under the pane: docs/terminal.md, "Compose box".)
 Capture terminal ID and pane rectangle;
 while open, keyboard/IME/mouse route only to Compose. Ctrl+Enter calls send_with
 once, whose closure calls Client::input exactly once. Ignore repeat send keys.

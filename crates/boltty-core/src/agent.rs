@@ -312,7 +312,16 @@ impl Engine {
         let tab = self.tab(id, trusted)?;
         let lease = self.lease(&tab);
         let result = match op {
-            "input_state" => tab.observe_input(),
+            "input_state" => {
+                let mut state = tab.observe_input();
+                // Asked for here only, never by the watcher that looks at every pane: who has the terminal now, for
+                // the window's compose box (docs/agent-api.md, input_state).
+                let foreground = tab.process.lock().unwrap().as_ref().and_then(Process::foreground);
+                state["foreground"] = foreground.map_or(Value::Null, |foreground| json!({
+                    "pid": foreground.pid, "start": foreground.start,
+                    "names": foreground.names.iter().map(|name| self.mask_message(name)).collect::<Vec<_>>()}));
+                state
+            }
             "wait_input" => {
                 let timeout = number(args, "timeout_ms", 0, 30000)?;
                 let deadline = Instant::now() + Duration::from_millis(timeout);

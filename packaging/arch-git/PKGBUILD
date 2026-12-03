@@ -19,7 +19,7 @@ url='https://git.servorra.com/servorra/boltty'
 license=('MIT OR Apache-2.0' 'OFL-1.1' 'Bitstream-Vera')
 # The windows open libxkbcommon, Vulkan or EGL, and Wayland or X11 at run time.
 depends=('glibc' 'libgcc' 'sqlite' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader' 'wayland'
-         'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11')
+         'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11' 'hunspell-en_us')
 makedepends=('cargo' 'git')
 optdepends=('libx11: X11 sessions'
             'libxcursor: mouse cursors on X11'

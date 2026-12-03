@@ -44,6 +44,7 @@ mod app_menu;
 mod ask;
 mod command_bar;
 mod close_guard;
+mod compose_box;
 mod command_palette;
 mod completion_list;
 mod context_menu;
@@ -81,7 +82,7 @@ use crate::{
     icons::Icon,
     link::Link,
     palette::Palette,
-    pane::{PaneEvent, PaneSetup, SharedInput, SharedTrace, TerminalPane},
+    pane::{PaneEvent, PaneSetup, SharedCompose, SharedInput, SharedTrace, TerminalPane},
     popover::Popover,
     request_log,
     settings::{self, SettingsWindow},
@@ -168,6 +169,8 @@ pub struct WindowSetup {
     pub line_input_programs: Vec<String>,
     /// The config's `history_ctrl_r`: what Ctrl+R does in the command input at a shell prompt.
     pub history_ctrl_r: boltty_state::config::HistoryCtrlR,
+    /// The config's compose keys and agent list, for the panes' compose boxes.
+    pub compose: crate::pane::ComposeSettings,
     /// What the status line says at start: a replaced terminal font, ignored config keys.
     pub start_notice: Option<String>,
     /// Panes the window's first tab opens with: 2 splits it down once the window has drawn (a new window, the
@@ -273,9 +276,13 @@ pub struct MainWindow {
     /// The pane the keyboard came from with Ctrl+F6; Escape in the controls returns it there.
     controls_from: Option<String>,
     places: Places,
+    /// Compose-mark landmarks drawn this frame and the last one.
+    compose_marks: std::cell::Cell<(u32, u32)>,
     tools: Tools,
     /// What the panes' command inputs share; None with the classic input.
     inputs: Option<SharedInput>,
+    /// The compose settings and spelling every pane's box shares.
+    compose: SharedCompose,
     /// The floating screen open above the panes, if any.
     popover: Popover,
     /// The pane's find bar while it is open.
@@ -511,6 +518,7 @@ impl MainWindow {
             drag: None,
             controls_from: None,
             places: Places::default(),
+            compose_marks: std::cell::Cell::default(),
             help: help_panel::HelpPanel::default(),
             agent_tools: AgentTools::new(setup.agent_programs.clone(), setup.agent_pane_access),
             agent_programs: setup.agent_programs.clone(),
@@ -520,6 +528,7 @@ impl MainWindow {
                 setup.agent_programs,
                 setup.tree_lines,
             ),
+            compose: SharedCompose::new(setup.compose.clone()),
             inputs: setup
                 .command_input
                 .then(|| SharedInput::new(&setup.line_input_programs, setup.history_ctrl_r)),
@@ -689,6 +698,7 @@ impl MainWindow {
             cards: self.live.cards,
             kit: self.kit.clone(),
             post_ai: self.post_ai,
+            compose: self.compose.clone(),
         };
         let pane = cx.new(|cx| TerminalPane::new(setup, window, cx));
         // A click, a key or the window giving the pane the keyboard makes it its tab's focused pane on the server too.
@@ -1182,10 +1192,9 @@ impl MainWindow {
             Action::FocusRight => self.move_focus(pane_focus::Direction::Right, window, cx),
             Action::FocusUp => self.move_focus(pane_focus::Direction::Up, window, cx),
             Action::FocusDown => self.move_focus(pane_focus::Direction::Down, window, cx),
-            // This window has no compose box yet. Passed on, the chord reaches a running program as a plain Enter
-            // (the pane's key encoding drops the modifiers) and could send a half-typed prompt, so it is taken and
-            // does nothing.
-            Action::OpenCompose if !self.kit.record().faults().compose_key_to_pane() => {}
+            // The compose box. Never passed on: the pane's key encoding drops the modifiers, so the chord would reach a
+            // running program as a plain Enter and could send a half-typed prompt.
+            Action::OpenCompose => self.compose_chord(window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1381,13 +1390,25 @@ impl MainWindow {
                                     .min_h_0()
                                     .children(self.panes.get(id).map(|pane| pane.0.clone())),
                             )
-                            // A pane showing an ACP agent's view has its own prompt box instead.
+                            // The compose box takes the input's place while it is open (the planted fault
+                            // `compose-covers-terminal` lays it over the pane instead). A pane showing an ACP agent's
+                            // view has its own prompt box instead of the input.
+                            .children(self.compose_box(id, *index, window, cx))
                             .children(if self.shows_agent(id, cx) {
                                 None
+                            } else if self.compose_is_open(id, cx)
+                                && !self.kit.record().faults().compose_covers_terminal()
+                            {
+                                // The box takes the input's place; the input stays built (and recorded) but takes
+                                // no room, so what it says about the program is still there for the gates.
+                                self.command_bar(id, *index, window, cx).map(|bar| {
+                                    div().h_0().overflow_hidden().child(bar).into_any_element()
+                                })
                             } else {
                                 self.command_bar(id, *index, window, cx)
                             }),
                     )
+                    .children(self.compose_measure(id, cx))
                     .child(self.kit.record().landmark("pane", *index));
                 *index += 1;
                 self.editors_beside(id, share, pane.into_any_element(), scale)
@@ -1594,6 +1615,7 @@ impl Render for MainWindow {
         let title_bar = self.title_bar(window, cx);
         // The side tabs and the tools panel on their sides around the panes and the help column (side_panels.rs).
         let (body, animate) = self.side_panels_body(scale, window, cx);
+        self.compose_marks_frame_end();
         self.side_schedule(animate, window, cx);
         div()
             .size_full()
@@ -1603,6 +1625,8 @@ impl Render for MainWindow {
             .font_family(interface_font())
             .text_color(paint(self.colors.foreground, 1.0))
             .capture_key_down(cx.listener(Self::shortcut))
+            // Any press takes an open compose box's keyboard ring; a press inside the box gives it back.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.compose_press_anywhere(cx)))
             // The side tabs' numbers show while Ctrl is held.
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {

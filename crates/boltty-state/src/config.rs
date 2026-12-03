@@ -24,6 +24,8 @@ pub struct Config {
     pub compose_dictionary: String,
     pub compose_dictionary_dir: PathBuf,
     pub compose_send_enter: bool,
+    /// Spelling marks in the compose box (on by default).
+    pub compose_spell_check: bool,
     pub compose_words: Option<PathBuf>,
     pub osc52_write: bool,
     pub osc52_read: bool,
@@ -377,6 +379,7 @@ impl Default for Config {
             compose_dictionary: "en_US".into(),
             compose_dictionary_dir: PathBuf::from("/usr/share/hunspell"),
             compose_send_enter: false,
+            compose_spell_check: true,
             compose_words: None,
             osc52_write: true,
             osc52_read: false,
@@ -701,6 +704,9 @@ impl Config {
                 }
                 "osc52_read" => {
                     config.osc52_read = value.as_bool().ok_or("osc52_read must be a boolean")?;
+                }
+                "compose_spell_check" => {
+                    config.compose_spell_check = value.as_bool().ok_or("compose_spell_check must be true or false")?;
                 }
                 "compose_send_enter" => {
                     config.compose_send_enter = value.as_bool().ok_or("compose_send_enter must be a boolean")?;
@@ -1107,6 +1113,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("history_ctrl_r", Text("panel_unless_bound"), Choices(&["panel_unless_bound", "panel", "shell"])),
         setting("terminal_colors", Unset, Free),
         // Editor
+        setting("compose_spell_check", Bool(true), Free),
         setting("compose_dictionary", Text("en_US"), Free),
         setting("compose_dictionary_dir", Text("/usr/share/hunspell"), Free),
         setting("compose_send_enter", Bool(false), Free),

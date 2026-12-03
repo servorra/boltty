@@ -203,12 +203,9 @@ const SHORTCUTS: &[Shortcut] = &[
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     // The window's own Post-AI mode, which the server decides, not the file's: with --post-ai they differ.
     let post_ai = context.post_ai;
-    // Compose is left out while this window has no compose box: its key does nothing here (main_window.rs).
-    let compose = crate::control_record::Faults::from_environment().compose_key_to_pane();
     SHORTCUTS
         .iter()
         .filter(|shortcut| !(post_ai && shortcut.agent))
-        .filter(|shortcut| compose || shortcut.action != Action::OpenCompose)
         .map(|shortcut| {
             // An action with two chords (Ctrl+= and Ctrl++) shows both, in the table's order.
             let keys = chords_for(shortcut.action)

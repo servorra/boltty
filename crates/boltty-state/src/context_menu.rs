@@ -30,6 +30,8 @@ pub enum Item {
     /// AI help: the help panel with this block attached.
     AskAbout,
     Find,
+    /// The compose box over this pane.
+    Compose,
     SplitRight,
     SplitBelow,
     StartAgent,
@@ -123,6 +125,7 @@ pub fn sections(context: &Context) -> Vec<Section> {
     }
     let mut tools = vec![
         row(Item::Find, "Find…", "Ctrl+Shift+F", true),
+        row(Item::Compose, "Compose", "Ctrl+Shift+Enter", true),
         row(Item::SplitRight, "Split right", "Ctrl+Shift+D", true),
         row(Item::SplitBelow, "Split below", "Ctrl+Shift+E", true),
     ];
@@ -300,10 +303,13 @@ mod tests {
     #[test]
     fn keys_skip_greyed_rows_and_post_ai_drops_the_agent_rows() {
         use Key::{Down as D, Enter as E, Up as U};
-        // Worked out from the approved rows (the same counts as today's menu): with nothing selected, Copy is greyed,
-        // so Down x4 is Paste, Select all, Find…, Split right; Up from no selection is Close pane.
+        // Worked out from the approved rows with Compose after Find…: with nothing selected, Copy is greyed, so
+        // Down x4 is Paste, Select all, Find…, Compose and Down x5 Split right; Up from no selection is Close pane.
         let mut menu = Menu::new(Context::default());
         let result = press(&mut menu, &[D, D, D, D, E]);
+        assert_eq!(picked(&menu, result), Some(Item::Compose));
+        let mut menu = Menu::new(Context::default());
+        let result = press(&mut menu, &[D, D, D, D, D, E]);
         assert_eq!(picked(&menu, result), Some(Item::SplitRight));
         let mut menu = Menu::new(Context::default());
         let result = press(&mut menu, &[U, E]);
@@ -319,12 +325,12 @@ mod tests {
         });
         let result = press(&mut menu, &[D, D, D, D, D, E]);
         assert_eq!(picked(&menu, result), Some(Item::CopyOutput));
-        // Post-AI: Paste, Select all, Find…, Split right, Split below, Reset terminal, Reset and clear.
+        // Post-AI: Paste, Select all, Find…, Compose, Split right, Split below, Reset terminal, Reset and clear.
         let mut menu = Menu::new(Context {
             post_ai: true,
             ..Context::default()
         });
-        let result = press(&mut menu, &[D, D, D, D, D, D, D, E]);
+        let result = press(&mut menu, &[D, D, D, D, D, D, D, D, E]);
         assert_eq!(picked(&menu, result), Some(Item::ResetClear));
     }
 
@@ -337,10 +343,10 @@ mod tests {
         assert_eq!(menu.selected(), Some(1));
         press(&mut menu, &[Up]);
         assert_eq!(menu.selected(), Some(1));
-        // 11 rows without a link or block; End and Down stop on Close pane (10).
+        // 12 rows without a link or block; End and Down stop on Close pane (11).
         press(&mut menu, &[End, Down]);
-        assert_eq!(menu.selected(), Some(10));
-        assert_eq!(menu.key(Chord::new(Mods::NONE, Enter)), ListKey::Pick(10));
+        assert_eq!(menu.selected(), Some(11));
+        assert_eq!(menu.key(Chord::new(Mods::NONE, Enter)), ListKey::Pick(11));
     }
 
     #[test]
@@ -369,6 +375,7 @@ mod tests {
                 "Run again",
                 "Ask about this",
                 "Find…",
+                "Compose",
                 "Split right",
                 "Split below",
                 "Start an agent here…",
@@ -379,7 +386,7 @@ mod tests {
             ]
         );
         assert_eq!(menu.sections()[2].heading, Some("This command"));
-        assert_eq!(menu.row(13).map(|row| row.keys), Some("On"));
+        assert_eq!(menu.row(14).map(|row| row.keys), Some("On"));
     }
 
     #[test]

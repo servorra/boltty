@@ -123,6 +123,12 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- A compose box for long prompts: Ctrl+Shift+Enter (or Compose in the palette, the pane's menu and an agent's strip)
+  opens a spell-checked box at the bottom of the pane, and the terminal gets shorter so nothing is hidden. Ctrl+Enter
+  sends as its button says: one bracketed paste into an agent's own screen, never with Enter; into the input at a
+  shell prompt; as a prompt to an ACP agent. Sending is held at a password prompt, while the agent asks a question
+  and after the program exited. Drafts are kept per pane in memory only, and Ctrl+Z after a send brings the text back.
+  Settings in Settings > Editor > Compose; the Arch package requires `hunspell-en_us`.
 - A history panel: Ctrl+R at a shell prompt searches the commands run before (every word must match, newest at
   the bottom), with the folder, exit code and how often each ran; Alt+S changes the scope (everywhere, this
   repository, this folder), Alt+F hides failed commands, Alt+A adds the commands agents ran. Enter puts the command

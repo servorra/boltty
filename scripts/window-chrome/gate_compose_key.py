@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Compose gate: until the new window has a compose box, Ctrl+Shift+Enter does nothing there and nothing offers it.
+"""Compose key gate: Ctrl+Shift+Enter belongs to the window's compose box and never reaches the pane's program.
 
-The defect this guards against (2026-11-30): the window had no handler for the compose chord, so it went on to the
-pane. In a running program it arrived as a plain carriage return, which could send a half-typed prompt to an agent,
-and the palette's Compose row replayed the same keystroke. The decision: the window takes the chord and does nothing
-with it, and the palette, Settings (Keys, and the Editor page's compose settings) and the documents do not offer
-Compose in the new window.
+The defect this guards against (2026-11-30): with no handler for the compose chord, it went on to the pane. In a
+running program it arrived as a plain carriage return, which could send a half-typed prompt to an agent. The window
+takes the chord to open and close the compose box (scripts/compose/gate_compose_box.py checks the box itself), and
+the palette, Settings (Keys, and the Editor page's compose settings) and the documents offer Compose.
 
 Usage: gate_compose_key.py [--app PATH] [--fault compose-key-to-pane] [--keep]
 
@@ -17,37 +16,33 @@ script this gate writes: it puts its terminal in raw mode, appends every chunk i
 The gate takes the window-gate lock <tmp>/boltty-gate.lock (BOLTTY_GATE_LOCK, else in BOLTTY_GATE_TMP or TMPDIR),
 unless BOLTTY_GATE_LOCK_HELD=1 says the caller holds it.
 
-Expected results, fixed before the run. The bytes of Enter with its modifiers are those of v2.0.0-dev.37, recorded
-before the change: Enter, Shift+Enter, Ctrl+Enter and Ctrl+Shift+Enter each sent 0d, on both screens.
-  K1 chord-normal     the reader on the normal screen: Ctrl+Shift+Enter three times, then "x": the reader receives
-                      exactly 78, nothing before it.
+Expected results, fixed before the run. The bytes of Enter with its modifiers are those of v2.0.0-dev.37: Enter,
+Shift+Enter, Ctrl+Enter and Ctrl+Shift+Enter each sent 0d, on both screens.
+  K1 chord-normal     the reader on the normal screen: Ctrl+Shift+Enter four times (the box opens, closes, opens,
+                      closes), then "x": the reader receives exactly 78, nothing before it.
   K2 chord-alternate  the same with the reader on the alternate screen (the server's input_state must say
                       alternate_screen, or the check fails).
   K3 enter-bytes      on both screens: Enter, Shift+Enter and Ctrl+Enter each reach the reader as 0d.
-  K4 prompt           at the shell's prompt, "echo marker-$((40+2))" typed into the command input, then the chord:
-                      2 s later the command-input landmark is unchanged (text, mode, takes_keys, aside), the pane
-                      holds no "marker-42", no screen appeared and the panes and tabs are the same. Then Enter, and
-                      "marker-42" is in the pane within 5 s, so the input did have the keyboard.
-  K5 palette          Ctrl+Shift+P, "Compose" typed: no palette control labelled exactly "Compose", while the row
-                      that runs the typed text, 'Run “Compose” in this pane', is there (the list follows the query).
+  K4 prompt           at the shell's prompt, "echo marker-$((40+2))" typed into the command input, then the chord
+                      twice (open, close): 2 s later the command-input landmark is as before (text, mode,
+                      takes_keys, aside), the pane holds no "marker-42", no screen appeared and the panes and tabs
+                      are the same. Then Enter, and "marker-42" is in the pane within 5 s.
+  K5 palette          Ctrl+Shift+P, "Compose" typed: a palette control labelled exactly "Compose" is there.
                       Reopened with "Open file" typed: a control labelled "Open file".
-  K6 keys-page        Settings > Keys, scrolled from top to bottom: no row described "Write a long prompt, then send
-                      it to the pane." and none whose description says "long prompt"; the rows described "Open a file
-                      in the editor." and "Show or hide the tools panel." are there.
-  K7 docs             scripts/gate-docs.sh exits 0; docs/shortcuts.md keeps its `Ctrl+Shift+Enter` row (gate-docs
-                      wants a row for every chord of the key table, and the old window still composes); and in
-                      README.md, docs/getting-started.md, docs/shortcuts.md and docs/compose-api.md every block that
-                      names Ctrl+Shift+Enter says "new window" and "does nothing". A block is a paragraph, a list item or
-                      a table row. K7 reads this checkout, not the binary.
-  K8 editor-page      Settings > Editor, scrolled from top to bottom: no row for compose_dictionary,
-                      compose_dictionary_dir or compose_send_enter (only the old window's compose box reads them);
-                      7 group headings (Text, Indentation, Editing, Saving, Files, Language servers, Git; headings
-                      are recorded without their text, so they are counted; dev.37 had an eighth, Compose); the rows
+  K6 keys-page        Settings > Keys, scrolled from top to bottom: the row described "Write a long prompt, then
+                      send it to the pane." is there, as are "Open a file in the editor." and "Show or hide the
+                      tools panel.".
+  K7 docs             scripts/gate-docs.sh exits 0; docs/shortcuts.md keeps its `Ctrl+Shift+Enter` row; and no block
+                      of README.md, docs/getting-started.md, docs/shortcuts.md or docs/compose-api.md that names
+                      Ctrl+Shift+Enter still says "does nothing". A block is a paragraph, a list item or a table
+                      row. K7 reads this checkout, not the binary.
+  K8 editor-page      Settings > Editor, scrolled from top to bottom: rows for compose_spell_check,
+                      compose_dictionary, compose_dictionary_dir and compose_send_enter; 8 group headings (Text,
+                      Indentation, Editing, Saving, Files, Language servers, Git, Compose); the rows
                       editor_git_marks and lsp_idle_stop_s are there.
 
-Planted fault (a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT): compose-key-to-pane brings the defect
-back (the chord goes on to the pane, the palette and Keys rows and the Editor page's compose settings return). K1,
-K2, K5, K6 and K8 must FAIL. K3 and K4 hold what must not change, and K7 reads the checkout.
+Planted fault (a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT): compose-key-to-pane, the chord that
+opens and closes the box also reaches the pane's program. K1 and K2 must FAIL; K3 to K8 pass.
 
 Prints one "PASS Kn name" or "FAIL Kn name: why" line per check, "measured" lines with what was seen, then PASS
 (exit 0) or FAIL (exit 1).
@@ -92,7 +87,7 @@ GATE_LOCK = os.environ.get("BOLTTY_GATE_LOCK") or f"{TMP}/boltty-gate.lock"
 FAULTS = {"compose-key-to-pane"}
 
 CHORD = "ctrl+shift+Return"
-CHORD_PRESSES = 3
+CHORD_PRESSES = 4
 ENTER_KEYS = (("Enter", "Return"), ("Shift+Enter", "shift+Return"), ("Ctrl+Enter", "ctrl+Return"))
 ENTER_BYTES = ["0d"]  # recorded on v2.0.0-dev.37 for each of ENTER_KEYS, and for the chord itself
 X_BYTES = ["78"]
@@ -100,9 +95,9 @@ TYPED, RESULT = "echo marker-$((40+2))", "marker-42"
 INPUT_FIELDS = ("text", "mode", "takes_keys", "aside")
 KEYS_ROW = "Write a long prompt, then send it to the pane."
 KEYS_NEIGHBOURS = ("Open a file in the editor.", "Show or hide the tools panel.")
-COMPOSE_KEYS = ("compose_dictionary", "compose_dictionary_dir", "compose_send_enter")
+COMPOSE_KEYS = ("compose_spell_check", "compose_dictionary", "compose_dictionary_dir", "compose_send_enter")
 EDITOR_NEIGHBOURS = ("editor_git_marks", "lsp_idle_stop_s")
-EDITOR_GROUPS = 7
+EDITOR_GROUPS = 8
 DOCUMENTS = ("README.md", "docs/getting-started.md", "docs/shortcuts.md", "docs/compose-api.md")
 DOCUMENT_CHORD = "Ctrl+Shift+Enter"
 SHORTCUT_ROW = "| `Ctrl+Shift+Enter` |"
@@ -239,6 +234,8 @@ def prompt_check(win: SideWindow, pane: str) -> None:
     before, screens = command_input(win), screen_names(win)
     layout = (len(win.panes()), len(win.workspace()["groups"]))
     win.key(CHORD)
+    time.sleep(1.0)
+    win.key(CHORD)
     time.sleep(2.0)
     problems = []
     after = command_input(win)
@@ -282,10 +279,8 @@ def palette_check(win: SideWindow) -> None:
     problems = []
     labels = palette_labels(win, "Compose")
     print(f'measured: palette, "Compose" typed: {labels}', flush=True)
-    if "Compose" in labels:
-        problems.append(f"the palette offers Compose: {labels}")
-    if "Run “Compose” in this pane" not in labels:
-        problems.append(f"the list does not follow the query (no row running the typed text): {labels}")
+    if "Compose" not in labels:
+        problems.append(f"the palette does not offer Compose: {labels}")
     labels = palette_labels(win, "Open file")
     if "Open file" not in labels:
         problems.append(f'control: no "Open file" row with it typed: {labels}')
@@ -345,8 +340,8 @@ def keys_page_check(win: SideWindow) -> None:
     descriptions, _, _ = whole_page(win)
     print(f"measured: Keys page, {len(descriptions)} row descriptions", flush=True)
     problems = []
-    if offered := sorted(d for d in descriptions if d == KEYS_ROW or "long prompt" in d.lower()):
-        problems.append(f"the Keys page offers Compose: {offered}")
+    if KEYS_ROW not in descriptions:
+        problems.append("the Keys page has no Compose row")
     if missing := [d for d in KEYS_NEIGHBOURS if d not in descriptions]:
         problems.append(f"control: rows missing: {missing}")
     check("K6", problems)
@@ -358,8 +353,8 @@ def editor_page_check(win: SideWindow) -> None:
     _, keys, groups = whole_page(win)
     print(f"measured: Editor page, {len(keys)} rows with a key, {len(groups)} group headings", flush=True)
     problems = []
-    if offered := sorted(set(COMPOSE_KEYS) & keys):
-        problems.append(f"compose settings shown: {offered}")
+    if hidden := sorted(set(COMPOSE_KEYS) - keys):
+        problems.append(f"compose settings missing: {hidden}")
     if len(groups) != EDITOR_GROUPS:
         problems.append(f"{len(groups)} group headings, want {EDITOR_GROUPS}")
     if missing := [key for key in EDITOR_NEIGHBOURS if key not in keys]:
@@ -394,8 +389,8 @@ def docs_check() -> None:
     for name in DOCUMENTS:
         for block in blocks((REPO / name).read_text(encoding="utf-8")):
             words = block.lower()
-            if DOCUMENT_CHORD in block and not ("new window" in words and "does nothing" in words):
-                problems.append(f"{name} offers the chord without saying the new window does nothing: {block[:90]!r}")
+            if DOCUMENT_CHORD in block and "does nothing" in words:
+                problems.append(f"{name} still says the chord does nothing: {block[:90]!r}")
     shortcuts = (REPO / "docs/shortcuts.md").read_text(encoding="utf-8").splitlines()
     if not any(line.startswith(SHORTCUT_ROW) for line in shortcuts):
         problems.append(f"docs/shortcuts.md has no {SHORTCUT_ROW} row")

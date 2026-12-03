@@ -162,6 +162,17 @@ impl AgentState {
         self.ids
     }
 
+    /// What the compose box needs of the agent: its name, whether it runs, whether a turn runs and whether a
+    /// permission card waits.
+    pub(super) fn compose_facts(&self) -> boltty_state::compose_box::Acp {
+        boltty_state::compose_box::Acp {
+            name: self.name.clone(),
+            running: self.running,
+            turn: self.turn,
+            card: self.state_label() == "Needs you",
+        }
+    }
+
     /// The state the strip shows: needs you while a request waits, working while the agent runs a turn, else done,
     /// or stopped once its process ended.
     pub fn state_label(&self) -> &'static str {
@@ -401,6 +412,22 @@ impl TerminalPane {
         if agent.turn && !at_once {
             agent.queued.push(text);
             agent.scroll.scroll_to_bottom();
+            return;
+        }
+        agent.turn = true;
+        self.agent_prompt_now(text, cx);
+    }
+
+    /// A prompt from the compose box: sent now, or queued while a turn runs, as from the prompt box.
+    pub(super) fn agent_prompt_text(&mut self, text: String, cx: &mut Context<Self>) {
+        let at_once = self.record.faults().queued_prompt_sent_at_once();
+        let Some(agent) = &mut self.agent else {
+            return;
+        };
+        if agent.turn && !at_once {
+            agent.queued.push(text);
+            agent.scroll.scroll_to_bottom();
+            cx.notify();
             return;
         }
         agent.turn = true;

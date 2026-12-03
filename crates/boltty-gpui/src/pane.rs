@@ -32,7 +32,9 @@ pub mod agent;
 pub mod ask;
 mod blocks;
 mod command;
+pub mod compose;
 mod find;
+pub use compose::{ComposeShown, Settings as ComposeSettings, SharedCompose, compose_settings};
 
 pub use command::{InputShown, SharedInput};
 
@@ -154,6 +156,9 @@ pub struct TerminalPane {
     agent: Option<agent::AgentState>,
     _agent_link: Option<crate::agent_link::AgentLink>,
     _agent_updates: Option<Task<()>>,
+    /// The compose box over this pane, and its draft (memory only).
+    compose: compose::ComposeState,
+    compose_shared: SharedCompose,
 }
 
 pub struct PaneSetup {
@@ -177,6 +182,8 @@ pub struct PaneSetup {
     pub kit: Kit,
     /// Post-AI mode at start.
     pub post_ai: bool,
+    /// The window's compose settings and spelling.
+    pub compose: SharedCompose,
 }
 
 /// The window's one frame trace, shared by its panes.
@@ -341,6 +348,8 @@ impl TerminalPane {
             agent: None,
             _agent_link: agent_link,
             _agent_updates: agent_updates,
+            compose: compose::ComposeState::default(),
+            compose_shared: setup.compose,
         }
     }
 
@@ -574,6 +583,10 @@ impl TerminalPane {
 
     /// A paste goes into the command input while it takes keys, else to the program.
     fn paste(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.compose.has_keys_flag() {
+            self.compose_insert(text, cx);
+            return;
+        }
         if self.input_takes_keys() {
             self.input_text(text, cx);
             return;
@@ -587,6 +600,10 @@ impl TerminalPane {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // An open compose box with the keyboard takes every key first, before the agent view and the input.
+        if self.compose_key(&event.keystroke, window, cx) {
+            return;
+        }
         // While the pane shows the agent view, its keys are the prompt box's; nothing goes to the shell.
         if self.shows_agent() && self.agent_key(event, window, cx) {
             return;
@@ -757,6 +774,8 @@ impl TerminalPane {
     ) {
         window.focus(&self.focus, cx);
         self.keys_fresh = true;
+        // A click in the terminal gives the program the keyboard; an open compose box stays without it.
+        self.compose_click_outside();
         self.input_release();
         let (pos, row, col) = self.pos_at(event.position.x, event.position.y);
         let button = match event.button {
@@ -1209,12 +1228,16 @@ impl EntityInputHandler for TerminalPane {
         &mut self,
         _range: Option<Range<usize>>,
         text: &str,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Committed text from the input method (or a plain key): the command input takes it while it takes keys,
-        // else the program reads it as typed.
+        // Committed text from the input method (or a plain key): an open compose box with the keyboard takes it,
+        // then the command input while it takes keys, else the program reads it as typed.
         let had_marked = self.marked.take().is_some();
+        if self.compose_takes_text(window) {
+            self.compose_insert(text, cx);
+            return;
+        }
         let first = std::mem::take(&mut self.keys_fresh);
         if self.input_takes_keys() && !(first && self.record.faults().first_key_to_shell()) {
             self.input_text(text, cx);

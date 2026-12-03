@@ -603,6 +603,7 @@ impl MainWindow {
             inputs.set_line_editors(&config.line_input_programs);
             inputs.set_history_ctrl_r(config.history_ctrl_r);
         }
+        self.compose.configure(crate::pane::compose_settings(config));
         for (pane, _) in self.panes.values() {
             pane.update(cx, |pane, cx| {
                 pane.configure(&self.text, self.blink, self.inputs.as_ref(), cx);
