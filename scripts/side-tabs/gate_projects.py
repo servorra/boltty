@@ -95,8 +95,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "scripts/window-chrome"))
-from side_window import SideWindow  # noqa: E402
-from chrome_harness import Fail, until  # noqa: E402
+from chrome_harness import Fail, until
+from side_window import SideWindow
 
 ARGS = sys.argv[1:]
 
@@ -471,7 +471,7 @@ def off_window(win, hih):
 def weird_window(win, hih):
     make_repo(hih / WEIRD)
     index = win.new_tab()
-    win.send(index, f"cd ~/HIH/esc*-repo\n")
+    win.send(index, "cd ~/HIH/esc*-repo\n")
     wrong = []
 
     def weird_header():

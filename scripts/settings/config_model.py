@@ -49,7 +49,9 @@ def option_for(row, value):
 
 
 def coerce(row, text):
-    """The stored value of a field's text: a number where the setting's initial value is one."""
+    """The stored value of a field's text: a list's names, or a number where the setting's initial value is one."""
+    if holds_list(row):
+        return text.split()
     initial = row["initial"]
     if isinstance(initial, bool) or not isinstance(initial, (int, float)):
         return text
@@ -58,7 +60,10 @@ def coerce(row, text):
 
 
 def display_text(value):
-    """The text a field shows for a stored value: a whole number without a trailing ".0"."""
+    """The text a field shows for a stored value: a whole number without a trailing ".0", a list's names
+    separated by spaces."""
+    if isinstance(value, list):
+        return " ".join(value)
     if isinstance(value, float) and value == int(value):
         return str(int(value))
     return str(value)
@@ -92,5 +97,12 @@ def write_config(path, values):
     Path(path).write_text(json.dumps(values, indent=1) + "\n", encoding="utf-8")
 
 
+def holds_list(row):
+    """Whether the setting is a list (its `expect` is one), which a field shows as names separated by spaces."""
+    return isinstance(row.get("expect"), list)
+
+
 def initial_config():
-    return {row["key"]: row["initial"] for row in ROWS}
+    """The config a round trip starts from. The file takes a list setting only as a list, and refuses the whole of
+    itself for a string."""
+    return {row["key"]: row["initial"].split() if holds_list(row) else row["initial"] for row in ROWS}
