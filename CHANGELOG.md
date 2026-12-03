@@ -6,6 +6,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The Settings panel's corners are round on all four sides. The section list and the title bar painted square over
+  three of them.
 - Typing in a window field no longer goes to the shell when something changes elsewhere. A tab another client or an
   agent opened, closed or renamed, or a program that ended in another tab, took the keyboard from the side filter, the
   switcher, the palette, the history panel, the compose box and the other fields, so the rest of the line was typed

@@ -87,11 +87,18 @@ Expected results, fixed before the run (W x H the window's size):
      range itself: after each press, Settings shows no error banner (the error-banner landmark has no text), so a
      stepper that tries to write 33 or 7 and is refused by the settings store fails too.
 
+  L12 corners [R]: the panel's radius is 12 at all four corners, so nothing is painted outside it. In Graphite
+     dark and light, on Appearance (section list, title bar and footer all there): at each corner of settings-panel
+     the pixels (1,1), (2,1), (1,2), (2,2), (3,1) and (1,3) in from the corner, all outside a 12 px arc, show what
+     is behind the panel (the pixel 2 px outside it on the same row), not the panel's fill: nearer to the one behind,
+     the difference at most 4 grey levels or 35% of the fill's difference.
+
 Prints one "PASS Ln name" or "FAIL Ln name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature, see control_record.rs), each failing its check:
   settings-moves L1, nav-drops-page L2, close-button-dead L3, rows-no-dividers L4, open-settings-file-dead L5,
   scrim-click-ignored and scrim-faint L6, descriptions-cut L7, settings-fixed-size L8, segment-flat L9,
-  font-menu-drops-family L10, font-stepper-unbounded L11.
+  font-menu-drops-family L10, font-stepper-unbounded L11, settings-corners-square L12 (the section list, title bar
+  and footer paint square corners over the panel's rounded ones).
 """
 
 import itertools
@@ -165,6 +172,7 @@ NAMES = {
     "L9": "segment-contrast",
     "L10": "font-menu",
     "L11": "font-stepper",
+    "L12": "corners",
 }
 
 results = {}
@@ -900,6 +908,47 @@ def font_stepper(start, presses):
 # ---------------------------------------------------------------- the windows
 
 
+CORNER_POINTS = ((1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (1, 3))
+
+
+def corner_problems(image, box, theme):
+    """The corner points of the panel at `box` that show its fill instead of what is behind it."""
+    x, y, w, h = (int(v) for v in box)
+    problems = []
+
+    def grey(px, py):
+        return float(image[py, px, :3].mean())
+
+    for name, left, top in (("top left", True, True), ("top right", False, True),
+                            ("bottom left", True, False), ("bottom right", False, False)):
+        def at(ox, oy, left=left, top=top):
+            return (x + ox if left else x + w - 1 - ox), (y + oy if top else y + h - 1 - oy)
+
+        # The panel's own fill next to this corner, clear of the arc and of any text.
+        fill = grey(*at(16, 3))
+        wrong = []
+        for ox, oy in CORNER_POINTS:
+            px, py = at(ox, oy)
+            behind = grey(x - 2 if left else x + w + 1, py)
+            if abs(grey(px, py) - behind) > max(4.0, 0.35 * abs(fill - behind)):
+                wrong.append(f"({ox},{oy}) {grey(px, py):.0f} behind {behind:.0f} fill {fill:.0f}")
+        if wrong:
+            problems.append(f"{theme} {name}: " + ", ".join(wrong[:3]))
+    return problems
+
+
+def corners(theme, problems):
+    def step(win):
+        open_with_gear(win)
+        go_to(win, "Appearance")
+        win.away()
+        time.sleep(SETTLE_SECONDS)
+        image = np.asarray(win.shot("corners"))
+        problems.extend(corner_problems(image, panel(win), theme))
+
+    return step
+
+
 def write_config(extra=""):
     """A config.xml writer: one pane, top tabs, and the lines in `extra`."""
 
@@ -984,6 +1033,12 @@ def main():
             problems += found
         if "L11" not in results:
             check("L11", not problems, "; ".join(problems))
+    if not ONLY or ONLY == "L12":
+        problems = []
+        for theme in ("dark", "light"):
+            run_window("L12", corners(theme, problems), write_config(f"  <theme>{theme}</theme>\n"))
+        if "L12" not in results:
+            check("L12", not problems, "; ".join(problems[:6]))
     wanted = [n for n in NAMES if not ONLY or n == ONLY]
     passed = all(results.get(n) for n in wanted)
     print("PASS" if passed else "FAIL")

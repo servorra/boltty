@@ -2064,6 +2064,17 @@ impl SettingsWindow {
         )
     }
 
+    /// The radius of a fill that reaches one of the panel's corners, just inside its border. gpui clips children to
+    /// the panel's rectangle, not to its rounded corners, so such a fill rounds the corner itself (the planted fault
+    /// leaves it square).
+    fn corner_radius(&self, hair: f32) -> f32 {
+        if self.faults.settings_corners_square() {
+            0.0
+        } else {
+            t::SETTINGS_PANEL_RADIUS - hair
+        }
+    }
+
     /// The section list: the heading "Settings" over one item per page, each with its icon, the open page's checked
     /// (the planted fault leaves the last page out).
     fn nav(
@@ -2088,6 +2099,7 @@ impl SettingsWindow {
             .gap(px(t::SETTINGS_NAV_GAP))
             .border_r(px(hair))
             .border_color(paint(colors.border, 1.0))
+            .rounded_l(px(self.corner_radius(hair)))
             .bg(paint(colors.sidebar, 1.0))
             .child(
                 div()
@@ -2224,6 +2236,7 @@ impl SettingsWindow {
             .pr(px(t::SPACE_8))
             .border_b(px(hair))
             .border_color(paint(colors.border, 1.0))
+            .rounded_tr(px(self.corner_radius(hair)))
             .bg(paint(colors.background, 1.0))
             .child(title)
             .children(reset)

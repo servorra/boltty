@@ -269,6 +269,7 @@ pub enum Faults {
     ScrimClickIgnored,
     DescriptionsCut,
     SettingsFixedSize,
+    SettingsCornersSquare,
     ProgramNoticeIgnored,
     KittyImageHidden,
     ImageOffsetByOne,
@@ -825,6 +826,7 @@ impl Faults {
             "scrim-click-ignored" => Self::ScrimClickIgnored,
             "descriptions-cut" => Self::DescriptionsCut,
             "settings-fixed-size" => Self::SettingsFixedSize,
+            "settings-corners-square" => Self::SettingsCornersSquare,
             "program-notice-ignored" => Self::ProgramNoticeIgnored,
             "kitty-image-hidden" => Self::KittyImageHidden,
             "image-offset-by-one" => Self::ImageOffsetByOne,
@@ -1982,6 +1984,11 @@ impl Faults {
     /// The Settings panel kept at its full size in a narrow window.
     pub fn settings_fixed_size(self) -> bool {
         self == Self::SettingsFixedSize
+    }
+
+    /// The Settings section list and title bar filled square, over the panel's rounded corners.
+    pub fn settings_corners_square(self) -> bool {
+        self == Self::SettingsCornersSquare
     }
 
     /// A program's own notification (OSC 9, OSC 777) that neither marks its tab nor reaches the desktop.
