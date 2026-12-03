@@ -107,23 +107,91 @@ def start_xvfb(screen, *extra):
     the same one before either Xvfb runs. Started with -displayfd, the X server writes no lock file; it claims the
     number by binding the abstract socket @/tmp/.X11-unix/X<N>, which fails while another server holds it, and it
     reports the number on -displayfd only once it listens. So a number counts as ours only when our Xvfb reports
-    it; an Xvfb that lost the number exits without reporting, and the next number is tried."""
+    it; an Xvfb that lost the number exits without reporting, and the next number is tried.
+
+    Before it is returned, the display gets a key for every keysym in TYPED_KEYSYMS (bind_typed_keysyms); when that
+    fails, the Xvfb is stopped and HarnessError raised. The Xvfb runs with -noreset: without it, the server resets
+    whenever its last client leaves (right after the binding, and again whenever a gate restarts its window), and
+    a reset puts the default keymap back."""
     for number in range(DISPLAY_FIRST, DISPLAY_LAST + 1):
         if not display_free(number, abstract_x_displays()):
             continue
         read_end, write_end = os.pipe()
         process = subprocess.Popen(
-            ['Xvfb', f':{number}', '-displayfd', str(write_end), '-screen', '0', screen, '-nolisten', 'tcp', *extra],
+            ['Xvfb', f':{number}', '-displayfd', str(write_end), '-screen', '0', screen, '-nolisten', 'tcp',
+             '-noreset', *extra],
             pass_fds=(write_end,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.close(write_end)
         reply = _read_reply(read_end)
         os.close(read_end)
         if reply == str(number):
+            try:
+                bind_typed_keysyms(f':{number}')
+            except HarnessError:
+                process.terminate()
+                process.wait(timeout=10)
+                raise
             return process, f':{number}'
         if process.poll() is None:
             process.terminate()
         process.wait(timeout=10)
     raise RuntimeError(f'no X display between :{DISPLAY_FIRST} and :{DISPLAY_LAST} could be started')
+
+
+class HarnessError(RuntimeError):
+    """The harness could not set up the display: a gate reports it as a harness fault, never as a product result."""
+
+
+# Keysyms the window gates type or press with xdotool that Xvfb's default keymap has no key for. xdotool sends such
+# a keysym by binding it to a spare keycode, pressing the key and unbinding it about 12 ms later. The window fetches
+# the keymap from the X server only when it handles the mapping event, so a window busy for longer than that sees
+# the key after the unbinding, as no symbol at all, and the character is lost (flake CA2/CK1, a lost β). With each
+# keysym on a key of its own from the start, xdotool never rebinds anything. A gate that types another character
+# outside ASCII adds its keysym here.
+TYPED_KEYSYMS = (
+    'Greek_beta',  # β: gate_compose_box.py's T, typed into the compose box
+    'eacute',  # é: gate_tab_names.py's N3, a name of 70 é typed into the rename field
+    'dead_acute',  # gate_pane.py's W5, the dead key that starts marked text in the editor
+)
+
+
+def _keymap(display):
+    """xmodmap -pke on `display`: each keycode's line, keycode -> the keysym names after its `=`."""
+    reply = subprocess.run(['xmodmap', '-pke'], env=dict(os.environ, DISPLAY=display), capture_output=True,
+                           text=True, check=False)
+    if reply.returncode != 0:
+        raise HarnessError(f'HARNESS: xmodmap -pke on {display} failed: {reply.stderr.strip()[-300:]}')
+    keymap = {}
+    for line in reply.stdout.splitlines():
+        head, _, syms = line.partition('=')
+        words = head.split()
+        if len(words) == 2 and words[0] == 'keycode' and words[1].isdigit():
+            keymap[int(words[1])] = syms.split()
+    return keymap
+
+
+def bind_typed_keysyms(display):
+    """Puts every keysym in TYPED_KEYSYMS that `display` has no key for on a spare keycode of its own (the highest
+    ones with no keysym, so xdotool still finds the low spare ones for anything else), then reads the keymap back.
+    Raises HarnessError when xmodmap is missing or fails, or when a keysym still has no key afterwards."""
+    if not shutil.which('xmodmap'):
+        raise HarnessError('HARNESS: xmodmap is missing (package xorg-xmodmap); the gates bind typed keysyms with it')
+    keymap = _keymap(display)
+    bound = {sym for syms in keymap.values() for sym in syms}
+    wanted = [sym for sym in TYPED_KEYSYMS if sym not in bound]
+    spare = sorted((code for code, syms in keymap.items() if not syms), reverse=True)
+    if len(spare) < len(wanted):
+        raise HarnessError(f'HARNESS: {display} has {len(spare)} spare keycodes for {len(wanted)} keysyms')
+    if wanted:
+        expressions = [part for code, sym in zip(spare[:len(wanted)], wanted, strict=True) for part in ('-e', f'keycode {code} = {sym}')]
+        reply = subprocess.run(['xmodmap', *expressions], env=dict(os.environ, DISPLAY=display),
+                               capture_output=True, text=True, check=False)
+        if reply.returncode != 0 or reply.stderr.strip():
+            raise HarnessError(f'HARNESS: xmodmap could not bind {wanted} on {display}: {reply.stderr.strip()[-300:]}')
+    bound = {sym for syms in _keymap(display).values() for sym in syms}
+    missing = [sym for sym in TYPED_KEYSYMS if sym not in bound]
+    if missing:
+        raise HarnessError(f'HARNESS: keysyms {missing} have no key on {display} after binding them')
 
 
 def _read_reply(read_end):
