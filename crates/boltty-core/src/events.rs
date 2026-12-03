@@ -144,6 +144,11 @@ impl Safety {
         self.event_signals.lock().unwrap().remove(tab_id);
     }
     /// Wakes every events wait, the session-wide ones and each tab's: permissions changed, or the server stops.
+    /// True once the server has begun to stop: every long wait then answers at once, so its client thread ends and
+    /// the server can exit (the planted fault `shutdown-skips-wait-wake` lets the waits run on).
+    pub fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Acquire) && !crate::faults::shutdown_skips_wait_wake()
+    }
     pub fn wake_waits(&self) {
         self.changed.notify_all();
         for signal in self.event_signals.lock().unwrap().values() {
@@ -289,7 +294,7 @@ impl Engine {
                     break;
                 }
             }
-            if !page.is_empty() || gap || Instant::now() >= deadline {
+            if !page.is_empty() || gap || Instant::now() >= deadline || safety.stopping() {
                 // Recheck while retaining the ring lock: revoke publishes under it.
                 if !trusted
                     && (epoch != safety.epoch.load(Ordering::Acquire)

@@ -329,7 +329,7 @@ impl Engine {
                     self.check_lease(&tab, lease, trusted)?;
                     let mut value = tab.observe_input();
                     let waiting = value["waiting"] == true;
-                    if waiting || Instant::now() >= deadline {
+                    if waiting || Instant::now() >= deadline || self.0.1.stopping() {
                         value["timed_out"] = json!(!waiting);
                         break value;
                     }

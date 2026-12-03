@@ -634,9 +634,14 @@ impl Engine {
     }
     pub fn shutdown(&self) {
         self.0.1.stop.store(true, Ordering::Release);
-        self.0.1.wake_waits();
+        // Every long wait looks at `stopping` when it wakes and answers at once, so the client threads the server
+        // joins next all end within one look.
+        if !crate::faults::shutdown_skips_wait_wake() {
+            self.0.1.wake_waits();
+            self.0.1.window_signal.notify();
+            self.0.1.workspace_signal.notify();
+        }
         self.0.1.readiness.wake();
-        self.0.1.window_signal.notify();
         let tabs = {
             let mut s = self.0.0.lock().unwrap();
             s.shutdown = true;
@@ -792,7 +797,7 @@ impl Engine {
                 {
                     let s = self.0.0.lock().unwrap();
                     let left = deadline.saturating_duration_since(Instant::now());
-                    if s.workspace.revision != after || left.is_zero() || s.shutdown {
+                    if s.workspace.revision != after || left.is_zero() || s.shutdown || self.0.1.stopping() {
                         return Ok(json!(s.workspace));
                     }
                 }
@@ -1298,7 +1303,7 @@ impl Engine {
                     while !s.done() {
                         self.check_lease(&tab, lease, trusted)?;
                         let now = Instant::now();
-                        if now >= deadline {
+                        if now >= deadline || self.0.1.stopping() {
                             break;
                         }
                         let (next, _) = command

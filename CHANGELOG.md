@@ -6,6 +6,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The session server stops within a second again. Since the CPU fix it waited up to 30 seconds for a window's or an
+  agent's long wait to run out before exiting, so a window started right after a restart could not connect.
 - A connection the session server refuses (another user's, or a process outside its pid namespace) is dropped and
   the server keeps serving; before, it ended the server and every shell it held.
 - Boltty works inside a new pid namespace (a container, or `unshare --pid --fork --mount-proc`): a process whose

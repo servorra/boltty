@@ -176,7 +176,8 @@ fn serve_inner(
     for (stream, _, _) in &clients {
         let _ = stream.shutdown();
     }
-    // Core wait operations themselves have a maximum 30-second deadline.
+    // Engine::shutdown above ends every long wait (window_changes, workspace_wait, events, wait_input, wait), so each
+    // client thread answers and ends within one look instead of at its wait's deadline.
     for (_, handle, _) in clients {
         let _ = handle.join();
     }

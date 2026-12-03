@@ -44,7 +44,7 @@ pub(super) fn wait_tab(tab:&Tab,after:u64,timeout:Duration)->(u64,bool,bool){
         if generation!=after{return (generation,true,finished());}
         if finished(){return (after,false,true);}
         let left=deadline.saturating_duration_since(Instant::now());
-        if left.is_zero(){return (after,false,false);}
+        if left.is_zero() || tab.safety.stopping(){return (after,false,false);}
         signal.wait(seen,left.min(RECHECK));
     }
 }

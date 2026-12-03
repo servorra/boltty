@@ -115,6 +115,12 @@ pub fn refused_peer_ends_server() -> bool {
     planted("refused-peer-ends-server")
 }
 
+/// The server's shutdown leaves pending waits (window_changes, workspace_wait, events, wait_input) as they were, so
+/// each runs to its own deadline while the server waits for its client threads, as it did before shutdown ended them.
+pub fn shutdown_skips_wait_wake() -> bool {
+    planted("shutdown-skips-wait-wake")
+}
+
 /// The shell integration's scripts folder is installed, and other versions' folders cleaned up, for any program a
 /// tab starts as a one-word argv, as before, not only for a lone bash or zsh.
 pub(crate) fn shell_dir_any_program() -> bool {
