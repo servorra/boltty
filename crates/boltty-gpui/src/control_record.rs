@@ -227,6 +227,7 @@ pub enum Faults {
     TabCompletesNothing,
     ProgramKeysHeld,
     ChipsOverflow,
+    ChipsStub,
     StickyWrongBlock,
     MetaOverflow,
     SettingsMoves,
@@ -339,6 +340,7 @@ pub enum Faults {
     DoneStaysUnread,
     CrashNotFailed,
     StatusAgentsMiscounted,
+    StatusNeedsSingular,
     ChangesMiscounted,
     ToolsAgentStateStale,
     AccessSwitchNoop,
@@ -564,7 +566,9 @@ pub enum Faults {
     FilesPickerWritesSide,
     SwitchFirstTab,
     SwitcherKeepsFold,
+    SwitcherNeedsSingular,
     FoldedHidesNeeds,
+    CountNeedsSingular,
     OffStillFilters,
     LabelRaw,
     TabStuckInGroup,
@@ -718,7 +722,9 @@ impl Faults {
             "reset-keeps-key" => Self::ResetKeepsValue,
             "switch-first-tab" => Self::SwitchFirstTab,
             "switcher-keeps-fold" => Self::SwitcherKeepsFold,
+            "switcher-needs-singular" => Self::SwitcherNeedsSingular,
             "folded-hides-needs" => Self::FoldedHidesNeeds,
+            "count-needs-singular" => Self::CountNeedsSingular,
             "off-still-filters" => Self::OffStillFilters,
             "label-raw" => Self::LabelRaw,
             "tab-stuck-in-group" => Self::TabStuckInGroup,
@@ -784,6 +790,7 @@ impl Faults {
             "tab-completes-nothing" => Self::TabCompletesNothing,
             "program-keys-held" => Self::ProgramKeysHeld,
             "chips-overflow" => Self::ChipsOverflow,
+            "chips-stub" => Self::ChipsStub,
             "sticky-wrong-block" => Self::StickyWrongBlock,
             "meta-overflow" => Self::MetaOverflow,
             "settings-moves" => Self::SettingsMoves,
@@ -896,6 +903,7 @@ impl Faults {
             "done-stays-unread" => Self::DoneStaysUnread,
             "crash-not-failed" => Self::CrashNotFailed,
             "status-agents-miscounted" => Self::StatusAgentsMiscounted,
+            "status-needs-singular" => Self::StatusNeedsSingular,
             "changes-miscounted" => Self::ChangesMiscounted,
             "tools-agent-state-stale" => Self::ToolsAgentStateStale,
             "access-switch-noop" => Self::AccessSwitchNoop,
@@ -1628,9 +1636,19 @@ impl Faults {
         self == Self::SwitcherKeepsFold
     }
 
+    /// The project switcher says "needs you" for any number of tabs.
+    pub fn switcher_needs_singular(self) -> bool {
+        self == Self::SwitcherNeedsSingular
+    }
+
     /// A folded project's group counts no pane as needing you.
     pub fn folded_hides_needs(self) -> bool {
         self == Self::FoldedHidesNeeds
+    }
+
+    /// A folded project's header says "needs you" for any number of tabs.
+    pub fn count_needs_singular(self) -> bool {
+        self == Self::CountNeedsSingular
     }
 
     /// With grouping off the side tabs still draw only the active project's rows.
@@ -1788,6 +1806,11 @@ impl Faults {
     /// The command input's chips drawn at their full width, pushing the switches after them out of the pane.
     pub fn chips_overflow(self) -> bool {
         self == Self::ChipsOverflow
+    }
+
+    /// The command input's fact chips shrink together into stubs when the room is short.
+    pub fn chips_stub(self) -> bool {
+        self == Self::ChipsStub
     }
 
     /// The sticky line naming the oldest block whose command row is off the top, not the one whose output shows.
@@ -2337,6 +2360,11 @@ impl Faults {
     /// The status line counts an agent that needs you as working too.
     pub fn status_agents_miscounted(self) -> bool {
         self == Self::StatusAgentsMiscounted
+    }
+
+    /// The status line says "needs you" for any number of agents.
+    pub fn status_needs_singular(self) -> bool {
+        self == Self::StatusNeedsSingular
     }
 
     /// The Agents tool's Changes rows show one line too few added.

@@ -43,6 +43,7 @@ mod agent_tabs;
 mod app_menu;
 mod ask;
 mod changes_tool;
+mod chip_row;
 mod command_bar;
 mod close_guard;
 mod compose_box;

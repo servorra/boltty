@@ -20,7 +20,10 @@ use std::{
 use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Task, Window, div, px};
 use serde_json::{Map, Value, json};
 
-use super::{MainWindow, side_tabs::RowState};
+use super::{
+    MainWindow,
+    side_tabs::{RowState, needs_you_words},
+};
 use crate::{control_look::paint, request_log, tokens as t};
 
 /// How often the window asks the server for the agents' summary: often enough that a state shows within a second.
@@ -271,8 +274,8 @@ impl MainWindow {
         }
     }
 
-    /// The status line's agent counts, "Agents: N needs you · N working" (the parts that are not 0), over every
-    /// pane of the window; None while no agent needs you or works. The planted fault `status-agents-miscounted`
+    /// The status line's agent counts, "Agents: N need you · N working" (the parts that are not 0; "1 needs you"
+    /// for one), over every pane of the window; None while no agent needs you or works. The planted fault `status-agents-miscounted`
     /// counts an agent that needs you as working too.
     fn status_agents_text(&self) -> Option<String> {
         let miscounted = self.kit.record().faults().status_agents_miscounted();
@@ -291,11 +294,14 @@ impl MainWindow {
                 }
             }
         }
-        let parts: Vec<String> = [(needs, "needs you"), (working, "working")]
-            .into_iter()
-            .filter(|(count, _)| *count > 0)
-            .map(|(count, words)| format!("{count} {words}"))
-            .collect();
+        let singular = self.kit.record().faults().status_needs_singular();
+        let parts: Vec<String> = [
+            (needs > 0).then(|| needs_you_words(needs, singular)),
+            (working > 0).then(|| format!("{working} working")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         (!parts.is_empty()).then(|| format!("Agents: {}", parts.join(" \u{b7} ")))
     }
 

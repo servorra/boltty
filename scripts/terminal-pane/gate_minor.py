@@ -102,13 +102,28 @@ Programs' own notifications (Marc's Y32, "a notification"):
      JetBrains Mono's, 9.6 px at 16 px (its advance 600 per 1000 em; boltty_gate_app.gpui_cell at 12 pt, from the
      bundled font file), each within 0.05 px.
 
+The input's chips when they do not fit (the design rulebook: a fact chip is never a stub):
+  N15 chips-give-way. A fact chip (folder, branch, shell) is drawn at its full width, or cut but no narrower than
+     96 px, or not drawn at all. As the pane narrows: the shell chip goes first; then the branch chip is cut (at its
+     end) down to 96 px and then goes; then the folder chip is cut from its start, so the folder's own name stays,
+     down to 96 px. The change chip, "Agent access" and the "Shell" and "Agent" segments always stay inside the
+     pane. Record: landmark `input-chip`, index pane place x 4 + 0 folder, 1 branch, 2 shell, with "kind", "text"
+     (the whole label) and "shown" (the label as drawn, "…" where cut); box [0,0,0,0] when not drawn.
+     Window 1440 x 800, tools panel off, one pane, the shell in ~/HIH/atlas-platform/services/web-frontend, a git
+     work tree on branch feature/restore-sessions-on-start with one changed file. At 1440 all three are full; their
+     widths F, B, S and the free space left of the switch give the room A for the facts at any window width. The
+     window is then sized so that A falls half way into each step (shell gone; branch cut; branch gone; folder cut):
+     within 2 s each chip is full, cut (its width within 8 px of the room left for it) or not drawn as the rule says.
+     Then 1440 wide again and split right (Ctrl+Shift+D): in both panes the chips obey the rule (no cut chip under
+     96 px, the order above) and the controls stay inside their pane.
+
 Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature, see control_record.rs), each failing its check:
   chips-overflow N1, sticky-wrong-block N2, meta-overflow N3, settings-moves N4, middle-click-dead N5,
   startup-error-hidden N6, two-panes-at-start N7, idle-needs-you N8, config-error-no-fix N9, palette-drops-find N10,
   shell-cleanup-ignores-use N11, program-notice-ignored N12, missing-font-kept N13 (no sentence, and the system's
   fallback face instead of JetBrains Mono), shell-dir-any-program N14 (the scripts folder installed for any one-word
-  argv).
+  argv), chips-stub N15 (the fact chips shrink together into stubs).
 """
 
 import fcntl
@@ -222,6 +237,7 @@ NAMES = {
     "N12": "program-notice",
     "N13": "missing-font",
     "N14": "shell-folder-only-shells",
+    "N15": "chips-give-way",
 }
 
 results = {}
@@ -1089,7 +1105,152 @@ def program_notices():
 # ---------------------------------------------------------------- the windows
 
 
-def config_writer(panes="1", extra=""):
+# ---------------------------------------------------------------- N15: chips that give way
+
+CHIP_MIN, CHIP_GAP, CHIP_TOLERANCE = 96, 6, 8
+CHIP_KINDS = ("folder", "branch", "shell")
+CHIP_FOLDER = "HIH/atlas-platform/services/web-frontend"
+CHIP_BRANCH = "feature/restore-sessions-on-start"
+CHIP_WINDOW = 1440
+
+
+def git_fixture(win):
+    repo = win.work / "home" / CHIP_FOLDER
+    repo.mkdir(parents=True)
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(win.work / "home")}
+    identity = ["-c", "user.name=gate", "-c", "user.email=gate@example.invalid"]
+
+    def git(*args):
+        subprocess.run(["git", *identity, "-C", str(repo), *args], env=env, check=True, capture_output=True)
+
+    git("init", "-q", "-b", CHIP_BRANCH)
+    (repo / "main.txt").write_text("one\n", encoding="utf-8")
+    git("add", "main.txt")
+    git("commit", "-q", "-m", "fixture")
+    (repo / "main.txt").write_text("one\ntwo\n", encoding="utf-8")
+
+
+def fact_chips(win, place):
+    """{kind: landmark line} of pane `place`'s fact chips, each line as last written."""
+    return {kind: win.landmark_lines("input-chip").get(place * 4 + k) or {} for k, kind in enumerate(CHIP_KINDS)}
+
+
+def chip_state(line):
+    box = line.get("box") or [0, 0, 0, 0]
+    if not box[2]:
+        return "gone", 0
+    return ("full" if line.get("shown") == line.get("text") else "cut"), box[2]
+
+
+def chip_problems(win, place, area):
+    """The rule's invariants for one pane: no stubs, the order of giving way, the cut sides, the controls inside."""
+    chips = fact_chips(win, place)
+    if not all(chips.values()):
+        return [f"pane {place}: no input-chip lines for {[k for k, line in chips.items() if not line]}"]
+    states = {kind: chip_state(line)[0] for kind, line in chips.items()}
+    problems = []
+    for kind, line in chips.items():
+        state, width = chip_state(line)
+        box = line.get("box")
+        if state == "cut" and width < CHIP_MIN:
+            problems.append(f"pane {place}: the {kind} chip is a stub, {width} px ({line.get('shown')!r})")
+        if state != "gone" and not inside(box, area):
+            problems.append(f"pane {place}: the {kind} chip {box} reaches outside the pane {area}")
+    if states["shell"] == "cut":
+        problems.append(f"pane {place}: the shell chip is cut")
+    if states["shell"] != "gone" and (states["branch"], states["folder"]) != ("full", "full"):
+        problems.append(f"pane {place}: the shell chip stays while others give way: {states}")
+    if states["branch"] != "gone" and states["folder"] != "full":
+        problems.append(f"pane {place}: the folder chip gives way before the branch chip is gone: {states}")
+    shown = str(chips["branch"].get("shown"))
+    if states["branch"] == "cut" and not (shown.endswith("\u2026") and shown.startswith("\u2387 ")):
+        problems.append(f"pane {place}: the branch chip is not cut at its end: {shown!r}")
+    shown = str(chips["folder"].get("shown"))
+    if states["folder"] == "cut" and not (shown.startswith("\u2026") and shown.endswith("web-frontend")):
+        problems.append(f"pane {place}: the folder chip is not cut from its start: {shown!r}")
+    controls = (win.screen("main-window") or {}).get("controls", [])
+    for kind, label in (("switch", "Agent access"), ("segment", "Shell"), ("segment", "Agent")):
+        found = [c for c in controls if c.get("kind") == kind and c.get("label") == label
+                 and area[0] <= c["box"][0] < area[0] + area[2]]
+        if not found or not inside(found[0]["box"], area):
+            problems.append(f"pane {place}: {label!r} is not inside the pane")
+    change = win.landmark_lines("change-chip").get(place) or {}
+    if not (change.get("box") or [0, 0, 0, 0])[2] or not inside(change["box"], area):
+        problems.append(f"pane {place}: the change chip is not inside the pane ({change.get('box')})")
+    return problems
+
+
+def chips_wanted(room, full):
+    """The rule's state of (folder, branch, shell) with `room` px for the facts; a cut chip with its width."""
+    f, b, s = full
+    if f + b + s + 2 * CHIP_GAP <= room:
+        return [("full", f), ("full", b), ("full", s)]
+    if f + b + CHIP_GAP <= room:
+        return [("full", f), ("full", b), ("gone", 0)]
+    if room - f - CHIP_GAP >= CHIP_MIN:
+        return [("full", f), ("cut", room - f - CHIP_GAP), ("gone", 0)]
+    if f <= room:
+        return [("full", f), ("gone", 0), ("gone", 0)]
+    if room >= CHIP_MIN:
+        return [("cut", room), ("gone", 0), ("gone", 0)]
+    return [("gone", 0), ("gone", 0), ("gone", 0)]
+
+
+def chips_match(win, want):
+    got = [chip_state(line) for line in fact_chips(win, 0).values()]
+    return all(g[0] == w[0] and (g[0] != "cut" or abs(g[1] - w[1]) <= CHIP_TOLERANCE)
+               for g, w in zip(got, want, strict=True))
+
+
+def resize(win, width):
+    win.x("windowsize", "--sync", win.wid, str(width), "800")
+    time.sleep(SETTLE_SECONDS)
+
+
+def chips_give_way(win):
+    pane = shell_ready(win)
+    git_fixture(win)
+    run_quietly(win, pane, f"cd ~/{CHIP_FOLDER}")
+    resize(win, CHIP_WINDOW)
+    time.sleep(CHIPS_SECONDS)
+    problems = chip_problems(win, 0, win.landmark_box("pane", 0))
+    chips = fact_chips(win, 0)
+    states = [chip_state(line) for line in chips.values()]
+    if [state for state, _ in states] != ["full"] * 3:
+        check("N15", False, "; ".join([*problems, f"at {CHIP_WINDOW} px the chips are {states}, want all full"]))
+        return
+    full = [width for _, width in states]
+    access = main_control(win, "switch", "Agent access")
+    shell_segment = main_control(win, "segment", "Shell")
+    # The access chip ends 8 px right of its switch; the switch's tray starts 2 px left of its first segment.
+    free = (shell_segment["box"][0] - 2) - (access["box"][0] + access["box"][2] + 8) - 2 * CHIP_GAP
+    wide_room = sum(full) + 2 * CHIP_GAP + free
+    f, b, s = full
+    steps = {
+        "shell gone": (f + b + s + 2 * CHIP_GAP + f + b + CHIP_GAP) // 2,
+        "branch cut": (f + b + CHIP_GAP + f + CHIP_GAP + CHIP_MIN) // 2,
+        "branch gone": (f + CHIP_GAP + CHIP_MIN + f) // 2,
+        "folder cut": (f + CHIP_MIN) // 2,
+    }
+    for name, room in steps.items():
+        width = CHIP_WINDOW - (wide_room - room)
+        resize(win, width)
+        want = chips_wanted(room, full)
+        if not wait_for(lambda want=want: chips_match(win, want), 2):
+            got = [chip_state(line) for line in fact_chips(win, 0).values()]
+            problems.append(f"{name} ({width} px wide, {room} px for the facts): chips {got}, want {want}")
+        problems += chip_problems(win, 0, win.landmark_box("pane", 0))
+    resize(win, CHIP_WINDOW)
+    win.key("ctrl+shift+d")
+    until(lambda: win.pane_of(0) != pane, "the split", 10)
+    to_shell(win, win.pane_of(0), f"cd ~/{CHIP_FOLDER}\r".encode())
+    time.sleep(CHIPS_SECONDS)
+    for place in (0, 1):
+        problems += chip_problems(win, place, win.landmark_box("pane", place))
+    check("N15", not problems, "; ".join(problems[:8]))
+
+
+def config_writer(panes="1", extra="", tools="on"):
     """A config.xml writer: new_window_panes `panes` (left out when None) and the lines in `extra`."""
 
     def write(work):
@@ -1103,7 +1264,7 @@ def config_writer(panes="1", extra=""):
                 else ""
             )
             + "  <restore_layout>false</restore_layout>\n"
-            "  <tools_panel>on</tools_panel>\n"
+            f"  <tools_panel>{tools}</tools_panel>\n"
             "  <command_input>editor</command_input>\n" + extra + "</boltty>\n",
             encoding="utf-8",
         )
@@ -1376,6 +1537,7 @@ def main():
         "N8": (idle_not_needs_you, side_tabs),
         "N10": (palette_shortcuts, None),
     }
+    windows["N15"] = (chips_give_way, config_writer(tools="off"))
     for number, (step, config) in windows.items():
         if not ONLY or number == ONLY:
             run_window(number, step, config)

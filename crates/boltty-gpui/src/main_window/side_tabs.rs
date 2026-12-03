@@ -223,6 +223,17 @@ fn asks(waiting: bool, alternate: bool, idle_needs_you: bool) -> bool {
     waiting && (!alternate || idle_needs_you)
 }
 
+/// How many need you, in words: "1 needs you", "2 need you". With `singular_always` (a planted fault) the verb
+/// stays singular for any count.
+pub(super) fn needs_you_words(count: usize, singular_always: bool) -> String {
+    let verb = if count == 1 || singular_always {
+        "needs"
+    } else {
+        "need"
+    };
+    format!("{count} {verb} you")
+}
+
 /// How many looks in a row must find a program not waiting before its tab stops showing "needs you": a program that
 /// reads again after each key would otherwise flip to working and back.
 const NEEDS_YOU_HOLD: u8 = 2;
@@ -1327,7 +1338,8 @@ impl MainWindow {
             section.needs_you
         };
         let (count, ink) = if folded && needs_you > 0 {
-            (format!("{needs_you} needs you"), colors.agent)
+            let singular = self.kit.record().faults().count_needs_singular();
+            (needs_you_words(needs_you, singular), colors.agent)
         } else if filtering {
             (
                 format!("{} of {}", shown.matched, section.tabs.len()),

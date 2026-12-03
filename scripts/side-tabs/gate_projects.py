@@ -24,7 +24,9 @@ Record contract (to go into scripts/window-chrome/RECORD.md):
                    project's label; absent with grouping off. Ctrl+Alt+P or a click opens the popover screen
                    "project-switcher": a "field" (the filter) and one "menu-item" per project, labelled with its
                    label, in group order; landmark "project-switcher-row" (index in that order) with fields
-                   "project", "tabs" and "needs_you". Choosing a project focuses its last-focused tab.
+                   "project", "tabs", "needs_you" and "detail" (the words at the row's right end: the tab count,
+                   followed by " \u00b7 N needs you" for one and " \u00b7 N need you" for more). Choosing a project
+                   focuses its last-focused tab.
   files-root       landmark on the tools panel's Files tab, "text" the tree's root as shown (~/...): the active
                    project's top folder, or with grouping off (or in Other) the focused pane's folder.
   editor-tab       (W's) only the active project's files' tabs are drawn; others are written with box [0,0,0,0].
@@ -69,11 +71,15 @@ gate sets the folds it checks by clicking headers.
   J7 follows-cd  J1's window: `cd ~/HIH/tools` in tab 1: within 3 s tab 1's side-tab-row has group "tools" and
                  side-tab-group tools has terminals 3, and work/app counts only the tabs still in it (tab 6, opened
                  by J3; none when J7 runs alone).
+  J8 needs-plural  J1's window, tab 3 focused: `printf '\\a'` in tab 5 (Other), then Ctrl+Alt+P: Other's
+                 project-switcher-row detail is "2 \u00b7 1 needs you"; Esc, the same bell in tab 0 (Other), Ctrl+Alt+P:
+                 "2 \u00b7 2 need you".
 
 Prints one "PASS Jn name" or "FAIL Jn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (BOLTTY_CONTROL_FAULT), each must fail exactly its check:
   group-by-name J1   tree-ignores-project J2   header-switches-project J2   switch-first-tab J3
   switcher-keeps-fold J3   folded-hides-needs J4   off-still-filters J5   label-raw J6   tab-stuck-in-group J7
+  switcher-needs-singular J8
 """
 
 import os
@@ -125,6 +131,7 @@ NAMES = {
     "J5": "off",
     "J6": "escaped",
     "J7": "follows-cd",
+    "J8": "needs-plural",
 }
 FAULTS = {
     "group-by-name": "J1",
@@ -136,6 +143,7 @@ FAULTS = {
     "off-still-filters": "J5",
     "label-raw": "J6",
     "tab-stuck-in-group": "J7",
+    "switcher-needs-singular": "J8",
 }
 results = {}
 
@@ -487,6 +495,29 @@ def weird_window(win, hih):
     check("J6", not wrong, "; ".join(wrong))
 
 
+def plural_window(win, hih):
+    """One tab, then two, of one project need you: the switcher's row words them as singular, then plural."""
+    open_tabs(win, ["work/app", "forks/app", "tools", "wt", "plain"])
+    focus_tab(win, 3)
+    wrong = []
+
+    def row():
+        return next((line for line in win.landmark_lines("project-switcher-row").values()
+                     if drawn(line) and line.get("project") == "Other"), {})
+
+    for tab, want in ((5, "2 \u00b7 1 needs you"), (0, "2 \u00b7 2 need you")):
+        win.send(tab, "printf '\\a'\n")
+        time.sleep(1.5)
+        win.x("windowfocus", "--sync", win.wid)
+        win.key("ctrl+alt+p")
+        if not wait(lambda w=want: row().get("detail") == w, 3):
+            wrong.append(f"switcher row Other after the bell in tab {tab}: detail {row().get('detail')!r}, "
+                         f"needs_you {row().get('needs_you')}; want {want!r}")
+        win.key("Escape")
+        time.sleep(0.8)
+    check("J8", not wrong, "; ".join(wrong))
+
+
 def chosen():
     return [ONLY] if ONLY else list(NAMES)
 
@@ -510,6 +541,8 @@ def main():
         guarded(["J5"], lambda: window("none", off_window))
     if "J6" in chosen():
         guarded(["J6"], lambda: window("project", weird_window))
+    if "J8" in chosen():
+        guarded(["J8"], lambda: window("project", plural_window))
     for number in chosen():
         check(number, False, "not run")
     passed = all(results.get(n) for n in chosen())

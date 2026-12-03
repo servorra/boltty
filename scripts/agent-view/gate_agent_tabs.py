@@ -69,13 +69,17 @@ Expected results, fixed before the run (seconds are the longest wait):
                    switch on 2026-11-29; Escape): within 2 s tab 0's row has state "" and state_label "",
                    agent false; status-agents, agent-pane-info and every agent-change are absent; no segment
                    "Agents" in group tools.
+  T10 two-need     tabs 0 and 1 (Ctrl+Shift+T) both on "ask-run", prompt "Run the test": once both transcripts hold a
+                   waiting permission (5 s each) and both rows are waiting / "needs you" (2 s), status-agents reads
+                   exactly "Agents: 2 need you" on every look for 1 s (one agent "needs you", two "need you").
 
 Prints one "PASS Tn name" or "FAIL Tn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). The planted
 faults go in BOLTTY_CONTROL_FAULT (a boltty-gpui built with the control-faults feature), one per check:
   pending-not-needs-you T1, turn-not-working T2, done-stays-unread T3, crash-not-failed T4,
   status-agents-miscounted T5 (a waiting agent also counts as working), changes-miscounted T6 (+5),
   tools-agent-state-stale T7 (the state as it was when the tool opened), access-switch-noop T8,
-  postai-tab-state T9 (the side tab keeps its agent state).
+  postai-tab-state T9 (the side tab keeps its agent state),
+  status-needs-singular T10 ("needs you" for any count).
 """
 
 import json
@@ -121,6 +125,7 @@ NAMES = {
     "T7": "pane-agent",
     "T8": "access",
     "T9": "post-ai",
+    "T10": "two-need",
 }
 FAULTS = {
     "pending-not-needs-you": "T1",
@@ -132,6 +137,7 @@ FAULTS = {
     "tools-agent-state-stale": "T7",
     "access-switch-noop": "T8",
     "postai-tab-state": "T9",
+    "status-needs-singular": "T10",
 }
 WORKING_SCENARIO = {
     "about": "A long turn with no permission request: 150 text chunks 40 ms apart.",
@@ -636,6 +642,28 @@ def t9(a):
     check("T9", not wrong, "; ".join(wrong))
 
 
+def t10(a):
+    first = a.start(0, "ask-run", "Run the test")
+    a.waiting(first)
+    if a.win.new_tab() != 1:
+        raise Fail("the new tab is not tab 1")
+    second = a.start(1, "ask-run", "Run the test")
+    a.waiting(second)
+    want = "Agents: 2 need you"
+    wrong = []
+    if not wait_for(lambda: a.row_state(0) == a.row_state(1) == ("waiting", "needs you"), 2):
+        wrong.append(f"rows tab 0 {a.row_state(0)}, tab 1 {a.row_state(1)}; want both waiting/needs you")
+    else:
+        seen = []
+        deadline = time.monotonic() + HOLD
+        while time.monotonic() < deadline:
+            seen.append(a.status_text())
+            time.sleep(0.05)
+        if any(text != want for text in seen):
+            wrong.append(f"status-agents over {HOLD} s read {sorted(set(map(str, seen)))}, want only {want!r}")
+    check("T10", not wrong, "; ".join(wrong))
+
+
 CHECKS = {
     "T1": t1,
     "T2": t2,
@@ -646,6 +674,7 @@ CHECKS = {
     "T7": t7,
     "T8": t8,
     "T9": t9,
+    "T10": t10,
 }
 
 

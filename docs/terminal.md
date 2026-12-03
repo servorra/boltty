@@ -164,8 +164,9 @@ rows, as VTE does. Ctrl+wheel zooms.
 
 With `command_input` `editor` (the default) each terminal pane has an input at its bottom, under a
 hairline: chips for the pane's folder, its git branch, the shell and agent access (a switch; a click
-toggles it), then the line you write, with a Shell | Agent switch at the right. Boltty itself makes no AI
-calls.
+toggles it), then the line you write, with a Shell | Agent switch at the right. In a narrow pane the shell chip
+goes first, then the branch is cut at its end and goes, then the folder is cut from its start. Boltty itself
+makes no AI calls.
 
 Agent puts the input in Agent mode: it takes a task for an agent instead of a command, and a chip at the left of
 the switch names the agent tool it starts (the first in the config's `agents`; a click on the chip takes the next).

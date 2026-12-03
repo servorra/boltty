@@ -17,9 +17,12 @@ use gpui::{
 };
 use serde_json::Value;
 
-use super::{MainWindow, SCREEN};
+use super::{
+    MainWindow, SCREEN,
+    chip_row::{Facts, Giving, chip_face, facts_side},
+};
 use crate::{
-    control_look::{self, Kind as LookKind, State, paint},
+    control_look::paint,
     controls::{Control, Group, Kind, Switcher, interface_font},
     grid_element::colour,
     icons::Icon,
@@ -320,35 +323,34 @@ impl MainWindow {
             .min_w_0()
             .font_family(interface_font())
             .text_size(px(t::TEXT_UI));
-        // The fact chips give way to the controls: a long folder or branch is cut with an ellipsis, so the agent
-        // access switch and the Shell | Agent switch always stay inside the pane.
-        let shrink = !self.kit.record().faults().chips_overflow();
-        // A closed compose box's draft, first, so it never gives way.
-        row = row.children(self.compose_chip(id, place, window, cx));
-        let mut labels: Vec<String> = Vec::new();
-        if !chips.folder.is_empty() {
-            labels.push(chips.folder.clone());
-        }
-        if let Some(branch) = &chips.branch {
-            labels.push(format!("⎇ {branch}"));
-        }
-        if !chips.shell.is_empty() {
-            labels.push(chips.shell.clone());
-        }
-        for label in labels {
-            let chip = self.chip(dim);
-            row = row.child(if shrink {
-                chip.flex_shrink(1.0).min_w_0().child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(label),
-                )
+        // The left side takes the room the agent and mode controls leave, and its fact chips give way inside it
+        // (`chip_row.rs`), so the agent access switch and the Shell | Agent switch always stay inside the pane.
+        // A closed compose box's draft comes first, so it never gives way.
+        let lead = self
+            .compose_chip(id, place, window, cx)
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect();
+        let faults = self.kit.record().faults();
+        let facts = Facts {
+            texts: [
+                (!chips.folder.is_empty()).then(|| chips.folder.clone()),
+                chips.branch.as_ref().map(|branch| format!("⎇ {branch}")),
+                (!chips.shell.is_empty()).then(|| chips.shell.clone()),
+            ],
+            colors: self.colors.clone(),
+            dim,
+            record: self.kit.record().clone(),
+            place,
+            giving: if faults.chips_overflow() {
+                Giving::Never
+            } else if faults.chips_stub() {
+                Giving::Together
             } else {
-                chip.child(label)
-            });
-        }
+                Giving::Rule
+            },
+        };
+        let mut after: Vec<AnyElement> = Vec::new();
         // The change chip: how many files the folder's work tree has changed and by how many lines; a click opens the
         // Changes tool. Written absent for a pane without one.
         let change_text = self.pane_chip_text(id);
@@ -365,12 +367,13 @@ impl MainWindow {
                 });
             let mut fields = serde_json::Map::new();
             fields.insert("text".into(), serde_json::json!(change_text));
-            row = row.child(
+            after.push(
                 div()
                     .relative()
                     .flex_none()
                     .child(self.kit.build(SCREEN, chip, window, cx))
-                    .child(self.kit.record().landmark_with_fields("change-chip", place, fields)),
+                    .child(self.kit.record().landmark_with_fields("change-chip", place, fields))
+                    .into_any_element(),
             );
         }
         if !self.post_ai {
@@ -382,25 +385,15 @@ impl MainWindow {
                     let pane = pane.clone();
                     this.update(cx, |this, cx| this.set_access(&pane, !allowed, cx));
                 });
-            row = row.child(
-                self.chip(dim)
+            after.push(
+                chip_face(&self.colors, dim)
                     .gap(px(t::SPACE_8))
                     .child("Agent access")
-                    .child(self.kit.build(SCREEN, switch, window, cx)),
+                    .child(self.kit.build(SCREEN, switch, window, cx))
+                    .into_any_element(),
             );
         }
-        if let Some(notice) = &view.notice {
-            row = row.child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(px(t::TEXT_STATUS))
-                    .text_color(paint(self.colors.err, 1.0))
-                    .child(notice.clone()),
-            );
-        }
-        row = row.child(div().flex_1());
+        row = row.child(facts_side(lead, facts, after, view.notice.clone()));
         let agent = shown.agent && self.agent_mode_offered();
         if agent && let Some(tool) = self.agent_tool_name(shown.agent_tool) {
             // The agent Enter starts; a click on it takes the next configured tool.
@@ -454,29 +447,6 @@ impl MainWindow {
             row = row.child(self.kit.segmented(SCREEN, &switcher, window, cx));
         }
         row.into_any_element()
-    }
-
-    /// A chip that shows a fact (folder, branch, shell): the chip's rest look, never a control.
-    fn chip(&self, dim: f32) -> gpui::Div {
-        let colors = &self.colors;
-        let mut chip = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .h(px(LookKind::Chip.height()))
-            .px(px(t::SPACE_8))
-            .rounded(px(LookKind::Chip.radius()))
-            .whitespace_nowrap()
-            .text_color(paint(colors.muted_foreground, dim))
-            .border(px(t::BORDER_WIDTH))
-            .border_color(gpui::transparent_black());
-        if let Some(edge) = control_look::border(LookKind::Chip, State::Rest, None, colors) {
-            chip = chip.border_color(paint(edge, dim));
-        }
-        if let Some(fill) = control_look::fill(LookKind::Chip, State::Rest, false, None, colors) {
-            chip = chip.bg(paint(fill, dim));
-        }
-        chip
     }
 
     /// The text's lines in the terminal font, coloured by bash role, with the selection, the caret (in the focused

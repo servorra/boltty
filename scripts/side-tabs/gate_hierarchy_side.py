@@ -105,6 +105,9 @@ Expected results, fixed before the run (seconds are the longest wait):
                       the same tabs opened again: within 3 s boltty and lotus have folded false and fieldmarshal true.
                       Where the fold state is saved is the builder's choice (state folder or config), keyed so the same
                       repositories find it again.
+  H18 needs-plural    in a window of its own: fieldmarshal folded, `printf '\\a'` in tabs 4 and 6: within 3 s its header
+                      has needs_you 2 and count "2 need you" (one tab "needs you", two "need you"), folded true, and
+                      both tabs' side-tab-rows are drawn.
 
 Prints one "PASS Hn name" or "FAIL Hn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (BOLTTY_CONTROL_FAULT, a boltty-gpui built with control-faults); each must make its check fail:
@@ -113,7 +116,7 @@ Prints one "PASS Hn name" or "FAIL Hn name: why" line per check, then PASS (exit
   l-in-terminal H9           picker-no-write H10          switcher-in-list-order H11  switch-before-release H11
   lines-wrong-level-colour H12   guide-off-half-pixel H12   turn-radius-4 H12   lines-full-opacity H12 H13
   trace-route-missing H14    cards-draw-lines H15         off-draws-lines H16
-  folds-forgotten-on-restart H17
+  folds-forgotten-on-restart H17    count-needs-singular H18
 """
 
 import json
@@ -193,6 +196,7 @@ NAMES = {
     "H15": "cards",
     "H16": "off",
     "H17": "kept-across-restart",
+    "H18": "needs-plural",
 }
 FAULTS = {
     "folded-project-hidden": ["H1"],
@@ -215,6 +219,7 @@ FAULTS = {
     "cards-draw-lines": ["H15"],
     "off-draws-lines": ["H16"],
     "folds-forgotten-on-restart": ["H17"],
+    "count-needs-singular": ["H18"],
 }
 results = {}
 
@@ -1014,6 +1019,28 @@ def restart_check():
             shutil.rmtree(work, ignore_errors=True)
 
 
+def h18(win):
+    """Two tabs of one folded project need you: its header counts them in the plural."""
+    focus_tab(win, 0)
+    set_folded(win, "fieldmarshal", True)
+    win.send(4, "printf '\\a'\n")
+    win.send(6, "printf '\\a'\n")
+
+    def counted():
+        fm = header(win, "fieldmarshal") or {}
+        return fm.get("needs_you") == 2 and fm.get("count") == "2 need you"
+
+    ok = wait(counted, 3)
+    fm = header(win, "fieldmarshal") or {}
+    rows = shown_rows(win)
+    check(
+        "H18",
+        ok and fm.get("folded") is True and 4 in rows and 6 in rows,
+        f"fieldmarshal needs_you {fm.get('needs_you')}, count {fm.get('count')!r}, folded {fm.get('folded')}, "
+        f"rows {rows}; want 2, '2 need you', folded, tabs 4 and 6 drawn",
+    )
+
+
 def main_window(win):
     for number, step in (
         ("H1", h1),
@@ -1073,6 +1100,12 @@ def main():
                     )
                 else:
                     check(number, False, f"the window failed: {error}")
+    if chosen("H18"):
+        # A window of its own: the bells would change what the other checks' windows draw.
+        try:
+            with_window("dark", h18)
+        except (Fail, KeyError, IndexError, TypeError, ValueError) as error:
+            check("H18", False, f"stopped: {error!r}")
     if chosen("H17"):
         try:
             restart_check()

@@ -15,7 +15,10 @@ use gpui::{
 };
 use serde_json::{Map, json};
 
-use super::{MainWindow, SCREEN, chord_of, side_tabs::Section};
+use super::{
+    MainWindow, SCREEN, chord_of,
+    side_tabs::{Section, needs_you_words},
+};
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind},
@@ -232,7 +235,9 @@ impl MainWindow {
             let this = cx.entity();
             let tabs = section.tabs.len();
             let detail = if section.needs_you > 0 {
-                format!("{tabs} \u{b7} {} needs you", section.needs_you)
+                let singular = record.faults().switcher_needs_singular();
+                let needing = needs_you_words(section.needs_you, singular);
+                format!("{tabs} \u{b7} {needing}")
             } else {
                 tabs.to_string()
             };
@@ -242,7 +247,7 @@ impl MainWindow {
                 section.label.clone(),
             )
             .group(ROWS)
-            .keys(detail)
+            .keys(detail.clone())
             .checked(section.key == active)
             .on_click(move |window, cx| {
                 this.update(cx, |this, cx| this.pick_project(index, window, cx));
@@ -251,6 +256,7 @@ impl MainWindow {
             fields.insert("project".into(), json!(section.label));
             fields.insert("tabs".into(), json!(tabs));
             fields.insert("needs_you".into(), json!(section.needs_you));
+            fields.insert("detail".into(), json!(detail));
             let mut row = div()
                 .relative()
                 .rounded(px(t::RADIUS_ROW))

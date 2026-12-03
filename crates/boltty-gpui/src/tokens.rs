@@ -109,6 +109,8 @@ pub const BUTTON_HEIGHT_DEFAULT: f32 = 32.0;
 pub const BUTTON_HEIGHT_LARGE: f32 = 36.0;
 /// Command bar chips.
 pub const CHIP_HEIGHT: f32 = 28.0;
+/// The narrowest a cut fact chip of the command input is drawn; with less room it is not drawn.
+pub const CHIP_FACT_MIN: f32 = 96.0;
 /// Icon buttons: as tall as bar buttons in bars.
 pub const ICON_BUTTON_HEIGHT_BAR: f32 = BUTTON_HEIGHT_BAR;
 /// A button inside another control (a tab's close): square at the smallest hit size (rulebook amendment,
