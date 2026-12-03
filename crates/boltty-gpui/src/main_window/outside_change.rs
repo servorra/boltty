@@ -57,6 +57,9 @@ impl MainWindow {
         if faults.is("open-file-closed-on-change") && self.open_file.take().is_some() {
             self.focus_active_pane(window, cx);
         }
+        if faults.is("rename-saved-on-change") {
+            self.finish_rename(true, false, window, cx);
+        }
         // A close question keeps the keyboard until it is answered, Settings until it closes.
         if self.asking() || (self.settings.is_open() && !faults.is("keyboard-leaves-settings")) {
             return;
@@ -182,6 +185,10 @@ impl MainWindow {
             ("keyboard-leaves-help", self.help_focused(window)),
             ("keyboard-leaves-editor", self.editor_has_focus(window, cx)),
             ("keyboard-leaves-settings", self.settings.is_open()),
+            (
+                "keyboard-leaves-rename",
+                self.rename.field.is_focused(window),
+            ),
         ]
         .into_iter()
         .any(|(name, held)| held && faults.is(name))

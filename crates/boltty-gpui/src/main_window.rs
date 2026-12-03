@@ -29,7 +29,7 @@ use boltty_state::{
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement, Render, Styled,
+    Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Render, Styled,
     Subscription, Task, Window, WindowBackgroundAppearance, canvas, div, px,
 };
 use serde_json::{Value, json};
@@ -42,6 +42,7 @@ mod agent_picker;
 mod agent_tabs;
 mod app_menu;
 mod ask;
+mod changes_tool;
 mod command_bar;
 mod close_guard;
 mod compose_box;
@@ -63,6 +64,7 @@ mod line_style_menu;
 mod model_menu;
 mod open_file;
 mod outside_change;
+mod pane_changes;
 mod pane_focus;
 mod path_open;
 mod project_switcher;
@@ -71,6 +73,7 @@ mod review;
 mod settings_window;
 mod side_panels;
 mod side_tabs;
+mod tab_rename;
 mod tab_switcher;
 #[cfg(feature = "test-popover")]
 mod test_popover;
@@ -108,15 +111,24 @@ const NEW_TAB_ID: u32 = 1;
 const TOOLS_TOGGLE_ID: u32 = 2;
 const FIRST_TAB_ID: u32 = 100;
 
+/// The width of the rename field that takes a title-bar tab's place.
+fn tab_field_width() -> f32 {
+    t::TAB_FIELD_WIDTH
+}
+
 /// What the window shows of the server beyond the workspace, read once a second; a change draws a frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Status {
     /// The workspace revision the server reported; a new one means another window changed the workspace.
     revision: u64,
-    /// Each tab's title: the folder of its focused pane, by pane id.
+    /// Each tab's folder name: the folder of its focused pane, by pane id.
     folders: BTreeMap<String, String>,
+    /// Each tab's automatic title: its focused pane's own title (OSC 0 or 2), else its folder's name, escaped, by pane id.
+    titles: BTreeMap<String, String>,
     /// Each pane of a tab with two or more panes: its title, by pane id (the side tabs' pane rows).
     pane_titles: BTreeMap<String, String>,
+    /// The git work tree each pane's folder is in, by its top folder, by pane id; a pane outside git has none.
+    trees: BTreeMap<String, PathBuf>,
     /// The server's uptime as the status line words it, which changes once a minute.
     uptime: String,
     masking_ready: bool,
@@ -220,6 +232,8 @@ pub struct LiveSettings {
     pub notify_after_seconds: u64,
     /// Whether a close that would end something asks first (unsaved editor files stop a close either way).
     pub ask_before_closing: bool,
+    /// Counts of a folder's uncommitted changes show on the side tabs and in the input.
+    pub change_counts: bool,
 }
 
 impl LiveSettings {
@@ -232,6 +246,7 @@ impl LiveSettings {
             osc52_read: config.osc52_read,
             notify_after_seconds: config.notify_after_seconds,
             ask_before_closing: config.ask_before_closing,
+            change_counts: config.change_counts,
         }
     }
 }
@@ -320,6 +335,10 @@ pub struct MainWindow {
     file_ai_off: bool,
     config_file: Option<PathBuf>,
     side: SideTabs,
+    /// Renaming a tab: its field, its menu and the clicks that start it (tab_rename.rs).
+    rename: tab_rename::State,
+    /// What the last reads of the work trees found (pane_changes.rs).
+    changes: pane_changes::Counts,
     /// The open font menu's families, in its order, the setting it writes and the family it shows checked.
     font_families: Vec<String>,
     font_menu_key: &'static str,
@@ -335,6 +354,8 @@ pub struct MainWindow {
     _status: Task<()>,
     /// Waits for the server's workspace to change (a tab switched or opened by another owner) and applies it at once.
     _workspace_follow: Task<()>,
+    /// Reads the changes of the work trees on screen, one at a time, off the window's thread.
+    _changes_poll: Task<()>,
     /// Looks at the settings file for changes made outside the window.
     _settings_poll: Task<()>,
     /// Draws a frame when the window gains or loses focus, which starts or stops the badges' animation.
@@ -474,6 +495,23 @@ impl MainWindow {
             }
         });
         let workspace_follow = Self::follow_workspace(window, cx);
+        let changes_poll = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(pane_changes::TICK).await;
+                let Ok(due) = this.update_in(cx, |this, window, cx| this.changes_due(window, cx)) else {
+                    break;
+                };
+                let Some(top) = due else { continue };
+                let reading = top.clone();
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { boltty_git::changes::read(&reading).map_err(|error| error.to_string()) })
+                    .await;
+                if this.update(cx, |this, cx| this.changes_arrived(top, result, cx)).is_err() {
+                    break;
+                }
+            }
+        });
         let settings_poll = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -588,6 +626,8 @@ impl MainWindow {
             },
             config_file: setup.config_file,
             side: SideTabs::new(cx.focus_handle()),
+            rename: tab_rename::State::new(cx.focus_handle()),
+            changes: pane_changes::Counts::default(),
             font_families: Vec::new(),
             font_menu_key: "font_family",
             font_menu_current: String::new(),
@@ -598,6 +638,7 @@ impl MainWindow {
             _status: status,
             _workspace_follow: workspace_follow,
             _settings_poll: settings_poll,
+            _changes_poll: changes_poll,
             _activation: cx.observe_window_activation(window, |_, _, cx| cx.notify()),
             agent_tabs: agent_tabs::AgentTabs::start(window, cx),
             ticked_agent_look: None,
@@ -669,6 +710,7 @@ impl MainWindow {
             }
         }
         self.workspace = workspace;
+        self.remember_startup_names();
         Ok(())
     }
 
@@ -1195,6 +1237,11 @@ impl MainWindow {
             cx.stop_propagation();
             return;
         }
+        // Typing in a tab's rename field, and F2 on a side row, before the keys the table names.
+        if self.rename_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Typing in the side tabs' filter, before the keys the table names (Space has no chord of its own).
         if self.side_filter_key(event, window, cx) {
             cx.stop_propagation();
@@ -1224,6 +1271,10 @@ impl MainWindow {
                 }
             }
             Action::NewTab => self.act(window, cx, Self::new_tab),
+            Action::RenameTab => {
+                let tab = self.workspace.active;
+                self.start_rename(tab, window, cx);
+            }
             Action::NextTab => {
                 let next = (self.workspace.active + 1) % self.workspace.groups.len().max(1);
                 self.act(window, cx, move |this, _, _| this.select_tab(next));
@@ -1272,18 +1323,32 @@ impl MainWindow {
         cx.stop_propagation();
     }
 
-    /// A tab's title: its focused pane's folder, else its place. A folder's name may hold anything, so it is
-    /// escaped before it is drawn or recorded.
+    /// A tab's title: its name when the user gave it one, else its automatic title.
     fn tab_title(&self, index: usize) -> String {
+        match self.workspace.groups.get(index).and_then(|group| group.name.as_ref()) {
+            Some(name) if self.tab_named(index) => escape(name),
+            _ => self.tab_auto_title(index),
+        }
+    }
+
+    /// A tab's automatic title: its focused pane's title (OSC 0 or 2), else its folder's name, else its place. Both
+    /// may hold anything, so they are escaped before they are drawn or recorded.
+    fn tab_auto_title(&self, index: usize) -> String {
         self.workspace
             .groups
             .get(index)
-            .and_then(|group| self.status.folders.get(&group.focus))
-            .map_or_else(|| format!("Session {}", index + 1), |folder| escape(folder))
+            .and_then(|group| {
+                self.status
+                    .titles
+                    .get(&group.focus)
+                    .cloned()
+                    .or_else(|| self.status.folders.get(&group.focus).map(|folder| escape(folder)))
+            })
+            .unwrap_or_else(|| format!("Session {}", index + 1))
     }
 
     /// Shows a pane: its tab becomes the active one and the pane its focused pane.
-    fn show_pane(&mut self, id: &str) -> Result<(), String> {
+    pub(super) fn show_pane(&mut self, id: &str) -> Result<(), String> {
         let index = self
             .workspace
             .groups
@@ -1366,6 +1431,22 @@ impl MainWindow {
                     this.act(window, cx, move |this, _, _| this.select_tab(index));
                 });
             });
+            // While this tab is being renamed its field takes the tab's place.
+            let renamed = if self.renaming() == Some(index) {
+                self.rename_field(tab_field_width(), window, cx)
+            } else {
+                None
+            };
+            let released = cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                if event.button == MouseButton::Left
+                    && this.title_released(index, event.click_count, event.position, window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            });
+            let menu = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.open_tab_menu(index, event.position, window, cx);
+            });
             // The tab inside a box of its own that starts a drag and measures where the tab is.
             bar = bar.child(
                 div()
@@ -1377,7 +1458,12 @@ impl MainWindow {
                             this.press_tab(index, event.position, cx);
                         }),
                     )
-                    .child(self.kit.build(SCREEN, tab, window, cx))
+                    .on_mouse_down(MouseButton::Right, menu)
+                    .on_mouse_up(MouseButton::Left, released)
+                    .child(match renamed {
+                        Some(field) => field,
+                        None => self.kit.build(SCREEN, tab, window, cx),
+                    })
                     .child(self.places.tab(index)),
             );
         }
@@ -1554,6 +1640,20 @@ impl MainWindow {
                     .child(if tabs == 1 { "tab" } else { "tabs" }),
             )
             .child(word(self.status.uptime.clone()));
+        // The focused pane's change count while it shows no input (a full-screen program), as the chip would say it.
+        if !self.changes.status_text.is_empty() {
+            left = left.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(self.changes.status_text.clone())
+                    .child(self.kit.record().landmark_with_text(
+                        "status-changes",
+                        0,
+                        self.changes.status_text.clone(),
+                    )),
+            );
+        }
         // The record's `notice` landmark carries the words, so a gate can read what the line says. A failure is
         // drawn in the error colour and wins over a finished command, which reads as plain status text.
         if self.editors.refused.is_none() || self.notice != self.editors.refused {
@@ -1675,6 +1775,11 @@ impl Render for MainWindow {
             self.draw_started = Some(Instant::now());
         }
         self.kit.begin_frame();
+        self.settle_rename(window, cx);
+        self.write_changes_absent(cx);
+        self.keep_keyboard(window, cx);
+        self.update_window_title(window);
+        self.rename_field_absent();
         self.record_settings();
         self.ask_frame(window, cx);
         let background = background_for(self.live.opacity);
@@ -1809,20 +1914,11 @@ fn read_status(
     let status = one_request
         .then(|| request_log::exchange(client, 3, "status", &json!({"tab_ids": ids})).ok())
         .flatten();
-    let (look, revision, panes) = match &status {
-        Some(status) => (
-            status["look"].clone(),
-            status["workspace_revision"].as_u64().unwrap_or(0),
-            status["panes"].clone(),
-        ),
+    let (look, panes) = match &status {
+        Some(status) => (status["look"].clone(), status["panes"].clone()),
         None => {
-            let look =
-                request_log::exchange(client, 3, "look_state", &json!({})).unwrap_or(Value::Null);
-            request_log::note("workspace_get", None);
-            let revision = client
-                .workspace_get()
-                .map_or(0, |workspace| workspace.revision);
-            (look, revision, Value::Null)
+            let look = request_log::exchange(client, 3, "look_state", &json!({})).unwrap_or(Value::Null);
+            (look, Value::Null)
         }
     };
     let pane = |id: &str| panes.get(id).filter(|pane| pane.get("error").is_none());
@@ -1873,6 +1969,29 @@ fn read_status(
             )
         })
         .collect();
+    // The work tree each pane is in, for the change counts.
+    let trees = focuses
+        .iter()
+        .chain(splits)
+        .chain(inputs)
+        .filter_map(|id| {
+            let cwd = infos.get(id)?["cwd"].as_str()?;
+            Some((id.clone(), boltty_state::project::project_of(std::path::Path::new(cwd))?))
+        })
+        .collect();
+    // Each tab's automatic title: its focused pane's own title (OSC 0 or 2), or else its folder's name.
+    let titles = focuses
+        .iter()
+        .filter_map(|id| {
+            let info = infos.get(id)?;
+            let title = info["title"]
+                .as_str()
+                .filter(|title| !title.is_empty())
+                .map(str::to_owned)
+                .or_else(|| folder_name(info["cwd"].as_str()?))?;
+            Some((id.clone(), escape(&title)))
+        })
+        .collect();
     // Each pane of a split tab by its own title (OSC 0 or 2), or else its folder's name, for the side tabs' pane rows.
     let pane_titles = splits
         .iter()
@@ -1886,10 +2005,21 @@ fn read_status(
             Some((id.clone(), escape(&title)))
         })
         .collect();
+    // The workspace's revision is read last (the `status` op does so too): a title this look found was set after any
+    // rename the revision stands for, so a row never shows a new title without the name given before it.
+    let revision = match &status {
+        Some(status) => status["workspace_revision"].as_u64().unwrap_or(0),
+        None => {
+            request_log::note("workspace_get", None);
+            client.workspace_get().map_or(0, |workspace| workspace.revision)
+        }
+    };
     Status {
         revision,
         folders,
+        titles,
         pane_titles,
+        trees,
         uptime: boltty::calm::uptime_label(look["uptime_ms"].as_u64().unwrap_or(0) / 1000),
         masking_ready: look["masking_ready"].as_bool().unwrap_or(false),
         agents: look["agents"].as_array().map_or(0, Vec::len),

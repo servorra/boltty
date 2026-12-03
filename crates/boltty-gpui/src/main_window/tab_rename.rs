@@ -1,0 +1,580 @@
+//! Renaming tabs (the pane diff and rename mockup, "Rules: renaming tabs"): two clicks on a tab's title, F2 on a side
+//! row, Ctrl+Shift+R anywhere, or "Rename tab" in the tab's menu or the palette put a field in the title's place. Enter
+//! saves, Esc cancels, a click elsewhere saves only a changed text. The name is saved by the session server (the owner
+//! request `tab_rename`), which cleans it, so the field and the socket API keep the same thing.
+
+use std::collections::BTreeMap;
+
+use boltty_state::keys::{Action, Chord, Key};
+use boltty_state::list_selection::ListKey;
+use gpui::{
+    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, Pixels, Point, Styled, Window, div, px,
+};
+use serde_json::{Map, json};
+
+use super::{MainWindow, chord_of, side_tabs::escape};
+use crate::{
+    control_look::paint,
+    controls::{Control, Group, Kind},
+    icons::Icon,
+    popover::{Opener, Placement},
+    tokens as t,
+};
+
+/// The tab menu's screen name in the control record.
+pub(super) const MENU_SCREEN: &str = "tab-menu";
+const MENU_ROWS: Group = Group::vertical("tab-menu-rows");
+const MENU_FIRST_ID: u32 = 1;
+/// The rename field's id on the main window's screen (the side filter's is 6990).
+pub(super) const FIELD_ID: u32 = 6991;
+
+/// A tab held across frames by its panes: another owner may close or move tabs while a field or a menu is open.
+struct TabRef {
+    /// The focused pane first, then the tab's panes.
+    panes: Vec<String>,
+    /// Where the tab was, for the planted fault `rename-follows-index`.
+    place: usize,
+}
+
+/// What the status line says where a folded side column leaves no title to put the name field in.
+const TOO_NARROW: &str = "Side tabs are too narrow to rename here; widen them.";
+
+/// A rename in progress.
+struct Open {
+    tab: TabRef,
+    /// The field's text, as typed (the record and the field draw it escaped).
+    text: String,
+    /// What the title read when the field opened: saving the same text saves nothing, so the tab keeps updating.
+    original: String,
+    /// All of the text is selected: the next key replaces it.
+    selected: bool,
+    /// The field has had the keyboard once; losing it afterwards ends the rename.
+    settled: bool,
+}
+
+/// What a menu row does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Rename,
+    Automatic,
+}
+
+impl Item {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Rename => "Rename tab",
+            Self::Automatic => "Use automatic name",
+        }
+    }
+}
+
+/// The open tab menu.
+struct Menu {
+    tab: TabRef,
+    rows: Vec<Item>,
+    selected: usize,
+}
+
+/// What the window keeps of renaming between frames.
+pub(super) struct State {
+    pub(super) field: FocusHandle,
+    open: Option<Open>,
+    menu: Option<Menu>,
+    /// The tab a title was last released on, with the place, for telling a second click on the same tab (a click on
+    /// another tab is not one).
+    last_click: Option<(usize, Point<Pixels>)>,
+    /// The names the window found saved when it started, hidden by the planted fault `name-window-only`.
+    startup: Option<BTreeMap<String, String>>,
+    /// The title last given to the window, so it is set only when it changes.
+    window_title: String,
+}
+
+impl State {
+    pub(super) fn new(field: FocusHandle) -> Self {
+        Self {
+            field,
+            open: None,
+            menu: None,
+            last_click: None,
+            startup: None,
+            window_title: String::new(),
+        }
+    }
+}
+
+impl MainWindow {
+    /// The tab whose title is being renamed.
+    pub(super) fn renaming(&self) -> Option<usize> {
+        self.rename.open.as_ref().and_then(|open| self.tab_of(&open.tab))
+    }
+
+    fn tab_ref(&self, index: usize) -> Option<TabRef> {
+        let group = self.workspace.groups.get(index)?;
+        let mut panes = vec![group.focus.clone()];
+        panes.extend(group.layout.leaves());
+        Some(TabRef { panes, place: index })
+    }
+
+    /// Where the held tab is now; None when it was closed.
+    fn tab_of(&self, tab: &TabRef) -> Option<usize> {
+        let groups = &self.workspace.groups;
+        if self.kit.record().faults().is("rename-follows-index") {
+            return (tab.place < groups.len()).then_some(tab.place);
+        }
+        tab.panes
+            .iter()
+            .find_map(|pane| groups.iter().position(|group| group.layout.leaves().contains(pane)))
+    }
+
+    /// Whether tab `index` has a saved name.
+    pub(super) fn tab_named(&self, index: usize) -> bool {
+        self.workspace
+            .groups
+            .get(index)
+            .is_some_and(|group| group.name.is_some())
+            && !self.name_hidden(index)
+            && !self.os_title_wins(index)
+    }
+
+    /// The planted `name-window-only` hides the names that were saved before this window started.
+    fn name_hidden(&self, index: usize) -> bool {
+        let Some(group) = self.workspace.groups.get(index) else {
+            return false;
+        };
+        self.kit.record().faults().name_window_only()
+            && self
+                .rename
+                .startup
+                .as_ref()
+                .is_some_and(|names| names.get(&group.focus) == group.name.as_ref())
+    }
+
+    /// The planted `osc-overwrites-name` lets a title a program set replace the name.
+    fn os_title_wins(&self, index: usize) -> bool {
+        let Some(group) = self.workspace.groups.get(index) else {
+            return false;
+        };
+        self.kit.record().faults().osc_overwrites_name()
+            && self.status.titles.get(&group.focus) != self.status.folders.get(&group.focus).map(|f| escape(f)).as_ref()
+    }
+
+    /// The first look at the saved names (for the planted `name-window-only`).
+    pub(super) fn remember_startup_names(&mut self) {
+        if self.rename.startup.is_none() {
+            self.rename.startup = Some(
+                self.workspace
+                    .groups
+                    .iter()
+                    .filter_map(|group| Some((group.focus.clone(), group.name.clone()?)))
+                    .collect(),
+            );
+        }
+    }
+
+    /// Opens the field over tab `tab`'s title, with all of it selected. With the side column folded to icons, by
+    /// the user or in a narrow window, there is no title: nothing opens and the status line says why.
+    pub(super) fn start_rename(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(held) = self.tab_ref(tab) else {
+            return;
+        };
+        self.close_popover(window, cx);
+        if self.vertical() && self.side_folded() && !self.kit.record().faults().is("rename-folded-opens-field") {
+            self.notice = Some(TOO_NARROW.into());
+            self.finished = None;
+            cx.notify();
+            return;
+        }
+        let title = self.tab_title(tab);
+        self.rename.open = Some(Open {
+            tab: held,
+            text: title.clone(),
+            original: title,
+            selected: true,
+            settled: false,
+        });
+        window.focus(&self.rename.field, cx);
+        cx.notify();
+    }
+
+    /// Ends the rename: the text is saved when `save` is set and it was changed.
+    pub(super) fn finish_rename(
+        &mut self,
+        save: bool,
+        give_back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.rename.open.take() else {
+            return;
+        };
+        if save
+            && open.text != open.original
+            && let Some(tab) = self.tab_of(&open.tab)
+        {
+            self.set_tab_name(tab, Some(open.text), window, cx);
+        }
+        if give_back {
+            self.focus_active_pane(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Asks the server to name (or, with None, un-name) tab `tab`, then reads the workspace back.
+    fn set_tab_name(&mut self, tab: usize, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.workspace.groups.get(tab).map(|group| group.focus.clone()) else {
+            return;
+        };
+        let reply = self
+            .client
+            .exchange(3, "tab_rename", &json!({"tab_id": pane, "name": name}));
+        self.notice = match reply {
+            Ok(_) => self.sync(window, cx).err(),
+            Err(error) => Some(format!("renaming the tab: {}", error.message)),
+        };
+    }
+
+    /// Called before each frame: a rename whose field lost the keyboard (a click elsewhere) ends, saving a changed
+    /// text. One whose tab was closed ends and names nothing; its field keeps the keyboard, so that what was being
+    /// typed for the name does not reach a shell.
+    pub(super) fn settle_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.rename.field.is_focused(window);
+        if self.rename.open.is_some() && self.renaming().is_none() {
+            self.rename.open = None;
+            cx.notify();
+        }
+        let Some(open) = self.rename.open.as_mut() else {
+            return;
+        };
+        if focused {
+            open.settled = true;
+        } else if open.settled {
+            self.finish_rename(true, false, window, cx);
+        }
+    }
+
+    /// Keys while the field has the keyboard, and F2 on a side row. True when taken.
+    pub(super) fn rename_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+        if self.rename.open.is_none() {
+            if keystroke.key == "f2"
+                && !modifiers.control
+                && !modifiers.alt
+                && !modifiers.shift
+                && !modifiers.platform
+                && let Some(tab) = self.side_keyboard_tab(window)
+            {
+                self.start_rename(tab, window, cx);
+                return true;
+            }
+            return false;
+        }
+        if !self.rename.field.is_focused(window) {
+            return false;
+        }
+        let faulty = self.kit.record().faults().field_keys_to_pane();
+        let typed = keystroke.key_char.clone().filter(|text| !text.is_empty());
+        match keystroke.key.as_str() {
+            "enter" => {
+                self.finish_rename(true, true, window, cx);
+                return true;
+            }
+            "escape" => {
+                self.finish_rename(false, true, window, cx);
+                return true;
+            }
+            "backspace" | "delete" if !modifiers.control => {
+                if let Some(open) = self.rename.open.as_mut() {
+                    if open.selected {
+                        open.text.clear();
+                        open.selected = false;
+                    } else {
+                        open.text.pop();
+                    }
+                }
+            }
+            "a" if modifiers.control && !modifiers.alt => {
+                if let Some(open) = self.rename.open.as_mut() {
+                    open.selected = true;
+                }
+            }
+            "v" if modifiers.control && !modifiers.alt => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.type_in_field(&text);
+                }
+            }
+            _ if modifiers.control || modifiers.alt || modifiers.platform => {
+                // Another chord does nothing in the field; Stop agents and the like are handled before this.
+            }
+            _ => match typed {
+                Some(text) if keystroke.key != "tab" => self.type_in_field(&text),
+                _ => return true,
+            },
+        }
+        if faulty
+            && let Some(text) = event.keystroke.key_char.as_deref()
+            && let Some(pane) = self.focused_pane(window, cx)
+        {
+            let _ = self.client.input(&pane, text.as_bytes());
+        }
+        cx.notify();
+        true
+    }
+
+    /// Types `text` into the field: it replaces a selection, else follows the text.
+    fn type_in_field(&mut self, text: &str) {
+        if let Some(open) = self.rename.open.as_mut() {
+            if open.selected {
+                open.text.clear();
+                open.selected = false;
+            }
+            open.text.push_str(text);
+        }
+    }
+
+    /// A press released on tab `tab`'s title at `at`, the `count`-th of a quick series: a second one on the same tab
+    /// starts the rename. True when it did, which keeps the click from also selecting the tab.
+    pub(super) fn title_released(
+        &mut self,
+        tab: usize,
+        count: usize,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let previous = self.rename.last_click.replace((tab, at));
+        let same_tab = previous.is_some_and(|(before, _)| {
+            before == tab || self.kit.record().faults().rename_on_cross_click()
+        });
+        if count >= 2 && same_tab {
+            self.rename.last_click = None;
+            self.start_rename(tab, window, cx);
+            return true;
+        }
+        false
+    }
+
+    /// The field in a title's place, `width` wide, with the record's `tab-rename-field` landmark.
+    pub(super) fn rename_field(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.rename.open.as_ref()?;
+        let colors = &self.colors;
+        let shown = escape(&open.text);
+        let typing = self.rename.field.is_focused(window);
+        let caret = typing.then(|| {
+            div()
+                .flex_none()
+                .w(px(t::hairline(window.scale_factor())))
+                .h(px(t::CARET_HEIGHT))
+                .bg(paint(colors.foreground, 1.0))
+        });
+        let mut text = div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_color(paint(colors.foreground, 1.0))
+            .child(shown.clone());
+        if open.selected {
+            text = text.bg(paint(colors.muted, 1.0));
+        }
+        let mut fields = Map::new();
+        fields.insert("text".into(), json!(shown));
+        fields.insert("selected".into(), json!(open.selected));
+        let line = div()
+            .relative()
+            .flex()
+            .items_center()
+            .w_full()
+            .text_size(px(t::TEXT_UI))
+            .child(text)
+            .children(caret)
+            .child(self.kit.record().landmark_with_fields("tab-rename-field", 0, fields));
+        let field = Control::new(Kind::Field, FIELD_ID, "Tab name")
+            .focus(self.rename.field.clone())
+            .height(t::SIDE_FILTER_HEIGHT)
+            .width(width)
+            .field_text(shown)
+            .content(line);
+        let _ = cx;
+        Some(self.kit.build(super::SCREEN, field, window, cx))
+    }
+
+    /// Writes the field's landmark as absent while no rename is open.
+    pub(super) fn rename_field_absent(&self) {
+        if self.rename.open.is_none() {
+            self.kit.record().landmark_absent("tab-rename-field", 0);
+        }
+        // The palette's rows are written absent while it is closed.
+        if self.popover.screen() != Some("palette") {
+            for place in 0..t::PALETTE_VISIBLE_ROWS {
+                self.kit.record().landmark_absent("palette-row", place as u32);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- the tab's menu
+
+    /// Opens the tab menu over tab `tab` at `at`.
+    pub(super) fn open_tab_menu(&mut self, tab: usize, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(held) = self.tab_ref(tab) else {
+            return;
+        };
+        let mut rows = vec![Item::Rename];
+        if self.tab_named(tab) {
+            rows.push(Item::Automatic);
+        }
+        self.popover
+            .open(MENU_SCREEN, Opener::point(at, self.workspace.groups[tab].focus.clone()), Placement::Beside, window, cx);
+        self.rename.menu = Some(Menu { tab: held, rows, selected: 0 });
+        cx.notify();
+    }
+
+    /// The menu's rows inside the popover, over a backdrop that takes a press outside it.
+    pub(super) fn tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(menu) = self
+            .rename
+            .menu
+            .as_ref()
+            .filter(|menu| self.tab_of(&menu.tab).is_some())
+        else {
+            self.close_popover(window, cx);
+            return None;
+        };
+        let selected = self.popover.holds_keyboard(window).then_some(menu.selected);
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .w(px(t::MENU_WIDTH))
+            .p(px(t::POPOVER_PADDING))
+            .text_size(px(t::TEXT_UI));
+        let items = menu.rows.clone();
+        for (index, item) in items.into_iter().enumerate() {
+            let this = cx.entity();
+            let mut control = Control::new(Kind::MenuItem, MENU_FIRST_ID + index as u32, item.label())
+                .icon(match item {
+                    Item::Rename => Icon::Edit,
+                    Item::Automatic => Icon::Reset,
+                })
+                .group(MENU_ROWS)
+                .checked(selected == Some(index))
+                .on_click(move |window, cx| {
+                    this.update(cx, |this, cx| this.pick_tab_menu(index, window, cx));
+                });
+            if item == Item::Rename
+                && let Some(chord) = boltty_state::keys::chords_for(Action::RenameTab).next()
+            {
+                control = control.keys(chord.label());
+            }
+            rows = rows.child(self.kit.build(MENU_SCREEN, control, window, cx));
+        }
+        let keys = cx.entity();
+        let closer = cx.entity();
+        let card = self.popover.element(
+            &self.kit,
+            &self.colors,
+            rows.into_any_element(),
+            move |event, window, cx| {
+                let Some(chord) = chord_of(&event.keystroke) else {
+                    return;
+                };
+                keys.update(cx, |this, cx| this.tab_menu_key(chord, window, cx));
+            },
+            move |window, cx| closer.update(cx, |this, cx| this.close_tab_menu(window, cx)),
+            window,
+        )?;
+        let backdrop = cx.entity();
+        let dismiss = move |window: &mut Window, cx: &mut App| {
+            backdrop.update(cx, |this, cx| this.close_tab_menu(window, cx));
+        };
+        let dismiss_left = dismiss.clone();
+        let dismiss_middle = dismiss.clone();
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| dismiss_left(window, cx))
+                .on_mouse_down(MouseButton::Middle, move |_, window, cx| dismiss_middle(window, cx))
+                .on_mouse_down(MouseButton::Right, move |_, window, cx| dismiss(window, cx))
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    /// Up and Down move the menu's selection, Enter runs the selected row.
+    fn tab_menu_key(&mut self, chord: Chord, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.rename.menu.as_mut() else {
+            return;
+        };
+        let count = menu.rows.len();
+        let key = match chord.key {
+            Key::Up => ListKey::Moved,
+            Key::Down => ListKey::Moved,
+            Key::Enter => ListKey::Pick(menu.selected),
+            _ => ListKey::Ignored,
+        };
+        match key {
+            ListKey::Moved => {
+                menu.selected = if chord.key == Key::Down {
+                    (menu.selected + 1) % count
+                } else {
+                    (menu.selected + count - 1) % count
+                };
+                cx.stop_propagation();
+                cx.notify();
+            }
+            ListKey::Pick(index) => {
+                cx.stop_propagation();
+                self.pick_tab_menu(index, window, cx);
+            }
+            ListKey::Ignored => {}
+        }
+    }
+
+    fn close_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rename.menu = None;
+        if self.popover.screen() == Some(MENU_SCREEN) {
+            self.close_popover(window, cx);
+        }
+    }
+
+    /// Closes the menu, then runs the row.
+    fn pick_tab_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.rename.menu.take() else {
+            return;
+        };
+        if self.popover.screen() == Some(MENU_SCREEN) {
+            self.close_popover(window, cx);
+        }
+        let Some(tab) = self.tab_of(&menu.tab) else {
+            return;
+        };
+        match menu.rows.get(index) {
+            Some(Item::Rename) => self.start_rename(tab, window, cx),
+            Some(Item::Automatic) => {
+                self.set_tab_name(tab, None, window, cx);
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    /// The window's title, kept in step with the active tab: its name, else its automatic title. The planted
+    /// `window-title-auto` uses the automatic title always.
+    pub(super) fn update_window_title(&mut self, window: &mut Window) {
+        let tab = self.workspace.active;
+        let title = if self.kit.record().faults().window_title_auto() {
+            self.tab_auto_title(tab)
+        } else {
+            self.tab_title(tab)
+        };
+        let title = format!("{title} - Boltty");
+        if title != self.rename.window_title {
+            window.set_window_title(&title);
+            self.rename.window_title = title;
+        }
+    }
+}

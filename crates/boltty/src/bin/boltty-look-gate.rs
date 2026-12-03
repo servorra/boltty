@@ -65,7 +65,7 @@ fn restored_layout(dir: &Path, ratio: f64) -> Result<(look::Layout, String, Stri
     let mut tree = Tree::branch(Axis::Rows,Tree::leaf(&ids[0]),Tree::leaf(&ids[1]));
     tree.set_ratio(&[],ratio)?;
     let mut workspace = first.client.workspace_get().map_err(|e| e.message)?;
-    workspace.groups = vec![boltty_core::WorkspaceGroup { layout: tree, focus: ids[1].clone() }];
+    workspace.groups = vec![boltty_core::WorkspaceGroup { layout: tree, focus: ids[1].clone(), name: None }];
     workspace.active = 0;
     first.client.workspace_set(&workspace).map_err(|e| e.message)?;
     layout_store::save(&first.client,&path)?;

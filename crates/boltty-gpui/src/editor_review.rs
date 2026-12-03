@@ -57,6 +57,9 @@ pub struct Review {
     current: usize,
     /// The current hunk's band has the keyboard: Enter accepts, Esc rejects.
     focused: bool,
+    /// The review is of the folder's uncommitted changes against HEAD, not of an agent's edit: its bands only offer
+    /// Revert, and Enter and Esc on a band only let it go.
+    uncommitted: bool,
 }
 
 /// What the pane knows about a file's bytes on disk.
@@ -100,8 +103,64 @@ impl EditorView {
             items,
             current: 0,
             focused: false,
+            uncommitted: false,
         });
         self.changed(cx);
+    }
+
+    /// Starts reviewing the uncommitted changes `hunks` against HEAD (their files open as tabs of this pane), the
+    /// `current`-th one first. Each is proposed in its buffer as one the person wrote, so Revert puts HEAD's lines
+    /// back in the buffer as one undo step and writes nothing.
+    pub fn start_uncommitted_review(&mut self, hunks: Vec<ReviewHunk>, current: usize, cx: &mut Context<Self>) {
+        let mut files: Vec<&PathBuf> = hunks.iter().map(|hunk| &hunk.path).collect();
+        files.dedup();
+        let files = files.len();
+        let mut items = Vec::new();
+        for hunk in hunks {
+            let proposal = self.propose(&hunk);
+            items.push(Item {
+                decided: proposal.is_none().then_some(Decision::Stale),
+                hunk,
+                proposal,
+            });
+        }
+        let current = current.min(items.len().saturating_sub(1));
+        if let Some(item) = items.get(current) {
+            let path = item.hunk.path.clone();
+            self.show_path(&path);
+        }
+        self.review = Some(Review {
+            agent: String::new(),
+            edits: 1,
+            files,
+            items,
+            current,
+            focused: false,
+            uncommitted: true,
+        });
+        self.changed(cx);
+    }
+
+    /// A hunk of the uncommitted changes that went stale (an edit touched it) is proposed again as soon as its lines
+    /// are in the buffer as the diff says: typing a letter in a changed line and undoing it leaves the change as it
+    /// was. A hunk already decided stays decided.
+    fn refresh_uncommitted(&mut self) {
+        let Some(review) = &self.review else { return };
+        if !review.uncommitted {
+            return;
+        }
+        let stale: Vec<usize> = (0..review.items.len())
+            .filter(|&index| review.items[index].decided.is_none() && self.state_of(index) == Decision::Stale)
+            .collect();
+        for index in stale {
+            let hunk = self.review.as_ref().map(|review| review.items[index].hunk.clone());
+            if let Some(hunk) = hunk
+                && let Some(id) = self.propose(&hunk)
+                && let Some(review) = &mut self.review
+            {
+                review.items[index].proposal = Some(id);
+            }
+        }
     }
 
     /// Ends the review (Post-AI mode, or the agent gone): its bar and bands go; the buffers keep what was decided.
@@ -195,6 +254,7 @@ impl EditorView {
         if self.git_key(event, cx) {
             return true;
         }
+        self.refresh_uncommitted();
         let Some(review) = &self.review else {
             return false;
         };
@@ -203,7 +263,9 @@ impl EditorView {
         if key == "f7" && count > 0 {
             let back = event.keystroke.modifiers.shift;
             let current = review.current;
-            let next = if !review.focused {
+            // A walk through the uncommitted changes always steps; an agent's review first puts the band on the
+            // change it stands at.
+            let next = if !review.focused && !review.uncommitted {
                 current
             } else if back {
                 (current + count - 1) % count
@@ -222,6 +284,16 @@ impl EditorView {
         let focused = review.focused;
         let current = review.current;
         if focused && matches!(key, "enter" | "escape") && !event.keystroke.modifiers.control {
+            if review.uncommitted {
+                // These lines are the person's own work: no single key throws them away. The band lets go.
+                if key == "enter" && self.faults.band_enter_reverts() {
+                    self.decide(current, false, cx);
+                } else if let Some(review) = &mut self.review {
+                    review.focused = false;
+                    cx.notify();
+                }
+                return true;
+            }
             self.decide(current, key == "enter", cx);
             return true;
         }
@@ -244,9 +316,15 @@ impl EditorView {
     /// ones (an edit on disk rejected) as one undo step, and nothing is written. A stale hunk can only be
     /// rejected, which leaves its buffer alone.
     fn decide(&mut self, index: usize, accepted: bool, cx: &mut Context<Self>) {
+        self.refresh_uncommitted();
         let state = self.state_of(index);
         let stale_accepts = self.faults.stale_accepts();
         let Some(review) = &self.review else { return };
+        let uncommitted = review.uncommitted;
+        if uncommitted && state == Decision::Stale {
+            // Its lines are not in the buffer as the diff says: nothing to put back.
+            return;
+        }
         let item = &review.items[index];
         if item.decided.is_some() || (state == Decision::Stale && accepted && !stale_accepts) {
             return;
@@ -273,7 +351,7 @@ impl EditorView {
                 cx.notify();
                 return;
             }
-            if apply && on_disk && self.faults.reject_writes_disk() {
+            if apply && on_disk && (self.faults.reject_writes_disk() || (uncommitted && self.faults.revert_writes_disk())) {
                 // The planted fault: the old lines go straight to the file.
                 let _ = self.tab_mut().editor.save();
             }
@@ -337,9 +415,10 @@ impl EditorView {
                 review.current,
                 review.focused,
                 states,
+                review.uncommitted,
             )
         });
-        let Some((agent, edits, files, current, focused, states)) = drawn else {
+        let Some((agent, edits, files, current, focused, states, uncommitted)) = drawn else {
             record.landmark_absent("editor-review-bar", self.slot);
             for index in 0..MAX_BANDS {
                 record.landmark_absent("editor-hunk", band_index(self.slot, index));
@@ -348,9 +427,14 @@ impl EditorView {
         };
         let ids = REVIEW_IDS + 100 * self.slot;
         let stale = states.contains(&Decision::Stale);
-        let text = bar_text(&agent, edits, files);
+        let text = if uncommitted { "Uncommitted changes".to_owned() } else { bar_text(&agent, edits, files) };
+        let position = if uncommitted {
+            format!("{} of {} \u{b7} against HEAD", current + 1, states.len())
+        } else {
+            position_text(&states, current)
+        };
         let mut fields = serde_json::Map::new();
-        fields.insert("position".into(), json!(position_text(&states, current)));
+        fields.insert("position".into(), json!(position));
         record.set_landmark_fields("editor-review-bar", self.slot, fields);
         let accept_label = if stale {
             "Accept all others"
@@ -390,10 +474,10 @@ impl EditorView {
                 div()
                     .flex_none()
                     .text_color(paint(self.colors.muted_foreground, 1.0))
-                    .child(position_text(&states, current)),
+                    .child(position.clone()),
             )
-            .child(self.kit.build(SCREEN, reject_all, window, cx))
-            .child(self.kit.build(SCREEN, accept_all, window, cx))
+            .children((!uncommitted).then(|| self.kit.build(SCREEN, reject_all, window, cx)))
+            .children((!uncommitted).then(|| self.kit.build(SCREEN, accept_all, window, cx)))
             .child(edge(
                 Edge::Bottom,
                 t::hairline(window.scale_factor()),
@@ -418,7 +502,7 @@ impl EditorView {
             let state = states[index];
             let mut fields = serde_json::Map::new();
             fields.insert("file".into(), json!(shown_path(&item_hunk.path)));
-            fields.insert("state".into(), json!(state.name()));
+            fields.insert("state".into(), json!(if uncommitted && state == Decision::Waiting { "change" } else { state.name() }));
             fields.insert("focused".into(), json!(focused && current == index));
             fields.insert("old".into(), json!(item_hunk.old));
             fields.insert("new".into(), json!(item_hunk.new));
@@ -435,6 +519,11 @@ impl EditorView {
                 .on_click(move |_, cx| entity.update(cx, |this, cx| this.decide(index, true, cx)));
             let entity = cx.entity();
             let reject = Control::new(Kind::ButtonSmall, ids + 11 + 2 * band as u32, "Reject")
+                .group(group)
+                .enabled(matches!(state, Decision::Waiting | Decision::Stale))
+                .on_click(move |_, cx| entity.update(cx, |this, cx| this.decide(index, false, cx)));
+            let entity = cx.entity();
+            let revert = Control::new(Kind::ButtonSmall, ids + 10 + 2 * band as u32, "Revert")
                 .group(group)
                 .enabled(matches!(state, Decision::Waiting | Decision::Stale))
                 .on_click(move |_, cx| entity.update(cx, |this, cx| this.decide(index, false, cx)));
@@ -473,10 +562,11 @@ impl EditorView {
                     div()
                         .flex_none()
                         .text_color(paint(self.colors.muted_foreground, 1.0))
-                        .child(state.name()),
+                        .child(if uncommitted && state == Decision::Waiting { "change" } else { state.name() }),
                 )
-                .child(self.kit.build(SCREEN, reject, window, cx))
-                .child(self.kit.build(SCREEN, accept, window, cx))
+                .children(if uncommitted { None } else { Some(self.kit.build(SCREEN, reject, window, cx)) })
+                .children(if uncommitted { None } else { Some(self.kit.build(SCREEN, accept, window, cx)) })
+                .children(uncommitted.then(|| self.kit.build(SCREEN, revert, window, cx)))
                 .child(edge(
                     Edge::Bottom,
                     t::hairline(window.scale_factor()),

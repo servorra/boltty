@@ -65,6 +65,7 @@ pub struct Context {
 /// left out (it would only close the palette), and so are the actions listed above with commands of their own.
 const SHORTCUT_COMMANDS: &[(Action, &str, bool)] = &[
     (Action::NextTab, "Next session", false),
+    (Action::RenameTab, "Rename tab", false),
     (Action::SwitchProject, "Switch project", false),
     (Action::FocusLeft, "Pane to the left", false),
     (Action::FocusRight, "Pane to the right", false),
@@ -281,6 +282,7 @@ mod tests {
                 "Search history",
                 "About Boltty",
                 "Next session",
+                "Rename tab",
                 "Switch project",
                 "Pane to the left",
                 "Pane to the right",
@@ -334,7 +336,7 @@ mod tests {
 
     #[test]
     fn word_starts_come_before_letters_inside_and_ties_keep_the_list_order() {
-        // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "to"/"the", "text" and "to" start words;
+        // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "tab" (Rename tab), "to"/"the", "text" and "to" start words;
         // "split", "settings", "history", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent" and
         // "stop" only hold one.
         assert_eq!(
@@ -343,6 +345,7 @@ mod tests {
                 "New tab",
                 "Show or hide the tools panel",
                 "Switch to side tabs",
+                "Rename tab",
                 "Pane to the left",
                 "Pane to the right",
                 "Larger text",
@@ -417,7 +420,7 @@ mod tests {
             pane: None,
             ..two_tabs()
         };
-        assert_eq!(labels(&context, "tab"), ["New tab", "Switch to side tabs"]);
+        assert_eq!(labels(&context, "tab"), ["New tab", "Switch to side tabs", "Rename tab"]);
         assert_eq!(
             labels(&context, "agent"),
             [
@@ -477,6 +480,7 @@ mod tests {
                 Some("Ctrl+R"),
                 None,
                 Some("Ctrl+Tab"),
+                Some("Ctrl+Shift+R"),
                 Some("Ctrl+Alt+P"),
                 Some("Ctrl+Alt+Left"),
                 Some("Ctrl+Alt+Right"),

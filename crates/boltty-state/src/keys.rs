@@ -129,6 +129,8 @@ pub enum Action {
     SplitRight,
     SplitDown,
     ClosePane,
+    /// Rename the active tab: a field takes the place of its title.
+    RenameTab,
     Copy,
     Paste,
     ToggleAgentAccess,
@@ -183,6 +185,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(Mods::CTRL_SHIFT, Key::Char('d'), Action::SplitRight),
     bind(Mods::CTRL_SHIFT, Key::Char('e'), Action::SplitDown),
     bind(Mods::CTRL_SHIFT, Key::Char('w'), Action::ClosePane),
+    bind(Mods::CTRL_SHIFT, Key::Char('r'), Action::RenameTab),
     bind(Mods::CTRL_SHIFT, Key::Char('c'), Action::Copy),
     bind(Mods::CTRL_SHIFT, Key::Char('v'), Action::Paste),
     bind(Mods::CTRL_SHIFT, Key::Char('a'), Action::ToggleAgentAccess),
@@ -240,6 +243,8 @@ mod tests {
         ("Ctrl+Shift+D", Action::SplitRight),
         ("Ctrl+Shift+E", Action::SplitDown),
         ("Ctrl+Shift+W", Action::ClosePane),
+        // Renaming a tab (pane diff and rename mockup, 2026-11-30, Y114 A): free in today's window.
+        ("Ctrl+Shift+R", Action::RenameTab),
         ("Ctrl+Shift+C", Action::Copy),
         ("Ctrl+Shift+V", Action::Paste),
         ("Ctrl+Shift+A", Action::ToggleAgentAccess),

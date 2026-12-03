@@ -18,7 +18,8 @@ Interface fixed by this gate (config.xml settings; strings, as cursor_blink and 
   tools_panel    "on" (default) | "off". The old boolean "rails" stays readable: when tools_panel is absent,
                  rails false means off and rails true means on; when both are present tools_panel wins. Settings
                  removes "rails" from the file the first time it writes tools_panel, in the same write.
-  tools          list of distinct ids from "files", "recent", "agents"; default ["files","recent","agents"].
+  tools          list of distinct ids from "files", "changes", "recent", "agents"; default
+                 ["files","changes","recent","agents"].
                  Boltty writes it in that order.
   command_input  "editor" (default, Marc's R1) | "classic". Q1 stores it; Q2 makes "editor" do something.
   block_style    "quiet" (default) | "cards" (cards = today's command cards)
@@ -124,7 +125,7 @@ Graphite err equals the mockup's --g-err, so the failed-block hairline rgba(236,
      the left column reads the tab's folder "charlie" and its last command "vtlastcmd", the title bar no longer
      reads "charlie"; Horizontal -> columns as before. Tools Off on a file with "rails": true -> tools_panel "off"
      and no "rails" key, 26-27 more columns; On -> as before, still no "rails". Chip Recent -> tools
-     ["files","agents"] and no "Recent" in the panel footer; again -> all three. Classic -> command_input
+     ["files","changes","agents"] and no "Recent" in the panel footer; again -> all four. Classic -> command_input
      "classic"; Editor -> default. Cards -> block_style "cards" and the block's pixels change; Quiet -> the same
      pixels as before. Hide -> status_line "hide", exactly one more row (the status line's 26 px hold one 25 px
      row), (700,890) is the
@@ -896,7 +897,7 @@ def settings_story():
                 until(check, f'E1 {label}: applied in the window', 3)
             require(frames_between(win, t, t + 1.5), f'E1 {label}: the window redraws at once')
 
-        DEFAULTS = dict(tab_style='horizontal', tools_panel='on', tools=['files', 'recent', 'agents'],
+        DEFAULTS = dict(tab_style='horizontal', tools_panel='on', tools=['files', 'changes', 'recent', 'agents'],
                         command_input='editor', block_style='quiet', status_line='show')
         press('vertical', 'tab_style', 'vertical', lambda: c0 - win.info()['cols'] in (26, 27), 'Vertical')
         im = win.shot('vertical')
@@ -911,11 +912,11 @@ def settings_story():
         require('rails' not in win.saved(), 'E1 Tools panel On leaves no "rails"')
         if FAULT != 'tools':
             win.click(*centre(found['recent']))
-        until(lambda: win.saved().get('tools') == ['files', 'agents'], f'E1 chip Recent: tools ["files","agents"] '
+        until(lambda: win.saved().get('tools') == ['files', 'changes', 'agents'], f'E1 chip Recent: tools ["files","changes","agents"] '
               f'(file: {win.saved().get("tools")})', 3)
         foot = ocr_text(win.shot('tools-two'), (0, 760, 236, 874), 3, 11)
         require('recent' not in foot and 'files' in foot, f'E1 the footer loses Recent (read {foot!r})')
-        press('recent', 'tools', ['files', 'recent', 'agents'], None, 'chip Recent again')
+        press('recent', 'tools', ['files', 'changes', 'recent', 'agents'], None, 'chip Recent again')
         press('classic', 'command_input', 'classic', None, 'Classic')
         press('editor', 'command_input', 'editor', None, 'Editor')
         press('cards', 'block_style', 'cards', lambda: win.shot('cards').crop(block).tobytes() != quiet.tobytes(), 'Cards')

@@ -204,7 +204,7 @@ pub(super) fn tools_panel(p:&mut Paint,layout:&Layout,state:&LookState){
     }
     let Some(tool)=state.tool.filter(|t|tools.contains(t)) else{return;};
     let head=r(inner.x+8.0*s,inner.y+8.0*s,inner.w-16.0*s,32.0*s);
-    let title=match tool{Tool::Files=>state.tree_title.as_str(),Tool::Recent=>"Recent",Tool::Agents=>"Agents"};
+    let title=match tool{Tool::Files=>state.tree_title.as_str(),Tool::Changes=>"Changes",Tool::Recent=>"Recent",Tool::Agents=>"Agents"};
     // Files head (mockup .tools-head): the folder name, then search and + icons at the right.
     let mut name_w=head.w-8.0*s;
     if tool==Tool::Files{
@@ -221,6 +221,7 @@ pub(super) fn tools_panel(p:&mut Paint,layout:&Layout,state:&LookState){
     let body=r(inner.x+8.0*s,head.y+head.h+6.0*s,inner.w-16.0*s,(foot_y-head.y-head.h-12.0*s).max(0.0));
     match tool{
         Tool::Files=>files(p,body,state,faint),
+        Tool::Changes=>{},
         Tool::Recent=>recent(p,body,state,faint),
         Tool::Agents=>agents(p,body,state,faint),
     }

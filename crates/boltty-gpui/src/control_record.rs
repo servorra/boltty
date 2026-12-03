@@ -148,6 +148,11 @@ pub enum Faults {
     KeyboardLeavesSettings,
     FinishedPaneTakesKeyboard,
     HiddenFieldKeepsKeyboard,
+    KeyboardLeavesRename,
+    RenameSavedOnChange,
+    RenameFollowsIndex,
+    RenameRowNotDrawn,
+    RenameFoldedOpensField,
     WmCloseUnguarded,
     TitleXUnguarded,
     SideXUnguarded,
@@ -346,6 +351,27 @@ pub enum Faults {
     PostaiAgentToolRows,
     TabSlotOwnMiddle,
     TabDotShifts,
+    CountsIgnoreSetting,
+    PaneRowsAlways,
+    ReadHiddenTrees,
+    ReadEveryChange,
+    NoWatch,
+    BlankWhileReading,
+    BrokenKeepsOldCount,
+    StatusNoChanges,
+    CountCut,
+    ListNotFollowingFocus,
+    BandEnterReverts,
+    RevertWritesDisk,
+    RawFileNames,
+    ReadOnDrawThread,
+    RenameOnCrossClick,
+    FieldKeysToPane,
+    OscOverwritesName,
+    SecondLineBranch,
+    WindowTitleAuto,
+    NameWindowOnly,
+    RenameNamesPanes,
     CursorArrowOnControls,
     FieldPointer,
     DisabledKeepsCursor,
@@ -610,6 +636,11 @@ impl Faults {
             "keyboard-leaves-settings" => Self::KeyboardLeavesSettings,
             "finished-pane-takes-keyboard" => Self::FinishedPaneTakesKeyboard,
             "hidden-field-keeps-keyboard" => Self::HiddenFieldKeepsKeyboard,
+            "keyboard-leaves-rename" => Self::KeyboardLeavesRename,
+            "rename-saved-on-change" => Self::RenameSavedOnChange,
+            "rename-follows-index" => Self::RenameFollowsIndex,
+            "rename-row-not-drawn" => Self::RenameRowNotDrawn,
+            "rename-folded-opens-field" => Self::RenameFoldedOpensField,
             "wm-close-unguarded" => Self::WmCloseUnguarded,
             "title-x-unguarded" => Self::TitleXUnguarded,
             "side-x-unguarded" => Self::SideXUnguarded,
@@ -847,6 +878,27 @@ impl Faults {
             "postai-agent-tool-rows" => Self::PostaiAgentToolRows,
             "tab-slot-own-middle" => Self::TabSlotOwnMiddle,
             "tab-dot-shifts" => Self::TabDotShifts,
+            "counts-ignore-setting" => Self::CountsIgnoreSetting,
+            "pane-rows-always" => Self::PaneRowsAlways,
+            "read-hidden-trees" => Self::ReadHiddenTrees,
+            "read-every-change" => Self::ReadEveryChange,
+            "no-watch" => Self::NoWatch,
+            "blank-while-reading" => Self::BlankWhileReading,
+            "broken-keeps-old-count" => Self::BrokenKeepsOldCount,
+            "status-no-changes" => Self::StatusNoChanges,
+            "count-cut" => Self::CountCut,
+            "list-not-following-focus" => Self::ListNotFollowingFocus,
+            "band-enter-reverts" => Self::BandEnterReverts,
+            "revert-writes-disk" => Self::RevertWritesDisk,
+            "raw-file-names" => Self::RawFileNames,
+            "read-on-draw-thread" => Self::ReadOnDrawThread,
+            "rename-on-cross-click" => Self::RenameOnCrossClick,
+            "field-keys-to-pane" => Self::FieldKeysToPane,
+            "osc-overwrites-name" => Self::OscOverwritesName,
+            "second-line-branch" => Self::SecondLineBranch,
+            "window-title-auto" => Self::WindowTitleAuto,
+            "name-window-only" => Self::NameWindowOnly,
+            "rename-names-panes" => Self::RenameNamesPanes,
             "cursor-arrow-on-controls" => Self::CursorArrowOnControls,
             "field-pointer" => Self::FieldPointer,
             "disabled-keeps-cursor" => Self::DisabledKeepsCursor,
@@ -3040,6 +3092,111 @@ impl Faults {
         self == Self::TabDotShifts
     }
 
+    /// Counts show whatever the Change counts setting says.
+    pub fn counts_ignore_setting(self) -> bool {
+        self == Self::CountsIgnoreSetting
+    }
+
+    /// Pane rows carry their tree's count even when the tab's panes share one tree.
+    pub fn pane_rows_always(self) -> bool {
+        self == Self::PaneRowsAlways
+    }
+
+    /// Every tab's tree is read, those of folded projects too.
+    pub fn read_hidden_trees(self) -> bool {
+        self == Self::ReadHiddenTrees
+    }
+
+    /// A tree is read every 100 ms instead of every two seconds.
+    pub fn read_every_change(self) -> bool {
+        self == Self::ReadEveryChange
+    }
+
+    /// A tree is read once and never again.
+    pub fn no_watch(self) -> bool {
+        self == Self::NoWatch
+    }
+
+    /// The count is dropped while its tree is read again.
+    pub fn blank_while_reading(self) -> bool {
+        self == Self::BlankWhileReading
+    }
+
+    /// A repository that cannot be read keeps the last count it gave.
+    pub fn broken_keeps_old_count(self) -> bool {
+        self == Self::BrokenKeepsOldCount
+    }
+
+    /// The status line never shows the focused pane's count.
+    pub fn status_no_changes(self) -> bool {
+        self == Self::StatusNoChanges
+    }
+
+    /// The row's count is cut with the branch when the row is narrow.
+    pub fn count_cut(self) -> bool {
+        self == Self::CountCut
+    }
+
+    /// The Changes tool lists the tree it first showed, not the focused pane's.
+    pub fn list_not_following_focus(self) -> bool {
+        self == Self::ListNotFollowingFocus
+    }
+
+    /// Enter on a change's band reverts it.
+    pub fn band_enter_reverts(self) -> bool {
+        self == Self::BandEnterReverts
+    }
+
+    /// Revert on an uncommitted change writes the file at once.
+    pub fn revert_writes_disk(self) -> bool {
+        self == Self::RevertWritesDisk
+    }
+
+    /// The Changes list draws file names as they are, controls and all.
+    pub fn raw_file_names(self) -> bool {
+        self == Self::RawFileNames
+    }
+
+    /// A tree is read on the window's own thread.
+    pub fn read_on_draw_thread(self) -> bool {
+        self == Self::ReadOnDrawThread
+    }
+
+    /// Two quick clicks on titles of different tabs start a rename, as if they were on one.
+    pub fn rename_on_cross_click(self) -> bool {
+        self == Self::RenameOnCrossClick
+    }
+
+    /// What is typed in a tab's rename field also reaches the pane that had the keyboard.
+    pub fn field_keys_to_pane(self) -> bool {
+        self == Self::FieldKeysToPane
+    }
+
+    /// A title a program sets replaces a tab's name in its row.
+    pub fn osc_overwrites_name(self) -> bool {
+        self == Self::OscOverwritesName
+    }
+
+    /// A named tab's second line keeps the branch, never the automatic title.
+    pub fn second_line_branch(self) -> bool {
+        self == Self::SecondLineBranch
+    }
+
+    /// The window's title follows the automatic title, not the tab's name.
+    pub fn window_title_auto(self) -> bool {
+        self == Self::WindowTitleAuto
+    }
+
+    /// A window shows only the names it saw set; names already saved when it starts stay hidden.
+    pub fn name_window_only(self) -> bool {
+        self == Self::NameWindowOnly
+    }
+
+    /// Naming a tab names its panes' rows too.
+    pub fn rename_names_panes(self) -> bool {
+        self == Self::RenameNamesPanes
+    }
+
     fn hit(self, painted: DeviceBox) -> DeviceBox {
         if self.hit_larger() {
             let grow = HIT_LARGER_DEVICE_PX;
@@ -3340,6 +3497,35 @@ impl ControlRecord {
                     .frame
                     .landmarks
                     .insert((name, index), measured);
+            },
+        )
+        .size_full();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(overlay)
+            .into_any_element()
+    }
+
+    /// A measuring child that writes its box into `field` of landmark (`name`, `index`)'s line, for a box inside a
+    /// landmark that is measured as a whole (a row's title). Place it, absolute and full size, inside the element.
+    pub fn landmark_box_field(&self, name: &'static str, index: u32, field: &'static str) -> AnyElement {
+        let Some(writer) = self.0.clone() else {
+            return div().into_any_element();
+        };
+        let overlay = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let measured = device_box(logical_of(bounds), window.scale_factor());
+                writer
+                    .borrow_mut()
+                    .frame
+                    .landmark_fields
+                    .entry((name, index))
+                    .or_default()
+                    .insert(field.into(), json!(measured));
             },
         )
         .size_full();

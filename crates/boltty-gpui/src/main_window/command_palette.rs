@@ -359,6 +359,15 @@ impl MainWindow {
             if let Some(keys) = &entry.keys {
                 row = row.keys(keys.clone());
             }
+            let mut fields = serde_json::Map::new();
+            fields.insert("text".into(), serde_json::json!(entry.label));
+            fields.insert(
+                "tab".into(),
+                match &entry.command {
+                    Command::GoToTab(tab) => serde_json::json!(tab),
+                    _ => serde_json::Value::Null,
+                },
+            );
             // The pointer selects the row it moves over, so one row is lit at a time, as in today's palette.
             let pointer = cx.entity();
             rows = rows.child(
@@ -372,8 +381,12 @@ impl MainWindow {
                             }
                         });
                     })
-                    .child(self.kit.build(SCREEN, row, window, cx)),
+                    .child(self.kit.build(SCREEN, row, window, cx))
+                    .child(self.kit.record().landmark_with_fields("palette-row", (index - first) as u32, fields)),
             );
+        }
+        for place in found.len().saturating_sub(first).min(room)..t::PALETTE_VISIBLE_ROWS {
+            self.kit.record().landmark_absent("palette-row", place as u32);
         }
         if found.is_empty() {
             rows = rows.child(

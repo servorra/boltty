@@ -75,7 +75,7 @@ fn layout_rows(context: &PageContext<'_>) -> Vec<Row> {
         Row::menu(
             "tools_panel_side",
             "Tools panel",
-            "With Files, Recent and Agents. Auto keeps it where it has always been.",
+            "With Files, Changes, Recent and Agents. Auto keeps it where it has always been.",
             tools_text,
         )
         .stores(json!(match config.tools_panel_side {
@@ -93,6 +93,12 @@ fn layout_rows(context: &PageContext<'_>) -> Vec<Row> {
                 TabGroups::Project => "project",
                 TabGroups::Flat => "none",
             }),
+        ),
+        Row::switch(
+            "change_counts",
+            "Change counts",
+            "How many lines a folder's git work tree has changed, on the side tabs and in the input.",
+            config.change_counts,
         ),
     ]
 }

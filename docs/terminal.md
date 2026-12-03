@@ -389,6 +389,23 @@ writing and sending work as before. Settings > Editor > Compose has Check spelli
 Dictionary (`compose_dictionary`), Dictionary folder (`compose_dictionary_dir`) and Enter after sending
 (`compose_send_enter`); the Arch package requires `hunspell-en_us`.
 
+## Changes
+
+In the new window, a folder inside a git repository shows how far its work tree is from the last commit, untracked
+files counted and ignored ones not. A side tab shows the lines added and removed ("+11 −8") after its branch, and a
+tab whose panes are in different work trees shows each count on its pane's row instead. The command input shows the
+file count beside them ("8 files +11 −8"), and the status line shows the count when the pane shows no input. Counts
+from 10,000 up are shown in thousands ("12k"). Binary files count as files, without lines. The setting "Change
+counts" (`change_counts`) turns these off.
+
+The tools panel's **Changes** tab lists the files of the shown pane's work tree, each with its status and counts. A
+click on a count or the input's chip opens it. A file opens in the editor as a review against the last commit: F7
+steps through the changed places and Revert puts one back in the buffer. Nothing is written to disk until you save.
+
+Boltty reads the repository's files itself. It never runs `git` or a program the repository has set up (hooks, file
+filters, a file system monitor, external diff or text conversion), so a file that a filter would rewrite can show as
+changed here and not in `git status`.
+
 ## Command blocks
 
 With `block_style` `quiet` (the default), commands that the shell marks with OSC 133 are drawn

@@ -35,7 +35,8 @@ mod readiness_tests;
 mod pane_changes_tests;
 
 use crate::{
-    TerminalSnapshot, Workspace,
+    TerminalSnapshot, Workspace, faults,
+    tab_name,
     platform::{self, Control, Process},
     terminal::Terminal,
 };
@@ -693,6 +694,59 @@ impl Engine {
         Ok(json!({"runs": runs, "saving": history.enabled()}))
     }
 
+    /// The title a tab goes by while it has no name: its shell's or program's title (OSC 0 or 2), else the name of its
+    /// working folder.
+    fn automatic_title(&self, tab: &Tab) -> Option<String> {
+        if let Some(title) = tab.terminal.lock().unwrap().title().filter(|title| !title.is_empty()) {
+            return Some(title);
+        }
+        let reported = tab.terminal.lock().unwrap().cwd();
+        let folder = reported.or_else(|| tab.process.lock().unwrap().as_ref().and_then(Process::cwd))?;
+        Path::new(&folder).file_name().map(|name| name.to_string_lossy().into_owned())
+    }
+
+    /// `tab_rename`: names the window tab that holds pane `tab_id`, or clears its name. The name is saved as
+    /// [`tab_name::clean`] leaves it, and a name equal to the tab's automatic title is no name. Replies with the name
+    /// saved, null when there is none.
+    fn tab_rename(&self, args: &Value) -> Result<Value, CoreError> {
+        let pane = string(args, "tab_id")?;
+        let name = match args.get("name") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(name)) => Some(name.as_str()),
+            Some(_) => return Err(invalid("name must be a string or null")),
+        };
+        let (focus, tab) = {
+            let s = self.0.0.lock().unwrap();
+            let group = s
+                .workspace
+                .groups
+                .iter()
+                .find(|group| group.layout.contains(pane))
+                .ok_or_else(|| error("not_found", "unknown pane"))?;
+            (group.focus.clone(), s.tabs.get(&group.focus).cloned())
+        };
+        let automatic = tab.and_then(|tab| self.automatic_title(&tab)).and_then(|title| tab_name::clean(&title));
+        let saved = name
+            .and_then(tab_name::clean)
+            .filter(|name| automatic.as_deref() != Some(name.as_str()));
+        let mut s = self.0.0.lock().unwrap();
+        let group = s
+            .workspace
+            .groups
+            .iter_mut()
+            .find(|group| group.focus == focus)
+            .ok_or_else(|| error("not_found", "unknown pane"))?;
+        // The planted fault `api-no-clear` leaves the old name when the new one is empty or null.
+        if saved.is_some() || !faults::planted("api-no-clear") {
+            group.name.clone_from(&saved);
+        }
+        let saved = group.name.clone();
+        s.workspace.revision += 1;
+        self.0.1.window_signal.notify();
+        self.0.1.workspace_signal.notify();
+        Ok(json!({"name": saved}))
+    }
+
     /// Owner-only operations. The transport must authenticate before calling.
     /// Deliberately separate from the unprivileged v1/v2 dispatcher.
     pub fn owner_request(&self, op: &str, args: &Value) -> Result<Value, CoreError> {
@@ -701,6 +755,7 @@ impl Engine {
             "workspace_set" => &["revision", "groups", "active"],
             "workspace_wait" => &["after", "timeout_ms"],
             "status" => &["tab_ids"],
+            "tab_rename" => &["tab_id", "name"],
             "window_changes" => &["after", "timeout_ms", "tab_id"],
             "snapshot" => &["tab_id", "known_generation", "known_images", "known_rows", "known_cols"],
             "history" => &["tab_id", "offset", "limit"],
@@ -805,6 +860,9 @@ impl Engine {
                 // Every change notifies the signal; the short sleep only bounds a change made some other way.
                 self.0.1.workspace_signal.wait(seen, left.min(Duration::from_millis(500)));
             }
+        }
+        if op == "tab_rename" {
+            return self.tab_rename(args);
         }
         if op == "workspace_set" {
             let revision = number(args, "revision", 0, u64::MAX)?;

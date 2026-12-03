@@ -169,6 +169,9 @@ impl MainWindow {
                         this.release_tab_switcher(window, cx);
                     });
                 });
+            let mut texts = Map::new();
+            texts.insert("tab".into(), json!(tab));
+            texts.insert("text".into(), json!(self.tab_title(tab)));
             let mut fields = Map::new();
             fields.insert("tab".into(), json!(tab));
             fields.insert("project".into(), json!(project));
@@ -177,7 +180,8 @@ impl MainWindow {
                 .relative()
                 .rounded(px(t::RADIUS_ROW))
                 .child(self.kit.build(SCREEN, control, window, cx))
-                .child(record.landmark_with_fields("tab-switcher-row", place as u32, fields));
+                .child(record.landmark_with_fields("tab-switcher-row", place as u32, fields))
+                .child(record.landmark_with_fields("switcher-row", place as u32, texts));
             if place == selected {
                 row = row.bg(paint(self.colors.accent, 1.0));
             }
@@ -185,6 +189,7 @@ impl MainWindow {
         }
         for place in order.len()..order.len() + 16 {
             record.landmark_absent("tab-switcher-row", place as u32);
+            record.landmark_absent("switcher-row", place as u32);
         }
         let closer = cx.entity();
         self.popover.element(
@@ -206,6 +211,7 @@ impl MainWindow {
         if self.side.switcher.is_none() {
             for place in 0..16 {
                 self.kit.record().landmark_absent("tab-switcher-row", place);
+                self.kit.record().landmark_absent("switcher-row", place);
             }
         }
     }

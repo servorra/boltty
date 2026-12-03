@@ -10,6 +10,7 @@ pub mod platform;
 mod session;
 pub mod shell;
 pub mod shell_quote;
+pub mod tab_name;
 mod terminal;
 pub(crate) use engine::{Command, Tab};
 pub use engine::{CoreError, Engine, set_request_connection};

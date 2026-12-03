@@ -80,6 +80,9 @@ impl MainWindow {
         if screen == super::context_menu::SCREEN {
             return self.context_menu(window, cx);
         }
+        if screen == super::tab_rename::MENU_SCREEN {
+            return self.tab_menu(window, cx);
+        }
         if screen == "agent-picker" {
             return self.agent_picker(window, cx);
         }

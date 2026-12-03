@@ -120,6 +120,19 @@ impl MainWindow {
     }
 
     /// Gives the keyboard to the active tab's focused pane.
+    /// A window that has the keyboard nowhere (a popover closed over nothing, a field gone) gives it to the shown tab's
+    /// pane, so the window's shortcuts keep working wherever the last click was.
+    pub(super) fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active()
+            && window.focused(cx).is_none()
+            && !self.popover.is_open()
+            && !self.settings.is_open()
+            && self.renaming().is_none()
+        {
+            self.focus_active_pane(window, cx);
+        }
+    }
+
     pub(super) fn focus_active_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = self
             .workspace

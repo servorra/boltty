@@ -243,6 +243,14 @@ fn escaped(text: &str) -> String {
     DrawnLine::new(text).text
 }
 
+/// `text` with every bidirectional embedding, override and isolate replaced by U+FFFD: a file name must not reorder
+/// what is drawn around it.
+fn bidi_replaced(text: &str) -> String {
+    text.chars()
+        .map(|c| if matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { '\u{fffd}' } else { c })
+        .collect()
+}
+
 /// The display columns a drawn string takes.
 fn columns_of(text: &str) -> usize {
     text.chars().map(|c| c.width().unwrap_or(0).max(1)).sum()
@@ -1507,7 +1515,7 @@ impl EditorView {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| shown_path(&tab.path));
-            let name = escaped(&name);
+            let name = escaped(&bidi_replaced(&name));
             let unsaved =
                 tab.editor.dirty() || (active && self.faults.marker_stays() && self.marker_shown);
             let id = if index == 0 {

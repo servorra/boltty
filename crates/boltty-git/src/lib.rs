@@ -7,7 +7,9 @@
 //! ending conversion, and the status compares raw bytes of the work tree with the index itself, with no fsmonitor.
 //! gix is built without network features.
 
+pub mod changes;
 mod faults;
+pub mod worktrees;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -376,8 +378,13 @@ pub fn line_changes(head: &[u8], buffer: &str) -> Vec<LineChange> {
 
 /// As [`line_changes`], each mark with the range of HEAD's lines (0-based) it replaces: what reverting it puts back.
 pub fn line_hunks(head: &[u8], buffer: &str) -> Vec<(LineChange, std::ops::Range<usize>)> {
+    line_hunks_bytes(head, buffer.as_bytes())
+}
+
+/// As [`line_hunks`] for a buffer that is raw bytes (a work-tree file that is not UTF-8 compares as it is).
+pub fn line_hunks_bytes(head: &[u8], buffer: &[u8]) -> Vec<(LineChange, std::ops::Range<usize>)> {
     let old = lines(head);
-    let new = lines(buffer.as_bytes());
+    let new = lines(buffer);
     let mut out = Vec::new();
     let (mut old_at, mut new_at) = (0, 0);
     let flush = |old_start: usize,

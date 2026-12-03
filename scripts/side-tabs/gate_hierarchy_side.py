@@ -61,7 +61,7 @@ Expected results, fixed before the run (seconds are the longest wait):
   H6 pane-rows        with tab 0 shown: exactly two side-pane-rows are drawn, both of tab 0, with tab 0's two panes,
                       "focused" true on the workspace's focused pane only; no other tab has pane rows.
   H7 filter           a click in the "Filter tabs" field, then:
-                      "fuzzy": the drawn headers are exactly ["fieldmarshal"], folded false, count "2 of 2", and the
+                      "marshal": the drawn headers are exactly ["fieldmarshal"], folded false, count "2 of 2", and the
                       drawn rows are tabs 4 and 6; Escape: the field is empty and fieldmarshal is folded again;
                       "cargo-watch" (a pane title): headers ["boltty"], count "1 of 2", rows tab 0 only; Escape;
                       "gpui-g3" (a branch): headers ["boltty"], count "2 of 2"; Escape;
@@ -646,7 +646,7 @@ def h7(win):
         ], shown_rows(win)
 
     for text, want_headers, want_rows in (
-        ("fuzzy", [("fieldmarshal", False, "2 of 2")], [4, 6]),
+        ("marshal", [("fieldmarshal", False, "2 of 2")], [4, 6]),
         (PANE_TITLE, [("boltty", False, "1 of 2")], [0]),
         ("gpui-g3", [("boltty", False, "2 of 2")], [0, 2]),
     ):
@@ -660,7 +660,7 @@ def h7(win):
         text_now = (filter_field(win) or {}).get("field_text")
         if text_now:
             wrong.append(f"Escape after {text!r} left {text_now!r} in the field")
-        if text == "fuzzy" and folded(win, "fieldmarshal") is not True:
+        if text == "marshal" and folded(win, "fieldmarshal") is not True:
             wrong.append("fieldmarshal did not fold again when the filter was cleared")
     typed("lotus")
     win.key("Return")

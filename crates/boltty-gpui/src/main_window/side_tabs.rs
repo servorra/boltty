@@ -24,7 +24,7 @@ use boltty::config::{AgentTool, LineStyle, TabGroups};
 use boltty_state::{blocks::home_short, pane_input};
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, StatefulInteractiveElement, Styled, Task, Window, div, px, svg,
+    KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Task, Window, div, px, svg,
 };
 use serde_json::{Map, Value, json};
 
@@ -66,6 +66,8 @@ pub(super) struct SideTabs {
     /// Folded into the rail of icons.
     pub(super) folded: bool,
     pub(super) filter: String,
+    /// Ctrl+A selected all of the filter's text: the next key replaces it, Backspace clears it.
+    filter_selected: bool,
     field: FocusHandle,
     /// Each pane's count of output screens when its tab was last the active one.
     seen: HashMap<String, u64>,
@@ -149,6 +151,7 @@ impl SideTabs {
         SideTabs {
             folded: false,
             filter: String::new(),
+            filter_selected: false,
             field,
             seen: HashMap::new(),
             unread_shown: BTreeSet::new(),
@@ -194,6 +197,8 @@ pub(super) struct PaneLook {
     branch: bool,
     /// The project the folder is in (its work tree's canonical top folder); None outside any.
     project: Option<PathBuf>,
+    /// The project's own branch (its top folder's), escaped: what the project's header stands for.
+    project_branch: Option<String>,
     /// The foreground program, when the server could tell.
     program: Option<String>,
     /// The foreground program is the pane's shell (or unknown).
@@ -261,6 +266,43 @@ pub(super) fn escape(text: &str) -> String {
         .collect()
 }
 
+/// The width of `text` in logical pixels, set in `family` at `size`.
+fn text_width(window: &Window, family: &str, size: f32, text: &str) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let runs = [gpui::TextRun {
+        len: text.len(),
+        font: gpui::font(family.to_owned()),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+        letter_spacing: None,
+    }];
+    f32::from(
+        window
+            .text_system()
+            .shape_line(gpui::SharedString::from(text.to_owned()), px(size), &runs)
+            .width,
+    )
+}
+
+/// `text` as drawn in `room` logical pixels: whole when it fits, else its start and an ellipsis.
+fn fit_text(window: &Window, family: &str, size: f32, text: &str, room: f32) -> String {
+    if text_width(window, family, size, text) <= room {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for keep in (0..chars.len()).rev() {
+        let cut: String = chars[..keep].iter().collect::<String>() + "\u{2026}";
+        if text_width(window, family, size, &cut) <= room {
+            return cut;
+        }
+    }
+    "\u{2026}".to_owned()
+}
+
 /// The pane's look for the side column, from its `terminal_info` reply (asked once for the chips and the column)
 /// and its `input_state` reply.
 pub(super) fn read_pane_look(
@@ -281,6 +323,10 @@ pub(super) fn read_pane_look(
     let project = (!cwd.is_empty())
         .then(|| boltty_state::project::project_of(Path::new(cwd)))
         .flatten();
+    let project_branch = project
+        .as_deref()
+        .and_then(pane_input::git_branch)
+        .map(|branch| escape(&branch));
     let program = info["program"].as_str().map(str::to_owned);
     let shell_name = info["exe"]
         .as_str()
@@ -299,6 +345,7 @@ pub(super) fn read_pane_look(
         sub: escape(&sub),
         branch: branch.is_some(),
         project,
+        project_branch,
         program,
         at_shell,
         exited: input
@@ -444,6 +491,16 @@ fn mark_of(program: Option<&str>, tools: &[AgentTool]) -> (String, bool) {
 struct Row {
     tab: usize,
     title: String,
+    /// The tab has a saved name (`title` is then the name).
+    named: bool,
+    /// The automatic title, whatever the row shows.
+    auto_title: String,
+    /// The row's tooltip: a named tab whose second line is its branch keeps its automatic title here.
+    tooltip: String,
+    /// The second line is the automatic title (a named tab), drawn without the branch or folder icon.
+    auto_sub: bool,
+    /// The tab's change count as drawn ("+11 \u{2212}8"), empty when it shows none.
+    changes: String,
     sub: String,
     branch: bool,
     /// The label of the row's project group, `Other` outside any project; None with tab_groups none.
@@ -463,7 +520,7 @@ impl Row {
             return true;
         }
         let filter = filter.to_lowercase();
-        [Some(&self.title), Some(&self.sub), self.group.as_ref()]
+        [Some(&self.title), Some(&self.auto_title), Some(&self.sub), self.group.as_ref()]
             .into_iter()
             .flatten()
             .chain(self.panes.iter().map(|(_, title)| title))
@@ -494,6 +551,13 @@ fn row_fields(row: &Row) -> Map<String, Value> {
     fields.insert("tab".into(), json!(row.tab));
     fields.insert("text".into(), json!(row.title));
     fields.insert("sub".into(), json!(row.sub));
+    fields.insert("named".into(), json!(row.named));
+    fields.insert("auto_title".into(), json!(row.auto_title));
+    fields.insert("tooltip".into(), json!(row.tooltip));
+    fields.insert("changes".into(), json!(row.changes));
+    fields.insert("changes_box".into(), json!([0, 0, 0, 0]));
+    fields.insert("branch_drawn".into(), json!(if row.branch { row.sub.as_str() } else { "" }));
+    fields.insert("branch_box".into(), json!([0, 0, 0, 0]));
     fields.insert("mark".into(), json!(row.mark));
     fields.insert("agent".into(), json!(row.agent));
     fields.insert("state".into(), json!(row.state.name()));
@@ -801,13 +865,28 @@ impl MainWindow {
         if !self.vertical() || !self.side.field.is_focused(window) {
             return false;
         }
+        if modifiers.control
+            && !modifiers.alt
+            && !modifiers.shift
+            && !modifiers.platform
+            && keystroke.key == "a"
+        {
+            self.side.filter_selected = !self.side.filter.is_empty();
+            cx.notify();
+            return true;
+        }
         if modifiers.control || modifiers.alt || modifiers.platform {
             return false;
         }
+        let selected = std::mem::take(&mut self.side.filter_selected);
         match keystroke.key.as_str() {
             "escape" if !self.side.filter.is_empty() => self.side.filter.clear(),
             "backspace" => {
-                self.side.filter.pop();
+                if selected {
+                    self.side.filter.clear();
+                } else {
+                    self.side.filter.pop();
+                }
             }
             // Enter goes to the first match, opens its project and clears the field.
             "enter" if !self.side.filter.is_empty() => {
@@ -831,6 +910,9 @@ impl MainWindow {
             "escape" | "tab" | "enter" => return false,
             _ => match keystroke.key_char.as_deref() {
                 Some(text) if !text.is_empty() => {
+                    if selected {
+                        self.side.filter.clear();
+                    }
                     self.side.filter.push_str(&escape(text));
                 }
                 _ => return false,
@@ -888,16 +970,33 @@ impl MainWindow {
                 } else {
                     2
                 };
+                let named = self.tab_named(index);
+                let auto_title = self.tab_auto_title(index);
+                // A named tab shows its automatic title on the second line while that is all the branch would say
+                // (grouping on, and the branch is the project header's); else it keeps the branch and the automatic
+                // title goes to the tooltip.
+                let auto_sub = named
+                    && grouped
+                    && !self.kit.record().faults().second_line_branch()
+                    && (!look.branch || look.project_branch.as_deref() == Some(look.sub.as_str()));
+                let tooltip = if named && !auto_sub {
+                    format!("Automatic title: {auto_title}")
+                } else {
+                    String::new()
+                };
                 let panes = if leaves.len() >= least {
                     leaves
                         .into_iter()
                         .map(|id| {
-                            let title = self
-                                .status
-                                .pane_titles
-                                .get(&id)
-                                .cloned()
-                                .unwrap_or_else(|| self.tab_title(index));
+                            let title = if named && self.kit.record().faults().rename_names_panes() {
+                                self.tab_title(index)
+                            } else {
+                                self.status
+                                    .pane_titles
+                                    .get(&id)
+                                    .cloned()
+                                    .unwrap_or_else(|| auto_title.clone())
+                            };
                             (id, title)
                         })
                         .collect()
@@ -908,13 +1007,18 @@ impl MainWindow {
                     tab: index,
                     panes,
                     title: self.tab_title(index),
+                    named,
+                    tooltip,
+                    auto_sub,
+                    changes: self.tab_count_text(index),
+                    auto_title: auto_title.clone(),
                     group: grouped.then(|| {
                         sections
                             .iter()
                             .find(|section| section.tabs.contains(&index))
                             .map_or_else(|| OTHER_GROUP.to_owned(), |section| section.label.clone())
                     }),
-                    sub: look.sub.clone(),
+                    sub: if auto_sub { auto_title } else { look.sub.clone() },
                     branch: look.branch,
                     mark,
                     agent,
@@ -928,11 +1032,14 @@ impl MainWindow {
     /// What the column shows, in order. Grouped, every project has a header: an open project shows its tabs, a
     /// folded one only those that need you; while the filter has text, the projects with a match open for them and
     /// the others are left out. With grouping off every tab is one list (only the active project's under the planted
-    /// fault `off-still-filters`).
+    /// fault `off-still-filters`). The row of the tab being renamed is always drawn, as the name field is in it: a
+    /// folded project or the filter would otherwise leave typing in a field nobody sees. Folds stay as they are.
     fn side_plan(&self, sections: &[Section], rows: &[Row], filter: &str) -> Vec<Shown> {
         let faults = self.kit.record().faults();
         let active = self.tab_project(self.workspace.active);
         let filtering = !filter.is_empty();
+        // The planted `rename-row-not-drawn` leaves the renamed row folded or filtered away like any other.
+        let renaming = self.renaming().filter(|_| !faults.is("rename-row-not-drawn"));
         if self.grouped() {
             return sections
                 .iter()
@@ -948,7 +1055,8 @@ impl MainWindow {
                         .collect();
                     // A project with no match is left out while the filter has text; its tabs stay in the record
                     // as hidden rows.
-                    if filtering && matches.is_empty() {
+                    let renamed = renaming.filter(|tab| section.tabs.contains(tab));
+                    if filtering && matches.is_empty() && renamed.is_none() {
                         return Some(Shown {
                             section: Some(place),
                             head: false,
@@ -960,23 +1068,22 @@ impl MainWindow {
                     }
                     let open = filtering || self.side.open.contains(&section.key);
                     // The planted `folded-project-hidden` leaves a folded project out, as the column did before.
-                    if !open && faults.folded_project_hidden() {
+                    if !open && renamed.is_none() && faults.folded_project_hidden() {
                         return None;
                     }
-                    let drawn: Vec<usize> = if filtering {
-                        matches.clone()
-                    } else if open {
-                        section.tabs.clone()
-                    } else if faults.folded_hides_waiting() {
-                        Vec::new()
-                    } else {
-                        section
-                            .tabs
-                            .iter()
-                            .copied()
-                            .filter(|&tab| rows[tab].state == RowState::Waiting)
-                            .collect()
-                    };
+                    let drawn: Vec<usize> = section
+                        .tabs
+                        .iter()
+                        .copied()
+                        .filter(|&tab| {
+                            renamed == Some(tab)
+                                || if filtering {
+                                    matches.contains(&tab)
+                                } else {
+                                    open || (rows[tab].state == RowState::Waiting && !faults.folded_hides_waiting())
+                                }
+                        })
+                        .collect();
                     let hidden = section
                         .tabs
                         .iter()
@@ -997,7 +1104,8 @@ impl MainWindow {
         let filters = faults.off_still_filters();
         let (drawn, hidden): (Vec<usize>, Vec<usize>) =
             (0..self.workspace.groups.len()).partition(|&tab| {
-                (!filters || self.tab_project(tab) == active) && rows[tab].matches(filter)
+                renaming == Some(tab)
+                    || (!filters || self.tab_project(tab) == active) && rows[tab].matches(filter)
             });
         let matched = drawn.len();
         vec![Shown {
@@ -1041,6 +1149,23 @@ impl MainWindow {
     }
 
     /// Whether a tab row or a pane row of the side tabs has the keyboard (a click or Ctrl+F6 gives it to them).
+    /// The tabs whose rows the side column draws now, in plan order.
+    pub(super) fn drawn_tabs(&self, cx: &App) -> Vec<usize> {
+        let sections = self.project_sections(cx);
+        let rows = self.side_rows(&sections, cx);
+        self.side_plan(&sections, &rows, "")
+            .into_iter()
+            .flat_map(|shown| shown.drawn)
+            .collect()
+    }
+
+    /// The tab whose row has the keyboard, if one does (F2 renames it).
+    pub(super) fn side_keyboard_tab(&self, window: &Window) -> Option<usize> {
+        let (screen, id, _) = self.kit.focused_control(window)?;
+        (screen == SCREEN && (FIRST_ROW_ID..FIRST_CLOSE_ID).contains(&id))
+            .then(|| (id - FIRST_ROW_ID) as usize)
+    }
+
     fn side_has_keyboard(&self, window: &Window) -> bool {
         self.kit
             .focused_control(window)
@@ -1635,6 +1760,7 @@ impl MainWindow {
         let one_line = cards && !card;
         let id = FIRST_ROW_ID + index as u32;
         let colors = &self.colors;
+        let mut fields = row_fields(row);
         let icon = div()
             .relative()
             .flex_none()
@@ -1665,12 +1791,50 @@ impl MainWindow {
                     self.kit
                         .record()
                         .part(SCREEN, id, crate::control_record::Part::Label),
+                )
+                .child(
+                    self.kit
+                        .record()
+                        .landmark_box_field("side-tab-row", place, "title_box"),
                 );
-            let sub_icon = if row.branch {
-                Icon::Branch
+            // Two quick clicks on a title rename the tab; the second does not also select it.
+            let renamer = cx.entity();
+            let title = title.on_mouse_up(MouseButton::Left, move |event, window, cx| {
+                let started = renamer.update(cx, |this, cx| {
+                    this.title_released(index, event.click_count, event.position, window, cx)
+                });
+                if started {
+                    cx.stop_propagation();
+                }
+            });
+            let sub_icon = if row.auto_sub {
+                None
+            } else if row.branch {
+                Some(Icon::Branch)
             } else {
-                Icon::Folder
+                Some(Icon::Folder)
             };
+            // The branch is cut first when the row is narrow: it is fitted to what the count and the state word leave,
+            // so the count is never cut. The cut text is what the record says was drawn.
+            let indent_px = if self.grouped() && !cards { t::SIDE_TREE_TAB_INDENT } else { t::SPACE_8 };
+            let sub_text = if row.branch && !self.kit.record().faults().count_cut() {
+                let icon_room = if row.auto_sub { 0.0 } else { t::SIDE_SUB_ICON_SIZE + t::SPACE_4 };
+                let count_room = if row.changes.is_empty() {
+                    0.0
+                } else {
+                    text_width(window, &interface_font(), t::SIDE_STATE_TEXT, &row.changes) + t::SPACE_4
+                };
+                let state_room = if row.state.colour(colors).is_some() {
+                    text_width(window, &interface_font(), t::SIDE_STATE_TEXT, &row.state.label()) + t::SPACE_4
+                } else {
+                    0.0
+                };
+                let room = width - indent_px - t::SPACE_8 - t::SESSION_ICON_SIZE - t::ROW_GAP - icon_room - count_room - state_room - 12.0;
+                fit_text(window, t::TERMINAL_FONT_FAMILY, t::SIDE_SUB_TEXT, &row.sub, room)
+            } else {
+                row.sub.clone()
+            };
+            fields.insert("branch_drawn".into(), json!(if row.branch { sub_text.as_str() } else { "" }));
             let mut sub = div()
                 .flex()
                 .items_center()
@@ -1681,21 +1845,54 @@ impl MainWindow {
                 .text_color(paint(colors.muted_foreground, 1.0));
             if !row.sub.is_empty() && !one_line {
                 sub = sub
-                    .child(
+                    .children(sub_icon.map(|icon| {
                         svg()
                             .flex_none()
-                            .data(sub_icon.svg())
+                            .data(icon.svg())
                             .size(px(t::SIDE_SUB_ICON_SIZE))
-                            .text_color(paint(colors.muted_foreground, 1.0)),
-                    )
+                            .text_color(paint(colors.muted_foreground, 1.0))
+                    }))
                     .child(
                         div()
+                            .relative()
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(row.sub.clone()),
+                            .child(sub_text.clone())
+                            .child(
+                                self.kit
+                                    .record()
+                                    .landmark_box_field("side-tab-row", place, "branch_box"),
+                            ),
                     );
+            }
+            if !row.changes.is_empty() && !one_line {
+                sub = sub.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .font_family(interface_font())
+                        .text_size(px(t::SIDE_STATE_TEXT))
+                        .text_color(paint(colors.muted_foreground, 1.0))
+                        .child(row.changes.clone())
+                        .child(
+                            self.kit
+                                .record()
+                                .landmark_box_field("side-tab-row", place, "changes_box"),
+                        )
+                        .on_mouse_up(MouseButton::Left, {
+                            let opener = cx.entity();
+                            let pane = self.workspace.groups[index].focus.clone();
+                            move |_, window, cx| {
+                                // A click on the count opens the Changes tool; it does not also select the tab.
+                                cx.stop_propagation();
+                                let pane = pane.clone();
+                                opener.update(cx, |this, cx| this.open_changes_tool(&pane, window, cx));
+                            }
+                        }),
+                );
             }
             if let Some(ink) = row.state.colour(colors) {
                 sub = sub.child(
@@ -1715,8 +1912,15 @@ impl MainWindow {
             } else {
                 t::SPACE_8
             };
-            content = content.pl(px(indent)).pr(px(t::SPACE_8)).child(
-                div()
+            let renaming = self.renaming() == Some(index);
+            let field = if renaming {
+                self.rename_field((width - indent - t::SPACE_8 - 28.0).max(40.0), window, cx)
+            } else {
+                None
+            };
+            content = content.pl(px(indent)).pr(px(t::SPACE_8)).child(match field {
+                Some(field) => div().flex_1().min_w_0().child(field),
+                None => div()
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -1724,7 +1928,7 @@ impl MainWindow {
                     .gap(px(t::SPACE_2))
                     .child(title)
                     .child(sub),
-            );
+            });
         }
         let this = cx.entity();
         let mut control = Control::new(Kind::ListRow, id, row.title.clone())
@@ -1748,6 +1952,9 @@ impl MainWindow {
                         .focus_in_group(SCREEN, ROWS, drawn_place, window, cx);
                 });
             });
+        if !row.tooltip.is_empty() {
+            control = control.tooltip(row.tooltip.clone());
+        }
         if !folded {
             let leaves = self.workspace.groups[index].layout.leaves();
             let closer = cx.entity();
@@ -1770,8 +1977,13 @@ impl MainWindow {
             });
             control = control.trailing(self.kit.build(SCREEN, close, window, cx));
         }
-        let fields = row_fields(row);
-        let mut holder = div().relative().flex_none();
+        let menu = cx.entity();
+        let mut holder = div()
+            .relative()
+            .flex_none()
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                menu.update(cx, |this, cx| this.open_tab_menu(index, event.position, window, cx));
+            });
         if card {
             holder = holder
                 .rounded(px(t::RADIUS_LARGE))
@@ -1861,6 +2073,7 @@ impl MainWindow {
                     .text_color(paint(colors.muted_foreground, 1.0)),
             )
             .child(tree_lines::measure(anchor_slot));
+        let changes = self.pane_row_count_text(tab, pane);
         let ink = if shown {
             colors.foreground
         } else {
@@ -1885,7 +2098,17 @@ impl MainWindow {
                     .text_size(px(t::SIDE_SUB_TEXT))
                     .text_color(paint(ink, 1.0))
                     .child(title.clone()),
-            );
+            )
+            .children((!changes.is_empty()).then(|| {
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .font_family(interface_font())
+                    .text_size(px(t::SIDE_STATE_TEXT))
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(changes.clone())
+            }));
         let dead = self.kit.record().faults().pane_row_click_dead();
         let this = cx.entity();
         let target = pane.clone();
@@ -1910,6 +2133,7 @@ impl MainWindow {
         fields.insert("tab".into(), json!(tab));
         fields.insert("pane".into(), json!(pane));
         fields.insert("focused".into(), json!(focused));
+        fields.insert("changes".into(), json!(changes));
         div()
             .relative()
             .flex_none()
@@ -2155,6 +2379,11 @@ mod tests {
         Row {
             tab,
             title: format!("t{tab}"),
+            named: false,
+            auto_title: format!("t{tab}"),
+            tooltip: String::new(),
+            auto_sub: false,
+            changes: String::new(),
             sub: String::new(),
             branch: false,
             group: Some(group.into()),

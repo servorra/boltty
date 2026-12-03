@@ -9,6 +9,7 @@ pub mod ai_config;
 pub mod ai_help_view;
 pub mod agent_view;
 pub mod blocks;
+pub mod change_counts;
 pub mod clipboard;
 pub mod command_palette;
 pub mod compose_box;

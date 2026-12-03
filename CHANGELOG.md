@@ -130,6 +130,12 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- A side tab shows the lines added and removed in its git work tree, the command input adds the file count, and a
+  Changes tool beside Files lists the changed files and opens each as a review against the last commit (F7 steps
+  through the places; Revert changes only the buffer). Boltty never runs git or a program the repository set up.
+  Settings > General: "Change counts".
+- Tabs can be renamed: two clicks on the title, F2 on a side row, Ctrl+Shift+R, or the tab's menu and the palette.
+  A named tab shows its automatic title on its second line; an empty name goes back to it.
 - On Omarchy, the window's and the terminal's colours can follow Omarchy's current theme, live after `omarchy theme
   set`: Settings > Appearance offers an Omarchy card while Omarchy's `colors.toml` exists, `theme` takes `omarchy`,
   and a settings file that chooses no colours follows Omarchy by default. Keys a theme leaves out are filled in as

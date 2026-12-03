@@ -349,6 +349,30 @@ impl MainWindow {
                 chip.child(label)
             });
         }
+        // The change chip: how many files the folder's work tree has changed and by how many lines; a click opens the
+        // Changes tool. Written absent for a pane without one.
+        let change_text = self.pane_chip_text(id);
+        if change_text.is_empty() {
+            self.kit.record().landmark_absent("change-chip", place);
+        } else {
+            let this = cx.entity();
+            let opened = id.to_owned();
+            let chip = Control::new(Kind::Chip, base + 6, change_text.clone())
+                .icon(Icon::Edit)
+                .on_click(move |window, cx| {
+                    let opened = opened.clone();
+                    this.update(cx, |this, cx| this.open_changes_tool(&opened, window, cx));
+                });
+            let mut fields = serde_json::Map::new();
+            fields.insert("text".into(), serde_json::json!(change_text));
+            row = row.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(self.kit.build(SCREEN, chip, window, cx))
+                    .child(self.kit.record().landmark_with_fields("change-chip", place, fields)),
+            );
+        }
         if !self.post_ai {
             let this = cx.entity();
             let (pane, allowed) = (id.to_owned(), chips.access);

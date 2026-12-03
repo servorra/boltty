@@ -36,7 +36,9 @@ type Validated = (Vec<WorkspaceGroup>, usize, BTreeMap<String, (String, usize, u
 fn validate(value: &Value) -> Result<Validated, String> {
     let object = value.as_object().ok_or("saved layout must be an object")?;
     if object.len() != 4 || value["version"] != 1 { return Err("invalid saved layout version or fields".into()); }
-    let groups: Vec<WorkspaceGroup> = serde_json::from_value(value["groups"].clone()).map_err(|_| "invalid saved groups")?;
+    let mut groups: Vec<WorkspaceGroup> = serde_json::from_value(value["groups"].clone()).map_err(|_| "invalid saved groups")?;
+    // A saved name is cleaned as a new one is, so a hand-edited file cannot put a control or bidi character in a tab's name.
+    for group in &mut groups { group.name = group.name.take().and_then(|name| boltty_core::tab_name::clean(&name)); }
     let active = value["active"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("invalid saved active group")?;
     if groups.len() > 64 || (groups.is_empty() && active != 0) || (!groups.is_empty() && active >= groups.len()) { return Err("invalid saved active group".into()); }
     let mut ids = BTreeSet::new();
@@ -99,7 +101,7 @@ pub fn restore(client: &Client, path: &Path, fresh: bool) -> Result<bool, String
             }
         }
         let workspace = client.workspace_get().map_err(|e| e.message)?;
-        let groups = groups.iter().map(|g| Ok(WorkspaceGroup { layout: remap(&g.layout, &ids)?, focus: ids.get(&g.focus).ok_or("missing focus")?.clone() })).collect::<Result<Vec<_>, String>>()?;
+        let groups = groups.iter().map(|g| Ok(WorkspaceGroup { layout: remap(&g.layout, &ids)?, focus: ids.get(&g.focus).ok_or("missing focus")?.clone(), name: g.name.clone() })).collect::<Result<Vec<_>, String>>()?;
         client.workspace_set(&Workspace { revision: workspace.revision, groups, active }).map_err(|e| e.message)?;
         Ok(true)
     })();

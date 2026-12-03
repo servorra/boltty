@@ -23,6 +23,7 @@ until the window's plain-terminal view is connected.
 | `Ctrl+Shift+D` | Split right; with editor focus, prompt for another file |
 | `Ctrl+Shift+E` | Split below; with editor focus, prompt for another file |
 | `Ctrl+Shift+W` | Close focused pane. Asks first when a command, job, agent, compose draft or unsent agent prompt would be lost (a second, separate press closes); unsaved editor files stop the last terminal's close until each is saved or discarded; the last terminal closes its server. See [Closing](terminal.md#closing) |
+| `Ctrl+Shift+R` | Rename the active tab: a field takes the title's place, Enter saves, Esc cancels; an empty name goes back to the automatic title (new window). With a side tab row focused, F2 renames that tab (in a pane F2 goes to the program). With the side tabs folded to icons nothing opens and the status line says they are too narrow |
 | `Ctrl+Alt+Left` | Move the focus to the split to the left of the focused one; nothing moves at the tab's edge (new window) |
 | `Ctrl+Alt+Right` | Move the focus to the split to the right; nothing moves at the tab's edge (new window) |
 | `Ctrl+Alt+Up` | Move the focus to the split above; nothing moves at the tab's edge (new window) |

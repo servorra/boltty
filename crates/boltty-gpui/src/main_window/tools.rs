@@ -189,6 +189,7 @@ pub(super) fn read_tools(
         return data;
     };
     match shown {
+        Tool::Changes => {}
         Tool::Files => {
             if let Some(cwd) = query
                 .focused
@@ -296,7 +297,7 @@ fn age_text(age_ms: u64) -> String {
 
 impl MainWindow {
     /// The tools this window offers: the config's list, without Agents in a window started with --post-ai.
-    fn offered_tools(&self) -> Vec<Tool> {
+    pub(super) fn offered_tools(&self) -> Vec<Tool> {
         self.tools
             .listed
             .iter()
@@ -305,7 +306,7 @@ impl MainWindow {
             .collect()
     }
 
-    fn shown_tool(&self) -> Option<Tool> {
+    pub(super) fn shown_tool(&self) -> Option<Tool> {
         let offered = self.offered_tools();
         offered
             .contains(&self.tools.tool)
@@ -344,7 +345,7 @@ impl MainWindow {
         self.read_now(cx);
     }
 
-    fn choose_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+    pub(super) fn choose_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         self.tools.tool = tool;
         self.read_now(cx);
     }
@@ -538,6 +539,7 @@ impl MainWindow {
                     .and_then(|home| home.to_str().map(str::to_owned));
                 files_tree::folder_name(&data.folder, home.as_deref())
             }
+            Tool::Changes => "Changes".to_owned(),
             Tool::Recent => "Recent".to_owned(),
             Tool::Agents => "Agents".to_owned(),
         };
@@ -557,6 +559,7 @@ impl MainWindow {
         };
         let body = match shown {
             Tool::Files => self.files_body(window, cx),
+            Tool::Changes => self.changes_body(window, cx),
             Tool::Recent => self.recent_body(cx),
             Tool::Agents => self.agents_body(window, cx),
         };

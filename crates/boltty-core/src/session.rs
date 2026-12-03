@@ -1,5 +1,5 @@
 //! Server-owned workspace, shared by all attached clients.
-use crate::layout::Layout;
+use crate::{layout::Layout, tab_name};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -16,6 +16,9 @@ pub struct Workspace {
 pub struct WorkspaceGroup {
     pub layout: Layout,
     pub focus: String,
+    /// The name the user gave the tab; None while it goes by its automatic title.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 impl Workspace {
@@ -31,6 +34,7 @@ impl Workspace {
         self.groups.push(WorkspaceGroup {
             layout: Layout::leaf(id.clone()),
             focus: id,
+            name: None,
         });
         self.revision += 1;
     }
@@ -59,6 +63,10 @@ impl Workspace {
         let mut seen = BTreeSet::new();
         let mut nodes = 0;
         for group in &self.groups {
+            // A name is stored as `tab_name::clean` leaves it, so no client can store a control or bidi character.
+            if group.name.as_deref().is_some_and(|name| tab_name::clean(name).as_deref() != Some(name)) {
+                return false;
+            }
             let mut pending = vec![(&group.layout, 1)];
             let mut focused = false;
             while let Some((node, depth)) = pending.pop() {

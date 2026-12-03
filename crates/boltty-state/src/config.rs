@@ -44,6 +44,8 @@ pub struct Config {
     pub restore_layout: bool,
     pub opacity: f32,
     pub animations: bool,
+    /// The uncommitted changes of a folder's git work tree show as counts on the side tabs and in the input.
+    pub change_counts: bool,
     pub startup_animation: bool,
     /// The tools panel on the left at start (`tools_panel`; the old `rails` key still reads into it).
     pub tools_panel: bool,
@@ -231,9 +233,9 @@ impl HistoryCtrlR {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BlockStyle { #[default] Quiet, Cards }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tool { Files, Recent, Agents }
+pub enum Tool { Files, Changes, Recent, Agents }
 /// Every tool with its config id and label, in the order Boltty shows and writes them.
-pub const TOOLS: [(Tool, &str, &str); 3] = [(Tool::Files, "files", "Files"), (Tool::Recent, "recent", "Recent"), (Tool::Agents, "agents", "Agents")];
+pub const TOOLS: [(Tool, &str, &str); 4] = [(Tool::Files, "files", "Files"), (Tool::Changes, "changes", "Changes"), (Tool::Recent, "recent", "Recent"), (Tool::Agents, "agents", "Agents")];
 impl Tool {
     pub fn id(self) -> &'static str { TOOLS.iter().find(|t| t.0 == self).map(|t| t.1).unwrap_or("files") }
     pub fn label(self) -> &'static str { TOOLS.iter().find(|t| t.0 == self).map(|t| t.2).unwrap_or("Files") }
@@ -398,6 +400,7 @@ impl Default for Config {
             restore_layout: true,
             opacity: 0.94,
             animations: true,
+            change_counts: true,
             startup_animation: true,
             tools_panel: true,
             tab_style: TabStyle::Horizontal,
@@ -748,6 +751,9 @@ impl Config {
                     }
                     config.opacity = opacity as f32;
                 }
+                "change_counts" => {
+                    config.change_counts = value.as_bool().ok_or("change_counts must be boolean")?;
+                }
                 "startup_animation" => {
                     config.startup_animation = value.as_bool().ok_or("startup_animation must be boolean")?;
                 }
@@ -814,11 +820,11 @@ impl Config {
                     };
                 }
                 "tools" => {
-                    let list = value.as_array().ok_or("tools must be a list of \"files\", \"recent\" and \"agents\"")?;
+                    let list = value.as_array().ok_or("tools must be a list of \"files\", \"changes\", \"recent\" and \"agents\"")?;
                     let mut chosen = Vec::new();
                     for item in list {
                         let tool = item.as_str().and_then(|id| TOOLS.iter().find(|t| t.1 == id)).map(|t| t.0)
-                            .ok_or("tools may hold only \"files\", \"recent\" and \"agents\"")?;
+                            .ok_or("tools may hold only \"files\", \"changes\", \"recent\" and \"agents\"")?;
                         if chosen.contains(&tool) { return Err("tools must not name a tool twice".into()); }
                         chosen.push(tool);
                     }
@@ -1121,6 +1127,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("tools_panel_side", Text("auto"), Choices(&["auto", "left", "right"])),
         setting("side_panel_order", Text("tabs-outside"), Choices(&["tabs-outside", "tools-outside"])),
         setting("tab_groups", Text("project"), Choices(&["project", "none"])),
+        setting("change_counts", Bool(true), Free),
         // Appearance
         setting("tools_panel", Text("on"), ON_OFF),
         setting("command_input", Text("editor"), Choices(&["editor", "classic"])),

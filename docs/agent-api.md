@@ -120,6 +120,12 @@ up to 64 visible-command-row block summaries, without output, captured atomicall
 with the grid. Summaries carry block_id, command, the three anchors, complete,
 exit_code and duration_ms. Unchanged replies reuse that generation's metadata.
 Cards subtract viewport_line from command_line/end_line; they never match text.
+Owner v3 `workspace_get` groups carry `name`: the name the user gave the window tab, or null while the tab goes by
+its automatic title (its pane's OSC 0/2 title, else its folder's name). Owner v3 `tab_rename` `{tab_id, name}` names the
+window tab that holds pane `tab_id` and replies `{"name": the saved name or null}`. A name is saved without control
+characters (C0, DEL, C1) or bidirectional controls (U+202A-202E, U+2066-2069, U+200E, U+200F, U+061C), without spaces at
+its ends, and cut to 64 characters; an empty name, null, or one equal to the automatic title clears it. An unknown
+pane is `not_found`. The agent API (v4) has no `tab_rename`.
 Closing a terminal terminates its processes; closing a client does not.
 
 ### Version 2: block actions and tasks
@@ -149,7 +155,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.60","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.61","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -220,6 +226,7 @@ raw arguments or output. Existing look_state fields are unchanged.
 Request: `{"v":3,"id":"1","op":"workspace_get"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"workspace_wait","after":7,"timeout_ms":1000}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"status","tab_ids":["t0"]}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"tab_rename","tab_id":"t0","name":"build"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"shell_defaults"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"workspace_set","revision":0,"groups":[],"active":0}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"snapshot","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
@@ -251,6 +258,7 @@ Request: `{"v":3,"id":"1","op":"history_forget","command":"cargo test"}` Respons
 | workspace_get / workspace_set | Layout, focus, active group and revision; stale update revisions conflict |
 | workspace_wait | `after` (a workspace revision) and optional timeout_ms 0–30,000 (default 30,000); returns the workspace, as workspace_get, once its revision differs from `after` (another owner switched, opened or closed a tab), or as it is when the timeout ends. Windows wait on a connection of their own |
 | status | `tab_ids` (at most 1,024); one look for a window's status tick: `look` (look_state), `agent_look`, `workspace_revision` and `panes`, by tab id, each `{info, input, allow_agent}` (its terminal_info, input_state and agent access) or `{error}` for a tab that is gone; an `info` the terminal cannot give is `{error}` too |
+| tab_rename | `tab_id` (any pane of the tab) and `name` (a string, or null); names the window tab that holds the pane, or clears its name; returns `{"name": saved or null}`. See below for what is kept of a name |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |
 | window_changes | Owner-only change revision; after/timeout_ms (0–30,000, default 1,000); optional tab_id waits for that tab's own generation and adds `finished: true` once its window-started shell has finished; no terminal payload |
 | snapshot | Owner-display-masked cells/cursor/images; unconfirmed prefixes remain visible; known_generation/known_images avoid retransfers; known_rows (one `boltty_core::row_hash` per held row) with known_cols, when both match the terminal's size, gets `delta: true` with empty `snapshot.cells` and `changed_rows` as `[row, cells]` pairs; block_anchors accompanies changed snapshots |

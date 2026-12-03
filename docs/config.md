@@ -58,7 +58,7 @@ settings plus the change.
   <tools_panel_side>auto</tools_panel_side>
   <side_panel_order>tabs-outside</side_panel_order>
   <tools_panel>on</tools_panel>
-  <tools><tool>files</tool><tool>recent</tool><tool>agents</tool></tools>
+  <tools><tool>files</tool><tool>changes</tool><tool>recent</tool><tool>agents</tool></tools>
   <command_input>editor</command_input>
   <block_style>quiet</block_style>
   <status_line>show</status_line>
@@ -80,6 +80,7 @@ settings plus the change.
   <osc52_read>false</osc52_read>
   <ask_before_closing>true</ask_before_closing>
   <close_without_asking><program>less</program><program>man</program><program>more</program><program>top</program><program>htop</program><program>btop</program></close_without_asking>
+  <change_counts>true</change_counts>
   <terminal_colors>
     <background>#111111</background>
     <foreground>#fafafa</foreground>
@@ -145,6 +146,7 @@ settings plus the change.
 | `osc52_read` | boolean | false | Explicitly allow clipboard reads, capped at 64 KiB |
 | `ask_before_closing` | boolean | true | Ask before a close that would end a running program, an agent or an unsent draft. Unsaved editor files stop a close whatever this says |
 | `close_without_asking` | list of program names | `less`, `man`, `more`, `top`, `htop`, `btop` | Programs, as `ps -o comm` shows them (1 to 15 characters), whose end loses nothing: a pane running only these closes without a question. Settings shows them separated by spaces |
+| `change_counts` | boolean | true | Show the lines added and removed in each tab's git work tree on its side tab, and the file and line counts in the command input. The Changes tool works either way. Settings > General, "Change counts". See [Changes](terminal.md#changes) |
 | `notify_after_seconds` | integer | 10 | Nonnegative u64 seconds; 0 disables command-finished notifications. A command that runs longer gets a desktop notice and a "Finished in <pane>, exit N" line in the status line |
 | `restore_layout` | boolean | true | Save/restore local terminal layout and directories; existing server state wins |
 | `new_window_panes` | integer | 1 | `1` or `2`: a new window opens with one pane, or two (one above the other); applies to the next new window, and a restored layout keeps its own panes. A bad value falls back to 1, keeps the other settings, and Settings shows the error with its line |
@@ -155,7 +157,7 @@ settings plus the change.
 | `tools_panel_side` | string | `auto` | `auto`, `left` or `right`: the window edge the tools panel sits on; `auto` is right with side tabs and left with top tabs. Another value is reported (`tools_panel_side must be "left", "right" or "auto"`) and the panel stays where `auto` puts it, the rest of the file kept |
 | `side_tabs_side` | string | `left` | `left` or `right`: the window edge the side tabs sit on (with `tab_style` `vertical`) |
 | `side_panel_order` | string | `tabs-outside` | `tabs-outside` or `tools-outside`: which panel sits at the window's edge when the side tabs and the tools panel share a side. Each panel keeps its divider on its inner edge, and its toggle in the title bar sits on its side |
-| `tools` | list | files, recent, agents | Distinct ids from `files`, `recent`, `agents`: the tools the panel offers, written in that order |
+| `tools` | list | files, changes, recent, agents | Distinct ids from `files`, `changes`, `recent`, `agents`: the tools the panel offers, written in that order |
 | `tab_style` | string | `horizontal` | `horizontal`: tabs in the title bar, with a dot before the title while a command runs, waits for you or has failed; `vertical`: side tabs down the left, one row per tab with its program (an agent's letter, or the shell), its state (working, needs you, done, exit code, new output), its title and its branch or folder, a filter field and a button that folds the column to icons. The command palette's "Switch to side tabs" (or "Switch to top tabs") switches at once and saves this setting |
 | `tab_groups` | string | `project` | `project` groups tabs per project: the git work tree of each tab's focused pane's folder, by its path (two repositories of one name stay apart, a worktree is its own project), with folders outside any under Other. With vertical tabs every project has a header (a chevron, its name, and its tab count, or "N needs you" while it is folded); a click on the header folds or opens it in place without switching project, any number can be open, and which are open is kept in the state folder (side-folds.json) for the next start; a folded project still lists its tabs that need you; a tab with two or more panes lists its panes under it (each by its title), and a click on one goes there; Ctrl+1 to 9 go to the tabs in the list's order, folded ones counted, and their numbers show while Ctrl is held; the filter searches every project (titles, pane titles, branches, project names) and Enter goes to the first match; the title bar's project button and Ctrl+Alt+P switch projects; Files shows the active project from its top folder, and the editor shows its files' tabs. `none` keeps one list in tab order |
 | `command_input` | string | `editor` | `editor`: a command input at the bottom of each terminal pane, and the shell prints no prompt of its own; `classic`: keys go straight to the shell and it shows its own prompt. Applies at once; the shell changes at its next prompt. See [the terminal](terminal.md#command-input) |
