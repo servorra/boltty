@@ -65,7 +65,7 @@ const SHELLS: [&str; 10] = [
 pub(super) struct SideTabs {
     /// Folded into the rail of icons.
     pub(super) folded: bool,
-    filter: String,
+    pub(super) filter: String,
     field: FocusHandle,
     /// Each pane's count of output screens when its tab was last the active one.
     seen: HashMap<String, u64>,

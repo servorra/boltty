@@ -62,6 +62,7 @@ mod history_panel;
 mod line_style_menu;
 mod model_menu;
 mod open_file;
+mod outside_change;
 mod pane_focus;
 mod path_open;
 mod project_switcher;
@@ -452,7 +453,8 @@ impl MainWindow {
                     }
                     if moved {
                         let before = this.panes.len();
-                        this.after_change(window, cx);
+                        let held = this.keyboard_holder(window, cx);
+                        this.after_outside_change(held, window, cx);
                         this.ask_after_outside_close(before, window, cx);
                     }
                     this.close_tick(window, cx);
@@ -817,7 +819,8 @@ impl MainWindow {
                 let applied = this.update_in(cx, |this, window, cx| {
                     if revision.is_some_and(|revision| revision != this.workspace.revision) {
                         let before = this.panes.len();
-                        this.after_change(window, cx);
+                        let held = this.keyboard_holder(window, cx);
+                        this.after_outside_change(held, window, cx);
                         this.ask_after_outside_close(before, window, cx);
                     }
                     // Still behind (the window could not take the change): wait before asking again.
@@ -833,7 +836,23 @@ impl MainWindow {
         })
     }
 
+    /// After anything the person did that changed the workspace: it is read back and the active tab's focused pane
+    /// gets the keyboard. A change made elsewhere goes through [`Self::after_outside_change`] instead.
     fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.take_change(window, cx) {
+            return;
+        }
+        cx.notify();
+        // While Settings is open it keeps the keyboard; it gives it back to the pane when it closes. A close
+        // question keeps it until it is answered.
+        if self.settings.is_open() || self.asking() {
+            return;
+        }
+        self.focus_active_pane(window, cx);
+    }
+
+    /// Reads the workspace back and keeps what follows from it. False when no tab is left and the window is quitting.
+    fn take_change(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Err(message) = self.sync(window, cx) {
             self.notice = Some(message);
         }
@@ -843,7 +862,7 @@ impl MainWindow {
         }
         if self.workspace.groups.is_empty() && self.notice.is_none() {
             cx.quit();
-            return;
+            return false;
         }
         // A tab whose focused pane is new is titled now, not at the next look, so its title does not jump.
         for id in self.tab_focuses() {
@@ -853,26 +872,7 @@ impl MainWindow {
                 self.status.folders.insert(id, folder);
             }
         }
-        // While Settings is open it keeps the keyboard; it gives it back to the pane when it closes.
-        if self.settings.is_open() {
-            cx.notify();
-            return;
-        }
-        // A close question keeps the keyboard until it is answered.
-        if self.asking() {
-            cx.notify();
-            return;
-        }
-        if let Some(focus) = self
-            .workspace
-            .groups
-            .get(self.workspace.active)
-            .and_then(|group| self.panes.get(&group.focus))
-            .map(|pane| pane.0.read(cx).focus_handle().clone())
-        {
-            window.focus(&focus, cx);
-        }
-        cx.notify();
+        true
     }
 
     /// Runs an action, keeping its failure for the status line.
@@ -1117,11 +1117,18 @@ impl MainWindow {
     }
 
     fn pane_finished(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // A program that ended is not something the person did here: a field that has the keyboard keeps it.
+        let held = self.holder_when_finished(window, cx);
         // Closing the last terminal is what lets the session server exit after it, as it does behind today's window.
-        let tab = tab.to_owned();
-        self.act(window, cx, move |this, window, cx| {
-            this.request_close(vec![tab], close_guard::Route::Finished, window, cx)
-        });
+        self.notice = self
+            .request_close(vec![tab.to_owned()], close_guard::Route::Finished, window, cx)
+            .err();
+        self.finished = None;
+        if self.ask.as_ref().is_some_and(|ask| ask.pending()) {
+            cx.notify();
+            return;
+        }
+        self.after_outside_change(held, window, cx);
     }
 
     /// Whether a planted fault lets an open overlay take Ctrl+Shift+Escape before the stop sees it.

@@ -220,6 +220,14 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Whether the composer has the keyboard.
+    pub(super) fn help_focused(&self, window: &Window) -> bool {
+        self.help
+            .field
+            .as_ref()
+            .is_some_and(|field| field.is_focused(window))
+    }
+
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = self
             .help

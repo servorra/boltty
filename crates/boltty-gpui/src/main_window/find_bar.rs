@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// The bar's screen name in the control record.
-const FIND_BAR: &str = "find-bar";
+pub(super) const SCREEN: &str = "find-bar";
 const FIELD_ID: u32 = 1;
 const PREVIOUS_ID: u32 = 2;
 const NEXT_ID: u32 = 3;
@@ -48,7 +48,7 @@ impl MainWindow {
         if action_for(chord) != Some(Action::FindInScrollback) {
             return false;
         }
-        if self.popover.screen() == Some(FIND_BAR) {
+        if self.popover.screen() == Some(SCREEN) {
             return true;
         }
         let Some(pane) = self.focused_pane(window, cx) else {
@@ -67,7 +67,7 @@ impl MainWindow {
             px(y + t::FIND_BAR_INSET - t::POPOVER_OPENER_GAP),
         );
         self.popover.open(
-            FIND_BAR,
+            SCREEN,
             Opener::point(at, pane.clone()),
             Placement::Beside,
             window,
@@ -87,7 +87,7 @@ impl MainWindow {
         let record = self.kit.record();
         record.landmark_absent("find-match", 0);
         record.landmark_absent("find-count", 0);
-        if self.popover.screen() == Some(FIND_BAR) {
+        if self.popover.screen() == Some(SCREEN) {
             return;
         }
         if let Some(find) = self.find.take()
@@ -179,7 +179,7 @@ impl MainWindow {
             .items_center()
             .gap(px(t::FIND_BAR_GAP))
             .p(px(t::POPOVER_PADDING))
-            .child(self.kit.build(FIND_BAR, field, window, cx));
+            .child(self.kit.build(SCREEN, field, window, cx));
         for (id, label, icon) in [
             (PREVIOUS_ID, "Previous", Icon::ChevronUp),
             (NEXT_ID, "Next", Icon::ChevronDown),
@@ -195,7 +195,7 @@ impl MainWindow {
                         _ => this.find_bar_step(id == PREVIOUS_ID, cx),
                     });
                 });
-            bar = bar.child(self.kit.build(FIND_BAR, button, window, cx));
+            bar = bar.child(self.kit.build(SCREEN, button, window, cx));
         }
         let keys = cx.entity();
         let closer = cx.entity();

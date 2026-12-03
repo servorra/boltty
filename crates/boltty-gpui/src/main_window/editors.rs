@@ -399,6 +399,15 @@ impl MainWindow {
             .any(|attached| attached.view.read(cx).focus_handle().contains_focused(window, cx))
     }
 
+    /// The terminal pane beside which the editor that has the keyboard sits, if an editor has it.
+    pub(super) fn focused_editor_beside(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+        self.editors
+            .attached
+            .iter()
+            .find(|attached| attached.view.read(cx).focus_handle().contains_focused(window, cx))
+            .map(|attached| attached.beside.clone())
+    }
+
     /// Whether a field of an editor's find widget has the keyboard: Escape there is the editor's.
     pub(super) fn editor_find_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.editors

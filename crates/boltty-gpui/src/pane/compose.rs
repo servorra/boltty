@@ -323,7 +323,7 @@ impl ComposeState {
 
 impl TerminalPane {
     /// Whether the box is open and has the keyboard (the pane itself has it).
-    fn compose_has_keys(&self, window: &Window) -> bool {
+    pub(crate) fn compose_has_keys(&self, window: &Window) -> bool {
         self.compose.open && self.compose.keyboard && self.focus.is_focused(window)
     }
 

@@ -6,6 +6,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Typing in a window field no longer goes to the shell when something changes elsewhere. A tab another client or an
+  agent opened, closed or renamed, or a program that ended in another tab, took the keyboard from the side filter, the
+  switcher, the palette, the history panel, the compose box and the other fields, so the rest of the line was typed
+  into a terminal, where Enter would run it. A field now keeps the keyboard; only a field of a tab that is no longer
+  shown hands it to the shown tab's pane.
 - The session server stops within a second again. Since the CPU fix it waited up to 30 seconds for a window's or an
   agent's long wait to run out before exiting, so a window started right after a restart could not connect.
 - A connection the session server refuses (another user's, or a process outside its pid namespace) is dropped and

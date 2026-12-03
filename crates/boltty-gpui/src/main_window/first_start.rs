@@ -120,7 +120,7 @@ impl MainWindow {
     }
 
     /// Gives the keyboard to the active tab's focused pane.
-    fn focus_active_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_active_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = self
             .workspace
             .groups
