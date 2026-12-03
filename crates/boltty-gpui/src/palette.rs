@@ -21,7 +21,7 @@ fn rgb(colour: [u8; 4]) -> [u8; 3] {
 }
 
 impl Palette {
-    /// The theme has no cursor role, so the cursor takes the foreground; a theme without a selection role selects
+    /// A theme without a cursor colour draws the cursor in the foreground; a theme without a selection role selects
     /// with `accent`.
     pub fn from_config(config: &Config, theme: &Theme) -> Self {
         let set = &config.terminal_colors;
@@ -30,7 +30,7 @@ impl Palette {
         Self {
             foreground,
             background,
-            cursor: set.cursor.map_or(foreground, rgb),
+            cursor: set.cursor.or(theme.cursor).map_or(foreground, rgb),
             selection: rgb(set
                 .selection
                 .or(theme.selection)

@@ -215,6 +215,10 @@ pub struct PageContext<'a> {
     pub theme_colors: &'a Colors,
     /// The theme row the arrows have highlighted and the window previews, by appearance and place in its list.
     pub highlight: Option<(Appearance, usize)>,
+    /// The Omarchy card, while Omarchy's colors.toml is there.
+    pub omarchy: Option<&'a crate::omarchy_follow::Card>,
+    /// The mode Omarchy's theme shows, while the window follows it.
+    pub omarchy_mode: Option<Appearance>,
     /// The theme file sheet open under the theme file buttons, if any.
     pub sheet: Option<&'a Sheet>,
     /// The planted faults the pages' rows carry out.
@@ -300,6 +304,8 @@ pub struct ListItem {
     pub checked: bool,
     /// A colour shown at the row's start: the theme's or scheme's background.
     pub swatch: Option<[u8; 4]>,
+    /// More colours, side by side at the row's start in place of `swatch` (the Omarchy card's six).
+    pub swatches: Vec<[u8; 4]>,
 }
 
 /// One setting of a page, drawn as a card.
@@ -991,6 +997,10 @@ pub struct SettingsWindow {
     /// The themes to choose from, and the window theme's colour tokens now, from the window.
     themes: ThemeLists,
     theme_colors: Colors,
+    /// The Omarchy card, while Omarchy's colors.toml is there, and the mode its theme shows while the window
+    /// follows it.
+    omarchy: Option<crate::omarchy_follow::Card>,
+    omarchy_mode: Option<Appearance>,
     /// The theme list a click chose in, and the row there the arrows have reached.
     cursor: Option<(Appearance, usize)>,
     /// The cursor's row is previewed in the window, not saved.
@@ -1036,6 +1046,8 @@ impl SettingsWindow {
             theme_colors: boltty_state::themes::builtin("graphite-dark")
                 .map(|theme| theme.colors)
                 .expect("the built-in Graphite theme loads"),
+            omarchy: None,
+            omarchy_mode: None,
             cursor: None,
             previewing: false,
             sheet: None,
@@ -1049,9 +1061,17 @@ impl SettingsWindow {
     }
 
     /// The themes to choose from and the window theme's colours now, after either changed.
-    pub fn set_themes(&mut self, themes: ThemeLists, colors: Colors) {
+    pub fn set_themes(
+        &mut self,
+        themes: ThemeLists,
+        colors: Colors,
+        omarchy: Option<crate::omarchy_follow::Card>,
+        omarchy_mode: Option<Appearance>,
+    ) {
         self.themes = themes;
         self.theme_colors = colors;
+        self.omarchy = omarchy;
+        self.omarchy_mode = omarchy_mode;
     }
 
     /// The page shown.
@@ -1279,6 +1299,25 @@ impl SettingsWindow {
         self.rows().get(row)?.sheet_field
     }
 
+    /// The theme list and row the keyboard focus is on, if it is on a row of a dark or light theme list.
+    fn focused_theme_row(&self, kit: &Kit, window: &Window) -> Option<(Appearance, usize)> {
+        let (screen, id, _) = kit.focused_control(window)?;
+        if screen != SCREEN {
+            return None;
+        }
+        let item = id.checked_sub(FIRST_ITEM_ID)?;
+        let rows = self.rows();
+        let RowControl::List { group, .. } = &rows.get((item / ITEMS_PER_LIST) as usize)?.control else {
+            return None;
+        };
+        let appearance = match *group {
+            THEME_DARK_GROUP => Appearance::Dark,
+            THEME_LIGHT_GROUP => Appearance::Light,
+            _ => return None,
+        };
+        Some((appearance, (item % ITEMS_PER_LIST) as usize))
+    }
+
     /// The arrows in a theme list: the next or previous row is previewed (or, under the `preview-saves` planted
     /// fault, written).
     fn preview_step(&mut self, down: bool) -> Option<KeyOutcome> {
@@ -1400,6 +1439,8 @@ impl SettingsWindow {
             themes: &self.themes,
             theme_colors: &self.theme_colors,
             highlight: self.cursor.filter(|_| self.previewing),
+            omarchy: self.omarchy.as_ref(),
+            omarchy_mode: self.omarchy_mode,
             sheet: self.sheet.as_ref(),
             faults: self.faults,
             ai: &self.ai,
@@ -1667,6 +1708,10 @@ impl SettingsWindow {
         if plain && !chord.mods.shift {
             match chord.key {
                 Key::Down | Key::Up => {
+                    // A theme row reached by Tab, with no row clicked, starts the arrows from where the focus is.
+                    if self.cursor.is_none() {
+                        self.cursor = self.focused_theme_row(kit, window);
+                    }
                     if let Some(outcome) = self.preview_step(chord.key == Key::Down) {
                         return outcome;
                     }
@@ -2592,7 +2637,16 @@ impl SettingsWindow {
                         .on_click(move |window, cx| {
                             host(Request::Choose(index, place), window, cx);
                         });
-                    if let Some(colour) = item.swatch {
+                    if !item.swatches.is_empty() {
+                        let strip = div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(t::SPACE_2))
+                            .children(item.swatches.iter().map(|colour| swatch(*colour, colors)))
+                            .into_any_element();
+                        entry = entry.leading(strip);
+                    } else if let Some(colour) = item.swatch {
                         entry = entry.leading(swatch(colour, colors));
                     }
                     list = list.child(kit.build(SCREEN, entry, window, cx));

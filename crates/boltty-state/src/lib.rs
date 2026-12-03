@@ -27,6 +27,7 @@ pub mod look;
 pub mod mouse;
 pub mod keys;
 pub mod notifications;
+pub mod omarchy;
 pub mod pane_find;
 pub mod pane_input;
 pub mod path_link;

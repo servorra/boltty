@@ -10,7 +10,7 @@ use boltty_state::{
     ai_config::{AiConfig, AiModel},
     cursor_blink::Blink,
     keys::{Action, action_for},
-    themes::{Appearance, COLOR_TOKENS},
+    themes::{Appearance, COLOR_TOKENS, format_color},
 };
 use gpui::{AnyElement, Context, KeyDownEvent, Window};
 use serde_json::{Value, json};
@@ -147,6 +147,10 @@ impl MainWindow {
                 true
             }
             KeyOutcome::Preview(id) => {
+                // The planted fault leaves the previewed theme showing after Escape.
+                if id.is_none() && self.kit.record().faults().is("omarchy-preview-sticks") {
+                    return true;
+                }
                 self.theme_preview = id;
                 self.apply_theme(cx);
                 true
@@ -387,8 +391,10 @@ impl MainWindow {
             self.apply_config(before, after, cx);
             self.unknown_keys_changed(named);
         }
-        // A theme file added, changed or taken away in the themes folder shows in the lists and the window.
-        let themes = self.themes.reload().unwrap_or(false);
+        // A theme file added, changed or taken away in the themes folder shows in the lists and the window, and so
+        // does a change of Omarchy's current theme (its card comes and goes with its file).
+        let faults = self.kit.record().faults();
+        let themes = self.themes.reload().unwrap_or(false) | self.omarchy.look(faults);
         if themes {
             self.apply_theme(cx);
         }
@@ -500,17 +506,30 @@ impl MainWindow {
         self.overrides.apply(&mut config);
         let named = self.settings.keys_set();
         let is_set = |name: &str| named.iter().any(|set| set == name);
+        let faults = self.kit.record().faults();
+        let following = self.omarchy.in_use(&config, &is_set, faults);
+        let omarchy = following.then(|| self.omarchy.theme());
+        // The planted fault lays none of the file's colour overrides over Omarchy's theme.
+        if following && faults.is("omarchy-override-ignored") {
+            config.colors.clear();
+        }
         let theme = match window_theme(
             &config,
             &is_set,
             &self.themes,
             self.theme_preview.as_deref(),
+            omarchy.as_ref(),
         ) {
             Ok(theme) => theme,
             Err(message) => {
                 self.notice = Some(message);
                 return;
             }
+        };
+        let id = match (&self.theme_preview, following) {
+            (Some(id), _) => id.clone(),
+            (None, true) => "omarchy".to_owned(),
+            (None, false) => chosen_id(&config, &is_set),
         };
         self.colors = theme.colors.clone();
         self.kit.set_colors(theme.colors.clone());
@@ -522,9 +541,60 @@ impl MainWindow {
         }
         self.recolor_editors(editor_pane::syntax_colors(&theme), cx);
         self.tools.lines.colours = crate::tree_lines::Colours::of(&theme);
-        self.settings
-            .set_themes(ThemeLists::of(&self.themes), theme.colors);
+        self.record_theme(&id, &theme);
+        let card = self.omarchy.card(following, faults);
+        self.settings.set_themes(
+            ThemeLists::of(&self.themes),
+            theme.colors,
+            card,
+            following.then_some(theme.appearance),
+        );
+        self.omarchy_notice_changed(self.omarchy.notice(following, faults));
         cx.notify();
+    }
+
+    /// The record's theme line: the theme shown, its appearance, the window tokens and the terminal's colours.
+    fn record_theme(&self, id: &str, theme: &boltty_state::themes::Theme) {
+        let hex = |rgb: [u8; 3]| format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+        let tokens: serde_json::Map<String, Value> = COLOR_TOKENS
+            .iter()
+            .filter(|token| **token != "robot_paint")
+            .filter_map(|token| {
+                Some((
+                    (*token).to_owned(),
+                    json!(format_color(theme.colors.get(token)?)),
+                ))
+            })
+            .collect();
+        let palette = &self.palette;
+        self.kit.record().theme(json!({
+            "record": "theme",
+            "id": id,
+            "appearance": theme.appearance.as_str(),
+            "tokens": tokens,
+            "terminal": {
+                "background": hex(palette.background),
+                "foreground": hex(palette.foreground),
+                "cursor": hex(palette.cursor),
+                "selection": hex(palette.selection),
+                "ansi": palette.ansi.iter().map(|rgb| hex(*rgb)).collect::<Vec<_>>(),
+            },
+        }));
+    }
+
+    /// The notice about Omarchy's theme: a new sentence shows (and goes to the error output once); none takes the
+    /// last one back, unless another notice has replaced it since.
+    fn omarchy_notice_changed(&mut self, now: Option<String>) {
+        if now == self.omarchy_notice {
+            return;
+        }
+        let before = std::mem::replace(&mut self.omarchy_notice, now.clone());
+        if let Some(sentence) = &now {
+            eprintln!("boltty: {sentence}");
+            self.notice = now;
+        } else if self.notice == before {
+            self.notice = None;
+        }
     }
 
     /// Apply on a theme file sheet: saves the window's colours as a theme of the user's own, imports a theme file,
@@ -541,13 +611,30 @@ impl MainWindow {
         let field = |place: usize| sheet.values.get(place).map_or("", |value| value.trim());
         let changes = match sheet.kind {
             SheetKind::SaveNew => {
-                let mut theme = window_theme(&file, &is_set, &self.themes, None)?;
+                // The colours as shown, Omarchy's too: the saved theme no longer follows it.
+                let faults = self.kit.record().faults();
+                let omarchy = self
+                    .omarchy
+                    .in_use(&file, &is_set, faults)
+                    .then(|| self.omarchy.theme());
+                let mut theme = window_theme(&file, &is_set, &self.themes, None, omarchy.as_ref())?;
                 if field(0).is_empty() {
                     return Err("Save as new theme: the theme needs a name".into());
                 }
                 field(0).clone_into(&mut theme.name);
                 let id = self.themes.save_new(field(1), &theme)?;
                 let mut changes = theme_choice(&file, theme.appearance, &id);
+                // Saved from Omarchy's colours, the window shows the saved theme in its mode from now on (the planted
+                // fault keeps following Omarchy).
+                if omarchy.is_some() {
+                    changes.retain(|(key, _)| *key != "theme");
+                    let mode = if faults.is("omarchy-saved-theme-follows") {
+                        "omarchy"
+                    } else {
+                        theme.appearance.as_str()
+                    };
+                    changes.push(("theme", Some(json!(mode))));
+                }
                 changes.push(("colors", colors_without(&file, COLOR_TOKENS)));
                 changes
             }

@@ -2,7 +2,14 @@
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::{Path, PathBuf}};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ThemePreference { Dark, Light, #[default] System }
+pub enum ThemePreference {
+    Dark,
+    Light,
+    #[default]
+    System,
+    /// Follow Omarchy's current theme (the new window); everything else treats it as System.
+    Omarchy,
+}
 
 pub use crate::editor_config::{EditorSettings, LanguageServer, LineNumbers, LspSettings, NonUtf8Setting};
 
@@ -478,8 +485,8 @@ impl Config {
         match self.theme {
             ThemePreference::Light => &self.theme_light,
             ThemePreference::Dark => &self.theme_dark,
-            ThemePreference::System if system_light => &self.theme_light,
-            ThemePreference::System => &self.theme_dark,
+            ThemePreference::System | ThemePreference::Omarchy if system_light => &self.theme_light,
+            ThemePreference::System | ThemePreference::Omarchy => &self.theme_dark,
         }
     }
     /// Resolve an M12 theme and apply semantic config overrides to a copy.
@@ -489,8 +496,10 @@ impl Config {
         let expected = match self.theme {
             ThemePreference::Light => crate::themes::Appearance::Light,
             ThemePreference::Dark => crate::themes::Appearance::Dark,
-            ThemePreference::System if system_light => crate::themes::Appearance::Light,
-            ThemePreference::System => crate::themes::Appearance::Dark,
+            ThemePreference::System | ThemePreference::Omarchy if system_light => {
+                crate::themes::Appearance::Light
+            }
+            ThemePreference::System | ThemePreference::Omarchy => crate::themes::Appearance::Dark,
         };
         if theme.appearance != expected { return Err("selected theme has the wrong appearance".into()); }
         for (token, color) in &self.colors {
@@ -501,7 +510,7 @@ impl Config {
     pub fn resolved_theme(&self, system_light: bool) -> crate::look::Theme {
         let light = match self.theme {
             ThemePreference::Light => true, ThemePreference::Dark => false,
-            ThemePreference::System => system_light,
+            ThemePreference::System | ThemePreference::Omarchy => system_light,
         };
         let mut theme = if light { crate::look::Theme::light() } else { crate::look::Theme::dark() };
         for (token, color) in &self.colors {
@@ -623,7 +632,8 @@ impl Config {
                         Some("dark") => ThemePreference::Dark,
                         Some("light") => ThemePreference::Light,
                         Some("system") => ThemePreference::System,
-                        _ => return Err("theme must be dark, light or system".into()),
+                        Some("omarchy") => ThemePreference::Omarchy,
+                        _ => return Err("theme must be dark, light, system or omarchy".into()),
                     };
                 }
                 "theme_dark" | "theme_light" => {
@@ -1125,7 +1135,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("cell_width_scale", Number(1.0), Range::Number(1.0, 2.0)),
         SettingDefault { window: true, ..setting("cell_height_scale", Number(1.2), Range::Number(1.0, 2.0)) },
         setting("opacity", Number(1.0), Range::Number(0.5, 1.0)),
-        setting("theme", Text("system"), Choices(&["system", "dark", "light"])),
+        setting("theme", Text("system"), Choices(&["system", "dark", "light", "omarchy"])),
         setting("theme_dark", Text("stone-dark"), Free),
         setting("theme_light", Text("stone-light"), Free),
         // Terminal

@@ -51,6 +51,7 @@ mod popover;
 mod request_log;
 mod settings;
 // The controls and the window chrome use the rest of the table.
+mod omarchy_follow;
 #[allow(dead_code)]
 mod tokens;
 mod tree_lines;
@@ -541,11 +542,16 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         .or_else(boltty_state::platform::settings_path);
     let themes = window_theme::open_store(config_file.as_deref())
         .map_err(|e| format!("opening the themes folder: {e}"))?;
+    let omarchy = omarchy_follow::Follow::start(faults);
+    let omarchy_theme = omarchy
+        .in_use(&config, &|name| named.iter().any(|set| set == name), faults)
+        .then(|| omarchy.theme());
     let theme = window_theme::window_theme(
         &config,
         &|name| named.iter().any(|set| set == name),
         &themes,
         None,
+        omarchy_theme.as_ref(),
     )?;
     let colors = theme.colors.clone();
     let gnome_blink = boltty_state::platform::gnome_cursor_blink();
@@ -565,6 +571,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         gnome_blink,
         live,
         themes,
+        omarchy,
         // A pane started with --exec stays open after its command ends; a shell's pane closes when its shell exits.
         exec_tab: args.exec.is_some().then_some(tab),
         tools_open: config.tools_panel,

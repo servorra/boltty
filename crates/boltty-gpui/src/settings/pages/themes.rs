@@ -24,6 +24,9 @@ use crate::{
 /// The value a scheme list's Follow the window theme row stores, standing for "no terminal colours".
 const FOLLOW_THEME: &str = "";
 
+/// The record's group of the Omarchy card.
+const OMARCHY_GROUP: &str = "row:theme-omarchy";
+
 /// What choosing theme `id` of `appearance` writes: the theme for that appearance, and outside Follow the system
 /// the window's mode as well.
 pub fn theme_choice(config: &Config, appearance: Appearance, id: &str) -> Changes {
@@ -52,16 +55,19 @@ pub fn colors_without(config: &Config, tokens: &[&str]) -> Option<Value> {
 /// The Theme group's rows, for the Appearance page.
 pub fn theme_rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
-    let follow = config.theme == ThemePreference::System;
+    // While the window follows Omarchy, Follow the system shows Off, and Off keeps Omarchy's mode.
+    let follow = config.theme == ThemePreference::System && context.omarchy_mode.is_none();
+    let shown = context
+        .omarchy_mode
+        .unwrap_or_else(|| shown_appearance(config));
     // Off keeps the mode the window shows now: light stays light (the planted fault writes dark whatever it was).
-    let off = if shown_appearance(config) == Appearance::Light
-        && !context.faults.follow_off_forces_dark()
-    {
+    let off = if shown == Appearance::Light && !context.faults.follow_off_forces_dark() {
         "light"
     } else {
         "dark"
     };
-    let mut rows = vec![
+    let mut rows: Vec<Row> = omarchy_card(context).into_iter().collect();
+    rows.extend([
         // The options hold the file's own words: On is "system", Off the mode the window shows now.
         Row::segments(
             "theme",
@@ -69,19 +75,53 @@ pub fn theme_rows(context: &PageContext<'_>) -> Vec<Row> {
             "Use one theme in dark mode and another in light mode.",
             &[("On", json!("system")), ("Off", json!(off))],
             &json!(if follow { "system" } else { off }),
-        )
-        .in_group("Theme"),
+        ),
         theme_list(context, Appearance::Dark),
         theme_list(context, Appearance::Light),
-    ];
+    ]);
+    let first = rows.remove(0);
+    rows.insert(0, first.in_group("Theme"));
     rows.extend(color_rows(context));
     rows.extend(file_rows(context));
     rows
 }
 
+/// The Omarchy card, first in the Theme group while Omarchy's colors.toml is there: its six colours, checked while
+/// the window follows it. Choosing it writes `theme = "omarchy"` and nothing else.
+fn omarchy_card(context: &PageContext<'_>) -> Option<Row> {
+    let card = context.omarchy?;
+    let writes_dark = context.faults.is("omarchy-card-writes-theme-dark");
+    let item = ListItem {
+        label: "Omarchy".into(),
+        value: json!("omarchy"),
+        checked: card.checked,
+        swatch: None,
+        swatches: card.swatches.clone(),
+    };
+    Some(
+        Row::list(
+            "",
+            "Omarchy theme",
+            "Follow the Omarchy theme, live.",
+            OMARCHY_GROUP,
+            vec![item],
+        )
+        .writes(move |_| {
+            let mut changes: Changes = vec![("theme", Some(json!("omarchy")))];
+            // The planted fault also writes a dark theme, as if the card were one of the dark list's.
+            if writes_dark {
+                changes.push(("theme_dark", Some(json!("graphite-dark"))));
+            }
+            changes
+        }),
+    )
+}
+
 /// One appearance's list of themes, the saved one checked (or, while the arrows preview, the highlighted one).
 fn theme_list(context: &PageContext<'_>, appearance: Appearance) -> Row {
     let config = context.config.clone();
+    // A theme chosen while the window follows Omarchy leaves it: the mode is written too.
+    let following = context.omarchy_mode.is_some();
     let (key, label, description, group, saved) = match appearance {
         Appearance::Dark => (
             "theme_dark",
@@ -114,10 +154,16 @@ fn theme_list(context: &PageContext<'_>, appearance: Appearance) -> Row {
             swatch: boltty_state::themes::builtin(&entry.id)
                 .ok()
                 .map(|theme| theme.colors.background),
+            swatches: Vec::new(),
         })
         .collect();
-    Row::list(key, label, description, group, items)
-        .writes(move |id| theme_choice(&config, appearance, id.as_str().unwrap_or_default()))
+    Row::list(key, label, description, group, items).writes(move |id| {
+        let mut changes = theme_choice(&config, appearance, id.as_str().unwrap_or_default());
+        if following && !changes.iter().any(|(key, _)| *key == "theme") {
+            changes.push(("theme", Some(json!(appearance.as_str()))));
+        }
+        changes
+    })
 }
 
 /// A row per window colour token: its swatch and hex field, and Reset while the file overrides it.
@@ -209,12 +255,14 @@ pub fn scheme_row(context: &PageContext<'_>) -> Row {
         value: json!(FOLLOW_THEME),
         checked: follow,
         swatch: None,
+        swatches: Vec::new(),
     }];
     items.extend(terminal_schemes::builtin().iter().map(|scheme| ListItem {
         label: scheme.name.clone().into(),
         value: json!(scheme.id),
         checked: !follow && scheme.colors == *set,
         swatch: scheme.colors.background,
+        swatches: Vec::new(),
     }));
     Row::list(
         "terminal_colors",

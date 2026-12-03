@@ -95,24 +95,31 @@ pub fn chosen_id(config: &Config, is_set: &dyn Fn(&str) -> bool) -> String {
     }
 }
 
-/// The window's theme: `preview` (a theme Settings shows while its row is highlighted, unsaved) or the file's
-/// choice, read from the store so the user's own themes count, with the file's colour overrides laid over it. A
-/// theme that cannot be read falls back to Graphite of the same appearance.
+/// The window's theme: `preview` (a theme Settings shows while its row is highlighted, unsaved), else `omarchy`
+/// (Omarchy's current theme, while the window follows it), else the file's choice, read from the store so the
+/// user's own themes count; with the file's colour overrides laid over it. A theme that cannot be read falls back to
+/// Graphite of the same appearance.
 pub fn window_theme(
     config: &Config,
     is_set: &dyn Fn(&str) -> bool,
     store: &ThemeStore,
     preview: Option<&str>,
+    omarchy: Option<&Theme>,
 ) -> Result<Theme, String> {
-    let id = preview.map_or_else(|| chosen_id(config, is_set), str::to_owned);
-    let mut theme = store
-        .get(&id)
-        .or_else(|_| {
-            boltty_state::themes::builtin(boltty_state::themes::default_id(shown_appearance(
-                config,
-            )))
-        })
-        .map_err(|e| format!("loading the window theme: {e}"))?;
+    let mut theme = match (preview, omarchy) {
+        (None, Some(theme)) => theme.clone(),
+        _ => {
+            let id = preview.map_or_else(|| chosen_id(config, is_set), str::to_owned);
+            store
+                .get(&id)
+                .or_else(|_| {
+                    boltty_state::themes::builtin(boltty_state::themes::default_id(
+                        shown_appearance(config),
+                    ))
+                })
+                .map_err(|e| format!("loading the window theme: {e}"))?
+        }
+    };
     for (token, colour) in &config.colors {
         if COLOR_TOKENS.contains(&token.as_str()) {
             theme.colors.set(token, *colour)?;
@@ -144,7 +151,7 @@ mod tests {
         let store = empty_store();
         let theme = |json: &str, set: bool| {
             let config = Config::window_from_json(json).expect("the config is valid");
-            window_theme(&config, &|_| set, &store, None).expect("a built-in theme")
+            window_theme(&config, &|_| set, &store, None, None).expect("a built-in theme")
         };
         assert_eq!(theme("{}", false).name, "Graphite");
         let both = r#""theme_light":"zinc-light","theme_dark":"neutral-dark""#;
@@ -174,7 +181,7 @@ mod tests {
             r##"{"theme":"dark","theme_dark":"zinc-dark","colors":{"background":"#405060"}}"##,
         )
         .expect("the config is valid");
-        let previewed = window_theme(&config, &|_| true, &store, Some("catppuccin-mocha"))
+        let previewed = window_theme(&config, &|_| true, &store, Some("catppuccin-mocha"), None)
             .expect("a built-in theme");
         assert_eq!(previewed.name, "Catppuccin Mocha");
         assert_eq!(previewed.colors.background, [0x40, 0x50, 0x60, 0xff]);

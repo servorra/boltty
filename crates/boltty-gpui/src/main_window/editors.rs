@@ -126,11 +126,17 @@ impl MainWindow {
             self.overrides.apply(&mut config);
             let named = self.settings.keys_set();
             let is_set = |name: &str| named.iter().any(|set| set == name);
+            let faults = self.kit.record().faults();
+            let omarchy = self
+                .omarchy
+                .in_use(&config, &is_set, faults)
+                .then(|| self.omarchy.theme());
             let theme = window_theme(
                 &config,
                 &is_set,
                 &self.themes,
                 self.theme_preview.as_deref(),
+                omarchy.as_ref(),
             )
             .ok()?;
             config.terminal_colors = Default::default();

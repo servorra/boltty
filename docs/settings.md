@@ -44,6 +44,10 @@ view below the title bar. A thin thumb at the right of a long page shows how far
     Files, Recent and Agents (`tools_panel`, `tools`), **Command input** Editor | Classic (`command_input`; Classic gives the pane its rows back and the shell its own prompt at its next prompt),
     and **Status line** Show | Hide (`status_line`). A click saves at
     once and the window changes at once, without a restart. A default value is removed from the file.
+  - Theme: on Omarchy, first an **Omarchy** card ("Follow the Omarchy theme, live.") with six swatches of Omarchy's
+    current theme, shown only while its `colors.toml` exists and checked while the window follows it; choosing it
+    writes `theme` `omarchy` ([Omarchy](themes.md#omarchy)). While the window follows Omarchy, Follow the system shows
+    Off, and Off or a theme row leaves Omarchy for that mode.
   - Theme: **Follow the system** On | Off. On (`theme` `system`) shows two columns, In dark mode and In light
     mode, each choosing its own slot (`theme_dark`, `theme_light`). Off shows the same two columns, Dark and Light; choosing a theme sets
     `theme` to its appearance and its slot. Each row shows the theme's name and four dots of its ANSI red,

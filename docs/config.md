@@ -128,7 +128,7 @@ settings plus the change.
 | --- | --- | --- | --- |
 | `font_size` | number | 14.67 (11 pt) | Finite, 8–32 logical pixels inclusive |
 | `font_size_pt` | number | 11 | Legacy: finite, 6–48 points inclusive; font_size wins when both exist |
-| `theme` | string | `system` | `dark`, `light` or `system`; system follows desktop changes live, falling back to dark |
+| `theme` | string | `system` | `dark`, `light`, `system` or `omarchy`; system follows desktop changes live, falling back to dark; omarchy follows Omarchy's current theme (new window; elsewhere it counts as system). Without any of `theme`, `theme_dark`, `theme_light`, `terminal_colors` and `colors`, the new window follows Omarchy while its `colors.toml` exists ([Omarchy](themes.md#omarchy)) |
 | `theme_dark` | string | `stone-dark` | Dark built-in ID or safe `user:<slug>` ID |
 | `theme_light` | string | `stone-light` | Light built-in ID or safe `user:<slug>` ID |
 | `post_ai` | boolean | not set | true turns AI features off (Settings > General > "AI features" shows its opposite): a plain terminal, agents refused, `boltty mcp` exits 2. Not set means false: AI features are on, and the window shows the first-start card once. See [AI features](ai-features.md) |

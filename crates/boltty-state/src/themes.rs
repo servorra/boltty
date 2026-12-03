@@ -93,6 +93,8 @@ pub struct Theme {
     pub description: Option<String>,
     /// The terminal's selection background. Optional: a theme without one selects with `accent`.
     pub selection: Option<Color>,
+    /// The terminal's cursor. Optional: a theme without one draws the cursor in the foreground colour.
+    pub cursor: Option<Color>,
 }
 impl Theme {
     pub fn from_json(source: &str) -> Result<Self, String> {
@@ -110,6 +112,7 @@ impl Theme {
             "glow",
             "description",
             "selection",
+            "cursor",
         ];
         if object.keys().any(|key| !allowed.contains(&key.as_str())) {
             return Err("unknown theme field".into());
@@ -166,6 +169,13 @@ impl Theme {
             }
             _ => return Err("theme selection must be a color".into()),
         };
+        let cursor = match object.get("cursor") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => {
+                Some(parse_color(text).map_err(|_| "theme cursor must be #rrggbb or #rrggbbaa")?)
+            }
+            _ => return Err("theme cursor must be a color".into()),
+        };
         let theme = Self {
             name,
             appearance,
@@ -175,6 +185,7 @@ impl Theme {
             glow,
             description,
             selection,
+            cursor,
         };
         theme.validate()?;
         Ok(theme)
@@ -196,6 +207,9 @@ impl Theme {
         }
         if let Some(selection) = self.selection {
             value["selection"] = json!(format_color(selection));
+        }
+        if let Some(cursor) = self.cursor {
+            value["cursor"] = json!(format_color(cursor));
         }
         let mut source = serde_json::to_string_pretty(&value).map_err(|_| "cannot encode theme")?;
         source.push('\n');

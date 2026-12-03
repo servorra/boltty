@@ -214,7 +214,7 @@ impl SettingsPanel {
                     let (min,max)=if key=="opacity"{(0.5,1.0)}else{(8.0,32.0)};
                     self.slider(&mut out,r,key,key,v,min,max,theme,font);
                 }else if key=="theme"{
-                    let name=match config.theme{ThemePreference::Dark=>"dark",ThemePreference::Light=>"light",ThemePreference::System=>"system"};
+                    let name=match config.theme{ThemePreference::Dark=>"dark",ThemePreference::Light=>"light",ThemePreference::System|ThemePreference::Omarchy=>"system"};
                     let next=match name{"dark"=>"light","light"=>"system",_=>"dark"};
                     self.button(&mut out,r,&format!("Theme: {name}  → {next}"),Action::Set(key.into(),json!(next)),theme,font);
                 }else if let Some(v)=value(&config,key){

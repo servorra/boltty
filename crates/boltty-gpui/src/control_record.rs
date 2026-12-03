@@ -192,6 +192,27 @@ pub enum Faults {
     PanelsNeverGiveWay,
     PaneFocusSwapped,
     ThemeChoiceNotApplied,
+    OmarchyCardAlways,
+    OmarchyDefaultOff,
+    OmarchyDefaultWithoutFile,
+    OmarchyOverridesChoice,
+    OmarchySurfaceIsBackground,
+    OmarchyAnsiSwapped,
+    OmarchyCursorIsForeground,
+    OmarchyCardWritesThemeDark,
+    OmarchyNotLive,
+    OmarchyGapResets,
+    OmarchyWatchesMtime,
+    OmarchyModeIgnored,
+    OmarchyNoCascade,
+    OmarchyBadSilent,
+    OmarchyBadTakesAll,
+    OmarchyNoSizeLimit,
+    OmarchyOpensFifo,
+    OmarchyPreviewSticks,
+    OmarchyOverrideIgnored,
+    OmarchySavedThemeFollows,
+    OmarchyWritesState,
     PreviewSaves,
     FollowOffForcesDark,
     ColorResetDead,
@@ -672,6 +693,27 @@ impl Faults {
             "panels-never-give-way" => Self::PanelsNeverGiveWay,
             "pane-focus-swapped" => Self::PaneFocusSwapped,
             "theme-choice-not-applied" => Self::ThemeChoiceNotApplied,
+            "omarchy-card-always" => Self::OmarchyCardAlways,
+            "omarchy-default-off" => Self::OmarchyDefaultOff,
+            "omarchy-default-without-file" => Self::OmarchyDefaultWithoutFile,
+            "omarchy-overrides-choice" => Self::OmarchyOverridesChoice,
+            "omarchy-surface-is-background" => Self::OmarchySurfaceIsBackground,
+            "omarchy-ansi-swapped" => Self::OmarchyAnsiSwapped,
+            "omarchy-cursor-is-foreground" => Self::OmarchyCursorIsForeground,
+            "omarchy-card-writes-theme-dark" => Self::OmarchyCardWritesThemeDark,
+            "omarchy-not-live" => Self::OmarchyNotLive,
+            "omarchy-gap-resets" => Self::OmarchyGapResets,
+            "omarchy-watches-mtime" => Self::OmarchyWatchesMtime,
+            "omarchy-mode-ignored" => Self::OmarchyModeIgnored,
+            "omarchy-no-cascade" => Self::OmarchyNoCascade,
+            "omarchy-bad-silent" => Self::OmarchyBadSilent,
+            "omarchy-bad-takes-all" => Self::OmarchyBadTakesAll,
+            "omarchy-no-size-limit" => Self::OmarchyNoSizeLimit,
+            "omarchy-opens-fifo" => Self::OmarchyOpensFifo,
+            "omarchy-preview-sticks" => Self::OmarchyPreviewSticks,
+            "omarchy-override-ignored" => Self::OmarchyOverrideIgnored,
+            "omarchy-saved-theme-follows" => Self::OmarchySavedThemeFollows,
+            "omarchy-writes-state" => Self::OmarchyWritesState,
             "preview-saves" => Self::PreviewSaves,
             "follow-off-forces-dark" => Self::FollowOffForcesDark,
             "color-reset-dead" => Self::ColorResetDead,
@@ -3471,6 +3513,15 @@ impl ControlRecord {
         ))
         .priority(usize::MAX)
         .into_any_element()
+    }
+
+    /// Writes the line that names the colours the window applied: the theme's id, its appearance, the window tokens
+    /// and the terminal's colours (the gates' `{"record": "theme", ...}`).
+    pub fn theme(&self, line: serde_json::Value) {
+        let Some(writer) = &self.0 else { return };
+        if let Err(error) = writer.borrow_mut().write_line(&line) {
+            eprintln!("writing the control record: {error}");
+        }
     }
 
     /// Writes an activation line. Nothing is written on press: a control fires on release or on a key.

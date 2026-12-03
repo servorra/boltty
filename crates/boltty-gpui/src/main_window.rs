@@ -157,6 +157,8 @@ pub struct WindowSetup {
     pub live: LiveSettings,
     /// The user's own themes, in the themes folder beside the settings file, with the built-ins.
     pub themes: ThemeStore,
+    /// Omarchy's current theme, as the window last looked at it.
+    pub omarchy: crate::omarchy_follow::Follow,
     /// The tab started with --exec: it stays open after its command ends.
     pub exec_tab: Option<String>,
     /// The tools panel open at start, the tools the config lists, and its agent tools (for Recent's labels).
@@ -254,6 +256,10 @@ pub struct MainWindow {
     themes: ThemeStore,
     /// A theme Settings shows while its row is highlighted with the arrows, not yet saved.
     theme_preview: Option<String>,
+    /// Omarchy's current theme, looked at on every settings poll (omarchy_follow.rs).
+    omarchy: crate::omarchy_follow::Follow,
+    /// What the notice says about Omarchy's theme now, so it can be taken back when the file is fixed.
+    omarchy_notice: Option<String>,
     /// The window background last asked of the platform: transparent while the opacity is below 1.
     background: WindowBackgroundAppearance,
     /// Carries programs' OSC 52 clipboard writes and reads between the panes and the desktop, as the config
@@ -487,6 +493,8 @@ impl MainWindow {
         settings.set_themes(
             crate::window_theme::ThemeLists::of(&setup.themes),
             setup.colors.clone(),
+            None,
+            None,
         );
         settings.set_faults(setup.kit.record().faults());
         let live = setup.live;
@@ -516,6 +524,8 @@ impl MainWindow {
             gnome_blink: setup.gnome_blink,
             live,
             themes: setup.themes,
+            omarchy: setup.omarchy,
+            omarchy_notice: None,
             theme_preview: None,
             // Every window opens opaque; the first frame asks for a transparent one when the opacity wants it.
             background: WindowBackgroundAppearance::Opaque,
@@ -611,6 +621,8 @@ impl MainWindow {
             this.first_start = Some(first_start::FirstStart::open(faults, window, cx));
         }
         this.after_change(window, cx);
+        // The colours once more with everything in place: the record's theme line and Omarchy's notice from the start.
+        this.apply_theme(cx);
         if setup.opens_with >= 2 {
             // After the first frame, so the new pane is sized from the measured one.
             cx.on_next_frame(window, |this, window, cx| {

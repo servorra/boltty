@@ -130,6 +130,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- On Omarchy, the window's and the terminal's colours can follow Omarchy's current theme, live after `omarchy theme
+  set`: Settings > Appearance offers an Omarchy card while Omarchy's `colors.toml` exists, `theme` takes `omarchy`,
+  and a settings file that chooses no colours follows Omarchy by default. Keys a theme leaves out are filled in as
+  Omarchy does; a key that is no colour takes Graphite's and is named in the status line. Elsewhere Graphite stays
+  the default.
 - Closing a pane, a tab or the window asks first when it would end something running: a foreground command (over
   SSH too), a background or stopped job, an agent working, asking or waiting at its prompt, or text typed for an
   agent and not sent. Idle shells, finished programs and pagers such as `less` and `man` close at once. The question

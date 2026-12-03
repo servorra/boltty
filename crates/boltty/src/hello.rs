@@ -117,7 +117,9 @@ impl ApplicationHandler for Hello {
             let light = match self.config.theme {
                 ThemePreference::Light => true,
                 ThemePreference::Dark => false,
-                ThemePreference::System => boltty::platform::system_light(&window),
+                ThemePreference::System | ThemePreference::Omarchy => {
+                    boltty::platform::system_light(&window)
+                }
             };
             self.theme = themes::builtin(themes::default_id(if light {
                 Appearance::Light
