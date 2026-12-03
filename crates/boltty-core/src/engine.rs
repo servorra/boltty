@@ -703,7 +703,7 @@ impl Engine {
             "input" => &["tab_id", "data"],
             "resize" => &["tab_id", "rows", "cols", "cell_width", "cell_height"],
             "reset" => &["tab_id", "clear"],
-            "permission_get" | "terminal_cwd" | "terminal_info" => &["tab_id"],
+            "permission_get" | "terminal_cwd" | "terminal_info" | "close_info" => &["tab_id"],
             "notices" => &["after"],
             "block_events" => &["tab_id", "after", "limit"],
             "permission_set" => &["tab_id", "allow_agent"],
@@ -1068,6 +1068,25 @@ impl Engine {
                 let terminal = tab.terminal.lock().unwrap();
                 let title = terminal.title().map(|title| self.mask_message(&title));
                 Ok(json!({"cwd":cwd,"exe":exe,"program":program.map(|name|self.mask_message(&name)),"title":title,"rows":terminal.size.0,"cols":terminal.size.1,"agent_tool":agent_tool}))
+            }
+            "close_info" => {
+                // What a close of this terminal would end, for the window's question: every process in its
+                // session besides the shell, named and with its arguments masked like the screen.
+                let members = {
+                    let guard = tab.process.lock().unwrap();
+                    let process = guard.as_ref().ok_or_else(|| error("not_found", "terminal has no process"))?;
+                    process.session_members().map_err(|e| error("io_error", e.to_string()))?
+                };
+                let members: Vec<Value> = members
+                    .iter()
+                    .map(|m| {
+                        let argv: Vec<String> = m.argv.iter().map(|arg| self.mask_message(arg)).collect();
+                        json!({"pid":m.pid,"name":self.mask_message(&m.name),"argv":argv,"state":m.state.to_string(),
+                            "foreground":m.foreground,"seconds":m.seconds})
+                    })
+                    .collect();
+                let title = tab.terminal.lock().unwrap().title().map(|title| self.mask_message(&title));
+                Ok(json!({"members":members,"title":title}))
             }
             "permission_get" => Ok(json!({"allow_agent":tab.allowed.load(Ordering::Acquire)})),
             "agent_tool_set" => {

@@ -45,6 +45,7 @@ mod ask;
 mod command_bar;
 mod close_guard;
 mod compose_box;
+mod close_question;
 mod command_palette;
 mod completion_list;
 mod context_menu;
@@ -171,6 +172,8 @@ pub struct WindowSetup {
     pub history_ctrl_r: boltty_state::config::HistoryCtrlR,
     /// The config's compose keys and agent list, for the panes' compose boxes.
     pub compose: crate::pane::ComposeSettings,
+    /// The config's `close_without_asking`: programs whose end loses nothing.
+    pub close_without_asking: Vec<String>,
     /// What the status line says at start: a replaced terminal font, ignored config keys.
     pub start_notice: Option<String>,
     /// Panes the window's first tab opens with: 2 splits it down once the window has drawn (a new window, the
@@ -338,6 +341,17 @@ pub struct MainWindow {
     ticks_agent_look: bool,
     /// A close that waits for unsaved editor files to be answered (close_guard.rs).
     closing: Option<close_guard::Hold>,
+    /// The close question, from the moment of a close that may lose something until it is answered.
+    ask: Option<close_question::Ask>,
+    ask_gen: u64,
+    /// A close was confirmed in this window (a planted fault remembers it).
+    answered_yes: bool,
+    /// Whether each pane's last prompt mark showed it at its prompt (read only by two planted faults).
+    prompt_seen: HashMap<String, bool>,
+    /// The programs a close does not ask about.
+    close_quiet: Vec<String>,
+    /// When the close key last went down and was not released since: a press while it is held is a repeat.
+    close_key_down: Option<Instant>,
 }
 
 impl MainWindow {
@@ -437,9 +451,13 @@ impl MainWindow {
                         cx.notify();
                     }
                     if moved {
+                        let before = this.panes.len();
                         this.after_change(window, cx);
+                        this.ask_after_outside_close(before, window, cx);
                     }
                     this.close_tick(window, cx);
+                    this.ask_tick(window, cx);
+                    this.note_prompts(cx);
                 });
                 if applied.is_err() {
                     break;
@@ -573,6 +591,12 @@ impl MainWindow {
             ticked_agent_look: None,
             ticks_agent_look: false,
             closing: None,
+            ask: None,
+            ask_gen: 0,
+            answered_yes: false,
+            prompt_seen: HashMap::new(),
+            close_quiet: setup.close_without_asking.clone(),
+            close_key_down: None,
         };
         // The window manager's close stops while an editor holds unsaved files (close_guard.rs).
         let weak = cx.weak_entity();
@@ -792,7 +816,9 @@ impl MainWindow {
                 let revision = reply["revision"].as_u64();
                 let applied = this.update_in(cx, |this, window, cx| {
                     if revision.is_some_and(|revision| revision != this.workspace.revision) {
+                        let before = this.panes.len();
                         this.after_change(window, cx);
+                        this.ask_after_outside_close(before, window, cx);
                     }
                     // Still behind (the window could not take the change): wait before asking again.
                     revision.is_some_and(|revision| revision != this.workspace.revision)
@@ -832,6 +858,11 @@ impl MainWindow {
             cx.notify();
             return;
         }
+        // A close question keeps the keyboard until it is answered.
+        if self.asking() {
+            cx.notify();
+            return;
+        }
         if let Some(focus) = self
             .workspace
             .groups
@@ -853,6 +884,12 @@ impl MainWindow {
     ) {
         self.notice = action(self, window, cx).err();
         self.finished = None;
+        // A close question that waits for the server changed nothing yet; reading the workspace now would hold
+        // the window up as long as the server does not answer.
+        if self.ask.as_ref().is_some_and(|ask| ask.pending()) {
+            cx.notify();
+            return;
+        }
         self.after_change(window, cx);
     }
 
@@ -1107,8 +1144,22 @@ impl MainWindow {
         if chord_of(&event.keystroke).and_then(action_for) == Some(Action::StopAgents)
             && !self.kit.record().faults().stop_key_unbound()
             && !self.stop_held_back(window)
+            && !(self.asking() && self.kit.record().faults().stop_held_by_question())
         {
             self.stop_agents(cx);
+            cx.stop_propagation();
+            return;
+        }
+        // The close key while it is held down and repeats is not a new press (gpui reports no repeat on X11 and
+        // drops the releases between repeats, so it is told by the key not having gone up since).
+        let close_chord = chord_of(&event.keystroke).and_then(action_for) == Some(Action::ClosePane);
+        let repeating = close_chord
+            && self
+                .close_key_down
+                .replace(Instant::now())
+                .is_some_and(|since| since.elapsed() < Duration::from_millis(1000));
+        // A close question takes every key: only its own reach anything.
+        if self.ask_key(event, repeating, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1164,6 +1215,8 @@ impl MainWindow {
             Action::SplitDown => self.act(window, cx, |this, window, cx| {
                 this.split(Axis::Rows, window, cx)
             }),
+            // A held key repeating is one press: it must not close pane after pane.
+            Action::ClosePane if repeating && !self.kit.record().faults().repeat_closes() => {}
             Action::ClosePane => {
                 if !self.close_focused_editor(window, cx) {
                     self.act(window, cx, |this, window, cx| {
@@ -1409,6 +1462,7 @@ impl MainWindow {
                             }),
                     )
                     .children(self.compose_measure(id, cx))
+                    .children(self.close_question_over_pane(id, window, cx))
                     .child(self.kit.record().landmark("pane", *index));
                 *index += 1;
                 self.editors_beside(id, share, pane.into_any_element(), scale)
@@ -1603,6 +1657,7 @@ impl Render for MainWindow {
         }
         self.kit.begin_frame();
         self.record_settings();
+        self.ask_frame(window, cx);
         let background = background_for(self.live.opacity);
         if background != self.background {
             window.set_background_appearance(background);
@@ -1627,6 +1682,12 @@ impl Render for MainWindow {
             .capture_key_down(cx.listener(Self::shortcut))
             // Any press takes an open compose box's keyboard ring; a press inside the box gives it back.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.compose_press_anywhere(cx)))
+            // The close key's release ends a hold, so a press after it is a new one (a repeat has none between).
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if event.keystroke.key == "w" {
+                    this.close_key_down = None;
+                }
+            }))
             // The side tabs' numbers show while Ctrl is held.
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
@@ -1641,6 +1702,7 @@ impl Render for MainWindow {
             .children(self.agent_cards_layer(window, cx))
             .children(self.open_file_layer(window, cx))
             .children(self.settings_layer(window, cx))
+            .children(self.close_question_over_window(window, cx))
             .children(self.about_layer(window, cx))
             .children(self.first_start_layer(window, cx))
             .children(self.floating_layer(window, cx))

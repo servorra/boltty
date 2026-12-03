@@ -311,7 +311,7 @@ without a fork) and `n=PID.COUNT`, a number for each prompt: a prompt readline o
 
 ## Closing
 
-Closing never loses unsaved work.
+Closing a pane, a tab or the window never loses unsaved work, and asks first when something running would end.
 
 **Unsaved editor files** stop a close of the last terminal or of the window, by every route: `Ctrl+Shift+W`, the
 pane's menu, the palette, the x on a tab in the title bar or the side tabs, `exit` or `Ctrl+D`, or the window
@@ -319,8 +319,27 @@ manager's own close. The window stays, a notice under the title bar names the fi
 question), and each file's Save / Don't save / Cancel answers it, one at a time; nothing discards them all. When
 the last is answered the close goes on; Cancel stops it. After `exit` the shell has ended already: the window stays
 on the editor, and Cancel opens a new shell beside it in the same folder. Closing any other terminal keeps its
-editors, which move beside another pane. The setting "Ask before closing" (Settings > Terminal, `ask_before_closing`)
-does not turn this off.
+editors, which move beside another pane. "Ask before closing" does not turn this off.
+
+**Running things** are asked about next. A close asks when it would end a command running in the foreground (a
+program over SSH included), a background or stopped job of the shell, an agent (working, asking or waiting at its
+prompt, on its own screen or in Blocks) or text typed into an agent's prompt box and not sent. It closes at once
+for an idle shell, a finished or exited program and the programs on the "Close without asking" list (`less`,
+`man`, `more`, `top`, `htop` and `btop` by default). At the moment of the close the window asks the session server
+what runs in the pane, by each process's kernel name (`/proc/<pid>/comm`, the file it was started from, so neither
+`argv[0]` nor a title a program set decides); a pane's prompt marks are not trusted. When the server does not
+answer, the question says so and nothing closes.
+
+The question names what would end, each with its state and how long it ran, lies over only the pane (or, for a
+tab's x, the tab) it covers, and takes the keyboard and the mouse: nothing reaches a program while it shows. The
+keyboard starts on Keep it, so Enter and Escape keep. A second, separate press of `Ctrl+Shift+W` closes; a held key
+that repeats does nothing. If a command ends while the question shows, its row says so and nothing closes by
+itself. `Ctrl+Shift+Escape` (stop agents) works over it. A shell that ends by itself (`exit`, `Ctrl+D`) and an
+agent's own request over the socket are not asked about. Closing the window keeps every pane running in the session
+server, so it asks about no commands.
+
+Settings > Terminal: "Ask before closing" (`ask_before_closing`, on by default; off closes panes at once, as before)
+and "Close without asking" (`close_without_asking`, the list above), each with Reset to default.
 
 ## Compose box
 

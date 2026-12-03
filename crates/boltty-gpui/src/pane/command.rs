@@ -215,6 +215,19 @@ impl TerminalPane {
         }
     }
 
+    /// Whether the shell's last prompt mark says it is at its prompt (a planted fault of the close question judges
+    /// by it).
+    pub fn at_prompt(&self) -> bool {
+        self.blocks["prompt"]["at_prompt"] == true
+    }
+
+    /// While the close question shows, no byte goes to the program (`mouse_open`: only the mouse still does, as
+    /// the planted fault `mouse-passes-through` has it).
+    pub fn set_blocked(&mut self, blocked: bool, mouse_open: bool) {
+        self.blocked = blocked;
+        self.mouse_open = mouse_open;
+    }
+
     /// Whether this is the window's pane that last had the keyboard.
     pub fn is_primary(&self) -> bool {
         self.primary

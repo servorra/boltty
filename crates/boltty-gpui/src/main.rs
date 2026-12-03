@@ -575,6 +575,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         line_input_programs: config.line_input_programs.clone(),
         history_ctrl_r: config.history_ctrl_r,
         compose: pane::compose_settings(&config),
+        close_without_asking: config.close_without_asking.clone(),
         start_notice,
         // A new window opens with the panes the config asks for (one by default); a restored layout keeps its own.
         // The `two-panes-at-start` fault opens two when the file does not say, as the default did before.

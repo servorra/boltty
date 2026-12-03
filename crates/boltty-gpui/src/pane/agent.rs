@@ -119,6 +119,12 @@ pub struct AgentState {
 type Spot = (usize, usize);
 
 impl AgentState {
+    /// The text typed into the prompt box and not sent, if any.
+    pub fn unsent_prompt(&self) -> Option<String> {
+        let text = self.prompt.text();
+        (!text.trim().is_empty()).then(|| text.to_owned())
+    }
+
     fn new(name: String) -> Self {
         AgentState {
             view: AgentView::default(),

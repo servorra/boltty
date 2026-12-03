@@ -452,6 +452,7 @@ impl MainWindow {
             self.agent_tools.set_tools(after.agents.clone());
             self.agent_programs = after.agents.clone();
         }
+        self.close_quiet.clone_from(&after.close_without_asking);
         self.apply_text(after, cx);
         if after.tab_style != self.tab_style {
             self.tab_style = after.tab_style;

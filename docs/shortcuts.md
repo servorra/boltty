@@ -22,7 +22,7 @@ until the window's plain-terminal view is connected.
 | `Ctrl+Shift+T` | New terminal tab in the focused terminal folder, or server home when unknown |
 | `Ctrl+Shift+D` | Split right; with editor focus, prompt for another file |
 | `Ctrl+Shift+E` | Split below; with editor focus, prompt for another file |
-| `Ctrl+Shift+W` | Close focused pane; a dirty editor refuses; unsaved editor files stop the last terminal's close until each is saved or discarded; the last terminal closes its server. See [Closing](terminal.md#closing) |
+| `Ctrl+Shift+W` | Close focused pane. Asks first when a command, job, agent or unsent agent prompt would be lost (a second, separate press closes); unsaved editor files stop the last terminal's close until each is saved or discarded; the last terminal closes its server. See [Closing](terminal.md#closing) |
 | `Ctrl+Alt+Left` | Move the focus to the split to the left of the focused one; nothing moves at the tab's edge (new window) |
 | `Ctrl+Alt+Right` | Move the focus to the split to the right; nothing moves at the tab's edge (new window) |
 | `Ctrl+Alt+Up` | Move the focus to the split above; nothing moves at the tab's edge (new window) |

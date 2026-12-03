@@ -192,6 +192,22 @@ fn read_sessions(reply: &Value) -> BTreeMap<String, AcpSession> {
         .collect()
 }
 
+impl AcpSession {
+    /// What the agent is doing, in the words of the close question; None once it has exited.
+    pub(super) fn state_line(&self) -> Option<&'static str> {
+        if self.exit.is_some() {
+            return None;
+        }
+        Some(if self.waiting {
+            "Waiting for your answer"
+        } else if self.turn && self.running {
+            "Working"
+        } else {
+            "Waiting at its prompt"
+        })
+    }
+}
+
 impl MainWindow {
     /// The pane's agent session; none in Post-AI mode (the planted fault `postai-tab-state` keeps it).
     pub(super) fn acp_session(&self, pane: &str) -> Option<&AcpSession> {

@@ -116,6 +116,7 @@ fn element_value(key: &str, node: roxmltree::Node) -> Result<Value, String> {
     };
     Ok(match key {
         "tools" => Value::Array(elements(node)?.into_iter().map(|n| named(n, "tool").map(Value::String)).collect::<Result<_, _>>()?),
+        "close_without_asking" => Value::Array(elements(node)?.into_iter().map(|n| named(n, "program").map(Value::String)).collect::<Result<_, _>>()?),
         "colors" => Value::Object(elements(node)?.into_iter().map(|n| Ok((n.tag_name().name().to_owned(), Value::String(text_of(n)?)))).collect::<Result<_, String>>()?),
         "terminal_colors" => {
             let mut object = Map::new();
@@ -286,6 +287,11 @@ pub fn write(doc: &Value) -> String {
         }
         if !valid_name(key) { continue; }
         match (key.as_str(), value) {
+            ("close_without_asking", Value::Array(list)) => {
+                out.push_str("  <close_without_asking>");
+                for program in list { out.push_str(&format!("<program>{}</program>", scalar_text("program", program))); }
+                out.push_str("</close_without_asking>\n");
+            }
             ("tools", Value::Array(list)) => {
                 out.push_str("  <tools>");
                 for tool in list { out.push_str(&format!("<tool>{}</tool>", scalar_text("tool", tool))); }

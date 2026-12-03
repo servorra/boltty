@@ -123,6 +123,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Closing a pane, a tab or the window asks first when it would end something running: a foreground command (over
+  SSH too), a background or stopped job, an agent working, asking or waiting at its prompt, or text typed for an
+  agent and not sent. Idle shells, finished programs and pagers such as `less` and `man` close at once. The question
+  starts on Keep it, so Enter and Escape keep; a second, separate Ctrl+Shift+W closes. Settings > Terminal: "Ask
+  before closing" and "Close without asking".
 - A compose box for long prompts: Ctrl+Shift+Enter (or Compose in the palette, the pane's menu and an agent's strip)
   opens a spell-checked box at the bottom of the pane, and the terminal gets shorter so nothing is hidden. Ctrl+Enter
   sends as its button says: one bracketed paste into an agent's own screen, never with Enter; into the input at a

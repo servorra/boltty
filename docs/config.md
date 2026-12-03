@@ -79,6 +79,7 @@ settings plus the change.
   <osc52_write>true</osc52_write>
   <osc52_read>false</osc52_read>
   <ask_before_closing>true</ask_before_closing>
+  <close_without_asking><program>less</program><program>man</program><program>more</program><program>top</program><program>htop</program><program>btop</program></close_without_asking>
   <terminal_colors>
     <background>#111111</background>
     <foreground>#fafafa</foreground>
@@ -143,6 +144,7 @@ settings plus the change.
 | `osc52_write` | boolean | true | Allow programs to write up to 1 MiB of UTF-8 clipboard text |
 | `osc52_read` | boolean | false | Explicitly allow clipboard reads, capped at 64 KiB |
 | `ask_before_closing` | boolean | true | Ask before a close that would end a running program, an agent or an unsent draft. Unsaved editor files stop a close whatever this says |
+| `close_without_asking` | list of program names | `less`, `man`, `more`, `top`, `htop`, `btop` | Programs, as `ps -o comm` shows them (1 to 15 characters), whose end loses nothing: a pane running only these closes without a question. Settings shows them separated by spaces |
 | `notify_after_seconds` | integer | 10 | Nonnegative u64 seconds; 0 disables command-finished notifications. A command that runs longer gets a desktop notice and a "Finished in <pane>, exit N" line in the status line |
 | `restore_layout` | boolean | true | Save/restore local terminal layout and directories; existing server state wins |
 | `new_window_panes` | integer | 1 | `1` or `2`: a new window opens with one pane, or two (one above the other); applies to the next new window, and a restored layout keeps its own panes. A bad value falls back to 1, keeps the other settings, and Settings shows the error with its line |

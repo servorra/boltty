@@ -402,6 +402,17 @@
    "options": null
   },
   {
+   "page": "Terminal",
+   "label": "Close without asking",
+   "description": "Programs whose end loses nothing, separated by spaces: a pane running only these closes at once.",
+   "key": "close_without_asking",
+   "control": "field",
+   "initial": "less man more top htop btop",
+   "set": "less man more top htop btop sleep",
+   "expect": ["less", "man", "more", "top", "htop", "btop", "sleep"],
+   "options": null
+  },
+  {
    "page": "Agents",
    "label": "New agent panes",
    "description": "What an agent started in a new pane may do.",

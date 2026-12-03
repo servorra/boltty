@@ -363,7 +363,7 @@ impl RowState {
 }
 
 /// The file name of a command line's program.
-fn program_of(command: &str) -> Option<&str> {
+pub(super) fn program_of(command: &str) -> Option<&str> {
     let first = command.split_whitespace().next()?;
     Path::new(first).file_name()?.to_str()
 }

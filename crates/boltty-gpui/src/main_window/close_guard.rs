@@ -47,8 +47,8 @@ pub(super) enum Route {
 pub(super) enum Hold {
     /// The window's own close.
     Window,
-    /// Terminals the user asked to close, all that the window has.
-    Panes(Vec<String>),
+    /// Terminals the user asked to close, all that the window has, and by which route.
+    Panes(Vec<String>, Route),
     /// The last terminal, whose shell has already ended.
     Ended(String),
 }
@@ -94,7 +94,7 @@ impl MainWindow {
             return true;
         }
         if self.unsaved_files(cx).is_empty() {
-            return true;
+            return self.window_close_goes_on(window, cx);
         }
         self.closing = Some(Hold::Window);
         self.show_close_question(window, cx);
@@ -119,6 +119,9 @@ impl MainWindow {
             Route::Finished => faults.pane_finished_unguarded(),
             Route::Menu => false,
         };
+        // The planted fault `files-after-command` asks about commands first and alone, never holding the close for
+        // the files.
+        let unguarded = unguarded || faults.files_after_command();
         let every = self
             .workspace
             .groups
@@ -129,12 +132,49 @@ impl MainWindow {
         if !unguarded && stops && !self.guard_off_by_setting() && !self.unsaved_files(cx).is_empty() {
             self.closing = Some(match (route, ids.first()) {
                 (Route::Finished, Some(id)) if every => Hold::Ended(id.clone()),
-                _ => Hold::Panes(ids),
+                _ => Hold::Panes(ids, route),
             });
             self.show_close_question(window, cx);
             return Ok(());
         }
-        self.close_terminals(&ids)
+        self.close_or_ask(ids, route, window, cx)
+    }
+
+    /// The window's own close, with no unsaved file in the way: it closes and every pane keeps running in the
+    /// session server, so it asks nothing about commands or agents. (The planted fault `window-close-asks` asks;
+    /// `window-close-kills` ends every pane's programs.) False when the window waits for a question.
+    fn window_close_goes_on(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let faults = self.kit.record().faults();
+        let all: Vec<String> = self
+            .workspace
+            .groups
+            .iter()
+            .flat_map(|group| group.layout.leaves())
+            .collect();
+        if faults.window_close_asks() && !self.asking() {
+            self.begin_ask(all, super::close_question::Scope::Window, window, cx);
+            return false;
+        }
+        if faults.window_close_kills() {
+            let _ = self.close_terminals(&all);
+        }
+        true
+    }
+
+    /// The window closes (after its question, or unsaved files, were answered).
+    pub(super) fn finish_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let faults = self.kit.record().faults();
+        if faults.window_close_kills() {
+            let all: Vec<String> = self
+                .workspace
+                .groups
+                .iter()
+                .flat_map(|group| group.layout.leaves())
+                .collect();
+            let _ = self.close_terminals(&all);
+        }
+        let _ = window;
+        cx.quit();
     }
 
     /// The editor's close question for the first unsaved file, in the tab that draws it: shown as soon as a close
@@ -214,9 +254,11 @@ impl MainWindow {
             return;
         };
         match hold {
-            Hold::Window => cx.quit(),
-            Hold::Panes(ids) => {
-                self.act(window, cx, move |this, _, _| this.close_terminals(&ids));
+            Hold::Window => self.finish_window_close(window, cx),
+            Hold::Panes(ids, route) => {
+                self.act(window, cx, move |this, window, cx| {
+                    this.close_or_ask(ids, route, window, cx)
+                });
             }
             Hold::Ended(id) => {
                 self.act(window, cx, move |this, _, _| this.close_terminals(&[id]));
@@ -272,7 +314,7 @@ impl MainWindow {
                 "Save or discard first: {names} {} unsaved changes.",
                 if files.len() == 1 { "has" } else { "have" }
             ),
-            Hold::Panes(_) => {
+            Hold::Panes(..) => {
                 format!("Closing this closes the window. Save or discard first: {names}.")
             }
             Hold::Ended(_) => format!("The shell ended. Save or discard first: {names}."),

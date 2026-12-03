@@ -806,6 +806,11 @@ impl Row {
                 Value::Number(number) => number
                     .as_f64()
                     .map_or_else(String::new, |n| number_text(n as f32)),
+                Value::Array(items) => items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 other => other.to_string(),
             },
         }
@@ -837,6 +842,15 @@ pub fn whole_number(text: &str) -> Result<Value, String> {
         .parse::<u64>()
         .map(|number| json!(number))
         .map_err(|_| format!("\u{201c}{}\u{201d} is not a whole number", text.trim()))
+}
+
+/// A field's text as a list of program names, separated by spaces or commas.
+pub fn program_names(text: &str) -> Result<Value, String> {
+    let names: Vec<&str> = text.split([' ', ',']).filter(|name| !name.is_empty()).collect();
+    match names.iter().find(|name| !boltty::config::valid_program_name(name)) {
+        Some(name) => Err(format!("\u{201c}{name}\u{201d} is not a program name (15 characters at most)")),
+        None => Ok(json!(names)),
+    }
 }
 
 /// A field's text as a number; a whole one is stored without a fraction.

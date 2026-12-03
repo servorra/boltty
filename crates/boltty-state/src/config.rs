@@ -31,6 +31,8 @@ pub struct Config {
     pub osc52_read: bool,
     /// Ask before a close that would end a running program, an agent or an unsent draft.
     pub ask_before_closing: bool,
+    /// Programs (as the kernel names them) whose end loses nothing: a pane running only these closes without a question.
+    pub close_without_asking: Vec<String>,
     pub notify_after_seconds: u64,
     pub restore_layout: bool,
     pub opacity: f32,
@@ -384,6 +386,7 @@ impl Default for Config {
             osc52_write: true,
             osc52_read: false,
             ask_before_closing: true,
+            close_without_asking: CLOSE_WITHOUT_ASKING.iter().map(|name| (*name).to_owned()).collect(),
             notify_after_seconds: 10,
             restore_layout: true,
             opacity: 0.94,
@@ -702,6 +705,17 @@ impl Config {
                 "ask_before_closing" => {
                     config.ask_before_closing = value.as_bool().ok_or("ask_before_closing must be a boolean")?;
                 }
+                "close_without_asking" => {
+                    let list = value.as_array().ok_or("close_without_asking must be a list of program names")?;
+                    let mut names = Vec::new();
+                    for item in list {
+                        let name = item.as_str().filter(|name| valid_program_name(name)).ok_or(
+                            "close_without_asking: each name is a program name as ps -o comm shows it (1 to 15 characters, no slash, space or control character)",
+                        )?;
+                        names.push(name.to_owned());
+                    }
+                    config.close_without_asking = names;
+                }
                 "osc52_read" => {
                     config.osc52_read = value.as_bool().ok_or("osc52_read must be a boolean")?;
                 }
@@ -1005,6 +1019,14 @@ pub const PROJECT_SERVERS_KEY: &str = "editor_project_servers";
 pub const PROJECT_SERVERS_ERROR: &str =
     "editor_project_servers is not a setting: Boltty never takes server commands from a project folder";
 
+/// The programs a close does not ask about, by default: pagers and monitors that hold no work.
+pub const CLOSE_WITHOUT_ASKING: &[&str] = &["less", "man", "more", "top", "htop", "btop"];
+
+/// Whether `name` is a program name as `ps -o comm` shows it: 1 to 15 characters, no slash, space or control.
+pub fn valid_program_name(name: &str) -> bool {
+    (1..=15).contains(&name.chars().count()) && !name.chars().any(|c| c == '/' || c.is_whitespace() || c.is_control())
+}
+
 /// A setting's default, as the settings file spells it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DefaultValue {
@@ -1012,6 +1034,8 @@ pub enum DefaultValue {
     Whole(i64),
     Number(f64),
     Text(&'static str),
+    /// A list of names.
+    List(&'static [&'static str]),
     /// The setting's default is to be left out of the file (the terminal's colours then follow the window theme).
     Unset,
 }
@@ -1024,6 +1048,7 @@ impl DefaultValue {
             DefaultValue::Whole(number) => serde_json::json!(number),
             DefaultValue::Number(number) => serde_json::json!(number),
             DefaultValue::Text(text) => serde_json::json!(text),
+            DefaultValue::List(names) => serde_json::json!(names),
             DefaultValue::Unset => serde_json::Value::Null,
         }
     }
@@ -1068,7 +1093,7 @@ const NOTIFY_WAYS: &[&str] = &["card-and-desktop", "card", "desktop", "nothing"]
 /// key the file leaves out. The user's own data (agent tools, AI help's models and choices, colour overrides, the
 /// compose word list) has no default and is not here.
 pub const DEFAULTS: &[SettingDefault] = {
-    use DefaultValue::{Bool, Number, Text, Unset, Whole};
+    use DefaultValue::{Bool, List, Number, Text, Unset, Whole};
     use Range::{Choices, Free};
     &[
         // General
@@ -1111,6 +1136,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("osc52_read", Bool(false), Free),
         setting("ask_before_closing", Bool(true), Free),
         setting("history_ctrl_r", Text("panel_unless_bound"), Choices(&["panel_unless_bound", "panel", "shell"])),
+        setting("close_without_asking", List(CLOSE_WITHOUT_ASKING), Free),
         setting("terminal_colors", Unset, Free),
         // Editor
         setting("compose_spell_check", Bool(true), Free),

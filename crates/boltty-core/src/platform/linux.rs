@@ -732,6 +732,79 @@ impl Process {
         Ok(name.into())
     }
 
+    /// Every process in this terminal's session besides its shell, read live from /proc: what the window must
+    /// weigh before it closes the pane. A process is listed with the name the kernel gives it (`comm`, the file it
+    /// was started from, not the argv[0] it was told), its arguments, its state, whether it is in the terminal's
+    /// foreground group and how long it has run. Zombies are left out. A process that left the session (`setsid`)
+    /// is not the pane's any more and is not listed.
+    pub fn session_members(&self) -> io::Result<Vec<SessionMember>> {
+        let shell = self.identity.ok_or_else(|| io::Error::other("shell identity unavailable"))?;
+        let verify = || -> io::Result<()> {
+            if process_identity(shell.pid)?.start != shell.start {
+                return Err(io::Error::other("shell process identity changed"));
+            }
+            Ok(())
+        };
+        verify()?;
+        // SAFETY: tcgetpgrp only reads the terminal's foreground group.
+        let foreground = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        // SAFETY: sysconf has no preconditions.
+        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+        let uptime = fs::read_to_string("/proc/uptime")
+            .ok()
+            .and_then(|text| text.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()))
+            .unwrap_or(0.0);
+        let mut members = Vec::new();
+        for entry in fs::read_dir("/proc")?.flatten().take(1 << 18) {
+            let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<i32>().ok()) else {
+                continue;
+            };
+            if pid == shell.pid {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                continue;
+            };
+            let Some((_, tail)) = text.rsplit_once(')') else {
+                continue;
+            };
+            let fields: Vec<&str> = tail.split_whitespace().collect();
+            // state, ppid, pgrp, session, tty_nr, tpgid, ..., starttime is field 22 of the whole line.
+            let (Some(state), Some(group), Some(session), Some(start)) = (
+                fields.first().and_then(|s| s.chars().next()),
+                fields.get(2).and_then(|n| n.parse::<i32>().ok()),
+                fields.get(3).and_then(|n| n.parse::<i32>().ok()),
+                fields.get(19).and_then(|n| n.parse::<f64>().ok()),
+            ) else {
+                continue;
+            };
+            if session != shell.session || matches!(state, 'Z' | 'X') {
+                continue;
+            }
+            let name = fs::read_to_string(format!("/proc/{pid}/comm")).map(|n| n.trim_end().to_owned()).unwrap_or_default();
+            let argv = fs::read(format!("/proc/{pid}/cmdline"))
+                .map(|data| {
+                    data.split(|byte| *byte == 0)
+                        .filter(|arg| !arg.is_empty())
+                        .take(8)
+                        .map(|arg| String::from_utf8_lossy(&arg[..arg.len().min(256)]).into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            members.push(SessionMember {
+                pid,
+                name,
+                argv,
+                state,
+                foreground: group == foreground,
+                seconds: (uptime - start / ticks).max(0.0) as u64,
+            });
+        }
+        verify()?;
+        members.sort_by_key(|member| member.pid);
+        Ok(members)
+    }
+
     pub fn current_exe(&self) -> io::Result<PathBuf> {
         let shell = self.identity.ok_or_else(|| io::Error::other("shell identity unavailable"))?;
         let verify = || -> io::Result<()> {
@@ -1203,6 +1276,22 @@ struct PtyRoot {
 fn pty_roots() -> &'static Mutex<Vec<PtyRoot>> {
     static ROOTS: OnceLock<Mutex<Vec<PtyRoot>>> = OnceLock::new();
     ROOTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// A process in a terminal's session, for the window's question before a close ([`Process::session_members`]).
+#[derive(Clone, Debug)]
+pub struct SessionMember {
+    pub pid: i32,
+    /// The kernel's name for it (`/proc/<pid>/comm`).
+    pub name: String,
+    /// Its first arguments, each cut to 256 bytes.
+    pub argv: Vec<String>,
+    /// The state letter: R, S, D or T (stopped).
+    pub state: char,
+    /// Whether it is in the terminal's foreground process group.
+    pub foreground: bool,
+    /// Seconds it has run.
+    pub seconds: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

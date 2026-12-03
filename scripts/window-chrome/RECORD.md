@@ -87,7 +87,11 @@ popover object while it is open.
   with the option's first letter in capitals (`Yes`, `No`). `scripts/agent-view/gate_agent_fallback.py` reads
   them. Landmark `close-notice` (index 0) has the box and `"text"` of the notice under the title bar while unsaved
   editor files hold a close (`Save or discard first: ...`), with a `main-window` button `Show`; absent otherwise.
-  `scripts/editor/gate_close_unsaved.py` reads it.
+  Landmark `close-question` (index 0) has the box of the close question's card while it shows, with `"title"`,
+  `"text"` (the paragraph under the rows, empty for none) and `"rows"` (one string per thing that would end,
+  `name \u00b7 state`); the `main-window` screen then lists exactly two buttons in group `close-question`,
+  `Keep it` (primary, and where the keyboard starts) and `Close pane`, `Close tab` or `Close window`; absent
+  otherwise. `scripts/editor/gate_close_unsaved.py` and `scripts/terminal-pane/gate_close_confirm.py` read them.
   For panes whose agent the session server runs (Agent Client Protocol), `side-tab-row` gives `state` and
   `state_label` waiting / `needs you` while a permission request waits, working / `working` while a turn runs,
   done / `done` after a turn ended, failed / `exit N` once the agent stopped with exit code N other than 0, with

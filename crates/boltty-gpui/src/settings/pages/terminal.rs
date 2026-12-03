@@ -3,7 +3,7 @@
 use boltty_state::config::CursorBlink;
 use serde_json::json;
 
-use crate::settings::{PageContext, Row, whole_number};
+use crate::settings::{PageContext, Row, program_names, whole_number};
 
 /// The Terminal page's rows, in the order today's Settings shows them.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
@@ -62,6 +62,13 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             config.ask_before_closing,
         )
         .in_group("Closing"),
+        Row::field(
+            "close_without_asking",
+            "Close without asking",
+            "Programs whose end loses nothing, separated by spaces: a pane running only these closes at once.",
+            config.close_without_asking.join(" "),
+            program_names,
+        ),
         super::themes::scheme_row(context),
         Row::segments(
             "history_ctrl_r",

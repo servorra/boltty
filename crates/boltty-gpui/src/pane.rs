@@ -112,6 +112,10 @@ pub struct TerminalPane {
     /// The pane got the keyboard (it opened, or a click went into it) and no text was typed since; the planted
     /// first-key fault sends that first text to the shell.
     keys_fresh: bool,
+    /// The window's close question shows: no byte goes to the program.
+    blocked: bool,
+    /// With the planted fault `mouse-passes-through`: the mouse still reaches the program while blocked.
+    mouse_open: bool,
     /// The `meta-text` landmark indices the last frame wrote, to mark absent the ones a later frame drops.
     meta_written: Vec<u32>,
     /// Command blocks drawn as cards (`block_style` cards) rather than quiet lines.
@@ -318,6 +322,8 @@ impl TerminalPane {
             wheel_rest: 0.0,
             marked: None,
             keys_fresh: true,
+            blocked: false,
+            mouse_open: false,
             meta_written: Vec::new(),
             cards: setup.cards,
             cards_written: 0,
@@ -535,7 +541,8 @@ impl TerminalPane {
     /// Sends input to the program. True when the pane itself must be drawn again (a selection ended or the input
     /// failed); the echo the program writes back arrives as an update of its own, so typing alone draws no frame.
     fn send(&mut self, bytes: &[u8]) -> bool {
-        if bytes.is_empty() {
+        // While the window's close question shows, nothing reaches the program.
+        if bytes.is_empty() || self.blocked {
             return false;
         }
         // Typing ends a selection and returns the view to the bottom.
@@ -759,6 +766,18 @@ impl TerminalPane {
             alt: modifiers.alt,
             ctrl: modifiers.control,
         }
+    }
+
+    /// Runs a mouse handler; with the planted fault `mouse-passes-through` the close question's block does not
+    /// hold back what it sends.
+    fn with_mouse<R>(&mut self, handler: impl FnOnce(&mut Self) -> R) -> R {
+        let blocked = self.blocked;
+        if self.mouse_open {
+            self.blocked = false;
+        }
+        let result = handler(self);
+        self.blocked = blocked;
+        result
     }
 
     /// Whether the program gets this mouse event (Shift keeps the mouse for selecting, as in VTE).
@@ -1157,14 +1176,14 @@ impl Render for TerminalPane {
                     pane.hover_left(cx);
                 }
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
-            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_down(event, window, cx))))
+            .on_mouse_down(MouseButton::Middle, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_down(event, window, cx))))
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_down(event, window, cx))))
+            .on_mouse_move(cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_move(event, window, cx))))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_up(event, window, cx))))
+            .on_mouse_up(MouseButton::Middle, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_up(event, window, cx))))
+            .on_mouse_up(MouseButton::Right, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_up(event, window, cx))))
+            .on_scroll_wheel(cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_scroll(event, window, cx))))
             .relative()
             // Card header bands go under the grid's text (and its images); frames and badges over it.
             .children(drawn.underlay)

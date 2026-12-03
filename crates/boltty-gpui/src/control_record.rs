@@ -90,6 +90,43 @@ pub enum Faults {
     MarkerStays,
     SyntaxOffByOne,
     CloseDropsPending,
+    RunningCloses,
+    ShadeCoversAll,
+    JobsIgnored,
+    AnyListedSilences,
+    IdleAsks,
+    ListByPrefix,
+    ListByTitle,
+    IdleAgentCloses,
+    BlocksAgentIgnored,
+    OneQuestionPerPane,
+    IdleListed,
+    KeyUnasked,
+    MenuUnasked,
+    PaletteUnasked,
+    SideXUnasked,
+    TitleXUnasked,
+    EnterCloses,
+    RepeatCloses,
+    SecondPressIgnored,
+    EarlyPressCloses,
+    KeysPassThrough,
+    MousePassesThrough,
+    TrustsPromptMarks,
+    ClosesWhenFinished,
+    ClosesFocusedInstead,
+    QuestionOutlivesPane,
+    StaleView,
+    SilentServerCloses,
+    StopHeldByQuestion,
+    WindowCloseAsks,
+    WindowCloseKills,
+    ExitAsks,
+    SocketCloseAsks,
+    LastPaneKeptRunning,
+    ListIgnored,
+    AnswerRemembered,
+    ButtonsPushedOut,
     WmCloseUnguarded,
     TitleXUnguarded,
     SideXUnguarded,
@@ -464,6 +501,43 @@ impl Faults {
             "marker-stays" => Self::MarkerStays,
             "syntax-off-by-one" => Self::SyntaxOffByOne,
             "close-drops-pending" => Self::CloseDropsPending,
+            "running-closes" => Self::RunningCloses,
+            "shade-covers-all" => Self::ShadeCoversAll,
+            "jobs-ignored" => Self::JobsIgnored,
+            "any-listed-silences" => Self::AnyListedSilences,
+            "idle-asks" => Self::IdleAsks,
+            "list-by-prefix" => Self::ListByPrefix,
+            "list-by-title" => Self::ListByTitle,
+            "idle-agent-closes" => Self::IdleAgentCloses,
+            "blocks-agent-ignored" => Self::BlocksAgentIgnored,
+            "one-question-per-pane" => Self::OneQuestionPerPane,
+            "idle-listed" => Self::IdleListed,
+            "key-unasked" => Self::KeyUnasked,
+            "menu-unasked" => Self::MenuUnasked,
+            "palette-unasked" => Self::PaletteUnasked,
+            "side-x-unasked" => Self::SideXUnasked,
+            "title-x-unasked" => Self::TitleXUnasked,
+            "enter-closes" => Self::EnterCloses,
+            "repeat-closes" => Self::RepeatCloses,
+            "second-press-ignored" => Self::SecondPressIgnored,
+            "early-press-closes" => Self::EarlyPressCloses,
+            "keys-pass-through" => Self::KeysPassThrough,
+            "mouse-passes-through" => Self::MousePassesThrough,
+            "trusts-prompt-marks" => Self::TrustsPromptMarks,
+            "closes-when-finished" => Self::ClosesWhenFinished,
+            "closes-focused-instead" => Self::ClosesFocusedInstead,
+            "question-outlives-pane" => Self::QuestionOutlivesPane,
+            "stale-view" => Self::StaleView,
+            "silent-server-closes" => Self::SilentServerCloses,
+            "stop-held-by-question" => Self::StopHeldByQuestion,
+            "window-close-asks" => Self::WindowCloseAsks,
+            "window-close-kills" => Self::WindowCloseKills,
+            "exit-asks" => Self::ExitAsks,
+            "socket-close-asks" => Self::SocketCloseAsks,
+            "last-pane-kept-running" => Self::LastPaneKeptRunning,
+            "list-ignored" => Self::ListIgnored,
+            "answer-remembered" => Self::AnswerRemembered,
+            "buttons-pushed-out" => Self::ButtonsPushedOut,
             "wm-close-unguarded" => Self::WmCloseUnguarded,
             "title-x-unguarded" => Self::TitleXUnguarded,
             "side-x-unguarded" => Self::SideXUnguarded,
@@ -993,6 +1067,191 @@ impl Faults {
 
     pub fn close_drops_pending(self) -> bool {
         self == Self::CloseDropsPending
+    }
+
+    /// A close that never asks, whatever runs in the pane.
+    pub fn running_closes(self) -> bool {
+        self == Self::RunningCloses
+    }
+
+    /// The close question's card laid over the whole window, not only the pane it asks about.
+    pub fn shade_covers_all(self) -> bool {
+        self == Self::ShadeCoversAll
+    }
+
+    /// Background and stopped jobs not counted as something that would be lost.
+    pub fn jobs_ignored(self) -> bool {
+        self == Self::JobsIgnored
+    }
+
+    /// One program from the "Close without asking" list silencing the question for the whole pane.
+    pub fn any_listed_silences(self) -> bool {
+        self == Self::AnyListedSilences
+    }
+
+    /// A close that asks about an idle shell too.
+    pub fn idle_asks(self) -> bool {
+        self == Self::IdleAsks
+    }
+
+    /// The "Close without asking" list matched by the start of a program's name.
+    pub fn list_by_prefix(self) -> bool {
+        self == Self::ListByPrefix
+    }
+
+    /// The "Close without asking" list matched by the title a program set.
+    pub fn list_by_title(self) -> bool {
+        self == Self::ListByTitle
+    }
+
+    /// An agent waiting at its prompt closing without a question.
+    pub fn idle_agent_closes(self) -> bool {
+        self == Self::IdleAgentCloses
+    }
+
+    /// An agent in Blocks not counted as something that would be lost.
+    pub fn blocks_agent_ignored(self) -> bool {
+        self == Self::BlocksAgentIgnored
+    }
+
+    /// Closing a tab asking pane by pane, with the pane's question.
+    pub fn one_question_per_pane(self) -> bool {
+        self == Self::OneQuestionPerPane
+    }
+
+    /// Idle shells listed as rows of the question.
+    pub fn idle_listed(self) -> bool {
+        self == Self::IdleListed
+    }
+
+    /// Ctrl+Shift+W closing a busy pane without a question.
+    pub fn key_unasked(self) -> bool {
+        self == Self::KeyUnasked
+    }
+
+    /// The pane menu's Close pane closing a busy pane without a question.
+    pub fn menu_unasked(self) -> bool {
+        self == Self::MenuUnasked
+    }
+
+    /// The palette's Close pane closing a busy pane without a question.
+    pub fn palette_unasked(self) -> bool {
+        self == Self::PaletteUnasked
+    }
+
+    /// A side tab row's x closing a busy tab without a question.
+    pub fn side_x_unasked(self) -> bool {
+        self == Self::SideXUnasked
+    }
+
+    /// A title bar tab's x closing a busy tab without a question.
+    pub fn title_x_unasked(self) -> bool {
+        self == Self::TitleXUnasked
+    }
+
+    /// Enter in the close question closing instead of keeping.
+    pub fn enter_closes(self) -> bool {
+        self == Self::EnterCloses
+    }
+
+    /// A held Ctrl+Shift+W that repeats answering the question as a second press.
+    pub fn repeat_closes(self) -> bool {
+        self == Self::RepeatCloses
+    }
+
+    /// A second press of Ctrl+Shift+W that does not close.
+    pub fn second_press_ignored(self) -> bool {
+        self == Self::SecondPressIgnored
+    }
+
+    /// A press of Ctrl+Shift+W before the server has answered that closes.
+    pub fn early_press_closes(self) -> bool {
+        self == Self::EarlyPressCloses
+    }
+
+    /// Keys that reach the programs while the question shows.
+    pub fn keys_pass_through(self) -> bool {
+        self == Self::KeysPassThrough
+    }
+
+    /// Mouse events that reach the programs while the question shows.
+    pub fn mouse_passes_through(self) -> bool {
+        self == Self::MousePassesThrough
+    }
+
+    /// A pane judged idle by its last prompt mark, whatever runs in it.
+    pub fn trusts_prompt_marks(self) -> bool {
+        self == Self::TrustsPromptMarks
+    }
+
+    /// The question closing the pane by itself once everything in it has finished.
+    pub fn closes_when_finished(self) -> bool {
+        self == Self::ClosesWhenFinished
+    }
+
+    /// The question's confirm closing the focused pane instead of the one asked about.
+    pub fn closes_focused_instead(self) -> bool {
+        self == Self::ClosesFocusedInstead
+    }
+
+    /// The question staying up after the pane it asks about has gone.
+    pub fn question_outlives_pane(self) -> bool {
+        self == Self::QuestionOutlivesPane
+    }
+
+    /// A close judged by what the window last saw, not by asking the server.
+    pub fn stale_view(self) -> bool {
+        self == Self::StaleView
+    }
+
+    /// A server that does not answer counted as nothing running: the pane closes.
+    pub fn silent_server_closes(self) -> bool {
+        self == Self::SilentServerCloses
+    }
+
+    /// The stop key held back while the close question shows.
+    pub fn stop_held_by_question(self) -> bool {
+        self == Self::StopHeldByQuestion
+    }
+
+    /// The window's own close asking about the panes, which keep running.
+    pub fn window_close_asks(self) -> bool {
+        self == Self::WindowCloseAsks
+    }
+
+    /// The window's own close ending the programs of every pane.
+    pub fn window_close_kills(self) -> bool {
+        self == Self::WindowCloseKills
+    }
+
+    /// exit and Ctrl+D asking before the shell's pane closes.
+    pub fn exit_asks(self) -> bool {
+        self == Self::ExitAsks
+    }
+
+    /// A tab closed over the socket drawing a close question.
+    pub fn socket_close_asks(self) -> bool {
+        self == Self::SocketCloseAsks
+    }
+
+    /// Closing the last pane from the question leaving its programs running.
+    pub fn last_pane_kept_running(self) -> bool {
+        self == Self::LastPaneKeptRunning
+    }
+
+    /// The "Close without asking" list that is ignored.
+    pub fn list_ignored(self) -> bool {
+        self == Self::ListIgnored
+    }
+
+    /// After one confirmed close the next ones closing without a question.
+    pub fn answer_remembered(self) -> bool {
+        self == Self::AnswerRemembered
+    }
+
+    /// A card that grows with its longest row, so its buttons leave the window.
+    pub fn buttons_pushed_out(self) -> bool {
+        self == Self::ButtonsPushedOut
     }
 
     /// A window close (the window manager's) that ignores unsaved editor files.
