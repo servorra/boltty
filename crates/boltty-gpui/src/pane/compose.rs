@@ -67,7 +67,8 @@ pub struct Settings {
 enum Speller {
     /// Not loaded yet (loading reads the dictionary, which is done once, when a box first needs it).
     Unloaded,
-    Ready(Spellchecker),
+    /// Boxed: a loaded dictionary is far larger than the other states.
+    Ready(Box<Spellchecker>),
     /// Spelling cannot run: the bar's text, which says why and how to fix it.
     Off(String),
 }
@@ -117,7 +118,7 @@ impl SharedCompose {
             ))
         } else {
             match Spellchecker::load(&settings.folder, language, settings.words.clone()) {
-                Ok(checker) => Speller::Ready(checker),
+                Ok(checker) => Speller::Ready(Box::new(checker)),
                 Err(error) => Speller::Off(format!(
                     "Spelling is off: the {language} dictionary in {folder} cannot be read ({error}). Choose another \
                      folder, or install the dictionary again."
@@ -170,9 +171,28 @@ pub struct ComposeState {
     rows: Option<usize>,
     /// The first visual row shown.
     top: Cell<usize>,
+    /// The find field (Ctrl+F) while it is open: it takes the typed keys, and the draft keeps its text and carets.
+    find: Option<Find>,
     /// The pane's height in logical px, measured by the window each frame.
     pane_height: Rc<Cell<f32>>,
+    /// The text area's bounds in logical px (x, y, width, height), measured by the window each frame.
+    text_bounds: Rc<Cell<Option<[f32; 4]>>>,
     poll: Option<Task<()>>,
+}
+
+/// The box's find field: what it looks for and which match is current (from 1, 0 while there is none).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Find {
+    query: String,
+    current: usize,
+}
+
+/// The find field as drawn and recorded: the query, how many matches, the current one (from 1, 0 for none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FindShown {
+    pub query: String,
+    pub matches: usize,
+    pub current: usize,
 }
 
 /// The box as the window draws it.
@@ -194,10 +214,23 @@ pub struct ComposeShown {
     /// The visual rows shown: their text with tabs drawn as spaces.
     pub rows: Vec<String>,
     pub shown_rows: usize,
-    /// The caret's shown row and column, when it is in view.
-    pub caret: Option<(usize, usize)>,
+    /// The first visual row shown, and the draft's visual rows at the box's width (the whole draft, not only those
+    /// shown).
+    pub top: usize,
+    pub wrapped_rows: usize,
+    /// Each caret's shown row and column, those in view.
+    pub carets: Vec<(usize, usize)>,
+    /// How many carets the draft has, each caret's selected text in text order, and the first caret's line and
+    /// column (from 1).
+    pub cursors: usize,
+    pub selected: Vec<String>,
+    pub first_caret: (usize, usize),
     /// Selected cells: shown row, first column, column after the last.
     pub selection: Vec<(usize, usize, usize)>,
+    /// The find field while it is open, and its matches in view: shown row, first column, column after the last,
+    /// and whether it is the current match.
+    pub find: Option<FindShown>,
+    pub found: Vec<(usize, usize, usize, bool)>,
     /// Marked words in view: the word, its shown row and its columns (the first piece of a wrapped word).
     pub marks: Vec<(String, usize, usize, usize)>,
     /// Words were marked at all (the Suggest and Add word buttons work).
@@ -304,6 +337,11 @@ impl TerminalPane {
         self.compose.pane_height()
     }
 
+    /// The text area's bounds cell the window writes each frame.
+    pub fn compose_text_bounds(&self) -> Rc<Cell<Option<[f32; 4]>>> {
+        self.compose.text_bounds.clone()
+    }
+
     /// The closed box's draft, for the strip's "Compose · draft" and the input's chip: None while open or empty.
     pub fn compose_chip(&self) -> Option<String> {
         (!self.compose.open)
@@ -317,7 +355,7 @@ impl TerminalPane {
         let line = self.cell_size().map_or(20.0, |(_, height)| height);
         let pane = self.compose.pane_height.get();
         if pane <= 0.0 {
-            return Some(wanted.min(OPEN_ROWS).max(1));
+            return Some(wanted.clamp(1, OPEN_ROWS));
         }
         let chrome = HEAD
             + FOOT
@@ -400,6 +438,7 @@ impl TerminalPane {
         }
         self.compose.open = false;
         self.compose.keyboard = false;
+        self.compose.find = None;
         self.compose.suggestions = None;
         self.compose.note = None;
         self.compose.poll = None;
@@ -417,12 +456,14 @@ impl TerminalPane {
         }
     }
 
-    /// A click in the box's text at shown row `row`, cell `col`: the box takes the keyboard and the caret goes there.
+    /// A click in the box's text at shown row `row`, cell `col`: the box takes the keyboard and the caret goes there
+    /// (`extend`, Shift held: the selection grows to there; `add`, Alt held: one more caret there).
     pub fn compose_click(
         &mut self,
         row: usize,
         col: usize,
         extend: bool,
+        add: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -433,7 +474,12 @@ impl TerminalPane {
         let index = (self.compose.top.get() + row).min(rows.len().saturating_sub(1));
         if let Some(row) = rows.get(index).copied() {
             let at = byte_at(self.compose.draft.text(), row, col);
-            self.compose.draft.move_to(at, extend);
+            if add {
+                let moves = self.record.faults().compose_alt_click_moves();
+                self.compose.draft.add_caret(at, moves);
+            } else {
+                self.compose.draft.move_to(at, extend);
+            }
         }
         self.compose.keyboard = true;
         self.compose.suggestions = None;
@@ -621,6 +667,7 @@ impl TerminalPane {
         }
         self.compose.open = false;
         self.compose.keyboard = false;
+        self.compose.find = None;
         self.compose.suggestions = None;
         self.compose.note = None;
         self.compose.poll = None;
@@ -631,7 +678,21 @@ impl TerminalPane {
 
     /// Text into the box (typed, the input method, a paste), or a note saying why it was refused.
     pub(super) fn compose_insert(&mut self, text: &str, cx: &mut Context<Self>) {
-        let checked = !self.record.faults().compose_passes_controls();
+        let faults = self.record.faults();
+        if self.compose.find.is_some() && !faults.compose_find_types_text() {
+            if faults.compose_find_leaks() {
+                self.send(text.as_bytes());
+            }
+            // The field holds one line: a pasted line end ends what it takes.
+            let line = text.split(['\n', '\r']).next().unwrap_or_default();
+            if let Some(find) = self.compose.find.as_mut() {
+                find.query.push_str(line);
+            }
+            self.compose_find_first();
+            cx.notify();
+            return;
+        }
+        let checked = !faults.compose_passes_controls();
         match self.compose.draft.insert(text, checked) {
             Ok(()) => self.compose_edited(),
             Err(refusal) => self.compose.note = Some(refusal.note()),
@@ -745,6 +806,38 @@ impl TerminalPane {
                 _ => self.compose.suggestions = None,
             }
         }
+        let faults = self.record.faults();
+        // While the find field is open it has Backspace, Enter, Shift+Enter and Esc besides the typing; the other
+        // keys edit the draft as before.
+        if self.compose.find.is_some() {
+            match key {
+                "backspace" if !ctrl && !alt => {
+                    if faults.compose_find_leaks() {
+                        self.send(b"\x7f");
+                    }
+                    if let Some(find) = self.compose.find.as_mut() {
+                        find.query.pop();
+                    }
+                    self.compose_find_first();
+                    cx.notify();
+                    return true;
+                }
+                "enter" if !ctrl && !alt => {
+                    if faults.compose_find_leaks() {
+                        self.send(b"\r");
+                    }
+                    self.compose_find_step(!shift);
+                    cx.notify();
+                    return true;
+                }
+                "escape" if !faults.compose_esc_closes_first() => {
+                    self.compose.find = None;
+                    cx.notify();
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let draft = &mut self.compose.draft;
         match key {
             "enter" if ctrl && !shift => {
@@ -755,12 +848,27 @@ impl TerminalPane {
                 let _ = draft.insert("\n", true);
                 self.compose_edited();
             }
+            // Esc closes the find field first, then leaves one caret of several, and only then closes the box.
             "escape" => {
-                if self.record.faults().compose_keys_leak() {
+                if faults.compose_keys_leak() {
                     self.send(b"\x1b");
+                }
+                if !faults.compose_esc_closes_first() && self.compose.draft.single_caret() {
+                    cx.notify();
+                    return true;
                 }
                 self.compose_close(window, cx);
                 return true;
+            }
+            "up" | "down" if alt && !ctrl && !shift => {
+                if draft.move_lines(key == "down", faults.compose_move_line_copies()) {
+                    self.compose_edited();
+                }
+            }
+            "home" if ctrl => draft.move_to(0, shift),
+            "end" if ctrl => {
+                let end = draft.text().len();
+                draft.move_to(end, shift);
             }
             "tab" if !ctrl && !alt && !shift => {
                 let _ = draft.insert("\t", true);
@@ -783,11 +891,17 @@ impl TerminalPane {
             "f7" => self.compose_suggest(None, cx),
             "a" if ctrl && alt => self.compose_add_word(None, cx),
             "a" if ctrl => draft.select_all(),
+            "d" if ctrl && !alt && !shift => draft.add_next_match(faults.compose_ctrl_d_single()),
+            "f" if ctrl && !alt && !shift => self.compose_find_open(),
             "z" if ctrl && shift => {
                 draft.redo();
             }
             "z" if ctrl => {
-                draft.undo();
+                if faults.compose_undo_clears() {
+                    draft.set_text("");
+                } else {
+                    draft.undo();
+                }
             }
             "y" if ctrl => {
                 draft.redo();
@@ -814,6 +928,60 @@ impl TerminalPane {
         }
         cx.notify();
         true
+    }
+
+    /// Ctrl+F: the find field opens (or stays open) looking for the primary caret's selection when it is one line,
+    /// else for what it held; the draft keeps its carets.
+    fn compose_find_open(&mut self) {
+        let seed = self
+            .compose
+            .draft
+            .selected_text()
+            .filter(|text| !text.contains('\n'))
+            .map(str::to_owned);
+        let query = seed
+            .or_else(|| self.compose.find.take().map(|find| find.query))
+            .unwrap_or_default();
+        self.compose.find = Some(Find { query, current: 0 });
+        self.compose_find_first();
+    }
+
+    /// After the query changed: the first match is current (0 when there is none).
+    fn compose_find_first(&mut self) {
+        let text = self.compose.draft.text();
+        if let Some(find) = self.compose.find.as_mut() {
+            find.current = usize::from(!compose_box::find_all(text, &find.query).is_empty());
+        }
+    }
+
+    /// Enter (`forward`) or Shift+Enter in the find field: the next or previous match becomes current, going round
+    /// at either end, and the draft selects it. The planted fault `compose-find-no-wrap` stops at the last match.
+    fn compose_find_step(&mut self, forward: bool) {
+        let no_wrap = self.record.faults().compose_find_no_wrap();
+        let Some(find) = self.compose.find.as_mut() else {
+            return;
+        };
+        let matches = compose_box::find_all(self.compose.draft.text(), &find.query);
+        let count = matches.len();
+        if count == 0 {
+            find.current = 0;
+            return;
+        }
+        find.current = match (forward, find.current) {
+            (true, current) if current >= count => {
+                if no_wrap {
+                    count
+                } else {
+                    1
+                }
+            }
+            (true, current) => current + 1,
+            (false, current) if current <= 1 => count,
+            (false, current) => current - 1,
+        };
+        let range = matches[find.current - 1].clone();
+        self.compose.draft.move_to(range.start, false);
+        self.compose.draft.move_to(range.end, true);
     }
 
     /// The misspelling at or after the caret, else the first.
@@ -950,8 +1118,21 @@ impl TerminalPane {
                 _ => (None, false),
             }
         };
+        let cols = self.compose_cols();
+        if self.record.faults().compose_wrap_breaks() {
+            // The planted fault: the soft wrap's breaks become real line ends in the draft.
+            let text = self.compose.draft.text().to_owned();
+            let broken = wrap(&text, cols)
+                .iter()
+                .map(|row| &text[row.0..row.1])
+                .collect::<Vec<_>>()
+                .join("\n");
+            if broken != text {
+                self.compose.draft.set_text(&broken);
+            }
+        }
         let text = self.compose.draft.text().to_owned();
-        let rows = wrap(&text, self.compose_cols());
+        let rows = wrap(&text, cols);
         let wanted = self
             .compose
             .rows
@@ -971,14 +1152,20 @@ impl TerminalPane {
             .iter()
             .map(|row| drawn(&text, *row))
             .collect();
-        let caret = visible.contains(&caret_row).then(|| {
-            (
-                caret_row - top,
-                column(&text, rows[caret_row], self.compose.draft.caret()),
-            )
-        });
-        let mut selection = Vec::new();
-        if let Some(range) = self.compose.draft.selection() {
+        let draft = &self.compose.draft;
+        let carets = draft
+            .caret_positions()
+            .into_iter()
+            .filter_map(|at| {
+                let index = row_of(&rows, at);
+                visible
+                    .contains(&index)
+                    .then(|| (index - top, column(&text, rows[index], at)))
+            })
+            .collect();
+        // The cells a byte range covers on the rows in view; a range going on past a row's end covers one more cell.
+        let cells = |range: &std::ops::Range<usize>| {
+            let mut out = Vec::new();
             for index in visible.clone() {
                 let row = rows[index];
                 let (start, end) = (range.start.max(row.0), range.end.min(row.1));
@@ -986,11 +1173,41 @@ impl TerminalPane {
                     let first = column(&text, row, start.min(row.1));
                     let last = column(&text, row, end.min(row.1)) + usize::from(range.end > row.1);
                     if last > first {
-                        selection.push((index - top, first, last));
+                        out.push((index - top, first, last));
                     }
                 }
             }
-        }
+            out
+        };
+        let selection = draft
+            .ranges()
+            .iter()
+            .filter(|range| !range.is_empty())
+            .flat_map(&cells)
+            .collect();
+        let (find, found) = match &self.compose.find {
+            Some(find) => {
+                let matches = compose_box::find_all(&text, &find.query);
+                let found = matches
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(place, range)| {
+                        cells(range).into_iter().map(move |(row, first, last)| {
+                            (row, first, last, place + 1 == find.current)
+                        })
+                    })
+                    .collect();
+                (
+                    Some(FindShown {
+                        query: find.query.clone(),
+                        matches: matches.len(),
+                        current: find.current,
+                    }),
+                    found,
+                )
+            }
+            None => (None, Vec::new()),
+        };
         let marks = self
             .compose
             .marks
@@ -1039,8 +1256,19 @@ impl TerminalPane {
             text,
             rows: shown,
             shown_rows,
-            caret,
+            top,
+            wrapped_rows: rows.len(),
+            carets,
+            cursors: draft.cursors(),
+            selected: draft
+                .selected_texts()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            first_caret: draft.first_caret(),
             selection,
+            find,
+            found,
             marks,
             any_marks: !self.compose.marks.is_empty(),
             suggestions: self.compose.suggestions.as_ref().map(|list| {

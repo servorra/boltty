@@ -34,7 +34,7 @@ mod blocks;
 mod command;
 pub mod compose;
 mod find;
-pub use compose::{ComposeShown, Settings as ComposeSettings, SharedCompose, compose_settings};
+pub use compose::{ComposeShown, FindShown, Settings as ComposeSettings, SharedCompose, compose_settings};
 
 pub use command::{InputShown, SharedInput};
 

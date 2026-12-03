@@ -1,8 +1,8 @@
 //! The new window's compose box: one draft per pane, kept in memory only, and what Ctrl+Enter does with it for the
 //! program the box is over (docs/terminal.md, "Compose box").
 //!
-//! [`Draft`] is the text and its editing: a caret and a selection, undo and redo, at most [`LIMIT`] bytes, and no
-//! control characters but tab and newline. [`plan`] reads the pane's state ([`Facts`]) and says what the send button
+//! [`Draft`] is the text and its editing: carets with their selections (Ctrl+D, Alt+click), moving lines, undo and
+//! redo, at most [`LIMIT`] bytes, and no control characters but tab and newline; [`find_all`] is the box's find. [`plan`] reads the pane's state ([`Facts`]) and says what the send button
 //! does, how it reads, and the note under the text; [`Plan::changed_from`] says what a first Ctrl+Enter after the
 //! program changed tells the user instead of sending. The window gathers the facts, draws the box and sends the bytes
 //! [`Plan::bytes`] names.
@@ -47,16 +47,97 @@ enum Edit {
     Other,
 }
 
-/// One draft: its text, the caret and the selection's other end (byte offsets on character boundaries), and the
-/// undo and redo steps (text and caret before each).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// One caret: where it is and the other end of its selection (byte offsets on character boundaries).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Caret {
+    at: usize,
+    anchor: Option<usize>,
+}
+
+impl Caret {
+    fn at(at: usize) -> Self {
+        Self { at, anchor: None }
+    }
+
+    /// The selected bytes, start before end (empty without a selection).
+    fn range(self) -> std::ops::Range<usize> {
+        let other = self.anchor.unwrap_or(self.at);
+        other.min(self.at)..other.max(self.at)
+    }
+}
+
+/// The text and carets before an edit, for undo and redo.
+#[derive(Clone, Debug, PartialEq)]
+struct Step {
+    text: String,
+    carets: Vec<Caret>,
+    primary: usize,
+}
+
+/// One draft: its text, its carets (in text order, none overlapping, at least one) and the one the keys last added
+/// (the primary), and the undo and redo steps. Several carets edit as one: typing, Backspace and Delete act at each,
+/// and one undo takes the whole edit back, as in VS Code.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     text: String,
-    caret: usize,
-    anchor: Option<usize>,
-    undo: Vec<(String, usize)>,
-    redo: Vec<(String, usize)>,
+    carets: Vec<Caret>,
+    primary: usize,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     last: Option<Edit>,
+}
+
+impl Default for Draft {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            carets: vec![Caret::default()],
+            primary: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last: None,
+        }
+    }
+}
+
+/// Whether `ch` belongs to a word, for Ctrl+D: letters, digits and the underscore.
+fn word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// The byte ranges of `query` in `text`, ignoring case, in text order and not overlapping; none for an empty query.
+pub fn find_all(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found = Vec::new();
+    if query.is_empty() {
+        return found;
+    }
+    let wanted: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let mut from = 0;
+    while from < text.len() {
+        let mut have = text[from..]
+            .char_indices()
+            .flat_map(|(index, ch)| ch.to_lowercase().map(move |low| (index, ch, low)));
+        let mut end = None;
+        let mut matched = 0;
+        for &want in &wanted {
+            match have.next() {
+                Some((index, ch, low)) if low == want => {
+                    matched += 1;
+                    end = Some(from + index + ch.len_utf8());
+                }
+                _ => break,
+            }
+        }
+        let next = from + text[from..].chars().next().map_or(1, char::len_utf8);
+        match end {
+            Some(end) if matched == wanted.len() && text.is_char_boundary(end) => {
+                found.push(from..end);
+                from = end.max(next);
+            }
+            _ => from = next,
+        }
+    }
+    found
 }
 
 impl Draft {
@@ -64,8 +145,42 @@ impl Draft {
         &self.text
     }
 
+    /// The primary caret.
     pub fn caret(&self) -> usize {
-        self.caret
+        self.carets[self.primary].at
+    }
+
+    /// How many carets the draft has.
+    pub fn cursors(&self) -> usize {
+        self.carets.len()
+    }
+
+    /// Each caret's position, in text order.
+    pub fn caret_positions(&self) -> Vec<usize> {
+        self.carets.iter().map(|caret| caret.at).collect()
+    }
+
+    /// Each caret's selected bytes (empty for none), in text order.
+    pub fn ranges(&self) -> Vec<std::ops::Range<usize>> {
+        self.carets.iter().map(|caret| caret.range()).collect()
+    }
+
+    /// Each caret's selected text ("" for none), in text order.
+    pub fn selected_texts(&self) -> Vec<&str> {
+        self.carets
+            .iter()
+            .map(|caret| &self.text[caret.range()])
+            .collect()
+    }
+
+    /// The first caret in text order as (line, column), both counted from 1, the column in characters.
+    pub fn first_caret(&self) -> (usize, usize) {
+        let at = self.carets[0].at;
+        let start = self.line_start(at);
+        (
+            self.text[..at].matches('\n').count() + 1,
+            self.text[start..at].chars().count() + 1,
+        )
     }
 
     pub fn is_empty(&self) -> bool {
@@ -81,10 +196,10 @@ impl Draft {
         }
     }
 
-    /// The selected bytes, start before end, when the selection is not empty.
+    /// The primary caret's selected bytes, start before end, when its selection is not empty.
     pub fn selection(&self) -> Option<std::ops::Range<usize>> {
-        let anchor = self.anchor?;
-        (anchor != self.caret).then(|| anchor.min(self.caret)..anchor.max(self.caret))
+        let range = self.carets[self.primary].range();
+        (!range.is_empty()).then_some(range)
     }
 
     pub fn selected_text(&self) -> Option<&str> {
@@ -93,13 +208,92 @@ impl Draft {
 
     fn remember(&mut self, edit: Edit) {
         if !(edit == Edit::Typing && self.last == Some(Edit::Typing)) {
-            self.undo.push((self.text.clone(), self.caret));
+            self.undo.push(self.step());
         }
         self.redo.clear();
         self.last = Some(edit);
     }
 
-    /// Typed text, a paste or the input method's text in place of the selection. `checked` false lets control
+    fn step(&self) -> Step {
+        Step {
+            text: self.text.clone(),
+            carets: self.carets.clone(),
+            primary: self.primary,
+        }
+    }
+
+    fn restore(&mut self, step: Step) {
+        self.text = step.text;
+        let len = self.text.len();
+        self.carets = step
+            .carets
+            .into_iter()
+            .map(|caret| Caret::at(caret.at.min(len)))
+            .collect();
+        self.primary = step.primary.min(self.carets.len() - 1);
+        self.normalise();
+        self.last = None;
+    }
+
+    /// Sorts the carets, joins those that touch the same text, and keeps the primary on the caret it was.
+    fn normalise(&mut self) {
+        let primary = self.carets[self.primary];
+        let mut carets = std::mem::take(&mut self.carets);
+        carets.sort_by_key(|caret| (caret.range().start, caret.at));
+        let mut joined: Vec<Caret> = Vec::with_capacity(carets.len());
+        let mut primary_at = 0;
+        for caret in carets {
+            if let Some(last) = joined.last_mut() {
+                let (a, b) = (last.range(), caret.range());
+                // Carets join when their text overlaps or when they stand at the same place.
+                if b.start < a.end || (a.start == b.start && (a.is_empty() || b.is_empty())) {
+                    let start = a.start.min(b.start);
+                    let end = a.end.max(b.end);
+                    let forward = last.anchor.is_none_or(|anchor| anchor <= last.at);
+                    *last = if start == end {
+                        Caret::at(start)
+                    } else if forward {
+                        Caret {
+                            at: end,
+                            anchor: Some(start),
+                        }
+                    } else {
+                        Caret {
+                            at: start,
+                            anchor: Some(end),
+                        }
+                    };
+                    if caret == primary {
+                        primary_at = joined.len() - 1;
+                    }
+                    continue;
+                }
+            }
+            if caret == primary {
+                primary_at = joined.len();
+            }
+            joined.push(caret);
+        }
+        self.carets = joined;
+        self.primary = primary_at.min(self.carets.len() - 1);
+    }
+
+    /// Replaces each caret's range from `ranges` (one per caret, in text order) with `text`, as one edit, each caret
+    /// after its text.
+    fn edit_each(&mut self, ranges: &[std::ops::Range<usize>], text: &str, edit: Edit) {
+        self.remember(edit);
+        let mut shift: isize = 0;
+        for (caret, range) in self.carets.iter_mut().zip(ranges) {
+            let start = (range.start as isize + shift) as usize;
+            let end = (range.end as isize + shift) as usize;
+            self.text.replace_range(start..end, text);
+            *caret = Caret::at(start + text.len());
+            shift += text.len() as isize - range.len() as isize;
+        }
+        self.normalise();
+    }
+
+    /// Typed text, a paste or the input method's text in place of each caret's selection. `checked` false lets control
     /// characters through (the planted fault `compose-passes-controls`). A carriage return, alone or before a
     /// newline, is a line end.
     pub fn insert(&mut self, text: &str, checked: bool) -> Result<(), Refusal> {
@@ -107,22 +301,24 @@ impl Draft {
         if checked && let Some(bad) = text.chars().find(|ch| refused(*ch)) {
             return Err(Refusal::Control(bad));
         }
-        let range = self.selection().unwrap_or(self.caret..self.caret);
-        if self.text.len() - range.len() + text.len() > LIMIT {
+        let ranges = self.ranges();
+        let removed: usize = ranges.iter().map(|range| range.len()).sum();
+        if self.text.len() - removed + text.len() * ranges.len() > LIMIT {
             return Err(Refusal::TooLong);
         }
-        if text.is_empty() && range.is_empty() {
+        if text.is_empty() && removed == 0 {
             return Ok(());
         }
-        let typing = text.chars().count() == 1 && text != "\n" && range.is_empty();
-        self.remember(if typing { Edit::Typing } else { Edit::Other });
-        self.text.replace_range(range.clone(), &text);
-        self.caret = range.start + text.len();
-        self.anchor = None;
+        let typing = text.chars().count() == 1 && text != "\n" && removed == 0;
+        self.edit_each(
+            &ranges,
+            &text,
+            if typing { Edit::Typing } else { Edit::Other },
+        );
         Ok(())
     }
 
-    /// Replaces `range` (a word the spelling list corrects) as one undo step, the caret after it.
+    /// Replaces `range` (a word the spelling list corrects) as one undo step, one caret after it.
     pub fn replace(&mut self, range: std::ops::Range<usize>, text: &str) {
         if range.end > self.text.len()
             || !self.text.is_char_boundary(range.start)
@@ -132,8 +328,7 @@ impl Draft {
         }
         self.remember(Edit::Other);
         self.text.replace_range(range.clone(), text);
-        self.caret = range.start + text.len();
-        self.anchor = None;
+        self.single(Caret::at(range.start + text.len()));
     }
 
     /// The whole text replaced as one undo step (the shell's input text when the box opens over a prompt).
@@ -143,8 +338,12 @@ impl Draft {
         }
         self.remember(Edit::Other);
         self.text = text.to_owned();
-        self.caret = self.text.len();
-        self.anchor = None;
+        self.single(Caret::at(self.text.len()));
+    }
+
+    fn single(&mut self, caret: Caret) {
+        self.carets = vec![caret];
+        self.primary = 0;
     }
 
     /// After a send: the box is empty, and one undo brings the sent text back.
@@ -153,59 +352,61 @@ impl Draft {
         self.last = None;
     }
 
-    /// Backspace: the selection, else the character before the caret.
+    /// Backspace at each caret: its selection, else the character before it.
     pub fn backspace(&mut self) {
-        let range = match self.selection() {
-            Some(range) => range,
-            None if self.caret > 0 => self.before(self.caret)..self.caret,
-            None => return,
-        };
-        self.remember(Edit::Other);
-        self.text.replace_range(range.clone(), "");
-        self.caret = range.start;
-        self.anchor = None;
+        let ranges: Vec<_> = self
+            .carets
+            .iter()
+            .map(|caret| match caret.range() {
+                range if !range.is_empty() => range,
+                _ => self.before(caret.at)..caret.at,
+            })
+            .collect();
+        if ranges.iter().all(|range| range.is_empty()) {
+            return;
+        }
+        self.edit_each(&ranges, "", Edit::Other);
     }
 
-    /// Delete: the selection, else the character after the caret.
+    /// Delete at each caret: its selection, else the character after it.
     pub fn delete(&mut self) {
-        let range = match self.selection() {
-            Some(range) => range,
-            None if self.caret < self.text.len() => self.caret..self.after(self.caret),
-            None => return,
-        };
-        self.remember(Edit::Other);
-        self.text.replace_range(range.clone(), "");
-        self.caret = range.start;
-        self.anchor = None;
+        let ranges: Vec<_> = self
+            .carets
+            .iter()
+            .map(|caret| match caret.range() {
+                range if !range.is_empty() => range,
+                _ => caret.at..self.after(caret.at),
+            })
+            .collect();
+        if ranges.iter().all(|range| range.is_empty()) {
+            return;
+        }
+        self.edit_each(&ranges, "", Edit::Other);
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some((text, caret)) = self.undo.pop() else {
+        let Some(step) = self.undo.pop() else {
             return false;
         };
-        self.redo
-            .push((std::mem::replace(&mut self.text, text), self.caret));
-        self.caret = caret.min(self.text.len());
-        self.anchor = None;
-        self.last = None;
+        self.redo.push(self.step());
+        self.restore(step);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some((text, caret)) = self.redo.pop() else {
+        let Some(step) = self.redo.pop() else {
             return false;
         };
-        self.undo
-            .push((std::mem::replace(&mut self.text, text), self.caret));
-        self.caret = caret.min(self.text.len());
-        self.anchor = None;
-        self.last = None;
+        self.undo.push(self.step());
+        self.restore(step);
         true
     }
 
     pub fn select_all(&mut self) {
-        self.anchor = Some(0);
-        self.caret = self.text.len();
+        self.single(Caret {
+            at: self.text.len(),
+            anchor: Some(0),
+        });
         self.last = None;
     }
 
@@ -223,35 +424,57 @@ impl Draft {
             .map_or(at, |ch| at + ch.len_utf8())
     }
 
-    /// Moves the caret to `to`, extending the selection with `select`.
+    /// One caret at `to` (a click, Ctrl+Home, Ctrl+End), extending the primary caret's selection with `select`.
     pub fn move_to(&mut self, to: usize, select: bool) {
         let to = to.min(self.text.len());
-        if select {
-            self.anchor.get_or_insert(self.caret);
+        let mut caret = self.carets[self.primary];
+        caret.anchor = if select {
+            Some(caret.anchor.unwrap_or(caret.at))
         } else {
-            self.anchor = None;
-        }
-        self.caret = to;
+            None
+        };
+        caret.at = to;
+        self.single(caret);
+        self.last = None;
+    }
+
+    /// Moves every caret with `to` (its new place, from the caret), extending each selection with `select`.
+    fn move_each(&mut self, select: bool, to: impl Fn(&Self, Caret) -> usize) {
+        let moved: Vec<Caret> = self
+            .carets
+            .iter()
+            .map(|&caret| {
+                let at = to(self, caret);
+                Caret {
+                    at,
+                    anchor: if select {
+                        Some(caret.anchor.unwrap_or(caret.at))
+                    } else {
+                        None
+                    },
+                }
+            })
+            .collect();
+        self.carets = moved;
+        self.normalise();
         self.last = None;
     }
 
     pub fn left(&mut self, select: bool) {
-        let to = match self.selection() {
-            Some(range) if !select => range.start,
-            _ => self.before(self.caret),
-        };
-        self.move_to(to, select);
+        self.move_each(select, |draft, caret| match caret.range() {
+            range if !select && !range.is_empty() => range.start,
+            _ => draft.before(caret.at),
+        });
     }
 
     pub fn right(&mut self, select: bool) {
-        let to = match self.selection() {
-            Some(range) if !select => range.end,
-            _ => self.after(self.caret),
-        };
-        self.move_to(to, select);
+        self.move_each(select, |draft, caret| match caret.range() {
+            range if !select && !range.is_empty() => range.end,
+            _ => draft.after(caret.at),
+        });
     }
 
-    /// The start of the caret's line.
+    /// The start of the line holding `at`.
     fn line_start(&self, at: usize) -> usize {
         self.text[..at].rfind('\n').map_or(0, |index| index + 1)
     }
@@ -263,37 +486,38 @@ impl Draft {
     }
 
     pub fn home(&mut self, select: bool) {
-        self.move_to(self.line_start(self.caret), select);
+        self.move_each(select, |draft, caret| draft.line_start(caret.at));
     }
 
     pub fn end(&mut self, select: bool) {
-        self.move_to(self.line_end(self.caret), select);
+        self.move_each(select, |draft, caret| draft.line_end(caret.at));
     }
 
-    /// Up or down one line, keeping the column in characters as far as the line allows.
+    /// Up or down one line at every caret, keeping the column in characters as far as the line allows.
     pub fn vertical(&mut self, down: bool, select: bool) {
-        let start = self.line_start(self.caret);
-        let column = self.text[start..self.caret].chars().count();
+        self.move_each(select, |draft, caret| draft.line_from(caret.at, down));
+    }
+
+    fn line_from(&self, at: usize, down: bool) -> usize {
+        let start = self.line_start(at);
+        let column = self.text[start..at].chars().count();
         let target = if down {
-            let end = self.line_end(self.caret);
+            let end = self.line_end(at);
             if end >= self.text.len() {
-                self.move_to(self.text.len(), select);
-                return;
+                return self.text.len();
             }
             end + 1
         } else {
             if start == 0 {
-                self.move_to(0, select);
-                return;
+                return 0;
             }
             self.line_start(start - 1)
         };
         let end = self.line_end(target);
-        let to = self.text[target..end]
+        self.text[target..end]
             .char_indices()
             .nth(column)
-            .map_or(end, |(index, _)| target + index);
-        self.move_to(to, select);
+            .map_or(end, |(index, _)| target + index)
     }
 
     /// The byte offset of character `column` on line `line`, for a click; past the end goes to the line's end.
@@ -310,6 +534,171 @@ impl Draft {
             .char_indices()
             .nth(column)
             .map_or(end, |(index, _)| start + index)
+    }
+
+    /// Alt+click: one more caret at `at`, which becomes the primary. `moves` (the planted fault
+    /// `compose-alt-click-moves`) moves the caret there instead.
+    pub fn add_caret(&mut self, at: usize, moves: bool) {
+        let at = at.min(self.text.len());
+        if moves {
+            self.move_to(at, false);
+            return;
+        }
+        self.carets.push(Caret::at(at));
+        self.primary = self.carets.len() - 1;
+        self.normalise();
+        self.last = None;
+    }
+
+    /// Only the primary caret stays (Esc with several carets).
+    pub fn single_caret(&mut self) -> bool {
+        if self.carets.len() == 1 {
+            return false;
+        }
+        self.single(self.carets[self.primary]);
+        true
+    }
+
+    /// Ctrl+D: without a selection it selects the word at the primary caret; with one it adds a caret selecting the
+    /// next place the same text stands (after the primary, going round to the start), until every place has one.
+    /// `single` (the planted fault `compose-ctrl-d-single`) never adds a caret.
+    pub fn add_next_match(&mut self, single: bool) {
+        self.last = None;
+        let caret = self.carets[self.primary];
+        let range = caret.range();
+        if range.is_empty() {
+            let at = caret.at;
+            let start = self.text[..at]
+                .char_indices()
+                .rev()
+                .take_while(|(_, ch)| word_char(*ch))
+                .last()
+                .map_or(at, |(index, _)| index);
+            let end = self.text[at..]
+                .char_indices()
+                .find(|(_, ch)| !word_char(*ch))
+                .map_or(self.text.len(), |(index, _)| at + index);
+            if start < end {
+                self.carets[self.primary] = Caret {
+                    at: end,
+                    anchor: Some(start),
+                };
+                self.normalise();
+            }
+            return;
+        }
+        if single {
+            return;
+        }
+        let needle = &self.text[range.clone()];
+        let taken = self.ranges();
+        let next = self
+            .text
+            .match_indices(needle)
+            .map(|(index, _)| index..index + needle.len())
+            .filter(|found| {
+                !taken
+                    .iter()
+                    .any(|have| have.start < found.end && found.start < have.end)
+            })
+            .min_by_key(|found| (found.start < range.end, found.start));
+        if let Some(found) = next {
+            self.carets.push(Caret {
+                at: found.end,
+                anchor: Some(found.start),
+            });
+            self.primary = self.carets.len() - 1;
+            self.normalise();
+        }
+    }
+
+    /// Alt+Up and Alt+Down: the lines the carets touch move one line up or down past their neighbour, carets and
+    /// selections with them; at the first or last line nothing changes. `copies` (the planted fault
+    /// `compose-move-line-copies`) copies the lines there instead and leaves them where they were too.
+    pub fn move_lines(&mut self, down: bool, copies: bool) -> bool {
+        let first = self
+            .carets
+            .iter()
+            .map(|caret| caret.range().start)
+            .min()
+            .unwrap_or(0);
+        let last = self
+            .carets
+            .iter()
+            .map(|caret| {
+                let range = caret.range();
+                // A selection that ends at the start of a line leaves that line out.
+                if !range.is_empty() && range.end == self.line_start(range.end) {
+                    range.end - 1
+                } else {
+                    range.end
+                }
+            })
+            .max()
+            .unwrap_or(0);
+        let start = self.line_start(first);
+        let end = self.line_end(last);
+        let block = self.text[start..end].to_owned();
+        let (text, delta): (String, isize) = if down {
+            if end >= self.text.len() {
+                return false;
+            }
+            let after = self.line_end(end + 1);
+            let neighbour = &self.text[end + 1..after];
+            if copies {
+                (
+                    format!(
+                        "{}{block}\n{block}{}",
+                        &self.text[..start],
+                        &self.text[end..]
+                    ),
+                    block.len() as isize + 1,
+                )
+            } else {
+                (
+                    format!(
+                        "{}{neighbour}\n{block}{}",
+                        &self.text[..start],
+                        &self.text[after..]
+                    ),
+                    neighbour.len() as isize + 1,
+                )
+            }
+        } else {
+            if start == 0 {
+                return false;
+            }
+            let before = self.line_start(start - 1);
+            let neighbour = &self.text[before..start - 1];
+            if copies {
+                (
+                    format!(
+                        "{}{block}\n{block}{}",
+                        &self.text[..start],
+                        &self.text[end..]
+                    ),
+                    0,
+                )
+            } else {
+                (
+                    format!(
+                        "{}{block}\n{neighbour}{}",
+                        &self.text[..before],
+                        &self.text[end..]
+                    ),
+                    -(neighbour.len() as isize + 1),
+                )
+            }
+        };
+        self.remember(Edit::Other);
+        self.text = text;
+        let shift = |at: usize| (at as isize + delta) as usize;
+        for caret in &mut self.carets {
+            caret.at = shift(caret.at);
+            caret.anchor = caret.anchor.map(shift);
+        }
+        self.normalise();
+        true
     }
 }
 

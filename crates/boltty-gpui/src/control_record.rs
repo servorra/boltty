@@ -205,6 +205,15 @@ pub enum Faults {
     ComposeKeepsSentText,
     ComposeClaimsChecked,
     ComposeSpellsCode,
+    ComposeWrapBreaks,
+    ComposeUndoClears,
+    ComposeCtrlDSingle,
+    ComposeAltClickMoves,
+    ComposeMoveLineCopies,
+    ComposeFindNoWrap,
+    ComposeFindTypesText,
+    ComposeFindLeaks,
+    ComposeEscClosesFirst,
     ShellCleanupIgnoresUse,
     NavDropsPage,
     CloseButtonDead,
@@ -655,6 +664,15 @@ impl Faults {
             "compose-keeps-sent-text" => Self::ComposeKeepsSentText,
             "compose-claims-checked" => Self::ComposeClaimsChecked,
             "compose-spells-code" => Self::ComposeSpellsCode,
+            "compose-wrap-breaks" => Self::ComposeWrapBreaks,
+            "compose-undo-clears" => Self::ComposeUndoClears,
+            "compose-ctrl-d-single" => Self::ComposeCtrlDSingle,
+            "compose-alt-click-moves" => Self::ComposeAltClickMoves,
+            "compose-move-line-copies" => Self::ComposeMoveLineCopies,
+            "compose-find-no-wrap" => Self::ComposeFindNoWrap,
+            "compose-find-types-text" => Self::ComposeFindTypesText,
+            "compose-find-leaks" => Self::ComposeFindLeaks,
+            "compose-esc-closes-first" => Self::ComposeEscClosesFirst,
             "shell-cleanup-ignores-use" => Self::ShellCleanupIgnoresUse,
             "nav-drops-page" => Self::NavDropsPage,
             "close-button-dead" => Self::CloseButtonDead,
@@ -1655,6 +1673,51 @@ impl Faults {
     /// The compose box checks the spelling of code-like words too.
     pub fn compose_spells_code(self) -> bool {
         self == Self::ComposeSpellsCode
+    }
+
+    /// The compose box's soft wrap puts real line ends into the draft.
+    pub fn compose_wrap_breaks(self) -> bool {
+        self == Self::ComposeWrapBreaks
+    }
+
+    /// Ctrl+Z in the compose box empties it.
+    pub fn compose_undo_clears(self) -> bool {
+        self == Self::ComposeUndoClears
+    }
+
+    /// Ctrl+D in the compose box selects the word and adds no caret.
+    pub fn compose_ctrl_d_single(self) -> bool {
+        self == Self::ComposeCtrlDSingle
+    }
+
+    /// Alt+click in the compose box moves the caret instead of adding one.
+    pub fn compose_alt_click_moves(self) -> bool {
+        self == Self::ComposeAltClickMoves
+    }
+
+    /// Alt+Up and Alt+Down in the compose box copy the lines instead of moving them.
+    pub fn compose_move_line_copies(self) -> bool {
+        self == Self::ComposeMoveLineCopies
+    }
+
+    /// Enter in the compose box's find field stops at the last match.
+    pub fn compose_find_no_wrap(self) -> bool {
+        self == Self::ComposeFindNoWrap
+    }
+
+    /// What is typed in the compose box's find field goes into the draft.
+    pub fn compose_find_types_text(self) -> bool {
+        self == Self::ComposeFindTypesText
+    }
+
+    /// Keys typed in the compose box's find field also reach the pane's program.
+    pub fn compose_find_leaks(self) -> bool {
+        self == Self::ComposeFindLeaks
+    }
+
+    /// Esc closes the compose box at once, whatever find field or carets are open.
+    pub fn compose_esc_closes_first(self) -> bool {
+        self == Self::ComposeEscClosesFirst
     }
 
     /// A starting session server that removes old shell-integration folders even while a server or a shell uses them.

@@ -356,6 +356,13 @@ control characters other than tab and newline are refused whole with a note. Dra
 window's memory only, never on disk, in history or in a log; a closed box with a draft shows "Compose · draft" on the
 agent strip or a "Draft · N lines" chip on the input.
 
+The box edits like a code editor. Long lines wrap at the box's width without adding line breaks, and Shift with the
+arrows selects. Ctrl+D adds the next match of the selected word as another caret, Alt+click adds a caret where you
+click, and typing then changes every caret's place at once (one Ctrl+Z undoes it). Alt+Up and Alt+Down move the
+current line, or every selected line, up or down. Ctrl+F finds in the draft: Enter and Shift+Enter step through the
+matches, and a selected word starts the search. Esc first closes the find, then goes back to one caret, then closes
+the box.
+
 Ctrl+Enter does what the send button says, for the program the box is over, asked for again at that moment:
 
 | The pane shows | Button | What happens |

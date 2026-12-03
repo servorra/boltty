@@ -14,13 +14,13 @@ use gpui::{
     AnyElement, Context, CursorStyle, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Styled, Window, canvas, div, px,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{MainWindow, SCREEN};
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
-    pane::{ComposeShown, TerminalPane},
+    pane::{ComposeShown, FindShown, TerminalPane},
     settings::Page,
     tokens as t,
 };
@@ -35,6 +35,11 @@ const CHIP_GROUP: Group = Group::horizontal("compose-chip");
 /// Control id of the strip's Compose button and the chip, per pane.
 const STRIP_ID: u32 = 9690;
 const CHIP_ID: u32 = 9695;
+/// The find field's width in the box's header.
+const FIND_WIDTH: f32 = 220.0;
+/// How strongly find's other matches are drawn, against the current one's selection colour.
+const FAINT_MATCH: f32 = 0.45;
+
 /// The landmark text holds at most this many characters of the draft.
 const LANDMARK_TEXT: usize = 4096;
 
@@ -213,10 +218,17 @@ impl MainWindow {
                     .child(super::side_tabs::escape(&shown.to)),
             )
             .child(div().flex_1())
+            .children(
+                shown
+                    .find
+                    .as_ref()
+                    .map(|find| self.compose_find_field(find, shown.keyboard, window)),
+            )
             .child(self.kit.build(SCREEN, close, window, cx));
 
         // The text: rows in the terminal font, the selection under them, marks and the caret over them.
-        let body = self.compose_text(&shown, &pane, cell_width, line, index, cx);
+        let text_bounds = pane.read(cx).compose_text_bounds();
+        let body = self.compose_text(&shown, &pane, cell_width, line, Rc::clone(&text_bounds), cx);
 
         // The spelling bar.
         let spell_bar = shown.spell.clone().map(|text| {
@@ -330,6 +342,36 @@ impl MainWindow {
         fields.insert("spell".into(), json!(shown.spell));
         fields.insert("keyboard".into(), json!(shown.keyboard));
         fields.insert("shown_rows".into(), json!(shown.shown_rows));
+        fields.insert("cursors".into(), json!(shown.cursors));
+        fields.insert("selected".into(), json!(shown.selected));
+        fields.insert(
+            "caret".into(),
+            json!([shown.first_caret.0, shown.first_caret.1]),
+        );
+        fields.insert(
+            "find".into(),
+            shown.find.as_ref().map_or(Value::Null, |find| {
+                json!({"query": find.query, "matches": find.matches, "current": find.current})
+            }),
+        );
+        let scale = window.scale_factor();
+        fields.insert(
+            "cell".into(),
+            json!([(cell_width * scale).round(), (line * scale).round()]),
+        );
+        fields.insert("top".into(), json!(shown.top));
+        fields.insert("wrapped_rows".into(), json!(shown.wrapped_rows));
+        // The text area in device pixels as the last frame laid it out: its top left corner is where column 0 of the
+        // first shown row starts.
+        let text_box = text_bounds.get().map_or(Value::Null, |[x, y, w, h]| {
+            json!([
+                (x * scale).round(),
+                (y * scale).round(),
+                (w * scale).round(),
+                (h * scale).round()
+            ])
+        });
+        fields.insert("text_box".into(), text_box);
 
         // Dragging the top edge sets the text rows.
         let grip_pane = pane.clone();
@@ -406,6 +448,66 @@ impl MainWindow {
         Some(boxed.into_any_element())
     }
 
+    /// The find field in the box's header (Ctrl+F): what it looks for, its caret while the box has the keyboard, and
+    /// which match is current, as the pane's find bar says it.
+    fn compose_find_field(&self, find: &FindShown, keyboard: bool, window: &Window) -> AnyElement {
+        let colors = &self.colors;
+        let count = match (find.query.is_empty(), find.matches) {
+            (true, _) => String::new(),
+            (false, 0) => "No matches".to_owned(),
+            (false, matches) => format!("{} of {matches}", find.current),
+        };
+        let query = if find.query.is_empty() {
+            div()
+                .text_color(paint(colors.muted_foreground, 1.0))
+                .child("Find in the draft")
+        } else {
+            div()
+                .text_color(paint(colors.foreground, 1.0))
+                .child(find.query.clone())
+        }
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis();
+        let caret = keyboard.then(|| {
+            div()
+                .flex_none()
+                .w(px(t::hairline(window.scale_factor())))
+                .h(px(t::CARET_HEIGHT))
+                .bg(paint(colors.foreground, 1.0))
+        });
+        let mut field = div()
+            .flex_none()
+            .w(px(FIND_WIDTH))
+            .h(px(24.0))
+            .flex()
+            .items_center()
+            .gap(px(t::SPACE_4))
+            .px(px(t::SPACE_8))
+            .border_1()
+            .border_color(paint(
+                if keyboard { colors.ring } else { colors.input },
+                1.0,
+            ))
+            .rounded(px(6.0));
+        field = if find.query.is_empty() {
+            field.children(caret).child(query)
+        } else {
+            field.child(query).children(caret)
+        };
+        field
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(count),
+            )
+            .into_any_element()
+    }
+
     /// The box's text area: rows, selection, marks with their landmarks, and the caret; a click places the caret, a
     /// right click on a mark opens its suggestions, the wheel scrolls.
     fn compose_text(
@@ -414,7 +516,7 @@ impl MainWindow {
         pane: &gpui::Entity<TerminalPane>,
         cell_width: f32,
         line: f32,
-        _index: u32,
+        bounds_out: Rc<Cell<Option<[f32; 4]>>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let record = self.kit.record();
@@ -434,7 +536,15 @@ impl MainWindow {
             .cursor(CursorStyle::IBeam)
             .child(
                 canvas(
-                    move |bounds, _, _| keep.set(Some(bounds.origin)),
+                    move |bounds, _, _| {
+                        keep.set(Some(bounds.origin));
+                        bounds_out.set(Some([
+                            f32::from(bounds.origin.x),
+                            f32::from(bounds.origin.y),
+                            f32::from(bounds.size.width),
+                            f32::from(bounds.size.height),
+                        ]));
+                    },
                     |_, (), _, _| {},
                 )
                 .absolute()
@@ -447,9 +557,9 @@ impl MainWindow {
                 let at = event.position - origin;
                 let row = (f32::from(at.y) / line).max(0.0) as usize;
                 let col = (f32::from(at.x) / cell_width).round().max(0.0) as usize;
-                let extend = event.modifiers.shift;
+                let (extend, add) = (event.modifiers.shift, event.modifiers.alt);
                 press_pane.update(cx, |pane, cx| {
-                    pane.compose_click(row, col, extend, window, cx)
+                    pane.compose_click(row, col, extend, add, window, cx)
                 });
                 cx.stop_propagation();
             })
@@ -472,6 +582,22 @@ impl MainWindow {
                     .w(px((last - first) as f32 * cell_width))
                     .h(px(line))
                     .bg(selection),
+            );
+        }
+        // Find's matches, the current one in the selection colour and the others fainter.
+        for &(row, first, last, current) in &shown.found {
+            let colour = crate::grid_element::colour_alpha(
+                self.palette.selection,
+                if current { 1.0 } else { FAINT_MATCH },
+            );
+            area = area.child(
+                div()
+                    .absolute()
+                    .top(px(row as f32 * line))
+                    .left(px(first as f32 * cell_width))
+                    .w(px((last - first) as f32 * cell_width))
+                    .h(px(line))
+                    .bg(colour),
             );
         }
         for (row, text) in shown.rows.iter().enumerate() {
@@ -523,7 +649,7 @@ impl MainWindow {
         let marks = self.compose_marks.get();
         self.compose_marks
             .set((marks.0 + shown.marks.len() as u32, marks.1));
-        if let Some((row, col)) = shown.caret.filter(|_| shown.keyboard) {
+        for &(row, col) in shown.carets.iter().filter(|_| shown.keyboard) {
             area = area.child(
                 div()
                     .absolute()

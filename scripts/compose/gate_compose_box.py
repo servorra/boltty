@@ -25,7 +25,8 @@ What the gate reads from the control record (the box must record these):
       selected text, in text order, "" for none), caret (line, column of the first caret, from 1), find (null while
       the find widget is closed, else {query, matches, current}, current from 1 and 0 for no match), cell (width,
       height of a text cell in device pixels), text_box ([x, y, w, h]: x and y are where column 0 of row `top`
-      starts) and top (the first row drawn)
+      starts), top (the first row drawn) and wrapped_rows (the draft's visual rows at the current width, the whole
+      draft, not only the rows shown)
 
 Expected results, fixed before the build. T is "Fix it." newline "Keep β."; P is
 ESC[200~Fix it.<CR>Keep β.ESC[201~, which is what pasting T with Ctrl+Shift+V sends today (F6 proves it).
@@ -109,8 +110,10 @@ Drafts:
       (HOME, XDG folders, TMPDIR, logs) but the gate's own record and frame trace
   CD2 a second window on the same server: every box is empty, no draft mark
 Editing (the editor's behaviour, as VS Code has it; designs/gates-compose-editing.md):
-  CE1 a 300 character line without a break wraps: no newline in the text, 3 or more rows, more rows in a narrower
-      window, and the paste has no CR
+  CE1 a 300 character run without a break (the text is `abcdefghij` x30, so every row but the last is full) wraps:
+      no newline in the text, bytes 300, and at each of two window widths `wrapped_rows` equals
+      ceil(300 / floor(text_box width / cell width)) worked out from the record's own cell and text_box; more rows
+      in the narrower window; the paste has no CR
   CE2 `hello world`, Shift+Left x5 selects "world"; BackSpace, Ctrl+Z, Ctrl+Shift+Z give "hello ", "hello world",
       "hello "; Ctrl+A then typing x gives "x" and Ctrl+Z gives "hello " back
   CE3 `foo bar foo baz foo`, Home, Ctrl+D: 1 caret selecting "foo", then 2, then 3, then still 3; typing X gives
@@ -1492,22 +1495,42 @@ def click_at(win: PaneWindow, line: int, column: int, alt: bool = False) -> None
     time.sleep(0.4)
 
 
+def wrapped_rows_now(win: PaneWindow) -> tuple[int | None, int | None]:
+    """(the box's recorded wrapped_rows, the rows 300 characters need at the box's width from its own measures):
+    ceil(300 / floor(text_box width / cell width)). The text is one unbroken run, so every row but the last is full."""
+    cell = of(win, "cell")
+    text_box = of(win, "text_box")
+    if not cell or not text_box or cell[0] <= 0 or text_box[2] < cell[0]:
+        return of(win, "wrapped_rows"), None
+    columns = text_box[2] // cell[0]
+    return of(win, "wrapped_rows"), -(-300 // columns)
+
+
 def ce1(suite: Suite, expect: Expect) -> None:
-    line = "word " * 60
+    line = "abcdefghij" * 30
     with suite.window() as win:
         agent = win.start(AGENT)
         open_box(win)
         win.set_clipboard(line)
         win.key("ctrl+v")
         need(wait(lambda: of(win, "bytes") == len(line), 5), f"the paste: {of(win, 'bytes')} bytes")
-        time.sleep(0.8)
-        expect.that("\n" not in str(of(win, "text")), "wrapping put a newline in the text")
-        wide = of(win, "shown_rows") or 0
-        expect.that(wide >= 3, f"{wide} rows for 300 characters")
-        win.x("windowsize", "--sync", win.wid, "700", str(win.ph))
-        time.sleep(1.5)
-        narrow = of(win, "shown_rows") or 0
-        expect.that(narrow > wide, f"{narrow} rows in a narrow window, {wide} in a wide one")
+        expect.equal("bytes", of(win, "bytes"), 300)
+        seen: dict[str, int | None] = {}
+        before = (of(win, "text_box") or [0] * 4)[2]
+        for name, width in (("wide", win.pw), ("narrow", 700)):
+            win.x("windowsize", "--sync", win.wid, str(width), str(win.ph))
+            if name == "narrow":
+                # The record still holds the wide box until the window redraws at the new width.
+                wait(lambda: (of(win, "text_box") or [0] * 4)[2] not in (0, before), 5)
+            else:
+                time.sleep(0.5)
+            wait(lambda: wrapped_rows_now(win)[0] == wrapped_rows_now(win)[1] and wrapped_rows_now(win)[1], 3)
+            recorded, wanted = wrapped_rows_now(win)
+            expect.that(wanted is not None, f"{name}: the box records no cell size or text box")
+            expect.equal(f"{name}: wrapped_rows at text width {(of(win, 'text_box') or [0] * 4)[2]}", recorded, wanted)
+            seen[name] = recorded
+            expect.that("\n" not in str(of(win, "text")), f"{name}: wrapping put a newline in the text")
+        expect.that((seen["narrow"] or 0) > (seen["wide"] or 0), f"{seen['narrow']} rows narrow, {seen['wide']} wide")
         win.x("windowsize", "--sync", win.wid, str(win.pw), str(win.ph))
         time.sleep(1.5)
         mark = agent.mark()

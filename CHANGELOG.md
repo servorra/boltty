@@ -130,6 +130,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
   agent and not sent. Idle shells, finished programs and pagers such as `less` and `man` close at once. The question
   starts on Keep it, so Enter and Escape keep; a second, separate Ctrl+Shift+W closes. Settings > Terminal: "Ask
   before closing" and "Close without asking".
+- The compose box edits like a code editor: long lines wrap at the box's width, Ctrl+D and Alt+click add carets,
+  Alt+Up and Alt+Down move lines, and Ctrl+F finds in the draft. None of these keys reach the program.
 - A compose box for long prompts: Ctrl+Shift+Enter (or Compose in the palette, the pane's menu and an agent's strip)
   opens a spell-checked box at the bottom of the pane, and the terminal gets shorter so nothing is hidden. Ctrl+Enter
   sends as its button says: one bracketed paste into an agent's own screen, never with Enter; into the input at a
