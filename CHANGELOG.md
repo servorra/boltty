@@ -11,6 +11,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
   folder's own name stays.
 - Counts say "2 need you", not "2 needs you": in the status line, on a folded project's header and in the
   project switcher.
+- In the Changes tool a file's name and folder fit their row; the rows ran into each other.
+- The tools panel's Files, Changes, Recent and Agents switcher fits the panel; it ran past the right edge.
 - The Settings panel's corners are round on all four sides. The section list and the title bar painted square over
   three of them.
 - Typing in a window field no longer goes to the shell when something changes elsewhere. A tab another client or an

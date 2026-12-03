@@ -427,6 +427,7 @@ impl MainWindow {
                 usize::from(agent)
             };
             let switcher = Switcher {
+                narrow: false,
                 group: Group::horizontal("command-mode"),
                 segments: &segments,
                 selected,

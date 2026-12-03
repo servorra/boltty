@@ -174,6 +174,8 @@ pub struct Control {
     /// A list row that stands for a tab (the side column's): its active state is the active tab's pill, and its
     /// trailing close button shows over its right end only under the pointer or the keyboard.
     tab_row: bool,
+    /// A segment of a switcher in a narrow column: padded by `SPACE_6` at its sides instead of `SPACE_8`.
+    narrow: bool,
     /// Something before the label, inside the control: a top tab's state dot.
     leading: Option<AnyElement>,
     /// A field's text as typed, for the record.
@@ -213,6 +215,7 @@ impl Control {
             inside: None,
             height: None,
             tab_row: false,
+            narrow: false,
             leading: None,
             field_text: None,
             slider: None,
@@ -253,6 +256,13 @@ impl Control {
     #[must_use]
     pub fn tab_row(mut self) -> Self {
         self.tab_row = true;
+        self
+    }
+
+    /// A segment padded for a switcher in a narrow column.
+    #[must_use]
+    pub fn narrow(mut self) -> Self {
+        self.narrow = true;
         self
     }
 
@@ -1076,6 +1086,8 @@ impl Kit {
             // A tab row's own lines carry their padding: folded, its icon is centred in a rail narrower than that.
             .px(px(if kind.is_icon_only() || control.tab_row {
                 0.0
+            } else if control.narrow {
+                t::SPACE_6
             } else {
                 t::SPACE_8
             }));
@@ -1244,6 +1256,8 @@ pub struct Switcher<'a> {
     pub segments: &'a [(u32, &'a str)],
     pub selected: usize,
     pub choose: Choose,
+    /// The switcher stands in a narrow column, so its segments are padded less (`Control::narrow`).
+    pub narrow: bool,
 }
 
 /// What choosing a segment does, given its index.
@@ -1270,7 +1284,11 @@ impl Kit {
             .bg(paint(self.colors.muted, t::SWITCHER_FILL_OPACITY));
         for (index, (id, label)) in switcher.segments.iter().enumerate() {
             let choose = Rc::clone(&switcher.choose);
-            let segment = Control::new(Kind::Segment, *id, (*label).to_owned())
+            let mut segment = Control::new(Kind::Segment, *id, (*label).to_owned());
+            if switcher.narrow {
+                segment = segment.narrow();
+            }
+            let segment = segment
                 .checked(index == switcher.selected)
                 .group(switcher.group)
                 .on_click(move |window, cx| choose(index, window, cx));

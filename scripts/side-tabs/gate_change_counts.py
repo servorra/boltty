@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gates D1 to D16: a pane's uncommitted changes (mockups/pane-diff-and-rename.html, "Rules: a pane's changes"; Y113 A).
+"""Gates D1 to D18: a pane's uncommitted changes (mockups/pane-diff-and-rename.html, "Rules: a pane's changes"; Y113 A).
 
 Usage: gate_change_counts.py [--app PATH] [--only D1,D2,...] [--fault NAME] [--keep]
 
@@ -83,12 +83,23 @@ Expected results, fixed before the run (a count shows within 3 s of a change on 
                  2,097,152 lines reads "+2097k" within 15 s; while it is read every key typed into another tab draws
                  a frame within 0.5 s, and the window's RSS grows less than 64 MiB.
 
+  D17 rows       the Changes tool's rows, light and dark, with README.md, src/limits.rs and tests/routes.rs changed:
+                 every change-file box is 40 high (the mockup's .cf), no two overlap, and every row keeps its text to
+                 itself: no text pixel in its top or bottom 2 px or in the gap to the next row, and a row with a
+                 folder line has text in both its upper and its lower half.
+  D18 tool tabs  the tools switcher, light and dark: its tray (2 px round the segments) lies inside the tools panel
+                 with at least 8 px free on each side (the mockup's .tools-foot), centred within 2 px; each label is
+                 whole, with at least 6 px of its segment free on each side of its text. (The mockup pads a segment
+                 by 8 in a 260 panel; in the rulebook's 236 column four such segments do not fit, so 6 is the floor.)
+
 Prints one "PASS Dn name" or "FAIL Dn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (BOLTTY_CONTROL_FAULT), each must fail exactly its check:
   untracked-uncounted D1  worktree-shares-count D2  pane-rows-always D3  status-no-changes D4  count-cut D5
   no-watch D6             read-every-change D7      read-hidden-trees D7  blank-while-reading D8
   list-not-following-focus D9  band-enter-reverts D10  revert-writes-disk D11  counts-ignore-setting D12
   broken-keeps-old-count D13   raw-file-names D14      run-repo-programs D15   read-on-draw-thread D16
+  change-rows-short D17 (the rows keep 28 px, their two lines running into the next)
+  tool-tabs-wide D18 (the switcher is wider than the panel allows)
 """
 
 import hashlib
@@ -100,6 +111,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+import numpy as np
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -174,6 +187,8 @@ NAMES = {
             "names",
             "hostile",
             "huge",
+            "rows",
+            "tool-tabs",
         ],
         start=1,
     )
@@ -196,6 +211,8 @@ FAULTS = {
     "raw-file-names": "D14",
     "run-repo-programs": "D15",
     "read-on-draw-thread": "D16",
+    "change-rows-short": "D17",
+    "tool-tabs-wide": "D18",
 }
 results = {}
 
@@ -1331,6 +1348,103 @@ def d12():
     check("D12", not wrong, "; ".join(wrong))
 
 
+# ---------------------------------------------------------------- D17, D18: the tool's rows and tabs
+
+CHANGE_ROW = 40
+TOOL_TABS = ["Files", "Changes", "Recent", "Agents"]
+INK = 30  # grey levels between a text pixel and its ground
+
+
+def make_nested(hih):
+    names = ("README.md", "src/limits.rs", "tests/routes.rs")
+    repo = committed(hih / "nested", dict.fromkeys(names, "a\n"))
+    for name in names:
+        save(repo / name, "b\n")
+
+
+def ink_rows(image, box):
+    """The y positions, from the box's top, of the pixel rows of `box` that hold anything but their ground."""
+    x, y, w, h = box
+    crop = image[y : y + h, x : x + w]
+    ground = np.median(crop[:, :4], axis=1, keepdims=True)
+    return np.nonzero((np.abs(crop - ground) > INK).any(axis=1))[0]
+
+
+def change_rows(s, image, theme):
+    wrong = []
+    rows = s.files()
+    if len(rows) != 3:
+        return [f"{theme}: {len(rows)} rows, want 3"]
+    for number, row in enumerate(rows):
+        x, y, w, h = row["box"]
+        path = row.get("path")
+        if h != CHANGE_ROW:
+            wrong.append(f"{theme} {path}: row {h} high, want {CHANGE_ROW}")
+        if number + 1 < len(rows):
+            below = rows[number + 1]["box"][1]
+            if below < y + h:
+                wrong.append(f"{theme} {path}: the next row starts {y + h - below} px inside it")
+            elif len(ink_rows(image, [x, y + h, w, below - y - h])) if below > y + h else False:
+                wrong.append(f"{theme} {path}: text in the gap below it")
+        found = ink_rows(image, row["box"])
+        if any(line < 2 or line >= h - 2 for line in found):
+            wrong.append(f"{theme} {path}: text reaches the row's edge (text rows {found.min()} to {found.max()} of {h})")
+        if "/" in path and not (any(found < h * 0.4) and any(found > h * 0.6)):
+            wrong.append(f"{theme} {path}: not two lines of text inside the row")
+    return wrong
+
+
+def tool_tabs(s, image, theme):
+    wrong = []
+    segments = sorted(s.segments(), key=lambda c: c["box"][0])
+    labels = [c.get("label") for c in segments]
+    if labels != TOOL_TABS:
+        return [f"{theme}: tools switcher {labels}"]
+    left, _, width, _ = s.win.landmark_box("tools-panel")
+    start = segments[0]["box"][0] - 2
+    end = segments[-1]["box"][0] + segments[-1]["box"][2] + 2
+    before, after = start - left, left + width - end
+    if before < 8 or after < 8:
+        wrong.append(f"{theme}: the switcher keeps {before} px left and {after} px right of the panel, want 8 or more")
+    elif abs(before - after) > 2:
+        wrong.append(f"{theme}: the switcher is off centre ({before} px left, {after} px right)")
+    for control in segments:
+        x, y, w, h = control["box"]
+        crop = image[y + 3 : y + h - 3, x + 1 : x + w - 1]
+        ground = np.median(crop[:, :2])
+        columns = np.nonzero((np.abs(crop - ground) > INK).any(axis=0))[0]
+        if not len(columns):
+            wrong.append(f"{theme} {control['label']}: no text")
+            continue
+        free = (int(columns.min()) + 1, w - 2 - int(columns.max()))
+        if min(free) < 6:
+            wrong.append(f"{theme} {control['label']}: text {free[0]} px and {free[1]} px from its segment's sides")
+    return wrong
+
+
+def d17_d18():
+    wrong = {"D17": [], "D18": []}
+    for theme in ("light", "dark"):
+
+        def look(s, numbers, theme=theme):
+            s.tabs(["nested"])
+            s.tool("Changes")
+            if not wait(lambda: len(s.files()) == 3, SEEN + 1):
+                wrong["D17"].append(f"{theme}: Changes lists {len(s.files())} files, want 3")
+            s.win.away()
+            time.sleep(1.0)
+            image = np.asarray(s.win.shot("tool"))[:, :, :3].astype(float).mean(axis=2)
+            if "D17" in numbers:
+                wrong["D17"] += change_rows(s, image, theme)
+            if "D18" in numbers:
+                wrong["D18"] += tool_tabs(s, image, theme)
+
+        with_counts(["D17", "D18"], make_nested, look, {"theme": theme})
+    for number in ("D17", "D18"):
+        if number in chosen():
+            check(number, not wrong[number], "; ".join(wrong[number][:8]))
+
+
 def main():
     if FAULT and FAULT not in FAULTS:
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
@@ -1349,6 +1463,8 @@ def main():
         shutil.rmtree(marker.parent, ignore_errors=True)
     if "D12" in chosen():
         d12()
+    if {"D17", "D18"} & set(chosen()):
+        d17_d18()
     for number in chosen():
         check(number, False, "not run")
     passed = all(results.get(n) for n in chosen())

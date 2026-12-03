@@ -228,6 +228,8 @@ pub enum Faults {
     ProgramKeysHeld,
     ChipsOverflow,
     ChipsStub,
+    ChangeRowsShort,
+    ToolTabsWide,
     StickyWrongBlock,
     MetaOverflow,
     SettingsMoves,
@@ -791,6 +793,8 @@ impl Faults {
             "program-keys-held" => Self::ProgramKeysHeld,
             "chips-overflow" => Self::ChipsOverflow,
             "chips-stub" => Self::ChipsStub,
+            "change-rows-short" => Self::ChangeRowsShort,
+            "tool-tabs-wide" => Self::ToolTabsWide,
             "sticky-wrong-block" => Self::StickyWrongBlock,
             "meta-overflow" => Self::MetaOverflow,
             "settings-moves" => Self::SettingsMoves,
@@ -1811,6 +1815,16 @@ impl Faults {
     /// The command input's fact chips shrink together into stubs when the room is short.
     pub fn chips_stub(self) -> bool {
         self == Self::ChipsStub
+    }
+
+    /// The Changes tool's rows as low as a one-line row, their two lines running into the next.
+    pub fn change_rows_short(self) -> bool {
+        self == Self::ChangeRowsShort
+    }
+
+    /// The tools switcher with the usual segment padding, wider than its panel allows.
+    pub fn tool_tabs_wide(self) -> bool {
+        self == Self::ToolTabsWide
     }
 
     /// The sticky line naming the oldest block whose command row is off the top, not the one whose output shows.

@@ -198,6 +198,35 @@ impl MainWindow {
         };
         let focused = handle.is_focused(window);
         let this = cx.entity();
+        let names = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(name.clone()),
+            )
+            // A file at the top of the tree has no folder line, so its name sits in the row's middle.
+            .children((!folder.is_empty()).then(|| {
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(paint(self.colors.muted_foreground, 1.0))
+                    .text_size(px(t::TEXT_STATUS))
+                    .child(folder.clone())
+            }));
+        let height = if self.kit.record().faults().change_rows_short() {
+            t::SIDE_PANE_ROW_HEIGHT
+        } else {
+            t::CHANGE_ROW_HEIGHT
+        };
         let content = div()
             .flex()
             .items_center()
@@ -206,21 +235,7 @@ impl MainWindow {
             .px(px(t::SPACE_8))
             .text_size(px(t::TEXT_TREE))
             .child(div().flex_none().w(px(t::SPACE_12)).child(letter(file.status)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(name.clone())
-                    .child(
-                        div()
-                            .text_color(paint(self.colors.muted_foreground, 1.0))
-                            .text_size(px(t::TEXT_STATUS))
-                            .child(folder.clone()),
-                    ),
-            )
+            .child(names)
             .child(
                 div()
                     .flex_none()
@@ -230,7 +245,7 @@ impl MainWindow {
         let control = Control::new(Kind::ListRow, id, shown_path.clone())
             .group(FILES)
             .focus(handle)
-            .height(t::SIDE_PANE_ROW_HEIGHT)
+            .height(height)
             .content(content)
             .on_click(move |window, cx| {
                 this.update(cx, |this, cx| this.open_change_at(place, window, cx));

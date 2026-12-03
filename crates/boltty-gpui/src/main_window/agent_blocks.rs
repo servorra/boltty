@@ -55,6 +55,7 @@ impl MainWindow {
         let muted = paint(self.colors.muted_foreground, 1.0);
         let place = self.pane_place(id).map(super::side_tabs::escape);
         let switcher = Switcher {
+            narrow: false,
             group: STRIP_GROUP,
             segments: &[(ids + BLOCKS_ID, "Blocks"), (ids + TERMINAL_ID, "Terminal")],
             selected: usize::from(side == Side::Terminal),

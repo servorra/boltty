@@ -571,6 +571,8 @@ impl MainWindow {
             .map(|(index, tool)| (SEGMENT_IDS + index as u32, tool.label()))
             .collect();
         let switcher = Switcher {
+            // Four labels fit the column only with the narrow padding.
+            narrow: !self.kit.record().faults().tool_tabs_wide(),
             group: Group::horizontal("tools"),
             segments: &labels,
             selected: offered.iter().position(|tool| *tool == shown).unwrap_or(0),
@@ -640,7 +642,9 @@ impl MainWindow {
                 )
                 .child(
                     div()
+                        .flex()
                         .flex_none()
+                        .justify_center()
                         .child(self.kit.segmented(SCREEN, &switcher, window, cx)),
                 )
                 .into_any_element(),

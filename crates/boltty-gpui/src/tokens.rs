@@ -206,6 +206,8 @@ pub const SIDE_TREE_CHEVRON: f32 = 12.0;
 pub const SIDE_TREE_TAB_INDENT: f32 = 24.0;
 /// A pane row (.pane-row height 28).
 pub const SIDE_PANE_ROW_HEIGHT: f32 = 28.0;
+/// A row of the Changes tool: a file's name over its folder.
+pub const CHANGE_ROW_HEIGHT: f32 = 40.0;
 /// A pane row's room on its left for the line from its tab (.pane-row padding-left 52).
 pub const SIDE_PANE_INDENT: f32 = 52.0;
 /// A pane row's icon (.ico.xs 16 px, radius 5).
