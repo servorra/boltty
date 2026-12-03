@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::project::project_of;
+use crate::project::worktree_of;
 
 /// Why a relative link cannot be followed: the pane's folder is not known.
 pub const UNKNOWN_DIRECTORY: &str = "unknown directory";
@@ -88,7 +88,7 @@ pub fn resolve(
 /// when it is in none. Both are compared after links are followed, so a link inside the project to a folder beside
 /// it counts as outside.
 pub fn outside(file: &Path, cwd: &Path) -> bool {
-    let root = project_of(cwd)
+    let root = worktree_of(cwd)
         .or_else(|| cwd.canonicalize().ok())
         .unwrap_or_else(|| cwd.to_path_buf());
     let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());

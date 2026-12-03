@@ -78,6 +78,7 @@ mod tab_switcher;
 #[cfg(feature = "test-popover")]
 mod test_popover;
 mod tools;
+mod worktree_tabs;
 
 use crate::{
     clipboard_bridge::{self, ClipboardBridge},
@@ -189,6 +190,8 @@ pub struct WindowSetup {
     pub compose: crate::pane::ComposeSettings,
     /// The config's `close_without_asking`: programs whose end loses nothing.
     pub close_without_asking: Vec<String>,
+    /// The config's `worktree_folder`: where a new worktree's folder goes.
+    pub worktree_folder: String,
     /// What the status line says at start: a replaced terminal font, ignored config keys.
     pub start_notice: Option<String>,
     /// Panes the window's first tab opens with: 2 splits it down once the window has drawn (a new window, the
@@ -257,6 +260,10 @@ pub struct MainWindow {
     help: help_panel::HelpPanel,
     /// The history panel's state (Ctrl+R), kept while the window is open: its scope and switches survive closing it.
     history: history_panel::HistoryPanel,
+    /// The worktree menu, dialog, list and Remove question.
+    worktrees: worktree_tabs::WorktreeTabs,
+    /// The config's `worktree_folder` template.
+    worktree_template: String,
     palette: Palette,
     text: TextSettings,
     trace: SharedTrace,
@@ -551,6 +558,8 @@ impl MainWindow {
         let mut this = Self {
             client: setup.client,
             history: history_panel::HistoryPanel::default(),
+            worktrees: worktree_tabs::WorktreeTabs::default(),
+            worktree_template: setup.worktree_folder.clone(),
             palette: setup.palette,
             text: setup.text,
             trace: setup.trace,
@@ -1154,6 +1163,12 @@ impl MainWindow {
 
     /// Closes terminals on the server, which takes them out of the workspace.
     fn close_terminals(&mut self, ids: &[String]) -> Result<(), String> {
+        // Closing never touches a worktree's folder (Y126 A); the planted fault removes it.
+        if self.kit.record().faults().close_removes_worktree() {
+            for id in ids {
+                self.remove_worktree_of_pane(id);
+            }
+        }
         for id in ids {
             self.client
                 .request("close_tab", &json!({"tab_id": id}), true)
@@ -1471,9 +1486,10 @@ impl MainWindow {
         let new_tab = Control::new(Kind::IconButton, NEW_TAB_ID, "New tab")
             .icon(Icon::Plus)
             .on_click(move |window, cx| {
-                adder.update(cx, |this, cx| this.act(window, cx, Self::new_tab));
+                adder.update(cx, |this, cx| this.new_tab_clicked(window, cx));
             });
         bar.child(self.kit.build(SCREEN, new_tab, window, cx))
+            .child(self.plus_arrow(worktree_tabs::ARROW_ID, window, cx))
             .child(div().flex_1())
             .child(self.search_box(window, cx))
             .children(self.help_button(window, cx))
@@ -1969,14 +1985,14 @@ fn read_status(
             )
         })
         .collect();
-    // The work tree each pane is in, for the change counts.
+    // The work tree each pane is in, for the change counts: a linked worktree's own, not its project's main folder.
     let trees = focuses
         .iter()
         .chain(splits)
         .chain(inputs)
         .filter_map(|id| {
             let cwd = infos.get(id)?["cwd"].as_str()?;
-            Some((id.clone(), boltty_state::project::project_of(std::path::Path::new(cwd))?))
+            Some((id.clone(), boltty_state::project::worktree_of(std::path::Path::new(cwd))?))
         })
         .collect();
     // Each tab's automatic title: its focused pane's own title (OSC 0 or 2), or else its folder's name.

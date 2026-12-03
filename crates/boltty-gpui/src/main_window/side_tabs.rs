@@ -195,10 +195,12 @@ pub(super) struct PaneLook {
     sub: String,
     /// Whether `sub` is a branch.
     branch: bool,
-    /// The project the folder is in (its work tree's canonical top folder); None outside any.
+    /// The project the folder is in (its repository's main folder, also for a worktree's folder); None outside any.
     project: Option<PathBuf>,
     /// The project's own branch (its top folder's), escaped: what the project's header stands for.
     project_branch: Option<String>,
+    /// The folder is in a linked worktree of its project's repository, not in the main folder.
+    worktree: bool,
     /// The foreground program, when the server could tell.
     program: Option<String>,
     /// The foreground program is the pane's shell (or unknown).
@@ -327,6 +329,8 @@ pub(super) fn read_pane_look(
         .as_deref()
         .and_then(pane_input::git_branch)
         .map(|branch| escape(&branch));
+    let worktree = project.is_some()
+        && boltty_state::project::worktree_of(Path::new(cwd)).is_some_and(|top| Some(&top) != project.as_ref());
     let program = info["program"].as_str().map(str::to_owned);
     let shell_name = info["exe"]
         .as_str()
@@ -346,6 +350,7 @@ pub(super) fn read_pane_look(
         branch: branch.is_some(),
         project,
         project_branch,
+        worktree,
         program,
         at_shell,
         exited: input
@@ -503,6 +508,8 @@ struct Row {
     changes: String,
     sub: String,
     branch: bool,
+    /// The tab is in a linked worktree of its project's repository.
+    worktree: bool,
     /// The label of the row's project group, `Other` outside any project; None with tab_groups none.
     group: Option<String>,
     mark: String,
@@ -564,6 +571,8 @@ fn row_fields(row: &Row) -> Map<String, Value> {
     fields.insert("state_label".into(), json!(row.state.label()));
     fields.insert("unread".into(), json!(row.unread));
     fields.insert("group".into(), json!(row.group));
+    fields.insert("worktree".into(), json!(row.worktree));
+    fields.insert("branch_drawn".into(), json!(row.branch.then(|| row.sub.clone())));
     fields
 }
 
@@ -1020,6 +1029,7 @@ impl MainWindow {
                     }),
                     sub: if auto_sub { auto_title } else { look.sub.clone() },
                     branch: look.branch,
+                    worktree: look.worktree,
                     mark,
                     agent,
                     state: self.tab_state(index, cx),
@@ -1336,6 +1346,13 @@ impl MainWindow {
         );
         fields.insert("needs_you".into(), json!(needs_you));
         fields.insert("count".into(), json!(count));
+        // The main folder's branch (a worktree's tabs show their own).
+        let branch = section
+            .key
+            .as_deref()
+            .and_then(pane_input::git_branch)
+            .map(|branch| escape(&branch));
+        fields.insert("branch".into(), json!(branch));
         let record = self.kit.record();
         record.set_landmark_fields("side-tab-group", index, fields);
         let chevron = div()
@@ -1663,8 +1680,9 @@ impl MainWindow {
         let new_tab = Control::new(Kind::IconButton, NEW_TAB_ID, "New tab")
             .icon(Icon::Plus)
             .on_click(move |window, cx| {
-                this.update(cx, |this, cx| this.act(window, cx, Self::new_tab));
+                this.update(cx, |this, cx| this.new_tab_clicked(window, cx));
             });
+        let arrow = self.plus_arrow(super::worktree_tabs::SIDE_ARROW_ID, window, cx);
         let mut head = div().flex().flex_none().items_center().gap(px(t::SPACE_4));
         if self.side_folded() {
             head = head.justify_center();
@@ -1706,10 +1724,11 @@ impl MainWindow {
                 .icon(Icon::Search)
                 .focus(self.side.field.clone())
                 .height(t::SIDE_FILTER_HEIGHT)
+                // Room for the buttons beside it: new tab, the arrow beside it, and the line style picker when grouped.
                 .width(
                     inner
                         - (t::SPACE_4 + t::ICON_BUTTON_HEIGHT_BAR)
-                            * if self.grouped() { 2.0 } else { 1.0 },
+                            * if self.grouped() { 3.0 } else { 2.0 },
                 )
                 .field_text(filter)
                 .content(line);
@@ -1734,6 +1753,7 @@ impl MainWindow {
             }
         }
         head.child(self.kit.build(SCREEN, new_tab, window, cx))
+            .child(arrow)
             .into_any_element()
     }
 
@@ -2386,6 +2406,7 @@ mod tests {
             changes: String::new(),
             sub: String::new(),
             branch: false,
+            worktree: false,
             group: Some(group.into()),
             mark: SHELL_MARK.into(),
             agent: false,

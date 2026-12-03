@@ -36,6 +36,10 @@ pub enum Command {
     ResumeAgents,
     /// Open the history panel over the pane the palette opened over, whatever its shell binds Ctrl+R to.
     SearchHistory,
+    /// The New worktree dialog, with the shell (false) or the first agent (true) chosen.
+    NewWorktree(bool),
+    /// The repository's worktrees.
+    Worktrees,
 }
 
 /// One row of the palette.
@@ -126,12 +130,25 @@ fn commands(context: &Context) -> Vec<Entry> {
             keys: Some("Ctrl+R".to_owned()),
             command: Command::SearchHistory,
         },
+        Entry { label: "New worktree tab".to_owned(), keys: None, command: Command::NewWorktree(false) },
+        Entry { label: "Worktrees".to_owned(), keys: None, command: Command::Worktrees },
         Entry {
             label: "About Boltty".to_owned(),
             keys: None,
             command: Command::About,
         },
     ];
+    // Starting an agent in a new worktree is an agent command: none with AI features off.
+    if !context.post_ai {
+        out.insert(
+            out.len() - 2,
+            Entry {
+                label: "Start an agent in a new worktree".to_owned(),
+                keys: None,
+                command: Command::NewWorktree(true),
+            },
+        );
+    }
     for &(action, label, agent) in SHORTCUT_COMMANDS {
         if !(agent && context.post_ai) {
             out.push(entry(label, action, Command::Action(action)));
@@ -280,6 +297,9 @@ mod tests {
                 "Switch to side tabs",
                 "Settings",
                 "Search history",
+                "New worktree tab",
+                "Start an agent in a new worktree",
+                "Worktrees",
                 "About Boltty",
                 "Next session",
                 "Rename tab",
@@ -336,8 +356,9 @@ mod tests {
 
     #[test]
     fn word_starts_come_before_letters_inside_and_ties_keep_the_list_order() {
-        // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "tab" (Rename tab), "to"/"the", "text" and "to" start words;
-        // "split", "settings", "history", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent" and
+        // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "tab" (New worktree tab), "tab" (Rename tab),
+        // "to"/"the", "text" and "to" start words;
+        // "split", "settings", "history", "start", "worktrees", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent" and
         // "stop" only hold one.
         assert_eq!(
             labels(&two_tabs(), "t"),
@@ -345,6 +366,7 @@ mod tests {
                 "New tab",
                 "Show or hide the tools panel",
                 "Switch to side tabs",
+                "New worktree tab",
                 "Rename tab",
                 "Pane to the left",
                 "Pane to the right",
@@ -355,6 +377,8 @@ mod tests {
                 "Split down",
                 "Settings",
                 "Search history",
+                "Start an agent in a new worktree",
+                "Worktrees",
                 "About Boltty",
                 "Next session",
                 "Switch project",
@@ -368,12 +392,15 @@ mod tests {
                 "Run \u{201c}t\u{201d} in boltty \u{b7} pane 1"
             ]
         );
-        // "ne": "New tab" and "Next session" start with it; "pane" and "panel" only hold it.
+        // "ne": "New tab", "New worktree tab" and "Next session" start with it, "new" in "Start an agent in a new
+        // worktree" starts a word; "pane" and "panel" only hold it.
         assert_eq!(
             labels(&two_tabs(), "NE"),
             [
                 "New tab",
+                "New worktree tab",
                 "Next session",
+                "Start an agent in a new worktree",
                 "Close pane",
                 "Show or hide the tools panel",
                 "Pane to the left",
@@ -420,10 +447,11 @@ mod tests {
             pane: None,
             ..two_tabs()
         };
-        assert_eq!(labels(&context, "tab"), ["New tab", "Switch to side tabs", "Rename tab"]);
+        assert_eq!(labels(&context, "tab"), ["New tab", "Switch to side tabs", "New worktree tab", "Rename tab"]);
         assert_eq!(
             labels(&context, "agent"),
             [
+                "Start an agent in a new worktree",
                 "Start an agent",
                 "Pane agent access",
                 "Stop agents",
@@ -478,6 +506,9 @@ mod tests {
                 None,
                 Some("Ctrl+,"),
                 Some("Ctrl+R"),
+                None,
+                None,
+                None,
                 None,
                 Some("Ctrl+Tab"),
                 Some("Ctrl+Shift+R"),

@@ -130,6 +130,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- A git worktree per tab: the arrow beside "New tab" opens "New worktree tab…", which fills in a branch and a folder
+  beside the repository, shows the `git worktree add` command and runs it in the new tab's own shell, optionally
+  starting an agent there. A repository's worktrees group under one header in the side tabs, and "Worktrees of …"
+  lists them with their changes and a guarded Remove that names the ignored files it would delete. Closing a tab
+  never touches its folder, and Boltty never deletes a branch or forces a removal.
 - A side tab shows the lines added and removed in its git work tree, the command input adds the file count, and a
   Changes tool beside Files lists the changed files and opens each as a review against the last commit (F7 steps
   through the places; Revert changes only the buffer). Boltty never runs git or a program the repository set up.

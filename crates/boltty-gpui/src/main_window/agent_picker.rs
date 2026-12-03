@@ -121,6 +121,11 @@ impl MainWindow {
             .map(|tool| tool.name.clone())
     }
 
+    /// The config's agent tools.
+    pub(super) fn agent_tools_list(&self) -> &[AgentTool] {
+        &self.agent_tools.tools
+    }
+
     /// How many agent tools the config has.
     pub(super) fn agent_tool_count(&self) -> usize {
         self.agent_tools.tools.len()
@@ -229,6 +234,12 @@ impl MainWindow {
         let Some(choice) = self.agent_tools.picker.pick(row) else {
             return;
         };
+        if self.worktrees.picker_switch {
+            let index = self.agent_tools.tools.iter().position(|tool| tool.name == choice.name);
+            self.close_popover(window, cx);
+            self.worktree_entry(0, index, window, cx);
+            return;
+        }
         // The configured tool itself, so a tool with acp_command starts in Blocks.
         let tool = self
             .agent_tools
@@ -468,6 +479,9 @@ impl MainWindow {
         rows: usize,
         cols: usize,
     ) -> Result<String, String> {
+        if let Some(cwd) = self.worktrees.spawn_cwd.clone() {
+            return boltty::window_tools::new_terminal_with(&self.client, focused, Some(&cwd), false, rows, cols);
+        }
         let Some(tool) = &self.agent_tools.pending else {
             return boltty::window_tools::new_terminal(&self.client, focused, rows, cols);
         };
@@ -596,6 +610,16 @@ impl MainWindow {
                 "{opens_in} (\u{2190} \u{2192}) \u{b7} {} \u{b7} Agent access: {access}",
                 self.agent_tools.folder
             ));
+        // "New git worktree": Enter then opens the New worktree dialog with the selected tool, instead of starting it.
+        let switcher = cx.entity();
+        let worktree = Control::new(Kind::Switch, 900, "New git worktree")
+            .checked(self.worktrees.picker_switch)
+            .on_click(move |_, cx| {
+                switcher.update(cx, |this, cx| {
+                    this.worktrees.picker_switch = !this.worktrees.picker_switch;
+                    cx.notify();
+                })
+            });
         let content = div()
             .flex()
             .flex_col()
@@ -603,6 +627,14 @@ impl MainWindow {
             .font_family(interface_font())
             .child(input)
             .child(rows)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px(px(t::SPACE_12))
+                    .py(px(t::SPACE_4))
+                    .child(self.kit.build(SCREEN_NAME, worktree, window, cx)),
+            )
             .child(footer);
         let keys = cx.entity();
         let closer = cx.entity();

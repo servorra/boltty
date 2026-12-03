@@ -82,5 +82,22 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             &json!(ctrl_r),
         )
         .in_group("History search"),
+        Row::field(
+            "worktree_folder",
+            "Worktree folder",
+            "Where a new worktree goes: {repository} is the repository's folder, {branch} the branch.",
+            config.worktree_folder.clone(),
+            folder_template,
+        )
+        .in_group("Worktrees"),
     ]
+}
+
+/// A Worktree folder value as typed: it must hold {branch}, so two worktrees never share a folder.
+fn folder_template(text: &str) -> Result<serde_json::Value, String> {
+    let text = text.trim();
+    if text.is_empty() || !text.contains("{branch}") || text.chars().any(char::is_control) {
+        return Err("A folder holding {branch}, such as {repository}.worktrees/{branch}".into());
+    }
+    Ok(json!(text))
 }

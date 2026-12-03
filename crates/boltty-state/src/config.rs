@@ -69,6 +69,9 @@ pub struct Config {
     pub command_input: CommandInput,
     /// What Ctrl+R does in the command input at a shell prompt.
     pub history_ctrl_r: HistoryCtrlR,
+    /// Where a new worktree's folder goes: `{repository}` is the repository's main folder, `{branch}` the branch with
+    /// "/" made "-".
+    pub worktree_folder: String,
     /// Quiet hairlines between commands, or the older cards.
     pub block_style: BlockStyle,
     /// Programs, beyond Boltty's own list, whose raw-mode reads the command input treats as a line editor's (a REPL
@@ -413,6 +416,7 @@ impl Default for Config {
             tools: TOOLS.iter().map(|t| t.0).collect(),
             command_input: CommandInput::Editor,
             history_ctrl_r: HistoryCtrlR::PanelUnlessBound,
+            worktree_folder: "{repository}.worktrees/{branch}".into(),
             block_style: BlockStyle::Quiet,
             line_input_programs: Vec::new(),
             status_line: true,
@@ -830,6 +834,13 @@ impl Config {
                     }
                     config.tools = TOOLS.iter().map(|t| t.0).filter(|t| chosen.contains(t)).collect();
                 }
+                "worktree_folder" => {
+                    let template = value.as_str().ok_or("worktree_folder must be a folder template")?;
+                    if template.trim().is_empty() || template.chars().any(char::is_control) || !template.contains("{branch}") {
+                        return Err("worktree_folder must be a folder holding {branch}, such as {repository}.worktrees/{branch}".into());
+                    }
+                    config.worktree_folder = template.to_owned();
+                }
                 "history_ctrl_r" => {
                     config.history_ctrl_r = match value.as_str() {
                         Some("panel_unless_bound") => HistoryCtrlR::PanelUnlessBound,
@@ -1154,6 +1165,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("ask_before_closing", Bool(true), Free),
         setting("history_ctrl_r", Text("panel_unless_bound"), Choices(&["panel_unless_bound", "panel", "shell"])),
         setting("close_without_asking", List(CLOSE_WITHOUT_ASKING), Free),
+        setting("worktree_folder", Text("{repository}.worktrees/{branch}"), Free),
         setting("terminal_colors", Unset, Free),
         // Editor
         setting("compose_spell_check", Bool(true), Free),

@@ -1568,6 +1568,19 @@ fn reap_adopted() {
     }
 }
 
+/// The processes of this user whose current folder is `folder` or below it (from /proc/<pid>/cwd), as the worktree
+/// list asks before it lets a folder be removed. Processes it may not read are left out.
+pub fn processes_in(folder: &Path) -> Vec<i32> {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|pid| fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|cwd| cwd.starts_with(folder)))
+        .collect()
+}
+
 /// Kernel-proven owner provenance. A token alone is never owner authority.
 /// Unknown, changing or excessively deep ancestry is deliberately ineligible.
 pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {

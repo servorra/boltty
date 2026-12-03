@@ -63,6 +63,7 @@ impl MainWindow {
     ) -> Option<AnyElement> {
         self.find_bar_frame(cx);
         self.history_panel_frame();
+        self.worktree_screens_frame();
         let screen = self.popover.screen()?;
         #[cfg(feature = "test-popover")]
         if super::test_popover::owns(screen) {
@@ -103,6 +104,18 @@ impl MainWindow {
         }
         if screen == super::project_switcher::SCREEN_NAME {
             return self.project_switcher(window, cx);
+        }
+        if screen == super::worktree_tabs::MENU_SCREEN {
+            return self.plus_menu(window, cx);
+        }
+        if screen == super::worktree_tabs::DIALOG_SCREEN {
+            return self.worktree_dialog(window, cx);
+        }
+        if screen == super::worktree_tabs::LIST_SCREEN {
+            return self.worktree_list(window, cx);
+        }
+        if screen == super::worktree_tabs::REMOVE_SCREEN {
+            return self.worktree_remove(window, cx);
         }
         if screen == super::history_panel::SCREEN {
             return self.history_panel(window, cx);

@@ -95,21 +95,7 @@ pub struct Listing {
 /// main repository's `.git`). A submodule is its own repository. None outside any repository and for a folder that
 /// no longer exists.
 pub fn repository_of(folder: &str) -> Option<String> {
-    let top = crate::project::project_of(std::path::Path::new(folder))?;
-    let git = top.join(".git");
-    if git.is_dir() {
-        return Some(top.display().to_string());
-    }
-    let text = std::fs::read_to_string(&git).ok()?;
-    let linked = top.join(text.trim().strip_prefix("gitdir:")?.trim());
-    let common = std::fs::read_to_string(linked.join("commondir"))
-        .map_or_else(|_| linked.clone(), |common| linked.join(common.trim()))
-        .canonicalize()
-        .ok()?;
-    if common.file_name().is_some_and(|name| name == ".git") {
-        return common.parent().map(|main| main.display().to_string());
-    }
-    Some(top.display().to_string())
+    crate::project::project_of(std::path::Path::new(folder)).map(|main| main.display().to_string())
 }
 
 /// How long ago `at` was at `now` (both Unix ms), as a row shows it: minutes under an hour, hours under a day, then

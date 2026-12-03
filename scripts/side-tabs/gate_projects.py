@@ -8,7 +8,7 @@ Usage: gate_projects.py [--app PATH] [--only J1|J2|...] [--fault NAME] [--keep]
 Windows: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
 side tabs harness (side_window.py) at scale 1, config {tab_style vertical, tab_groups project (J5: none), tools_panel
 on}. In ~/HIH the gate makes git repositories work/app, forks/app and tools (each with README and src/), a worktree
-of tools at wt (`git worktree add ../wt`), and a plain folder plain. Tabs are opened with Ctrl+Shift+T and moved with
+of tools at wt (`git worktree add ../wt`, so it belongs to the project tools), and a plain folder plain. Tabs are opened with Ctrl+Shift+T and moved with
 `cd` typed through the owner API; a tab is focused by setting the workspace's active index (owner workspace_set).
 The core part is crates/boltty-state/tests/project_gate.rs (cargo test, run by this gate; its comment holds the
 contract of boltty_state::project).
@@ -34,17 +34,18 @@ Group order is today's: projects in the order of their first tab, Other last.
 Expected results, fixed before the run (seconds are the longest wait):
   J1 found       core: project_gate.rs. window: tabs 0 (~/HIH), 1 (cd work/app), 2 (cd forks/app), 3 (cd tools),
                  4 (cd wt), 5 (cd plain): within 5 s the side-tab-group projects are exactly ["work/app",
-                 "forks/app", "tools", "wt", "Other"] in that order, one header each.
+                 "forks/app", "tools", "Other"] in that order, one header each: the worktree wt is under
+                 tools (Marc, Y123 A).
   J2 belongs     J1's window, tab 3 focused, its shell in tools/src: within 3 s files-root's text is "~/HIH/tools".
                  Headers clicked where they differ from "tools open, every other project folded" (each within 2 s):
                  the workspace's active index is still 3, every folded header has needs_you 0, and the drawn
-                 side-tab-rows are exactly tab 3's. A click on Other's header: within 2 s Other has folded false,
-                 the drawn rows are exactly tabs 0, 3 and 5, and the active index is still 3 (a header folds in place
+                 side-tab-rows are exactly tabs 3's and 4's. A click on Other's header: within 2 s Other has folded
+                 false, the drawn rows are exactly tabs 0, 3, 4 and 5, and the active index is still 3 (a header folds in place
                  and never switches project). README clicked in Files opens an editor whose editor-tab "README" is
                  drawn. Tab 1 focused: within 3 s files-root is "~/HIH/work/app" and the README tab is not drawn (box
                  [0,0,0,0] or absent). Tab 3 focused again: it is drawn again.
   J3 switch      J1's window plus tab 6 (cd work/app/src): tab 6 focused, then tab 3. Ctrl+Alt+P: within 2 s the
-                 screen project-switcher lists menu-items exactly ["work/app", "forks/app", "tools", "wt", "Other"];
+                 screen project-switcher lists menu-items exactly ["work/app", "forks/app", "tools", "Other"];
                  a click on "work/app" makes the workspace's active index 6 (the project's last-focused tab, not its
                  first) within 2 s, and the switcher button's label is "work/app". Choosing a project in the
                  switcher opens its header (Marc, 2026-11-30, Y110 A): work/app is folded by a click on its header
@@ -66,7 +67,7 @@ gate sets the folds it checks by clicking headers.
   J6 escaped     a repository folder named "esc" + ESC + BEL + U+202E + "-repo", a tab in it: its side-tab-group
                  project and its switcher menu-item label each hold exactly 3 U+FFFD and no character below U+0020.
   J7 follows-cd  J1's window: `cd ~/HIH/tools` in tab 1: within 3 s tab 1's side-tab-row has group "tools" and
-                 side-tab-group tools has terminals 2, and work/app counts only the tabs still in it (tab 6, opened
+                 side-tab-group tools has terminals 3, and work/app counts only the tabs still in it (tab 6, opened
                  by J3; none when J7 runs alone).
 
 Prints one "PASS Jn name" or "FAIL Jn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
@@ -105,7 +106,7 @@ KEEP = "--keep" in ARGS
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR") or REPO / "target")
 TMP = os.environ.get("BOLTTY_GATE_TMP") or os.environ.get("TMPDIR") or "/tmp"
 LOCK = os.environ.get("BOLTTY_BUILD_LOCK") or f"{TMP}/boltty-build.lock"
-GROUPS = ["work/app", "forks/app", "tools", "wt", "Other"]
+GROUPS = ["work/app", "forks/app", "tools", "Other"]
 WEIRD = "esc\x1b\x07\u202e-repo"
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
@@ -312,13 +313,13 @@ def j2(win):
     waiting = {h.get("project"): h.get("needs_you") for h in headers(win) if h.get("folded") and h.get("needs_you")}
     if waiting:
         wrong.append(f"folded headers with tabs that need you: {waiting}, want none")
-    if drawn_rows(win) != [3]:
-        wrong.append(f"drawn rows for tabs {drawn_rows(win)} with only tools open, want [3]")
+    if drawn_rows(win) != [3, 4]:
+        wrong.append(f"drawn rows for tabs {drawn_rows(win)} with only tools open, want [3, 4]")
     why = set_fold(win, "Other", False)
     if why:
         wrong.append(why)
-    elif not wait(lambda: drawn_rows(win) == [0, 3, 5], 2):
-        wrong.append(f"drawn rows for tabs {drawn_rows(win)} with tools and Other open, want [0, 3, 5]")
+    elif not wait(lambda: drawn_rows(win) == [0, 3, 4, 5], 2):
+        wrong.append(f"drawn rows for tabs {drawn_rows(win)} with tools and Other open, want [0, 3, 4, 5]")
     if win.workspace()["active"] != 3:
         wrong.append(f"active tab {win.workspace()['active']} after opening Other's header, want 3")
     row = wait(lambda: next((c for c in win.controls() if c.get("label") == "README" and c.get("kind") == "list-row"
@@ -420,11 +421,11 @@ def j7(win):
     def moved():
         row = win.rows_by_tab().get(1) or {}
         tools = header(win, "tools") or {}
-        return row.get("group") == "tools" and tools.get("terminals") == 2
+        return row.get("group") == "tools" and tools.get("terminals") == 3
 
     if not wait(moved, 3):
         wrong.append(f"tab 1 row {win.rows_by_tab().get(1)}, tools header {header(win, 'tools')}; want group tools, "
-                     "terminals 2")
+                     "terminals 3")
     # work/app keeps only the tabs still in it: tab 6 when J3 ran (it opened one there), else none.
     remaining = 1 if "J3" in chosen() else 0
     work = header(win, "work/app")

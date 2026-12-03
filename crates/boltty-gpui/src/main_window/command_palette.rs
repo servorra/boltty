@@ -58,6 +58,7 @@ fn icon_of(command: &Command) -> Icon {
         Command::About => Icon::Agent,
         Command::ResumeAgents => Icon::Shield,
         Command::SearchHistory => Icon::Search,
+        Command::NewWorktree(_) | Command::Worktrees => Icon::Folder,
         Command::GoToTab(_) | Command::Run(_) => Icon::Terminal,
         Command::Action(action) => match action {
             Action::FindInScrollback => Icon::Search,
@@ -275,6 +276,8 @@ impl MainWindow {
             Command::OpenSettings => self.open_settings_from_palette(window, cx),
             Command::About => self.open_about(window, cx),
             Command::ResumeAgents => self.resume_agents(cx),
+            Command::NewWorktree(agent) => self.worktree_entry(0, agent.then_some(0), window, cx),
+            Command::Worktrees => self.worktree_entry(1, None, window, cx),
             Command::SearchHistory => {
                 if let Some(pane) = pane {
                     let query = self

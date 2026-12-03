@@ -406,6 +406,32 @@ Boltty reads the repository's files itself. It never runs `git` or a program the
 filters, a file system monitor, external diff or text conversion), so a file that a filter would rewrite can show as
 changed here and not in `git status`.
 
+## Worktrees
+
+The arrow beside "New tab" (in the title bar and the side tabs) opens a menu: a plain tab, "New worktree tab…",
+"Start an agent in a new worktree…" and "Worktrees of <repository>…". The palette has the same entries, and the agent
+picker's "New git worktree" switch makes Enter open the dialog with the chosen agent. Outside a repository, or with
+no git on the PATH, the worktree entries are disabled with the reason.
+
+The New worktree dialog is filled from the focused pane: Branch (a new branch; an existing one is checked out; one a
+worktree already has offers "Open that worktree"), From (the focused tree's branch), Folder (from
+`worktree_folder`, editable; a folder that exists is never used), what starts (the shell, or an agent with a task)
+and where (a new tab or a split). Names git refuses, and a name or a task that starts with "-", are refused with the
+reason. The command is shown before it runs and runs in the new tab's own shell after Create, quoted for that shell:
+`git -C <repository> worktree add …`, then `cd` into the folder, then the agent, each only if the one before
+succeeded, so git's hooks, filters and errors show in the pane like any command. Nothing is created while the dialog
+is open; Enter creates and Escape closes.
+
+The list reads the repository's own records each time it opens, so worktrees made or removed with git show as they
+are: each worktree's branch, folder, uncommitted changes and how its commits stand against the main folder's branch,
+with "Open tab" and "Remove…". Remove is held for the main folder, a locked worktree, uncommitted or untracked
+changes, a folder a tab is open in and a folder another program runs in. Its question names the ignored files the
+removal deletes, with their sizes; Keep it has the keyboard, and Enter or Escape keep the folder. "Remove folder"
+looks again first (new work keeps the folder; a changed list of ignored files is shown instead) and then runs
+`git worktree remove` in a new tab of the main folder. Boltty never deletes a branch, never forces a removal, and
+closing a tab never touches its folder. Boltty itself runs no git program for any of this: it reads the repository's
+files.
+
 ## Command blocks
 
 With `block_style` `quiet` (the default), commands that the shell marks with OSC 133 are drawn

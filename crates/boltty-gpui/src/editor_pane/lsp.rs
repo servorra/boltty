@@ -227,7 +227,7 @@ fn root_of(folder: &Path, markers: &[String]) -> PathBuf {
         .ancestors()
         .find(|candidate| markers.iter().any(|marker| candidate.join(marker).exists()))
         .map(Path::to_path_buf)
-        .or_else(|| boltty_state::project::project_of(folder))
+        .or_else(|| boltty_state::project::worktree_of(folder))
         .unwrap_or_else(|| folder.to_path_buf())
 }
 

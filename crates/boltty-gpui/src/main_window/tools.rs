@@ -208,7 +208,7 @@ pub(super) fn read_tools(
                 // Outside any project (Other) the tree is the pane's folder, as with grouping off.
                 let root = query
                     .project_root
-                    .then(|| boltty_state::project::project_of(Path::new(&cwd)))
+                    .then(|| boltty_state::project::worktree_of(Path::new(&cwd)))
                     .flatten()
                     .and_then(|root| root.to_str().map(str::to_owned))
                     .unwrap_or(cwd);

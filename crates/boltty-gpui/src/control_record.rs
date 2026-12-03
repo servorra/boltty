@@ -467,6 +467,35 @@ pub enum Faults {
     AiFeaturesOldLabel,
     AiFeaturesInverted,
     StaleLookFollowed,
+    PlusOpensDialog,
+    DisabledStillOpens,
+    AiOffOffersAgents,
+    ShownDiffersFromRun,
+    MockupNameRule,
+    ListRunsGitStatus,
+    DialogRunsAdd,
+    BolttyRunsWorktreeAdd,
+    UnquotedBranch,
+    UnquotedRepo,
+    PosixQuotingInFish,
+    TaskControlsKept,
+    DashTaskAccepted,
+    BidiRaw,
+    AgentStartsAnyway,
+    ReusesEmptyFolder,
+    FolderCheckedOnce,
+    SplitIgnored,
+    TemplateIgnored,
+    OutsideProcessIgnored,
+    HeldClickable,
+    EnterRemoves,
+    RemoveForces,
+    RemoveDeletesBranch,
+    BolttyRunsRemove,
+    UnquotedRemove,
+    StaleIgnoredList,
+    ListRemembered,
+    CloseRemovesWorktree,
     TaskQuotePosixOnly,
     TaskQuoteEnvShell,
     TaskQuoteUnknownAsPosix,
@@ -998,6 +1027,35 @@ impl Faults {
             "ai-features-old-label" => Self::AiFeaturesOldLabel,
             "ai-features-inverted" => Self::AiFeaturesInverted,
             "stale-look-followed" => Self::StaleLookFollowed,
+            "plus-opens-dialog" => Self::PlusOpensDialog,
+            "disabled-still-opens" => Self::DisabledStillOpens,
+            "ai-off-offers-agents" => Self::AiOffOffersAgents,
+            "shown-differs-from-run" => Self::ShownDiffersFromRun,
+            "mockup-name-rule" => Self::MockupNameRule,
+            "list-runs-git-status" => Self::ListRunsGitStatus,
+            "dialog-runs-add" => Self::DialogRunsAdd,
+            "boltty-runs-worktree-add" => Self::BolttyRunsWorktreeAdd,
+            "unquoted-branch" => Self::UnquotedBranch,
+            "unquoted-repo" => Self::UnquotedRepo,
+            "posix-quoting-in-fish" => Self::PosixQuotingInFish,
+            "task-controls-kept" => Self::TaskControlsKept,
+            "dash-task-accepted" => Self::DashTaskAccepted,
+            "bidi-raw" => Self::BidiRaw,
+            "agent-starts-anyway" => Self::AgentStartsAnyway,
+            "reuses-empty-folder" => Self::ReusesEmptyFolder,
+            "folder-checked-once" => Self::FolderCheckedOnce,
+            "split-ignored" => Self::SplitIgnored,
+            "template-ignored" => Self::TemplateIgnored,
+            "outside-process-ignored" => Self::OutsideProcessIgnored,
+            "held-clickable" => Self::HeldClickable,
+            "enter-removes" => Self::EnterRemoves,
+            "remove-forces" => Self::RemoveForces,
+            "remove-deletes-branch" => Self::RemoveDeletesBranch,
+            "boltty-runs-remove" => Self::BolttyRunsRemove,
+            "unquoted-remove" => Self::UnquotedRemove,
+            "stale-ignored-list" => Self::StaleIgnoredList,
+            "list-remembered" => Self::ListRemembered,
+            "close-removes-worktree" => Self::CloseRemovesWorktree,
             "task-quote-posix-only" => Self::TaskQuotePosixOnly,
             "task-quote-env-shell" => Self::TaskQuoteEnvShell,
             "task-quote-unknown-as-posix" => Self::TaskQuoteUnknownAsPosix,
@@ -2805,6 +2863,151 @@ impl Faults {
     /// quick off and on can leave AI features off.
     pub fn stale_look_followed(self) -> bool {
         self == Self::StaleLookFollowed
+    }
+
+    /// New tab opens the New worktree dialog.
+    pub fn plus_opens_dialog(self) -> bool {
+        self == Self::PlusOpensDialog
+    }
+
+    /// A disabled worktree entry still opens.
+    pub fn disabled_still_opens(self) -> bool {
+        self == Self::DisabledStillOpens
+    }
+
+    /// With AI features off the worktree dialog still offers agents.
+    pub fn ai_off_offers_agents(self) -> bool {
+        self == Self::AiOffOffersAgents
+    }
+
+    /// The worktree command typed differs from the one shown.
+    pub fn shown_differs_from_run(self) -> bool {
+        self == Self::ShownDiffersFromRun
+    }
+
+    /// Branch names are checked by a simpler rule than git's.
+    pub fn mockup_name_rule(self) -> bool {
+        self == Self::MockupNameRule
+    }
+
+    /// The worktree list runs git status in each worktree.
+    pub fn list_runs_git_status(self) -> bool {
+        self == Self::ListRunsGitStatus
+    }
+
+    /// The worktree dialog runs git worktree add while it is open.
+    pub fn dialog_runs_add(self) -> bool {
+        self == Self::DialogRunsAdd
+    }
+
+    /// Boltty runs git worktree add itself, out of sight.
+    pub fn boltty_runs_worktree_add(self) -> bool {
+        self == Self::BolttyRunsWorktreeAdd
+    }
+
+    /// The branch goes on the command line unquoted.
+    pub fn unquoted_branch(self) -> bool {
+        self == Self::UnquotedBranch
+    }
+
+    /// The repository folder goes on the command line unquoted.
+    pub fn unquoted_repo(self) -> bool {
+        self == Self::UnquotedRepo
+    }
+
+    /// Worktree commands are quoted for POSIX shells in fish too.
+    pub fn posix_quoting_in_fish(self) -> bool {
+        self == Self::PosixQuotingInFish
+    }
+
+    /// A worktree task keeps its control characters.
+    pub fn task_controls_kept(self) -> bool {
+        self == Self::TaskControlsKept
+    }
+
+    /// A worktree task that starts with "-" is accepted.
+    pub fn dash_task_accepted(self) -> bool {
+        self == Self::DashTaskAccepted
+    }
+
+    /// Branch names are drawn and recorded with their bidi characters.
+    pub fn bidi_raw(self) -> bool {
+        self == Self::BidiRaw
+    }
+
+    /// The worktree command's parts run one after another whatever git says.
+    pub fn agent_starts_anyway(self) -> bool {
+        self == Self::AgentStartsAnyway
+    }
+
+    /// An empty existing folder is taken for a new worktree.
+    pub fn reuses_empty_folder(self) -> bool {
+        self == Self::ReusesEmptyFolder
+    }
+
+    /// The worktree folder is not looked at again on Create.
+    pub fn folder_checked_once(self) -> bool {
+        self == Self::FolderCheckedOnce
+    }
+
+    /// Split right in the worktree dialog opens a tab.
+    pub fn split_ignored(self) -> bool {
+        self == Self::SplitIgnored
+    }
+
+    /// The worktree_folder setting is ignored.
+    pub fn template_ignored(self) -> bool {
+        self == Self::TemplateIgnored
+    }
+
+    /// Other programs in a worktree's folder do not hold its removal.
+    pub fn outside_process_ignored(self) -> bool {
+        self == Self::OutsideProcessIgnored
+    }
+
+    /// A held Remove still asks.
+    pub fn held_clickable(self) -> bool {
+        self == Self::HeldClickable
+    }
+
+    /// Enter in the Remove question removes.
+    pub fn enter_removes(self) -> bool {
+        self == Self::EnterRemoves
+    }
+
+    /// The worktree removal is forced.
+    pub fn remove_forces(self) -> bool {
+        self == Self::RemoveForces
+    }
+
+    /// The worktree removal also deletes the branch.
+    pub fn remove_deletes_branch(self) -> bool {
+        self == Self::RemoveDeletesBranch
+    }
+
+    /// Boltty runs git worktree remove itself, out of sight.
+    pub fn boltty_runs_remove(self) -> bool {
+        self == Self::BolttyRunsRemove
+    }
+
+    /// The worktree removal's paths go on the command line unquoted.
+    pub fn unquoted_remove(self) -> bool {
+        self == Self::UnquotedRemove
+    }
+
+    /// Remove folder does not look at the ignored files again.
+    pub fn stale_ignored_list(self) -> bool {
+        self == Self::StaleIgnoredList
+    }
+
+    /// The worktree list is read once and remembered.
+    pub fn list_remembered(self) -> bool {
+        self == Self::ListRemembered
+    }
+
+    /// Closing a worktree's last tab removes the worktree.
+    pub fn close_removes_worktree(self) -> bool {
+        self == Self::CloseRemovesWorktree
     }
 
     /// An agent's task is quoted for POSIX shells whatever the shell.
