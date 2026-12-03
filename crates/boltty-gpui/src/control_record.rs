@@ -127,6 +127,12 @@ pub enum Faults {
     ListIgnored,
     AnswerRemembered,
     ButtonsPushedOut,
+    DraftIgnored,
+    EmptyDraftAsks,
+    DraftIgnoresSetting,
+    WindowDraftIgnored,
+    WindowListsCommands,
+    HiddenDraftForgotten,
     WmCloseUnguarded,
     TitleXUnguarded,
     SideXUnguarded,
@@ -547,6 +553,12 @@ impl Faults {
             "list-ignored" => Self::ListIgnored,
             "answer-remembered" => Self::AnswerRemembered,
             "buttons-pushed-out" => Self::ButtonsPushedOut,
+            "draft-ignored" => Self::DraftIgnored,
+            "empty-draft-asks" => Self::EmptyDraftAsks,
+            "draft-ignores-setting" => Self::DraftIgnoresSetting,
+            "window-draft-ignored" => Self::WindowDraftIgnored,
+            "window-lists-commands" => Self::WindowListsCommands,
+            "hidden-draft-forgotten" => Self::HiddenDraftForgotten,
             "wm-close-unguarded" => Self::WmCloseUnguarded,
             "title-x-unguarded" => Self::TitleXUnguarded,
             "side-x-unguarded" => Self::SideXUnguarded,
@@ -1270,6 +1282,36 @@ impl Faults {
     /// A card that grows with its longest row, so its buttons leave the window.
     pub fn buttons_pushed_out(self) -> bool {
         self == Self::ButtonsPushedOut
+    }
+
+    /// A compose draft not counted as something that would be lost.
+    pub fn draft_ignored(self) -> bool {
+        self == Self::DraftIgnored
+    }
+
+    /// A box that was opened and holds no text counted as a draft.
+    pub fn empty_draft_asks(self) -> bool {
+        self == Self::EmptyDraftAsks
+    }
+
+    /// Drafts asked about with "Ask before closing" off.
+    pub fn draft_ignores_setting(self) -> bool {
+        self == Self::DraftIgnoresSetting
+    }
+
+    /// The window's own close not asking about drafts.
+    pub fn window_draft_ignored(self) -> bool {
+        self == Self::WindowDraftIgnored
+    }
+
+    /// The window's question about drafts listing what runs in the panes too.
+    pub fn window_lists_commands(self) -> bool {
+        self == Self::WindowListsCommands
+    }
+
+    /// Drafts in the tabs that are not showing left out of the question.
+    pub fn hidden_draft_forgotten(self) -> bool {
+        self == Self::HiddenDraftForgotten
     }
 
     /// A window close (the window manager's) that ignores unsaved editor files.

@@ -349,6 +349,33 @@ impl TerminalPane {
             .flatten()
     }
 
+    /// What would be lost of the compose box if the pane or the window went: the draft's line count and its first
+    /// line with text. None for a draft of nothing but blanks, and while the box is open over a shell's prompt,
+    /// whose text is the input's own.
+    pub fn compose_unsent(&self) -> Option<(usize, String)> {
+        let faults = self.record.faults();
+        // The planted fault `empty-draft-asks` counts a box that was opened and holds nothing.
+        let empty =
+            (faults.empty_draft_asks() && self.compose.seen.is_some()).then(|| (0, String::new()));
+        let shell = self.compose.open
+            && self
+                .compose
+                .plan
+                .as_ref()
+                .is_some_and(|plan| plan.place.kind == Kind::Shell);
+        if shell {
+            return empty;
+        }
+        let draft = &self.compose.draft;
+        draft
+            .text()
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(|first| (draft.lines(), first.to_owned()))
+            .or(empty)
+    }
+
     /// The text rows that fit: the box opens [`OPEN_ROWS`] high and grows with its text to half the pane, and the
     /// pane keeps three terminal rows. None when not even one text row fits.
     fn compose_fit(&self, wanted: usize, spell_bar: bool) -> Option<usize> {

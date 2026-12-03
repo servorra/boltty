@@ -14,7 +14,7 @@ use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement, Styled, Window, div, px,
 };
 
-use super::{MainWindow, SCREEN};
+use super::{MainWindow, SCREEN, close_question::Scope};
 use crate::{
     control_look::paint,
     controls::{Control, Kind, interface_font},
@@ -140,9 +140,10 @@ impl MainWindow {
         self.close_or_ask(ids, route, window, cx)
     }
 
-    /// The window's own close, with no unsaved file in the way: it closes and every pane keeps running in the
-    /// session server, so it asks nothing about commands or agents. (The planted fault `window-close-asks` asks;
-    /// `window-close-kills` ends every pane's programs.) False when the window waits for a question.
+    /// The window's own close, with no unsaved file in the way: every pane keeps running in the session server, so
+    /// it asks nothing about commands or agents, only about drafts and prompt text that would go with the window.
+    /// (The planted fault `window-close-asks` asks about everything; `window-close-kills` ends every pane's
+    /// programs.) False when the window waits for a question.
     fn window_close_goes_on(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let faults = self.kit.record().faults();
         let all: Vec<String> = self
@@ -152,7 +153,14 @@ impl MainWindow {
             .flat_map(|group| group.layout.leaves())
             .collect();
         if faults.window_close_asks() && !self.asking() {
-            self.begin_ask(all, super::close_question::Scope::Window, window, cx);
+            self.begin_ask(all, Scope::Window, window, cx);
+            return false;
+        }
+        if self.window_holds_unsent(cx) {
+            // A second close while the window's question is up leaves it up; a pane's question gives way to it.
+            if !self.asks_about_window() {
+                self.begin_ask(all, Scope::Window, window, cx);
+            }
             return false;
         }
         if faults.window_close_kills() {
@@ -254,7 +262,11 @@ impl MainWindow {
             return;
         };
         match hold {
-            Hold::Window => self.finish_window_close(window, cx),
+            Hold::Window => {
+                if self.window_close_goes_on(window, cx) {
+                    self.finish_window_close(window, cx);
+                }
+            }
             Hold::Panes(ids, route) => {
                 self.act(window, cx, move |this, window, cx| {
                     this.close_or_ask(ids, route, window, cx)

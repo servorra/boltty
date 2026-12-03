@@ -3,7 +3,7 @@
 (mockups/close-confirm.html and its Rules; Marc's Y131 A to Y133 A). Unsaved editor files are not checked here: they
 are scripts/editor/gate_close_unsaved.py, and no window of this gate opens an editor.
 
-Usage: gate_close_confirm.py [--app PATH] [--only Q1,Q2,...] [--fault NAME] [--keep]
+Usage: gate_close_confirm.py [--app PATH] [--only Q1,Q2,...,D1,D2] [--fault NAME] [--keep]
 
 Windows: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
 side tabs harness (side_window.py) at scale 1, 2000 x 1000, tools panel off, one fresh window per part of a check,
@@ -19,6 +19,9 @@ Record contract (to go into scripts/window-chrome/RECORD.md):
   buttons          main-window controls in group "close-question", exactly two, in this order: "Keep it" (primary) and
                    "Close pane", "Close tab" or "Close window". When the question appears, the screen's "focus" is
                    Keep it's id. No other control is in the group.
+  compose-box      as gate_compose_box.py reads it: a landmark per pane while its box shows, with "text"; a closed
+                   box with a draft is a control "Draft · N lines" in group "compose-chip". The box opens, and closes
+                   again with the keyboard in it, on Ctrl+Shift+Enter.
   settings         Settings > Terminal rows with the keys ask_before_closing (a switch, "Ask before closing") and
                    close_without_asking (a list of program names, "Close without asking"), both in
                    `--print-defaults`; the list's default is ["less","man","more","top","htop","btop"].
@@ -82,12 +85,25 @@ Expected results, fixed before the run:
                    control character or U+202E; the card is under 500 px high and both buttons are inside the window.
                    A tab of 12 busy panes: 12 rows, the card and both buttons inside the window.
 
-Waiting for the compose box, which the new window does not have yet (printed as SKIP, never counted as a pass):
-  D1 draft         a pane with an unsent compose draft asks, with a row naming the draft.
-  D2 window-draft  the window's close asks about unsent drafts only.
+Drafts (the mockup's "A compose draft, or text in an agent's prompt box, not sent: yes"; "It does ask about what
+lives only in the window: compose drafts"). A draft's row holds "Compose draft", its line count, "not sent" and its
+first line, as the mockup draws it: 'Compose draft' / '2 lines, not sent: "gate draft one…"'.
+  D1 draft         (a) pi at its prompt with a two-line draft in a closed box, Ctrl+Shift+W: asks; "Close this pane?",
+                   exactly two rows, one for the draft and one naming pi. (b) a program on the list (less) with a
+                   one-line draft, the box left open and the keyboard in the terminal: asks, exactly one row, the
+                   draft's. (c) the same with the draft typed and deleted again: closes at once. (d) an idle shell
+                   whose box was given text and closed: closes at once (a shell's box and input are one text, and a
+                   shell at its prompt is not asked about). (e) ask_before_closing false, less with a draft: closes
+                   at once.
+  D2 window-draft  (a) tab 0: a two-line draft over less, beside a running sleep; tab 1, active: pi with a one-line
+                   draft. WM_DELETE_WINDOW: asks "Close the window?", exactly two rows, both drafts (no row for the
+                   sleep, less or pi), buttons "Keep it" and "Close window"; after 5 s the window and all processes
+                   still run. (b) Keep it: the window stays and tab 0's pane still shows "Draft · 2 lines". (c)
+                   WM_DELETE_WINDOW again, "Close window": the window ends within 5 s; sleep and pi still run 2 s
+                   later. (d) a window whose only draft was typed and deleted again: WM_DELETE_WINDOW ends it within
+                   5 s with no question.
 
-Prints one "PASS Qn name", "FAIL Qn name: why" or "SKIP Dn name: why" line per check, then PASS (exit 0) or FAIL
-(exit 1). Planted faults (BOLTTY_CONTROL_FAULT, the window). Each must fail the check listed for it; one that breaks a
+Prints one "PASS Xn name" or "FAIL Xn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults (BOLTTY_CONTROL_FAULT, the window). Each must fail the check listed for it; one that breaks a
 behaviour other checks rest on (running-closes, key-unasked) fails those too.
   Q1 running-closes shade-covers-all      Q2 jobs-ignored any-listed-silences
   Q3 idle-asks list-by-prefix list-by-title      Q4 idle-agent-closes blocks-agent-ignored
@@ -98,6 +114,10 @@ behaviour other checks rest on (running-closes, key-unasked) fails those too.
   Q11 stale-view silent-server-closes     Q12 stop-held-by-question      Q13 window-close-asks window-close-kills
   Q14 exit-asks socket-close-asks         Q15 last-pane-kept-running
   Q16 setting-ignored list-ignored answer-remembered                     Q17 label-raw buttons-pushed-out
+  D1 draft-ignored empty-draft-asks draft-ignores-setting
+  D2 window-draft-ignored window-lists-commands hidden-draft-forgotten
+draft-ignored and empty-draft-asks change what counts as a draft for every close, the window's too, so each fails
+D1 and D2.
 """
 
 import base64
@@ -203,10 +223,8 @@ NAMES = {
     "Q15": "last-pane",
     "Q16": "settings",
     "Q17": "hostile",
-}
-WAITING = {
-    "D1": ("draft", "no compose box in the new window yet"),
-    "D2": ("window-draft", "no compose box in the new window yet"),
+    "D1": "draft",
+    "D2": "window-draft",
 }
 FAULTS = {
     "running-closes": "Q1",
@@ -248,6 +266,12 @@ FAULTS = {
     "answer-remembered": "Q16",
     "label-raw": "Q17",
     "buttons-pushed-out": "Q17",
+    "draft-ignored": "D1 D2",
+    "empty-draft-asks": "D1 D2",
+    "draft-ignores-setting": "D1",
+    "window-draft-ignored": "D2",
+    "window-lists-commands": "D2",
+    "hidden-draft-forgotten": "D2",
 }
 # What a check can end in when the window does not do what it expects: each is that check's failure, never the gate's.
 ERRORS = (
@@ -1618,6 +1642,176 @@ def q17(wrong):
     part(wrong, "12 panes", many, config(tab_style="horizontal"))
 
 
+# ---------------------------------------------------------------- compose drafts
+
+
+def boxes(w):
+    """The compose boxes drawn now, by pane place."""
+    return {place: line for place, line in w.win.landmark_lines("compose-box").items() if drawn(line)}
+
+
+def draft_chips(w):
+    return [c.get("label") for c in w.controls() if c.get("group") == "compose-chip"]
+
+
+def write_draft(w, text, close=True):
+    """Opens the focused pane's compose box, types `text` (a newline is Return) and, when `close`, closes the box."""
+    w.keys("ctrl+shift+Return")
+    until(lambda: boxes(w), "the compose box opens", 3)
+    time.sleep(0.4)
+    for number, line in enumerate(text.split("\n")):
+        if number:
+            w.win.key("Return")
+        w.win.type(line)
+    until(lambda: any(line.get("text") == text for line in boxes(w).values()), f"the box holds {text!r}", 5)
+    if close:
+        close_box(w)
+
+
+def empty_draft(w, text):
+    """A draft typed and deleted again, in a box then closed."""
+    write_draft(w, text, close=False)
+    w.win.key("ctrl+a", "BackSpace")
+    until(lambda: any(line.get("text") == "" for line in boxes(w).values()), "the box is empty", 3)
+    close_box(w)
+
+
+def close_box(w):
+    w.win.key("ctrl+shift+Return")
+    until(lambda: not boxes(w), "the compose box closes", 3)
+    time.sleep(0.4)
+
+
+def click_terminal(w, pane):
+    """A click near the top of `pane`, which gives the program the keyboard and leaves an open box open."""
+    x, y, width, height = w.pane_box(pane)
+    w.win.move(x + width / 2, y + min(40, height / 4))
+    time.sleep(0.15)
+    w.win.x("click", "1")
+    time.sleep(0.4)
+
+
+def start_less(w, pane):
+    """The stand-in `less` (a program on the "close without asking" list) in `pane`."""
+    marker = "600.31"
+    return w.run(pane, f"~/stand/less {marker}", marker)
+
+
+def draft_row(lines, first):
+    return rf"Compose draft.*\b{lines} lines?\b.*not sent.*{re.escape(first)}"
+
+
+def d1(wrong):
+    def agent_draft(w):
+        left, right = two_panes(w)
+        pid = start_pi(w, left)
+        time.sleep(1.5)
+        write_draft(w, "gate draft one\ngate draft two")
+        found = []
+        if "Draft · 2 lines" not in draft_chips(w):
+            found.append(f"chips {draft_chips(w)} after closing the box, want 'Draft · 2 lines'")
+        w.close_key()
+        return found + w.asks([pid], [left, right], rows=[draft_row(2, "gate draft one"), r"\bpi\b"], count=2)
+
+    def listed_program(w):
+        left, right = two_panes(w)
+        pid = start_less(w, left)
+        write_draft(w, "gate draft alone", close=False)
+        click_terminal(w, left)
+        w.close_key()
+        return w.asks([pid], [left, right], rows=[draft_row(1, "gate draft alone")], count=1)
+
+    def emptied(w):
+        left, _ = two_panes(w)
+        start_less(w, left)
+        empty_draft(w, "gate gone")
+        return w.closes_at_once(left, w.close_key, "less with an emptied draft")
+
+    def shell_text(w):
+        left, _ = two_panes(w)
+        w.shell_pid(left)
+        write_draft(w, "echo gate-shell-text")
+        return w.closes_at_once(left, w.close_key, "an idle shell with text in its input")
+
+    def setting_off(w):
+        left, _ = two_panes(w)
+        start_less(w, left)
+        write_draft(w, "gate draft off")
+        return w.closes_at_once(left, w.close_key, "ask_before_closing false, less with a draft")
+
+    part(wrong, "a agent", agent_draft)
+    part(wrong, "b less", listed_program)
+    part(wrong, "c emptied", emptied)
+    part(wrong, "d shell", shell_text)
+    part(wrong, "e off", setting_off, config(ask_before_closing=False))
+
+
+def close_window(w):
+    send_protocol(w.win.env["DISPLAY"], int(w.win.wid), b"WM_DELETE_WINDOW")
+
+
+def ends(w):
+    try:
+        w.win.process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def d2(wrong):
+    def drafts(w):
+        left, right = two_panes(w)
+        sleeper = w.run(right, "sleep 600.32", "600.32")
+        w.focus(0, left)
+        less = start_less(w, left)
+        write_draft(w, "gate draft one\ngate draft two")
+        w.new_tab()
+        hidden_pane = w.focused()
+        pi = start_pi(w, hidden_pane)
+        time.sleep(1.5)
+        write_draft(w, "gate draft three")
+        close_window(w)
+        panes = [left, right, hidden_pane]
+        processes = [sleeper, less, pi]
+        found = w.asks(
+            processes, panes, rows=[draft_row(2, "gate draft one"), draft_row(1, "gate draft three")],
+            title="Close the window?", close="Close window", count=2,
+        )
+        if w.win.process.poll() is not None:
+            return found + ["the window ended"]
+        if not w.question():
+            return found
+        w.keep()
+        w.focus(0, left)
+        if not wait(lambda: "Draft · 2 lines" in draft_chips(w), 3):
+            found.append(f"after Keep it, tab 0's chips {draft_chips(w)}, want 'Draft · 2 lines'")
+        close_window(w)
+        w.press("Close window")
+        if not ends(w):
+            found.append("the window still runs 5 s after Close window")
+        time.sleep(2)
+        for name, number in (("sleep", sleeper), ("pi", pi)):
+            if not alive(number):
+                found.append(f"{name} ended with the window")
+        return found
+
+    def emptied(w):
+        left, _ = two_panes(w)
+        start_less(w, left)
+        empty_draft(w, "gate gone")
+        mark = w.mark()
+        close_window(w)
+        found = []
+        if not ends(w):
+            found.append("the window still runs 5 s after WM_DELETE_WINDOW")
+        if w.asked_since(mark):
+            found.append("a close-question was drawn for an emptied draft")
+        return found
+
+    part(wrong, "a drafts", drafts)
+    part(wrong, "d emptied", emptied)
+
+
 def main():
     if FAULT and FAULT not in FAULTS:
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
@@ -1626,7 +1820,7 @@ def main():
     if unknown:
         print(f"FAIL: unknown checks {sorted(unknown)}")
         return 1
-    bodies = [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17]
+    bodies = [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, d1, d2]
     for number, body in zip(NAMES, bodies, strict=True):
         if ONLY and number not in ONLY:
             continue
@@ -1636,9 +1830,6 @@ def main():
         except ERRORS as error:
             wrong.append(f"stopped: {type(error).__name__}: {error}")
         check(number, not wrong, "; ".join(wrong))
-    if not ONLY:
-        for number, (name, why) in WAITING.items():
-            print(f"SKIP {number} {name}: {why}", flush=True)
     passed = bool(results) and all(results.values())
     print("PASS" if passed else "FAIL")
     return 0 if passed else 1

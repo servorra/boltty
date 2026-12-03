@@ -323,8 +323,9 @@ editors, which move beside another pane. "Ask before closing" does not turn this
 
 **Running things** are asked about next. A close asks when it would end a command running in the foreground (a
 program over SSH included), a background or stopped job of the shell, an agent (working, asking or waiting at its
-prompt, on its own screen or in Blocks) or text typed into an agent's prompt box and not sent. It closes at once
-for an idle shell, a finished or exited program and the programs on the "Close without asking" list (`less`,
+prompt, on its own screen or in Blocks), or lose text not sent yet: a compose draft, or text typed into an agent's
+prompt box. A draft's row shows its line count and first line. The text in a box open over a shell's prompt is the
+input's own and is not asked about. A close goes ahead at once for an idle shell, a finished or exited program and the programs on the "Close without asking" list (`less`,
 `man`, `more`, `top`, `htop` and `btop` by default). At the moment of the close the window asks the session server
 what runs in the pane, by each process's kernel name (`/proc/<pid>/comm`, the file it was started from, so neither
 `argv[0]` nor a title a program set decides); a pane's prompt marks are not trusted. When the server does not
@@ -336,7 +337,8 @@ keyboard starts on Keep it, so Enter and Escape keep. A second, separate press o
 that repeats does nothing. If a command ends while the question shows, its row says so and nothing closes by
 itself. `Ctrl+Shift+Escape` (stop agents) works over it. A shell that ends by itself (`exit`, `Ctrl+D`) and an
 agent's own request over the socket are not asked about. Closing the window keeps every pane running in the session
-server, so it asks about no commands.
+server, so it asks about no commands. It does ask about what only the window holds and would lose with it: compose
+drafts and text in an agent's prompt box, in every tab.
 
 Settings > Terminal: "Ask before closing" (`ask_before_closing`, on by default; off closes panes at once, as before)
 and "Close without asking" (`close_without_asking`, the list above), each with Reset to default.

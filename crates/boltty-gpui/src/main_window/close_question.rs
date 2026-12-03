@@ -1,10 +1,14 @@
 //! The question before a close that would end something (mockups/close-confirm.html, "Rules: when it asks").
 //!
-//! Closing a pane, a tab or (with a planted fault) the window asks first when a running command, a background or
-//! stopped job, an agent or text typed into an agent's prompt would be lost; an idle shell, a finished or exited
-//! program and the programs on the "Close without asking" list close at once. At the moment of the close the
-//! window asks the session server what runs in each pane, never what it last drew; when the server does not answer
-//! the question says so and nothing closes.
+//! Closing a pane or a tab asks first when a running command, a background or stopped job, an agent, a compose
+//! draft or text typed into an agent's prompt would be lost; an idle shell, a finished or exited program and the
+//! programs on the "Close without asking" list close at once. At the moment of the close the window asks the session
+//! server what runs in each pane, never what it last drew; when the server does not answer the question says so and
+//! nothing closes.
+//!
+//! Closing the window leaves every program running in the session server, so it asks only about what the window
+//! alone holds and would take with it: compose drafts and text in an agent's prompt, in every tab. The server is not
+//! asked for that.
 //!
 //! The question names what ends, each with its state, lies over only what will close and takes the keyboard: no key
 //! and no mouse event reaches a program while it shows. The keyboard starts on Keep it, so Enter and Escape keep;
@@ -47,6 +51,8 @@ const LAST_TEXT: &str =
     "This is the last pane: the window closes with it, and nothing is left running.";
 const SILENT_TEXT: &str =
     "The session server did not answer, so something may still be running here.";
+const DRAFT_TEXT: &str = "Drafts are never saved to disk.";
+const KEPT_TEXT: &str = "Your panes keep running and come back with the next window.";
 
 /// What a close covers, which names the question and its second button.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +61,7 @@ pub(super) enum Scope {
     Pane,
     /// A tab, by the name its side row or title bar tab shows.
     Tab(String),
-    /// The window (a planted fault asks for it).
+    /// The window, by its own close.
     Window,
 }
 
@@ -108,6 +114,8 @@ struct Item {
     state: String,
     /// When the thing was last seen running, once it is not any more.
     gone: Option<Instant>,
+    /// Held by the window itself (a draft): it stays listed as it was until its pane goes.
+    unsent: bool,
 }
 
 impl Item {
@@ -209,8 +217,32 @@ impl MainWindow {
         self.ask.is_some()
     }
 
+    /// Whether the question that is up is about closing the window.
+    pub(super) fn asks_about_window(&self) -> bool {
+        self.ask
+            .as_ref()
+            .is_some_and(|ask| ask.scope == Scope::Window)
+    }
+
+    /// Whether the question showing lists only what the window holds: the window's own close ends no program.
+    fn lists_unsent_only(&self) -> bool {
+        let faults = self.kit.record().faults();
+        self.ask
+            .as_ref()
+            .is_some_and(|ask| ask.scope == Scope::Window)
+            && !faults.window_close_asks()
+            && !faults.window_lists_commands()
+    }
+
     /// What closing `ids` would lose, one item for each thing that would end, and how many of the panes are idle.
     fn judge(&self, ids: &[String], seen: &[Seen], cx: &gpui::App) -> (Vec<Item>, usize) {
+        if self.lists_unsent_only() {
+            let items = ids
+                .iter()
+                .flat_map(|pane| self.unsent_in(pane, cx))
+                .collect();
+            return (items, 0);
+        }
         let faults = self.kit.record().faults();
         let quiet: Vec<&str> = if faults.list_ignored() {
             Vec::new()
@@ -238,18 +270,7 @@ impl MainWindow {
                         who: clean(&name.unwrap_or_else(|| "agent".to_owned())),
                         state: line.to_owned(),
                         gone: None,
-                    });
-                }
-                if let Some(text) = self.unsent_prompt(pane, cx) {
-                    items.push(Item {
-                        pane: pane.clone(),
-                        key: format!("{pane}:unsent"),
-                        who: "Text not sent".to_owned(),
-                        state: format!(
-                            "\u{201c}{}\u{201d} in the agent's prompt",
-                            short(&clean(&text), 40)
-                        ),
-                        gone: None,
+                        unsent: false,
                     });
                 }
             } else if !self.judged_idle(pane, theirs) {
@@ -269,6 +290,7 @@ impl MainWindow {
                     items.push(self.item_of(pane, member, agent));
                 }
             }
+            items.extend(self.unsent_in(pane, cx));
             if items.len() == before {
                 idle += 1;
                 if faults.idle_listed() {
@@ -278,6 +300,7 @@ impl MainWindow {
                         who: "Shell".to_owned(),
                         state: "Idle at its prompt".to_owned(),
                         gone: None,
+                        unsent: false,
                     });
                 }
             }
@@ -346,14 +369,73 @@ impl MainWindow {
             who,
             state,
             gone: None,
+            unsent: false,
         }
     }
 
-    /// The text typed into the prompt box of an agent in Blocks and not sent.
-    fn unsent_prompt(&self, pane: &str, cx: &gpui::App) -> Option<String> {
+    /// What the window alone holds for pane `id` and has not sent: the text in an agent's prompt box (Blocks) and the
+    /// compose draft, shown or in a closed box.
+    fn unsent_in(&self, id: &str, cx: &gpui::App) -> Vec<Item> {
+        let faults = self.kit.record().faults();
+        let hidden = self
+            .workspace
+            .groups
+            .get(self.workspace.active)
+            .is_none_or(|group| !group.layout.contains(id));
+        let Some((pane, _)) = self.panes.get(id) else {
+            return Vec::new();
+        };
+        if faults.hidden_draft_forgotten() && hidden {
+            return Vec::new();
+        }
+        let pane = pane.read(cx);
+        let item = |kind: &str, who: &str, state: String| Item {
+            pane: id.to_owned(),
+            key: format!("{id}:{kind}"),
+            who: who.to_owned(),
+            state,
+            gone: None,
+            unsent: true,
+        };
+        let mut items = Vec::new();
+        if let Some(text) = pane.agent().and_then(|agent| agent.unsent_prompt()) {
+            let state = format!(
+                "\u{201c}{}\u{201d} in the agent's prompt",
+                short(&clean(&text), 40)
+            );
+            items.push(item("unsent", "Text not sent", state));
+        }
+        if let Some((lines, first)) = pane.compose_unsent().filter(|_| !faults.draft_ignored()) {
+            let plural = if lines == 1 { "" } else { "s" };
+            // The ellipsis says the draft goes on past what the row shows.
+            let more = if lines > 1 && first.chars().count() <= 40 {
+                "\u{2026}"
+            } else {
+                ""
+            };
+            let state = format!(
+                "{lines} line{plural}, not sent: \u{201c}{}{more}\u{201d}",
+                short(&clean(&first), 40)
+            );
+            items.push(item("draft", "Compose draft", state));
+        }
+        items
+    }
+
+    /// Whether "Ask before closing" is off, so no close asks (the planted fault `setting-ignored` asks anyway).
+    fn asking_off(&self) -> bool {
+        !self.live.ask_before_closing && !self.kit.record().faults().is("setting-ignored")
+    }
+
+    /// Whether closing the window would lose something only it holds, and the setting lets the window ask about it.
+    pub(super) fn window_holds_unsent(&self, cx: &gpui::App) -> bool {
+        let faults = self.kit.record().faults();
+        if faults.window_draft_ignored() || (self.asking_off() && !faults.draft_ignores_setting()) {
+            return false;
+        }
         self.panes
-            .get(pane)
-            .and_then(|pane| pane.0.read(cx).agent()?.unsent_prompt())
+            .keys()
+            .any(|id| !self.unsent_in(id, cx).is_empty())
     }
 
     /// Closes `ids` for `route`: at once when nothing is lost (or the route or setting does not ask), else with
@@ -374,7 +456,9 @@ impl MainWindow {
             Route::SideRow => faults.side_x_unasked(),
             Route::Finished => !faults.exit_asks(),
         };
-        let setting_off = !self.live.ask_before_closing && !faults.is("setting-ignored");
+        let setting_off = self.asking_off()
+            && !(faults.draft_ignores_setting()
+                && ids.iter().any(|id| !self.unsent_in(id, cx).is_empty()));
         if unasked
             || setting_off
             || faults.running_closes()
@@ -454,6 +538,12 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // What the window holds needs no word from the server, which may be the reason the window is being closed.
+        let ids = if self.lists_unsent_only() {
+            Vec::new()
+        } else {
+            ids
+        };
         let client = self.client.clone();
         cx.spawn_in(window, async move |this, cx| {
             let reply = cx
@@ -480,6 +570,7 @@ impl MainWindow {
             return;
         };
         let ids = ask.ids.clone();
+        let whole_window = ask.scope == Scope::Window;
         let Ok(members) = reply else {
             self.ask_silent(serial, window, cx);
             return;
@@ -490,7 +581,11 @@ impl MainWindow {
         if fresh.is_empty() && !showing && !faults.idle_asks() {
             self.ask = None;
             self.block_panes(false, cx);
-            self.act(window, cx, move |this, _, _| this.close_terminals(&ids));
+            if whole_window {
+                self.finish_window_close(window, cx);
+            } else {
+                self.act(window, cx, move |this, _, _| this.close_terminals(&ids));
+            }
             return;
         }
         let Some(ask) = self.ask.as_mut() else {
@@ -502,6 +597,7 @@ impl MainWindow {
         for old in &ask.items {
             match fresh.iter().find(|item| item.key == old.key) {
                 Some(item) => merged.push(item.clone()),
+                None if old.unsent => merged.push(old.clone()),
                 None => {
                     let mut item = old.clone();
                     if item.gone.is_none() {
@@ -757,6 +853,21 @@ impl MainWindow {
         let mut parts: Vec<String> = Vec::new();
         if ask.silent {
             parts.push(SILENT_TEXT.to_owned());
+        }
+        let unsent = ask.items.iter().filter(|item| item.unsent).count();
+        if ask.scope == Scope::Window {
+            let lost = match unsent {
+                1 => "This draft lives only in this window and is lost.",
+                _ => "These drafts live only in this window and are lost.",
+            };
+            if unsent > 0 {
+                parts.push(format!("{KEPT_TEXT} {lost}"));
+            }
+            let rows = ask.items.iter().map(Item::text).collect();
+            return (title, parts.join(" "), rows);
+        }
+        if ask.items.iter().any(|item| item.key.ends_with(":draft")) {
+            parts.push(DRAFT_TEXT.to_owned());
         }
         if matches!(ask.scope, Scope::Tab(_)) && ask.idle > 0 {
             let plural = ask.idle != 1;
