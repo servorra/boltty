@@ -173,13 +173,20 @@ fn theme_list(context: &PageContext<'_>, appearance: Appearance) -> Row {
             }
         })
         .collect();
-    Row::list(key, label, description, group, items).writes(move |id| {
+    let row = Row::list(key, label, description, group, items).writes(move |id| {
         let mut changes = theme_choice(&config, appearance, id.as_str().unwrap_or_default());
         if following && !changes.iter().any(|(key, _)| *key == "theme") {
             changes.push(("theme", Some(json!(appearance.as_str()))));
         }
         changes
-    })
+    });
+    // Reset to default follows the saved theme: a preview changes nothing, and a button appearing above the cards
+    // would move them. The planted fault counts the previewed theme as a change.
+    if context.faults.is("reset-counts-preview") {
+        row
+    } else {
+        row.stores(json!(saved))
+    }
 }
 
 /// A row per window colour token: its swatch and hex field, and Reset while the file overrides it.

@@ -459,7 +459,8 @@ impl Row {
         row
     }
 
-    /// The value the settings file stores for this row, where the control shows other words (a menu).
+    /// The value the settings file stores for this row, where the control shows something else (a menu's words, a
+    /// theme the arrows preview).
     pub fn stores(mut self, value: Value) -> Self {
         self.stored = Some(value);
         self

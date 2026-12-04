@@ -6,6 +6,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Previewing themes with the arrows no longer shows "Reset to default" above the cards and moves them down; the
+  button follows the saved theme only.
 - A finished command keeps its last characters: "ls -la" was kept as "ls -l*", so Copy command and Run
   again used the wrong text and the history panel hid the command as if it had held a secret. Secrets in a
   command are still masked.

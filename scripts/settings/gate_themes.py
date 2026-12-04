@@ -106,6 +106,12 @@ once with theme light (Graphite light); sizes in px at scale 1.
                          Home "Graphite", Up "Graphite", End "Gate Dusk", Down "Gate Dusk", Left "Unicorn Vomit". Each
                          step the ring and focus are on that card and nothing is saved.
   T25 narrow             a 640 x 480 window: four across, every preview at least 79 wide, nothing past the panel.
+  T26 preview-still      from "Graphite" (dark), Right then Down preview "Neutral" and "Catppuccin Macchiato": after each
+                         step the rows showing "Reset to default" are exactly those that showed it before the first
+                         step (a preview changes nothing saved; the gate's own config already sets command_input and
+                         theme away from their defaults, so those rows show it throughout), and the first dark card's
+                         box top (y) is exactly what it was before the first step (nothing appears above the grid to
+                         push it down).
 
 Prints one "PASS Tn name" or "FAIL Tn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults,
 one per area (a boltty-gpui built with the control-faults feature; the run ends with "fault run: failed checks"):
@@ -124,6 +130,7 @@ one per area (a boltty-gpui built with the control-faults feature; the run ends 
   --fault theme-focus-ring           the focused card wears a second ring instead of the plate: T23 fails
   --fault theme-down-one             Down moves one card instead of a row: T24 fails
   --fault theme-narrow-six           a narrow window keeps six across: T25 fails
+  --fault reset-counts-preview       a previewed theme counts as a change, so its row shows "Reset to default": T26 fails
 """
 
 import itertools
@@ -208,6 +215,7 @@ NAMES = {
     "T23": "plate",
     "T24": "arrows",
     "T25": "narrow",
+    "T26": "preview-still",
 }
 
 results = {}
@@ -946,6 +954,38 @@ def arrows(win, path, wrong):
     win.key("Escape")
 
 
+PREVIEW_STEPS = (("Right", "Neutral"), ("Down", "Catppuccin Macchiato"))
+
+
+def preview_still(win, path, wrong):
+    """T26: previewing with the arrows shows no "Reset to default" and does not move the grid."""
+    focus_dark_set(win)
+
+    def first_top():
+        dark = [c for c in controls(win) if c.get("group") == "theme-dark" and c.get("kind") == CARD_KIND]
+        return dark[0]["box"][1] if dark else None
+
+    def resets():
+        return sorted(str(c.get("group")) for c in controls(win) if c.get("label") == "Reset to default")
+
+    before = first_top()
+    resets_before = resets()
+    for key, label in PREVIEW_STEPS:
+        win.key(key)
+        time.sleep(0.5)
+        held = focused(win).get("label")
+        if held != label:
+            wrong.append(f"{key}: the keyboard is on {held!r}, want {label!r}")
+            break
+        now = resets()
+        if now != resets_before:
+            wrong.append(f"{key} (previewing {label!r}): \"Reset to default\" shows in {now}, before {resets_before}")
+        top = first_top()
+        if top != before:
+            wrong.append(f"{key} (previewing {label!r}): the first dark card's top is {top}, was {before}")
+    win.key("Escape")
+
+
 def card_window(theme, steps):
     """Runs `steps(win, path, theme)` in a window of its own with `theme` chosen."""
     work = Path(tempfile.mkdtemp(prefix="boltty-theme-cards-"))
@@ -974,7 +1014,7 @@ def guarded(number, wrong, step, *args):
 
 
 def card_checks():
-    numbers = [f"T{n}" for n in range(17, 26)]
+    numbers = [f"T{n}" for n in range(17, 27)]
     if not any(wanted(n) for n in numbers):
         return
     wrong = {n: [] for n in numbers}
@@ -988,13 +1028,15 @@ def card_checks():
         guarded("T23", wrong, plate, win, wrong["T23"], theme)
         if theme == "dark":
             guarded("T24", wrong, arrows, win, path, wrong["T24"])
+            guarded("T26", wrong, preview_still, win, path, wrong["T26"])
 
     for theme in ("dark", "light"):
         try:
             card_window(theme, look)
         except Fail as error:
-            for number in numbers[:-1]:
-                wrong[number].append(f"{theme}: {error}")
+            for number in numbers:
+                if number != "T25":
+                    wrong[number].append(f"{theme}: {error}")
     if wanted("T25"):
 
         def narrow(win, _path, _theme):
