@@ -102,6 +102,8 @@ pub(super) fn title_bar(p:&mut Paint,layout:&Layout,state:&LookState){
     let mut right_edge=bar.x+bar.w;
     if field.x>toggle.x+toggle.w+120.0*s{
         let edge=if state.palette_open{c.ring}else if hovered(p,field){blend(side_line,c.foreground,0.15)}else{side_line};
+        // The planted fault `search-box-no-border` (BOLTTY_GATE_FAULT) draws the edge in the bar's own colour.
+        let edge=if std::env::var("BOLTTY_GATE_FAULT").as_deref()==Ok("search-box-no-border"){c.sidebar}else{edge};
         p.shape(field,8.0*s,c.card,Some(edge));
         p.icon("search",field.x+10.0*s,(field.y+(fh-16.0*s)/2.0).round(),faint);
         let keys="Ctrl Shift P";let kw=p.mono_width(keys,12.0*s,400);

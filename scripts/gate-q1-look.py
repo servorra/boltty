@@ -3,7 +3,7 @@
 mockup Marc approved: /tmp/boltty-redesign/mockup.html, sections 1, 2, 4 and 5; his answers R1 yes,
 R2 Horizontal, R3 yes).
 
-Usage: gate-q1-look.py [--fault dots|rails|preview|exit|idle|tools|bold]
+Usage: gate-q1-look.py [--fault dots|rails|preview|exit|idle|tools|bold|searchbox]
 A fault changes the run's input, or for bold the window, on purpose; a correct build must then FAIL.
 
 Every check runs in a real Boltty window on a private Xvfb display from :100 up (the T2 harness's start_xvfb), 1400 x
@@ -125,6 +125,15 @@ sets no terminal_colors): 0.55 x (20,20,20) + 0.45 x (233,126,126) = (116,68,68)
      "search"; a click on it opens the palette: typing "Split right" and Enter adds a pane. The rightmost mark in
      the title bar is the settings gear: a click opens Settings ("Appearance" on screen). The leftmost mark is the
      tools toggle: a click adds 26-27 columns (236 / 9), a second click takes them back; Ctrl+Shift+B does the same.
+     The box is found by its 1 px border, not its fill: since the 2026-11-22 retune Graphite's card #1d1d1d is the
+     sidebar colour the title bar is painted in, so the card-coloured inside has the bar's colour. The border is the
+     theme border over the bar, LINE_SIDE (49,49,49) +-2 (calm/chrome.rs title_bar: side_line = over(sidebar,
+     border)): right of x 900 the box's straight sides are the columns with at least 18 border pixels in rows
+     2-43 (the search icon's anti-aliased edge has a few); the outermost two are its left and right edges, and the
+     inside width is the distance between them less 1. The height is taken 2 px into the inside (x = left + 3), where the
+     fill was measured before: the corners are rounded (radius 8), so there the border is anti-aliased and lighter
+     than LINE_SIDE; the inside runs between the last row above 19 and the first row below 19 whose colour leaves
+     CARD by more than 4. The pixel at (left + 3, 19) is CARD +-2.
   T4 tools panel footer: "Recent" shows a view that reads "command" (Command finished / failed) and no file names;
      "Agents" shows "access" and one row per pane; a click on an "off" row flips exactly one pane to allow_agent true.
   E1 Settings > Appearance > Layout, each click saved at once (config.xml within 3 s, same window process, no
@@ -154,7 +163,8 @@ sets no terminal_colors): 0.55 x (20,20,20) + 0.45 x (233,126,126) = (116,68,68)
 Planted faults: dots (expects ansi 1,2,3,4 order), rails (L1 starts with rails true), preview (Enter instead of
 Escape in K1), exit (the failed block exits 0), idle (a running block on screen during I1), tools (the Recent chip
 is not clicked in E1), bold (the window's BOLTTY_GATE_FAULT=command-not-bold: the command row stays in the regular
-face; B2 must fail).
+face; B2 must fail), searchbox (the window's BOLTTY_GATE_FAULT=search-box-no-border: the search box's border is
+drawn in the bar colour; T3 must fail).
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -181,6 +191,7 @@ W, H = 1400, 900
 # Graphite dark as retuned on 2026-11-22 (assets/themes/graphite-dark.json); LINE_SIDE and LINE_BG are the border
 # #ffffff17 over the sidebar and the background, FAIL_LINE the old window's blend(background, err, 0.45).
 SIDEBAR, BG, MUTED, LINE_SIDE, LINE_BG = (29, 29, 29), (20, 20, 20), (42, 42, 42), (49, 49, 49), (41, 41, 41)
+CARD = (29, 29, 29)  # Graphite dark "card" #1d1d1d: the search box's inside, the same colour as the bar
 OK, ERR, AGENT, FAIL_LINE = (124, 196, 143), (233, 126, 126), (223, 174, 116), (116, 68, 68)
 NAV_APPEARANCE = (410, 258)
 TAB_ON = (47, 47, 47)  # white at 8 % over the bar (29,29,29): 29 + 0.08 x 226 = 47.1 (Marc's Y1 2026-11-14)
@@ -239,6 +250,9 @@ class Win(t2.Window):
         if FAULT == 'bold':
             # The window's planted fault: the command row stays in the regular face (calm/chrome.rs, quiet_under).
             env['BOLTTY_GATE_FAULT'] = 'command-not-bold'
+        if FAULT == 'searchbox':
+            # The window's planted fault: the search box's border in the bar colour (calm/chrome.rs, title_bar).
+            env['BOLTTY_GATE_FAULT'] = 'search-box-no-border'
         render_env(env)
         self.home = self.w / 'home'
         self.config = self.w / 'config.xml'
@@ -771,11 +785,16 @@ def tabs_story(win):
 def bar_story(win):
     win.away()
     im = win.shot('bar')
-    xs = [x for x in range(900, W) if near(im.getpixel((x, 19)), BG, 2)]
-    require(xs, 'T3 a card-coloured search box in the title bar')
-    xl, xr = min(xs), max(xs)
-    ys = [y for y in range(0, 46) if near(im.getpixel((xl + 2, y)), BG, 2)]
-    width, height = xr - xl + 1, (max(ys) - min(ys) + 1 if ys else 0)
+    edges = [x for x in range(900, W) if sum(near(im.getpixel((x, y)), LINE_SIDE, 2) for y in range(2, 44)) >= 18]
+    require(len(edges) >= 2, f'T3 a search box with a {LINE_SIDE} border in the title bar (border columns {edges[:6]})')
+    left, right = min(edges), max(edges)
+    rows = [y for y in range(0, 46) if not near(im.getpixel((left + 3, y)), CARD, 4)]
+    above, below = [y for y in rows if y < 19], [y for y in rows if y > 19]
+    require(above and below, f'T3 the box\'s top and bottom edge at x {left + 3} (rows {rows})')
+    inside = im.getpixel((left + 3, 19))
+    require(near(inside, CARD, 2), f'T3 the box is card-coloured inside {CARD} (observed {inside})')
+    xl, xr = left + 1, right - 1
+    width, height = right - left - 1, min(below) - max(above) - 1
     require(313 <= width <= 319 and 24 <= height <= 28, f'T3 search box inside is 313-319 x 24-28 px (observed {width} x {height})')
     require('search' in ocr_text(im, (xl, 0, xr, 46), 4, 7), 'T3 the search box reads "search"')
     win.away()
@@ -848,6 +867,9 @@ def main_story():
         if FAULT not in ('idle', 'exit'):
             geometry(win, p)
         blocks_story(win, p)
+        if FAULT == 'searchbox':
+            bar_story(win)
+            return
         if FAULT:
             return
         sticky_story(win, p)
@@ -1089,7 +1111,8 @@ def main():
     ROOT.mkdir(parents=True)
     stories = {None: [parse_story, legacy_story, main_story, settings_story, theme_story],
                'rails': [legacy_story], 'dots': [theme_story], 'preview': [theme_story], 'tools': [settings_story],
-               'exit': [main_story], 'idle': [main_story], 'bold': [main_story]}
+               'exit': [main_story], 'idle': [main_story], 'bold': [main_story],
+               'searchbox': [main_story]}
     require(FAULT in stories, f'known fault {FAULT}')
     for story in stories[FAULT]:
         story()
