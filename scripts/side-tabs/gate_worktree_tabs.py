@@ -247,6 +247,7 @@ FAULTS = {
     "task-controls-kept": "W8",
     "dash-task-accepted": "W8",
     "bidi-raw": "W9",
+    "chips-bidi-raw": "W9",
     "agent-starts-anyway": "W10",
     "reuses-empty-folder": "W11",
     "folder-checked-once": "W11",

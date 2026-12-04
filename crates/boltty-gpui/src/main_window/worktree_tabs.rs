@@ -153,7 +153,7 @@ fn row_group(index: usize) -> Group {
 
 /// Text from a repository or the user, as drawn and recorded: control and bidi characters as U+FFFD (the planted fault
 /// `bidi-raw` keeps them).
-fn shown(text: &str, raw: bool) -> String {
+pub(super) fn shown(text: &str, raw: bool) -> String {
     if raw {
         text.to_owned()
     } else {

@@ -20,6 +20,7 @@ use serde_json::Value;
 use super::{
     MainWindow, SCREEN,
     chip_row::{Facts, Giving, chip_face, facts_side},
+    worktree_tabs,
 };
 use crate::{
     control_look::paint,
@@ -332,11 +333,17 @@ impl MainWindow {
             .map(IntoElement::into_any_element)
             .collect();
         let faults = self.kit.record().faults();
+        // A folder, branch or program name comes from the disk or a program: none may reorder or break the row.
+        let raw = faults.bidi_raw() || faults.is("chips-bidi-raw");
+        let shown_text = |text: &str| worktree_tabs::shown(text, raw);
         let facts = Facts {
             texts: [
-                (!chips.folder.is_empty()).then(|| chips.folder.clone()),
-                chips.branch.as_ref().map(|branch| format!("⎇ {branch}")),
-                (!chips.shell.is_empty()).then(|| chips.shell.clone()),
+                (!chips.folder.is_empty()).then(|| shown_text(&chips.folder)),
+                chips
+                    .branch
+                    .as_ref()
+                    .map(|branch| format!("⎇ {}", shown_text(branch))),
+                (!chips.shell.is_empty()).then(|| shown_text(&chips.shell)),
             ],
             colors: self.colors.clone(),
             dim,

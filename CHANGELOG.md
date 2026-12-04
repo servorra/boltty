@@ -12,6 +12,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - The command input's folder, branch and shell chips are no longer squeezed into stubs in a narrow pane. The
   shell chip goes first, then the branch is cut at its end and goes, then the folder is cut from its start, so the
   folder's own name stays.
+- Those chips show a control or direction character in a folder or branch name as a replacement mark, like every
+  other label, so a name cannot reorder the text around it.
 - Counts say "2 need you", not "2 needs you": in the status line, on a folded project's header and in the
   project switcher.
 - In the Changes tool a file's name and folder fit their row; the rows ran into each other.
