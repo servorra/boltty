@@ -102,7 +102,7 @@ colors {accent #b8327a, err #d2462c} and terminal_colors OLD (all 19 colours dis
            #f0a0ff #a0f0f0 #fafae0
 
 Expected results, fixed before the work.
-  S0 a window starts on a config.xml holding BASE; Settings opens and its nav reads the seven groups in the order
+  S0 a window starts on a config.xml holding BASE; Settings opens and its nav reads the eight pages in the order
      above.
   S1 every key, set through the Settings window in one window process. After each action config.xml holds the value
      below within 3 s (ElementTree value and, for scalars, the raw text <key>TEXT</key> exactly once), and the effect
@@ -209,7 +209,9 @@ ACCENT_OLD, ERR_OLD, ACCENT_NEW = '#b8327a', '#d2462c', '#3a7bd5'
 BASE = dict(animations=False, cursor_blink='off', theme='dark', theme_dark='graphite-dark',
             theme_light='graphite-light', font_family='JetBrains Mono', font_size=15,
             colors={'accent': ACCENT_OLD, 'err': ERR_OLD}, terminal_colors=OLD)
-NAV = ['general', 'appearance', 'terminal', 'editor', 'agents', 'history', 'keys']
+# The section list's pages by one word each ("help" is AI help); Post-AI mode leaves AI help out.
+NAV = ['general', 'appearance', 'terminal', 'editor', 'agents', 'help', 'history', 'keys']
+NAV_POST_AI = [n for n in NAV if n != 'help']
 DEFAULT_AGENTS = [{'name': 'Claude Code', 'command': 'claude'}, {'name': 'Codex', 'command': 'codex'},
                   {'name': 'Pi', 'command': 'pi'}]
 FAKE = {'name': 'Fake Tool', 'command': 'fake-tool --x'}
@@ -449,7 +451,7 @@ def settings_open(win):
     return any(sum(1 for n in NAV if any(token_ok(w[0], n) for w in r)) >= 4 for r in readings(win.shot('open?'), nav))
 
 
-def open_settings(win, label):
+def open_settings(win, label, pages=NAV):
     """Ctrl+, ; the frame is the box of pixels that changed; the nav is its left column."""
     import numpy as np
     if settings_open(win):
@@ -466,14 +468,14 @@ def open_settings(win, label):
     navbox = (fx0, fy0, fx0 + int(.34 * (fx1 - fx0)), fy1)
     found = None
     for words in readings(im, navbox):
-        hits = {n: next((w for w in words if token_ok(w[0], n)), None) for n in NAV}
+        hits = {n: next((w for w in words if token_ok(w[0], n)), None) for n in pages}
         if all(hits.values()):
             found = hits
             break
-    require(found, f'{label}: the Settings nav reads {", ".join(n.title() for n in NAV)} '
-                   f'(read {all_text(im, navbox)[0][:160]!r})')
-    ys = [(found[n][2] + found[n][4]) / 2 for n in NAV]
-    require(ys == sorted(ys), f'{label}: nav groups in the order {", ".join(n.title() for n in NAV)} ({ys})')
+    names = ', '.join('AI help' if n == 'help' else n.title() for n in pages)
+    require(found, f'{label}: the Settings nav reads {names} (read {all_text(im, navbox)[0][:160]!r})')
+    ys = [(found[n][2] + found[n][4]) / 2 for n in pages]
+    require(ys == sorted(ys), f'{label}: nav groups in the order {names} ({ys})')
     win.frame, win.nav = (fx0, fy0, fx1, fy1), found
     right = max(w[3] for w in found.values())
     win.content = (int(right) + 16, fy0, fx1 - 4, fy1)
@@ -675,7 +677,7 @@ def settings_story():
     want = expect_all(home)
     try:
         open_settings(win, 'S0')
-        print('ok: S0 the window starts on config.xml; Settings has the seven groups')
+        print('ok: S0 the window starts on config.xml; Settings has the eight pages')
         if FAULT not in ('colour', 'agent'):
             general_page(win)
         terminal_page(win)
@@ -707,7 +709,7 @@ def settings_story():
         win.close()
     again = start('restart', text, 'X2 a window starts on the file Settings wrote')
     try:
-        open_settings(again, 'X2')
+        open_settings(again, 'X2', NAV_POST_AI)
         texts = all_text(again.shot('x2'), again.frame)
         require(not any(re.search(r'line\s*\d', t) for t in texts), f'X2 no "line N" error ({texts[0][-120:]!r})')
         time.sleep(3)

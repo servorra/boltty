@@ -519,16 +519,19 @@ def settings_file():
             lambda: (win.screen("settings") or {}).get("page") == "Appearance", 3.0
         ):
             return problems + ["the Appearance page did not open"]
-        plus = next(
-            (
-                c
-                for c in controls()
-                if c.get("group") == "row:font_size"
-                and c.get("label") == "+"
-                and c.get("visible", True) is not False
-            ),
-            None,
-        )
+        def shown():
+            return [c for c in controls() if c.get("visible", True) is not False]
+
+        # The page is longer than the window, so the stepper is scrolled into view.
+        for _ in range(20):
+            plus = next((c for c in shown() if c.get("group") == "row:font_size" and c.get("label") == "+"), None)
+            content = [c for c in shown() if c.get("group") != "settings-pages" and c.get("box")]
+            if plus is not None or not content:
+                break
+            x, y, w, h = content[len(content) // 2]["box"]
+            win.move(x + w // 2, y + h // 2)
+            win.x("click", "--repeat", "3", "5")
+            time.sleep(0.4)
         if plus is None:
             return problems + ["the Font size stepper's + is not on the page"]
         win.click_box(plus["box"])

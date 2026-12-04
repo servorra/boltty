@@ -117,7 +117,7 @@ Prints one "PASS Wn name" or "FAIL Wn name: why" line per check, then PASS (exit
   W1 plus-opens-dialog          W2 disabled-still-opens ai-off-offers-agents     W3 shown-differs-from-run
   W4 dash-name-accepted mockup-name-rule     W5 list-runs-git-status dialog-runs-add     W6 boltty-runs-worktree-add
   W7 unquoted-branch unquoted-repo posix-quoting-in-fish      W8 task-controls-kept dash-task-accepted
-  W9 bidi-raw       W10 agent-starts-anyway     W11 reuses-empty-folder folder-checked-once
+  W9 bidi-raw chips-bidi-raw     W10 agent-starts-anyway     W11 reuses-empty-folder folder-checked-once
   W12 split-ignored template-ignored            W13 worktree-own-project        W14 trusts-gitdir-file
   W15 list-remembered    W16 staged-looks-clean nonutf8-skipped outside-process-ignored held-clickable
   W17 ignored-follows-symlink exclude-file-unread enter-removes

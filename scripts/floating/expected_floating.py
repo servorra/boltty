@@ -25,8 +25,8 @@ import expected as chrome  # noqa: E402
 # The command palette's commands, in its list's order (boltty_state::command_palette, `commands` and
 # `SHORTCUT_COMMANDS`): the window's own commands, then every other action with a shortcut (Marc, Y34: the palette lists
 # every action that has a shortcut), the agent ones flagged because Post-AI mode leaves them out; then a "Go to" entry
-# for each tab but the active one. Compose has a shortcut but no row: the window has no compose box yet, so nothing in
-# it offers Compose (decided 2026-11-30; gate_compose_key.py checks it).
+# for each tab but the active one. The worktree commands stand between Search history and About Boltty, as the
+# worktree tab mockup names them.
 PALETTE_OWN_COMMANDS = (
     "New tab",
     "Split right",
@@ -36,9 +36,16 @@ PALETTE_OWN_COMMANDS = (
 )
 PALETTE_SETTINGS = "Settings"
 # Right after Settings: the history panel's entry (it names Ctrl+R, the input's own key) and the About dialog.
-PALETTE_AFTER_SETTINGS = ("Search history", "About Boltty")
+PALETTE_AFTER_SETTINGS = (
+    ("Search history", False),
+    ("New worktree tab", False),
+    ("Start an agent in a new worktree", True),
+    ("Worktrees", False),
+    ("About Boltty", False),
+)
 PALETTE_SHORTCUT_COMMANDS = (
     ("Next session", False),
+    ("Rename tab", False),
     # Grouping per project (Marc 2026-11-27, R3): the user switches between projects.
     ("Switch project", False),
     ("Pane to the left", False),
@@ -49,6 +56,7 @@ PALETTE_SHORTCUT_COMMANDS = (
     ("Paste", False),
     ("Find", False),
     ("Open file", False),
+    ("Compose", False),
     ("Larger text", False),
     ("Smaller text", False),
     ("Reset zoom", False),
@@ -71,10 +79,13 @@ PALETTE_VISIBLE_ROWS = 10
 def palette_commands(other_tabs=(), side_tabs=False, post_ai=False):
     """The palette's full list for a window whose inactive tabs are titled `other_tabs`."""
     switch = "Switch to top tabs" if side_tabs else "Switch to side tabs"
-    shortcuts = [label for label, agent in PALETTE_SHORTCUT_COMMANDS if not (agent and post_ai)]
+    after, shortcuts = (
+        [label for label, agent in group if not (agent and post_ai)]
+        for group in (PALETTE_AFTER_SETTINGS, PALETTE_SHORTCUT_COMMANDS)
+    )
     return (
         list(PALETTE_OWN_COMMANDS)
-        + [switch, PALETTE_SETTINGS, *PALETTE_AFTER_SETTINGS]
+        + [switch, PALETTE_SETTINGS, *after]
         + shortcuts
         + [f"Go to {title}" for title in other_tabs]
     )

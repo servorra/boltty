@@ -102,7 +102,9 @@ class RealWindow:
         (self.work / "home/HIH/scripts").mkdir(exist_ok=True)
         for name in ("gate-menu.sh", "gate-mouse.sh"):
             (self.work / "home/HIH/scripts" / name).write_text("")
-        (self.work / "home/.bashrc").write_text("PS1='$ '\ncd ~/HIH\n")
+        # The system's bashrc may title every prompt user@host:path, which would name the tab; the gates expect a
+        # tab named after its folder.
+        (self.work / "home/.bashrc").write_text("unset PROMPT_COMMAND\nPS1='$ '\ncd ~/HIH\n")
         self.record_path = self.work / "controls.jsonl"
         self.procs, self.server = [], None
         clean_up_on_exit(self)
