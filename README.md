@@ -103,7 +103,7 @@ Save, import and export your own themes as JSON, and give the terminal its own c
 </p>
 
 <p align="center">
-  <img src="docs/media/settings.png" width="80%" alt="Settings, Appearance page: Follow the system, and the list of dark themes with Stone chosen">
+  <img src="docs/media/settings.png" width="80%" alt="Settings, Appearance page: Follow the system on, and the dark and light themes as preview cards, Graphite chosen in both">
 </p>
 
 ## Everything else
