@@ -131,14 +131,14 @@ fn write_mode(dir: &Path, key: &str, editor: bool) {
 
 /// A shell's argv with the integration, and the extra environment it needs.
 pub(crate) type Integration = (Vec<String>, Vec<(String, String)>);
-/// The argv and extra environment that start `argv` (a lone bash or zsh) with the integration,
+/// The argv and extra environment that start `argv` (a lone bash, zsh or fish) with the integration,
 /// or None to start it as given.
 pub(crate) fn integrate(argv: &[String], tab_id: &str) -> Option<Integration> {
     let [shell] = argv else { return None; };
     let name = Path::new(shell).file_name()?.to_str()?;
-    // Only bash and zsh are integrated, so only they need the scripts folder; making it also removes other
+    // Only bash, zsh and fish are integrated, so only they need the scripts folder; making it also removes other
     // versions' folders, which a tab running some other program has no business doing.
-    if !matches!(name, "bash" | "zsh") && !crate::faults::shell_dir_any_program() {
+    if !matches!(name, "bash" | "zsh" | "fish") && !crate::faults::shell_dir_any_program() {
         return None;
     }
     let dir = dir()?;

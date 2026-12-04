@@ -284,8 +284,10 @@ that started it (`fish`, `bash -i`, `ssh host`) stays open, its card ending wher
 finishes with its exit status when the inner shell exits (`exit`, `logout` or Ctrl+D).
 
 Boltty starts bash as `bash --init-file <boltty.bash> -i` (the script reads /etc/bash.bashrc, then ~/.bashrc) and zsh with its own `ZDOTDIR` that reads
-your `.zshenv` and `.zshrc` first, then adds the marks and OSC 7 folder reports. The scripts live in
-`$XDG_RUNTIME_DIR/boltty/shell-<version>-<uid>/`, made when the session server first starts bash or zsh in a tab;
+your `.zshenv` and `.zshrc` first, then adds the marks and OSC 7 folder reports; fish starts as
+`fish --init-command 'source <boltty.fish>'`, after your own config, and adds only a mark saying what Ctrl+R does,
+since fish 4 writes its own prompt marks. The scripts live in
+`$XDG_RUNTIME_DIR/boltty/shell-<version>-<uid>/`, made when the session server first starts bash, zsh or fish in a tab;
 tabs running other programs neither make it nor clean up other versions' folders. In editor mode the prompt prints only the marks
 (the block's meta line shows the folder instead); in classic mode your own `PS1` (or zsh `PROMPT`)
 prints between them. A bash started inside a pane (a nested shell) sends the marks too if you add this

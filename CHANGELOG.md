@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Ctrl+R over fish opens the history panel again while fish keeps its own history search on the key, and hands the
+  line to fish when something else is bound there. Since the scripts folder was limited to bash and zsh, fish was
+  started without Boltty's script, so it never said what Ctrl+R does and the panel never opened.
 - An idle window stays idle in a busy repository. It drew a frame when it learned a pane's work tree and after every
   change-count read that found something new, even when the counts on screen stayed the same; now it draws only
   when what shows changes. The Files tool's rows are read in a step of their own, so a slow repository no longer
@@ -52,7 +55,7 @@ The new window, built on gpui-ce, becomes usable for daily work.
   private key whose first line scrolled away stays masked. With 40 panes in tmux the server went from about 72% to
   4% of a core when idle, and from about 425% to 245% with eight busy panes.
 - Starting a one-word program such as `cat` or `python3` no longer writes Boltty's shell scripts into the runtime
-  folder; only bash and zsh get them.
+  folder; only bash, zsh and fish get them.
 - Closing no longer loses unsaved editor files. Closing the last terminal (by its key, a menu, the palette, a tab's
   x, `exit` or Ctrl+D) or the window itself now stops until each unsaved file is saved or discarded with the
   editor's own question; closing any other terminal keeps its editors. Before, the window closed at once and the
