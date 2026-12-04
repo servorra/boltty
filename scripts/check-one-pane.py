@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Runs one_pane_window.check on the window BOLTTY_BIN names and prints one PASS or FAIL line.
+"""Runs one_pane_window.check and then one_pane_window.unseen_change (in a folder of its own) on the window BOLTTY_BIN
+names, and prints one PASS or FAIL line.
 
 Usage: check-one-pane.py WORK BINS (BINS holds the owner test client unless BOLTTY_AGENT_GATE names one).
 """
@@ -14,7 +15,10 @@ def main(work: Path, bins: Path) -> int:
     pane = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pane)
     try:
-        summary = pane.check(work, bins, pixels=True)
+        for part in ("pane", "unseen"):
+            (work / part).mkdir(mode=0o700)
+        summary = pane.check(work / "pane", bins, pixels=True)
+        summary += "; " + pane.unseen_change(work / "unseen", bins)
     except pane.Failure as error:
         print(f"FAIL: one-pane window: {error}", file=sys.stderr)
         return 1
