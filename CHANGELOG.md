@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- A finished command keeps its last characters: "ls -la" was kept as "ls -l*", so Copy command and Run
+  again used the wrong text and the history panel hid the command as if it had held a secret. Secrets in a
+  command are still masked.
 - Space presses "Keep it" in the close question. The worktree dialog opens with Branch holding the keyboard, Tab
   moves typing to the next field, and Branch has one outline. A press in the tab rename field that ends outside it
   no longer closes the rename.

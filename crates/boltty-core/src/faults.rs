@@ -63,6 +63,17 @@ pub(crate) fn mask_twice() -> bool {
     planted("mask-twice")
 }
 
+/// A finished command's text is masked with the cursor still in it, as a live screen is, so the word at the cursor
+/// loses its tail.
+pub(crate) fn command_mask_cursor() -> bool {
+    planted("command-mask-cursor")
+}
+
+/// A finished command's text is taken off the screen unmasked.
+pub(crate) fn command_mask_skipped() -> bool {
+    planted("command-mask-skipped")
+}
+
 /// A stale socket is treated as before it could be replaced: the launcher starts no server over it, and a server
 /// does not remove it, so binding fails.
 pub fn stale_socket_refused() -> bool {

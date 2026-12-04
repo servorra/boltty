@@ -649,8 +649,11 @@ impl Terminal {
                     if start > row { return None; }
                     let (_, _, mut lines, wraps, truncated) = self.text_context();
                     let typed = lines.get(start..=row)?.to_vec();
-                    // The same logical context and undecided-prefix masking as `screen`.
-                    if !mask(&mut lines, &wraps, Some((row, byte))) { return None; }
+                    // The same logical context as `screen`, but no cursor: the command is finished, so it is masked
+                    // as a whole. The undecided-prefix rule is for a live screen, where the word at the cursor may
+                    // still be the start of a secret being typed; here it would hide the tail of the command.
+                    let cursor = crate::faults::command_mask_cursor().then_some((row, byte));
+                    if !crate::faults::command_mask_skipped() && !mask(&mut lines, &wraps, cursor) { return None; }
                     let masked = truncated || lines.get(start..=row) != Some(&typed[..]);
                     if truncated {
                         for (i, text) in lines.iter_mut().enumerate() {
