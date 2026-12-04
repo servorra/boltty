@@ -140,7 +140,7 @@ def setup(name, stubs=('fake-agent',), **cfg):
                XDG_STATE_HOME=str(w / 'state'), XDG_RUNTIME_DIR=str(w / 'runtime'), SHELL='/bin/sh',
                PATH=f'{w / "bin"}:/usr/bin:/bin')
     config = w / 'config.xml'
-    config_xml.write(config, dict(restore_layout=False, startup_animation=False, history=False, **cfg))
+    config_xml.write(config, dict(restore_layout=False, history=False, **cfg))
     return w, env, config
 
 

@@ -45,8 +45,8 @@ pub(super) fn page(window:[u32;2],g:&Geometry,t:&Theme,cfg:&Config,store:&ThemeS
     let selected_id=cfg.selected_theme_id(system_light);let base=store.get(selected_id).ok();
     // The colours changed most first (accents and signals), then surfaces, text and lines; any
     // token not named here follows, so the grid always shows every token of the theme.
-    const ORDER:[&str;19]=["accent","agent","ok","err","background","sidebar","card","muted","pressed","sidebar_accent",
-        "foreground","muted_foreground","primary","primary_foreground","primary_pressed","border","input","ring","robot_paint"];
+    const ORDER:[&str;18]=["accent","agent","ok","err","background","sidebar","card","muted","pressed","sidebar_accent",
+        "foreground","muted_foreground","primary","primary_foreground","primary_pressed","border","input","ring"];
     let tokens:Vec<&str>=ORDER.iter().copied().filter(|token|COLOR_TOKENS.contains(token)).chain(COLOR_TOKENS.iter().copied().filter(|token|!ORDER.contains(token))).collect();
     for (i,token) in tokens.iter().copied().enumerate(){let Some(color)=t.colors.get(token)else{continue;};
         let x=if i%2==0{229.0}else{501.0};let cy=y+(i/2) as f32*32.0;let right=x+250.0;

@@ -633,7 +633,6 @@ def config_writer(style="quiet", post_ai=False):
             "  <command_input>editor</command_input>\n"
             "  <cursor_blink>off</cursor_blink>\n"
             "  <animations>false</animations>\n"
-            "  <startup_animation>false</startup_animation>\n"
             f"  <block_style>{style}</block_style>\n"
             f"  <post_ai>{'true' if post_ai else 'false'}</post_ai>\n"
             "</boltty>\n",

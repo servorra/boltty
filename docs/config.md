@@ -44,7 +44,6 @@ settings plus the change.
   <post_ai>false</post_ai>
   <restore_layout>true</restore_layout>
   <new_window_panes>1</new_window_panes>
-  <startup_animation>true</startup_animation>
   <animations>true</animations>
   <notify_after_seconds>10</notify_after_seconds>
   <columns>80</columns>
@@ -134,7 +133,6 @@ settings plus the change.
 | `theme_light` | string | `stone-light` | Light built-in ID or safe `user:<slug>` ID |
 | `post_ai` | boolean | not set | true turns AI features off (Settings > General > "AI features" shows its opposite): a plain terminal, agents refused, `boltty mcp` exits 2. Not set means false: AI features are on, and the window shows the first-start card once. See [AI features](ai-features.md) |
 | `ai_features_asked` | boolean | false | true once the first-start card has been answered, so it does not ask again; the card writes it, with `post_ai` |
-| `startup_animation` | boolean | true | Show the robot greeting; `animations: false` also disables it |
 | `colors` | object | none | Overrides the active theme's named tokens (below) with `#rrggbb` or `#rrggbbaa` strings, one element per token |
 | `columns` | integer | 80 | 1–1000 inclusive |
 | `rows` | integer | 24 | 1–1000 inclusive; columns × rows must not exceed 250,000 |
@@ -164,7 +162,7 @@ settings plus the change.
 | `history_ctrl_r` | string | `panel_unless_bound` | What Ctrl+R does in the command input at a shell prompt: `panel_unless_bound` opens Boltty's [history panel](terminal.md#history-panel) unless the shell binds Ctrl+R to something of its own (fzf, atuin, a `bind -x`), which then gets the typed line and the key; `panel` always opens the panel; `shell` always gives the key to the shell. Settings > Terminal, "Ctrl+R" |
 | `worktree_folder` | string | `{repository}.worktrees/{branch}` | Where the New worktree dialog puts a new worktree's folder: `{repository}` is the repository's main folder, `{branch}` the branch with "/" made "-"; it must hold `{branch}`. See [worktrees](terminal.md#worktrees). Settings > Terminal, "Worktree folder" |
 | `line_input_programs` | string | empty | Program names (as `ps -o comm` shows them, at most 15 characters), separated by spaces, that the command input also serves as line editors when they read with the terminal raw, beyond its own list (python3, node, psql, sqlite3 and the rest). See [the terminal](terminal.md#command-input) |
-| `block_style` | string | `quiet` | `quiet`: space and a hairline between commands, a meta row above each bold command (with the command input on), one hover bar; `cards`: a card around each command (old window only; the new window draws quiet blocks and Settings has no Blocks row yet) |
+| `block_style` | string | `quiet` | `quiet`: space and a hairline between commands, a meta row above each bold command (with the command input on), one hover bar; `cards`: a card around each command, with its exit badge and duration at the top right. Settings > Appearance, Blocks |
 | `status_line` | string | `show` | `show` or `hide`: the status line along the bottom of the window |
 | `side_tab_lines` | string | `graph` | How the side tabs draw projects, tabs and panes: `graph` (Git graph: lines in the theme's blue, magenta, cyan and yellow by level, with dots), `quiet` (thin grey lines), `trace` (quiet lines, with the way to the current row drawn in blue), `cards` (the current project's tabs as cards, no lines) or `off`. Settings > Appearance, Side tab lines |
 | `files_tree_lines` | string | `graph` | The lines of the tools panel's Files tree: `graph`, `quiet`, `trace` (the way to the file chosen in the tree) or `off`. L and Shift+L step through them while the tree has the keyboard (a click on a folder gives it). The line style button at the top of the Files tab picks one too. Settings > Appearance, Files tree lines |
@@ -208,21 +206,21 @@ Window colours names each one after its key:
 
 | In Settings | Token | In Settings | Token |
 | --- | --- | --- | --- |
-| Sidebar | `sidebar` | Ring | `ring` |
-| Background | `background` | Primary | `primary` |
-| Card | `card` | Primary foreground | `primary_foreground` |
-| Muted | `muted` | Sidebar accent | `sidebar_accent` |
-| Foreground | `foreground` | Ok | `ok` |
-| Muted foreground | `muted_foreground` | Err | `err` |
-| Accent | `accent` | Agent | `agent` |
-| Pressed | `pressed` | Robot paint | `robot_paint` |
+| Sidebar | `sidebar` | Input | `input` |
+| Background | `background` | Ring | `ring` |
+| Card | `card` | Primary | `primary` |
+| Muted | `muted` | Primary foreground | `primary_foreground` |
+| Foreground | `foreground` | Sidebar accent | `sidebar_accent` |
+| Muted foreground | `muted_foreground` | Ok | `ok` |
+| Accent | `accent` | Err | `err` |
+| Pressed | `pressed` | Agent | `agent` |
 | Border | `border` | Primary pressed | `primary_pressed` |
-| Input | `input` | |  |
 
 Values are `#rrggbb` or, with an alpha channel, `#rrggbbaa`; some shipped themes give `border` and `input`
 an alpha (Graphite's `border` is `#ffffff1a`), and Settings shows those values as they are. The older tokens
 `window`, `rail`, `panel`, `line`, `ink`, `dim`, `violet`, `teal`, `focus`, `ok_ink` and `err_ink` are still
-read for files written before the themes. Unknown tokens and other values are errors. Overrides apply after
+read for files written before the themes. A colour Boltty no longer uses is ignored and named in the
+unknown-settings notice. Other unknown tokens and other values are errors. Overrides apply after
 choosing the light/dark palette; dependent card fills and glows are recomputed.
 For example: `<colors><card>#202020</card></colors>`.
 Custom overrides can reduce contrast; the shipped palettes are the design defaults.

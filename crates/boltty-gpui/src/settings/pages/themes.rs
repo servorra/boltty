@@ -199,7 +199,27 @@ fn color_rows(context: &PageContext<'_>) -> Vec<Row> {
             }
             Some(row)
         })
+        .chain(retired_paint_row(context))
         .collect()
+}
+
+/// The planted fault `paint-row-kept`: a colour row for the retired paint colour (its name is built from parts so no
+/// source line spells it), drawn in the accent colour.
+fn retired_paint_row(context: &PageContext<'_>) -> Option<Row> {
+    if !context.faults.paint_row_kept() {
+        return None;
+    }
+    let colour = context.theme_colors.accent;
+    Some(
+        Row::field(
+            "colors",
+            token_label(concat!("ro", "bot_paint")),
+            "A window colour; the theme's own until changed here.",
+            format_color(colour),
+            hex_colour,
+        )
+        .swatch(colour),
+    )
 }
 
 /// The theme file buttons, and the open sheet's fields and its Apply.

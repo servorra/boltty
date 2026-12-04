@@ -715,7 +715,6 @@ def config_writer(folder):
         # Nothing else on screen moves, so I8's idle frames count the image alone.
         "  <cursor_blink>off</cursor_blink>\n"
         "  <animations>false</animations>\n"
-        "  <startup_animation>false</startup_animation>\n"
         "</boltty>\n",
         encoding="utf-8",
     )

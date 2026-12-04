@@ -129,8 +129,7 @@ def main(work, bins):
     require(fault in ('', 'click'), 'unknown Settings click fault')
     env = {k: v for k, v in os.environ.items()
            if not any(word in k.upper() for word in ('KEY', 'TOKEN', 'SECRET', 'PASSWORD', 'PASSWD'))}
-    for key in ('WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'BOLTTY_ROBOT_GATE',
-                'BOLTTY_ROBOT_CLOCK', 'BOLTTY_FRAME_TRACE'):
+    for key in ('WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'BOLTTY_FRAME_TRACE'):
         env.pop(key, None)
     for name in ('home', 'config', 'state', 'runtime'):
         (work / name).mkdir(mode=0o700)
@@ -149,7 +148,7 @@ def main(work, bins):
     config_xml.write(config, dict(theme='dark', theme_dark='user:click-fixture', theme_light='stone-light',
                                   font_family='Geist Mono', ui_font_family='Geist', font_size=14,
                                   columns=155, rows=37, opacity=1, rails=True, animations=False,
-                                  startup_animation=False, restore_layout=False, post_ai=False,
+                                  restore_layout=False, post_ai=False,
                                   osc52_write=False, osc52_read=False))
     socket = work / 'server.sock'
     trace = work / 'frames.csv'

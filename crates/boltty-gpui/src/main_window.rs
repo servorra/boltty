@@ -1389,7 +1389,7 @@ impl MainWindow {
         let this = cx.entity();
         // Each side panel's toggle sits on that panel's side of the bar (side_panels.rs).
         let right_toggles = self.panel_toggles(PanelSide::Right, window, cx);
-        // The robot, the app menu's button, comes first with top tabs and with side tabs (about.rs).
+        // The Boltty icon, the app menu's button, comes first with top tabs and with side tabs (about.rs).
         bar = bar.child(self.title_icon(window, cx));
         bar = bar.children(self.panel_toggles(PanelSide::Left, window, cx));
         bar = bar.children(self.project_button(window, cx));

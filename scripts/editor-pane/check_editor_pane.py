@@ -75,7 +75,6 @@ KEY_SLACK_MS = 2
 CONFIG = dict(
     restore_layout=False,
     new_window_panes=1,
-    startup_animation=False,
     history=False,
     animations=False,
     cursor_blink="off",

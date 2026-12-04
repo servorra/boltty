@@ -7,7 +7,7 @@ See [shortcuts](shortcuts.md) and [configuration](config.md).
 
 ## The calm window
 
-Boltty's robot at the left of the title bar opens a menu with Settings and About Boltty (the version and licence).
+The Boltty icon at the left of the title bar opens a menu with Settings and About Boltty (the version and licence).
 Tabs sit in the title bar, each named for its folder, with a green dot while a command runs
 and an amber one on an agent's tab (the agent's tab stays amber while its program runs); **+** opens a tab and the mark beside the active tab
 closes it. The search field opens the command palette, and the gear opens [Settings](settings.md)
@@ -18,8 +18,7 @@ bar's left button hides it. Drag the hairline between panes to resize them. The 
 the bottom names the session, the tabs, the server and masking. Settings › Appearance › Layout
 moves tabs down the left, hides the status line or brings back the older command cards.
 
-[Boltty the robot](robot.md) greets you once for 7 seconds, then for 1.2 seconds on later windows.
-Any key or click skips it and still acts normally. [Themes](themes.md) describe the built-in
+[Themes](themes.md) describe the built-in
 palettes and user files; [AI features](ai-features.md) describes turning them off for a plain terminal.
 
 ## Agents and safety

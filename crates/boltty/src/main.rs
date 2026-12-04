@@ -1,6 +1,4 @@
 mod studio;
-mod robot_window;
-mod hello;
 mod settings_window;
 mod terminal_mouse;
 mod terminal_menu;
@@ -120,7 +118,6 @@ fn run() -> Result<(), String> {
     let (mut headless, mut socket, mut config_path) = (false, None, None);
     let mut stdio = false;
     let mut mcp = false;
-    let mut hello = false;
     let mut host = None;
     let mut startup_flags = boltty::config::StartupOverrides::default();
     let mut args = std::env::args().skip(1);
@@ -129,7 +126,6 @@ fn run() -> Result<(), String> {
             "--headless" | "--server" => headless = true,
             "--stdio" => stdio = true,
             "mcp" => mcp = true,
-            "+hello" => hello = true,
             "attach" => host = Some(args.next().ok_or("attach needs a host")?),
             "--socket" => socket = Some(PathBuf::from(args.next().ok_or("--socket needs a path")?)),
             "--config" => {
@@ -141,7 +137,7 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "boltty [--server|--headless|--stdio] [--socket PATH] [--config PATH] [--post-ai]\nboltty --version: the version and commit of this build\nboltty history [path|list|search|show|export|delete|clear]: saved command history\nboltty agent [--tab] NAME [DIR]: start an agent tool in a new pane (--list shows them)\nboltty terminal-colors import FILE.palette: print a Ptyxis palette as terminal_colors JSON\nboltty import-colors [--config PATH] FILE: use another terminal's colour file (iTerm2, Windows Terminal, Alacritty, Kitty, Ghostty, WezTerm, Konsole, Xresources, Ptyxis)\nboltty attach HOST [--config PATH]\nboltty +hello [--config PATH]: replay the robot in its own window\nboltty edit FILE[:LINE[:COL]] [--review FILE]\nCtrl+Shift+T: new tab; Ctrl+Shift+D/E: split right/below\nCtrl+Shift+W: close pane; Ctrl+Tab: next tab; click: focus pane\nCtrl+=/-/0: zoom/reset; Ctrl+Shift+A: toggle focused pane agent access; Ctrl+Shift+G: start an agent\nCtrl+Shift+P: palette (Open file / Load changes / Compose); Ctrl+Shift+B: sidebar\nCtrl+Shift+O: open file; click path:line: open beside terminal\nEditor: Ctrl+S save; Ctrl+Z/Shift+Z undo/redo; Ctrl+F find\nEditor: Ctrl+Alt+A/R accept/reject (Shift: all); dirty close refuses\nCompose: Ctrl+Shift+Enter opens focused terminal; Enter newline; Ctrl+Enter sends\nCompose: Escape retains draft; F7 suggestions; Ctrl+Alt+A add word\nCompose drafts are memory-only for this window; closing it can lose them\nCtrl+Shift+Escape: revoke agents (works everywhere)\nboltty mcp [--socket PATH]: agent-only MCP"
+                    "boltty [--server|--headless|--stdio] [--socket PATH] [--config PATH] [--post-ai]\nboltty --version: the version and commit of this build\nboltty history [path|list|search|show|export|delete|clear]: saved command history\nboltty agent [--tab] NAME [DIR]: start an agent tool in a new pane (--list shows them)\nboltty terminal-colors import FILE.palette: print a Ptyxis palette as terminal_colors JSON\nboltty import-colors [--config PATH] FILE: use another terminal's colour file (iTerm2, Windows Terminal, Alacritty, Kitty, Ghostty, WezTerm, Konsole, Xresources, Ptyxis)\nboltty attach HOST [--config PATH]\nboltty edit FILE[:LINE[:COL]] [--review FILE]\nCtrl+Shift+T: new tab; Ctrl+Shift+D/E: split right/below\nCtrl+Shift+W: close pane; Ctrl+Tab: next tab; click: focus pane\nCtrl+=/-/0: zoom/reset; Ctrl+Shift+A: toggle focused pane agent access; Ctrl+Shift+G: start an agent\nCtrl+Shift+P: palette (Open file / Load changes / Compose); Ctrl+Shift+B: sidebar\nCtrl+Shift+O: open file; click path:line: open beside terminal\nEditor: Ctrl+S save; Ctrl+Z/Shift+Z undo/redo; Ctrl+F find\nEditor: Ctrl+Alt+A/R accept/reject (Shift: all); dirty close refuses\nCompose: Ctrl+Shift+Enter opens focused terminal; Enter newline; Ctrl+Enter sends\nCompose: Escape retains draft; F7 suggestions; Ctrl+Alt+A add word\nCompose drafts are memory-only for this window; closing it can lose them\nCtrl+Shift+Escape: revoke agents (works everywhere)\nboltty mcp [--socket PATH]: agent-only MCP"
                 );
                 return Ok(());
             }
@@ -152,12 +148,6 @@ fn run() -> Result<(), String> {
     let mut config = Config::load(config_path.as_deref())?;
     startup_flags.apply(&mut config);
     if mcp && config.post_ai { return Err(boltty_core::POST_AI_REASON.into()); }
-    if hello {
-        if host.is_some() || socket.is_some() || headless || stdio || mcp {
-            return Err("+hello is a standalone window; it cannot use server, socket, attach, stdio or MCP mode".into());
-        }
-        return hello::run(config);
-    }
     if host.is_some() && (socket.is_some() || headless || stdio || mcp) {
         return Err("attach cannot use --socket, --server, --headless, --stdio or mcp".into());
     }
@@ -253,8 +243,6 @@ struct App {
     startup_flags: boltty::config::StartupOverrides,
     applied_post_ai: bool,
     theme_runtime: Option<boltty::theme_runtime::ThemeRuntime>,
-    startup: Option<boltty::robot::Startup>,
-    gate_clock: Option<boltty::robot_gate_clock::RobotGateClock>,
 }
 
 fn run_window(engine: Client, mut config: Config, local_files: bool, persistence: Option<(PathBuf, PathBuf)>, settings_path: Option<PathBuf>, startup_flags: boltty::config::StartupOverrides) -> Result<(), String> {
@@ -282,8 +270,6 @@ fn run_window(engine: Client, mut config: Config, local_files: bool, persistence
     let rails = config.tools_panel;
     let gnome_blink = boltty::platform::gnome_cursor_blink();
     let blink = boltty::cursor_blink::Blink::from_config(&config, gnome_blink);
-    let gate_clock = boltty::robot_gate_clock::RobotGateClock::from_env()?;
-    let force_redraw = gate_clock.as_ref().is_some_and(|clock| clock.force_redraw());
     let mut app = App {
         engine,
         search: Search::default(),
@@ -313,7 +299,7 @@ fn run_window(engine: Client, mut config: Config, local_files: bool, persistence
         occluded: false,
         error: None,
         status: feed_error.or(theme_error).or(build_notice),
-        frame_clock: boltty::frame_clock::FrameClock::new(force_redraw),
+        frame_clock: boltty::frame_clock::FrameClock::new(false),
         window_events,fallback_poll,terminal_dirty:true,persist_dirty:true,sent_input:false,file_stamps:BTreeMap::new(),
         frame_trace: boltty::frame_trace::FrameTrace::from_env()?,
         panels: panels::Panels::new(rails),
@@ -329,8 +315,6 @@ fn run_window(engine: Client, mut config: Config, local_files: bool, persistence
         bars: { let mut bars = input_bar::Inputs::default(); if local_files { bars.load_saved(); } bars },
         settings,settings_error,next_settings:Instant::now(),palette:Default::default(),agent_picker:Default::default(),context_menu:Default::default(),terminal_face:None,blink,gnome_blink,blink_start:Instant::now(),blink_shown:true,pending_agent:None,
         startup_flags, applied_post_ai, theme_runtime,
-        startup: None,
-        gate_clock,
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
@@ -1035,7 +1019,6 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
                 self.new_tab()?;
                 if self.config.new_window_panes >= 2 { self.split(Axis::Rows)?; }
             }
-            self.start_robot();
             Ok(())
         })();
         if let Err(e) = result {
@@ -1050,10 +1033,6 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
         };
         if matches!(event,WindowEvent::Resized(_)|WindowEvent::ScaleFactorChanged{..}){self.terminal_dirty=true;}
         self.sent_input=false;
-        if matches!(&event, WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed)
-            || matches!(&event, WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::Ime(Ime::Commit(_))) {
-            self.skip_robot(); // Do not return: the same event follows the normal input path below.
-        }
         let result = match event {
             WindowEvent::ThemeChanged(theme) => {
                 self.studio.theme = self.config.resolved_theme(boltty::platform::preference_is_light(Some(theme)));
@@ -1288,8 +1267,6 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(clock) = &mut self.gate_clock
-            && let Err(error) = clock.poll() { self.fail(event_loop, error); return; }
         if self.engine.is_closed() && self.has_local_work() {
             self.groups.clear();
             self.sizes.clear();
@@ -1334,7 +1311,7 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
             if old_status!=self.status{self.frame_clock.invalidate();}
             self.next_polish = Instant::now() + Duration::from_secs(1);
         }
-        let now=self.clock_now();
+        let now=Instant::now();
         let mut wake=self.next_settings.min(self.next_polish);
         if let Some(at)=self.studio.tick {
             if Instant::now()>=at { self.studio.tick=None; self.frame_clock.invalidate(); } else { wake=wake.min(at); }
@@ -1348,10 +1325,8 @@ impl ApplicationHandler<window_events::WindowNotice> for App {
             if self.window_focused
                 && let Some(at) = self.blink.next_change(self.blink_start, Instant::now()) { wake = wake.min(at); }
             if self.frame_clock.request_due(now)&& let Some(window)=&self.window{window.request_redraw();}
-            if self.gate_clock.is_none()
-                && let Some(deadline)=self.frame_clock.deadline(now){wake=wake.min(deadline);}
+            if let Some(deadline)=self.frame_clock.deadline(now){wake=wake.min(deadline);}
         }
-        if self.gate_clock.is_some() { wake=wake.min(boltty::robot_gate_clock::RobotGateClock::poll_deadline()); }
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 }

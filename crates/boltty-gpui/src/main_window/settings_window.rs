@@ -558,7 +558,6 @@ impl MainWindow {
         let hex = |rgb: [u8; 3]| format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
         let tokens: serde_json::Map<String, Value> = COLOR_TOKENS
             .iter()
-            .filter(|token| **token != "robot_paint")
             .filter_map(|token| {
                 Some((
                     (*token).to_owned(),

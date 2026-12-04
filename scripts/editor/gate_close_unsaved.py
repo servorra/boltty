@@ -203,7 +203,6 @@ def config(style="vertical", **extra):
         "tools_panel": "on",
         "new_window_panes": 1,
         "restore_layout": False,
-        "startup_animation": False,
         "animations": False,
         "cursor_blink": "off",
         **extra,

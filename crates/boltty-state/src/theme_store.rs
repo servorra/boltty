@@ -139,6 +139,32 @@ impl ThemeStore {
         self.observed = observed;
         Ok(true)
     }
+    /// The sentence naming the retired colours that the user theme files among `ids` hold (one sentence per file,
+    /// joined by ". "), or None when they hold none. Built-in ids are skipped.
+    pub fn retired_notice(&self, ids: &[String]) -> Option<String> {
+        // The planted fault `old-theme-silent` ignores the colour without a word.
+        if crate::faults::planted("old-theme-silent") {
+            return None;
+        }
+        // The planted fault `unused-theme-named` names every user theme, chosen or not.
+        let every = crate::faults::planted("unused-theme-named");
+        let mut sentences = Vec::new();
+        for (id, user) in &self.users {
+            if !every && !ids.contains(id) {
+                continue;
+            }
+            let Ok(source) = std::str::from_utf8(&user.bytes) else {
+                continue;
+            };
+            let slug = id.strip_prefix("user:").unwrap_or(id);
+            for token in crate::themes::retired_colors_in(source) {
+                sentences.push(format!(
+                    "Unknown setting \"colors.{token}\" in the theme file {slug}.json is ignored; remove it or check its spelling"
+                ));
+            }
+        }
+        (!sentences.is_empty()).then(|| sentences.join(". "))
+    }
     /// Return an independent editable copy; never mutate embedded themes.
     pub fn get(&self, id: &str) -> Result<Theme, String> {
         validate_id(id)?;

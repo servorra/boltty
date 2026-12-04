@@ -11,7 +11,7 @@ Usage: gate_hierarchy_side.py [--app PATH] [--only H1,H2,...] [--fault NAME] [--
 
 Windows (1600 x 800 logical): boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
 side tabs harness (side_window.py), config {tab_style vertical, tab_groups project, tools_panel off, command_input
-classic, theme dark (light for the light window), restore_layout false, new_window_panes 1, startup_animation false,
+classic, theme dark (light for the light window), restore_layout false, new_window_panes 1,
 animations false, cursor_blink off}. In ~/HIH the gate makes three git repositories: boltty (branch gpui-g3), lotus
 (main) and fieldmarshal (main). Tabs, by workspace index: 0 cd boltty, then split with Ctrl+Shift+D and the new pane
 cd'd to boltty too and titled "cargo-watch" (OSC 0); 1 lotus; 2 boltty; 3 lotus; 4 fieldmarshal; 5 lotus;
@@ -282,7 +282,6 @@ def config(theme):
         "command_input": "classic",
         "restore_layout": False,
         "new_window_panes": 1,
-        "startup_animation": False,
         "animations": False,
         "cursor_blink": "off",
     }

@@ -134,7 +134,6 @@ STOP_SECONDS, WAIT_SECONDS, STATUS_SECONDS, OPEN_SECONDS = 1.0, 1.0, 3.0, 1.0
 CONFIG = {
     "restore_layout": False,
     "new_window_panes": 1,
-    "startup_animation": False,
     "history": False,
     "animations": False,
     "cursor_blink": "off",

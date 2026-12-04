@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""About gate (Marc, 2026-11-28, Y87 A): the robot logo as the title bar's icon, which is also the window's menu
+"""About gate (Marc, 2026-11-28, Y87 A): the logo as the title bar's icon, which is also the window's menu
 button, and an About dialog (logo, name, version, licence) reachable from that menu and from the palette, drawn with
 the window's tokens.
 
@@ -24,7 +24,7 @@ Checks:
                     clear of the icon). A failure says which way it fails: "nothing drawn" when every pixel of the
                     box is within 8 per channel of one another, and "nearer the full drawing" when the box is closer
                     to the 512 px PNG (a render of the scalable master) scaled to 16s than to the small-size PNG. The
-                    expected value was 24 px at [8s, 8s] until 2026-11-28: a 24 px robot
+                    expected value was 24 px at [8s, 8s] until 2026-11-28: a 24 px logo
                     in the 28 px button covers the fill that gate-controls.py reads (the commonest grey in the box)
                     and the corners it measures the radius at, so the two gates could not both pass; the maintainer chose
                     16 px in the standard button (Y87, A).
@@ -219,7 +219,6 @@ def config(theme, vertical=False):
         "tab_style": "vertical" if vertical else "horizontal",
         "restore_layout": False,
         "new_window_panes": 1,
-        "startup_animation": False,
         "animations": False,
         "cursor_blink": "off",
         "command_input": "editor",

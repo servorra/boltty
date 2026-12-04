@@ -107,11 +107,15 @@ pub(super) struct SideTabs {
     most_nodes: u32,
 }
 
-/// The file the open and folded projects are kept in, beside the robot's first-meeting marker in the state folder.
+/// The file the open and folded projects are kept in, in the state folder.
 fn folds_file() -> Option<PathBuf> {
-    boltty_state::platform::robot_marker_path()?
-        .parent()
-        .map(|folder| folder.join("side-folds.json"))
+    // The planted fault `folds-moved` keeps them in another file.
+    let name = if crate::control_record::Faults::from_environment().folds_moved() {
+        "folds.json"
+    } else {
+        "side-folds.json"
+    };
+    boltty_state::platform::state_folder().map(|folder| folder.join(name))
 }
 
 /// A project's key as the folds file names it: its folder, or "" for Other.

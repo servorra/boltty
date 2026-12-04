@@ -104,53 +104,6 @@ Config `post_ai: true`, or start with `boltty --post-ai`.
   - secret masking, which is a safety feature, not AI.
 - **Switching** applies at once. Connected agents are disconnected, which is the same as revoking all agents.
 
-## Boltty the robot (start-up animation)
-
-Marc approved the robot on 2026-11-04 ("I love it"), at about 7 s with mixed pacing: the drama is slow, the
-reactions are snappy. The reference animation is /tmp/boltty/mockups/robot6.html: its shapes, timings
-and easings are the spec. Use its "Slow motion" button, or `?t=<ms>` to freeze a frame.
-
-- **The first meeting, about 7 s:**
-
-  | time (s) | what happens |
-  |---|---|
-  | 0.0–1.6 | He rolls in side-on, looking where he is going (lens barrel forward). Wheels and belt turn; he bobs slightly. |
-  | 1.55–1.85 | He brakes snappily with a forward rock, and dust puffs from under the treads. |
-  | 1.85–2.45 | Stillness. At 2.15 a quick head twitch: he has noticed you. |
-  | 2.45–3.95 | The torso turns 90° to you in 3D, with a slight overshoot (1.2 s). The head follows 200 ms later (1.3 s) with more overshoot. The camera pushes in from 1.0 to 1.07 between 2.4 and 6.0 s. |
-  | 3.95–4.9 | The frown settles in over 0.5 s, then holds: lids at 0.72, angled 19°, eyes dark, head tilted 5°. |
-  | 4.9–5.3 | He lights up, fast. The lids snap open (220 ms), the eyes flash on (380 ms) and focus, the antenna pings, the charge bars fill 70 ms apart, the glow blooms (900 ms), and his head tilts happily (−7°). |
-  | 5.45–6.25 | The tread base turns 90° to you in 3D, the view dipping 20° to show the tread tops. Then he is flat 2D, facing you. |
-  | 6.15 | A quick blink (170 ms). |
-  | 6.3–7.0 | The wave (560 ms) with an elbow bend and a double claw snap. "Boltty" fades in at 6.5 s, with a blinking cursor in the agent colour. |
-
-- **When it plays:**
-  - the full scene, the first time Boltty starts on a machine (a marker file in the state directory);
-  - on every later window, a short greeting of about 1.2 s: he is already facing you, lights up, blinks and waves;
-  - `boltty +hello` replays the full scene in its own window.
-- **Where:** centred in the first pane, drawn over it, while the shell starts underneath.
-- **Skipping:** any key or click skips it at once, and that key or click goes to the shell or the control as normal.
-  Nothing is ever delayed or swallowed.
-- **Turning it off:** config `startup_animation` (default true), or `animations: false`.
-- **Colour:** every colour comes from the theme:
-  - metal = the muted greys;
-  - paint = a theme token `robot_paint` (Stone: dark #6b5236, light #e3c08e), which every built-in theme defines;
-  - glowing parts = agent.
-- **Renderer:** filled and stroked paths with anti-aliasing for the curves (arms, claws, chest wave, and the
-  sidebar's line icons), using the lyon crate (MIT OR Apache-2.0, on the licence list; name it in the commit
-  message). Three 3D boxes (base, torso, head) are flat panels through one 4 × 4 perspective matrix (perspective
-  700 px); the rest are 2D layers. No 3D engine.
-- **Gate (check 15),** with the clock driven by the harness:
-  - Full scene: frames only from 0 to 7000 ms, then 0 frames over the next 2 s. The short greeting: frames only
-    from 0 to 1200 ms.
-  - A key at 300 ms ends the animation within one frame, and the shell receives that key's bytes.
-  - At 7000 ms, the antenna light's centre pixel in Stone dark is the agent colour (210, 164, 118, 255),
-    tolerance 3.
-  - At 5850 ms, the tread base is mid-turn: the pixel at the base's centre-left differs from both the 5400 ms and
-    the 6300 ms frames. At 3200 ms, the same holds for the torso against 2400 ms and 4000 ms.
-  - The full scene plays once per machine: a second start shows the short greeting.
-  - Planted fault `robot` (never stops) must fail the zero-frame check.
-
 ## Layout numbers
 
 Logical pixels, multiplied by the scale factor.
@@ -266,7 +219,6 @@ release v1.9.1), plus OFL-Geist.txt. Marc approved Geist on 2026-11-04.
   - docs;
   - built on m11-idle, the redraw fix.
 - **boltty-build:**
-  - Boltty the robot: lyon paths, the perspective panels, the animation timeline, `boltty +hello`;
   - the theme system: format, loader, built-ins (Stone, Paper, Graphite, Catppuccin, AI Bedazzled, Unicorn Tears, Unicorn Vomit), user theme
     folder, and the Settings data for the picker, save, export and import;
   - the Geist fonts in the renderer.

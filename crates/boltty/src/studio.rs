@@ -1238,10 +1238,6 @@ impl App {
                 if self.studio.ime!=Some(area){window.set_ime_cursor_area(PhysicalPosition::new(area.0[0],area.0[1]),PhysicalSize::new(area.1[0],area.1[1]));self.studio.ime=Some(area);}
             }
         }
-        if let Some(pane) = layout.panes.first() {
-            let theme = self.studio.calm_theme.clone();
-            self.draw_robot(&mut presentation.scene, pane.rect.array(), &theme)?;
-        }
         let trace_post=Instant::now();
         let renderer=self.renderer.as_mut().ok_or("renderer not ready")?;
         renderer.draw_scene(&presentation.scene)?;
@@ -1251,10 +1247,9 @@ impl App {
             self.frame_trace.phases(us(trace_start,Instant::now()),[us(trace_start,trace_layout),us(trace_layout,trace_state),us(trace_state,trace_scene),us(trace_scene,trace_post)],gpu,self.terminal_dirty,trace_snapshot);
         }
         self.frame_trace.presented();
-        self.frame_trace.gate_frame(self.gate_clock.as_ref().map(|clock| clock.elapsed_ms()));
         self.terminal_dirty=false;
-        let animation_end=self.animation_deadline(&state).into_iter().chain(self.robot_deadline()).max();
-        let presented_at=self.clock_now();
+        let animation_end=self.animation_deadline(&state);
+        let presented_at=Instant::now();
         self.frame_clock.presented(presented_at,animation_end);
         Ok(())
     }

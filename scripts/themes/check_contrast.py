@@ -52,7 +52,6 @@ GREYS = (
     "primary",
     "primary_foreground",
     "sidebar_accent",
-    "robot_paint",
     "primary_pressed",
     "selection",
 )

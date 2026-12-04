@@ -138,7 +138,7 @@ def main_gpui(gpui):
         rec=work/'record.jsonl'
         env.update(HOME=str(work/'home'),XDG_CONFIG_HOME=str(work/'config'),XDG_STATE_HOME=str(work/'state'),
                    XDG_RUNTIME_DIR=str(work/'runtime'),SHELL='/bin/sh',BOLTTY_CONTROL_RECORD=str(rec))
-        config=work/'config.xml';config_xml.write(config,{'animations':False,'startup_animation':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':14.67,'theme':'dark'})
+        config=work/'config.xml';config_xml.write(config,{'animations':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':14.67,'theme':'dark'})
         sock=work/'server.sock'; children=[]; owner=None
         def launch(args,pipe=False):
             p=subprocess.Popen([str(x) for x in args],env=env,cwd=work,stdin=subprocess.PIPE if pipe else subprocess.DEVNULL,
@@ -211,7 +211,7 @@ def main():
         for name in ('home','config','state','runtime'):(work/name).mkdir(mode=0o700)
         env.update(HOME=str(work/'home'),XDG_CONFIG_HOME=str(work/'config'),XDG_STATE_HOME=str(work/'state'),
                    XDG_RUNTIME_DIR=str(work/'runtime'),SHELL='/bin/sh',WINIT_UNIX_BACKEND='x11')
-        config=work/'config.xml';config_xml.write(config,{'animations':False,'startup_animation':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':14.67,'theme':'dark'})
+        config=work/'config.xml';config_xml.write(config,{'animations':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':14.67,'theme':'dark'})
         sock=work/'server.sock'; children=[]; owner=None
         def launch(args,pipe=False):
             p=subprocess.Popen([str(x) for x in args],env=env,cwd=work,stdin=subprocess.PIPE if pipe else subprocess.DEVNULL,

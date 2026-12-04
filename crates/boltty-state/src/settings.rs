@@ -114,6 +114,16 @@ impl Settings {
         };
         if !document.is_object() { document = Value::Object(Default::default()); }
         change(&mut document)?;
+        // The planted fault `old-element-dropped`: a change from Settings drops the keys Boltty does not read and the
+        // retired colours, instead of writing them back as the user left them.
+        if crate::faults::planted("old-element-dropped")
+            && let Some(object) = document.as_object_mut()
+        {
+            object.retain(|key, _| !crate::unknown_keys::is_unknown(key));
+            if let Some(colors) = object.get_mut("colors").and_then(Value::as_object_mut) {
+                colors.retain(|token, _| !crate::themes::is_retired_color(token));
+            }
+        }
         Config::window_from_json(&document.to_string())?;
         let bytes = if crate::config::is_json_path(&self.path) {
             let mut bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;

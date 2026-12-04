@@ -19,7 +19,6 @@
     "ok": "#00ff00",
     "err": "#ff5566",
     "agent": "#00ffff",
-    "robot_paint": "#ff00aa",
     "primary_pressed": "#ec009e"
   },
   "ansi": [

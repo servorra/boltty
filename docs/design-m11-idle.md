@@ -38,7 +38,7 @@ was not rerun. No sleep inhibitor, new dependency or existing-process restart.
 ## Re-measured, 2026-11-09
 
 The same benchmark, run on a release build of `main` at a373596 with 30 keys instead of 10 and the
-start-up robot turned off (`startup_animation: false`; on a fresh home it plays during the idle window).
+start-up animation turned off (it would otherwise play during the idle window on a fresh home).
 Latency is still key-event timestamp to completed present call, not photons: the compositor and the
 display add up to one refresh on top.
 

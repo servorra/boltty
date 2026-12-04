@@ -1,14 +1,10 @@
-<p align="center">
-  <img src="docs/media/robot.webp" width="420" alt="Boltty the robot rolls in, looks around and waves">
-</p>
-
 <h1 align="center">
   <img src="assets/icons/hicolor/scalable/apps/boltty.svg" height="48" alt="Boltty">
 </h1>
 
 <p align="center">
   <b>A calm, fast Linux terminal for working alongside coding agents.</b><br>
-  Agents work in the panes you allow. Your secrets stay hidden. Every command becomes a card.
+  Agents work in the panes you allow. Your secrets stay hidden. Every project stays in view.
 </p>
 
 <p align="center">
@@ -18,91 +14,126 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/hero-dark.png" alt="Boltty with two panes: on the left you run git and cat .env with the API key shown as stars; on the right an agent named rusty runs cargo test, applies a fix, and the tests pass. Command cards show timings and exit codes; the right column shows agent activity, recent commands and agent access switches.">
+  <img src="docs/media/hero-dark.png" alt="Boltty with side tabs drawing three projects as trees, each tab with its branch and changed lines. In the middle a coding agent shows its edit as a diff and asks to apply it, with Accept, Always accept edits and Reject. On the right: git status, cat .env with the API key shown as stars, and cargo test passing. A card in the corner says another agent needs you.">
 </p>
 
 ---
 
+## Agents in panes
+
+Start one with **Ctrl+Shift+G**, or switch the input under a pane to **Agent**, type the task and press Enter
+(Alt+Enter starts it in a split). An agent that speaks the Agent Client Protocol, directly or through an adapter you
+install, is drawn as **Blocks**: your prompt, each tool it ran, every edit as a diff, and its questions as buttons.
+Any other agent keeps its own screen under a strip that names it. [More](docs/agent-pane.md).
+
+When an agent in another tab needs you, is done or has stopped, a card shows in the window's corner with its answers
+on it, and a desktop notification goes out while the window is not focused.
+
 ## Agents ask first
 
-A coding agent only sees and types in the panes you open to it. Flip the switch next to a pane, or press **Ctrl+Shift+A**.
+A coding agent only sees and types in the panes you open to it. Flip **Agent access** under a pane, or press
+**Ctrl+Shift+A**; an agent you start from Boltty gets its own pane and no other.
 **Ctrl+Shift+Escape** takes access away from every agent at once, even in the middle of a wait.
 **Resume agents** in the command palette lets them back in, pane by pane.
-The right column shows which agent is connected, what it ran, and which panes it can reach.
+The tools panel shows what agents ran and which panes they can reach.
 
 Agents connect through a local socket API or `boltty mcp`. The full reference is in [the agent API](docs/agent-api.md).
 
 ## Your secrets stay hidden
 
-Look at the left pane above: `cat .env` printed an API key, and Boltty shows it as stars.
+Look at the right pane above: `cat .env` printed an API key, and Boltty shows it as stars.
 Common API keys, tokens and private keys are masked in what agents read, and in copy, search and the clipboard.
 Masking recognises known formats; [its exact coverage and limits](docs/agent-api.md#masking-and-its-limits) are documented.
 
-## Every command is a card
+## Every project in view
 
-Each command you or an agent runs gets a header with its run time and exit code: a green ✓ 0 or a red ✕ 101.
-Hover a card to **Copy** it, **Rerun** it, or hand it to an agent.
+Side tabs group your terminals by the **Git repository** they are in and draw each project as a tree: the project,
+its tabs, and the panes of a split. Each row shows its program, its branch, the lines added and removed since the last
+commit, and whether it is working, needs you, finished or failed. A folded project still shows the tabs that need you.
+Draw the lines as a Git graph, quiet, trace or cards, or turn them off.
 
-## Calm by design
+Tabs start along the top; Ctrl+Shift+P, "Switch to side tabs", moves them down the side.
+**Ctrl+Alt+P** switches project, and **Ctrl+Shift+R** renames a tab.
 
-Warm greys, the Geist fonts, no text under 12 px, and no glow outside the joke themes. Nothing moves once the window is idle.
-An idle Boltty window draws **0 frames**, and a key press is drawn and presented in about **2 ms** on a desktop GPU ([measured](docs/design-m11-idle.md#re-measured-2026-11-09)).
+## Changes and an editor beside your agents
+
+The tools panel's **Changes** tab lists what differs from the last commit. Open a file there and **F7** steps through
+the changed places; Revert puts one back in the buffer, and nothing is written until you save. Boltty reads the
+repository itself and never runs `git` or a program the repository has set up. [More](docs/terminal.md#changes).
+
+Click a `path:line` in any output, or press **Ctrl+Shift+O**, and the file opens next to your terminal. Tree-sitter
+colours the code and the language servers you install work with it. When an agent proposes edits, F7 steps through
+them, Enter accepts one and Esc rejects it.
+
+## Commands as blocks, long prompts in a box
+
+With bash, zsh or fish each command is a block: its folder and start time, its duration, and its exit status when it
+failed. Hover a block to copy its output or command, run it again, or hand it to an agent. The input under the pane
+colours what you type, completes with Tab, and **Ctrl+R** searches your history.
+
+**Ctrl+Shift+Enter** opens the **compose box**, a spell-checked editor for long prompts at the bottom of the pane.
+Over an agent's own screen Ctrl+Enter pastes and you press Enter there. The text is held while a program asks for a
+password or Boltty shows the agent's question. [More](docs/terminal.md#compose-box).
 
 <p align="center">
-  <img src="docs/media/hero-light.png" width="49%" alt="The same scene in Catppuccin Latte, a light theme">
+  <img src="docs/media/hero-light.png" width="49%" alt="In Catppuccin Latte: a follow-up being written in the compose box under a finished agent, and the Changes tool listing the two changed files">
   <img src="docs/media/palette.png" width="49%" alt="The command palette: typing split offers Split right, Split down, and running split in the focused pane">
 </p>
 
-## 14 themes, and your own
+## Your own models, when you want them
 
-Stone, Paper and Graphite in dark and light, **Ink** (near-black, for late nights), the four official Catppuccin flavours, and three for fun: **AI Bedazzled**, **Unicorn Tears** and **Unicorn Vomit**.
-Pick one for dark and one for light, and Boltty follows your system. Save, import and export your own themes as JSON.
+**Ask** (Ctrl+Shift+K) turns a sentence into a command and puts it in your input; nothing runs until you press Enter.
+The **help panel** (Ctrl+Shift+H) explains why a command failed and offers a fix to put in the input or copy. It
+never runs anything. Both use a model you set up: one on your own machine through LM Studio, Ollama or another
+OpenAI-compatible server, or a cloud provider with its key in your system keyring. Secrets are masked before
+anything is sent.
+
+AI features are on by default and nothing goes to a model until you add one. One switch in Settings turns them off:
+then Boltty is a plain terminal, agents are refused and every agent control is gone. [More](docs/ai-features.md).
+
+## 18 themes, and your own
+
+Stone, Paper, Graphite, Neutral and Zinc in dark and light, **Ink** (near-black, for late nights), the four official
+Catppuccin flavours, and three for fun: **AI Bedazzled**, **Unicorn Tears** and **Unicorn Vomit**.
+Pick one for dark and one for light, and Boltty follows your system; on Omarchy it can follow Omarchy's theme.
+Save, import and export your own themes as JSON, and give the terminal its own colour scheme.
 
 <p align="center">
   <img src="docs/media/themes.png" alt="Eight of the themes side by side: Stone, Stone light, Paper light, Graphite, Catppuccin Mocha, Catppuccin Latte, AI Bedazzled and Unicorn Vomit">
 </p>
 
 <p align="center">
-  <img src="docs/media/settings.png" width="80%" alt="Settings, Appearance page: mode Light, Dark or System, theme previews, and per-theme colours">
+  <img src="docs/media/settings.png" width="80%" alt="Settings, Appearance page: Follow the system, and the list of dark themes with Stone chosen">
 </p>
 
 ## Everything else
 
-- **Tabs and splits.** Ctrl+Shift+T opens a tab; Ctrl+Shift+D and Ctrl+Shift+E split right and down.
-- **Side tabs.** Tabs along the top, or stacked down the left (`tab_style` vertical): each row shows which agent or
-  program runs there, whether it is working, needs you, finished or failed, and its branch, grouped by project.
-  Ctrl+Shift+P, "Switch to side tabs", or Settings, Appearance, Tabs switches and remembers it. [More](docs/config.md).
-- **Sessions that survive.** A background server keeps your shells running when you close the window. Reopen it to reattach, or attach over SSH with `boltty attach HOST`.
-- **A command palette.** Ctrl+Shift+P runs any action, or types a command into the focused pane.
-- **Start an agent in a pane.** The Agent button or Ctrl+Shift+G opens Claude Code, Codex, Pi or any tool you configure in a split beside you, with agent access for that pane only; also `boltty agent NAME`. [More](docs/agent-pane.md).
+- **Tabs and splits.** Ctrl+Shift+T opens a tab; Ctrl+Shift+D and Ctrl+Shift+E split right and down;
+  Ctrl+Alt+arrows move between splits.
+- **Sessions that survive.** A background server keeps your shells running when you close the window; open it again
+  and carry on. Closing a pane that would end a running command or agent asks first.
+- **A command palette.** Ctrl+Shift+P runs any action.
 - **Find** with Ctrl+Shift+F searches everything still on screen and in scrollback, including wrapped lines.
-- **An editor with change review.** Ctrl+Shift+O opens a file. When an agent proposes changes, you accept or reject each one.
-- **Compose** with Ctrl+Shift+Enter: a spell-checked box for long prompts at the bottom of the pane. Ctrl+Enter pastes it into an agent (you press Enter there), puts it in the shell's input, or holds it while the program asks a question or a password ([details](docs/terminal.md#compose-box)).
-- **AI features, switched off in one click.** They are on by default and nothing is sent to a model until you add one; the first start says so once, and the "AI features" switch in Settings turns them off. Off (or with `boltty --post-ai`), Boltty is a plain terminal: agents are refused and every agent control disappears. [More](docs/ai-features.md).
-- **Saved history.** Every command, who ran it and its masked output are kept in one SQLite file you can search, export and edit: `boltty history`. [More](docs/history.md).
-- **Boltty the robot** says hello the first time you start (7 s; any key skips it). `boltty +hello` brings him back. [More](docs/robot.md).
+- **Images.** Programs can draw pictures in a pane with the Kitty graphics protocol or iTerm2's inline images.
+- **Saved history.** Every command, who ran it and its masked output are kept in one SQLite file you can search,
+  export and edit: `boltty history`. [More](docs/history.md).
 
 ## Install
 
-**Fedora:** download the RPM from the [latest release](https://git.servorra.com/servorra/boltty/releases/latest), then
+Boltty runs on Linux, and Arch (Omarchy) is packaged first. From a checkout:
 
 ```sh
-sudo dnf install ./boltty-*.x86_64.rpm
+cd packaging/arch-git && makepkg -si
 ```
 
-**Debian 13 and Ubuntu 26.04:** download the .deb from the [latest release](https://git.servorra.com/servorra/boltty/releases/latest), then `sudo apt install ./boltty_*_amd64.deb`.
-
-**Arch Linux:** `boltty` in the AUR (coming).
-
-**From source** (Rust and Cargo):
+Or build it with Rust and Cargo:
 
 ```sh
-cargo build --release -p boltty
-./target/release/boltty
+cargo build --release -p boltty --bin boltty -p boltty-gpui --bin boltty-gpui
+./target/release/boltty-gpui
 ```
 
 The window needs a graphical display. `boltty edit FILE[:LINE[:COL]]` also works in a plain terminal.
-Packaging details are in [Linux packages](docs/release-linux.md).
 
 ## Learn more
 
@@ -113,7 +144,7 @@ Packaging details are in [Linux packages](docs/release-linux.md).
 [Themes](docs/themes.md) ·
 [Agent API](docs/agent-api.md)
 
-Boltty is built on forks of Alacritty's terminal and parser, wgpu, cosmic-text and winit.
+Boltty is built on gpui-ce, with forks of Alacritty's terminal engine and parser.
 
 ## Licence
 
@@ -121,5 +152,8 @@ Boltty is licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACH
 Copyright (C) 2026 Servorra LLC. Created by Marc Mironescu (@rustytensor).
 Dependencies keep their own licences, including MPL-2.0 for spellbook.
 The Boltty icon (`assets/icons`, `assets/brand`) is under the same licence.
-The bundled Geist, Geist Mono, JetBrains Mono and Inter fonts are under the SIL Open Font License 1.1.
+The bundled fonts (Geist, Geist Mono, JetBrains Mono, Inter, and six coding fonts: Fira Code, Cascadia Code,
+Monaspace Neon, Maple Mono, IBM Plex Mono and Iosevka) are under the SIL Open Font License 1.1, DejaVu Sans Mono
+(used by the classic window) under the Bitstream Vera licence, and the bundled Nerd Fonts symbols keep their own
+licences.
 See [NOTICE](NOTICE) for attributions.

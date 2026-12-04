@@ -464,7 +464,6 @@ def config_writer(style):
             "  <command_input>editor</command_input>\n"
             "  <cursor_blink>off</cursor_blink>\n"
             "  <animations>false</animations>\n"
-            "  <startup_animation>false</startup_animation>\n"
             f"  <block_style>{style}</block_style>\n"
             "</boltty>\n",
             encoding="utf-8",

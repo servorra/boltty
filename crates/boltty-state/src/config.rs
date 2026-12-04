@@ -46,7 +46,6 @@ pub struct Config {
     pub animations: bool,
     /// The uncommitted changes of a folder's git work tree show as counts on the side tabs and in the input.
     pub change_counts: bool,
-    pub startup_animation: bool,
     /// The tools panel on the left at start (`tools_panel`; the old `rails` key still reads into it).
     pub tools_panel: bool,
     /// Tabs across the title bar, or a list down the left.
@@ -404,7 +403,6 @@ impl Default for Config {
             opacity: 0.94,
             animations: true,
             change_counts: true,
-            startup_animation: true,
             tools_panel: true,
             tab_style: TabStyle::Horizontal,
             tab_groups: TabGroups::Project,
@@ -666,6 +664,17 @@ impl Config {
                     let colors = value.as_object().ok_or("colors must be an object")?;
                     for (token, value) in colors {
                         if !crate::look::COLOR_TOKENS.contains(&token.as_str()) && !crate::themes::COLOR_TOKENS.contains(&token.as_str()) {
+                            // A retired colour is ignored whatever it holds and named in the unknown-settings notice
+                            // (the planted fault `old-colour-fails` makes it an error again); any other unknown token
+                            // is an error (the planted fault `any-colour-accepted` ignores it too).
+                            let ignored = if crate::themes::is_retired_color(token) {
+                                !crate::faults::planted("old-colour-fails")
+                            } else {
+                                crate::faults::planted("any-colour-accepted")
+                            };
+                            if ignored {
+                                continue;
+                            }
                             return Err(format!("unknown color token: {token}"));
                         }
                         let text = value.as_str().ok_or_else(|| format!("colors.{token} must be #rrggbb or #rrggbbaa"))?;
@@ -757,9 +766,6 @@ impl Config {
                 }
                 "change_counts" => {
                     config.change_counts = value.as_bool().ok_or("change_counts must be boolean")?;
-                }
-                "startup_animation" => {
-                    config.startup_animation = value.as_bool().ok_or("startup_animation must be boolean")?;
                 }
                 "animations" | "rails" => {
                     let enabled = value.as_bool().ok_or_else(|| format!("{key} must be a boolean"))?;
@@ -1127,7 +1133,6 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("new_window_panes", Whole(1), Range::Whole(1, 2)),
         setting("restore_layout", Bool(true), Free),
         setting("post_ai", Bool(false), Free),
-        setting("startup_animation", Bool(true), Free),
         setting("animations", Bool(true), Free),
         setting("notify_after_seconds", Whole(10), Free),
         setting("columns", Whole(80), Free),

@@ -46,7 +46,7 @@ def main():
         secret=''.join(secrets.choice('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') for _ in range(24));expected=b'*'*len(secret)
         env.update(HOME=str(work/'home'),XDG_CONFIG_HOME=str(work/'config'),XDG_STATE_HOME=str(work/'state'),
                    XDG_RUNTIME_DIR=str(work/'runtime'),SHELL='/bin/sh',WINIT_UNIX_BACKEND='x11',BOLTTY_TEST_SECRET=secret)
-        config=work/'config.xml';config_xml.write(config,{'animations':False,'startup_animation':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':13,'theme':'dark'})
+        config=work/'config.xml';config_xml.write(config,{'animations':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':13,'theme':'dark'})
         fixture=work/'block.py';fixture.write_text("import os,time\ns=os.environ['BOLTTY_TEST_SECRET'].encode()\nos.write(1,b'\\x1b]133;A\\x07$ \\x1b]133;B\\x07echo fixture\\n\\x1b]133;C\\x07'+s+b'\\n\\x1b]133;D;0\\x07')\nwhile True: time.sleep(1)\n")
         sock=work/'server.sock';children=[];owner=None
         def launch(args,pipe=False):

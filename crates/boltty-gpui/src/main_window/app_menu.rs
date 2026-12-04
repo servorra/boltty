@@ -1,4 +1,4 @@
-//! The app menu: the title bar's robot opens it under itself, in the window's popover. It holds Settings, which
+//! The app menu: the title bar's Boltty icon opens it under itself, in the window's popover. It holds Settings, which
 //! opens Settings as Ctrl+, does, and About Boltty. The arrows move the selection, Enter or a click picks a row, and
 //! Escape or a press outside closes it; the keyboard goes back to the pane that had it.
 
@@ -26,7 +26,7 @@ const FIRST_ROW_ID: u32 = 1;
 const ROW_LABELS: [(&str, Icon); 2] = [("Settings", Icon::Settings), ("About Boltty", Icon::Agent)];
 
 impl MainWindow {
-    /// A click on the robot: the press gave the button the keyboard, but the button only opens the menu, so the pane
+    /// A click on the Boltty icon: the press gave the button the keyboard, but the button only opens the menu, so the pane
     /// gets it back first and the menu returns it there when it closes.
     pub(super) fn open_app_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self

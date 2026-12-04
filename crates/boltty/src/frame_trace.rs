@@ -29,27 +29,6 @@ impl FrameTrace {
             if dirty{for (sequence,key_time) in self.pending_echo.drain(..){let _=writeln!(file,"echo,{sequence},{key_time},{time},{}",time-key_time);}}
         }
     }
-    pub fn gate_frame(&mut self,elapsed_ms:Option<u64>){
-        if let (Some(file),Some(time))=(&mut self.file,elapsed_ms){
-            let _=writeln!(file,"gate_frame,{time},{}",self.started.elapsed().as_micros());
-        }
-    }
-    pub fn robot_started(&mut self,duration_ms:u64){
-        if let Some(file)=&mut self.file{
-            let _=writeln!(file,"robot_start,{duration_ms},{}",self.started.elapsed().as_micros());
-        }
-    }
-    pub fn robot_sample(&mut self,elapsed_ms:u64){
-        if let Some(file)=&mut self.file{
-            let _=writeln!(file,"robot_sample,{elapsed_ms},{}",self.started.elapsed().as_micros());
-        }
-    }
-    pub fn robot_stopped(&mut self,skipped:bool){
-        if let Some(file)=&mut self.file{
-            let event=if skipped {"robot_skip"}else{"robot_end"};
-            let _=writeln!(file,"{event},0,{}",self.started.elapsed().as_micros());
-        }
-    }
     pub fn key_event(&mut self){
         if let Some(file)=&mut self.file{
             self.sequence+=1;let time=self.started.elapsed().as_micros();

@@ -11,7 +11,7 @@ Usage: gate_hierarchy_files.py [--app PATH] [--only F1,F2,...] [--fault NAME] [-
 
 Windows: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
 side tabs harness (side_window.py), config {theme dark (light for the light window), tab_style vertical, tab_groups
-project, tools_panel on, command_input classic, restore_layout false, new_window_panes 1, startup_animation false,
+project, tools_panel on, command_input classic, restore_layout false, new_window_panes 1,
 animations false, cursor_blink off}. ~/HIH/boltty is a git repository holding the mockup's tree:
   assets/boltty.svg; crates/boltty-core/Cargo.toml; crates/boltty-gpui/{Cargo.toml, src/{main.rs, tokens.rs,
   main_window/{agent_tabs.rs, side_tabs.rs, status.rs, status_tests.rs, parts/a.rs}}}; scripts/{gate-menu.sh,
@@ -235,7 +235,6 @@ def config(theme, extra=None):
         "command_input": "classic",
         "restore_layout": False,
         "new_window_panes": 1,
-        "startup_animation": False,
         "animations": False,
         "cursor_blink": "off",
         **(extra or {}),

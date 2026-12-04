@@ -100,7 +100,6 @@ FAKE_LSP = REPO / "scripts/editor/fake_lsp_server.py"
 BASE = {
     "restore_layout": False,
     "new_window_panes": 1,
-    "startup_animation": False,
     "history": False,
     "animations": False,
     "cursor_blink": "off",

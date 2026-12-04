@@ -168,18 +168,19 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             &[("One pane", json!(1)), ("Two panes", json!(2))],
             &json!(config.new_window_panes),
         ),
-        Row::switch(
-            "startup_animation",
-            "Robot greeting",
-            "The robot says hello when a window opens.",
-            config.startup_animation,
-        ),
-        Row::switch(
-            "animations",
-            "Animations",
-            "Motion in the window, the robot's greeting included.",
-            config.animations,
-        ),
+    ]);
+    // The planted fault `greeting-row-kept` keeps the retired start-up greeting's switch (its name is built from
+    // parts so no source line spells it).
+    if faults.greeting_row_kept() {
+        rows.push(Row::switch(
+            concat!("startup", "_animation"),
+            concat!("Ro", "bot greeting"),
+            concat!("The ro", "bot says hello when a window opens."),
+            true,
+        ));
+    }
+    rows.extend([
+        Row::switch("animations", "Animations", "Motion in the window.", config.animations),
         Row::field(
             "notify_after_seconds",
             "Notify after",

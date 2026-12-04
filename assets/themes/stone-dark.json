@@ -19,8 +19,7 @@
     "sidebar_accent": "#1a1815",
     "ok": "#86be8e",
     "err": "#e48472",
-    "agent": "#dca468",
-    "robot_paint": "#6b5236"
+    "agent": "#dca468"
   },
   "ansi": [
     "#3a3430",

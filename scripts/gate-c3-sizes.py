@@ -15,7 +15,7 @@ the owner API, the frame trace, tesseract), a real Boltty window on a private Xv
 bash (SHELL=/bin/bash) with Boltty's own OSC 133 integration. Here the window is 1200 x 800 logical px (the size of
 the Ptyxis measurement) at WINIT_X11_SCALE_FACTOR s, so 1200 s x 800 s physical px at (0,0) on a screen 200 px larger.
 Every s in 1, 1.25, 1.6 and 2 gets the same window and the same checks; every expected size below is logical px and
-is multiplied by s. The config is the defaults: only restore_layout, startup_animation, history and animations off and
+is multiplied by s. The config is the defaults: only restore_layout, history and animations off and
 cursor_blink "off" are set (no font, size or theme key), so the default theme (Stone dark) and the default fonts are
 what is judged. The gate's ~/.bashrc sources /etc/bashrc, puts ~/bin first on PATH, sets PS1='$ ' and cd's to
 ~/Kiln, so every tab is titled "Kiln". Screenshots leave out the pointer.
@@ -140,7 +140,7 @@ THEME = json.loads((REPO / 'assets/themes/stone-dark.json').read_text())
 MAG, YEL = (255, 0, 255), (255, 255, 0)
 TERM_TEXT = 'Kiln Hollow Mimic'
 # post_ai false: AI on, the AI features choice made, so the first-start card (Y93 C) never holds the keyboard.
-CFG = dict(restore_layout=False, startup_animation=False, history=False, animations=False, cursor_blink='off',
+CFG = dict(restore_layout=False, history=False, animations=False, cursor_blink='off',
            post_ai=False)
 BASHRC = '[ -f /etc/bashrc ] && . /etc/bashrc\nPATH="$HOME/bin:$PATH"\nPS1=\'$ \'\ncd ~/Kiln\n'
 PROG = r'''#!/usr/bin/python3 -I

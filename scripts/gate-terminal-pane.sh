@@ -183,7 +183,7 @@ write_config() {
 import json, sys
 config = {
     "font_family": "JetBrains Mono", "font_size": 16, "cell_height_scale": 1.2, "theme": "dark",
-    "restore_layout": False, "startup_animation": False, "history": False, "animations": False, "cursor_blink": "off",
+    "restore_layout": False, "history": False, "animations": False, "cursor_blink": "off",
     "tools_panel": "off",
 }
 json.dump(config, open(sys.argv[1], "w"))
@@ -420,7 +420,7 @@ if flock "$BUILD_LOCK" cargo build -q --offline -j 8 -p boltty --bin boltty-agen
 else
   fail "build boltty-agent-gate"
 fi
-for name in gate-t2-terminal gate-mouse gate-exit gate-c2-schemes gate-m12-idle check-robot-startup check-robot-window; do
+for name in gate-t2-terminal gate-mouse gate-exit gate-c2-schemes gate-m12-idle check-one-pane; do
   files=(scripts/"$name".*)
   if ! grep -q BOLTTY_BIN "${files[@]}" 2>/dev/null; then
     fail "$name not retargeted"

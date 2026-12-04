@@ -57,7 +57,6 @@ APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release
 CONFIG = {
     "restore_layout": False,
     "new_window_panes": 1,
-    "startup_animation": False,
     "history": False,
     "animations": False,
     "cursor_blink": "off",

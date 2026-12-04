@@ -204,13 +204,11 @@ def xml_writer(lines, bashrc=None):
 # Settings every window here starts with, after the lines a check is about, so those keep their line numbers.
 STEADY = [
     "  <restore_layout>false</restore_layout>",
-    "  <startup_animation>false</startup_animation>",
     "  <animations>false</animations>",
     "  <cursor_blink>off</cursor_blink>",
 ]
 STEADY_JSON = {
     "restore_layout": False,
-    "startup_animation": False,
     "animations": False,
     "cursor_blink": "off",
 }

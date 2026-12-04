@@ -330,8 +330,7 @@ pub fn theme_of(text: &[u8], light_mode: bool, rules: Rules) -> Outcome {
         ("sidebar_accent", raised),
         ("ok", green.clone()),
         ("err", red.clone()),
-        ("agent", agent.clone()),
-        ("robot_paint", agent),
+        ("agent", agent),
         (
             "primary_pressed",
             both(&accent, &background, |a, b| mix(a, b, 8)),

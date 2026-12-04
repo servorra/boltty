@@ -54,7 +54,6 @@ def config_writer(scenario, post_ai=False, extra=""):
             "  <command_input>editor</command_input>\n"
             "  <cursor_blink>off</cursor_blink>\n"
             "  <animations>false</animations>\n"
-            "  <startup_animation>false</startup_animation>\n"
             f"  <post_ai>{'true' if post_ai else 'false'}</post_ai>\n"
             "  <agents>\n"
             f"    <agent><name>{ACP_TOOL}</name><command>{xml_text(acp_command(scenario))}</command>"

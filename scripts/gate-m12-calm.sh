@@ -6,7 +6,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
 . scripts/gate-render-env.sh
 export LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=vulkan LP_NUM_THREADS=8
-case ${BOLTTY_GATE_FAULT:-} in ''|look|click|idle|robot) ;; *) echo 'FAIL: unknown M12 fault' >&2; exit 1;; esac
+case ${BOLTTY_GATE_FAULT:-} in ''|look|click|idle) ;; *) echo 'FAIL: unknown M12 fault' >&2; exit 1;; esac
 mkdir -p "$CARGO_TARGET_DIR/look" || exit 1
 work=$(mktemp -d "$CARGO_TARGET_DIR/look/m12.XXXXXXXX") || exit 1
 trap 'rm -rf -- "$work"' EXIT
@@ -28,17 +28,6 @@ if [[ ${BOLTTY_GATE_FAULT:-} == click ]]; then
     run_step 'additional Settings clicks' env BOLTTY_GATE_BINARIES_READY=1 scripts/check-settings-clicks.sh
 else
     run_step 'additional Settings clicks' env -u BOLTTY_GATE_FAULT BOLTTY_GATE_BINARIES_READY=1 scripts/check-settings-clicks.sh
-fi
-if [[ ${BOLTTY_GATE_FAULT:-} == robot ]]; then
-    run_step 'robot offscreen' env BOLTTY_ROBOT_FAULT=1 flock "$BOLTTY_BUILD_LOCK" cargo test --offline --locked -p boltty --lib robot::tests::robot_frames -- --exact --nocapture
-else
-    run_step 'robot offscreen' env -u BOLTTY_ROBOT_FAULT flock "$BOLTTY_BUILD_LOCK" cargo test --offline --locked -p boltty --lib robot::tests::robot_frames -- --exact --nocapture
-fi
-run_step 'robot first-run marker' flock "$BOLTTY_BUILD_LOCK" cargo test --offline --locked -p boltty --lib robot::tests::startup_marker -- --exact
-if [[ ${BOLTTY_GATE_FAULT:-} == robot ]]; then
-    run_step 'robot real window' env BOLTTY_GATE_BINARIES_READY=1 scripts/check-robot-window.sh
-else
-    run_step 'robot real window' env -u BOLTTY_GATE_FAULT BOLTTY_GATE_BINARIES_READY=1 scripts/check-robot-window.sh
 fi
 run_step 'built-in themes and Catppuccin' flock "$BOLTTY_BUILD_LOCK" cargo test --offline --locked -p boltty --lib themes::tests::builtin_documents -- --exact --nocapture
 run_step 'theme contrast and storage' scripts/gate-m12-themes.sh

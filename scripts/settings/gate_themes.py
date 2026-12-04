@@ -685,7 +685,7 @@ def config_writer(work_box):
     text = (
         '<?xml version="1.0"?>\n<boltty version="1">\n'
         "  <new_window_panes>1</new_window_panes>\n  <restore_layout>false</restore_layout>\n"
-        "  <animations>false</animations>\n  <startup_animation>false</startup_animation>\n"
+        "  <animations>false</animations>\n"
         "  <cursor_blink>off</cursor_blink>\n  <command_input>classic</command_input>\n"
         "  <theme>dark</theme>\n  <theme_dark>graphite-dark</theme_dark>\n"
         "  <theme_light>graphite-light</theme_light>\n</boltty>\n"

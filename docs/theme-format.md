@@ -17,7 +17,7 @@ This complete example uses Stone's dark colours:
     "input": "#fff0e11f", "ring": "#8a8178", "primary": "#ebe6df",
     "primary_foreground": "#1a1816", "primary_pressed": "#d6d0c8",
     "sidebar_accent": "#221f1c", "ok": "#93b89a", "err": "#d98b7e",
-    "agent": "#d2a476", "robot_paint": "#6b5236"
+    "agent": "#d2a476"
   },
   "ansi": [
     "#a0978d", "#d98b7e", "#93b89a", "#d6b27c", "#9faeb8", "#c5a39b", "#95b8ae", "#ebe6df",
@@ -33,8 +33,9 @@ This complete example uses Stone's dark colours:
 - `description`: optional text for the picker.
 - `ansi`: black, red, green, yellow, blue, magenta, cyan, white, then their bright variants.
   Explicit terminal truecolour is not replaced.
-- `robot_paint`: the robot's body panel. Its lights use `agent`.
 - `primary_pressed`: the fill of a pressed primary button; `pressed` is for other controls.
 
-Config colour overrides may contain only the names you change; a theme file must be complete.
+Config colour overrides may contain only the names you change; a theme file must be complete. A colour Boltty
+no longer uses, which themes saved by older versions hold, is ignored, and a chosen theme file that holds one is
+named in the unknown-settings notice. Any other unknown colour is an error.
 See [themes](themes.md) for file locations, built-in IDs, import/export and current integration limits.

@@ -597,6 +597,10 @@ pub enum Faults {
     SettingIgnored,
     PostaiCards,
     CardForFocusedPane,
+    GreetingRowKept,
+    PaintRowKept,
+    FoldsMoved,
+    MarkerWritten,
 }
 
 impl Faults {
@@ -1125,6 +1129,10 @@ impl Faults {
             "test-connection-no-list" => Self::TestConnectionNoList,
             "postai-ai-page" => Self::PostaiAiPage,
             "timeout-ignores-config" => Self::TimeoutIgnoresConfig,
+            "greeting-row-kept" => Self::GreetingRowKept,
+            "paint-row-kept" => Self::PaintRowKept,
+            "folds-moved" => Self::FoldsMoved,
+            "marker-written" => Self::MarkerWritten,
             _ => Self::None,
         }
     }
@@ -2806,7 +2814,7 @@ impl Faults {
         self == Self::LazyFontNotLoaded
     }
 
-    /// The title bar's robot icon is not drawn (its button stays, empty).
+    /// The title bar's Boltty icon is not drawn (its button stays, empty).
     pub fn title_icon_missing(self) -> bool {
         self == Self::TitleIconMissing
     }
@@ -3332,6 +3340,26 @@ impl Faults {
     /// AI help's settings changed in the window never reach the session server.
     pub fn timeout_ignores_config(self) -> bool {
         self == Self::TimeoutIgnoresConfig
+    }
+
+    /// General keeps its old start-up greeting switch.
+    pub fn greeting_row_kept(self) -> bool {
+        self == Self::GreetingRowKept
+    }
+
+    /// Themes keeps a colour row for the retired paint colour.
+    pub fn paint_row_kept(self) -> bool {
+        self == Self::PaintRowKept
+    }
+
+    /// The side tabs keep their open and folded projects in a file other than side-folds.json in the state folder.
+    pub fn folds_moved(self) -> bool {
+        self == Self::FoldsMoved
+    }
+
+    /// The window writes the old first-start marker file into the state folder.
+    pub fn marker_written(self) -> bool {
+        self == Self::MarkerWritten
     }
 
     /// A dragged tab swaps as soon as the pointer passes its own middle (a small move left reorders the tabs).

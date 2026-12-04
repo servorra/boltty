@@ -521,8 +521,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     }
     // `Config::load` has already written the ignored keys' sentence to the error output.
     let ignored_keys = unknown_keys_notice(args.config.as_deref());
-    let start_notice: Vec<String> = font_notice.into_iter().chain(ignored_keys).collect();
-    let start_notice = (!start_notice.is_empty()).then(|| start_notice.join(". "));
+    let mut start_notice: Vec<String> = font_notice.into_iter().chain(ignored_keys).collect();
     controls::set_interface_font(interface_font_family(&config, &|name| {
         named.iter().any(|set| set == name)
     }));
@@ -536,6 +535,12 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let trace = boltty::frame_trace::FrameTrace::from_env()
         .map_err(|e| format!("opening BOLTTY_FRAME_TRACE: {e}"))?;
     let record = ControlRecord::from_environment().map_err(|e| e.to_string())?;
+    // The planted fault `marker-written` writes the old first-start marker into the state folder.
+    if control_record::Faults::from_environment().marker_written()
+        && let Some(folder) = boltty_state::platform::state_folder()
+    {
+        let _ = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join("first-meeting"), b"1\n"));
+    }
     let config_file = args
         .config
         .clone()
@@ -546,6 +551,17 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let omarchy_theme = omarchy
         .in_use(&config, &|name| named.iter().any(|set| set == name), faults)
         .then(|| omarchy.theme());
+    // A chosen theme file that still holds a retired colour loads, and the colour is named.
+    let chosen: Vec<String> = [("theme_dark", &config.theme_dark), ("theme_light", &config.theme_light)]
+        .into_iter()
+        .filter(|(key, _)| named.iter().any(|set| set.as_str() == *key))
+        .map(|(_, id)| id.clone())
+        .collect();
+    if let Some(message) = themes.retired_notice(&chosen) {
+        eprintln!("boltty: {message}");
+        start_notice.push(message);
+    }
+    let start_notice = (!start_notice.is_empty()).then(|| start_notice.join(". "));
     let theme = window_theme::window_theme(
         &config,
         &|name| named.iter().any(|set| set == name),

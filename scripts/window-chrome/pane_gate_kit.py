@@ -49,7 +49,6 @@ BASE_CONFIG: dict[str, Any] = {
     "new_window_panes": 1,
     "cursor_blink": "off",
     "animations": False,
-    "startup_animation": False,
 }
 
 STAND_IN = '''#!/usr/bin/python3

@@ -27,7 +27,7 @@ images. This is a per-primitive fade, not an offscreen group compositing pass.
 round-cap/round-join strokes. `vector::lyon` re-exports the approved path library.
 Each path carries a row-major `Matrix4`; `a.then(b)` applies a then b. Matrices
 accumulate in f64 before final pixel coordinates become f32. `perspective(700,
-origin)` supplies the robot's CSS-style projection. Paths crossing the perspective
+origin)` supplies a CSS-style projection. Paths crossing the perspective
 plane are refused; callers order visible faces back-to-front.
 
 Vector scenes use 4× MSAA; scenes without vectors retain single-sample output.

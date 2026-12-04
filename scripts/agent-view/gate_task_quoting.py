@@ -254,7 +254,7 @@ class Window:
         path = SHELLS.get(shell) or str(self.work / "scale-1/home/stand/nu")
         config = {
             "tab_style": "vertical", "tools_panel": "off", "new_window_panes": 1, "restore_layout": False,
-            "startup_animation": False, "animations": False, "cursor_blink": "off", "command_input": "editor",
+            "animations": False, "cursor_blink": "off", "command_input": "editor",
             "agents": [{"name": AGENT, "command": "stand-agent " + " ".join(FIXED)}],
         }
         env = {"SHELL": path, "PATH": f"{stand}:/usr/bin:/bin"}

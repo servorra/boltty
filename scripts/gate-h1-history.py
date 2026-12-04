@@ -119,7 +119,7 @@ def setup(root, name, **cfg):
                XDG_STATE_HOME=str(w / 'state'), XDG_RUNTIME_DIR=str(w / 'runtime'), SHELL='/bin/sh',
                BOLTTY_TEST_SECRET=SECRET)
     config = w / 'config.xml'
-    config_xml.write(config, dict(restore_layout=False, startup_animation=False, **cfg))
+    config_xml.write(config, dict(restore_layout=False, **cfg))
     return w, env, config, w / 'data/boltty/history.sqlite3'
 
 
@@ -226,7 +226,7 @@ def main_story(root):
     now = int(time.time() * 1000)
     tamper(db, 'UPDATE commands SET started_at = ? WHERE id = ?', now - 100 * DAY, ids[0])
     tamper(db, 'UPDATE commands SET started_at = ? WHERE id = ?', now - 89 * DAY, ids[7])
-    config_xml.write(config, dict(restore_layout=False, startup_animation=False, history_days=90))
+    config_xml.write(config, dict(restore_layout=False, history_days=90))
     s = Server(w, env, config)
     until(lambda: ids[0] not in [r['id'] for r in rows(env, 'list', '--limit', 1000)], 'retention deletes old row')
     s.stop()

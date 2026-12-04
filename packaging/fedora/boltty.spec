@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.0.0~dev.66
+Version:        2.0.0~dev.67
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -62,7 +62,7 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
-* Thu Dec 03 2026 Marc Mironescu <marcm@servorra.com> - 2.0.0~dev.66-1
+* Thu Dec 03 2026 Marc Mironescu <marcm@servorra.com> - 2.0.0~dev.67-1
 - Development build.
 
 * Sun Nov 15 2026 Marc Mironescu <marcm@servorra.com> - 1.7.0-1
@@ -118,7 +118,7 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 * Thu Nov 05 2026 Marc Mironescu <marcm@servorra.com> - 1.0.0~rc.1-1
 - Calm look: Stone, Paper, Graphite, Catppuccin and three joke themes; Geist fonts; a new Settings panel.
 - Faster typing and scrolling: the window fetches only the rows that changed.
-- Post-AI mode, a start-up robot, and system-font fallback for icon glyphs.
+- Post-AI mode, a start-up animation, and system-font fallback for icon glyphs.
 
 * Wed Nov 04 2026 Marc Mironescu <marcm@servorra.com> - 0.6.1-1
 - Each theme has its own terminal colours; colours a program sets exactly are kept.

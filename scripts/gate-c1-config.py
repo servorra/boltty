@@ -54,8 +54,8 @@ Interface fixed by this gate.
   Every change is written to config.xml within 3 s and applied at once in the same window process (no restart);
   a row whose setting takes effect later says so ("applies to new panes" / "after restart").
     General     Post-AI mode (switch, post_ai; on boltty-gpui "AI features", on by default, shown as the opposite of
-                post_ai: Marc renamed it on 2026-11-29), Restore layout (switch, restore_layout), Robot greeting (switch,
-                startup_animation), Animations (switch, animations), Notify after (field, notify_after_seconds),
+                post_ai: Marc renamed it on 2026-11-29), Restore layout (switch, restore_layout), Animations (switch,
+                animations), Notify after (field, notify_after_seconds),
                 Columns (field, columns), Rows (field, rows)
     Appearance  Follow the system On | Off and the theme lists of the Q1 gate (theme, theme_dark, theme_light), the
                 Layout group of the Q1 gate (segments Horizontal | Vertical, Tools panel On | Off, chips Files Recent
@@ -75,11 +75,11 @@ Interface fixed by this gate.
     History     Save history (switch, history), Keep for (field, history_days), Output per command (field,
                 history_output_kib)
     Keys        the shortcuts, read only
-  That is all 37 keys of docs/config.md (39 rows less the legacy font_size_pt and rails).
+  That is all 36 keys of docs/config.md (38 rows less the legacy font_size_pt and rails).
 
 Sources. [D] docs/config.md at main 6b12597: the keys, types, defaults and ranges (font_size 8-32, opacity 0.5-1.0,
 cell scales 1.0-2.0, cursor_blink_time_ms 100-10000, history_days 0-3650, history_output_kib 1-65536, agents up to
-32 {name, command}; defaults post_ai false, restore_layout true, startup_animation true, animations true,
+32 {name, command}; defaults post_ai false, restore_layout true, animations true,
 notify_after_seconds 10, columns 80, rows 24, osc52_write true, osc52_read false, compose_dictionary en_US,
 compose_dictionary_dir /usr/share/hunspell, compose_send_enter false, agents Claude Code/claude, Codex/codex, Pi/pi,
 agent_pane_access read+run, history true, history_days 90, history_output_kib 256, cursor_blink system,
@@ -91,7 +91,7 @@ migrated config.json. [V] xterm SGR: 40-47 paint ANSI 0-7 backgrounds, 100-107 A
 before 2026-11-26; neither is installed on the build machine nor loaded by boltty-gpui, so those changes showed a
 fallback face. The starting font is JetBrains Mono (bundled) instead of IBM Plex Mono for the same reason.
 
-The window's starting config (BASE), written by the gate: startup_animation false, animations false, cursor_blink
+The window's starting config (BASE), written by the gate: animations false, cursor_blink
 "off", theme "dark", theme_dark graphite-dark, theme_light graphite-light, font_family "JetBrains Mono", font_size 15,
 colors {accent #b8327a, err #d2462c} and terminal_colors OLD (all 19 colours distinct, none grey):
   OLD background #1b2a3a foreground #d9c8a9 cursor #f2a541
@@ -107,8 +107,7 @@ Expected results, fixed before the work.
   S1 every key, set through the Settings window in one window process. After each action config.xml holds the value
      below within 3 s (ElementTree value and, for scalars, the raw text <key>TEXT</key> exactly once), and the effect
      shows where it is visible:
-     General   restore_layout false; startup_animation: one click (true or removed), a second click false; animations
-               the same; notify_after_seconds 25; columns 100; rows 30 (the last two apply to new windows).
+     General   restore_layout false; animations: one click (true or removed), a second click false; notify_after_seconds 25; columns 100; rows 30 (the last two apply to new windows).
      Terminal  cursor_blink "on", then "off"; cursor_blink_time_ms 800; cursor_blink_timeout_s 5; osc52_write false;
                osc52_read true; each of the 19 swatches found by its OLD colour and set to its NEW colour, one at a
                time, terminal_colors[...] equal to NEW after each. Effect with Settings closed: after
@@ -137,7 +136,7 @@ Expected results, fixed before the work.
                colors {accent #3a7bd5}; Opacity 1 -> 0.85 (last, so no pixel check above sees the alpha).
      General   post_ai true (last: the switch turns agents off; on boltty-gpui a click on "AI features").
      The window process is the same one from S0 to here.
-  X1 the final config.xml: root <boltty version="1">, exactly the 37 keys, each equal to EXPECT (the values above),
+  X1 the final config.xml: root <boltty version="1">, exactly the 36 keys, each equal to EXPECT (the values above),
      no font_size_pt and no rails; tools children all <tool>, agents children <agent> with exactly <name> and
      <command>, terminal_colors children background, foreground, cursor and <ansi> with 16 <color>.
   I1 0 frames from 1 s to 3.5 s after the last change with Settings open; I2 the same after Settings closes.
@@ -159,11 +158,11 @@ Expected results, fixed before the work.
      compared lowercase); Settings shows no "line N" error.
   M2 a legacy config.json {"font_size_pt": 12, "rails": false, "columns": 90, "theme": "light"} migrates to exactly
      font_size 16, tools_panel "off", columns 90, theme "light" (no font_size_pt, no rails).
-  M3 a config.json holding EXPECT (all 37 keys) migrates to a config.xml equal to EXPECT, key for key.
+  M3 a config.json holding EXPECT (all 36 keys) migrates to a config.xml equal to EXPECT, key for key.
   M4 config.json {"tab_style": "horizontal"} beside config.xml {tab_style vertical}: both files are byte for byte
      unchanged 3 s after the window opens, and there is no config.json.migrated.
   D1 docs/config.md has an ```xml example that ElementTree parses: root <boltty version="1"> with an element for each
-     of the 37 keys, none for font_size_pt or rails.
+     of the 36 keys, none for font_size_pt or rails.
   D2 every line of docs/*.md (the design-*.md history files aside) that names config.json also says "migrat", and
      docs/config.md names config.xml and config.json.migrated.
 Planted faults: typo (Notify after typed as 26 while 25 is expected), colour (the ANSI 5 swatch is not clicked),
@@ -207,7 +206,7 @@ NEW = {'background': '#0f1d14', 'foreground': '#e8e2f0', 'cursor': '#7fd1ff',
        'ansi': ['#401020', '#e0505a', '#50c878', '#e6b450', '#4f8fe6', '#c060e0', '#40c0c0', '#d0d8b0',
                 '#604860', '#ff8080', '#90f090', '#f8e080', '#80b0ff', '#f0a0ff', '#a0f0f0', '#fafae0']}
 ACCENT_OLD, ERR_OLD, ACCENT_NEW = '#b8327a', '#d2462c', '#3a7bd5'
-BASE = dict(startup_animation=False, animations=False, cursor_blink='off', theme='dark', theme_dark='graphite-dark',
+BASE = dict(animations=False, cursor_blink='off', theme='dark', theme_dark='graphite-dark',
             theme_light='graphite-light', font_family='JetBrains Mono', font_size=15,
             colors={'accent': ACCENT_OLD, 'err': ERR_OLD}, terminal_colors=OLD)
 NAV = ['general', 'appearance', 'terminal', 'editor', 'agents', 'history', 'keys']
@@ -217,9 +216,9 @@ FAKE = {'name': 'Fake Tool', 'command': 'fake-tool --x'}
 
 
 def expect_all(home):
-    """EXPECT: the 37 keys after S1."""
+    """EXPECT: the 36 keys after S1."""
     return dict(
-        post_ai=True, restore_layout=False, startup_animation=False, animations=False, notify_after_seconds=25,
+        post_ai=True, restore_layout=False, animations=False, notify_after_seconds=25,
         columns=100, rows=30,
         theme='dark', theme_dark='catppuccin-mocha', theme_light='paper-light', tab_style='vertical',
         tools_panel='off', tools=['files', 'agents'], command_input='classic', block_style='cards',
@@ -233,7 +232,7 @@ def expect_all(home):
 
 
 KEYS = sorted(expect_all(Path('/h')))
-assert len(KEYS) == 37
+assert len(KEYS) == 36
 
 
 def rgb(h):
@@ -698,7 +697,7 @@ def settings_story():
         switch(win, 'AI features' if gpui else 'Post-AI mode', 'post_ai', True, 'S1 General')
         print('ok: S1 every key set through Settings, saved and applied')
         got = final_check(win.config, want, 'X1')
-        print('ok: X1 the final config.xml holds the 37 keys')
+        print('ok: X1 the final config.xml holds the 36 keys')
         q1.idle(win, 'I1 Settings open, after the last change')
         close_settings(win)
         q1.idle(win, 'I2 after Settings closes')
@@ -724,8 +723,6 @@ def general_page(win):
     page(win, 'General')
     tag = 'S1 General'
     switch(win, 'Restore layout', 'restore_layout', False, tag)
-    switch(win, 'Robot greeting', 'startup_animation', True, tag, absent_ok=True)
-    switch(win, 'Robot greeting', 'startup_animation', False, tag)
     switch(win, 'Animations', 'animations', True, tag, absent_ok=True)
     switch(win, 'Animations', 'animations', False, tag)
     field(win, 'Notify after', num_is(10), '26' if FAULT == 'typo' else '25', 'notify_after_seconds', 25, tag)
@@ -1064,7 +1061,7 @@ def migration_story():
         final_check(migrated(win, src, 'M3'), full, 'M3')
     finally:
         win.close()
-    print('ok: M3 all 37 keys migrate')
+    print('ok: M3 all 36 keys migrate')
     src = b'{"tab_style": "horizontal"}\n'
     win = migrate_window('m4', src, 'M4 a window starts with config.json and config.xml', xml={'tab_style': 'vertical'})
     try:
@@ -1092,7 +1089,7 @@ def docs_story():
     tags = {el.tag for el in root}
     require(root.tag == 'boltty' and root.get('version') == '1', 'D1 the example has the root <boltty version="1">')
     require(set(KEYS) <= tags and not tags & {'font_size_pt', 'rails'},
-            f'D1 the example holds the 37 keys (missing {sorted(set(KEYS) - tags)}, legacy {sorted(tags & {"font_size_pt", "rails"})})')
+            f'D1 the example holds the 36 keys (missing {sorted(set(KEYS) - tags)}, legacy {sorted(tags & {"font_size_pt", "rails"})})')
     print('ok: D1 the documented example')
     bad = []
     for f in sorted((REPO / 'docs').glob('*.md')):

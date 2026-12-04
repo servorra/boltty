@@ -115,7 +115,6 @@ WIDE, TALL = 2000, 1000
 CONFIG = {
     "restore_layout": False,
     "new_window_panes": 1,
-    "startup_animation": False,
     "history": False,
     "animations": False,
     "cursor_blink": "off",

@@ -244,7 +244,6 @@ class Session:
                 'columns': 120,
                 'rows': 36,
                 'animations': False,
-                'startup_animation': False,
                 'restore_layout': False,
                 'osc52_read': False,
                 'osc52_write': False,

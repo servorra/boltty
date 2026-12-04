@@ -97,7 +97,7 @@ PANE_BG = '#1b2a3a'
 TERM = {'background': PANE_BG, 'foreground': '#d9c8a9', 'cursor': '#f2a541',
         'ansi': ['#2e1f4d', '#c23b3b', '#3bb273', '#d9a21b', '#3b6fd9', '#b03bd9', '#2bb3b3', '#c8b88a',
                  '#5a4a7a', '#ff6b6b', '#6bff9e', '#ffd76b', '#6b9eff', '#e06bff', '#6bfff0', '#fff3c4']}
-BASE = dict(startup_animation=False, animations=False, cursor_blink='off', terminal_colors=TERM)
+BASE = dict(animations=False, cursor_blink='off', terminal_colors=TERM)
 GAP, PAD = 8, 14
 INPUT_H = 1 + 8 + 32 + 7 + 10  # command input without its text line (command_bar.rs height)
 EDGE = 0  # today's pane region has no edge of its own
@@ -407,7 +407,7 @@ def bad_story():
     # post_ai false, as boltty_config_xml.write() adds it everywhere else: no first-start card covers the panes.
     text = (c1.GOOD_HEAD + f'  <new_window_panes>{value}</new_window_panes>\n'
             '  <post_ai>false</post_ai>\n'
-            '  <startup_animation>false</startup_animation>\n  <animations>false</animations>\n'
+            '  <animations>false</animations>\n'
             '  <cursor_blink>off</cursor_blink>\n' + config_xml.dump(dict(terminal_colors=TERM)).splitlines()[2]
             + '\n</boltty>\n')
     require(text.splitlines()[2].strip() == f'<new_window_panes>{value}</new_window_panes>', 'E1 input: line 3')

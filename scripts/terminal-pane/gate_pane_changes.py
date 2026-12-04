@@ -197,7 +197,6 @@ def config_writer(folder: Path) -> Path:
         "  <command_input>editor</command_input>\n"
         "  <cursor_blink>off</cursor_blink>\n"
         "  <animations>false</animations>\n"
-        "  <startup_animation>false</startup_animation>\n"
         "</boltty>\n",
         encoding="utf-8",
     )

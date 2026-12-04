@@ -38,7 +38,16 @@ macro_rules! colors {
             }
             fn from_value(value: &Value) -> Result<Self, String> {
                 let object = value.as_object().ok_or("theme colors must be an object")?;
-                if object.keys().any(|key| !COLOR_TOKENS.contains(&key.as_str())) {
+                // A retired token is ignored (the planted fault `old-theme-rejected` refuses it again); any other
+                // unknown token is an error (the planted fault `any-theme-colour-accepted` ignores it too).
+                let refused = |key: &str| {
+                    if is_retired_color(key) {
+                        crate::faults::planted("old-theme-rejected")
+                    } else {
+                        !crate::faults::planted("any-theme-colour-accepted")
+                    }
+                };
+                if object.keys().any(|key| !COLOR_TOKENS.contains(&key.as_str()) && refused(key)) {
                     return Err("unknown theme color token".into());
                 }
                 let get = |token: &str| -> Result<Color, String> {
@@ -75,9 +84,29 @@ colors!(
     ok,
     err,
     agent,
-    robot_paint,
     primary_pressed
 );
+
+/// Colour tokens Boltty used to have. A theme or config file that still holds one loads as before, the colour is
+/// ignored, and the window names it in the unknown-settings notice. Any other unknown token stays an error.
+pub const RETIRED_COLOR_TOKENS: &[&str] = &["robot_paint"];
+
+/// Whether `token` is a retired colour token ([`RETIRED_COLOR_TOKENS`]).
+pub fn is_retired_color(token: &str) -> bool {
+    RETIRED_COLOR_TOKENS.contains(&token)
+}
+
+/// The retired colour tokens a theme file's text holds, in file order; none for a file that does not parse.
+pub fn retired_colors_in(source: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<Value>(source) else {
+        return Vec::new();
+    };
+    value
+        .get("colors")
+        .and_then(Value::as_object)
+        .map(|colors| colors.keys().filter(|key| is_retired_color(key)).cloned().collect())
+        .unwrap_or_default()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
@@ -438,7 +467,7 @@ mod tests {
             ("pressed", "surface1"), ("border", "surface1"), ("input", "surface2"),
             ("ring", "overlay1"), ("primary", "text"), ("primary_foreground", "base"),
             ("sidebar_accent", "surface0"), ("ok", "green"), ("err", "red"),
-            ("agent", "peach"), ("robot_paint", "peach"), ("primary_pressed", "subtext1"),
+            ("agent", "peach"), ("primary_pressed", "subtext1"),
         ];
         for flavour in ["latte", "frappe", "macchiato", "mocha"] {
             let mut theme = builtin(&format!("catppuccin-{flavour}")).unwrap();
@@ -505,7 +534,6 @@ mod tests {
             [134, 190, 142, 255],
             [228, 132, 114, 255],
             [220, 164, 104, 255],
-            [107, 82, 54, 255], // robot6, Stone dark #6b5236
             [214, 208, 200, 255], // approved primary_pressed #d6d0c8
         ];
         let expected_light = [
@@ -526,7 +554,6 @@ mod tests {
             [69, 110, 77, 255],
             [161, 73, 56, 255],
             [140, 89, 37, 255],
-            [227, 192, 142, 255], // robot6, Stone light #e3c08e
             [61, 56, 50, 255], // approved primary_pressed #3d3832
         ];
         for (theme, expected) in [(&dark, expected_dark), (&light, expected_light)] {
@@ -562,7 +589,21 @@ mod tests {
             ])
         );
         println!(
-            "PASS: Stone dark/light match all 19 tokens; missing ring refused; six gradient stops preserved"
+            "PASS: Stone dark/light match all 18 tokens; missing ring refused; six gradient stops preserved"
         );
+    }
+
+    #[test]
+    fn retired_colour_loads_and_others_are_refused() {
+        // A theme saved before the colour was retired still loads, and only that one colour is let through.
+        let mut old: Value = serde_json::from_str(BUILTINS[0].source).unwrap();
+        old["colors"]["robot_paint"] = json!("#6b5236");
+        let source = old.to_string();
+        assert!(Theme::from_json(&source).is_ok());
+        assert_eq!(retired_colors_in(&source), vec!["robot_paint".to_owned()]);
+        let mut unknown: Value = serde_json::from_str(BUILTINS[0].source).unwrap();
+        unknown["colors"]["paint_x"] = json!("#6b5236");
+        assert_eq!(Theme::from_json(&unknown.to_string()).unwrap_err(), "unknown theme color token");
+        assert!(retired_colors_in(BUILTINS[0].source).is_empty());
     }
 }

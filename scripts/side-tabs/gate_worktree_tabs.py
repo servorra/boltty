@@ -484,7 +484,7 @@ class Window:
         self.tools = tools(self.work)
         config = {
             "tab_style": "vertical", "tab_groups": "project", "tools_panel": "off", "new_window_panes": 1,
-            "restore_layout": False, "startup_animation": False, "animations": False, "cursor_blink": "off",
+            "restore_layout": False, "animations": False, "cursor_blink": "off",
             "ask_before_closing": False, "agents": [{"name": AGENT, "command": "stand-agent"}], **settings,
         }
         env = {

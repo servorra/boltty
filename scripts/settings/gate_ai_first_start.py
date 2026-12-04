@@ -118,7 +118,6 @@ BASE = [
     "  <tab_style>vertical</tab_style>",
     "  <tools_panel>on</tools_panel>",
     "  <command_input>classic</command_input>",
-    "  <startup_animation>false</startup_animation>",
     "  <animations>false</animations>",
     "  <restore_layout>false</restore_layout>",
 ]

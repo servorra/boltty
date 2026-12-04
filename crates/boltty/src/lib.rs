@@ -14,8 +14,6 @@ pub mod theme_scene;
 pub mod calm;
 pub use boltty_state::theme_store;
 pub use boltty_state::theme_runtime;
-pub mod robot;
-pub mod robot_gate_clock;
 pub use boltty_state::settings;
 pub mod settings_panel;
 #[cfg(test)]

@@ -1,12 +1,12 @@
-"""The pane part of the robot startup and robot window checks, for a one-pane window without the startup robot
-(BOLTTY_BIN, such as boltty-gpui): a private server, home and state; real X11 input; the window's own frame log.
+"""The one-pane check of a new window (BOLTTY_BIN, such as boltty-gpui), run by check-one-pane.sh: a private
+server, home and state; real X11 input; the window's own frame log.
 
   first frame   the window logs a drawn frame within 15 s of being started
   idle          0 frames in the 2 s after it settles (cursor blink and animations off)
   key           xdotool's x reaches the pane's program as exactly the byte 'x', and the window draws its echo
   pixels        (with pixels=True) the X server's pixels inside the window hold more than one colour
 
-The robot greeting, its timing and the New tab button are left out: that window has none of them yet.
+The New tab button is left out: that window has none yet.
 """
 
 import json
@@ -83,7 +83,7 @@ def check(work, bins, pixels=False):
     (work / 'config' / 'boltty').mkdir(parents=True, exist_ok=True)
     config_xml.write(work / 'config' / 'boltty' / 'config.xml', {})
     config_xml.write(config, dict(columns=124, rows=37, theme='dark', restore_layout=False, animations=False,
-                                  startup_animation=False, cursor_blink='off', osc52_write=False, osc52_read=False))
+                                  cursor_blink='off', osc52_write=False, osc52_read=False))
     (work / 'reader.py').write_text(READER)
     socket = work / 'server.sock'
     trace = work / 'frames.csv'

@@ -14,7 +14,7 @@ The app imports `boltty::themes::{Theme, Colors, Appearance, builtin, BUILTINS}`
   The app team owns UI integration and replacing the M11 `look::Theme`.
 
 Stone UI values come from the approved component sheets. The sheets' dark border/input base is #fff0e1,
-not the design example's #ffefe1. `robot_paint` is required: Stone dark #6b5236 and light #e3c08e. Alpha is rounded to RGBA8 (20 and 31). `primary_pressed` is required too: Stone dark #d6d0c8, light #3d3832. Other built-ins move primary about 8% toward background.
+not the design example's #ffefe1. Alpha is rounded to RGBA8 (20 and 31). `primary_pressed` is required too: Stone dark #d6d0c8, light #3d3832. Other built-ins move primary about 8% toward background.
 ANSI colours are a warm palette
 chosen for readable terminal text; they are not fixed by the mockup.
 
@@ -51,7 +51,7 @@ https://github.com/catppuccin/palette/blob/07d02aa110ef9eb7e7427afca5c73ba9cf7f8
 Mapping (all four flavours): sidebar=crust, background=base, card=mantle,
 muted/accent/sidebar_accent=surface0, pressed/border=surface1, input=surface2,
 foreground/primary=text, muted_foreground/primary_pressed=subtext1,
-primary_foreground=base, ring=overlay1, ok=green, err=red, agent/robot_paint=peach.
+primary_foreground=base, ring=overlay1, ok=green, err=red, agent=peach.
 The 16 ANSI slots are upstream `ansiColors` by `code`, including distinct bright colours.
 No mauve/lavender UI accents, gradients or glows. Catppuccin uses upstream subtext1 for
 primary_pressed rather than mixing a new colour, to preserve exact upstream values.

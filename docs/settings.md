@@ -1,6 +1,6 @@
 # Settings
 
-Open Settings from the gear at the right of the title bar, the robot's menu at its left, **Ctrl+,**, or "Settings"
+Open Settings from the gear at the right of the title bar, the Boltty icon's menu at its left, **Ctrl+,**, or "Settings"
 in the command palette (Ctrl+Shift+P). It opens on General. Escape closes it;
 inside a field or a colour dialog, Escape cancels that edit first. Every setting of the
 [config file](config.md) has a row here, and each change is saved to `config.xml` at once, so the file
@@ -30,8 +30,8 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   `ai_features_asked`; a server started with `--post-ai` keeps them off and the switch says "Restart the server
   without --post-ai to turn AI features on."),
   Restore layout, New windows open with (One pane | Two panes, `new_window_panes`, default One
-  pane; it applies to the next new window, and a restored layout keeps its own panes), Robot
-  greeting (`startup_animation`), Animations, Notify after (seconds), and the Columns and Rows of a
+  pane; it applies to the next new window, and a restored layout keeps its own panes),
+  Animations, Notify after (seconds), and the Columns and Rows of a
   new window.
 - **General, Layout:** **Tabs** Top | Side (`tab_style` `horizontal` or `vertical`), **Side tabs** Left | Right
   (`side_tabs_side`), **Tools panel** a menu of Auto (right with side tabs, left with top tabs), Left and Right

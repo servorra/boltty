@@ -876,7 +876,6 @@ COMMON = [
     "<new_window_panes>1</new_window_panes>",
     "<restore_layout>false</restore_layout>",
     "<animations>false</animations>",
-    "<startup_animation>false</startup_animation>",
     "<cursor_blink>off</cursor_blink>",
 ]
 WINDOW_ONE = COMMON + [

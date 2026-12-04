@@ -85,19 +85,8 @@
   },
   {
    "page": "General",
-   "label": "Robot greeting",
-   "description": "The robot says hello when a window opens.",
-   "key": "startup_animation",
-   "control": "switch",
-   "initial": true,
-   "set": false,
-   "expect": false,
-   "options": null
-  },
-  {
-   "page": "General",
    "label": "Animations",
-   "description": "Motion in the window, the robot's greeting included.",
+   "description": "Motion in the window.",
    "key": "animations",
    "control": "switch",
    "initial": true,

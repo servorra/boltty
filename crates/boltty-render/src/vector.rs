@@ -102,7 +102,7 @@ pub struct PathStroke {
 pub struct VectorPath {
     pub path: Path,
     pub fill: Option<[u8; 4]>,
-    /// Round caps and joins, matching the approved line icons and robot curves.
+    /// Round caps and joins, matching the approved line icons.
     pub stroke: Option<PathStroke>,
     pub transform: Matrix4,
 }

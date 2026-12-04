@@ -191,7 +191,7 @@ class Window:
         config = self.w / 'config.xml'
         # One pane (also the default since 2026-11-25, written out so the window never depends on it): every check
         # on this window is about one pane, and a second startup pane would take the keys from the first.
-        config_xml.write(config, dict(dict(restore_layout=False, startup_animation=False, history=False, rails=True,
+        config_xml.write(config, dict(dict(restore_layout=False, history=False, rails=True,
                                            new_window_panes=1), **cfg))
         x, env['DISPLAY'] = gate_app.start_xvfb(SCREEN)
         self.procs.append(x)

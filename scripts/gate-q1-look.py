@@ -174,7 +174,7 @@ SIDEBAR, BG, MUTED, LINE_SIDE, LINE_BG = (8, 8, 8), (17, 17, 17), (31, 31, 31), 
 OK, ERR, AGENT, FAIL_LINE = (124, 196, 143), (236, 138, 124), (223, 174, 116), (116, 72, 65)
 NAV_APPEARANCE = (410, 258)
 TAB_ON = (28, 28, 28)  # white at 8 % over the bar (8,8,8): 8 + 0.08 x 247 = 27.8 (Marc's Y1 2026-11-14)
-BASE = dict(restore_layout=False, startup_animation=False, history=False, animations=False, cursor_blink='off',
+BASE = dict(restore_layout=False, history=False, animations=False, cursor_blink='off',
             font_family='JetBrains Mono', font_size_pt=11, cell_height_scale=1.25)
 HARBOR = {'background': '#102030', 'foreground': '#d8dee9', 'cursor': '#f0f0f0',
           'ansi': ['#102030', '#d04040', '#40c060', '#e0c040', '#4080e0', '#a060c0', '#40b0b0', '#c0c0c0',

@@ -366,6 +366,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Changed
 
+- Removed the start-up greeting, its Settings row and the theme colour it used. A config or theme file that
+  still names them loads as before; the window says which settings it ignores.
 - Post-AI mode is now "AI features" on Settings > General: turning it off gives the plain terminal it gave. AI
   features are on by default, and at first start a card says so ("Keep them on" or "Turn off", saved with the new key
   `ai_features_asked`, so it shows once); an unanswered card leaves them on and shows again next time. The config key `post_ai`, the `--post-ai` flag and the socket operation keep their names. The refusals read

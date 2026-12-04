@@ -22,28 +22,60 @@ pub fn is_unknown(key: &str) -> bool {
     crate::config::Config::read_json(&single.to_string()).is_ok_and(|(_, ignored)| !ignored.is_empty())
 }
 
-/// The keys of a config file's text that Boltty does not read, in file order. A file that does not parse names
-/// none: its parse error says what is wrong with it.
+/// The keys of a config file's text that Boltty does not read, in file order, with a retired colour token in
+/// `colors` named as `colors.TOKEN` where it stands. A file that does not parse names none: its parse error says
+/// what is wrong with it.
 pub fn in_file(path: &Path, text: &str) -> Vec<UnknownKey> {
+    // The planted fault `old-colour-silent` ignores a retired colour without a word.
+    let name_retired = !crate::faults::planted("old-colour-silent");
     if crate::config::is_json_path(path) {
         let Ok(serde_json::Value::Object(object)) = serde_json::from_str(text) else {
             return Vec::new();
         };
-        object
-            .keys()
-            .filter(|key| is_unknown(key))
-            .map(|key| UnknownKey { name: key.clone(), line: None })
-            .collect()
+        let mut found = Vec::new();
+        for (key, value) in &object {
+            if key == "colors" && name_retired {
+                let retired = value.as_object().into_iter().flat_map(|colors| colors.keys());
+                found.extend(
+                    retired
+                        .filter(|token| crate::themes::is_retired_color(token))
+                        .map(|token| UnknownKey { name: format!("colors.{token}"), line: None }),
+                );
+            } else if is_unknown(key) {
+                found.push(UnknownKey { name: key.clone(), line: None });
+            }
+        }
+        found
     } else {
         let Ok(entries) = crate::config_xml::parse(text) else {
             return Vec::new();
         };
-        entries
-            .into_iter()
-            .filter(|entry| is_unknown(&entry.key))
-            .map(|entry| UnknownKey { name: entry.key, line: Some(entry.line) })
-            .collect()
+        let mut found = Vec::new();
+        for entry in entries {
+            if entry.key == "colors" && name_retired {
+                found.extend(retired_colors_xml(text, entry.line));
+            } else if is_unknown(&entry.key) {
+                found.push(UnknownKey { name: entry.key, line: Some(entry.line) });
+            }
+        }
+        found
     }
+}
+
+/// The retired colour tokens inside the `<colors>` element that starts on line `line` of config.xml text, each with
+/// its own line.
+fn retired_colors_xml(text: &str, line: u32) -> Vec<UnknownKey> {
+    let Ok(doc) = roxmltree::Document::parse(text) else {
+        return Vec::new();
+    };
+    let line_of = |node: roxmltree::Node| doc.text_pos_at(node.range().start).row;
+    doc.root_element()
+        .children()
+        .filter(|node| node.is_element() && node.tag_name().name() == "colors" && line_of(*node) == line)
+        .flat_map(|colors| colors.children().filter(|node| node.is_element()))
+        .filter(|node| crate::themes::is_retired_color(node.tag_name().name()))
+        .map(|node| UnknownKey { name: format!("colors.{}", node.tag_name().name()), line: Some(line_of(node)) })
+        .collect()
 }
 
 /// The planted fault `server-unknown-key-fails`: in the session server (`--server`) a file with an unknown key is a

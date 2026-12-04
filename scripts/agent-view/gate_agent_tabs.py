@@ -299,7 +299,6 @@ def config_writer(work):
         "  <command_input>editor</command_input>\n"
         "  <cursor_blink>off</cursor_blink>\n"
         "  <animations>false</animations>\n"
-        "  <startup_animation>false</startup_animation>\n"
         "  <post_ai>false</post_ai>\n"
         f"{VERTICAL}"
         f"  <agents>\n    <agent><name>{TOOL}</name><command>{TOOL}</command></agent>\n  </agents>\n"
