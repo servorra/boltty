@@ -89,7 +89,10 @@ struct Dialog {
     main_folder: PathBuf,
     fields: [String; 4],
     folder_edited: bool,
+    /// The field typing goes to: the one whose control has the keyboard (Branch when the dialog opens).
     field: usize,
+    /// Each field's own keyboard focus, so Tab, a click and typing agree on one field.
+    focus: [FocusHandle; 4],
     all: bool,
     /// 0: the shell; n: agent tool n - 1.
     start: usize,
@@ -442,6 +445,7 @@ impl MainWindow {
             fields: [String::new(), from, String::new(), String::new()],
             folder_edited: false,
             field: BRANCH,
+            focus: std::array::from_fn(|_| cx.focus_handle()),
             all: false,
             start,
             split: false,
@@ -464,6 +468,13 @@ impl MainWindow {
                 window,
                 cx,
             );
+        }
+        // Branch has the keyboard when the dialog opens. The planted fault `dialog-opens-unfocused` leaves it with
+        // the popover.
+        if !self.kit.record().faults().dialog_opens_unfocused()
+            && let Some(dialog) = self.worktrees.dialog.as_ref()
+        {
+            window.focus(&dialog.focus[BRANCH], cx);
         }
         cx.notify();
     }
@@ -658,9 +669,17 @@ impl MainWindow {
         };
         let (ctrl, shift, alt) = (chord.mods.ctrl, chord.mods.shift, chord.mods.alt);
         let task_offered = !self.post_ai || self.kit.record().faults().ai_off_offers_agents();
+        let keeps_typing = self.kit.record().faults().tab_keeps_typing();
         let Some(dialog) = self.worktrees.dialog.as_mut() else {
             return;
         };
+        // Typing goes to the field that has the keyboard, however it got there (Tab, a click, opening). The planted
+        // fault `tab-keeps-typing` keeps the field it was in.
+        if !keeps_typing
+            && let Some(index) = dialog.focus.iter().position(|focus| focus.is_focused(window))
+        {
+            dialog.field = index;
+        }
         match chord.key {
             Key::Escape => self.close_popover(window, cx),
             Key::Enter if !shift && !alt => self.create_worktree(window, cx),
@@ -672,6 +691,7 @@ impl MainWindow {
                     (dialog.field + 1) % count
                 };
                 dialog.all = false;
+                window.focus(&dialog.focus[dialog.field], cx);
             }
             Key::Char('a') if ctrl && !alt => dialog.all = true,
             Key::Char('v') if ctrl && !alt => {
@@ -899,6 +919,8 @@ impl MainWindow {
         };
         let fields = dialog.fields.clone();
         let focused_field = dialog.field;
+        // The field draws its own focus outline; the planted fault `dialog-wrapper-outline` adds the old second one.
+        let wrapper_outline = faults.dialog_wrapper_outline();
         for (index, label) in FIELDS.iter().enumerate() {
             if index == TASK && !agents_offered {
                 continue;
@@ -920,6 +942,7 @@ impl MainWindow {
                 .child(drawn);
             let field = Control::new(Kind::Field, 20 + index as u32, *label)
                 .field_text(text)
+                .focus(dialog.focus[index].clone())
                 .content(content);
             let picker = cx.entity();
             let mut row = div()
@@ -942,7 +965,7 @@ impl MainWindow {
                                 cx.notify();
                             });
                         })
-                        .when_field(index == focused_field, colors.ring)
+                        .when_field(index == focused_field && wrapper_outline, colors.ring)
                         .child(self.kit.build(DIALOG_SCREEN, field, window, cx)),
                 );
             match index {
@@ -1612,7 +1635,7 @@ impl MainWindow {
     }
 }
 
-/// A focused field's outline.
+/// The old outline around a focused field's control, kept for the planted fault `dialog-wrapper-outline`.
 trait WhenField {
     fn when_field(self, focused: bool, ring: boltty_state::themes::Color) -> Self;
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gates W1 to W20: a git worktree per tab (mockups/worktree-tab.html and its Rules; Marc's Y123 A to Y126 A).
+"""Gates W1 to W21: a git worktree per tab (mockups/worktree-tab.html and its Rules; Marc's Y123 A to Y126 A).
 
 Usage: gate_worktree_tabs.py [--app PATH] [--only W1,W2,...] [--fault NAME] [--keep]
 
@@ -108,6 +108,9 @@ Expected results, fixed before the run:
                  the click removes nothing, "lost" now names it and the keyboard is on Keep it; the next click removes.
   W20 closing    a worktree's tab closed by Ctrl+Shift+W, the side row's × and the palette: every file of the folder,
                  the worktree list and the refs are unchanged, and Boltty runs no worktree command.
+  W21 tab-typing a click in Branch, which then holds fix/x. Tab: the keyboard is on From; Ctrl+A and typing "other" makes
+                 From "other" and leaves Branch. Shift+Tab: the keyboard is on Branch; Ctrl+A and typing "fix/y" makes
+                 Branch "fix/y" and leaves From.
 
 Prints one "PASS Wn name" or "FAIL Wn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (BOLTTY_CONTROL_FAULT, the window, and boltty-git's own for what it reads). Each must fail the check listed for it:
@@ -119,7 +122,7 @@ Prints one "PASS Wn name" or "FAIL Wn name: why" line per check, then PASS (exit
   W15 list-remembered    W16 staged-looks-clean nonutf8-skipped outside-process-ignored held-clickable
   W17 ignored-follows-symlink exclude-file-unread enter-removes
   W18 remove-forces remove-deletes-branch boltty-runs-remove unquoted-remove      W19 stale-ignored-list
-  W20 close-removes-worktree
+  W20 close-removes-worktree                    W21 tab-keeps-typing
 """
 
 import base64
@@ -226,6 +229,7 @@ NAMES = {
     "W18": "removing",
     "W19": "changed",
     "W20": "closing",
+    "W21": "tab-typing",
 }
 FAULTS = {
     "plus-opens-dialog": "W1",
@@ -264,6 +268,7 @@ FAULTS = {
     "unquoted-remove": "W18",
     "stale-ignored-list": "W19",
     "close-removes-worktree": "W20",
+    "tab-keeps-typing": "W21",
 }
 # What a check can end in when the window does not do what it expects: each is that check's failure, never the gate's.
 ERRORS = (
@@ -1818,6 +1823,36 @@ def w20(wrong):
         part(wrong, name, route(act))
 
 
+def w21(wrong):
+    def body(w):
+        in_repo(w)
+        w.dialog()
+        w.fill("Branch", "fix/x")
+        found = []
+
+        def focused_field():
+            screen = w.win.screen("worktree-dialog") or {}
+            return next((c.get("label") for c in screen.get("controls", []) if c.get("id") == screen.get("focus")), None)
+
+        for key, field, typed, other in (("Tab", "From", "other", "Branch"), ("shift+Tab", "Branch", "fix/y", "From")):
+            kept = w.field(other)
+            w.keys(key)
+            time.sleep(0.5)
+            if focused_field() != field:
+                found.append(f"after {key} the keyboard is on {focused_field()!r}, want {field!r}")
+            w.keys("ctrl+a")
+            w.win.type(typed)
+            time.sleep(0.8)
+            if (w.field(field), w.field(other)) != (typed, kept):
+                found.append(
+                    f"typed {typed!r} after {key}: {field} {w.field(field)!r}, {other} {w.field(other)!r}; "
+                    f"want {field} {typed!r}, {other} {kept!r}"
+                )
+        return found
+
+    part(wrong, "typing", body)
+
+
 def main():
     if FAULT and FAULT not in FAULTS:
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
@@ -1830,7 +1865,7 @@ def main():
     if broken:
         print(f"FAIL: {broken}")
         return 1
-    bodies = [w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16, w17, w18, w19, w20]
+    bodies = [w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16, w17, w18, w19, w20, w21]
     for number, body in zip(NAMES, bodies, strict=True):
         if ONLY and number not in ONLY:
             continue

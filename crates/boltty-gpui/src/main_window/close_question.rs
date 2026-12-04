@@ -19,7 +19,7 @@
 use std::time::{Duration, Instant};
 
 use boltty_api::Client;
-use boltty_state::keys::{Action, Key, action_for};
+use boltty_state::keys::{Action, Chord, Key, Mods, action_for};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, ParentElement, Styled, Window, div,
     px,
@@ -798,7 +798,22 @@ impl MainWindow {
         if faults.keys_pass_through() {
             return false;
         }
-        let chord = chord_of(&event.keystroke);
+        // The window's chords have no space key, but a button takes Space: it is the plain space here, so it reaches
+        // the button that has the keyboard instead of being swallowed. The planted fault `space-not-a-chord` leaves it
+        // out, as it was.
+        let modifiers = &event.keystroke.modifiers;
+        let chord = chord_of(&event.keystroke).or_else(|| {
+            (event.keystroke.key == "space" && !faults.space_not_a_chord()).then(|| {
+                Chord::new(
+                    Mods {
+                        ctrl: modifiers.control,
+                        shift: modifiers.shift,
+                        alt: modifiers.alt,
+                    },
+                    Key::Char(' '),
+                )
+            })
+        });
         let closing = chord.and_then(action_for) == Some(Action::ClosePane);
         let held = repeating && !faults.repeat_closes();
         // Before the server has answered no question is complete: a press now closes nothing.

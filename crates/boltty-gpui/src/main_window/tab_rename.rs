@@ -396,8 +396,19 @@ impl MainWindow {
             .width(width)
             .field_text(shown)
             .content(line);
-        let _ = cx;
-        Some(self.kit.build(super::SCREEN, field, window, cx))
+        let built = self.kit.build(super::SCREEN, field, window, cx);
+        // A press on the field is the field's: it must not also press the tab around it, whose click on a release
+        // anywhere over the tab would select it and end the rename. The planted fault `rename-ends-on-drag-out` lets
+        // the press through to the tab.
+        if self.kit.record().faults().rename_ends_on_drag_out() {
+            return Some(built);
+        }
+        Some(
+            div()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(built)
+                .into_any_element(),
+        )
     }
 
     /// Writes the field's landmark as absent while no rename is open.

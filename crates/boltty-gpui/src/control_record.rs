@@ -489,6 +489,11 @@ pub enum Faults {
     AgentStartsAnyway,
     ReusesEmptyFolder,
     FolderCheckedOnce,
+    DialogOpensUnfocused,
+    DialogWrapperOutline,
+    TabKeepsTyping,
+    SpaceNotAChord,
+    RenameEndsOnDragOut,
     SplitIgnored,
     TemplateIgnored,
     OutsideProcessIgnored,
@@ -1062,6 +1067,11 @@ impl Faults {
             "agent-starts-anyway" => Self::AgentStartsAnyway,
             "reuses-empty-folder" => Self::ReusesEmptyFolder,
             "folder-checked-once" => Self::FolderCheckedOnce,
+            "dialog-opens-unfocused" => Self::DialogOpensUnfocused,
+            "dialog-wrapper-outline" => Self::DialogWrapperOutline,
+            "tab-keeps-typing" => Self::TabKeepsTyping,
+            "space-not-a-chord" => Self::SpaceNotAChord,
+            "rename-ends-on-drag-out" => Self::RenameEndsOnDragOut,
             "split-ignored" => Self::SplitIgnored,
             "template-ignored" => Self::TemplateIgnored,
             "outside-process-ignored" => Self::OutsideProcessIgnored,
@@ -3005,6 +3015,31 @@ impl Faults {
     /// The worktree folder is not looked at again on Create.
     pub fn folder_checked_once(self) -> bool {
         self == Self::FolderCheckedOnce
+    }
+
+    /// The New worktree dialog opens with no field holding the keyboard.
+    pub fn dialog_opens_unfocused(self) -> bool {
+        self == Self::DialogOpensUnfocused
+    }
+
+    /// The New worktree dialog's focused field gets the old wrapper outline around its own, which also takes room.
+    pub fn dialog_wrapper_outline(self) -> bool {
+        self == Self::DialogWrapperOutline
+    }
+
+    /// In the New worktree dialog, Tab moves the keyboard but typing stays in the field it was in.
+    pub fn tab_keeps_typing(self) -> bool {
+        self == Self::TabKeepsTyping
+    }
+
+    /// The window reads no chord from the space key, so Space does nothing where a chord is wanted.
+    pub fn space_not_a_chord(self) -> bool {
+        self == Self::SpaceNotAChord
+    }
+
+    /// The tab rename field ends its rename when a press inside it is released outside.
+    pub fn rename_ends_on_drag_out(self) -> bool {
+        self == Self::RenameEndsOnDragOut
     }
 
     /// Split right in the worktree dialog opens a tab.

@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- Space presses "Keep it" in the close question. The worktree dialog opens with Branch holding the keyboard, Tab
+  moves typing to the next field, and Branch has one outline. A press in the tab rename field that ends outside it
+  no longer closes the rename.
 - The command input's folder, branch and shell chips are no longer squeezed into stubs in a narrow pane. The
   shell chip goes first, then the branch is cut at its end and goes, then the folder is cut from its start, so the
   folder's own name stays.

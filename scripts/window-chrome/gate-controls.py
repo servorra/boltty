@@ -56,6 +56,13 @@ Checks, for each screen and scale (the check's name is the first word after FAIL
                 (cursor_shape.py), so it is what the user sees.
 Firing a control runs its action, so release and activate-keys fire only the screen's harmless control (SCREENS below).
 
+Dialog screens, part of every run on the real window that names no screens, and run last, since each changes what the
+window runs: worktree-dialog (the shell's folder is made a git repository and the palette opens "New worktree tab"),
+close-question (a sleep runs in the pane and Ctrl+Shift+W asks) and tab-rename (Ctrl+Shift+R; only the field is judged,
+the rest of the window is main-window's). Each opens with the keyboard on one control (Branch, Keep it, the field), so
+tab-order starts there and wraps, and checks that it did. Their buttons and fields are the rulebook's kinds at its
+sizes, except the rename field, which takes a tab's height (it stands in the tab's title place).
+
 Planted faults (--simulate --fault NAME; each must fail the check named):
   hit-larger  every hit box 4 px larger than the drawn box      -> hit-box
   press-fires a control fires on press, not on release           -> release
@@ -68,6 +75,12 @@ Window faults for the pointer's shape (--fault NAME on a boltty-gpui built with 
 AI help's window faults (--fault NAME on a boltty-gpui built with control-faults):
   ask-chip-out-of-tab-order  the Ask chip is skipped by Tab (--screens ask-input)          -> tab-order
   help-card-out-of-tab-order a help card's buttons are skipped by Tab (--screens help-panel) -> tab-order
+The dialog screens' window faults (--fault NAME on a boltty-gpui built with control-faults, each on its screen):
+  space-not-a-chord          Space on "Keep it" is swallowed (close-question)                -> activate-keys
+  dialog-opens-unfocused     Branch does not hold the keyboard on open (worktree-dialog)     -> tab-order
+  dialog-wrapper-outline     a second 1 px outline round the focused field, taking 2 px of layout
+                             (worktree-dialog)                                -> border-width and height
+  rename-ends-on-drag-out    a press in the field released outside ends the rename (tab-rename) -> release
 """
 
 import json
@@ -75,6 +88,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -131,6 +145,11 @@ FAULTS = {
     "disabled-full-opacity": "rest-colour",
     # A window fault: every control's label drawn one device pixel low, a whole row off where it should snap to.
     "label-low": "text-centring",
+    # The dialog screens' window faults (real window only), each on its screen; the wrapper outline also fails height.
+    "space-not-a-chord": "activate-keys",
+    "dialog-opens-unfocused": "tab-order",
+    "dialog-wrapper-outline": "border-width",
+    "rename-ends-on-drag-out": "release",
 }
 # The cursor theme's images (cursor_shape.Shapes), loaded in main for a real window.
 SHAPES = None
@@ -706,6 +725,123 @@ if "--editor" in ARGS:
     SCREENS.update(EDITOR_SCREENS)
 
 
+def main_controls(win):
+    return (win.screen("main-window") or {}).get("controls", [])
+
+
+def make_worktree_repo(win):
+    """Makes the folder the shell is in a git repository with one commit, once, with a git that reads no one's
+    config."""
+    folder = win.work / "home/HIH"
+    if (folder / ".git").exists():
+        return
+    env = dict(
+        os.environ,
+        HOME=str(win.work / "home"),
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_AUTHOR_NAME="Gate",
+        GIT_AUTHOR_EMAIL="gate@example.invalid",
+        GIT_COMMITTER_NAME="Gate",
+        GIT_COMMITTER_EMAIL="gate@example.invalid",
+    )
+    for command in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "start")):
+        subprocess.run(["git", "-C", str(folder), *command], env=env, check=True)
+
+
+def open_worktree_dialog(win):
+    """The worktree dialog, opened from the palette as a person would. The window learns of the new repository on its
+    own time, so the palette is asked up to three times."""
+    make_worktree_repo(win)
+    for attempt in (1, 2, 3):
+        win.key("ctrl+shift+p")
+        until(lambda: (win.screen("palette") or {}).get("popover"), "the palette opens", 3)
+        win.type("new worktree tab")
+        try:
+            until(
+                lambda: any(
+                    c["label"].startswith("New worktree tab")
+                    for c in (win.screen("palette") or {}).get("controls", [])
+                ),
+                "the palette offers New worktree tab",
+                3,
+            )
+            win.key("Return")
+            until(lambda: (win.screen("worktree-dialog") or {}).get("controls"), "the worktree dialog opens", 5)
+            return
+        except Fail:
+            if attempt == 3:
+                raise
+            win.key("Escape")
+            time.sleep(2)
+
+
+def in_close_question(control):
+    return control.get("group") == "close-question"
+
+
+def open_close_question(win):
+    """The close question over the first pane: a sleep is started there once (Keep it leaves it running), then
+    Ctrl+Shift+W asks. The key is pressed only while no question shows, since a second one closes the pane."""
+    if any(in_close_question(c) for c in main_controls(win)):
+        return
+    if not getattr(win, "sleeping", False):
+        win.key("ctrl+u")
+        win.type("sleep 600.9")
+        win.key("Return")
+        win.sleeping = True
+        time.sleep(1.5)
+    win.key("ctrl+shift+w")
+    until(lambda: any(in_close_question(c) for c in main_controls(win)), "the close question", 5)
+
+
+def is_rename_field(control):
+    return control.get("kind") == "field" and control.get("label") == "Tab name"
+
+
+def open_tab_rename(win):
+    if any(is_rename_field(c) for c in main_controls(win)):
+        return
+    win.key("ctrl+shift+r")
+    until(lambda: any(is_rename_field(c) for c in main_controls(win)), "the rename field", 5)
+
+
+# Keys of a screen only these use: "only" keeps the record's controls it is true for, "opens_on" names the control
+# the keyboard is on when the screen opens, "container" "dialog" is a card whose switchers have their own tray.
+DIALOG_SCREENS = {
+    "worktree-dialog": dict(
+        open=open_worktree_dialog,
+        close=close_with_escape,
+        container="dialog",
+        harmless="Cancel",
+        adjacent=False,  # a modal dialog in the middle of the window
+        opens_on="Branch",
+    ),
+    "close-question": dict(
+        record="main-window",
+        open=open_close_question,
+        close=close_with_escape,
+        container="dialog",
+        harmless="Keep it",
+        only=in_close_question,
+        opens_on="Keep it",
+    ),
+    "tab-rename": dict(
+        record="main-window",
+        open=open_tab_rename,
+        close=close_with_escape,
+        container=None,
+        harmless=None,  # a field fires nothing
+        only=is_rename_field,
+        opens_on="Tab name",
+    ),
+}
+# A run that names no screens covers the dialogs too, so they cannot be left out; the simulated window draws none.
+for screen_name in arg("--screens", "" if SIMULATE else ",".join(DIALOG_SCREENS)).split(","):
+    if screen_name in DIALOG_SCREENS:
+        SCREENS[screen_name] = DIALOG_SCREENS[screen_name]
+
+
 def ask_segment_checked(win):
     return any(
         c["kind"] == "segment" and c["label"] == "Ask" and c["checked"]
@@ -873,7 +1009,11 @@ def near(value, expected, tol=None):
 
 def fill_sample(a, ctl, inset):
     """The control's fill colour: the commonest grey inside its border; for a switch, a point of the track clear of
-    the knob (the knob sits at the end the value names)."""
+    the knob (the knob sits at the end the value names). The rename field opens with its name selected, so its fill
+    is read in the strip above the text."""
+    if is_rename_field(ctl):
+        x, y, w, h = ctl["box"]
+        return interior_mode(a, [x, y, w, h // 4], inset)
     if ctl["kind"] != "switch":
         return interior_mode(a, ctl["box"], inset)
     x, y, w, h = ctl["box"]
@@ -1098,8 +1238,9 @@ def border_blend(ctl, fill):
 def expected_fill(ctl, state, container):
     """The fill a control should show in `state` over `container`. A disabled control is drawn whole at the
     rulebook's disabled opacity (states.disabled, rulebook:156), so its fill is the enabled one at that opacity over
-    the container: a selected segment of a locked row is half its raised fill over the tray."""
-    fill = enabled_fill(ctl, state, container)
+    the container: a selected segment of a locked row is half its raised fill over the tray. It takes no hover or
+    press, so it is the rest fill whatever the pointer does."""
+    fill = enabled_fill(ctl, state if ctl["enabled"] else "rest", container)
     if fill is None or ctl["enabled"]:
         return fill
     return round(blend(container, fill, DISABLED_ALPHA))
@@ -1178,8 +1319,13 @@ class Screen:
             return None
         time.sleep(0.3)
         self.record = self.in_view(self.current())
-        self.all_at_open = list(self.current()["controls"])
+        self.all_at_open = self.judged(self.current()["controls"])
         return self.record
+
+    def judged(self, controls):
+        """The controls this screen is about: all of them, or those the screen's "only" is true for."""
+        only = self.spec.get("only")
+        return [c for c in controls if only is None or only(c)]
 
     def in_view(self, record):
         """The record with only the controls in view (the same record when everything is). In Settings, whose body
@@ -1199,7 +1345,7 @@ class Screen:
             margin = BODY_MARGIN * self.s
             return y >= top + margin and y + h <= bottom - margin
 
-        return dict(record, controls=[c for c in record["controls"] if shown(c)])
+        return dict(record, controls=[c for c in self.judged(record["controls"]) if shown(c)])
 
     def body_edges(self):
         """The Settings body's top and bottom in device px (the title bar's bottom and the footer's top), or
@@ -1249,7 +1395,7 @@ class Screen:
         return self.open(**kw)
 
     def container(self, a, ctl):
-        if self.spec["container"] == "card":
+        if self.spec["container"] == "card" or (self.spec["container"] == "dialog" and ctl["kind"] != "segment"):
             return CARD
         if ctl["kind"] == "segment":
             return self.tray_colour(a, ctl)
@@ -1305,11 +1451,12 @@ class Screen:
                 return int(ox), int(oy)
         # Chrome ground, never a pane: a click there leaves the pane its keyboard, a click in a pane gives it.
         panes = (self.win.landmarks() or {}).get("pane") or []
+        controls = r["controls"] if r and self.spec.get("only") else self.controls()
         for fy in (0.5, 0.95, 0.2, 0.8, 0.985, 0.02):
             for fx in (0.95, 0.6, 0.3):
                 x, y = int(fx * self.win.pw), int(fy * self.win.ph)
                 if (
-                    not any(inside(c["hit"], x, y) for c in self.controls())
+                    not any(inside(c["hit"], x, y) for c in controls)
                     and not any(inside(box, x, y) for box in panes)
                     and not (
                         r and r.get("popover") and inside(r["popover"]["box"], x, y)
@@ -1345,6 +1492,10 @@ class Screen:
         a row's action) the rulebook's in-row height, or for an item of the Settings section list its own (Y36)."""
         if c["kind"] == "list-row" and c.get("group") == "settings-pages":
             return SECTION_ITEM_HEIGHT * self.s
+        if is_rename_field(c):
+            # The rename field stands in a tab's title place and takes a tab's height, as the side tabs' filter does;
+            # every other field is the rulebook's field.
+            return KINDS["tab"][0] * self.s
         in_rows = EXPECTED["controls"][c["kind"]].get("height_in_rows")
         if in_rows and any(
             o["id"] != c["id"] and contains(o["box"], c["box"]) for o in self.record["controls"]
@@ -1809,12 +1960,24 @@ class Screen:
     def tab_checks(self):
         if not self.reopen():
             return
-        self.win.away(self.rest_point())
+        opens_on = self.spec.get("opens_on")
+        if not opens_on:  # a pointer move would hide the ring of the control the screen opened on
+            self.win.away(self.rest_point())
         expected = reading_order([c for c in self.all_at_open if c["enabled"]])
+        start = None
+        if opens_on:
+            names = {c["id"]: c["label"] for c in self.all_at_open}
+            start = (self.current() or {}).get("focus")
+            self.ok("tab-order", names.get(start) == opens_on, "focus on open", opens_on, names.get(start))
+            if start in expected:
+                place = expected.index(start)
+                expected = expected[place:] + expected[:place]
         visited, last = [], None
         for i in range(len(expected)):
-            # The pane has the keyboard: Ctrl+F6 enters the controls at the first, then Tab walks them.
-            self.win.key("ctrl+F6" if i == 0 else "Tab")
+            # The pane has the keyboard: Ctrl+F6 enters the controls at the first, then Tab walks them. A screen that
+            # opens with the keyboard on a control starts there.
+            if i or start is None:
+                self.win.key("ctrl+F6" if i == 0 and not opens_on else "Tab")
             try:
                 until(
                     lambda: (self.current() or {}).get("focus") not in (None, last),
@@ -1993,6 +2156,8 @@ class Screen:
         return (self.current() or {}).get("focus") == cid
 
     def fire_checks(self):
+        if self.spec["harmless"] is None:
+            return
         h = self.harmless()
         if h is None:
             self.ok(
@@ -2696,6 +2861,18 @@ class Screen:
             self.wheel(2)
         return find()
 
+    def config_refusal(self):
+        """The error the window shows for its config file once it has had 2.5 s to read it, or None."""
+        records = getattr(self.win, "records", None)
+        if records is None:  # a simulated window reads any file
+            return None
+        time.sleep(2.5)
+        banner = next(
+            (r for r in reversed(records()) if r.get("record") == "landmark" and r.get("name") == "error-banner"),
+            None,
+        )
+        return banner.get("text") if banner and banner["box"][2] else None
+
     def roundtrip_checks(self):
         """Every row of the page: change its control through the record, read the config file, compare with the
         value rows.json expects; then see the window show the stored value, and see an edit of the file reach the
@@ -2719,6 +2896,9 @@ class Screen:
             return
         # Every setting starts from the value rows.json gives; the window takes the file up (live reload).
         config_model.write_config(path, config_model.initial_config())
+        # A file the window refuses leaves the old settings in use, and no row would start from its value.
+        refused = self.config_refusal()
+        self.ok("config-roundtrip", not refused, "the starting config", "taken by the window", refused or "taken")
         first = next((r for r in rows if r["control"] == "switch"), None)
         if first is not None:
             try:
@@ -3070,6 +3250,10 @@ class Screen:
                 "help-card-out-of-tab-order": [self.tab_checks],
                 "disabled-full-opacity": [self.rest_checks],
                 "label-low": [self.rest_checks],
+                "space-not-a-chord": [self.fire_checks],
+                "dialog-opens-unfocused": [self.tab_checks],
+                "dialog-wrapper-outline": [self.static_checks, self.tab_checks],
+                "rename-ends-on-drag-out": [self.press_checks],
             }[FAULT]
         for step in steps:
             try:
