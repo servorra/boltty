@@ -379,10 +379,12 @@ fn meta_width(p:&mut Paint,text:&str,px:f32,weight:u16,mono:bool,spread:f32)->f3
 }
 pub(super) fn quiet_under(q:&Quiet,snapshot:&mut boltty_core::TerminalSnapshot,layout:&Layout,origin:[f32;2]){
     let cw=layout.cell_px[0] as f32;
+    // The planted fault `command-not-bold` (BOLTTY_GATE_FAULT) leaves the command row in the regular face.
+    let bold=std::env::var("BOLTTY_GATE_FAULT").as_deref()!=Ok("command-not-bold");
     if q.first_row<snapshot.rows{
         for col in 0..snapshot.cols{
             let cell=&mut snapshot.cells[q.first_row*snapshot.cols+col];
-            cell.style|=boltty_core::STYLE_BOLD;
+            if bold{cell.style|=boltty_core::STYLE_BOLD;}
             if !q.breath && !q.meta.is_empty() && origin[0]+(col+1) as f32*cw>q.meta_x-8.0{cell.ch=' ';}
         }
     }

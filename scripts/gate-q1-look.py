@@ -3,8 +3,8 @@
 mockup Marc approved: /tmp/boltty-redesign/mockup.html, sections 1, 2, 4 and 5; his answers R1 yes,
 R2 Horizontal, R3 yes).
 
-Usage: gate-q1-look.py [--fault dots|rails|preview|exit|idle|tools]
-A fault changes the run's input on purpose; a correct build must then FAIL.
+Usage: gate-q1-look.py [--fault dots|rails|preview|exit|idle|tools|bold]
+A fault changes the run's input, or for bold the window, on purpose; a correct build must then FAIL.
 
 Every check runs in a real Boltty window on a private Xvfb display from :100 up (the T2 harness's start_xvfb), 1400 x
 900 px at scale 1, software Vulkan, JetBrains Mono 11 pt at cell_height_scale 1.25 (9 x 25 px cells, by the rule the T2
@@ -52,10 +52,11 @@ Expected results, fixed before the work. Sources: [M] the approved mockup's CSS 
 behaviour. JetBrains Mono, which Boltty bundles,
 replaced IBM Plex Mono on 2026-11-26: Plex is not installed on the build machine, so the windows fell back to another
 face and the cell checks measured that one.
-Colours are Graphite dark [T]: sidebar #080808, background #111111, card #111111, muted #1f1f1f,
-border #ffffff1a (over #080808 = (33,33,33), over #111111 = (41,41,41)), ok #7cc48f, err #ec8a7c, agent #dfae74.
-Graphite err equals the mockup's --g-err, so the failed-block hairline rgba(236,138,124,.45) [M] over #111111 is
-(116,72,65).
+Colours are Graphite dark [T], as retuned on 2026-11-22 (7222911): sidebar #1d1d1d, background #141414, card
+#1d1d1d, muted #2a2a2a, border #ffffff17 (over #1d1d1d = (49,49,49), over #141414 = (41,41,41)), ok #7cc48f, err
+#e97e7e, agent #dfae74. The failed block's hairline is the old window's blend(terminal background, err, 0.45)
+(crates/boltty/src/calm/chrome.rs, quiet_blocks; the terminal background is the theme's background when the config
+sets no terminal_colors): 0.55 x (20,20,20) + 0.45 x (233,126,126) = (116,68,68).
   P1 a config with every Q1 key at a non-default value (vertical, off, ["files"], classic, cards, hide) starts the
      window, and its pane has 124-125 columns: vertical tab column 236 px [M .vtabs, same width as .tools], pane
      padding 18 px each side [M .blk], 9 px cells [P]: floor((1400-236-36)/9) = 125, one column of slack.
@@ -65,30 +66,36 @@ Graphite err equals the mockup's --g-err, so the failed-block hairline rgba(236,
      and is still running 3 s later and after Settings. Defaults: the same column count as a reference window
      started on an empty config.xml (no setting at all), and the status line shown in the default theme's colour:
      theme "system" under GSETTINGS_BACKEND=memory is dark, theme_dark "stone-dark", sidebar #0f0d0b, so (700,890)
-     is (15,13,11) +-3 [T] (the file asks for Graphite, sidebar (8,8,8)). Ctrl+, opens Settings and the part of the
+     is (15,13,11) +-3 [T] (the file asks for Graphite, sidebar (29,29,29)). Ctrl+, opens Settings and the part of the
      window it changed reads "line 13": config.xml holds the XML declaration (line 1), <boltty version="1">
      (line 2), the 8 BASE settings and theme "dark", theme_dark "graphite-dark" (lines 3..12), then the bad value
      on line 13.
   P3 config {} (no Q1 key): the defaults; 124-125 columns (tools panel 236 px [M .body grid 236px]) and the status
-     line shown (pixel (700,890) is the sidebar colour (8,8,8), +-3).
+     line shown (pixel (700,890) is the sidebar colour (29,29,29), +-3).
   L1 {"rails": false}: tools panel off, 151-152 columns (pane padding 14 each side, Marc's sizes of 2026-11-14:
      floor(1372/9) = 152). L2 {"rails": false, "tools_panel": "on"}: 124-125 columns.
   G1 default window: grid origin x = 236 + 8 + 14 = 258 (+-3) [M tools panel 236; Marc's sizes of 2026-11-14: 8 px
      between the tools panel and the pane, 14 px pane padding], grid origin y in 42..70 (title bar 46 + padding 14
      = 60 with those sizes; no 40 px pane header), 124-125 columns, the last row ends above the status line (y <= 874).
-  G2 pixels [M, T]: title bar (900,4) and (900,33) sidebar (8,8,8); no line under it, Marc's Y1 of 2026-11-14 (the
-     Ptyxis look): its last row (900,45) of the 46 px bar is (8,8,8); tools panel (120,450) (8,8,8), no divider
-     after it (Y1): its last column (235,450) and the 8 px gap after it (240,450) are the window colour (8,8,8);
-     pane (300,450) (17,17,17); the old
-     right column is gone: (1300,450) (17,17,17); status line (700,890) (8,8,8), its top hairline (700,874)
-     (33,33,33). Tolerance 4.
+  G2 pixels [M, T]: title bar (900,4) and (900,33) sidebar (29,29,29); no line under it, Marc's Y1 of 2026-11-14
+     (the Ptyxis look): its last row (900,45) of the 46 px bar is (29,29,29); tools panel (120,450) (29,29,29), no
+     divider after it (Y1): its last column (235,450) and the 8 px gap after it (240,450) are the window colour
+     (29,29,29); pane (300,450) (20,20,20); the old
+     right column is gone: (1300,450) (20,20,20); status line (700,890) (29,29,29), its top hairline (700,874)
+     (49,49,49). Tolerance 4.
   G3 the status line reads "Session 1", "1 tab", "server up" and "masking" [M .status].
   I1 0 frames from 1 s to 3.5 s after the window settles (the 0-idle-frames rule), with the file tree, the status
      line and a finished block on screen.
   B1 three blocks "echo quietok" (exit 0), "false quietbad" (exit 3), "echo quietok2" (exit 0, 2.3 s): no hairline
-     above the first; a 1-2 px hairline (116,72,65) +-8 at the top edge of the failed block's command row; a 1-2 px
+     above the first; a 1-2 px hairline (116,68,68) +-8 at the top edge of the failed block's command row; a 1-2 px
      hairline (41,41,41) +-5 above the third [M .blk border-top, .blk.fail].
-  B2 the command row is bold: "quietok" in "$ echo quietok" has at least 1.3 x the ink of the output "quietok"
+  B2 the command row is bold: "quietok" in "$ echo quietok" has at least 1.8 x the solid pixels of the output
+     "quietok" (a pixel is solid when all three channels are at least 240, the text being (247,247,247) on (20,20,20)).
+     Worked out from the bundled font files before the run: "quietok" drawn white on black at the gate's 11 pt
+     (14.667 px) has 42 solid pixels in JetBrainsMono-Regular.ttf and 109 in JetBrainsMono-Bold.ttf (solid: a value
+     of at least (240 - 20) / (247 - 20) x 255 = 247.1), a ratio of 2.6; the bound 1.8 leaves 30 % below it, and a
+     row in the regular face gives about 1.0. (Counting every pixel brighter than the background by 150, as B2 did
+     until 2026-12-03, gives only about 1.1 with this font: its regular strokes already pass that threshold.)
      (the T2 gate's bold rule) [M .cmd font-weight 600].
   B3 err-coloured text only on the failed block's command row, and it reads "exit 3" [M .meta .exit].
   B4 the third block's meta text (on its command row or the row above it) reads the folder "alpha" (~/alpha),
@@ -105,8 +112,8 @@ Graphite err equals the mockup's --g-err, so the failed-block hairline rgba(236,
      "alpha" and the six names, every folder above every file. After `cd ~/bravo` it shows kilo and mike.txt
      within 5 s and no "crates"; a file november.txt created from outside appears within 4 s; then I1 holds.
   T1 horizontal tabs: after Ctrl+Shift+T and `cd ~/alpha` the title bar reads "bravo" and "alpha"; the active tab
-     has the Ptyxis fill, white at 8 % over the bar (Marc's Y1 2026-11-14): 8 + 0.08 x (255 - 8) = 27.8, so
-     (28,28,28) +-3 just left of its title, the other does not. A click on "bravo"
+     has the Ptyxis fill, white at 8 % over the bar (Marc's Y1 2026-11-14): 29 + 0.08 x (255 - 29) = 47.1, so
+     (47,47,47) +-3 just left of its title, the other does not. A click on "bravo"
      makes its group active (owner workspace_get). The first mark right of the inactive last tab's title is "+":
      a click adds a group. The first mark right of the active tab's title (within 30 px) is its close mark: a click
      removes that group and its terminal.
@@ -146,7 +153,8 @@ Graphite err equals the mockup's --g-err, so the failed-block hairline rgba(236,
      ansi Color0..15, lowercase) and leaves the theme keys; with Settings closed the empty pane is #102030 +-2.
 Planted faults: dots (expects ansi 1,2,3,4 order), rails (L1 starts with rails true), preview (Enter instead of
 Escape in K1), exit (the failed block exits 0), idle (a running block on screen during I1), tools (the Recent chip
-is not clicked in E1).
+is not clicked in E1), bold (the window's BOLTTY_GATE_FAULT=command-not-bold: the command row stays in the regular
+face; B2 must fail).
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -170,10 +178,12 @@ APP = t2.APP
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 REPO = Path(__file__).resolve().parents[1]
 W, H = 1400, 900
-SIDEBAR, BG, MUTED, LINE_SIDE, LINE_BG = (8, 8, 8), (17, 17, 17), (31, 31, 31), (33, 33, 33), (41, 41, 41)
-OK, ERR, AGENT, FAIL_LINE = (124, 196, 143), (236, 138, 124), (223, 174, 116), (116, 72, 65)
+# Graphite dark as retuned on 2026-11-22 (assets/themes/graphite-dark.json); LINE_SIDE and LINE_BG are the border
+# #ffffff17 over the sidebar and the background, FAIL_LINE the old window's blend(background, err, 0.45).
+SIDEBAR, BG, MUTED, LINE_SIDE, LINE_BG = (29, 29, 29), (20, 20, 20), (42, 42, 42), (49, 49, 49), (41, 41, 41)
+OK, ERR, AGENT, FAIL_LINE = (124, 196, 143), (233, 126, 126), (223, 174, 116), (116, 68, 68)
 NAV_APPEARANCE = (410, 258)
-TAB_ON = (28, 28, 28)  # white at 8 % over the bar (8,8,8): 8 + 0.08 x 247 = 27.8 (Marc's Y1 2026-11-14)
+TAB_ON = (47, 47, 47)  # white at 8 % over the bar (29,29,29): 29 + 0.08 x 226 = 47.1 (Marc's Y1 2026-11-14)
 BASE = dict(restore_layout=False, history=False, animations=False, cursor_blink='off',
             font_family='JetBrains Mono', font_size_pt=11, cell_height_scale=1.25)
 HARBOR = {'background': '#102030', 'foreground': '#d8dee9', 'cursor': '#f0f0f0',
@@ -226,6 +236,9 @@ class Win(t2.Window):
                    XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                    TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',
                    LP_NUM_THREADS='8', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'), **(extra_env or {}))
+        if FAULT == 'bold':
+            # The window's planted fault: the command row stays in the regular face (calm/chrome.rs, quiet_under).
+            env['BOLTTY_GATE_FAULT'] = 'command-not-bold'
         render_env(env)
         self.home = self.w / 'home'
         self.config = self.w / 'config.xml'
@@ -540,11 +553,13 @@ def line_at(im, p, r, colour, tol):
     return hits
 
 
-def ink(im, p, r, c0, n):
+def solid(im, p, r, c0, n):
+    """B2's count: the pixels of n cells from column c0 on row r whose three channels are all at least 240."""
     x0, _, cw, ch = p.geo
     y = int(row_top(p, r))
     xs = range(int(x0 + (c0 - 1) * cw), int(x0 + (c0 - 1 + n) * cw))
-    return sum(1 for yy in range(y + 3, int(y + ch) - 2) for xx in xs if sum(im.getpixel((xx, yy))) > sum(BG) + 150)
+    return sum(1 for yy in range(y + 3, int(y + ch) - 2) for xx in xs if min(im.getpixel((xx, yy))) >= 240)
+
 
 
 def err_pixels(im, p, r):
@@ -579,8 +594,8 @@ def blocks_story(win, p):
     require(1 <= len(red) <= 2, f'B1 the failed block has a 1-2 px hairline {FAIL_LINE} (rows matching: {red})')
     grey = line_at(im, p, 5, LINE_BG, 5)
     require(1 <= len(grey) <= 2, f'B1 the next block has a 1-2 px hairline {LINE_BG} (rows matching: {grey})')
-    bold, regular = ink(im, p, 1, 8, 7), ink(im, p, 2, 1, 7)
-    require(regular > 0 and bold >= 1.3 * regular, f'B2 the command row is bold ({bold} vs {regular} ink pixels)')
+    bold, regular = solid(im, p, 1, 8, 7), solid(im, p, 2, 1, 7)
+    require(regular > 0 and bold >= 1.8 * regular, f'B2 the command row is bold ({bold} vs {regular} solid pixels)')
     e1, e3, e5 = err_pixels(im, p, 1), err_pixels(im, p, 3), err_pixels(im, p, 5)
     require(e3 >= 8 and e1 == 0 and e5 == 0, f'B3 err-coloured text only on the failed block (rows 1/3/5: {e1}/{e3}/{e5})')
     band = (int(x0 + 20 * cw), int(row_top(p, 3)) + 2, W, int(row_top(p, 4)) - 1)
@@ -1074,7 +1089,7 @@ def main():
     ROOT.mkdir(parents=True)
     stories = {None: [parse_story, legacy_story, main_story, settings_story, theme_story],
                'rails': [legacy_story], 'dots': [theme_story], 'preview': [theme_story], 'tools': [settings_story],
-               'exit': [main_story], 'idle': [main_story]}
+               'exit': [main_story], 'idle': [main_story], 'bold': [main_story]}
     require(FAULT in stories, f'known fault {FAULT}')
     for story in stories[FAULT]:
         story()
