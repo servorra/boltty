@@ -23,7 +23,8 @@ Record contract (to go into scripts/window-chrome/RECORD.md):
   landmark editor-marks    (W's) its "marks" gain one entry per git mark, kind "add", "mod" or "del".
   landmark files-status    one per Files tree row whose file has a git state, index the row's place in the tree from
                            0, written each frame the tree shows; fields "file" (the row's name) and "status": "M"
-                           (modified), "U" (untracked), "A" (added), "D" (deleted) or "ignored" (the row is dimmed).
+                           (modified), "U" (untracked), "A" (added), "D" (deleted) or "ignored" (the row is dimmed). Every
+                           row inside an ignored folder is "ignored" too.
   key Ctrl+K Ctrl+R        (VS Code's "Revert Selected Ranges") puts back HEAD's lines for every git mark that touches
                            a selection's lines, as one undo step.
 
@@ -37,10 +38,12 @@ Expected results, fixed before the run (seconds are the longest wait):
                  {"kind": "del", "line": 8, "count": 0}]; then Ctrl+Z: line 2 is "    changed;" again and "git" is
                  G1's three marks (one undo step); the file on disk is unchanged throughout (MAIN_RS_EDITED).
   G3 raw bytes   core: git_gate.rs g3_raw_bytes.
-  G4 status      core: git_gate.rs g4_status. window: in the copy, src/main.rs edited on disk (bta -> btb),
-                 src/extra.rs written (untracked), "*.log" appended to proj/.gitignore and src/scratch.log written:
-                 within 4 s of the tree showing proj/src, files-status holds exactly {main.rs: M, extra.rs: U,
-                 scratch.log: ignored} and nothing for lib.rs.
+  G4 status      core: git_gate.rs g4_status, g4_ignored_folders and g4_ignored_folder_size. window: in the copy,
+                 src/main.rs edited on disk (bta -> btb), src/extra.rs written (untracked), "*.log" appended to
+                 proj/.gitignore, src/scratch.log written, and src/target/out.bin and src/target/deep/a.o (matched by
+                 proj's "target/"): within 4 s of the tree showing proj/src, files-status holds exactly {main.rs: M,
+                 extra.rs: U, scratch.log: ignored, target: ignored} and nothing for lib.rs; after a click on target and
+                 one on deep, within 4 s it holds those and {deep: ignored, out.bin: ignored, a.o: ignored}.
   G6 no network  `cargo tree -p boltty-git -e normal -f "{p} [{f}]" --prefix none` lists gix, and no gix crate
                  (gix, gix-*) has an enabled feature whose name holds "network", "http" or "transport". Crate names
                  are not judged: gix-transport is in the tree through gix-protocol with only its default features.
@@ -57,6 +60,8 @@ turns on); gix-network is the crate feature `fault-gix-network`, which turns on 
   revert-whole-file      Ctrl+K Ctrl+R puts back HEAD's whole file                       -> G2
   blob-converted         head_bytes applies the line ending conversion of .gitattributes -> G3
   status-ignores-index   status compares the work tree with HEAD, not with the index     -> G4
+  status-walks-ignored   status walks ignored folders and lists each file in them        -> G4
+  ignored-children-plain the Files tree gives rows inside an ignored folder no state     -> G4
   gix-network            gix is built with a network feature                             -> G6
   git-runs-config        status and head_bytes run the git program in the work tree      -> A8
 """
@@ -105,14 +110,16 @@ FAULTS = {
     "revert-whole-file": "G2",
     "blob-converted": "G3",
     "status-ignores-index": "G4",
+    "status-walks-ignored": "G4",
+    "ignored-children-plain": "G4",
     "gix-network": "G6",
     "git-runs-config": "A8",
 }
 CORE_TESTS = {
-    "G1": "g1_marks",
-    "G3": "g3_raw_bytes",
-    "G4": "g4_status",
-    "A8": "a8_no_program_from_the_repository",
+    "G1": ("g1_marks",),
+    "G3": ("g3_raw_bytes",),
+    "G4": ("g4_status", "g4_ignored_folders", "g4_ignored_folder_size"),
+    "A8": ("a8_no_program_from_the_repository",),
 }
 MAIN_RS_EDITED = (
     "fn main() {\n    changed;\n    let one = proj::alpha_one();\n    let two = proj::alpha_two();\n"
@@ -178,17 +185,17 @@ def core(corpora):
         return {n: (False, why) for n in wanted}
     out = {}
     for number in wanted:
-        ran = subprocess.run(
-            [*base, "-q", "--", "--exact", CORE_TESTS[number], "--nocapture"],
-            cwd=REPO,
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        output = ran.stdout + ran.stderr
-        panic = re.search(r"panicked at [^\n]*\n(.*)", output)
-        why = (panic.group(1).strip() if panic else first_error(output))[:400]
-        out[number] = (ran.returncode == 0 and "test result: ok. 1 passed" in output, f"core: {why}")
+        failures = []
+        for test in CORE_TESTS[number]:
+            ran = subprocess.run(
+                [*base, "-q", "--", "--exact", test, "--nocapture"], cwd=REPO, env=env, capture_output=True, text=True
+            )
+            output = ran.stdout + ran.stderr
+            if ran.returncode == 0 and "test result: ok. 1 passed" in output:
+                continue
+            panic = re.search(r"panicked at [^\n]*\n(.*)", output)
+            failures.append(f"{test}: {(panic.group(1).strip() if panic else first_error(output))[:400]}")
+        out[number] = (not failures, f"core: {'; '.join(failures)}")
     return out
 
 
@@ -379,17 +386,31 @@ def story_status(win, corpora, work, wanted):
     with (project / ".gitignore").open("a") as stream:
         stream.write("*.log\n")
     (project / "src/scratch.log").write_text("log\n")
+    (project / "src/target/deep").mkdir(parents=True)
+    (project / "src/target/out.bin").write_text("out\n")
+    (project / "src/target/deep/a.o").write_text("object\n")
     into_src(win)
     if not wait(lambda: control(win, "main.rs", "list-row"), 8):
         return {"G4": (False, "window: the Files tree did not show proj/src within 8 s")}
-    want = {"main.rs": "M", "extra.rs": "U", "scratch.log": "ignored"}
+    want = {"main.rs": "M", "extra.rs": "U", "scratch.log": "ignored", "target": "ignored"}
 
     def shown():
         return {line.get("file"): line.get("status") for line in landmark_lines(win, "files-status").values()
                 if line.get("box") != [0, 0, 0, 0]}
 
+    if not wait(lambda: shown() == want, 4):
+        return {"G4": (False, f"window: files-status {shown()}, want {want}")}
+    for folder in ("target", "deep"):
+        row = wait(lambda label=folder: control(win, label, "list-row"), 4)
+        if row is None:
+            return {"G4": (False, f"window: no Files row {folder!r} to open")}
+        x, y, w, h = row["box"]
+        win.move(x + w // 2, y + h // 2)
+        win.x("click", "1")
+        win.away()
+    want |= {"deep": "ignored", "out.bin": "ignored", "a.o": "ignored"}
     ok = wait(lambda: shown() == want, 4)
-    return {"G4": (bool(ok), f"window: files-status {shown()}, want {want}")}
+    return {"G4": (bool(ok), f"window: inside the ignored folder, files-status {shown()}, want {want}")}
 
 
 def story_config(win, corpora, work, wanted):

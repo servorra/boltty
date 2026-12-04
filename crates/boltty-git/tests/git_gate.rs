@@ -11,9 +11,13 @@
 //!   work tree), as raw bytes: no filter, no line ending conversion. None when HEAD has no such file.
 //! - `repo.status() -> Result<Vec<(PathBuf, FileStatus)>, Error>`: every file whose state is not "unchanged", with
 //!   its path relative to the root, sorted by path. `FileStatus::Modified` (the work tree's bytes differ from the
-//!   index's), `Added` (in the index, not in HEAD), `Untracked`, `Ignored` (a file present and matched by an ignore
-//!   rule), `Deleted`. Folders are not listed; the files in them are. The comparison is of raw bytes: no filter, no
-//!   line ending conversion, no fsmonitor.
+//!   index's), `Added` (in the index, not in HEAD), `Untracked`, `Ignored` (present and matched by an ignore rule),
+//!   `Deleted`. The comparison is of raw bytes: no filter, no line ending conversion, no fsmonitor.
+//! - Ignored folders, as `git status --ignored` lists them: a folder that holds no tracked file and is itself matched
+//!   by an ignore rule, or holds nothing but ignored files, is one `Ignored` entry for the folder (the outermost such
+//!   folder), and nothing inside it is listed. Of a matched one, no folder inside is even opened. A folder that holds
+//!   a tracked file is never collapsed, matched or not: its entries are listed each. No other folder is listed.
+//!   Whether an empty ignored folder is listed is not fixed.
 //! - `line_changes(head: &[u8], buffer: &str) -> Vec<LineChange>`: the buffer's lines against HEAD's, as the gutter
 //!   marks them, in order. `LineChange { kind, start, count }`: `Changed` and `Added` cover the buffer's lines
 //!   `start..start + count` (0-based); `Deleted` has `count` 0 and `start` the number of buffer lines before the
@@ -37,7 +41,16 @@
 //!   the index, not in HEAD: the one file whose status differs between "against the index" and "against HEAD", so
 //!   a status that ignores the index calls it Untracked), `target/out.bin` written (ignored by proj's .gitignore),
 //!   keep.txt removed. The corpus also leaves the untracked symbolic link `link`. `status` is exactly [keep.txt
-//!   Deleted, link Untracked, new.txt Untracked, src/main.rs Modified, staged.txt Added, target/out.bin Ignored].
+//!   Deleted, link Untracked, new.txt Untracked, src/main.rs Modified, staged.txt Added, target Ignored].
+//! - G4 ignored folders: rules `target/`, `*.log`, `gen/`, `build/` appended; `build/kept.txt` force-added and
+//!   committed. Written: `target/out.bin`, `target/deep/a.o` (a matched folder), `logs/a.log`, `logs/old/b.log` (an
+//!   unmatched folder of ignored files only), `src/gen/x.txt` (an ignored subfolder of a folder with tracked files),
+//!   `src/note.log` (a single ignored file), `mixed/n.log` and `mixed/new.txt` (not only ignored), and in `build/`
+//!   `junk.o` and `sub/deeper/d.o`. `status` is exactly [build/junk.o Ignored, build/sub Ignored, link Untracked,
+//!   logs Ignored, mixed/n.log Ignored, mixed/new.txt Untracked, src/gen Ignored, src/note.log Ignored, target
+//!   Ignored]; `target/deep` and `build/sub/deeper` are not opened (inotify).
+//! - G4 size: `target/` holding 10,000 files in 100 folders: `status` is exactly [link Untracked, target Ignored],
+//!   none of the 100 folders is opened, and the call takes under 250 ms (the fastest of three).
 //! - A8 no program from the repository: the repository's .git/config sets `core.fsmonitor`, `diff.external`,
 //!   `core.pager`, `core.hooksPath` and a filter driver `x` (`clean`, `smudge` and `process`), each to a script that
 //!   writes a marker file, and `.gitattributes` gives `* filter=x diff=x`; `diff.x.textconv` and `diff.x.command`
@@ -46,10 +59,13 @@
 
 use std::{
     env, fs,
-    os::unix::fs::PermissionsExt,
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::{ffi::OsStrExt, fs::PermissionsExt},
+    },
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use boltty_git::{ChangeKind, FileStatus, LineChange, Repo, line_changes};
@@ -123,6 +139,101 @@ impl Drop for Project {
     }
 }
 
+/// Tells whether any of some folders was opened, through inotify: it does not depend on how the filesystem records
+/// access times.
+struct Openings {
+    queue: OwnedFd,
+    watches: Vec<(i32, PathBuf)>,
+}
+
+impl Openings {
+    fn watch(folders: &[PathBuf]) -> Self {
+        // SAFETY: inotify_init1 takes only flags; a non-negative result is a new descriptor that nothing else owns.
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        assert!(
+            fd >= 0,
+            "inotify_init1: {}",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: as above.
+        let queue = unsafe { OwnedFd::from_raw_fd(fd) };
+        let watches = folders
+            .iter()
+            .map(|folder| {
+                let name = std::ffi::CString::new(folder.as_os_str().as_bytes()).unwrap();
+                // SAFETY: the descriptor is open and the name is a NUL-terminated string that outlives the call.
+                let watch = unsafe {
+                    libc::inotify_add_watch(queue.as_raw_fd(), name.as_ptr(), libc::IN_OPEN)
+                };
+                assert!(
+                    watch >= 0,
+                    "watching {}: {}",
+                    folder.display(),
+                    std::io::Error::last_os_error()
+                );
+                (watch, folder.clone())
+            })
+            .collect();
+        Self { queue, watches }
+    }
+
+    /// The watched folders opened, or holding a file that was opened, since the last call.
+    fn seen(&self) -> Vec<PathBuf> {
+        let mut seen = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            // SAFETY: the buffer is writable for its whole length.
+            let read = unsafe {
+                libc::read(
+                    self.queue.as_raw_fd(),
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len(),
+                )
+            };
+            let Ok(read) = usize::try_from(read) else {
+                return seen;
+            };
+            if read == 0 {
+                return seen;
+            }
+            // Each event is four 32-bit fields (watch, mask, cookie, name length) and then the name.
+            let mut at = 0;
+            while at + 16 <= read {
+                let field = |from: usize| {
+                    u32::from_ne_bytes(buffer[at + from..at + from + 4].try_into().unwrap())
+                };
+                let watch = field(0) as i32;
+                if let Some((_, folder)) = self.watches.iter().find(|(id, _)| *id == watch)
+                    && !seen.contains(folder)
+                {
+                    seen.push(folder.clone());
+                }
+                at += 16 + field(12) as usize;
+            }
+        }
+    }
+
+    /// Opens each folder once and checks that this is seen, so that "nothing was opened" cannot pass unobserved.
+    fn prove(&self) {
+        for (_, folder) in &self.watches {
+            fs::read_dir(folder).unwrap().for_each(drop);
+        }
+        assert_eq!(
+            self.seen().len(),
+            self.watches.len(),
+            "inotify does not report openings here"
+        );
+    }
+}
+
+fn ignored(path: &str) -> (PathBuf, FileStatus) {
+    (PathBuf::from(path), FileStatus::Ignored)
+}
+
+fn untracked(path: &str) -> (PathBuf, FileStatus) {
+    (PathBuf::from(path), FileStatus::Untracked)
+}
+
 fn change(kind: ChangeKind, start: usize, count: usize) -> LineChange {
     LineChange { kind, start, count }
 }
@@ -167,7 +278,14 @@ fn g3_raw_bytes() {
     let project = Project::new("g3");
     project.write("crlf.txt", b"one\r\ntwo\r\n");
     project.git(&["-c", "core.autocrlf=false", "add", "crlf.txt"]);
-    project.git(&["-c", "core.autocrlf=false", "commit", "-q", "-m", "CRLF file"]);
+    project.git(&[
+        "-c",
+        "core.autocrlf=false",
+        "commit",
+        "-q",
+        "-m",
+        "CRLF file",
+    ]);
     project.write(".gitattributes", b"* text=auto eol=lf\n");
     let repo = Repo::discover(&project.root).unwrap();
     let head = repo
@@ -207,9 +325,108 @@ fn g4_status() {
             (PathBuf::from("new.txt"), FileStatus::Untracked),
             (PathBuf::from("src/main.rs"), FileStatus::Modified),
             (PathBuf::from("staged.txt"), FileStatus::Added),
-            (PathBuf::from("target/out.bin"), FileStatus::Ignored),
+            (PathBuf::from("target"), FileStatus::Ignored),
         ],
         "G4: the status of every changed file"
+    );
+}
+
+#[test]
+fn g4_ignored_folders() {
+    let project = Project::new("g4-folders");
+    let mut rules = fs::read_to_string(project.path(".gitignore")).unwrap();
+    rules.push_str("*.log\ngen/\nbuild/\n");
+    project.write(".gitignore", rules.as_bytes());
+    project.write("build/kept.txt", b"kept\n");
+    project.git(&["add", ".gitignore"]);
+    project.git(&["add", "-f", "build/kept.txt"]);
+    project.git(&["commit", "-q", "-m", "rules"]);
+    for file in [
+        "target/out.bin",
+        "target/deep/a.o",
+        "logs/a.log",
+        "logs/old/b.log",
+        "src/gen/x.txt",
+        "src/note.log",
+        "mixed/n.log",
+        "mixed/new.txt",
+        "build/junk.o",
+        "build/sub/deeper/d.o",
+    ] {
+        project.write(file, b"x\n");
+    }
+    let repo = Repo::discover(&project.root).unwrap();
+    let openings = Openings::watch(&[
+        project.path("target/deep"),
+        project.path("build/sub/deeper"),
+    ]);
+    openings.prove();
+    let status = repo.status().unwrap();
+    let opened = openings.seen();
+    assert_eq!(
+        status,
+        vec![
+            ignored("build/junk.o"),
+            ignored("build/sub"),
+            untracked("link"),
+            ignored("logs"),
+            ignored("mixed/n.log"),
+            untracked("mixed/new.txt"),
+            ignored("src/gen"),
+            ignored("src/note.log"),
+            ignored("target"),
+        ],
+        "G4: ignored folders are one entry each"
+    );
+    assert_eq!(
+        opened,
+        Vec::<PathBuf>::new(),
+        "G4: folders inside an ignored folder were opened"
+    );
+}
+
+#[test]
+fn g4_ignored_folder_size() {
+    let project = Project::new("g4-size");
+    let folders: Vec<PathBuf> = (0..100)
+        .map(|n| project.path(&format!("target/d{n:02}")))
+        .collect();
+    for folder in &folders {
+        fs::create_dir_all(folder).unwrap();
+        for n in 0..100 {
+            fs::write(folder.join(format!("f{n:02}.o")), b"").unwrap();
+        }
+    }
+    let repo = Repo::discover(&project.root).unwrap();
+    let openings = Openings::watch(&folders);
+    openings.prove();
+    let mut fastest = Duration::MAX;
+    for _ in 0..3 {
+        let started = Instant::now();
+        let status = repo.status().unwrap();
+        fastest = fastest.min(started.elapsed());
+        assert_eq!(
+            status.len(),
+            2,
+            "G4: entries for a 10,000-file ignored folder: {:?} ...",
+            status.first()
+        );
+        assert_eq!(
+            status,
+            vec![untracked("link"), ignored("target")],
+            "G4: the ignored folder is one entry"
+        );
+    }
+    let opened = openings.seen();
+    assert!(
+        opened.is_empty(),
+        "G4: {} folders inside the ignored folder were opened",
+        opened.len()
+    );
+    println!("status with a 10,000-file ignored folder: {fastest:?}");
+    assert!(
+        fastest < Duration::from_millis(250),
+        "G4: status took {fastest:?}, want under 250 ms"
     );
 }
 

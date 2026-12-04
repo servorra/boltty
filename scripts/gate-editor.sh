@@ -112,6 +112,8 @@ FAULTS=(
   "scripts/editor/gate_git.py:revert-whole-file:G2"
   "scripts/editor/gate_git.py:blob-converted:G3"
   "scripts/editor/gate_git.py:status-ignores-index:G4"
+  "scripts/editor/gate_git.py:status-walks-ignored:G4"
+  "scripts/editor/gate_git.py:ignored-children-plain:G4"
   "scripts/editor/gate_git.py:gix-network:G6"
   "scripts/editor/gate_git.py:git-runs-config:A8"
   "scripts/editor/gate_git_ticks.py:git-ticks-missing:G7"

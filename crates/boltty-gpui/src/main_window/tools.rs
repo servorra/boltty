@@ -162,9 +162,16 @@ pub(super) struct ToolsQuery {
     post_ai: bool,
     /// Files lists the focused pane's project from its top folder (grouping per project), else the pane's folder.
     project_root: bool,
+    /// The planted `ignored-children-plain`.
+    ignored_children_plain: bool,
 }
 
 impl ToolsQuery {
+    /// Whether the Files tool is the one shown.
+    pub(super) fn files_shown(&self) -> bool {
+        self.shown == Some(Tool::Files)
+    }
+
     /// The panes whose agent access the shown tool lists: every pane's while the Agents tool is shown.
     pub(super) fn access_ids(&self) -> Vec<String> {
         if matches!(self.shown, Some(Tool::Agents)) && !self.post_ai {
@@ -175,14 +182,58 @@ impl ToolsQuery {
     }
 }
 
-/// The panel's data for one look; `look` is the server's `look_state` reply.
-/// The tools panel's data for the tool shown. `access` says whether a pane's agent access is on (from the status
-/// tick's one look, or asked at once).
+/// The Files tool's rows: the folder it lists, its rows and each row's git state.
+pub(super) type FilesRows = (String, Vec<TreeRow>, Vec<Option<&'static str>>);
+
+impl ToolsData {
+    /// Takes the Files rows of `shown`, the data on screen, until this look's own are read.
+    pub(super) fn keep_files(&mut self, shown: &ToolsData) {
+        self.folder.clone_from(&shown.folder);
+        self.tree.clone_from(&shown.tree);
+        self.git.clone_from(&shown.git);
+    }
+
+    /// Puts in the Files rows read for this look (none when the focused pane's folder is unknown); whether they differ
+    /// from the ones there before.
+    pub(super) fn set_files(&mut self, files: Option<FilesRows>) -> bool {
+        let (folder, tree, git) = files.unwrap_or_default();
+        let changed = folder != self.folder || tree != self.tree || git != self.git;
+        (self.folder, self.tree, self.git) = (folder, tree, git);
+        changed
+    }
+}
+
+/// The Files tool's rows for the focused pane: its project's top folder (grouping per project) or its own folder,
+/// with their git states; None when the pane's folder is unknown.
+pub(super) fn read_files(client: &Client, query: &ToolsQuery) -> Option<FilesRows> {
+    let cwd = query
+        .focused
+        .as_deref()
+        .and_then(|id| {
+            request_log::exchange(client, 3, "terminal_cwd", &serde_json::json!({"tab_id": id})).ok()
+        })
+        .and_then(|reply| reply["cwd"].as_str().map(str::to_owned))?;
+    // Outside any project (Other) the tree is the pane's folder, as with grouping off.
+    let root = query
+        .project_root
+        .then(|| boltty_state::project::worktree_of(Path::new(&cwd)))
+        .flatten()
+        .and_then(|root| root.to_str().map(str::to_owned))
+        .unwrap_or(cwd);
+    let tree = files_tree::rows(Path::new(&root), &query.tree_open);
+    let git = super::files_git::row_states(Path::new(&root), &tree, query.ignored_children_plain);
+    Some((root, tree, git))
+}
+
+/// The tools panel's data for the tool shown; `look` is the server's `look_state` reply. `access` says whether a
+/// pane's agent access is on (from the status tick's one look, or asked at once). The Files tool's rows are read
+/// only with `files`; the window's look reads them in a step of their own (`read_files`).
 pub(super) fn read_tools(
     client: &Client,
     look: &Value,
     query: &ToolsQuery,
     access: &dyn Fn(&str) -> bool,
+    files: bool,
 ) -> ToolsData {
     let mut data = ToolsData::default();
     let Some(shown) = query.shown else {
@@ -191,30 +242,8 @@ pub(super) fn read_tools(
     match shown {
         Tool::Changes => {}
         Tool::Files => {
-            if let Some(cwd) = query
-                .focused
-                .as_deref()
-                .and_then(|id| {
-                    request_log::exchange(
-                        client,
-                        3,
-                        "terminal_cwd",
-                        &serde_json::json!({"tab_id": id}),
-                    )
-                    .ok()
-                })
-                .and_then(|reply| reply["cwd"].as_str().map(str::to_owned))
-            {
-                // Outside any project (Other) the tree is the pane's folder, as with grouping off.
-                let root = query
-                    .project_root
-                    .then(|| boltty_state::project::worktree_of(Path::new(&cwd)))
-                    .flatten()
-                    .and_then(|root| root.to_str().map(str::to_owned))
-                    .unwrap_or(cwd);
-                data.tree = files_tree::rows(Path::new(&root), &query.tree_open);
-                data.git = super::files_git::row_states(Path::new(&root), &data.tree);
-                data.folder = root;
+            if files {
+                data.set_files(read_files(client, query));
             }
         }
         Tool::Recent => {
@@ -331,6 +360,7 @@ impl MainWindow {
             agent_programs: self.tools.agent_programs.clone(),
             post_ai: self.post_ai,
             project_root: self.grouped() && !self.kit.record().faults().tree_ignores_project(),
+            ignored_children_plain: self.kit.record().faults().ignored_children_plain(),
         }
     }
 
@@ -399,7 +429,7 @@ impl MainWindow {
             request_log::note("permission_get", Some(id));
             client.agent_permission(id).unwrap_or(false)
         };
-        self.status.tools = read_tools(&self.client, &look, &query, &access);
+        self.status.tools = read_tools(&self.client, &look, &query, &access, true);
         hold_access(self.held_access.as_ref(), &mut self.status);
         cx.notify();
     }

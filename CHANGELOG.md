@@ -6,6 +6,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- An idle window stays idle in a busy repository. It drew a frame when it learned a pane's work tree and after every
+  change-count read that found something new, even when the counts on screen stayed the same; now it draws only
+  when what shows changes. The Files tool's rows are read in a step of their own, so a slow repository no longer
+  holds back the status line, the chips and the counts, and an ignored folder such as `target/` is listed once as
+  ignored, as `git status --ignored` does, instead of having its files walked every two seconds.
 - Previewing themes with the arrows no longer shows "Reset to default" above the cards and moves them down; the
   button follows the saved theme only.
 - A finished command keeps its last characters: "ls -la" was kept as "ls -l*", so Copy command and Run

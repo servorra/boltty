@@ -55,20 +55,37 @@ fn states(root: &Path) -> States {
     states
 }
 
-/// Each row's state, in the rows' order: a file's own, a folder's "ignored" when every file listed under it is
-/// ignored, else none.
-pub(super) fn row_states(root: &Path, rows: &[TreeRow]) -> Vec<Option<&'static str>> {
+/// Each row's state, in the rows' order: a file's own; a folder's "ignored" when every entry listed under it is
+/// ignored; and "ignored" for anything inside an ignored folder, which the status lists once instead of its files.
+///
+/// The planted `ignored-children-plain` (`children_plain`) leaves the rows inside an ignored folder without a state.
+pub(super) fn row_states(
+    root: &Path,
+    rows: &[TreeRow],
+    children_plain: bool,
+) -> Vec<Option<&'static str>> {
     let states = states(root);
     if states.is_empty() {
         return vec![None; rows.len()];
     }
     let canonical =
         |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+    let in_ignored = |path: &Path| {
+        path.ancestors()
+            .skip(1)
+            .any(|folder| states.get(folder) == Some(&"ignored"))
+    };
     rows.iter()
         .map(|row| {
             let path = canonical(&row.path);
+            if let Some(state) = states.get(&path) {
+                return Some(*state);
+            }
+            if !children_plain && in_ignored(&path) {
+                return Some("ignored");
+            }
             if !row.dir {
-                return states.get(&path).copied();
+                return None;
             }
             let mut inside = states
                 .iter()

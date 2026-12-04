@@ -256,6 +256,9 @@ impl MainWindow {
     ) {
         self.changes.reading = false;
         let keep_old = self.kit.record().faults().broken_keeps_old_count();
+        // With the Changes tool open everything about the outcome can show; elsewhere only its totals do. The planted
+        // `redraw-unseen-change` draws for any new outcome.
+        let whole = self.changes_tool_open() || self.kit.record().faults().redraw_unseen_change();
         let tree = self.changes.trees.entry(top).or_default();
         tree.last = Some(Instant::now());
         let outcome = match result {
@@ -264,9 +267,47 @@ impl MainWindow {
             Err(_) if keep_old && tree.outcome.is_some() => tree.outcome.clone(),
             Err(why) => Some(Outcome::Unreadable(format!("The repository could not be read: {why}"))),
         };
-        if outcome != tree.outcome {
+        if seen(outcome.as_ref(), whole) != seen(tree.outcome.as_ref(), whole) {
             tree.outcome = outcome;
             cx.notify();
+        } else {
+            tree.outcome = outcome;
         }
     }
+
+    /// Whether the Changes tool is on screen.
+    fn changes_tool_open(&self) -> bool {
+        self.tools_shown() && self.shown_tool() == Some(boltty_state::config::Tool::Changes)
+    }
+
+    /// Whether moving the panes into the work trees `trees` changes a count on screen: a pane leaves or joins a tree
+    /// whose count shows, or the Changes tool is open. A pane's tree learned before its first read draws nothing.
+    pub(super) fn trees_change_counts(&self, trees: &BTreeMap<String, PathBuf>) -> bool {
+        let old = &self.status.trees;
+        if self.changes_tool_open() {
+            return old != trees;
+        }
+        let shows = |top: Option<&PathBuf>| top.is_some_and(|top| self.tree_changes(top).is_some());
+        old.keys()
+            .chain(trees.keys())
+            .any(|pane| old.get(pane) != trees.get(pane) && (shows(old.get(pane)) || shows(trees.get(pane))))
+    }
+}
+
+/// What the window shows of a tree's outcome: with `whole`, all of it; otherwise its totals, which a clean tree, a
+/// folder outside git and an unreadable repository have none of.
+#[derive(PartialEq)]
+enum Seen<'a> {
+    Whole(Option<&'a Outcome>),
+    Totals(Option<(usize, usize, usize)>),
+}
+
+fn seen(outcome: Option<&Outcome>, whole: bool) -> Seen<'_> {
+    if whole {
+        return Seen::Whole(outcome);
+    }
+    Seen::Totals(match outcome {
+        Some(Outcome::Changes(changes)) if !changes.files.is_empty() => Some(changes.totals()),
+        _ => None,
+    })
 }

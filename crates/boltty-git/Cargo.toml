@@ -16,3 +16,7 @@ fault-gix-network = ["gix/blocking-network-client"]
 # The smallest feature set with the index, HEAD's blobs and ignore rules: no network, no blob-diff (its filters), no
 # fsmonitor, no status (Boltty compares raw bytes itself).
 gix = { version = "=0.91.0", default-features = false, features = ["sha1", "excludes"] }
+
+[dev-dependencies]
+# The gate watches folders with inotify.
+libc = "=0.2.191"

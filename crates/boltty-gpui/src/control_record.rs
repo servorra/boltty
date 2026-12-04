@@ -374,6 +374,9 @@ pub enum Faults {
     ReadEveryChange,
     NoWatch,
     BlankWhileReading,
+    RedrawUnseenChange,
+    FilesHoldTheLook,
+    IgnoredChildrenPlain,
     BrokenKeepsOldCount,
     StatusNoChanges,
     CountCut,
@@ -961,6 +964,9 @@ impl Faults {
             "read-every-change" => Self::ReadEveryChange,
             "no-watch" => Self::NoWatch,
             "blank-while-reading" => Self::BlankWhileReading,
+            "redraw-unseen-change" => Self::RedrawUnseenChange,
+            "files-hold-the-look" => Self::FilesHoldTheLook,
+            "ignored-children-plain" => Self::IgnoredChildrenPlain,
             "broken-keeps-old-count" => Self::BrokenKeepsOldCount,
             "status-no-changes" => Self::StatusNoChanges,
             "count-cut" => Self::CountCut,
@@ -3460,6 +3466,23 @@ impl Faults {
     /// The count is dropped while its tree is read again.
     pub fn blank_while_reading(self) -> bool {
         self == Self::BlankWhileReading
+    }
+
+    /// The window draws a frame for every new change-count read and every newly learned work tree, even when nothing
+    /// on screen changes.
+    pub fn redraw_unseen_change(self) -> bool {
+        self == Self::RedrawUnseenChange
+    }
+
+    /// The window's look at the server waits for the Files tool's rows before it shows anything it found, and those
+    /// rows walk every file of an ignored folder (boltty-git reads the same fault): the look as it was before.
+    pub fn files_hold_the_look(self) -> bool {
+        self == Self::FilesHoldTheLook
+    }
+
+    /// The Files tree's rows inside an ignored folder get no git state (only the folder's own row is dimmed).
+    pub fn ignored_children_plain(self) -> bool {
+        self == Self::IgnoredChildrenPlain
     }
 
     /// A repository that cannot be read keeps the last count it gave.

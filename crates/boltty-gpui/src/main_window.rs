@@ -148,6 +148,40 @@ struct Status {
     agent_look: Option<Value>,
 }
 
+impl Status {
+    /// Whether `other` shows anything this one does not. Every field counts but `trees`: a work tree only says which
+    /// count a pane shows, and a newly learned one draws nothing until its count is read (`trees_change_counts`).
+    fn shows_other_than(&self, other: &Status) -> bool {
+        let Status {
+            revision,
+            folders,
+            titles,
+            pane_titles,
+            trees: _,
+            uptime,
+            masking_ready,
+            agents,
+            tools,
+            chips,
+            side,
+            agent,
+            agent_look,
+        } = self;
+        *revision != other.revision
+            || *folders != other.folders
+            || *titles != other.titles
+            || *pane_titles != other.pane_titles
+            || *uptime != other.uptime
+            || *masking_ready != other.masking_ready
+            || *agents != other.agents
+            || *tools != other.tools
+            || *chips != other.chips
+            || *side != other.side
+            || *agent != other.agent
+            || *agent_look != other.agent_look
+    }
+}
+
 pub struct WindowSetup {
     pub client: Client,
     pub palette: Palette,
@@ -404,7 +438,7 @@ impl MainWindow {
                 let Ok((
                     (client, asked_with),
                     (ids, splits),
-                    query,
+                    (query, files_apart),
                     inputs,
                     (panes, notify_after, program_notices),
                 )) = this.update_in(cx, |this, window, cx| {
@@ -420,7 +454,10 @@ impl MainWindow {
                     (
                         (this.client.clone(), this.post_ai),
                         (this.tab_focuses(), this.split_leaves()),
-                        this.tools_query(focused),
+                        (
+                            this.tools_query(focused),
+                            !this.kit.record().faults().files_hold_the_look(),
+                        ),
                         inputs,
                         (
                             this.panes.keys().cloned().collect::<Vec<_>>(),
@@ -433,14 +470,15 @@ impl MainWindow {
                     break;
                 };
                 let known = one_request;
-                let (mut status, tracker, finished, one) = cx
+                let (mut status, tracker, finished, one, query, client) = cx
                     .background_executor()
                     .spawn(async move {
                         let one = known.unwrap_or_else(|| {
                             request_log::exchange(&client, 3, "hello", &json!({}))
                                 .is_ok_and(|hello| hello["status"] == true)
                         });
-                        let status = read_status(&client, &ids, &splits, &inputs, &query, one);
+                        let status =
+                            read_status(&client, &ids, &splits, &inputs, &query, one, !files_apart);
                         // Finished commands are read in every pane, shown or not, as today's window does; each
                         // that ran long enough has sent its desktop notice by the time this returns.
                         let finished =
@@ -450,7 +488,7 @@ impl MainWindow {
                         if program_notices {
                             let _ = notifications.poll_program_notices(&client, notify_after > 0);
                         }
-                        (status, notifications, finished, one)
+                        (status, notifications, finished, one, query, client)
                     })
                     .await;
                 notifications = tracker;
@@ -478,9 +516,18 @@ impl MainWindow {
                     // A tab's "needs you" holds across one look that finds its program not waiting (side_tabs.rs).
                     this.side.steady_needs(&mut status.side);
                     tools::hold_access(this.held_access.as_ref(), &mut status);
+                    // The Files rows shown stay until the step below reads this look's.
+                    if files_apart {
+                        status.tools.keep_files(&this.status.tools);
+                    }
                     if status != this.status {
+                        let seen = this.status.shows_other_than(&status)
+                            || this.trees_change_counts(&status.trees)
+                            || this.kit.record().faults().redraw_unseen_change();
                         this.status = status;
-                        cx.notify();
+                        if seen {
+                            cx.notify();
+                        }
                     }
                     // New output in a tab not on screen draws the frame that marks it unread.
                     if this.unread_tabs(cx) != this.side.unread_shown {
@@ -498,6 +545,22 @@ impl MainWindow {
                 });
                 if applied.is_err() {
                     break;
+                }
+                // The Files tool's rows come in a step of their own: in a big repository their git states are the
+                // slow part of the look, and what the rest of it found shows without waiting for them.
+                if files_apart && query.files_shown() {
+                    let files = cx
+                        .background_executor()
+                        .spawn(async move { tools::read_files(&client, &query) })
+                        .await;
+                    let applied = this.update(cx, |this, cx| {
+                        if this.status.tools.set_files(files) {
+                            cx.notify();
+                        }
+                    });
+                    if applied.is_err() {
+                        break;
+                    }
                 }
                 cx.background_executor().timer(STATUS_INTERVAL).await;
             }
@@ -1916,6 +1979,7 @@ fn read_status(
     inputs: &[String],
     query: &ToolsQuery,
     one_request: bool,
+    files: bool,
 ) -> Status {
     let mut ids: Vec<String> = Vec::new();
     for id in focuses
@@ -2040,7 +2104,7 @@ fn read_status(
         uptime: boltty::calm::uptime_label(look["uptime_ms"].as_u64().unwrap_or(0) / 1000),
         masking_ready: look["masking_ready"].as_bool().unwrap_or(false),
         agents: look["agents"].as_array().map_or(0, Vec::len),
-        tools: read_tools(client, &look, query, &access),
+        tools: read_tools(client, &look, query, &access, files),
         chips: read_chips(inputs, &infos, &access),
         side,
         agent: agent_fallback::read_agent_look(&look),

@@ -12,7 +12,7 @@ mod faults;
 pub mod worktrees;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt, fs,
     path::{Path, PathBuf},
 };
@@ -125,7 +125,8 @@ impl Repo {
     }
 
     /// Every file whose state is not "unchanged", relative to the root, sorted by path. Folders are not listed; the
-    /// files in them are.
+    /// files in them are, except in an ignored folder: it is listed once as ignored, as git does, and what it holds is
+    /// ignored through it and never walked (a build folder can hold hundreds of thousands of files).
     pub fn status(&self) -> Result<Vec<(PathBuf, FileStatus)>, Error> {
         if planted("git-runs-config") {
             self.run_git();
@@ -174,12 +175,15 @@ impl Repo {
             }
         }
         self.walk_untracked(&index, &tracked, &tracked_dirs, &mut out)?;
+        if !walks_ignored() {
+            out = collapse_ignored(out, &tracked_dirs);
+        }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(out)
     }
 
-    /// The files of the work tree that are not in the index: untracked, or ignored when an ignore rule matches them
-    /// or a folder above them.
+    /// The files of the work tree that are not in the index: untracked, or ignored when an ignore rule matches them;
+    /// a matched folder that holds no tracked file is listed itself and not opened.
     fn walk_untracked(
         &self,
         index: &gix::index::State,
@@ -233,12 +237,14 @@ impl Repo {
                         .unwrap_or(false)
                 };
                 if is_dir {
-                    // Every folder is walked: a tracked one for what is new in it, an ignored one to list its files
-                    // as ignored. A tracked folder is never ignored as a whole.
-                    pending.push((
-                        relative.clone(),
-                        excluded && !tracked_dirs.contains(&relative),
-                    ));
+                    // A tracked folder is never ignored as a whole: it is walked for what is new in it. An ignored
+                    // one is listed once, unwalked (the planted `status-walks-ignored` lists every file in it).
+                    let whole = excluded && !tracked_dirs.contains(&relative);
+                    if whole && !walks_ignored() {
+                        out.push((relative, FileStatus::Ignored));
+                    } else {
+                        pending.push((relative.clone(), whole));
+                    }
                 } else {
                     out.push((
                         relative,
@@ -549,4 +555,36 @@ mod tests {
         );
         assert_eq!(line_changes(b"one\r\ntwo\r\n", "one\r\ntwo\r\n"), vec![]);
     }
+}
+
+/// Folds the ignored entries of `listed` into their folders as `git status --ignored` does: a folder that holds no
+/// tracked file and nothing but ignored entries becomes one `Ignored` entry, the outermost such folder.
+fn collapse_ignored(
+    listed: Vec<(PathBuf, FileStatus)>,
+    tracked_dirs: &HashSet<PathBuf>,
+) -> Vec<(PathBuf, FileStatus)> {
+    // Folders that cannot be folded: those holding a tracked file, and those above anything not ignored.
+    let mut kept: HashSet<&Path> = tracked_dirs.iter().map(PathBuf::as_path).collect();
+    for (path, status) in &listed {
+        if *status != FileStatus::Ignored {
+            kept.extend(path.ancestors().skip(1));
+        }
+    }
+    let mut folded: BTreeMap<PathBuf, FileStatus> = BTreeMap::new();
+    for (path, status) in &listed {
+        let target = if *status == FileStatus::Ignored {
+            let outer: Vec<&Path> = path.ancestors().skip(1).filter(|folder| !folder.as_os_str().is_empty()).collect();
+            outer.into_iter().rev().find(|folder| !kept.contains(folder)).unwrap_or(path)
+        } else {
+            path
+        };
+        folded.insert(target.to_path_buf(), *status);
+    }
+    folded.into_iter().collect()
+}
+
+/// Whether an ignored folder is walked file by file: the planted `status-walks-ignored`, or the window's
+/// `files-hold-the-look`, which brings back the whole look as it was before.
+fn walks_ignored() -> bool {
+    planted("status-walks-ignored") || planted("files-hold-the-look")
 }
