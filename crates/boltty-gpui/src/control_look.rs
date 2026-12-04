@@ -33,6 +33,9 @@ pub enum Kind {
     Segment,
     /// A value along a track (Settings' Opacity): a knob on a track of one look in every state.
     Slider,
+    /// A theme's card (Settings > Appearance): a miniature over its name; its focus is a plate behind the card,
+    /// since a ring round the miniature marks the chosen theme.
+    ThemeCard,
 }
 
 /// How a kind looks at rest: no fill or border of its own, an outline, a text field, or a switch.
@@ -43,6 +46,7 @@ enum Look {
     Field,
     Switch,
     Slider,
+    Card,
 }
 
 impl Kind {
@@ -66,6 +70,7 @@ impl Kind {
             Kind::EditorBarItem => "editor-bar-item",
             Kind::Segment => "segment",
             Kind::Slider => "slider",
+            Kind::ThemeCard => "theme-card",
         }
     }
 
@@ -97,6 +102,7 @@ impl Kind {
             Kind::EditorBarItem => t::EDITOR_BAR_ITEM_HEIGHT,
             Kind::Segment => t::SEGMENT_HEIGHT,
             Kind::Slider => t::SLIDER_HEIGHT,
+            Kind::ThemeCard => t::THEME_CARD_HEIGHT,
         }
     }
 
@@ -110,6 +116,7 @@ impl Kind {
             Kind::Tab => t::RADIUS_MEDIUM,
             Kind::Field => t::RADIUS_FIELD,
             Kind::ListRow | Kind::PaletteRow | Kind::AgentRow => t::RADIUS_ROW,
+            Kind::ThemeCard => t::RADIUS_MEDIUM,
             Kind::Chip | Kind::MenuItem | Kind::IconButtonInline | Kind::EditorBarItem => {
                 t::RADIUS_SMALL
             }
@@ -167,6 +174,7 @@ impl Kind {
             Kind::Field => Look::Field,
             Kind::Switch => Look::Switch,
             Kind::Slider => Look::Slider,
+            Kind::ThemeCard => Look::Card,
             _ => Look::Ghost,
         }
     }
@@ -233,6 +241,9 @@ pub fn fill(
         // The track keeps one look in every state, as the switch does.
         (Look::Slider, _) => Some(colors.accent),
         (Look::Field, _) => None,
+        // The plate behind a focused card; the pointer only brightens its miniature's edge.
+        (Look::Card, State::Focus) => Some(colors.accent),
+        (Look::Card, _) => None,
         // A button inside another control tints whatever lies under it.
         (_, State::Pressed) if kind == Kind::IconButtonInline => {
             Some(with_alpha(colors.foreground, t::INLINE_BUTTON_PRESSED_FILL))
@@ -281,7 +292,9 @@ pub fn selected_segment(colors: &Colors) -> Color {
 
 /// The control's own one-pixel edge in a state, or none.
 pub fn border(kind: Kind, state: State, checked: Option<bool>, colors: &Colors) -> Option<Color> {
-    if state == State::Focus {
+    if kind == Kind::ThemeCard {
+        None
+    } else if state == State::Focus {
         Some(colors.ring)
     } else if kind == Kind::Tab && checked == Some(true) {
         Some(with_alpha(colors.foreground, t::ACTIVE_TAB_RING))
@@ -388,6 +401,8 @@ mod tests {
             (Kind::EditorBarItem, "editor-bar-item", 24.0, 6.0),
             (Kind::Segment, "segment", 24.0, 6.0),
             (Kind::Slider, "slider", 24.0, 12.0),
+            // The theme cards mockup: 4 round a 40 miniature, 6, a name of one 15 line.
+            (Kind::ThemeCard, "theme-card", 69.0, 8.0),
         ];
         for (kind, name, height, radius) in expected {
             assert_eq!(

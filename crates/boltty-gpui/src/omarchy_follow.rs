@@ -11,10 +11,13 @@ use std::path::{Path, PathBuf};
 use boltty_state::{
     config::{Config, ThemePreference},
     omarchy::{self, Found, Outcome, ReadRules, Rules},
-    themes::{Color, Theme},
+    themes::Theme,
 };
 
-use crate::control_record::Faults;
+use crate::{
+    control_record::Faults,
+    theme_card::{Detail, Miniature},
+};
 
 /// What a look found, kept to tell whether the next one found anything new.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,8 +34,8 @@ enum Seen {
 pub struct Card {
     /// The window follows Omarchy now.
     pub checked: bool,
-    /// The theme's background, foreground, accent, red, green and blue.
-    pub swatches: Vec<Color>,
+    /// The theme in miniature: its darker background as the strip, its accent, and red, green and blue dots.
+    pub miniature: Miniature,
 }
 
 /// The window's view of Omarchy's current theme.
@@ -149,17 +152,19 @@ impl Follow {
         if !self.present && !faults.is("omarchy-card-always") {
             return None;
         }
-        let theme = self.theme();
+        let outcome = self.outcome.clone().unwrap_or_else(omarchy::no_colours);
+        let theme = outcome.theme;
         Some(Card {
             checked: in_use,
-            swatches: vec![
-                theme.colors.background,
-                theme.colors.foreground,
-                theme.colors.primary,
-                theme.ansi[1],
-                theme.ansi[2],
-                theme.ansi[4],
-            ],
+            miniature: Miniature {
+                strip: vec![outcome.dark_background],
+                background: theme.colors.background,
+                foreground: theme.colors.foreground,
+                detail: Detail::Dots {
+                    accent: theme.colors.primary,
+                    dots: [theme.ansi[1], theme.ansi[2], theme.ansi[4]],
+                },
+            },
         })
     }
 }

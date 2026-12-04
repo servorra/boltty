@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Gate for choosing themes and colours in Settings: the theme lists, Follow the system, the keyboard preview, window
-colour tokens, theme files (save, export, import) and terminal colour schemes.
+"""Gate for choosing themes and colours in Settings: the theme cards (mockups/settings-theme-cards.html), Follow the
+system, the keyboard preview, window colour tokens, theme files (save, export, import) and terminal colour schemes.
 
 Usage: gate_themes.py [--app PATH] [--fault NAME] [--keep] [--only T1,T2,...]
 
@@ -12,7 +12,12 @@ control is listed and visible), so the gate holds for today's tabs and cards and
 
 What the record must name (the contract for the window):
 
-  theme lists      kind "list-row", group "theme-dark" or "theme-light", label the theme's name from its JSON file
+  theme cards      kind "theme-card", group "theme-dark" or "theme-light", label the theme's name from its JSON file,
+                   "tooltip" the same name, "checked" true while the card wears the ring (the chosen theme, or the one
+                   the arrows preview). The box is the card with the 4 px round it that the focus plate fills, so the
+                   79 x 40 preview starts 4 px in from its left and top. "check" is the check icon's box beside the name
+                   ([0,0,0,0] when the card has none), "saved" true while it is the faint check (see
+                   gate_omarchy_theme.py).
   follow           kind "segment", group "row:theme", labels "On" and "Off"
   colour tokens    any kind, group "color:<token>" (e.g. "color:background"), label the token's display name
                    ("Background"); a click opens the colour picker with the keyboard in its hex field, where Enter
@@ -38,16 +43,16 @@ themes/gate-dusk.json ("Gate Dusk", dark, graphite-dark's colours with backgroun
 ("Gate Dawn", light, paper-light's colours with background #f0e0d0), waits outside the themes folder for T11.
 
 Theme lists (docs/themes.md: 18 built-ins; the old window's order, crates/boltty/src/calm/settings_layout.rs:8-9)
-  T1  lists              theme-dark lists the 11 dark built-ins in PICKER_DARK order, then "Gate Dusk"; theme-light
+  T1  lists              theme-dark's cards are the 11 dark built-ins in PICKER_DARK order, then "Gate Dusk"; theme-light
                          lists the 7 light built-ins in PICKER_LIGHT order. Nothing else, nothing twice.
   T2  choose-dark        a click on "Catppuccin Mocha": theme_dark catppuccin-mocha, theme "dark", and the pane's
                          background is Mocha's within 2 s.
-Keyboard preview (docs/settings.md, Appearance: "Down and Up move a highlight ... preview it in the window behind
-Settings without saving; Enter saves the highlighted row; Escape puts the saved theme back")
-  T3  preview-no-save    Down: within 2 s the pane shows Catppuccin Macchiato (the row after Mocha) and theme_dark
+Keyboard preview (the mockup's Rules: the arrows preview the theme and move the ring with the focus; Enter keeps it,
+Escape goes back)
+  T3  preview-no-save    Right: within 2 s the pane shows Catppuccin Macchiato (the card after Mocha) and theme_dark
                          is still catppuccin-mocha.
   T4  enter-saves        Enter: theme_dark catppuccin-macchiato.
-  T5  escape-restores    Down (Frappé previewed), then Escape: the pane shows Macchiato again within 2 s, theme_dark
+  T5  escape-restores    Right (Frappé previewed), then Escape: the pane shows Macchiato again within 2 s, theme_dark
                          is catppuccin-macchiato, and Settings is still open.
 Follow the system
   T6  light-stays-light  a click on "Paper" in theme-light: theme "light", theme_light paper-light, the pane shows
@@ -78,6 +83,30 @@ Terminal colour schemes (docs/terminal.md, Colour schemes)
   T16 scheme-follow      a click on "Follow the window theme": no terminal_colors in the file (or an empty one), and
                          within 2 s the ANSI 1 cell is the active window theme's ANSI 1.
 
+Theme cards (the mockup's Rules). T17 to T23 run in a window of their own, once with theme dark (Graphite dark) and
+once with theme light (Graphite light); sizes in px at scale 1.
+  T17 card-size          every card is 87 wide and 69 to 85 high (a 79 x 40 preview, 6, a name of one or two lines of
+                         15, 4 round it); "Catppuccin Macchiato" takes two lines (82 high or more).
+  T18 grid               six across, 89 from one card to the next (10 between the 79 px previews); the 12 dark cards
+                         are two rows of six, the 7 light ones six and one, each row under the one before by the
+                         tallest card's height in it (8 between), none overlapping.
+  T19 preview-colours    each of the window theme's own card, "Ink" and "Catppuccin Mocha" shows its theme: the
+                         sidebar colour 3 px into the preview's strip, the background right of the 14 px strip and near
+                         its bottom right.
+  T20 chosen-ring        in each set only the chosen card ("Graphite" dark, "Graphite" light: the window's slots) is
+                         checked, wears the ring (the window theme's ring colour 1 px inside the card's left edge,
+                         beside the preview; the ground 3 px in) and has a check; no other card has ring or check.
+  T21 hover              the pointer on another card changes that card's preview border and nothing else: the window's
+                         pane and the settings file stay.
+  T22 tab-stops          each set is one Tab stop: with the keyboard on the dark set's chosen card, one Tab lands on
+                         the light set's chosen card, Shift+Tab back.
+  T23 plate              the focused card has the plate (the window theme's accent beside its name, 1 px inside its
+                         edge), and no other card has; the ring still marks the chosen one.
+  T24 arrows             from "Graphite" (dark): Right "Neutral", Down "Catppuccin Macchiato" (six on), Up "Neutral",
+                         Home "Graphite", Up "Graphite", End "Gate Dusk", Down "Gate Dusk", Left "Unicorn Vomit". Each
+                         step the ring and focus are on that card and nothing is saved.
+  T25 narrow             a 640 x 480 window: four across, every preview at least 79 wide, nothing past the panel.
+
 Prints one "PASS Tn name" or "FAIL Tn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults,
 one per area (a boltty-gpui built with the control-faults feature; the run ends with "fault run: failed checks"):
   --fault theme-choice-not-applied   a chosen theme is written but the window keeps its colours: T2 fails
@@ -86,8 +115,18 @@ one per area (a boltty-gpui built with the control-faults feature; the run ends 
   --fault color-reset-dead           Reset draws but changes nothing: T9 fails
   --fault export-overwrites          Export replaces an existing file: T13 fails
   --fault scheme-not-applied         a chosen scheme is written but the pane keeps its colours: T15 fails
+  --fault theme-cards-wide           the cards are wider than a sixth of the content: T17 fails
+  --fault theme-grid-five            five cards across: T18 fails
+  --fault theme-preview-current      every preview is drawn in the window theme's colours: T19 fails
+  --fault theme-ring-missing         the chosen card has its check but no ring: T20 fails
+  --fault theme-hover-previews       the pointer previews the theme under it: T21 fails
+  --fault theme-every-card-stops     Tab stops on every card: T22 fails
+  --fault theme-focus-ring           the focused card wears a second ring instead of the plate: T23 fails
+  --fault theme-down-one             Down moves one card instead of a row: T24 fails
+  --fault theme-narrow-six           a narrow window keeps six across: T25 fails
 """
 
+import itertools
 import json
 import os
 import shutil
@@ -103,6 +142,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
+import chrome_harness
 from chrome_harness import Fail, until
 from side_window import SideWindow
 
@@ -139,6 +179,8 @@ DAWN_BACKGROUND = "#f0e0d0"
 # Settings' scrim: black at 45 % over the window behind it (Y31; the strength is the maintainer's call of 2026-11-26).
 SCRIM_DIM = 0.45
 TOKEN_COLOUR = "#405060"
+CARD_KIND = "theme-card"
+CARD_WIDTH, PREVIEW, COLUMN_PITCH = 87, (79, 40), 89
 
 NAMES = {
     "T1": "lists",
@@ -157,6 +199,15 @@ NAMES = {
     "T14": "scheme-list",
     "T15": "scheme-choose",
     "T16": "scheme-follow",
+    "T17": "card-size",
+    "T18": "grid",
+    "T19": "preview-colours",
+    "T20": "chosen-ring",
+    "T21": "hover",
+    "T22": "tab-stops",
+    "T23": "plate",
+    "T24": "arrows",
+    "T25": "narrow",
 }
 
 results = {}
@@ -433,14 +484,15 @@ def click(win, test, what):
 
 
 def labels(win, group):
-    """Every label of the list rows of `group`, in record order: the page that holds the group, read from its top
-    to its end."""
+    """Every label of the cards or list rows of `group`, in record order: the page that holds the group, read from
+    its top to its end."""
     try:
         locate(win, lambda c: c.get("group") == group, f"list {group}")
     except Fail:
         return []
     seen = []
-    scan(win, lambda c: c.get("group") == group and c.get("kind") == "list-row", collect=seen)
+    kind = CARD_KIND if group.startswith("theme-") else "list-row"
+    scan(win, lambda c: c.get("group") == group and c.get("kind") == kind, collect=seen)
     return seen
 
 
@@ -495,10 +547,10 @@ def t3_to_t5(win, path):
     macchiato = theme_json("catppuccin-macchiato")["colors"]["background"]
     frappe = theme_json("catppuccin-frappe")["colors"]["background"]
     open_settings(win)
-    win.key("Down")
+    win.key("Right")
     shows = wait_for(lambda: pane_shows(win, macchiato), LIVE_SECONDS)
     kept = config_text(path, "theme_dark") == "catppuccin-mocha"
-    check("T3", shows and kept, f"after Down the pane background {pane_background(win)} (want Macchiato {macchiato}); "
+    check("T3", shows and kept, f"after Right the pane background {pane_background(win)} (want Macchiato {macchiato}); "
           f"theme_dark {config_text(path, 'theme_dark')!r} (want 'catppuccin-mocha', unsaved)")
     if wanted("T4"):
         win.key("Return")
@@ -506,13 +558,13 @@ def t3_to_t5(win, path):
         check("T4", saved, f"after Enter theme_dark {config_text(path, 'theme_dark')!r} (want 'catppuccin-macchiato')")
     if wanted("T5"):
         open_settings(win)
-        win.key("Down")
+        win.key("Right")
         previewed = wait_for(lambda: pane_shows(win, frappe), LIVE_SECONDS)
         win.key("Escape")
         back = wait_for(lambda: pane_shows(win, macchiato), LIVE_SECONDS)
         check("T5", previewed and back and config_text(path, "theme_dark") == "catppuccin-macchiato"
               and settings_open(win),
-              f"Down previewed Frappé: {previewed}; after Escape pane background {pane_background(win)} (want "
+              f"Right previewed Frappé: {previewed}; after Escape pane background {pane_background(win)} (want "
               f"Macchiato {macchiato}), theme_dark {config_text(path, 'theme_dark')!r}, Settings open "
               f"{settings_open(win)}")
 
@@ -670,6 +722,305 @@ def t16(win, path, themes_dir):
           f"{ansi1_cell(win)} (want the window theme's {want})")
 
 
+# ---------------------------------------------------------------- the cards
+
+
+def cards(win, group):
+    """The cards of `group` on Appearance, scrolled so that all of them are in view, in record order."""
+    open_settings(win)
+    if not show_page(win, "Appearance"):
+        raise Fail("Settings has no Appearance page")
+    found = []
+    for direction in (None, True, False):
+        if direction is None:
+            to_top(win)
+        for _ in range(60):
+            found = [c for c in controls(win) if c.get("group") == group and c.get("kind") == CARD_KIND]
+            if found and all(c.get("visible", True) is not False for c in found):
+                win.away()
+                time.sleep(0.4)
+                return [c for c in controls(win) if c.get("group") == group and c.get("kind") == CARD_KIND]
+            if direction is None or not wheel_page(win, 1, down=direction):
+                break
+    raise Fail(f"{len(found)} {CARD_KIND} controls in {group}, not all in view together")
+
+
+def named(found, label):
+    card = next((c for c in found if c.get("label") == label), None)
+    if card is None:
+        raise Fail(f"no card {label!r} among {[c.get('label') for c in found]}")
+    return card
+
+
+def pixel(image, x, y):
+    return image[y, x, :3].astype(int).tolist()
+
+
+def differ(a, b):
+    return max(abs(p - q) for p, q in zip(a, b))
+
+
+def card_size(win, wrong, theme):
+    for group in ("theme-dark", "theme-light"):
+        for card in cards(win, group):
+            _, _, w, h = card["box"]
+            name = card.get("label")
+            if abs(w - CARD_WIDTH) > 1 or not 68 <= h <= 85 or (name == "Catppuccin Macchiato" and h < 82):
+                wrong.append(f"{theme} {name}: card {w}x{h}")
+            if card.get("tooltip") != name:
+                wrong.append(f"{theme} {name}: tooltip {card.get('tooltip')!r}")
+
+
+def grid_of(found, columns, wrong, what):
+    boxes = [c["box"] for c in found]
+    rows = [boxes[i : i + columns] for i in range(0, len(boxes), columns)]
+    first = rows[0]
+    if len(first) < min(columns, len(boxes)) or any(abs(b[1] - first[0][1]) > 1 for b in first):
+        wrong.append(f"{what}: first row tops {[b[1] for b in first]}")
+    steps = {b[0] - a[0] for a, b in itertools.pairwise(first)}
+    if any(abs(step - COLUMN_PITCH) > 1 for step in steps):
+        wrong.append(f"{what}: columns {sorted(steps)} apart, want {COLUMN_PITCH}")
+    for above, below in itertools.pairwise(rows):
+        if abs(below[0][0] - first[0][0]) > 1:
+            wrong.append(f"{what}: a row starts at x {below[0][0]}, the first at {first[0][0]}")
+        pitch = below[0][1] - above[0][1]
+        tallest = max(b[3] for b in above)
+        if abs(pitch - tallest) > 1:
+            wrong.append(f"{what}: next row {pitch} down, want {tallest} (the tallest card, 8 between previews)")
+
+
+def grid(win, wrong, theme):
+    for group, count in (("theme-dark", 12), ("theme-light", 7)):
+        found = cards(win, group)
+        if len(found) != count:
+            wrong.append(f"{theme} {group}: {len(found)} cards, want {count}")
+            continue
+        grid_of(found, 6, wrong, f"{theme} {group}")
+
+
+def preview_colours(win, wrong, theme):
+    own = {"dark": "graphite-dark", "light": "graphite-light"}[theme]
+    wanted_ids = {"theme-dark": ["ink", "catppuccin-mocha"], "theme-light": []}
+    wanted_ids[f"theme-{theme}"].insert(0, own)
+    for group, ids in wanted_ids.items():
+        if not ids:
+            continue
+        found = cards(win, group)
+        image = np.asarray(win.shot("previews"))
+        for theme_id in ids:
+            data = theme_json(theme_id)
+            x, y = (v + 4 for v in named(found, data["name"])["box"][:2])
+            for what, point, token in (("strip", (x + 3, y + 20), "sidebar"),
+                                       ("beside the strip", (x + 17, y + 3), "background"),
+                                       ("bottom right", (x + PREVIEW[0] - 6, y + PREVIEW[1] - 5), "background")):
+                got = pixel(image, *point)
+                if not near(got, data["colors"][token]):
+                    wrong.append(f"{theme} {data['name']} {what}: {got}, want {data['colors'][token]}")
+
+
+def ground_of(image, found):
+    """The panel's own colour, beside the name of a card that is neither chosen nor focused (the last one)."""
+    x, y, _, _ = found[-1]["box"]
+    return pixel(image, x + 1, y + 60)
+
+
+def ring_state(image, card):
+    x, y, _, _ = card["box"]
+    return pixel(image, x + 1, y + 24), pixel(image, x + 3, y + 24), pixel(image, x + 1, y + 60)
+
+
+def chosen_ring(win, wrong, theme):
+    ring = theme_json(f"graphite-{theme}")["colors"]["ring"]
+    for group in ("theme-dark", "theme-light"):
+        found = cards(win, group)
+        chosen_name = theme_json("graphite-dark" if group == "theme-dark" else "graphite-light")["name"]
+        checked = [c.get("label") for c in found if c.get("checked")]
+        if checked != [chosen_name]:
+            wrong.append(f"{theme} {group}: checked {checked}, want [{chosen_name!r}]")
+        marks = [c.get("label") for c in found if shown(c.get("check"))]
+        if marks != [chosen_name]:
+            wrong.append(f"{theme} {group}: checks on {marks}, want [{chosen_name!r}]")
+        image = np.asarray(win.shot("ring"))
+        ground = ground_of(image, found)
+        for card in found:
+            edge, gap, _ = ring_state(image, card)
+            if card.get("label") == chosen_name:
+                if not near(edge, ring) or differ(gap, ground) > PIXEL_TOLERANCE:
+                    wrong.append(f"{theme} {chosen_name}: ring {edge} (want {ring}), gap {gap} (ground {ground})")
+            elif differ(edge, ground) > PIXEL_TOLERANCE:
+                wrong.append(f"{theme} {card.get('label')}: {edge} where a ring would be, ground {ground}")
+
+
+def hover(win, path, wrong, theme):
+    found = cards(win, "theme-dark")
+    card = named(found, "Zinc")
+    before = np.asarray(win.shot("rest")).astype(int)
+    pane = pane_background(win)
+    keys = (config_text(path, "theme"), config_text(path, "theme_dark"))
+    x, y, w, _ = card["box"]
+    win.move(x + w // 2, y + 24)
+    time.sleep(1.0)
+    after = np.asarray(win.shot("hover")).astype(int)
+    if differ(pixel(before, x + 4, y + 24), pixel(after, x + 4, y + 24)) <= PIXEL_TOLERANCE:
+        wrong.append(f"{theme}: the hovered card's preview border does not change")
+    if differ(pane_background(win), pane) > PIXEL_TOLERANCE:
+        wrong.append(f"{theme}: hover changed the window ({pane} to {pane_background(win)})")
+    if (config_text(path, "theme"), config_text(path, "theme_dark")) != keys:
+        wrong.append(f"{theme}: hover saved a theme")
+    win.away()
+
+
+def focused(win):
+    line = settings_line(win)
+    return next((c for c in line.get("controls", []) if c.get("id") == line.get("focus")), None) or {}
+
+
+def focus_dark_set(win):
+    """The keyboard on the dark set, reached by Tab so that no card is chosen on the way."""
+    cards(win, "theme-dark")
+    for _ in range(80):
+        win.key("Tab")
+        time.sleep(0.1)
+        if focused(win).get("group") == "theme-dark":
+            return focused(win)
+    raise Fail("Tab does not reach the dark theme cards")
+
+
+def tab_stops(win, wrong, theme):
+    first = focus_dark_set(win)
+    dark = theme_json("graphite-dark")["name"]
+    if first.get("label") != dark:
+        wrong.append(f"{theme}: Tab lands on {first.get('label')!r}, want the chosen {dark!r}")
+    win.key("Tab")
+    time.sleep(0.4)
+    then = focused(win)
+    light = theme_json("graphite-light")["name"]
+    if (then.get("group"), then.get("label")) != ("theme-light", light):
+        wrong.append(f"{theme}: one Tab on from there: {then.get('group')} {then.get('label')!r}, "
+                     f"want theme-light {light!r}")
+    win.key("shift+Tab")
+    time.sleep(0.4)
+    back = focused(win)
+    if (back.get("group"), back.get("label")) != ("theme-dark", dark):
+        wrong.append(f"{theme}: Shift+Tab: {back.get('group')} {back.get('label')!r}")
+
+
+def plate(win, wrong, theme):
+    focus_dark_set(win)
+    time.sleep(0.6)
+    colors = theme_json(f"graphite-{theme}")["colors"]
+    found = [c for c in controls(win) if c.get("group") == "theme-dark" and c.get("kind") == CARD_KIND]
+    image = np.asarray(win.shot("plate"))
+    ground = ground_of(image, found)
+    held = focused(win).get("label")
+    for card in found:
+        if card.get("visible", True) is False:
+            continue
+        edge, _, beside = ring_state(image, card)
+        if card.get("label") == held:
+            if not near(beside, colors["accent"]):
+                wrong.append(f"{theme} {held}: {beside} beside the name, want the plate {colors['accent']}")
+            if not near(edge, colors["ring"]):
+                wrong.append(f"{theme} {held}: no ring on the chosen, focused card ({edge})")
+        elif differ(beside, ground) > PIXEL_TOLERANCE:
+            wrong.append(f"{theme} {card.get('label')}: {beside} beside the name, ground {ground}")
+
+
+ARROWS = (("Right", "Neutral"), ("Down", "Catppuccin Macchiato"), ("Up", "Neutral"), ("Home", "Graphite"),
+          ("Up", "Graphite"), ("End", "Gate Dusk"), ("Down", "Gate Dusk"), ("Left", "Unicorn Vomit"))
+
+
+def arrows(win, path, wrong):
+    focus_dark_set(win)
+    keys = (config_text(path, "theme"), config_text(path, "theme_dark"))
+    for key, label in ARROWS:
+        win.key(key)
+        time.sleep(0.5)
+        held = focused(win)
+        checked = [c.get("label") for c in controls(win) if c.get("group") == "theme-dark" and c.get("checked")]
+        if held.get("label") != label or checked != [label]:
+            wrong.append(f"{key}: focus {held.get('label')!r}, ring {checked}, want {label!r}")
+            break
+    if (config_text(path, "theme"), config_text(path, "theme_dark")) != keys:
+        wrong.append("the arrows saved a theme")
+    win.key("Escape")
+
+
+def card_window(theme, steps):
+    """Runs `steps(win, path, theme)` in a window of its own with `theme` chosen."""
+    work = Path(tempfile.mkdtemp(prefix="boltty-theme-cards-"))
+    box = {}
+    try:
+        win = SideWindow(work, APP, {}, fault=FAULT, keep=KEEP, config_file=config_writer(box, theme))
+        try:
+            read_incrementally(win)
+            until(lambda: win.screen("main-window"), "the window draws", 20)
+            time.sleep(SETTLE)
+            steps(win, win.config_path, theme)
+        finally:
+            win.close()
+    finally:
+        if not KEEP:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def guarded(number, wrong, step, *args):
+    if not wanted(number):
+        return
+    try:
+        step(*args)
+    except (Fail, KeyError, IndexError, TypeError, ValueError, StopIteration, OSError) as error:
+        wrong[number].append(f"stopped: {error}")
+
+
+def card_checks():
+    numbers = [f"T{n}" for n in range(17, 26)]
+    if not any(wanted(n) for n in numbers):
+        return
+    wrong = {n: [] for n in numbers}
+
+    def look(win, path, theme):
+        for number, step, args in (("T17", card_size, ()), ("T18", grid, ()), ("T19", preview_colours, ()),
+                                   ("T20", chosen_ring, ())):
+            guarded(number, wrong, step, win, wrong[number], theme, *args)
+        guarded("T21", wrong, hover, win, path, wrong["T21"], theme)
+        guarded("T22", wrong, tab_stops, win, wrong["T22"], theme)
+        guarded("T23", wrong, plate, win, wrong["T23"], theme)
+        if theme == "dark":
+            guarded("T24", wrong, arrows, win, path, wrong["T24"])
+
+    for theme in ("dark", "light"):
+        try:
+            card_window(theme, look)
+        except Fail as error:
+            for number in numbers[:-1]:
+                wrong[number].append(f"{theme}: {error}")
+    if wanted("T25"):
+
+        def narrow(win, _path, _theme):
+            found = cards(win, "theme-light")
+            grid_of(found, 4, wrong["T25"], "640 x 480")
+            panel = landmark(win, "settings-panel")
+            small = [c["box"][2] for c in found if c["box"][2] < CARD_WIDTH - 1]
+            if small:
+                wrong["T25"].append(f"cards {small} wide, a preview under 79")
+            past = [c["label"] for c in found if c["box"][0] + c["box"][2] > panel[0] + panel[2]]
+            if past:
+                wrong["T25"].append(f"past the panel: {past}")
+
+        before = chrome_harness.LOGICAL_W, chrome_harness.LOGICAL_H
+        chrome_harness.LOGICAL_W, chrome_harness.LOGICAL_H = 640, 480
+        try:
+            card_window("dark", narrow)
+        except (Fail, KeyError, IndexError, TypeError, ValueError, OSError) as error:
+            wrong["T25"].append(f"stopped: {error}")
+        finally:
+            chrome_harness.LOGICAL_W, chrome_harness.LOGICAL_H = before
+    for number in numbers:
+        if wanted(number):
+            check(number, not wrong[number], "; ".join(wrong[number][:8]))
+
+
 # ---------------------------------------------------------------- running it
 
 
@@ -681,13 +1032,13 @@ def theme_file(base, name, appearance, background):
     return json.dumps(data, indent=2) + "\n"
 
 
-def config_writer(work_box):
+def config_writer(work_box, theme="dark"):
     text = (
         '<?xml version="1.0"?>\n<boltty version="1">\n'
         "  <new_window_panes>1</new_window_panes>\n  <restore_layout>false</restore_layout>\n"
         "  <animations>false</animations>\n"
         "  <cursor_blink>off</cursor_blink>\n  <command_input>classic</command_input>\n"
-        "  <theme>dark</theme>\n  <theme_dark>graphite-dark</theme_dark>\n"
+        f"  <theme>{theme}</theme>\n  <theme_dark>graphite-dark</theme_dark>\n"
         "  <theme_light>graphite-light</theme_light>\n</boltty>\n"
     )
 
@@ -709,6 +1060,9 @@ def config_writer(work_box):
 
 
 def main():
+    card_checks()
+    if not any(wanted(n) for n in NAMES if int(n[1:]) <= 16):
+        return finish()
     work = Path(tempfile.mkdtemp(prefix="boltty-themes-"))
     box = {}
     try:
@@ -716,7 +1070,7 @@ def main():
             win = SideWindow(work, APP, {}, fault=FAULT, keep=KEEP, config_file=config_writer(box))
         except Fail as error:
             for number in NAMES:
-                if wanted(number):
+                if int(number[1:]) <= 16 and wanted(number):
                     check(number, False, f"the window did not start: {error}")
             return finish()
         try:
@@ -756,7 +1110,7 @@ def main():
                         pass
         finally:
             for number in NAMES:
-                if wanted(number) and number not in results:
+                if int(number[1:]) <= 16 and wanted(number) and number not in results:
                     check(number, False, "not reached")
             win.close()
     finally:

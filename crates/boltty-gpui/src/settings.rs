@@ -30,7 +30,8 @@ use boltty_state::{
 };
 use gpui::{
     AnyElement, App, Bounds, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, ScrollWheelEvent, SharedString, Styled, Window, canvas, div, point, px,
+    ParentElement, Pixels, ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled,
+    Window, canvas, div, point, px,
 };
 use serde_json::{Value, json};
 
@@ -39,6 +40,7 @@ use crate::{
     control_record::Faults,
     controls::{Control, Group, Kind, Kit, interface_font},
     icons::Icon,
+    theme_card::{Face, Mark},
     tokens as t,
     window_theme::ThemeLists,
 };
@@ -111,10 +113,22 @@ const OPTIONS_PER_ROW: u32 = 10;
 /// A list row's items take ids from here, `ITEMS_PER_LIST` per row of the page.
 const FIRST_ITEM_ID: u32 = 4000;
 const ITEMS_PER_LIST: u32 = 100;
-/// The record's groups of the theme lists and the colour scheme list.
+/// The record's groups of the theme cards (dark, light and Omarchy's) and the colour scheme list.
 pub const THEME_DARK_GROUP: &str = "theme-dark";
 pub const THEME_LIGHT_GROUP: &str = "theme-light";
+pub const THEME_OMARCHY_GROUP: &str = "row:theme-omarchy";
 pub const SCHEMES_GROUP: &str = "terminal-schemes";
+
+/// Where a set of theme cards keeps its handles and boxes.
+fn card_set(appearance: Appearance) -> usize {
+    match appearance {
+        Appearance::Dark => 0,
+        Appearance::Light => 1,
+    }
+}
+
+/// The boxes of the dark and the light cards as the last frame drew them.
+type CardBoxes = Rc<RefCell<[Vec<Option<Bounds<Pixels>>>; 2]>>;
 
 /// The settings that one change writes: a key and its new value, or None to take the key out of the file.
 pub type Changes = Vec<(&'static str, Option<Value>)>;
@@ -302,10 +316,10 @@ pub struct ListItem {
     pub value: Value,
     /// The row the setting has now (or the one highlighted while the arrows preview).
     pub checked: bool,
-    /// A colour shown at the row's start: the theme's or scheme's background.
+    /// A colour shown at the row's start: the scheme's background.
     pub swatch: Option<[u8; 4]>,
-    /// More colours, side by side at the row's start in place of `swatch` (the Omarchy card's six).
-    pub swatches: Vec<[u8; 4]>,
+    /// A theme's card: a list of cards is drawn as a grid of them instead of rows.
+    pub card: Option<Face>,
 }
 
 /// One setting of a page, drawn as a card.
@@ -985,6 +999,9 @@ pub struct SettingsWindow {
     give_back: Option<FocusHandle>,
     /// Each field's focus, by its row's place on the page.
     fields: Vec<FocusHandle>,
+    /// Each theme card's focus and last drawn box, dark then light, by its place in the list.
+    cards: [Vec<FocusHandle>; 2],
+    card_boxes: CardBoxes,
     edit: Option<Edit>,
     /// The last change's failure, shown in the banner until the next change succeeds.
     problem: Option<String>,
@@ -1037,6 +1054,8 @@ impl SettingsWindow {
             focus: cx.focus_handle(),
             give_back: None,
             fields: Vec::new(),
+            cards: Default::default(),
+            card_boxes: Rc::default(),
             edit: None,
             problem: None,
             post_ai: false,
@@ -1299,36 +1318,109 @@ impl SettingsWindow {
         self.rows().get(row)?.sheet_field
     }
 
-    /// The theme list and row the keyboard focus is on, if it is on a row of a dark or light theme list.
-    fn focused_theme_row(&self, kit: &Kit, window: &Window) -> Option<(Appearance, usize)> {
-        let (screen, id, _) = kit.focused_control(window)?;
-        if screen != SCREEN {
-            return None;
-        }
-        let item = id.checked_sub(FIRST_ITEM_ID)?;
-        let rows = self.rows();
-        let RowControl::List { group, .. } = &rows.get((item / ITEMS_PER_LIST) as usize)?.control else {
-            return None;
-        };
-        let appearance = match *group {
-            THEME_DARK_GROUP => Appearance::Dark,
-            THEME_LIGHT_GROUP => Appearance::Light,
-            _ => return None,
-        };
-        Some((appearance, (item % ITEMS_PER_LIST) as usize))
+    /// The theme card with the keyboard: its list and place there.
+    fn focused_card(&self, window: &Window) -> Option<(Appearance, usize)> {
+        [Appearance::Dark, Appearance::Light]
+            .into_iter()
+            .find_map(|appearance| {
+                let place = self.cards[card_set(appearance)]
+                    .iter()
+                    .position(|handle| handle.is_focused(window))?;
+                (place < self.themes.list(appearance).len()).then_some((appearance, place))
+            })
     }
 
-    /// The arrows in a theme list: the next or previous row is previewed (or, under the `preview-saves` planted
-    /// fault, written).
-    fn preview_step(&mut self, down: bool) -> Option<KeyOutcome> {
-        let (appearance, at) = self.cursor?;
-        let list = self.themes.list(appearance);
-        let next = if down {
-            (at + 1).min(list.len().checked_sub(1)?)
+    /// After a click chose a theme card while another card had the keyboard, the keyboard follows the click, so
+    /// the arrows and Tab go on from the card chosen.
+    pub fn follow_choice(&self, window: &mut Window, cx: &mut App) {
+        if self.focused_card(window).is_some()
+            && let Some((appearance, place)) = self.cursor
+            && let Some(handle) = self.cards[card_set(appearance)].get(place)
+        {
+            window.focus(handle, cx);
+        }
+    }
+
+    /// How many theme cards fit beside each other in the panel as it is now. Their miniatures line up with the
+    /// rows' words, so the room round the outer cards reaches past them on both sides.
+    fn card_columns(&self, window: &Window) -> usize {
+        if self.faults.is("theme-narrow-six") {
+            return t::THEME_COLUMNS;
+        }
+        let viewport = window.viewport_size();
+        let scale = window.scale_factor();
+        let panel = panel_place(
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+            scale,
+            self.faults.settings_fixed_size(),
+        );
+        let hair = t::hairline(scale);
+        let words =
+            panel.width - 2.0 * hair - t::SETTINGS_NAV_WIDTH - 2.0 * t::SETTINGS_PADDING_SIDE;
+        let room = words + 2.0 * t::THEME_CARD_PADDING + t::THEME_CARD_GAP + 2.0 * hair;
+        // Half a pixel to spare, so a room of exactly so many cards holds them whatever the rounding.
+        let fit = ((room + 0.5) / (t::THEME_CARD_WIDTH + t::THEME_CARD_GAP)).floor() as usize;
+        let most = if self.faults.is("theme-grid-five") {
+            t::THEME_COLUMNS - 1
         } else {
-            at.saturating_sub(1)
+            t::THEME_COLUMNS
         };
-        let id = list.get(next)?.id.clone();
+        fit.clamp(1, most)
+    }
+
+    /// The arrows, Home and End on the theme cards: the card they reach takes the keyboard and its theme is
+    /// previewed (or, under the `preview-saves` planted fault, written). Left and Right go one card along, Up and
+    /// Down one row, and none of them past either end. They start from the card with the keyboard, or after a click
+    /// (which leaves the keyboard where it was) from the card clicked. None when the key is not for the cards.
+    fn card_key(
+        &mut self,
+        key: Key,
+        kit: &Kit,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<KeyOutcome> {
+        if self.page != Page::Appearance
+            || !matches!(
+                key,
+                Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End
+            )
+        {
+            return None;
+        }
+        let (appearance, at) = match self.focused_card(window) {
+            Some(card) => card,
+            None if kit.focused_control(window).is_none() => self.cursor?,
+            None => return None,
+        };
+        let count = self.themes.list(appearance).len();
+        if at >= count {
+            return None;
+        }
+        let columns = self.card_columns(window);
+        let down = if self.faults.is("theme-down-one") {
+            1
+        } else {
+            columns
+        };
+        let next = match key {
+            Key::Left => at.saturating_sub(1),
+            Key::Right => (at + 1).min(count - 1),
+            Key::Up => at.checked_sub(columns).unwrap_or(at),
+            Key::Down if at + down < count => at + down,
+            Key::Down => at,
+            Key::Home => 0,
+            _ => count - 1,
+        };
+        let set = card_set(appearance);
+        if let Some(handle) = self.cards[set].get(next) {
+            window.focus(handle, cx);
+        }
+        self.show_card(set, next, window);
+        if next == at {
+            return Some(KeyOutcome::Taken);
+        }
+        let id = self.themes.list(appearance).get(next)?.id.clone();
         self.cursor = Some((appearance, next));
         if self.faults.preview_saves() {
             return Some(KeyOutcome::Store(self.theme_changes(appearance, &id)));
@@ -1337,12 +1429,42 @@ impl SettingsWindow {
         Some(KeyOutcome::Preview(Some(id)))
     }
 
-    /// Where the theme the file saves for `appearance` sits in its list.
+    /// Scrolls the body so the card at `place` of set `set` is in view, from the boxes of the last frame.
+    fn show_card(&mut self, set: usize, place: usize, window: &Window) {
+        let card = self.card_boxes.borrow()[set].get(place).copied().flatten();
+        if let (Some(card), Some(body)) = (card, self.body.get()) {
+            let top = f32::from(card.origin.y);
+            self.scroll_into(
+                (top, top + f32::from(card.size.height)),
+                body,
+                window.scale_factor(),
+            );
+        }
+    }
+
+    /// Scrolls the body so the span from `top` to `bottom` lies inside it.
+    fn scroll_into(&mut self, (top, bottom): (f32, f32), body: Bounds<Pixels>, scale: f32) {
+        let body_top = f32::from(body.origin.y);
+        let body_bottom = body_top + f32::from(body.size.height);
+        let delta = if top < body_top {
+            top - body_top
+        } else if bottom > body_bottom {
+            bottom - body_bottom
+        } else {
+            return;
+        };
+        self.scroll = self.clamped(self.scroll + delta, scale);
+    }
+
+    /// Where the theme the file saves for `appearance`, or the window's default where it names none, sits in its
+    /// list.
     fn saved_place(&self, appearance: Appearance) -> Option<usize> {
-        let file = self.config()?;
+        let config = crate::with_window_defaults(self.config()?, &|name| {
+            self.set_keys.iter().any(|set| set == name)
+        });
         let saved = match appearance {
-            Appearance::Dark => &file.theme_dark,
-            Appearance::Light => &file.theme_light,
+            Appearance::Dark => &config.theme_dark,
+            Appearance::Light => &config.theme_light,
         };
         self.themes
             .list(appearance)
@@ -1521,8 +1643,13 @@ impl SettingsWindow {
         self.scroll = 0.0;
         self.edit = None;
         self.ai = AiPage::default();
-        // A field of the page left behind may hold the keyboard; the panel takes it back.
-        if self.fields.iter().any(|field| field.is_focused(window)) {
+        // A field or theme card of the page left behind may hold the keyboard; the panel takes it back.
+        if self
+            .fields
+            .iter()
+            .chain(self.cards.iter().flatten())
+            .any(|handle| handle.is_focused(window))
+        {
             window.focus(&self.focus, cx);
         }
     }
@@ -1661,11 +1788,21 @@ impl SettingsWindow {
                 if self.edit.take().is_some() {
                     return KeyOutcome::Taken;
                 }
-                // A preview is put back first; Settings stays open.
+                // A preview is put back first; Settings stays open, and the keyboard on a card of that set goes
+                // back to the saved theme's.
                 if std::mem::take(&mut self.previewing) {
                     if let Some((appearance, _)) = self.cursor {
                         let saved = self.saved_place(appearance);
                         self.cursor = saved.map(|place| (appearance, place));
+                        let held = self
+                            .focused_card(window)
+                            .is_some_and(|(list, _)| list == appearance);
+                        if let Some(place) = saved.filter(|_| held)
+                            && let Some(handle) = self.cards[card_set(appearance)].get(place)
+                        {
+                            window.focus(handle, cx);
+                            self.show_card(card_set(appearance), place, window);
+                        }
                     }
                     return KeyOutcome::Preview(None);
                 }
@@ -1704,27 +1841,18 @@ impl SettingsWindow {
         {
             return self.field_key(row, chord, typed);
         }
-        // The arrows in a theme list after a click there: Down and Up preview, Enter saves the row reached.
+        // The theme cards: the arrows preview, Enter saves the theme they reached.
         if plain && !chord.mods.shift {
-            match chord.key {
-                Key::Down | Key::Up => {
-                    // A theme row reached by Tab, with no row clicked, starts the arrows from where the focus is.
-                    if self.cursor.is_none() {
-                        self.cursor = self.focused_theme_row(kit, window);
-                    }
-                    if let Some(outcome) = self.preview_step(chord.key == Key::Down) {
-                        return outcome;
-                    }
+            if let Some(outcome) = self.card_key(chord.key, kit, window, cx) {
+                return outcome;
+            }
+            if chord.key == Key::Enter && self.previewing {
+                self.previewing = false;
+                if let Some((appearance, place)) = self.cursor
+                    && let Some(entry) = self.themes.list(appearance).get(place)
+                {
+                    return KeyOutcome::Store(self.theme_changes(appearance, &entry.id));
                 }
-                Key::Enter if self.previewing => {
-                    self.previewing = false;
-                    if let Some((appearance, place)) = self.cursor
-                        && let Some(entry) = self.themes.list(appearance).get(place)
-                    {
-                        return KeyOutcome::Store(self.theme_changes(appearance, &entry.id));
-                    }
-                }
-                _ => {}
             }
         }
         if let Some(step) = match chord.key {
@@ -1865,9 +1993,7 @@ impl SettingsWindow {
             })
             .copied()
             .unwrap_or(control);
-        let body_top = f32::from(body.origin.y);
-        let body_bottom = body_top + f32::from(body.size.height);
-        let (top, bottom) = if shown.size.height > body.size.height {
+        let span = if shown.size.height > body.size.height {
             let top = f32::from(control.origin.y) - t::FOCUS_RING_WIDTH;
             (
                 top,
@@ -1877,14 +2003,7 @@ impl SettingsWindow {
             let top = f32::from(shown.origin.y);
             (top, top + f32::from(shown.size.height))
         };
-        let delta = if top < body_top {
-            top - body_top
-        } else if bottom > body_bottom {
-            bottom - body_bottom
-        } else {
-            return;
-        };
-        self.scroll = self.clamped(self.scroll + delta, window.scale_factor());
+        self.scroll_into(span, body, window.scale_factor());
     }
 
     /// The Settings window over the main window while it is open; None while it is closed. The record's
@@ -2266,6 +2385,14 @@ impl SettingsWindow {
             self.fields.push(cx.focus_handle());
         }
         *self.row_boxes.borrow_mut() = vec![None; rows.len()];
+        let lengths = [Appearance::Dark, Appearance::Light]
+            .map(|appearance| self.themes.list(appearance).len());
+        for (handles, length) in self.cards.iter_mut().zip(lengths) {
+            while handles.len() < length {
+                handles.push(cx.focus_handle());
+            }
+        }
+        *self.card_boxes.borrow_mut() = lengths.map(|length| vec![None; length]);
         let mut column = div()
             .relative()
             .top(px(-self.scroll))
@@ -2458,17 +2585,34 @@ impl SettingsWindow {
             )
             .child(description)
             .children(dot);
-        let stacked = matches!(row.control, RowControl::List { .. });
+        // A list sits under its words, except Omarchy's single card, which sits beside them. A grid of theme
+        // cards sits closer to its words and ends lower than other rows.
+        let (stacked, grid) = match &row.control {
+            RowControl::List { group, items } => {
+                let beside = *group == THEME_OMARCHY_GROUP;
+                (
+                    !beside,
+                    !beside && items.iter().any(|item| item.card.is_some()),
+                )
+            }
+            _ => (false, false),
+        };
         let face = div().relative().flex();
         let face = if stacked {
             face.flex_col().items_start()
         } else {
             face.items_center()
         };
-        face.gap(px(t::SETTINGS_CONTROL_GAP))
+        let (gap, below) = if grid {
+            (t::THEME_GRID_GAP, t::THEME_GRID_PADDING_BOTTOM)
+        } else {
+            (t::SETTINGS_CONTROL_GAP, t::SETTINGS_ROW_PADDING_Y)
+        };
+        face.gap(px(gap))
             .w_full()
             .min_h(px(t::SETTINGS_ROW_MIN_HEIGHT))
-            .py(px(t::SETTINGS_ROW_PADDING_Y))
+            .pt(px(t::SETTINGS_ROW_PADDING_Y))
+            .pb(px(below))
             .child(words)
             // Reset sits before the control, so the control keeps its place when Reset comes and goes: a second
             // click on a stepper's + after the first must not land on Reset.
@@ -2638,6 +2782,9 @@ impl SettingsWindow {
                 }
                 parts.into_any_element()
             }
+            RowControl::List { group, items } if items.iter().any(|item| item.card.is_some()) => {
+                self.card_grid(index, group, items, kit, host, window, cx)
+            }
             RowControl::List { group, items } => {
                 let mut list = div().flex().flex_col().w_full().gap(px(t::SPACE_2));
                 for (place, item) in items.iter().enumerate() {
@@ -2650,16 +2797,7 @@ impl SettingsWindow {
                         .on_click(move |window, cx| {
                             host(Request::Choose(index, place), window, cx);
                         });
-                    if !item.swatches.is_empty() {
-                        let strip = div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(t::SPACE_2))
-                            .children(item.swatches.iter().map(|colour| swatch(*colour, colors)))
-                            .into_any_element();
-                        entry = entry.leading(strip);
-                    } else if let Some(colour) = item.swatch {
+                    if let Some(colour) = item.swatch {
                         entry = entry.leading(swatch(colour, colors));
                     }
                     list = list.child(kit.build(SCREEN, entry, window, cx));
@@ -2774,9 +2912,125 @@ impl SettingsWindow {
                 .into_any_element(),
         }
     }
+
+    /// A list of theme cards, as many beside each other as the panel holds. The dark and the light set are each one
+    /// Tab stop: the card with the keyboard, else the chosen theme's. Omarchy's single card sits beside its row's
+    /// words, its own room reaching into the row's.
+    #[allow(clippy::too_many_arguments)]
+    fn card_grid(
+        &self,
+        index: usize,
+        group: &'static str,
+        items: &[ListItem],
+        kit: &Kit,
+        host: &Host,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let set = match group {
+            THEME_DARK_GROUP => Some(card_set(Appearance::Dark)),
+            THEME_LIGHT_GROUP => Some(card_set(Appearance::Light)),
+            _ => None,
+        };
+        let handles: &[FocusHandle] = set.map_or(&[], |set| self.cards[set].as_slice());
+        let stop = handles
+            .iter()
+            .take(items.len())
+            .position(|handle| handle.is_focused(window))
+            .or_else(|| items.iter().position(|item| item.checked))
+            .unwrap_or(0);
+        let every = self.faults.is("theme-every-card-stops");
+        let width = if self.faults.is("theme-cards-wide") {
+            t::THEME_CARD_WIDTH + t::SPACE_12
+        } else {
+            t::THEME_CARD_WIDTH
+        };
+        let mut cards = Vec::with_capacity(items.len());
+        for (place, item) in items.iter().enumerate() {
+            let Some(face) = item.card.clone() else {
+                continue;
+            };
+            let id = FIRST_ITEM_ID + ITEMS_PER_LIST * index as u32 + place as u32;
+            let choose = Rc::clone(host);
+            let mut card = Control::new(Kind::ThemeCard, id, item.label.clone())
+                .tooltip(item.label.clone())
+                .checked(face.mark == Mark::Chosen)
+                .group(Group::horizontal(group))
+                .scrolls()
+                .card(face)
+                .width(width)
+                .on_click(move |window, cx| choose(Request::Choose(index, place), window, cx));
+            if let Some(handle) = handles.get(place) {
+                card = card.focus(handle.clone()).tab_stop(place == stop || every);
+            }
+            let card = kit.build(SCREEN, card, window, cx);
+            let Some(set) = set else {
+                cards.push(card);
+                continue;
+            };
+            let boxes = Rc::clone(&self.card_boxes);
+            let mut kept = div()
+                .relative()
+                .flex_none()
+                .child(card)
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            if let Some(slot) = boxes.borrow_mut()[set].get_mut(place) {
+                                *slot = Some(bounds);
+                            }
+                        },
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+                .id(("theme-card-place", id as usize));
+            // The planted fault chooses a theme as soon as the pointer is over its card.
+            if self.faults.is("theme-hover-previews") && !item.checked {
+                let hovered = Rc::clone(host);
+                kept = kept.on_hover(move |inside, window, cx| {
+                    if *inside {
+                        hovered(Request::Choose(index, place), window, cx);
+                    }
+                });
+            }
+            cards.push(kept.into_any_element());
+        }
+
+        if group == THEME_OMARCHY_GROUP {
+            // The card's room reaches into the row's own, so the miniature lines up with the controls above and below.
+            return div()
+                .flex_none()
+                .mt(px(-t::THEME_CARD_PADDING))
+                .mr(px(-t::THEME_CARD_PADDING))
+                .mb(px(-t::THEME_CARD_PADDING))
+                .children(cards)
+                .into_any_element();
+        }
+        let columns = self.card_columns(window);
+        let mut grid = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .ml(px(-t::THEME_CARD_PADDING));
+        let mut cards = cards.into_iter().peekable();
+        while cards.peek().is_some() {
+            grid = grid.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(t::THEME_CARD_GAP))
+                    .children(cards.by_ref().take(columns)),
+            );
+        }
+        grid.into_any_element()
+    }
 }
 
-/// A colour shown as a small square with the border colour round it: a token's value, a theme's background.
+/// A colour shown as a small square with the border colour round it: a token's value, a scheme's background.
 fn swatch(colour: [u8; 4], colors: &Colors) -> AnyElement {
     div()
         .flex_none()

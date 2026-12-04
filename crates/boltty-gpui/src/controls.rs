@@ -6,7 +6,8 @@
 //! (the design rulebook's states table: rest, hover, pressed, keyboard focus, disabled) and its behaviour:
 //! - it fires on release inside, through gpui's click, which a release outside cancels; Enter and Space fire the
 //!   focused control the same way;
-//! - Tab and Shift+Tab reach every enabled control in the order the screen builds them, which is reading order;
+//! - Tab and Shift+Tab reach every enabled control in the order the screen builds them, which is reading order (of
+//!   a set of theme cards, only the one that holds the set's place);
 //! - the arrows move within a group (a menu, a list, a segmented switcher);
 //! - keyboard focus is drawn only after keyboard input, never after a click;
 //! - a pointer click leaves the keyboard where it was (with the pane), except on a field or a menu item, which take
@@ -59,7 +60,7 @@ use crate::{
     control_look::{Pointer, State, border, fill, hover_progress, paint, ring_width, with_alpha},
     control_record::{ControlRecord, ControlSpec, Part, Via, cursor_name},
     icons::Icon,
-    tokens as t,
+    theme_card, tokens as t,
 };
 
 /// The interface font when the config names none: Inter, bundled with the window.
@@ -186,6 +187,10 @@ pub struct Control {
     scrolls: bool,
     /// Words shown in a small card while the pointer rests on the control; the record writes them as `tooltip`.
     tooltip: Option<SharedString>,
+    /// A theme card's miniature and mark, drawn in place of a label.
+    card: Option<theme_card::Face>,
+    /// Whether Tab reaches the control; false for the cards of a set but one, which the arrows move between.
+    tab_stop: bool,
 }
 
 impl Control {
@@ -221,7 +226,23 @@ impl Control {
             slider: None,
             scrolls: false,
             tooltip: None,
+            card: None,
+            tab_stop: true,
         }
+    }
+
+    /// The miniature and mark of a theme card.
+    #[must_use]
+    pub fn card(mut self, face: theme_card::Face) -> Self {
+        self.card = Some(face);
+        self
+    }
+
+    /// Whether Tab reaches the control (the one card of a set that holds its place in the Tab order).
+    #[must_use]
+    pub fn tab_stop(mut self, reached: bool) -> Self {
+        self.tab_stop = reached;
+        self
     }
 
     /// Words shown under the pointer while it rests on the control.
@@ -663,6 +684,10 @@ impl Kit {
             scrolls: control.scrolls,
             cursor: cursor_name(cursor),
             tooltip: control.tooltip.as_ref().map(ToString::to_string),
+            saved: control
+                .card
+                .as_ref()
+                .map(|card| card.mark == theme_card::Mark::Saved),
         };
         let mut control = control;
         let field_content = Inside {
@@ -742,6 +767,9 @@ impl Kit {
         appearance: (State, f32, f32, bool),
     ) -> gpui::Stateful<gpui::Div> {
         let (state, hover, scale, show_trailing) = appearance;
+        if let Some(card) = &control.card {
+            return self.card_body(screen, control, card, state, scale);
+        }
         let colors = &self.colors;
         let kind = control.kind;
         let height = control.own_height();
@@ -821,6 +849,47 @@ impl Kit {
         body.child(self.content(screen, control, field_content, (scale, show_trailing, lit)))
     }
 
+    /// A theme card's box: no edge, as tall as its name needs, with the plate behind it while it has the keyboard
+    /// (a ring would look like the chosen theme's).
+    fn card_body(
+        &self,
+        screen: &'static str,
+        control: &Control,
+        card: &theme_card::Face,
+        state: State,
+        scale: f32,
+    ) -> gpui::Stateful<gpui::Div> {
+        let colors = &self.colors;
+        let kind = control.kind;
+        let mut body = div()
+            .id(ElementId::NamedInteger(
+                SharedString::from(screen),
+                u64::from(control.id),
+            ))
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(control.width.unwrap_or(t::THEME_CARD_WIDTH)))
+            .p(px(t::THEME_CARD_PADDING))
+            .rounded(px(kind.radius()));
+        // The planted fault rings the focused card as any other control, with no plate.
+        if state == State::Focus && self.record.faults().is("theme-focus-ring") {
+            body = body.child(focus_ring(kind, scale, 0.0, colors));
+        } else if let Some(fill) = fill(kind, state, control.primary, control.checked, colors) {
+            body = body.bg(paint(fill, 1.0));
+        }
+        body.child(theme_card::draw(
+            card,
+            &control.label,
+            (screen, control.id),
+            state,
+            scale,
+            colors,
+            &self.record,
+        ))
+    }
+
     /// The pointer, the keyboard and the action, on an enabled control's body.
     /// The pointer's shape over a control: its kind's while it is enabled, not-allowed while it is disabled.
     fn cursor_of(&self, control: &Control) -> CursorStyle {
@@ -847,7 +916,7 @@ impl Kit {
         let kind = control.kind;
         let place = self.tab_stops.get();
         self.tab_stops.set(place + 1);
-        let reached = control.inside.unwrap_or(true) && !faults.tab_skip(place);
+        let reached = control.inside.unwrap_or(true) && control.tab_stop && !faults.tab_skip(place);
         let mut body = body.track_focus(focus).tab_stop(reached);
         if reached {
             let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();

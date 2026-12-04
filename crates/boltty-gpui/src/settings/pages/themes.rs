@@ -1,8 +1,8 @@
 //! The theme rows, in one place so they can move as a whole when Settings is laid out anew: Follow the system, the
-//! dark and light theme lists, the window's colour tokens with Reset, the theme file buttons and their sheet, and
+//! dark and light theme cards, the window's colour tokens with Reset, the theme file buttons and their sheet, and
 //! the terminal's colour schemes.
 //!
-//! Choosing a theme row saves it for its appearance; outside Follow the system it also becomes the window's mode, as
+//! Choosing a theme card saves it for its appearance; outside Follow the system it also becomes the window's mode, as
 //! in today's picker. A colour token's field writes an override into the file's `colors`, which Reset (or saving the
 //! colours as a theme of one's own) takes out again.
 
@@ -16,16 +16,14 @@ use serde_json::{Map, Value, json};
 use crate::{
     settings::{
         ButtonAction, Changes, ListItem, PageContext, Row, SCHEMES_GROUP, SheetKind,
-        THEME_DARK_GROUP, THEME_LIGHT_GROUP, text,
+        THEME_DARK_GROUP, THEME_LIGHT_GROUP, THEME_OMARCHY_GROUP, text,
     },
+    theme_card::{Face, Mark},
     window_theme::{shown_appearance, token_label},
 };
 
 /// The value a scheme list's Follow the window theme row stores, standing for "no terminal colours".
 const FOLLOW_THEME: &str = "";
-
-/// The record's group of the Omarchy card.
-const OMARCHY_GROUP: &str = "row:theme-omarchy";
 
 /// What choosing theme `id` of `appearance` writes: the theme for that appearance, and outside Follow the system
 /// the window's mode as well.
@@ -86,24 +84,28 @@ pub fn theme_rows(context: &PageContext<'_>) -> Vec<Row> {
     rows
 }
 
-/// The Omarchy card, first in the Theme group while Omarchy's colors.toml is there: its six colours, checked while
-/// the window follows it. Choosing it writes `theme = "omarchy"` and nothing else.
+/// The Omarchy card, first in the Theme group while Omarchy's colors.toml is there: ringed while the window follows
+/// it (and no arrows preview another theme). Choosing it writes `theme = "omarchy"` and nothing else.
 fn omarchy_card(context: &PageContext<'_>) -> Option<Row> {
     let card = context.omarchy?;
     let writes_dark = context.faults.is("omarchy-card-writes-theme-dark");
+    let ringed = card.checked && context.highlight.is_none();
     let item = ListItem {
         label: "Omarchy".into(),
         value: json!("omarchy"),
         checked: card.checked,
         swatch: None,
-        swatches: card.swatches.clone(),
+        card: Some(Face {
+            miniature: card.miniature.clone(),
+            mark: if ringed { Mark::Chosen } else { Mark::None },
+        }),
     };
     Some(
         Row::list(
             "",
             "Omarchy theme",
             "Follow the Omarchy theme, live.",
-            OMARCHY_GROUP,
+            THEME_OMARCHY_GROUP,
             vec![item],
         )
         .writes(move |_| {
@@ -117,7 +119,8 @@ fn omarchy_card(context: &PageContext<'_>) -> Option<Row> {
     )
 }
 
-/// One appearance's list of themes, the saved one checked (or, while the arrows preview, the highlighted one).
+/// One appearance's cards, the saved theme chosen (or, while the arrows preview, the one they reached). While the
+/// window follows Omarchy, the saved theme keeps only a faint check.
 fn theme_list(context: &PageContext<'_>, appearance: Appearance) -> Row {
     let config = context.config.clone();
     // A theme chosen while the window follows Omarchy leaves it: the mode is written too.
@@ -126,14 +129,14 @@ fn theme_list(context: &PageContext<'_>, appearance: Appearance) -> Row {
         Appearance::Dark => (
             "theme_dark",
             "Dark theme",
-            "Used in dark mode. Down and Up preview a theme; Enter keeps it, Escape goes back.",
+            "Used in dark mode. Arrows preview a theme; Enter keeps it, Escape goes back.",
             THEME_DARK_GROUP,
             &context.config.theme_dark,
         ),
         Appearance::Light => (
             "theme_light",
             "Light theme",
-            "Used in light mode. Down and Up preview a theme; Enter keeps it, Escape goes back.",
+            "Used in light mode. Arrows preview a theme; Enter keeps it, Escape goes back.",
             THEME_LIGHT_GROUP,
             &context.config.theme_light,
         ),
@@ -142,19 +145,32 @@ fn theme_list(context: &PageContext<'_>, appearance: Appearance) -> Row {
         .highlight
         .filter(|(shown, _)| *shown == appearance)
         .map(|(_, place)| place);
+    // The planted fault keeps the ring on the saved themes while following.
+    let ring_on_saved = context.faults.is("omarchy-ring-on-saved");
     let items = context
         .themes
         .list(appearance)
         .iter()
         .enumerate()
-        .map(|(place, entry)| ListItem {
-            label: entry.name.clone().into(),
-            value: json!(entry.id),
-            checked: highlight.map_or(entry.id == *saved, |highlighted| highlighted == place),
-            swatch: boltty_state::themes::builtin(&entry.id)
-                .ok()
-                .map(|theme| theme.colors.background),
-            swatches: Vec::new(),
+        .map(|(place, entry)| {
+            let checked = highlight.map_or(entry.id == *saved, |highlighted| highlighted == place);
+            let mark = if !checked {
+                Mark::None
+            } else if highlight.is_none() && following && !ring_on_saved {
+                Mark::Saved
+            } else {
+                Mark::Chosen
+            };
+            ListItem {
+                label: entry.name.clone().into(),
+                value: json!(entry.id),
+                checked,
+                swatch: None,
+                card: Some(Face {
+                    miniature: entry.miniature.clone(),
+                    mark,
+                }),
+            }
         })
         .collect();
     Row::list(key, label, description, group, items).writes(move |id| {
@@ -275,14 +291,14 @@ pub fn scheme_row(context: &PageContext<'_>) -> Row {
         value: json!(FOLLOW_THEME),
         checked: follow,
         swatch: None,
-        swatches: Vec::new(),
+        card: None,
     }];
     items.extend(terminal_schemes::builtin().iter().map(|scheme| ListItem {
         label: scheme.name.clone().into(),
         value: json!(scheme.id),
         checked: !follow && scheme.colors == *set,
         swatch: scheme.colors.background,
-        swatches: Vec::new(),
+        card: None,
     }));
     Row::list(
         "terminal_colors",

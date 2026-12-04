@@ -56,6 +56,13 @@ Checks, for each screen and scale (the check's name is the first word after FAIL
                 (cursor_shape.py), so it is what the user sees.
 Firing a control runs its action, so release and activate-keys fire only the screen's harmless control (SCREENS below).
 
+Theme cards (settings-theme-cards.html; --screens settings-appearance) differ from the rulebook's kinds:
+  card-size     87 logical px wide; 69 high with a name of one line, 84 with two.
+  rest-colour, hover-colour  no fill of their own (hover brightens only the preview's border).
+  focus-colour, border-width  keyboard focus is a plate of the accent behind the card, with no ring round it.
+  tab-order     each set is one Tab stop, on its chosen card (its saved one while the window follows Omarchy).
+  Their arrows and the chosen card's ring are gate_themes.py's. Window fault: theme-cards-wide -> card-size
+
 Dialog screens, part of every run on the real window that names no screens, and run last, since each changes what the
 window runs: worktree-dialog (the shell's folder is made a git repository and the palette opens "New worktree tab"),
 close-question (a sleep runs in the pane and Ctrl+Shift+W asks) and tab-rename (Ctrl+Shift+R; only the field is judged,
@@ -150,6 +157,8 @@ FAULTS = {
     "dialog-opens-unfocused": "tab-order",
     "dialog-wrapper-outline": "border-width",
     "rename-ends-on-drag-out": "release",
+    # A window fault (real window, --screens settings-appearance): theme cards wider than a sixth of the content.
+    "theme-cards-wide": "card-size",
 }
 # The cursor theme's images (cursor_shape.Shapes), loaded in main for a real window.
 SHAPES = None
@@ -225,6 +234,14 @@ ROWS = {"menu-item", "list-row", "palette-row"}
 # The agent view's tool rows (mockups/agent-view.html .tool): no fill at rest, the accent under the pointer, the
 # pressed fill on press, and a 1 px border in the border role, as the rest of the window's dividers.
 BORDERED = {"agent-row"}
+# The theme cards of Settings > Appearance (mockups/settings-theme-cards.html), in logical px: 4 of padding round a
+# 79 x 40 preview, 6, then a name of one or two 15 px lines. No fill at rest, under the pointer or on press (hover
+# brightens only the preview's border); keyboard focus is a plate of the accent behind the card, since the ring
+# marks the chosen theme. Each set is one Tab stop, on its chosen card.
+THEME_CARD = "theme-card"
+THEME_CARD_WIDTH = 87
+THEME_CARD_HEIGHTS = (69, 84)
+THEME_CARD_RADIUS = 8
 KINDS = {}
 INLINE_FILL_ALPHA = {}  # state -> share of the foreground over the container, for the tab close button
 BACKGROUND = CARD = ACCENT = PRESSED = RING = FOREGROUND = PRIMARY = PRIMARY_PRESSED = 0
@@ -318,6 +335,8 @@ def use_expected(scale, theme):
             spec.get("text_weight"),
             spec["icon"]["logical"],
         )
+    # No text size: the name starts under the preview and may take two lines, so it is not centred in the card.
+    KINDS[THEME_CARD] = (THEME_CARD_HEIGHTS[0], THEME_CARD_RADIUS, None, None, 0)
     BACKGROUND, CARD, ACCENT, PRESSED, RING = (
         grey_of(EXPECTED, r)
         for r in ("background", "card", "accent", "pressed", "ring")
@@ -1012,6 +1031,12 @@ def fill_sample(a, ctl, inset):
     """The control's fill colour: the commonest grey inside its border; for a switch, a point of the track clear of
     the knob (the knob sits at the end the value names). The rename field opens with its name selected, so its fill
     is read in the strip above the text."""
+    if ctl["kind"] == THEME_CARD:
+        # The preview fills the card's middle, so the card's own fill is read in the padding left of its name: two
+        # logical px in from the left, ten up from the bottom, clear of the chosen card's ring and of the corner.
+        x, y, w, h = ctl["box"]
+        scale = w / THEME_CARD_WIDTH
+        return grey(a, x + round(2 * scale), y + h - round(10 * scale))
     if is_rename_field(ctl):
         x, y, w, h = ctl["box"]
         return interior_mode(a, [x, y, w, h // 4], inset)
@@ -1218,6 +1243,16 @@ def reading_order(controls):
     return [c["id"] for c in sorted(controls, key=place)]
 
 
+def tab_stops(controls):
+    """The controls Tab visits: every enabled one, but of each set of theme cards only the chosen card (the one with
+    the faint check while the window follows Omarchy)."""
+    chosen = {}
+    for c in controls:
+        if c["kind"] == THEME_CARD and (c.get("checked") or c.get("saved")):
+            chosen.setdefault(c.get("group"), c["id"])
+    return [c for c in controls if c["enabled"] and (c["kind"] != THEME_CARD or chosen.get(c.get("group")) == c["id"])]
+
+
 def name_of(ctl):
     return f'{ctl["kind"]} "{ctl["label"]}"'
 
@@ -1250,6 +1285,8 @@ def expected_fill(ctl, state, container):
 def enabled_fill(ctl, state, container):
     """The fill of an enabled control in `state` over `container` (a disabled one shows its rest fill)."""
     kind = ctl["kind"]
+    if kind == THEME_CARD:
+        return ACCENT if state == "focus" else container
     if kind == "icon-button-inline":
         # No fill at rest; hover and press lay the foreground over whatever is under it (rulebook, Amendments).
         alpha = INLINE_FILL_ALPHA.get(state)
@@ -1396,6 +1433,10 @@ class Screen:
         return self.open(**kw)
 
     def container(self, a, ctl):
+        if ctl["kind"] == THEME_CARD:
+            # Cards stand 2 px apart, so the ground is read there: farther left is the neighbour, ringed when chosen.
+            x, y, w, h = ctl["box"]
+            return grey(a, x - round(self.s), y + h - round(10 * self.s))
         if self.spec["container"] == "card" or (self.spec["container"] == "dialog" and ctl["kind"] != "segment"):
             return CARD
         if ctl["kind"] == "segment":
@@ -1497,6 +1538,8 @@ class Screen:
             # The rename field stands in a tab's title place and takes a tab's height, as the side tabs' filter does;
             # every other field is the rulebook's field.
             return KINDS["tab"][0] * self.s
+        if c["kind"] == THEME_CARD:  # one line of name or two; no entry in the rulebook
+            return min((h * self.s for h in THEME_CARD_HEIGHTS), key=lambda h: abs(c["box"][3] - h))
         in_rows = EXPECTED["controls"][c["kind"]].get("height_in_rows")
         if in_rows and any(
             o["id"] != c["id"] and contains(o["box"], c["box"]) for o in self.record["controls"]
@@ -1547,6 +1590,15 @@ class Screen:
                 )
                 continue
             want = self.height_of(c)
+            if c["kind"] == THEME_CARD:
+                self.ok(
+                    "card-size",
+                    abs(c["box"][2] - THEME_CARD_WIDTH * self.s) <= EDGE_TOL and abs(c["box"][3] - want) <= EDGE_TOL,
+                    name_of(c),
+                    f"{THEME_CARD_WIDTH * self.s:g} wide, {' or '.join(f'{h * self.s:g}' for h in THEME_CARD_HEIGHTS)}"
+                    " high",
+                    f"{c['box'][2]:g} x {c['box'][3]:g}",
+                )
             self.ok(
                 "height",
                 abs(c["box"][3] - want) <= EDGE_TOL,
@@ -1964,7 +2016,7 @@ class Screen:
         opens_on = self.spec.get("opens_on")
         if not opens_on:  # a pointer move would hide the ring of the control the screen opened on
             self.win.away(self.rest_point())
-        expected = reading_order([c for c in self.all_at_open if c["enabled"]])
+        expected = reading_order(tab_stops(self.all_at_open))
         start = None
         if opens_on:
             names = {c["id"]: c["label"] for c in self.all_at_open}
@@ -2069,6 +2121,18 @@ class Screen:
                 got,
             )
         x, y, w, h = c["box"]
+        if c["kind"] == THEME_CARD:
+            # A plate, not a ring: the two px between the card and its neighbour keep the ground.
+            row = y + h - round(10 * self.s)
+            outside = [grey(a, x - i, row) for i in (1, 2)]
+            self.ok(
+                "border-width",
+                all(near(v, bg) for v in outside),
+                name_of(c) + f" left of the plate, row {row}",
+                f"the ground {bg} (no ring round the card)",
+                outside,
+            )
+            return
         cy = int(y + h / 2)
         line = [
             grey(a, x + i, cy) for i in range(-ring_width(self.s) - 1, hair(self.s) + 1)
@@ -2098,7 +2162,8 @@ class Screen:
     def arrow_checks(self):
         groups = {}
         for c in self.record["controls"]:
-            if c.get("group") and c["enabled"]:
+            # A set of theme cards is a grid whose arrows preview themes: gate_themes.py walks it.
+            if c.get("group") and c["enabled"] and c["kind"] != THEME_CARD:
                 groups.setdefault((c["group"], c.get("axis")), []).append(c)
         for (group, axis), members in groups.items():
             if len(members) < 2 or not self.reopen():
@@ -3256,6 +3321,8 @@ class Screen:
                 "dialog-opens-unfocused": [self.tab_checks],
                 "dialog-wrapper-outline": [self.static_checks, self.tab_checks],
                 "rename-ends-on-drag-out": [self.press_checks],
+                # The cards are below the first screenful: the scrolled views are where they are judged.
+                "theme-cards-wide": [self.static_checks, self.scroll_checks],
             }[FAULT]
         for step in steps:
             try:

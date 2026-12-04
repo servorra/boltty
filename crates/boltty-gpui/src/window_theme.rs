@@ -5,9 +5,11 @@
 use boltty::calm::settings_layout::{PICKER_DARK, PICKER_LIGHT};
 use boltty_state::{
     config::{Config, ThemePreference},
-    theme_store::ThemeStore,
+    theme_store::{PickerEntry, ThemeStore},
     themes::{Appearance, COLOR_TOKENS, Theme},
 };
+
+use crate::theme_card::{Detail, Miniature};
 
 /// One theme Settings offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +18,22 @@ pub struct ThemeEntry {
     pub id: String,
     /// The name from the theme's own file, as the list shows it.
     pub name: String,
+    /// The theme as its card shows it.
+    pub miniature: Miniature,
+}
+
+/// The picture of a theme the picker offers: a gradient theme's strip shows its gradient.
+fn miniature(entry: &PickerEntry) -> Miniature {
+    let colours = &entry.swatches;
+    Miniature {
+        strip: entry
+            .window_gradient
+            .clone()
+            .unwrap_or_else(|| vec![colours.sidebar]),
+        background: colours.background,
+        foreground: colours.foreground,
+        detail: Detail::Agent(colours.agent),
+    }
 }
 
 /// The themes Settings offers, dark and light: the built-ins in today's picker order, then the user's own, each
@@ -43,6 +61,7 @@ impl ThemeLists {
                 .map(|entry| ThemeEntry {
                     id: entry.id.clone(),
                     name: entry.name.clone(),
+                    miniature: miniature(entry),
                 })
                 .collect()
         };

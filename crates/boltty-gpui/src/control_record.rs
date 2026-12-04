@@ -218,11 +218,21 @@ pub enum Faults {
     OmarchyOverrideIgnored,
     OmarchySavedThemeFollows,
     OmarchyWritesState,
+    OmarchyRingOnSaved,
     PreviewSaves,
     FollowOffForcesDark,
     ColorResetDead,
     ExportOverwrites,
     SchemeNotApplied,
+    ThemeCardsWide,
+    ThemeGridFive,
+    ThemePreviewCurrent,
+    ThemeRingMissing,
+    ThemeHoverPreviews,
+    ThemeEveryCardStops,
+    ThemeFocusRing,
+    ThemeDownOne,
+    ThemeNarrowSix,
     ClickFocusUnsaved,
     TabCompletesNothing,
     ProgramKeysHeld,
@@ -793,11 +803,22 @@ impl Faults {
             "omarchy-override-ignored" => Self::OmarchyOverrideIgnored,
             "omarchy-saved-theme-follows" => Self::OmarchySavedThemeFollows,
             "omarchy-writes-state" => Self::OmarchyWritesState,
+            "omarchy-ring-on-saved" => Self::OmarchyRingOnSaved,
             "preview-saves" => Self::PreviewSaves,
             "follow-off-forces-dark" => Self::FollowOffForcesDark,
             "color-reset-dead" => Self::ColorResetDead,
             "export-overwrites" => Self::ExportOverwrites,
             "scheme-not-applied" => Self::SchemeNotApplied,
+            // The theme cards (Settings > Appearance), read with `is`.
+            "theme-cards-wide" => Self::ThemeCardsWide,
+            "theme-grid-five" => Self::ThemeGridFive,
+            "theme-preview-current" => Self::ThemePreviewCurrent,
+            "theme-ring-missing" => Self::ThemeRingMissing,
+            "theme-hover-previews" => Self::ThemeHoverPreviews,
+            "theme-every-card-stops" => Self::ThemeEveryCardStops,
+            "theme-focus-ring" => Self::ThemeFocusRing,
+            "theme-down-one" => Self::ThemeDownOne,
+            "theme-narrow-six" => Self::ThemeNarrowSix,
             "click-focus-unsaved" => Self::ClickFocusUnsaved,
             "tab-completes-nothing" => Self::TabCompletesNothing,
             "program-keys-held" => Self::ProgramKeysHeld,
@@ -3553,11 +3574,12 @@ impl Via {
     }
 }
 
-/// A part of a control measured on its own: the label text, or the icon.
+/// A part of a control measured on its own: the label text, the icon, or a theme card's check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Part {
     Label,
     Icon,
+    Check,
 }
 
 /// What the builder of a control says about it; the rest is measured.
@@ -3587,6 +3609,9 @@ pub struct ControlSpec {
     pub cursor: &'static str,
     /// The words shown under the pointer (a Settings row's "Reset to default: 4"); written as `tooltip` when set.
     pub tooltip: Option<String>,
+    /// For a theme card only: whether its check is the faint one of a saved theme. Written as `saved`, with the
+    /// check's box as `check` (`[0,0,0,0]` while there is none).
+    pub saved: Option<bool>,
 }
 
 /// A cursor's name in the record: the CSS cursor value gpui's [`CursorStyle`] corresponds to.
@@ -4203,6 +4228,13 @@ impl Writer {
                     line["min"] = json!(min);
                     line["max"] = json!(max);
                 }
+                if let Some(saved) = spec.saved {
+                    line["saved"] = json!(saved);
+                    line["check"] = frame
+                        .parts
+                        .get(&(screen, spec.id, Part::Check))
+                        .map_or_else(|| json!([0, 0, 0, 0]), |check| json!(check));
+                }
                 if let Some(body) = frame.bodies.get(screen) {
                     line["visible"] = json!(!spec.scrolls || inside(entry.painted, *body));
                 }
@@ -4359,6 +4391,7 @@ mod tests {
             scrolls: false,
             cursor: "pointer",
             tooltip: None,
+            saved: None,
         }
     }
 

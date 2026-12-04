@@ -356,6 +356,37 @@ pub const SETTINGS_STEPPER_VALUE_WIDTH: f32 = 44.0;
 pub const FONT_SIZE_RANGE: (f32, f32) = (8.0, 32.0);
 /// A colour swatch: a colour token's beside its hex field, a theme's or scheme's background on its list row.
 pub const SETTINGS_SWATCH: f32 = 16.0;
+/// A theme card (the approved mockup `settings-theme-cards.html`): the miniature, the room round it that the focus
+/// plate fills, the gap between cards, and the card's height with a name of one line.
+pub const THEME_PREVIEW_WIDTH: f32 = 79.0;
+pub const THEME_PREVIEW_HEIGHT: f32 = 40.0;
+pub const THEME_PREVIEW_RADIUS: f32 = RADIUS_MEDIUM;
+pub const THEME_CARD_PADDING: f32 = SPACE_4;
+pub const THEME_CARD_WIDTH: f32 = THEME_PREVIEW_WIDTH + 2.0 * THEME_CARD_PADDING;
+pub const THEME_CARD_GAP: f32 = SPACE_2;
+pub const THEME_CARD_HEIGHT: f32 =
+    2.0 * THEME_CARD_PADDING + THEME_PREVIEW_HEIGHT + THEME_NAME_GAP + THEME_NAME_LINE;
+/// The most cards beside each other; a narrower panel holds fewer.
+pub const THEME_COLUMNS: usize = 6;
+/// Inside the miniature: the sidebar strip, the text bars and their room above, and Omarchy's dots.
+pub const THEME_STRIP_WIDTH: f32 = 14.0;
+pub const THEME_BAR_HEIGHT: f32 = 3.0;
+pub const THEME_TEXT_PADDING_Y: f32 = 7.0;
+pub const THEME_DOT_SIZE: f32 = 5.0;
+/// The chosen card's ring, drawn one ring's width off the miniature.
+pub const THEME_RING_WIDTH: f32 = 2.0;
+/// The name under the miniature, its line, and the check beside it (fainter for a saved theme while the window
+/// follows Omarchy).
+pub const THEME_NAME_GAP: f32 = SPACE_6;
+pub const THEME_NAME_LINE: f32 = 15.0;
+pub const THEME_CHECK_SIZE: f32 = 12.0;
+/// A card's name: all of the card but the check. A gap would leave "Catppuccin" (66 px) no room on a line, and a
+/// word wider than the line cuts the name short.
+pub const THEME_NAME_WIDTH: f32 = THEME_CARD_WIDTH - 2.0 * THEME_CARD_PADDING - THEME_CHECK_SIZE;
+pub const THEME_SAVED_CHECK_STRENGTH: f32 = 0.55;
+/// A card grid's row: the room between the description and the cards, and under the cards.
+pub const THEME_GRID_GAP: f32 = SPACE_6;
+pub const THEME_GRID_PADDING_BOTTOM: f32 = SPACE_8;
 /// One wheel line over the page body; a notch of the wheel is three lines on X11, so a notch scrolls 48.
 pub const SETTINGS_SCROLL_LINE: f32 = 16.0;
 /// The error banner at the dialog's bottom, as tall as the status line.

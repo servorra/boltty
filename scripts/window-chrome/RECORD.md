@@ -79,7 +79,10 @@ popover object while it is open.
   had the keyboard) has the input's box and the fields `"takes_keys"` (true while the input takes the keys),
   `"aside"` (null while it takes them, else `"running"`, `"full-screen"`, `"no-marks"` or `"secret"`), `"text"` (the
   input's text, lines joined with `\n`) and `"ghost"` (the grey ghost text after the caret, `""` when there is none);
-  `scripts/repl-input/gate_repl_input.py` reads it. Landmark `agent-strip`, one per pane that shows a strip over
+  `scripts/repl-input/gate_repl_input.py` reads it. The input's fact chips are landmarks `input-chip`
+  (index the pane's reading-order place x 4, plus 0 folder, 1 branch, 2 shell) with the fields `"kind"` (`folder`,
+  `branch`, `shell`), `"text"` (the whole label) and `"shown"` (the label as drawn, with `…` where it is cut); a chip
+  that is not drawn has an all-zero box. `scripts/terminal-pane/gate_minor.py` N15 reads them. Landmark `agent-strip`, one per pane that shows a strip over
   a running agent tool (index the pane's reading-order index, written for every such pane, focused or not), has
   the strip's box and `"text"` the tool's name; written absent when the strip goes. Landmark `agent-question`
   (index 0) has the question bar's box and `"text"` the question while a bar shows, absent otherwise; the
@@ -96,7 +99,8 @@ popover object while it is open.
   `state_label` waiting / `needs you` while a permission request waits, working / `working` while a turn runs,
   done / `done` after a turn ended, failed / `exit N` once the agent stopped with exit code N other than 0, with
   `agent` true and `mark` the tool's; `unread` is true from a turn's end in a tab that was not active until it
-  is. Landmark `status-agents` (index 0) has `"text"` `Agents: ` and the non-zero parts of `N needs you` and
+  is. Landmark `status-agents` (index 0) has `"text"` `Agents: ` and the non-zero parts of `1 needs you` (`N need
+  you` for more than one) and
   `N working` joined with ` · `, absent while there are none and in Post-AI mode. In the tools panel's Agents
   tool, landmark `agent-pane-info` (index 0) has `"agent"` and `"state"` for the focused pane's agent, and
   `agent-change` one line per edit, index in list order, with `"file"`, `"added"`, `"removed"` and `"text"`
@@ -152,8 +156,9 @@ A project is the git work tree of a tab's focused pane's folder, keyed by its to
 - The project switcher: a `button` in group `project-switcher` in the title bar, labelled with the active project's
   label; absent with `tab_groups` none or top tabs. Ctrl+Alt+P or a click opens the popover screen
   `project-switcher`: a `field` (the filter) and one `menu-item` per project, labelled with its label, in group
-  order, with landmark `project-switcher-row` (index in that order) and the fields `"project"`, `"tabs"` and
-  `"needs_you"`. Choosing a project focuses its last-focused tab.
+  order, with landmark `project-switcher-row` (index in that order) and the fields `"project"`, `"tabs"`,
+  `"needs_you"` and `"detail"` (the words at the row's right end: the tab count, then ` · 1 needs you` for one
+  tab that needs you or ` · N need you` for more). Choosing a project focuses its last-focused tab.
 - `files-root` (index 0, on the tools panel's Files title) has `"text"` the tree's root as shown (`~/...`): the
   active project's top folder, or with `tab_groups` none (or in Other) the focused pane's folder; absent while
   Files shows nothing.
@@ -225,6 +230,11 @@ page's rows follow as controls. Everything below is new for G4 unless marked Y26
   Escape puts the saved text back.
 - **`keys`** (any control that shows a shortcut beside its label: the palette's rows, the title bar's search box): the
   shortcut as the key table spells it (`Ctrl+Shift+F`, `Ctrl+,`); left out when the control shows none.
+- **kind `theme-card`** (Appearance, groups `theme-dark`, `theme-light` and `row:theme-omarchy`): `label` and
+  `tooltip` the theme's name, `checked` while the card wears the ring (the chosen theme, or the one the arrows
+  preview), `check` the box of the check beside the name (`[0,0,0,0]` for none), `saved` true while that check is the
+  faint one of a saved theme while the window follows Omarchy. `box` is the card with the 4 px round it that the focus
+  plate fills, so the 79 x 40 preview starts 4 px in from its left and top.
 - **kind `slider`** (Opacity): `value`, `min`, `max` (numbers) next to the usual fields. `box` is the whole control; a
   click at a fraction of its width sets `min + fraction x (max - min)`, arrows move it by a step.
 - **`visible`** (every control of the `settings` screen): true when the control's whole box is inside the body (below

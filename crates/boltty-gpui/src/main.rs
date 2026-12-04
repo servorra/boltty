@@ -50,6 +50,7 @@ mod pane;
 mod popover;
 mod request_log;
 mod settings;
+mod theme_card;
 // The controls and the window chrome use the rest of the table.
 mod omarchy_follow;
 #[allow(dead_code)]
@@ -291,6 +292,15 @@ fn with_window_defaults(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Confi
     }
     if !is_set("ui_font_family") || config.ui_font_family.trim().is_empty() {
         config.ui_font_family = controls::DEFAULT_INTERFACE_FONT.to_owned();
+    }
+    // Graphite is the new window's theme where the file names none.
+    if !is_set("theme_dark") {
+        config.theme_dark =
+            boltty_state::themes::default_id(boltty_state::themes::Appearance::Dark).to_owned();
+    }
+    if !is_set("theme_light") {
+        config.theme_light =
+            boltty_state::themes::default_id(boltty_state::themes::Appearance::Light).to_owned();
     }
     config
 }
@@ -740,6 +750,8 @@ mod tests {
             table("cell_height_scale").as_f64().map(|n| n as f32),
             Some(used.cell_height_scale)
         );
+        assert_eq!(table("theme_dark"), json!(used.theme_dark));
+        assert_eq!(table("theme_light"), json!(used.theme_light));
         let own: Vec<&str> = boltty::config::DEFAULTS
             .iter()
             .filter(|s| s.window)
@@ -751,7 +763,9 @@ mod tests {
                 "font_size",
                 "font_family",
                 "ui_font_family",
-                "cell_height_scale"
+                "cell_height_scale",
+                "theme_dark",
+                "theme_light"
             ]
         );
     }

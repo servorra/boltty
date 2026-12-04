@@ -15,8 +15,9 @@ What the window must provide (the contract):
                {"record": "theme", "id": "omarchy" or the theme's id, "appearance": "dark" or "light",
                 "tokens": {the window tokens as "#rrggbb" or "#rrggbbaa"},
                 "terminal": {"background", "foreground", "cursor", "selection", "ansi": [16]}}
-  the card     a control on Settings' Appearance page, group "row:theme-omarchy", label "Omarchy", any kind, with
-               "checked" true while the Omarchy theme is in use; its six swatches are solid squares of at least 6 px
+  the card     a theme card (gate_themes.py's contract: kind "theme-card", "check", "saved") in group
+               "row:theme-omarchy", label "Omarchy", in a row of its own above Follow the system, "checked" true while
+               the Omarchy theme is in use; its preview shows the theme's red, green and blue as dots
   notice       the landmark "notice" holds the sentence, which also goes to stderr once
 
 The record alone proves nothing drawn, so checks also sample pixels (within 3 per channel): the pane's background, the
@@ -27,7 +28,9 @@ black at 45 %, lies over the window behind it. "Within 2 s" is from a file or a 
 A theme switch does what `omarchy theme set` does: write next-theme/colors.toml, remove current/theme, wait (the gap),
 move next-theme to current/theme, write theme.generation.
 
-  O1  card         no colors.toml: no card. fake-a: one card, its swatches fake-a's six colours. A file made while
+  O1  card         no colors.toml: no card. fake-a: one card, 87 wide (a 79 x 40 preview, 4 round it), its strip
+                   fake-a's dark_background, its ground fake-a's background, with solid dots of fake-a's red, green and
+                   blue (3 px or more); above Follow the system. A file made while
                    Settings is open lists the card within 2 s; removed again, it goes within 2 s.
   O2  fresh        no settings file, fake-a: the window follows Omarchy, and no theme key is written. A settings file
                    with other keys only follows it too.
@@ -52,12 +55,19 @@ move next-theme to current/theme, write theme.generation.
   O14 save-new     Save as new theme keeps the colours and stops following.
   O15 read-only    after every window, the Omarchy folder holds only what the gate put there.
 
+  O16 following    fake-a, theme "omarchy": only the Omarchy card is checked and has the full check; "Graphite" of
+                   the dark set and of the light set have "saved" true and a fainter check (its strongest pixel at most
+                   0.75 of the full one's difference from the ground), no other card a check. Tab to the dark set and
+                   Right: the previewed card is checked, the Omarchy card not. Escape: the Omarchy card checked again,
+                   "theme" still "omarchy".
+
 Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature; the run ends with "fault run: failed checks [...]"):
   omarchy-card-always            O1     omarchy-default-off            O2
   omarchy-default-without-file   O3     omarchy-overrides-choice       O4
   omarchy-surface-is-background  O5     omarchy-ansi-swapped           O5   (green and yellow)
   omarchy-cursor-is-foreground   O5     omarchy-card-writes-theme-dark O6
+  omarchy-ring-on-saved          O16    (the saved themes keep their ring while following)
   omarchy-not-live               O7     omarchy-gap-resets             O7, O12
   omarchy-watches-mtime          O7     omarchy-mode-ignored           O8
   omarchy-no-cascade             O9     omarchy-bad-silent             O10
@@ -102,7 +112,7 @@ NO_COLOURS_NOTICE = "Omarchy theme: colors.toml holds no colours, using Graphite
 NOTICE_PREFIX = "Omarchy theme:"
 THEME_KEYS = ("theme", "theme_dark", "theme_light", "terminal_colors", "colors")
 CARD_GROUP = "row:theme-omarchy"
-SWATCHES = ("background", "foreground", "accent", "red", "green", "blue")
+DOTS = ("red", "green", "blue")
 TOKEN_OVERRIDE = "#405060"
 
 NAMES = {
@@ -121,6 +131,7 @@ NAMES = {
     "O13": "settings",
     "O14": "save-new",
     "O15": "read-only",
+    "O16": "following",
 }
 
 # What the gate found wrong in an Omarchy folder after a window closed, for O15.
@@ -490,6 +501,52 @@ def solid_block(region, colour, width, height):
 # ---------------------------------------------------------------- the checks
 
 
+def check_strength(image, card):
+    """The strongest difference in a card's check box from the ground beside the card's name."""
+    x, y, w, h = card["check"]
+    cx, cy = card["box"][:2]
+    ground = image[cy + 60, cx + 1, :3].astype(int)
+    return int(np.abs(image[y : y + h, x : x + w, :3].astype(int) - ground).max())
+
+
+def o16():
+    wrong = []
+    with Scene("fake-a", {"theme": "omarchy"}) as s:
+        s.appearance_page()
+        strength = {}
+        for group, own in ((CARD_GROUP, "Omarchy"), ("theme-dark", themes.theme_json("graphite-dark")["name"]),
+                           ("theme-light", themes.theme_json("graphite-light")["name"])):
+            found = themes.cards(s.win, group)
+            card = themes.named(found, own)
+            full = group == CARD_GROUP
+            checked = [c.get("label") for c in found if c.get("checked")]
+            marked = [c.get("label") for c in found if themes.shown(c.get("check"))]
+            if checked != ([own] if full else []):
+                wrong.append(f"{group}: checked {checked}")
+            if marked != [own] or bool(card.get("saved")) == full:
+                wrong.append(f"{group}: checks on {marked}, saved {card.get('saved')}")
+                continue
+            strength[group] = check_strength(s.win.shot("checks"), card)
+        for group, found in strength.items():
+            if group != CARD_GROUP and CARD_GROUP in strength and found > 0.75 * strength[CARD_GROUP]:
+                wrong.append(f"{group}: the saved check is not fainter ({found} against {strength[CARD_GROUP]})")
+        themes.focus_dark_set(s.win)
+        s.win.key("Right")
+        time.sleep(0.8)
+        dark = [c.get("label") for c in themes.controls(s.win) if c.get("group") == "theme-dark" and c.get("checked")]
+        omarchy = [c for c in themes.controls(s.win) if c.get("group") == CARD_GROUP and c.get("checked")]
+        if dark != [themes.focused(s.win).get("label")] or omarchy:
+            wrong.append(f"Right: dark ring {dark}, Omarchy ringed {bool(omarchy)}")
+        s.win.key("Escape")
+        time.sleep(0.8)
+        card = s.card()
+        if card is None or not card.get("checked") or s.value("theme") != "omarchy":
+            wrong.append(f"after Escape: Omarchy card checked {bool(card and card.get('checked'))}, "
+                         f"theme {s.value('theme')!r}")
+    return wrong
+
+
+
 def o1():
     wrong = []
     with Scene(None, {}) as s:
@@ -512,11 +569,21 @@ def o1():
                 wrong.append(f"cards {[c.get('label') for c in cards]}, want one labelled Omarchy")
             s.win.away()
             x, y, w, h = card["box"]
-            region = s.win.shot("card")[y : y + h, x : x + w].astype(int)
+            if card.get("kind") != themes.CARD_KIND or abs(w - themes.CARD_WIDTH) > 1:
+                wrong.append(f"the card is a {card.get('kind')} {w}x{h}, want a theme-card 87 wide")
+            image = s.win.shot("card").astype(int)
             values = fixtures.FIXTURES["fake-a"]
-            missing = [k for k in SWATCHES if not solid_block(region, themes.rgb(values[k]), 6, 6)]
+            preview = image[y + 4 : y + 44, x + 4 : x + 83, :3]
+            missing = [k for k in DOTS if not solid_block(preview, themes.rgb(values[k]), 3, 3)]
             if missing:
-                wrong.append(f"no swatch of fake-a's {', '.join(missing)} in the card")
+                wrong.append(f"no dot of fake-a's {', '.join(missing)} in the preview")
+            for what, (px, py), key in (("strip", (3, 20), "dark_background"), ("ground", (73, 5), "background")):
+                if not close(preview[py, px], themes.rgb(values[key])):
+                    wrong.append(f"preview {what} {preview[py, px].tolist()}, want {values[key]}")
+            follow = themes.locate(s.win, lambda c: c.get("group") == "row:theme", "the Theme group")
+            card = s.card()
+            if card is None or card["box"][1] + card["box"][3] > follow["box"][1] + 4:
+                wrong.append("the card is not in a row above Follow the system")
     return wrong
 
 
@@ -832,7 +899,8 @@ def o14():
     return wrong
 
 
-CHECKS = [o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14]
+# In NAMES order; O15 reads what every other window wrote, after them.
+CHECKS = [o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, None, o16]
 
 
 def main():
@@ -845,7 +913,7 @@ def main():
         print(line, flush=True)
 
     for number, check in zip(NAMES, CHECKS):
-        if number not in wanted:
+        if number not in wanted or check is None:
             continue
         try:
             wrong = check()

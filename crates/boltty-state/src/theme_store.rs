@@ -18,6 +18,7 @@ pub struct PreviewSwatches {
     pub foreground: Color,
     pub muted: Color,
     pub agent: Color,
+    pub sidebar: Color,
     pub ansi: [Color; 16],
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,6 +191,7 @@ impl ThemeStore {
                 foreground: theme.colors.foreground,
                 muted: theme.colors.muted,
                 agent: theme.colors.agent,
+                sidebar: theme.colors.sidebar,
                 ansi: theme.ansi,
             },
             window_gradient: theme.window_gradient,

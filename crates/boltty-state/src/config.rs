@@ -1159,8 +1159,8 @@ pub const DEFAULTS: &[SettingDefault] = {
         SettingDefault { window: true, ..setting("cell_height_scale", Number(1.2), Range::Number(1.0, 2.0)) },
         setting("opacity", Number(1.0), Range::Number(0.5, 1.0)),
         setting("theme", Text("system"), Choices(&["system", "dark", "light", "omarchy"])),
-        setting("theme_dark", Text("stone-dark"), Free),
-        setting("theme_light", Text("stone-light"), Free),
+        SettingDefault { window: true, ..setting("theme_dark", Text("graphite-dark"), Free) },
+        SettingDefault { window: true, ..setting("theme_light", Text("graphite-light"), Free) },
         // Terminal
         setting("cursor_blink", Text("system"), Choices(&["system", "on", "off"])),
         setting("cursor_blink_time_ms", Whole(1200), Free),

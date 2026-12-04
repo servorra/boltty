@@ -169,6 +169,9 @@ pub struct Rules {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
     pub theme: Theme,
+    /// Omarchy's darker background, which its card's sidebar strip shows (the theme itself takes it for the
+    /// surfaces only in light mode).
+    pub dark_background: Color,
     /// The keys that are bad (present but not a colour, or with nothing to resolve them from), in alphabetical order.
     pub bad: Vec<String>,
     /// The file holds no usable colour at all: the theme is Graphite whole.
@@ -403,6 +406,7 @@ pub fn theme_of(text: &[u8], light_mode: bool, rules: Rules) -> Outcome {
         let mut whole = graphite;
         whole.name = "Omarchy".into();
         return Outcome {
+            dark_background: whole.colors.sidebar,
             theme: whole,
             bad: if no_colours {
                 Vec::new()
@@ -412,8 +416,11 @@ pub fn theme_of(text: &[u8], light_mode: bool, rules: Rules) -> Outcome {
             no_colours,
         };
     }
+    // A bad value is already named through the tokens made from it, so the card's own copy adds no key.
+    let dark_background = dark_background.unwrap_or(theme.colors.sidebar);
     Outcome {
         theme,
+        dark_background,
         bad: bad.into_iter().collect(),
         no_colours,
     }

@@ -6,7 +6,7 @@ appearance, and saves, imports and exports your own themes as JSON.
 ## Choose a theme
 
 `theme` chooses `dark`, `light`, `system` or `omarchy` (see [Omarchy](#omarchy)). `theme_dark` and `theme_light` name the
-palette for each appearance; both default to Stone. Each picker accepts only matching
+palette for each appearance; both default to Graphite in the new window (Stone in the old one). Each picker accepts only matching
 appearances. Config `colors` overrides individual theme colours.
 
 | Theme | Appearance | Config ID |
@@ -36,8 +36,8 @@ Every built-in theme except Catppuccin keeps interface text and terminal colours
 ## Omarchy
 
 On Omarchy, the new window can follow Omarchy's current theme. Settings → Appearance then
-starts with an **Omarchy** card, shown only while `~/.local/state/omarchy/current/theme/colors.toml` exists, with six
-swatches of that theme; choosing it writes `"theme": "omarchy"` and nothing else. After `omarchy theme set` the
+starts with an **Omarchy** card, shown only while `~/.local/state/omarchy/current/theme/colors.toml` exists, showing
+that theme in miniature; choosing it writes `"theme": "omarchy"` and nothing else. After `omarchy theme set` the
 window takes the new colours within about half a second. While the file is briefly gone (Omarchy moves a new theme
 folder into place) or removed, the colours last taken stay.
 

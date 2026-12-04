@@ -186,6 +186,7 @@ impl MainWindow {
             Request::Scroll(delta) => self.settings.scroll_by(delta, window.scale_factor()),
             Request::Choose(row, item) => {
                 if let Some(changes) = self.settings.choose(row, item) {
+                    self.settings.follow_choice(window, cx);
                     self.store_settings(&changes, cx);
                 }
             }

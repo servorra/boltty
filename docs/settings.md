@@ -45,19 +45,18 @@ view below the title bar. A thin thumb at the right of a long page shows how far
     Files, Changes, Recent and Agents (`tools_panel`, `tools`), **Command input** Editor | Classic (`command_input`; Classic gives the pane its rows back and the shell its own prompt at its next prompt),
     and **Status line** Show | Hide (`status_line`). A click saves at
     once and the window changes at once, without a restart. A default value is removed from the file.
-  - Theme: on Omarchy, first an **Omarchy** card ("Follow the Omarchy theme, live.") with six swatches of Omarchy's
-    current theme, shown only while its `colors.toml` exists and checked while the window follows it; choosing it
+  - Theme: on Omarchy, first an **Omarchy** card ("Follow the Omarchy theme, live.") showing Omarchy's current theme
+    in miniature, there only while its `colors.toml` exists and ringed while the window follows it; choosing it
     writes `theme` `omarchy` ([Omarchy](themes.md#omarchy)). While the window follows Omarchy, Follow the system shows
-    Off, and Off or a theme row leaves Omarchy for that mode.
-  - Theme: **Follow the system** On | Off. On (`theme` `system`) shows two columns, In dark mode and In light
-    mode, each choosing its own slot (`theme_dark`, `theme_light`). Off shows the same two columns, Dark and Light; choosing a theme sets
-    `theme` to its appearance and its slot. Each row shows the theme's name and four dots of its ANSI red,
-    green, blue and yellow (colours 1, 2, 4, 3) on a chip of its background. Palettes imported into
-    `~/.local/share/org.gnome.Ptyxis/palettes` follow; choosing one sets `terminal_colors` from its [Dark]
-    section and leaves the window theme alone.
-  - Keys on this page: **Down** and **Up** move a highlight through the rows (the first press starts from the
-    saved theme) and preview it in the window behind Settings without saving; **Enter** saves the highlighted
-    row; **Escape** puts the saved theme back (a second Escape closes Settings). A click on a row saves it.
+    Off, Off or a theme card leaves Omarchy for that mode, and the saved dark and light themes keep a faint check.
+  - Theme: **Follow the system** On | Off, then **Dark theme** and **Light theme**: one card per theme, six across
+    (four in a narrow window), each the theme in miniature (its sidebar, text and agent colour) with its name. The
+    chosen theme's card (Graphite while the file names none) has a ring and a check. Choosing a card saves its slot
+    (`theme_dark`, `theme_light`); with Follow the system off it also sets `theme` to its appearance.
+  - Keys on the theme cards: Tab goes to a set's chosen card. **Left** and **Right** move by one card, **Up** and
+    **Down** by one row, **Home** and **End** to the first and last, and each previews its theme in the window behind
+    Settings without saving. **Enter** saves the previewed theme; **Escape** puts the saved one back (a second Escape
+    closes Settings). A click on a card saves it.
   - Text: **Font size** (`font_size`, pixels), **Terminal font** (type a family, or pick one of the
     installed monospace families from the menu beside it), **Interface font**, **Cell width** and
     **Line height** (1 to 2). Window: **Opacity** (its value, 0.5 to 1, and a slider across the page under it).

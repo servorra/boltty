@@ -15,6 +15,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - The command input's folder, branch and shell chips are no longer squeezed into stubs in a narrow pane. The
   shell chip goes first, then the branch is cut at its end and goes, then the folder is cut from its start, so the
   folder's own name stays.
+- Settings > Appearance marks Graphite while the settings file names no theme, as the window shows it (it marked
+  Stone), and Reset to default says so.
 - Those chips show a control or direction character in a folder or branch name as a replacement mark, like every
   other label, so a name cannot reorder the text around it.
 - Counts say "2 need you", not "2 needs you": in the status line, on a folded project's header and in the
@@ -350,8 +352,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 - Ctrl+Alt+arrows move focus between splits. Clicking a pane also moves the session's focus.
 - In a narrow window a pane keeps at least 60 columns: the tools panel hides first, then the side tabs fold to
   icons. Both come back as the window widens.
-- Settings > Appearance: dark and light theme lists with preview (Up, Down, Enter, Escape), the window's colour
-  tokens with Reset, and Save as new theme, Import and Export.
+- Settings > Appearance: dark and light themes as cards that show each theme in miniature, six across (four in a
+  narrow window), with preview from the arrows, Home and End, Enter to keep and Escape to go back; Omarchy's card
+  while its theme file exists; the window's colour tokens with Reset, and Save as new theme, Import and Export.
 - Settings > Terminal: 40 built-in colour schemes.
 - Card-style command blocks in the new window (Settings > Appearance > Blocks: Cards, or `block_style` cards): each
   command framed, its command row a header band with the exit badge and the duration at its right end; the rows keep
