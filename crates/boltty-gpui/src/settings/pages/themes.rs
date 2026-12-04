@@ -7,7 +7,7 @@
 //! colours as a theme of one's own) takes out again.
 
 use boltty_state::{
-    config::{Config, ThemePreference},
+    config::{Config, Roundness, ThemePreference},
     terminal_schemes,
     themes::{Appearance, COLOR_TOKENS, format_color, parse_color},
 };
@@ -79,9 +79,34 @@ pub fn theme_rows(context: &PageContext<'_>) -> Vec<Row> {
     ]);
     let first = rows.remove(0);
     rows.insert(0, first.in_group("Theme"));
+    rows.push(corner_row(context));
     rows.extend(color_rows(context));
     rows.extend(file_rows(context));
     rows
+}
+
+/// Corner roundness, after the Theme group: how round controls, menus, cards and dialogs are drawn. A file without
+/// the key shows Default checked (the planted fault `corner-default-not-checked` shows none checked at Default).
+fn corner_row(context: &PageContext<'_>) -> Row {
+    let steps: Vec<(&'static str, serde_json::Value)> = Roundness::ALL
+        .iter()
+        .map(|step| (step.label(), json!(step.name())))
+        .collect();
+    let shown = if context.faults.is("corner-default-not-checked")
+        && context.config.corner_roundness == Roundness::Default
+    {
+        serde_json::Value::Null
+    } else {
+        json!(context.config.corner_roundness.name())
+    };
+    Row::segments(
+        "corner_roundness",
+        "Corner roundness",
+        "How round buttons, fields, menus, cards and dialogs are. Terminal text and lines stay as they are.",
+        &steps,
+        &shown,
+    )
+    .in_group("Corners")
 }
 
 /// The Omarchy card, first in the Theme group while Omarchy's colors.toml is there: ringed while the window follows

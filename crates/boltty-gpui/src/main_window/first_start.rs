@@ -20,6 +20,7 @@ use gpui::{
 use serde_json::{Map, Value, json};
 
 use super::{MainWindow, SCREEN};
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
     control_record::Faults,
@@ -262,7 +263,7 @@ impl MainWindow {
             .p(px(t::SPACE_24))
             .track_focus(&focus)
             .occlude()
-            .rounded(px(t::RADIUS_LARGE))
+            .rounded_surface(self.kit.record(), "first-start", t::RADIUS_LARGE)
             .border(px(hair))
             .border_color(paint(border, 1.0))
             .bg(paint(ground, 1.0))

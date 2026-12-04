@@ -423,9 +423,11 @@ impl MainWindow {
             fields.insert("agent".into(), json!(row.agent));
             fields.insert("selected".into(), json!(index == selected));
             let taker = cx.entity();
+            let row_radius = t::radius(t::RADIUS_ROW, window.scale_factor());
             let mut line = div()
                 .relative()
-                .rounded(px(t::RADIUS_ROW))
+                .rounded(px(t::painted(row_radius, t::RADIUS_ROW)))
+                .child(self.kit.record().surface("history-panel", row_radius))
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     if event.click_count >= 2 {
                         taker.update(cx, |this, cx| {

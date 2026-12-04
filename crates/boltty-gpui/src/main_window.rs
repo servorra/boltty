@@ -317,6 +317,8 @@ pub struct MainWindow {
     omarchy: crate::omarchy_follow::Follow,
     /// What the notice says about Omarchy's theme now, so it can be taken back when the file is fixed.
     omarchy_notice: Option<String>,
+    /// The notice naming an unknown `corner_roundness` value, while the file holds one.
+    corners_notice: Option<String>,
     /// The window background last asked of the platform: transparent while the opacity is below 1.
     background: WindowBackgroundAppearance,
     /// Carries programs' OSC 52 clipboard writes and reads between the panes and the desktop, as the config
@@ -637,6 +639,7 @@ impl MainWindow {
             themes: setup.themes,
             omarchy: setup.omarchy,
             omarchy_notice: None,
+            corners_notice: None,
             theme_preview: None,
             // Every window opens opaque; the first frame asks for a transparent one when the opacity wants it.
             background: WindowBackgroundAppearance::Opaque,
@@ -735,6 +738,8 @@ impl MainWindow {
             this.first_start = Some(first_start::FirstStart::open(faults, window, cx));
         }
         this.after_change(window, cx);
+        let start_config = this.settings.config().cloned().unwrap_or_default();
+        this.apply_corners(&start_config);
         // The colours once more with everything in place: the record's theme line and Omarchy's notice from the start.
         this.apply_theme(cx);
         if setup.opens_with >= 2 {
@@ -1855,6 +1860,7 @@ impl Render for MainWindow {
             self.draw_started = Some(Instant::now());
         }
         self.kit.begin_frame();
+        t::set_scale(window.scale_factor());
         self.settle_rename(window, cx);
         self.write_changes_absent(cx);
         self.keep_keyboard(window, cx);

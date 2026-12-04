@@ -1160,12 +1160,17 @@ impl EditorView {
                 .w(px(t::EDITOR_FIND_WIDTH))
                 .p(px(t::SPACE_6))
                 .bg(paint(self.colors.background, 1.0))
-                .rounded_b(px(t::RADIUS_MEDIUM))
+                .rounded_b(px(t::painted_now(t::RADIUS_MEDIUM)))
+                .child(
+                    self.kit
+                        .record()
+                        .surface("editor-goto", t::radius_now(t::RADIUS_MEDIUM)),
+                )
                 .child(
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded_b(px(t::RADIUS_MEDIUM))
+                        .rounded_b(px(t::painted_now(t::RADIUS_MEDIUM)))
                         .border_1()
                         .border_t_0()
                         .border_color(paint(self.colors.input, 1.0)),
@@ -1424,13 +1429,18 @@ impl EditorView {
             .pl(px(t::SPACE_4))
             .pr(px(t::SPACE_6))
             .bg(paint(self.colors.background, 1.0))
-            .rounded_b(px(t::RADIUS_MEDIUM))
+            .rounded_b(px(t::painted_now(t::RADIUS_MEDIUM)))
+            .child(
+                self.kit
+                    .record()
+                    .surface("editor-find", t::radius_now(t::RADIUS_MEDIUM)),
+            )
             // The border is drawn over the widget's edges, so it keeps its 430 px.
             .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded_b(px(t::RADIUS_MEDIUM))
+                    .rounded_b(px(t::painted_now(t::RADIUS_MEDIUM)))
                     .border_1()
                     .border_t_0()
                     .border_color(paint(self.colors.input, 1.0)),

@@ -5,6 +5,7 @@
 use boltty_state::themes::{Color, Colors};
 use gpui::{CursorStyle, Hsla, rgb_to_hsla, rgba};
 
+use crate::control_record::Faults;
 use crate::tokens as t;
 
 /// What a control is. Each kind has one height, radius, text size and icon size, all from the token table.
@@ -124,6 +125,20 @@ impl Kind {
             Kind::Switch => t::RADIUS_SWITCH,
             Kind::Slider => t::RADIUS_SLIDER,
         }
+    }
+
+    /// The corner the control is drawn with at the corner step in use, `height` high and `width` wide when it has
+    /// a width of its own: Default's radius scaled ([`t::radius_in`]); a switch and a slider stay pills.
+    pub fn corner(self, height: f32, width: Option<f32>, scale: f32) -> f32 {
+        if matches!(self, Kind::Switch | Kind::Slider) {
+            return t::pill(self.radius() * 2.0, scale);
+        }
+        // The planted fault `corner-kind-missed` leaves chips at Default's radius.
+        if self == Kind::Chip && t::corners().faults == Faults::CornerKindMissed {
+            return self.radius();
+        }
+        let short = width.map_or(height, |width| width.min(height));
+        t::radius_in(self.radius(), scale, short)
     }
 
     /// The label's text size.

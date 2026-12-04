@@ -63,6 +63,7 @@ settings plus the change.
   <status_line>show</status_line>
   <side_tab_lines>graph</side_tab_lines>
   <files_tree_lines>graph</files_tree_lines>
+  <corner_roundness>default</corner_roundness>
   <font_size>13</font_size>
   <font_family>Geist Mono</font_family>
   <ui_font_family>Geist</ui_font_family>
@@ -166,6 +167,7 @@ settings plus the change.
 | `status_line` | string | `show` | `show` or `hide`: the status line along the bottom of the window |
 | `side_tab_lines` | string | `graph` | How the side tabs draw projects, tabs and panes: `graph` (Git graph: lines in the theme's blue, magenta, cyan and yellow by level, with dots), `quiet` (thin grey lines), `trace` (quiet lines, with the way to the current row drawn in blue), `cards` (the current project's tabs as cards, no lines) or `off`. Settings > Appearance, Side tab lines |
 | `files_tree_lines` | string | `graph` | The lines of the tools panel's Files tree: `graph`, `quiet`, `trace` (the way to the file chosen in the tree) or `off`. L and Shift+L step through them while the tree has the keyboard (a click on a folder gives it). The line style button at the top of the Files tab picks one too. Settings > Appearance, Files tree lines |
+| `corner_roundness` | string | `default` | How round the corners of controls and cards are: `square`, `subtle` (half), `default` (Boltty's look) or `round` (one and a half times). Buttons, fields, tabs, chips, menus, popovers, dialogs, cards and the compose box follow it; switches and sliders stay pills; terminal cells, hairlines, tree lines, dots and the window frame never change. Any other value draws `default` and is named in a notice, without making the file an error. Settings > Appearance, Corner roundness |
 | `font_family` | string | `Geist Mono` | Bundled terminal default; otherwise name an installed family. In the window, with no `font_family` the terminal uses the bundled JetBrains Mono, never the system's monospace (a Nerd Font build of a family can draw digits differently from the font it is named after). A family that is not installed gives way to the bundled JetBrains Mono (a system's fallback face is often proportional, which would break the terminal's cells), and the status line says so and how to fix it. A character the family lacks is drawn from the bundled Symbols Nerd Font Mono (Nerd Font icons, powerline symbols), then from the symbol faces installed and the face fontconfig names for it. Only such a fallback glyph is fitted: made smaller when wider than its cell and kept on the terminal font's baseline (Nerd Font icons are centred in their cell); the terminal font's own glyphs on the same line are drawn as on any other line |
 | `font_ligatures` | bool | `false` | Programming ligatures (`->`, `!=` drawn as one glyph) in the terminal, in fonts that have them, such as the bundled Fira Code, Cascadia Code, Monaspace Neon, Maple Mono and Iosevka. Each character keeps its own cell, so the cursor, selection and grid do not move. Settings > Appearance, Ligatures |
 | `ui_font_family` | string | `Geist` | Bundled UI default; otherwise name an installed family |

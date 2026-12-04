@@ -60,15 +60,18 @@ enum Drawn {
     Gone,
 }
 
-/// A chip that shows a fact: the chip's rest look, never a control.
-pub(super) fn chip_face(colors: &Colors, dim: f32) -> gpui::Div {
+/// A chip that shows a fact: the chip's rest look, never a control. Its corner follows the corner step, and a chip
+/// that is painted (not only measured) writes its `fact-chip` surface line.
+pub(super) fn chip_face(colors: &Colors, dim: f32, record: &ControlRecord) -> gpui::Div {
+    let corner = LookKind::Chip.corner(LookKind::Chip.height(), None, t::scale_now());
     let mut chip = div()
         .flex_none()
         .flex()
         .items_center()
         .h(px(LookKind::Chip.height()))
         .px(px(t::SPACE_8))
-        .rounded(px(LookKind::Chip.radius()))
+        .rounded(px(t::painted(corner, LookKind::Chip.radius())))
+        .child(record.surface("fact-chip", corner))
         .whitespace_nowrap()
         .font_family(interface_font())
         .text_size(px(t::TEXT_UI))
@@ -155,7 +158,7 @@ fn arrange(
 
     let whole: [Option<Pixels>; 3] = std::array::from_fn(|kind| {
         facts.texts[kind].as_ref().map(|text| {
-            let chip = chip_face(&facts.colors, facts.dim).child(text.clone());
+            let chip = chip_face(&facts.colors, facts.dim, &facts.record).child(text.clone());
             measure(chip.into_any_element(), natural, window, cx)
                 .1
                 .width
@@ -182,7 +185,7 @@ fn arrange(
             Drawn::Cut(width) => {
                 let from_start = kind == FOLDER && !matches!(facts.giving, Giving::Together);
                 let shown = longest_cut(text, from_start, |candidate| {
-                    let chip = chip_face(&facts.colors, facts.dim).child(candidate.to_owned());
+                    let chip = chip_face(&facts.colors, facts.dim, &facts.record).child(candidate.to_owned());
                     measure(chip.into_any_element(), natural, window, cx)
                         .1
                         .width
@@ -192,7 +195,7 @@ fn arrange(
             }
             _ => (text.clone(), None),
         };
-        let mut chip = chip_face(&facts.colors, facts.dim).child(shown.clone());
+        let mut chip = chip_face(&facts.colors, facts.dim, &facts.record).child(shown.clone());
         if let Some(width) = width {
             chip = chip.w(width).overflow_hidden();
         }

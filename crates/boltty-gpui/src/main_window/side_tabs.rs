@@ -29,6 +29,7 @@ use gpui::{
 use serde_json::{Map, Value, json};
 
 use super::{MainWindow, NEW_TAB_ID, SCREEN};
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::{paint, with_alpha},
     controls::{Control, Group, Kind, interface_font},
@@ -1401,7 +1402,7 @@ impl MainWindow {
             .h(px(t::SIDE_TREE_HEAD_HEIGHT))
             .pl(px(t::SIDE_TREE_HEAD_PAD_LEFT))
             .pr(px(t::SPACE_8))
-            .rounded(px(t::RADIUS_MEDIUM))
+            .rounded_surface(self.kit.record(), "side-tree-head", t::RADIUS_MEDIUM)
             .cursor_pointer()
             .text_size(px(t::SIDE_GROUP_TEXT))
             .text_color(paint(colors.muted_foreground, 1.0))
@@ -2022,7 +2023,7 @@ impl MainWindow {
             });
         if card {
             holder = holder
-                .rounded(px(t::RADIUS_LARGE))
+                .rounded_surface(self.kit.record(), "side-card", t::RADIUS_LARGE)
                 .border(px(t::BORDER_WIDTH))
                 .border_color(paint(colors.border, 1.0))
                 .bg(paint(colors.card, 1.0));
@@ -2059,7 +2060,7 @@ impl MainWindow {
                     .justify_center()
                     .min_w(px(t::TAB_NUMBER_SIZE))
                     .h(px(t::TAB_NUMBER_SIZE))
-                    .rounded(px(t::TAB_NUMBER_RADIUS))
+                    .rounded_surface(self.kit.record(), "tab-number", t::TAB_NUMBER_RADIUS)
                     .border(px(t::BORDER_WIDTH))
                     .border_color(paint(colors.border, 1.0))
                     .bg(paint(colors.card, 1.0))
@@ -2100,7 +2101,7 @@ impl MainWindow {
             .items_center()
             .justify_center()
             .size(px(t::SIDE_PANE_ICON))
-            .rounded(px(t::SIDE_PANE_ICON_RADIUS))
+            .rounded_surface(self.kit.record(), "pane-icon", t::SIDE_PANE_ICON_RADIUS)
             .bg(paint(colors.muted, 1.0))
             .child(
                 svg()
@@ -2201,7 +2202,7 @@ impl MainWindow {
             .items_center()
             .justify_center()
             .size(px(t::SESSION_ICON_SIZE))
-            .rounded(px(t::RADIUS_MEDIUM))
+            .rounded_surface(self.kit.record(), "session-icon", t::RADIUS_MEDIUM)
             .bg(paint(fill, 1.0));
         icon = if row.agent {
             icon.child(
@@ -2314,12 +2315,18 @@ impl MainWindow {
             record.set_landmark_fields("tab-dot", index as u32, fields);
             return None;
         };
+        // A round mark at every corner step; the planted fault `corner-scales-dots` scales it like a corner.
+        let dot_radius = if record.faults().is("corner-scales-dots") {
+            t::radius_now(t::TAB_DOT_SIZE / 2.0)
+        } else {
+            t::TAB_DOT_SIZE / 2.0
+        };
         Some(
             div()
                 .relative()
                 .flex_none()
                 .size(px(t::TAB_DOT_SIZE))
-                .rounded_full()
+                .rounded(px(dot_radius))
                 .bg(paint(colour, 1.0))
                 .child(record.landmark_with_fields("tab-dot", index as u32, fields))
                 .into_any_element(),

@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use super::{MainWindow, SCREEN};
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind},
@@ -316,7 +317,7 @@ impl MainWindow {
             .overflow_hidden()
             .track_focus(&dialog.focus)
             .occlude()
-            .rounded(px(t::RADIUS_LARGE))
+            .rounded_surface(self.kit.record(), "about", t::RADIUS_LARGE)
             .border(px(hair))
             .border_color(paint(border, 1.0))
             .bg(paint(card, 1.0))

@@ -16,6 +16,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::{MainWindow, SCREEN, chord_of, paint};
+use crate::control_record::RoundedSurface;
 use crate::{
     controls::{Control, Group, Kind, interface_font},
     icons::Icon,
@@ -597,7 +598,7 @@ impl MainWindow {
                 .flex_col()
                 .gap(px(t::SPACE_2))
                 .p(px(t::SPACE_8))
-                .rounded(px(t::SPACE_8))
+                .rounded_surface(self.kit.record(), "help-card", t::RADIUS_MEDIUM)
                 .border(px(t::BORDER_WIDTH))
                 .border_color(paint(colors.border, 1.0))
                 .text_size(px(t::TEXT_UI))
@@ -758,7 +759,7 @@ impl MainWindow {
             .flex_col()
             .gap(px(t::SPACE_6))
             .p(px(t::SPACE_6))
-            .rounded(px(t::SPACE_8))
+            .rounded_surface(self.kit.record(), "help-card", t::RADIUS_MEDIUM)
             .bg(paint(self.colors.card, 1.0))
             .child(
                 div()

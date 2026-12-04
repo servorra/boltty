@@ -31,6 +31,7 @@ use gpui::{
 use serde_json::json;
 
 use super::TerminalPane;
+use crate::control_record::RoundedSurface;
 use crate::{
     agent_link::AgentUpdate,
     control_look::paint,
@@ -730,7 +731,7 @@ impl TerminalPane {
                     .gap(px(t::SPACE_2))
                     .px(px(t::SPACE_12))
                     .py(px(t::SPACE_8))
-                    .rounded(px(t::RADIUS_LARGE))
+                    .rounded_surface(&self.record, "agent-view-card", t::RADIUS_LARGE)
                     .border(px(t::hairline(window.scale_factor())))
                     .border_color(paint(self.colors.border, 1.0))
                     .child(
@@ -910,7 +911,7 @@ impl TerminalPane {
                     .gap(px(t::SPACE_2))
                     .px(px(t::SPACE_12))
                     .py(px(t::SPACE_8))
-                    .rounded(px(t::RADIUS_LARGE))
+                    .rounded_surface(&self.record, "agent-view-card", t::RADIUS_LARGE)
                     .bg(paint(colors.card, 1.0))
                     .child(
                         div()
@@ -988,7 +989,7 @@ impl TerminalPane {
                     .gap(px(t::SPACE_8))
                     .h(px(t::AGENT_CARD_HEADER_HEIGHT))
                     .px(px(t::SPACE_12))
-                    .rounded_t(px(t::RADIUS_LARGE - hair))
+                    .rounded_t(px((t::painted_now(t::RADIUS_LARGE) - hair).max(0.0)))
                     .bg(paint(colors.card, 1.0))
                     .child(rule(hair, colors.border))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Edit"))
@@ -1083,7 +1084,7 @@ impl TerminalPane {
                     .items_center()
                     .h(px(t::AGENT_CARD_HEADER_HEIGHT))
                     .px(px(t::SPACE_12))
-                    .rounded_t(px(t::RADIUS_LARGE - hair))
+                    .rounded_t(px((t::painted_now(t::RADIUS_LARGE) - hair).max(0.0)))
                     .bg(paint(colors.card, 1.0))
                     .child(rule(hair, colors.border))
                     .child(
@@ -1306,7 +1307,7 @@ impl TerminalPane {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(t::RADIUS_LARGE))
+            .rounded_surface(&self.record, "agent-view-card", t::RADIUS_LARGE)
             .border(px(hair))
             .border_color(paint(self.colors.border, 1.0))
             .bg(paint(self.colors.card, 1.0))
@@ -1393,7 +1394,7 @@ impl TerminalPane {
             .mx(px(t::AGENT_PROMPT_INSET))
             .mb(px(t::AGENT_PROMPT_INSET))
             .p(px(t::SPACE_4))
-            .rounded(px(t::RADIUS_LARGE))
+            .rounded_surface(&self.record, "agent-prompt", t::RADIUS_LARGE)
             .bg(paint(colors.card, 1.0))
             .child(self.kit.build(SCREEN, field, window, cx))
             // The edge is drawn over the box, so the box (and its landmark) keeps its full size and radius: a border
@@ -1402,7 +1403,7 @@ impl TerminalPane {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(t::RADIUS_LARGE))
+                    .rounded(px(t::painted_now(t::RADIUS_LARGE)))
                     .border(px(t::hairline(window.scale_factor())))
                     .border_color(paint(colors.input, 1.0)),
             );

@@ -170,6 +170,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
   Settings > General: "Change counts".
 - Tabs can be renamed: two clicks on the title, F2 on a side row, Ctrl+Shift+R, or the tab's menu and the palette.
   A named tab shows its automatic title on its second line; an empty name goes back to it.
+- Settings > Appearance > Corner roundness: Square, Subtle, Default (the look so far) or Round, for the corners of
+  buttons, fields, tabs, chips, menus, popovers, dialogs, cards and the compose box (`corner_roundness`). Switches
+  and sliders stay pills; terminal cells, lines, dots and the window frame never change. An unknown value draws
+  Default and is named in a notice.
 - On Omarchy, the window's and the terminal's colours can follow Omarchy's current theme, live after `omarchy theme
   set`: Settings > Appearance offers an Omarchy card while Omarchy's `colors.toml` exists, `theme` takes `omarchy`,
   and a settings file that chooses no colours follows Omarchy by default. Keys a theme leaves out are filled in as

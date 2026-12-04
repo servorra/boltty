@@ -25,6 +25,7 @@ use gpui::{
 use serde_json::json;
 
 use super::{EditorView, SCREEN, escaped, language_name};
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind},
@@ -1674,7 +1675,7 @@ impl EditorView {
                 .flex_col()
                 .gap(px(t::SPACE_2))
                 .p(px(t::SPACE_6))
-                .rounded(px(t::RADIUS_MEDIUM))
+                .rounded_surface(self.kit.record(), "editor-popup", t::RADIUS_MEDIUM)
                 .border_1()
                 .border_color(paint(colors.border, 1.0))
                 .bg(paint(colors.card, 1.0))

@@ -29,6 +29,7 @@ use gpui::{
 use serde_json::{Map, Value, json};
 
 use super::{MainWindow, SCREEN, side_tabs::escape};
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
@@ -689,7 +690,7 @@ impl MainWindow {
                     .flex_none()
                     .px(px(t::SPACE_12))
                     .py(px(t::SPACE_4))
-                    .rounded(px(t::AGENT_CARD_RADIUS))
+                    .rounded_surface(self.kit.record(), "agent-card", t::AGENT_CARD_RADIUS)
                     .occlude()
                     .bg(paint(self.colors.card, 1.0))
                     .text_size(px(t::TEXT_UI))
@@ -805,7 +806,7 @@ impl MainWindow {
             .gap(px(t::SPACE_8))
             .w_full()
             .p(px(t::SPACE_12))
-            .rounded(px(t::AGENT_CARD_RADIUS))
+            .rounded_surface(self.kit.record(), "agent-card", t::AGENT_CARD_RADIUS)
             .border_1()
             .border_color(paint(colors.border, 1.0))
             .bg(paint(colors.card, 1.0))

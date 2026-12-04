@@ -10,7 +10,12 @@
 //! where a Terax size reads too small, and the design rulebook's amendments for the values its table left
 //! open. Screens use these names, never a number of their own, so that neighbouring parts never end up a
 //! pixel or two apart.
+use std::cell::Cell;
+
+use boltty_state::config::Roundness;
 use boltty_state::themes::{Color, Colors, Theme};
+
+use crate::control_record::Faults;
 
 // Text sizes. Inter for the interface, the terminal font for terminal text and code. The terminal
 // keeps its own size from the config (16 px by default) and stays the largest text on screen.
@@ -53,6 +58,132 @@ pub const RADIUS_FIELD: f32 = RADIUS_MEDIUM;
 pub const RADIUS_ROW: f32 = RADIUS_MEDIUM;
 pub const RADIUS_SEGMENT: f32 = RADIUS_SMALL;
 pub const RADIUS_SWITCH: f32 = SWITCH_CONTROL_HEIGHT / 2.0;
+
+// Corner roundness (`corner_roundness`). Every radius above is Default's; a screen draws `radius(base, scale)`, which
+// scales it by the step in use: Square 0, Subtle 1/2, Default 1, Round 3/2. Default is today's radius exactly; the
+// other steps land on whole device pixels, half rounded up. Switches and sliders stay pills at every step, and round
+// marks (dots, badges, the editor's marks), tree lines, hairlines and the terminal never scale.
+
+/// The step the window draws at, with the planted faults that bend the rule (for the gates).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Corners {
+    pub step: Roundness,
+    pub faults: Faults,
+}
+
+thread_local! {
+    /// The window's corner step. Every window of the process reads the same settings file, and gpui draws on one
+    /// thread, so one value serves them all.
+    static CORNERS: Cell<Corners> = Cell::new(Corners::default());
+}
+
+thread_local! {
+    /// The scale of the window being drawn, for the parts that place a radius without the window at hand.
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
+}
+
+/// Sets the scale of the window whose frame is being drawn.
+pub fn set_scale(scale: f32) {
+    SCALE.with(|cell| cell.set(scale));
+}
+
+/// The scale of the window being drawn.
+pub fn scale_now() -> f32 {
+    SCALE.with(Cell::get)
+}
+
+/// [`radius`] at the scale of the window being drawn.
+pub fn radius_now(base: f32) -> f32 {
+    radius(base, scale_now())
+}
+
+/// [`painted`] for [`radius_now`]: the radius to paint for Default's `base` in the window being drawn.
+pub fn painted_now(base: f32) -> f32 {
+    painted(radius_now(base), base)
+}
+
+/// Sets the corner step every later frame draws at.
+pub fn set_corners(corners: Corners) {
+    CORNERS.with(|cell| cell.set(corners));
+}
+
+/// The corner step in use.
+pub fn corners() -> Corners {
+    CORNERS.with(Cell::get)
+}
+
+/// A radius of `base` (Default's, logical px) at the step in use and the window's scale: `base` itself at Default,
+/// else `floor(base * factor * scale + 0.5) / scale`, a whole number of device pixels.
+pub fn radius(base: f32, scale: f32) -> f32 {
+    radius_at(corners(), base, scale)
+}
+
+/// [`radius`] at a given step.
+pub fn radius_at(corners: Corners, base: f32, scale: f32) -> f32 {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let faults = corners.faults;
+    if corners.step == Roundness::Default {
+        return if faults == Faults::CornerDefaultRounds {
+            (base * scale).round() / scale
+        } else if faults == Faults::CornerDefaultOffByOne {
+            base + 1.0
+        } else {
+            base
+        };
+    }
+    let wanted = base * corners.step.factor();
+    if faults == Faults::CornerLogicalRounding {
+        return wanted.round();
+    }
+    if faults == Faults::CornerSubtleFloor {
+        return (wanted * scale).floor() / scale;
+    }
+    (wanted * scale + 0.5).floor() / scale
+}
+
+/// [`radius`] for a box whose shorter side is `short`: never more than half of it. Default stays today's radius as it
+/// is.
+pub fn radius_in(base: f32, scale: f32, short: f32) -> f32 {
+    let drawn = radius(base, scale);
+    if corners().step == Roundness::Default {
+        drawn
+    } else {
+        drawn.min(short.max(0.0) / 2.0)
+    }
+}
+
+/// The radius to paint for one recorded as `radius` (Default's `base`): the same, except under the planted fault
+/// `corner-record-only`, which records the step's radius and paints Default's.
+pub fn painted(radius: f32, base: f32) -> f32 {
+    if corners().faults == Faults::CornerRecordOnly {
+        base
+    } else {
+        radius
+    }
+}
+
+/// A focus ring's radius around a control drawn at `radius`: the ring's width further out, and square around a
+/// square control.
+pub fn ring_radius(radius: f32, ring: f32) -> f32 {
+    if radius <= 0.0 && corners().faults != Faults::CornerRingRound {
+        0.0
+    } else {
+        radius + ring
+    }
+}
+
+/// A switch's or a slider's track or knob `height` high: a pill at every step.
+pub fn pill(height: f32, scale: f32) -> f32 {
+    if corners().faults == Faults::CornerPillScaled {
+        radius(height / 2.0, scale)
+    } else {
+        height / 2.0
+    }
+}
 
 // The terminal's text when the config sets none: the rulebook's terminal font at the size Marc kept.
 
@@ -536,6 +667,23 @@ pub const FIND_BAR_GAP: f32 = SPACE_4;
 /// A field's caret: one device pixel wide, as tall as `text_ui` with a pixel of room above and below.
 pub const CARET_HEIGHT: f32 = TEXT_UI + SPACE_2;
 
+// The compose box (compose_box.rs).
+/// Its head, spelling bar and foot: padding at the left, and at the right before their icon buttons.
+pub const COMPOSE_BAR_PAD_LEFT: f32 = SPACE_12;
+pub const COMPOSE_HEAD_PAD_RIGHT: f32 = SPACE_4;
+pub const COMPOSE_BAR_PAD_RIGHT: f32 = SPACE_6;
+/// The band over the box's top edge that resizes it, centred on the edge.
+pub const COMPOSE_GRIP_HEIGHT: f32 = SPACE_8;
+/// The find field's height in the head.
+pub const COMPOSE_FIND_HEIGHT: f32 = 24.0;
+/// The text caret, two pixels wide as in the terminal's bar cursor.
+pub const COMPOSE_CARET_WIDTH: f32 = 2.0;
+/// A misspelled word's wavy mark: its height, and how far it sits above the line's bottom.
+pub const SPELL_MARK_HEIGHT: f32 = 2.0;
+pub const SPELL_MARK_LIFT: f32 = 1.0;
+/// The spelling menu's width.
+pub const COMPOSE_SPELL_MENU_WIDTH: f32 = 220.0;
+
 // Motion. Every animation pauses while the window is unfocused or hidden, and reduced motion turns
 // them off, so an idle window draws no frames.
 
@@ -649,5 +797,66 @@ mod tests {
         let theme =
             boltty_state::themes::builtin("graphite-dark").expect("graphite-dark is built in");
         assert_eq!(frame(&theme.colors), [36, 36, 36, 255]);
+    }
+
+    /// The plan's table: each base radius at each step, as device pixels, at scales 1, 1.5 and 2.
+    #[test]
+    fn corner_radii_follow_the_table() {
+        let bases = [5.0, 6.0, 8.0, 10.0, 12.0];
+        // (step, scale, device px per base), worked out by hand from floor(base * factor * scale + 0.5).
+        let table: [(Roundness, f32, [f32; 5]); 9] = [
+            (Roundness::Square, 1.0, [0.0; 5]),
+            (Roundness::Subtle, 1.0, [3.0, 3.0, 4.0, 5.0, 6.0]),
+            (Roundness::Round, 1.0, [8.0, 9.0, 12.0, 15.0, 18.0]),
+            (Roundness::Square, 1.5, [0.0; 5]),
+            (Roundness::Subtle, 1.5, [4.0, 5.0, 6.0, 8.0, 9.0]),
+            (Roundness::Round, 1.5, [11.0, 14.0, 18.0, 23.0, 27.0]),
+            (Roundness::Square, 2.0, [0.0; 5]),
+            (Roundness::Subtle, 2.0, [5.0, 6.0, 8.0, 10.0, 12.0]),
+            (Roundness::Round, 2.0, [15.0, 18.0, 24.0, 30.0, 36.0]),
+        ];
+        for (step, scale, want) in table {
+            let corners = Corners {
+                step,
+                faults: Faults::None,
+            };
+            for (base, want) in bases.iter().zip(want) {
+                let got = radius_at(corners, *base, scale) * scale;
+                assert!(
+                    (got - want).abs() < 1e-4,
+                    "{step:?} {base} at {scale}: {got} device px, want {want}"
+                );
+            }
+        }
+        // Default is today's radius exactly, unrounded: 5 at scale 1.5 stays 7.5 device px.
+        for scale in [1.0, 1.5, 2.0] {
+            for base in bases {
+                assert_eq!(radius_at(Corners::default(), base, scale), base);
+            }
+        }
+    }
+
+    /// Half the shorter side at most, a square ring round a square control, and pills that stay pills.
+    #[test]
+    fn corners_clamp_ring_and_pill() {
+        set_corners(Corners {
+            step: Roundness::Round,
+            faults: Faults::None,
+        });
+        assert_eq!(radius_in(8.0, 1.0, 22.0), 11.0);
+        assert_eq!(radius_in(8.0, 1.0, 28.0), 12.0);
+        assert_eq!(pill(20.0, 1.0), 10.0);
+        set_corners(Corners {
+            step: Roundness::Square,
+            faults: Faults::None,
+        });
+        assert_eq!(ring_radius(radius(8.0, 1.0), 2.0), 0.0);
+        assert_eq!(pill(20.0, 1.0), 10.0);
+        set_corners(Corners {
+            step: Roundness::Default,
+            faults: Faults::None,
+        });
+        assert_eq!(ring_radius(radius(8.0, 1.0), 2.0), 10.0);
+        assert_eq!(radius_in(12.0, 1.0, 16.0), 12.0);
     }
 }

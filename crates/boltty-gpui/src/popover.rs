@@ -24,6 +24,7 @@ use gpui::{
     Position, Style, Styled, Window, deferred, div, point, px,
 };
 
+use crate::control_record::RoundedSurface;
 use crate::{control_look::paint, control_record::Faults, controls::Kit, tokens as t};
 
 /// A box in logical pixels, from the window's top-left corner.
@@ -323,7 +324,7 @@ impl Popover {
             .occlude()
             .flex()
             .flex_col()
-            .rounded(px(t::RADIUS_LARGE))
+            .rounded_surface(kit.record(), "popover", t::RADIUS_LARGE)
             .border(px(t::hairline(window.scale_factor())))
             .border_color(paint(colors.border, 1.0))
             .bg(paint(colors.card, 1.0))

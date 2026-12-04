@@ -110,6 +110,9 @@ impl Faults {
     fn turn(self) -> f32 {
         if self.turn_radius_4 {
             t::TREE_LINE_TURN / 2.0
+        } else if t::corners().faults == crate::control_record::Faults::CornerScalesTreeLines {
+            // The planted fault: the turns follow the corner step, which they never should.
+            t::radius_now(t::TREE_LINE_TURN)
         } else {
             t::TREE_LINE_TURN
         }

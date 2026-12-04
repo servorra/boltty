@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::MainWindow;
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind},
@@ -153,7 +154,7 @@ impl MainWindow {
             .relative()
             .w(px(PROMPT_WIDTH))
             .p(px(t::SPACE_6))
-            .rounded(px(t::RADIUS_MEDIUM))
+            .rounded_surface(self.kit.record(), "open-file", t::RADIUS_MEDIUM)
             .border_1()
             .border_color(paint(self.colors.border, 1.0))
             .bg(paint(self.colors.card, 1.0))

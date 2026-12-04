@@ -253,6 +253,18 @@
   },
   {
    "page": "Appearance",
+   "label": "Corner roundness",
+   "description": "How round buttons, fields, menus, cards and dialogs are. Terminal text and lines stay as they are.",
+   "key": "corner_roundness",
+   "control": "segments",
+   "initial": "default",
+   "set": "Square",
+   "expect": "square",
+   "options": ["Square", "Subtle", "Default", "Round"],
+   "values": ["square", "subtle", "default", "round"]
+  },
+  {
+   "page": "Appearance",
    "label": "Font size",
    "description": "Ctrl + and Ctrl - change it for one window.",
    "key": "font_size",

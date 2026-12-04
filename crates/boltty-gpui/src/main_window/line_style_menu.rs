@@ -144,12 +144,11 @@ impl MainWindow {
             if style == LineStyle::default() {
                 control = control.detail("default");
             }
-            let mut row = div().rounded(px(t::RADIUS_ROW)).child(self.kit.build(
-                MENU_SCREEN,
-                control,
-                window,
-                cx,
-            ));
+            let row_radius = t::radius(t::RADIUS_ROW, window.scale_factor());
+            let mut row = div()
+                .rounded(px(t::painted(row_radius, t::RADIUS_ROW)))
+                .child(self.kit.record().surface("line-style-menu", row_radius))
+                .child(self.kit.build(MENU_SCREEN, control, window, cx));
             if selected == Some(index) {
                 row = row.bg(paint(self.colors.accent, 1.0));
             }

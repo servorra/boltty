@@ -54,6 +54,11 @@ pub struct Config {
     pub tab_groups: TabGroups,
     /// The hierarchy lines of the side tabs.
     pub side_tab_lines: LineStyle,
+    /// How round the corners of controls and cards are.
+    pub corner_roundness: Roundness,
+    /// A `corner_roundness` value that is none of the four, as written (a value that is no string in JSON's
+    /// spelling); the window names it in a notice and uses Default.
+    pub corner_roundness_unknown: Option<String>,
     /// The hierarchy lines of the tools panel's Files tree (never Cards).
     pub files_tree_lines: LineStyle,
     /// The window edge the side tabs sit on (with `tab_style` vertical).
@@ -175,6 +180,39 @@ impl LineStyle {
         let next = if back { place + count - 1 } else { place + 1 };
         offered.get(next % count.max(1)).copied().unwrap_or(self)
     }
+}
+/// How round the corners of controls and cards are (`corner_roundness`): a factor on every radius Boltty draws, with
+/// Default the look Boltty always had.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Roundness { Square, Subtle, #[default] Default, Round }
+impl Roundness {
+    /// The four steps, in the order Settings offers them.
+    pub const ALL: [Roundness; 4] = [Self::Square, Self::Subtle, Self::Default, Self::Round];
+
+    /// The step as the settings file spells it.
+    pub fn name(self) -> &'static str {
+        match self { Self::Square => "square", Self::Subtle => "subtle", Self::Default => "default", Self::Round => "round" }
+    }
+
+    /// The step as Settings words it.
+    pub fn label(self) -> &'static str {
+        match self { Self::Square => "Square", Self::Subtle => "Subtle", Self::Default => "Default", Self::Round => "Round" }
+    }
+
+    /// The step the settings file spells `name`, if any.
+    pub fn named(name: &str) -> Option<Roundness> {
+        Self::ALL.into_iter().find(|step| step.name() == name)
+    }
+
+    /// What every radius is multiplied by.
+    pub fn factor(self) -> f32 {
+        match self { Self::Square => 0.0, Self::Subtle => 0.5, Self::Default => 1.0, Self::Round => 1.5 }
+    }
+}
+/// The sentence for a `corner_roundness` value that is none of the four. Unlike other keys, such a value is no config
+/// error: the window uses Default and keeps every other setting.
+pub fn roundness_notice(value: &str) -> String {
+    format!("corner_roundness: unknown value \"{value}\", using Default (square, subtle, default or round)")
 }
 /// The message for a `side_tab_lines` value other than the five it takes.
 pub const SIDE_TAB_LINES_ERROR: &str = "side_tab_lines must be \"graph\", \"quiet\", \"trace\", \"cards\" or \"off\"";
@@ -407,6 +445,8 @@ impl Default for Config {
             tab_style: TabStyle::Horizontal,
             tab_groups: TabGroups::Project,
             side_tab_lines: LineStyle::Graph,
+            corner_roundness: Roundness::Default,
+            corner_roundness_unknown: None,
             files_tree_lines: LineStyle::Graph,
             side_tabs_side: PanelSide::Left,
             tools_panel_side: ToolsSide::Auto,
@@ -471,6 +511,28 @@ impl StartupOverrides {
     pub fn editor_mode(&self, config: &Config) -> bool {
         !self.classic_input && config.command_input == CommandInput::Editor
     }
+}
+
+#[cfg(test)]
+#[test]
+fn corner_roundness_takes_four_steps_and_never_fails_the_file() {
+    for (written, step) in [("square", Roundness::Square), ("subtle", Roundness::Subtle), ("default", Roundness::Default), ("round", Roundness::Round)] {
+        let config = Config::from_json(&format!(r#"{{"corner_roundness":"{written}"}}"#)).unwrap();
+        assert_eq!((config.corner_roundness, config.corner_roundness_unknown), (step, None));
+    }
+    assert_eq!(Config::from_json("{}").unwrap().corner_roundness, Roundness::Default);
+    let config = Config::from_json(r#"{"corner_roundness":"huge","tab_style":"vertical"}"#).unwrap();
+    assert_eq!(config.corner_roundness, Roundness::Default);
+    assert_eq!(config.tab_style, TabStyle::Vertical);
+    assert_eq!(config.corner_roundness_unknown.as_deref(), Some("huge"));
+    assert_eq!(
+        roundness_notice("huge"),
+        "corner_roundness: unknown value \"huge\", using Default (square, subtle, default or round)"
+    );
+    let xml = "<?xml version=\"1.0\"?>\n<boltty version=\"1\">\n  <corner_roundness>huge</corner_roundness>\n  <tab_style>vertical</tab_style>\n</boltty>\n";
+    let (config, _, soft) = crate::config_xml::load_soft(xml).expect("an unknown step never stops the window");
+    assert_eq!((config.corner_roundness, config.tab_style, soft), (Roundness::Default, TabStyle::Vertical, None));
+    assert_eq!(config.corner_roundness_unknown.as_deref(), Some("huge"));
 }
 
 #[cfg(test)]
@@ -808,6 +870,23 @@ impl Config {
                         Some("tools-outside") => PanelOrder::ToolsOutside,
                         _ => return Err("side_panel_order must be \"tabs-outside\" or \"tools-outside\"".into()),
                     };
+                }
+                "corner_roundness" => {
+                    match value.as_str().and_then(Roundness::named) {
+                        Some(step) => {
+                            config.corner_roundness = step;
+                            config.corner_roundness_unknown = None;
+                        }
+                        None => {
+                            let written = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                            // The planted fault `corner-bad-value-is-config-error` treats it like any other bad value.
+                            if crate::faults::planted("corner-bad-value-is-config-error") {
+                                return Err(roundness_notice(&written));
+                            }
+                            config.corner_roundness = Roundness::Default;
+                            config.corner_roundness_unknown = Some(written);
+                        }
+                    }
                 }
                 "side_tab_lines" | "files_tree_lines" => {
                     let (offered, error, slot) = if key == "side_tab_lines" {
@@ -1151,6 +1230,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("status_line", Text("show"), Choices(&["show", "hide"])),
         setting("side_tab_lines", Text("graph"), Choices(&["graph", "quiet", "trace", "cards", "off"])),
         setting("files_tree_lines", Text("graph"), Choices(&["graph", "quiet", "trace", "off"])),
+        setting("corner_roundness", Text("default"), Choices(&["square", "subtle", "default", "round"])),
         SettingDefault { also: &["font_size_pt"], window: true, ..setting("font_size", Whole(16), Range::Number(8.0, 32.0)) },
         SettingDefault { window: true, ..setting("font_family", Text("JetBrains Mono"), Free) },
         setting("font_ligatures", Bool(false), Free),

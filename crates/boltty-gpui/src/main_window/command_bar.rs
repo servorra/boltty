@@ -393,7 +393,7 @@ impl MainWindow {
                     this.update(cx, |this, cx| this.set_access(&pane, !allowed, cx));
                 });
             after.push(
-                chip_face(&self.colors, dim)
+                chip_face(&self.colors, dim, self.kit.record())
                     .gap(px(t::SPACE_8))
                     .child("Agent access")
                     .child(self.kit.build(SCREEN, switch, window, cx))

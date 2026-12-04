@@ -69,6 +69,19 @@ fn logical_of(bounds: Bounds<Pixels>) -> [f32; 4] {
     ]
 }
 
+/// A rounded surface (a popover, a dialog, a card): its corner at the corner step in use, and its `surface` line in
+/// the record.
+pub trait RoundedSurface: Styled + ParentElement + Sized {
+    /// Rounds the element from Default's radius `base` and records it as surface `name`.
+    fn rounded_surface(self, record: &ControlRecord, name: &'static str, base: f32) -> Self {
+        let radius = crate::tokens::radius_now(base);
+        self.rounded(px(crate::tokens::painted(radius, base)))
+            .child(record.surface(name, radius))
+    }
+}
+
+impl<E: Styled + ParentElement> RoundedSurface for E {}
+
 /// [`device_box`] of bounds measured in a frame.
 pub fn device_box_of(bounds: Bounds<Pixels>, scale: f32) -> DeviceBox {
     device_box(logical_of(bounds), scale)
@@ -219,6 +232,22 @@ pub enum Faults {
     OmarchySavedThemeFollows,
     OmarchyWritesState,
     OmarchyRingOnSaved,
+    CornerDefaultNotChecked,
+    CornerLiteral,
+    CornerKindMissed,
+    CornerRecordOnly,
+    CornerDefaultRounds,
+    CornerDefaultOffByOne,
+    CornerScalesDots,
+    CornerScalesTreeLines,
+    CornerNotLive,
+    CornerResetWritesDefault,
+    CornerBadValueIsConfigError,
+    CornerBadSilent,
+    CornerSubtleFloor,
+    CornerLogicalRounding,
+    CornerRingRound,
+    CornerPillScaled,
     PreviewSaves,
     FollowOffForcesDark,
     ColorResetDead,
@@ -231,6 +260,7 @@ pub enum Faults {
     ThemeHoverPreviews,
     ThemeEveryCardStops,
     ThemeFocusRing,
+    ThemeCardFixedRadius,
     ThemeDownOne,
     ThemeNarrowSix,
     ResetCountsPreview,
@@ -808,6 +838,22 @@ impl Faults {
             "omarchy-saved-theme-follows" => Self::OmarchySavedThemeFollows,
             "omarchy-writes-state" => Self::OmarchyWritesState,
             "omarchy-ring-on-saved" => Self::OmarchyRingOnSaved,
+            "corner-default-not-checked" => Self::CornerDefaultNotChecked,
+            "corner-literal" => Self::CornerLiteral,
+            "corner-kind-missed" => Self::CornerKindMissed,
+            "corner-record-only" => Self::CornerRecordOnly,
+            "corner-default-rounds" => Self::CornerDefaultRounds,
+            "corner-default-off-by-one" => Self::CornerDefaultOffByOne,
+            "corner-scales-dots" => Self::CornerScalesDots,
+            "corner-scales-tree-lines" => Self::CornerScalesTreeLines,
+            "corner-not-live" => Self::CornerNotLive,
+            "corner-reset-writes-default" => Self::CornerResetWritesDefault,
+            "corner-bad-value-is-config-error" => Self::CornerBadValueIsConfigError,
+            "corner-bad-silent" => Self::CornerBadSilent,
+            "corner-subtle-floor" => Self::CornerSubtleFloor,
+            "corner-logical-rounding" => Self::CornerLogicalRounding,
+            "corner-ring-round" => Self::CornerRingRound,
+            "corner-pill-scaled" => Self::CornerPillScaled,
             "preview-saves" => Self::PreviewSaves,
             "follow-off-forces-dark" => Self::FollowOffForcesDark,
             "color-reset-dead" => Self::ColorResetDead,
@@ -821,6 +867,7 @@ impl Faults {
             "theme-hover-previews" => Self::ThemeHoverPreviews,
             "theme-every-card-stops" => Self::ThemeEveryCardStops,
             "theme-focus-ring" => Self::ThemeFocusRing,
+            "theme-card-fixed-radius" => Self::ThemeCardFixedRadius,
             "theme-down-one" => Self::ThemeDownOne,
             "theme-narrow-six" => Self::ThemeNarrowSix,
             "reset-counts-preview" => Self::ResetCountsPreview,
@@ -3637,6 +3684,8 @@ pub struct ControlSpec {
     /// For a theme card only: whether its check is the faint one of a saved theme. Written as `saved`, with the
     /// check's box as `check` (`[0,0,0,0]` while there is none).
     pub saved: Option<bool>,
+    /// The corner the control is painted with, logical px; written as `radius`.
+    pub radius: f32,
 }
 
 /// A cursor's name in the record: the CSS cursor value gpui's [`CursorStyle`] corresponds to.
@@ -3668,6 +3717,9 @@ struct Frame {
     controls: Vec<Entry>,
     parts: BTreeMap<(&'static str, u32, Part), DeviceBox>,
     landmarks: BTreeMap<(&'static str, u32), DeviceBox>,
+    /// The rounded surfaces drawn in the frame (popovers, dialogs, cards): their boxes and radii, numbered per name in
+    /// the order they were painted.
+    surfaces: BTreeMap<(&'static str, u32), (DeviceBox, f32)>,
     /// The words a landmark shows, for the landmarks that carry text.
     landmark_texts: BTreeMap<(&'static str, u32), String>,
     /// Further fields a landmark's line carries (the side tabs' rows: tab, sub, mark, state and the rest).
@@ -3680,6 +3732,11 @@ struct Frame {
     screen_fields: BTreeMap<&'static str, serde_json::Map<String, Value>>,
     keyboard: bool,
     scale: f32,
+    /// The frame's changes are written (`flush`); a surface painted after that, such as a tooltip, which gpui paints
+    /// after every deferred element, writes its own line.
+    flushed: bool,
+    /// The surfaces painted after the frame's changes were written.
+    late: BTreeSet<String>,
 }
 
 struct Writer {
@@ -3690,6 +3747,9 @@ struct Writer {
     screens: BTreeSet<&'static str>,
     pressed: Option<Key>,
     frame: Frame,
+    /// The surfaces the last frame painted after its changes were written: this frame's write leaves them be, since
+    /// they may be painted late again; one not painted again is written gone when the next frame begins.
+    late_before: BTreeSet<String>,
 }
 
 /// The record's handle: cheap to clone, and inert when the record is off.
@@ -3732,6 +3792,7 @@ impl ControlRecord {
             screens: BTreeSet::new(),
             pressed: None,
             frame: Frame::default(),
+            late_before: BTreeSet::new(),
         };
         Self(Some(Rc::new(RefCell::new(writer))))
     }
@@ -3750,7 +3811,23 @@ impl ControlRecord {
     /// Called once at the start of every frame the window draws, before its controls are laid out.
     pub fn begin_frame(&self) {
         if let Some(writer) = &self.0 {
-            writer.borrow_mut().frame = Frame::default();
+            let mut writer = writer.borrow_mut();
+            let Writer { frame, late_before, .. } = &mut *writer;
+            let drawn = |key: &String| {
+                frame.late.contains(key)
+                    || frame
+                        .surfaces
+                        .keys()
+                        .any(|(name, index)| format!("surface {name} {index}") == *key)
+            };
+            let gone: Vec<String> = late_before.iter().filter(|key| !drawn(key)).cloned().collect();
+            *late_before = std::mem::take(&mut frame.late);
+            writer.frame = Frame::default();
+            for key in gone {
+                if let Err(error) = writer.write_gone(&key) {
+                    eprintln!("writing the control record: {error}");
+                }
+            }
         }
     }
 
@@ -3893,6 +3970,43 @@ impl ControlRecord {
                     .entry((name, index))
                     .or_default()
                     .insert(field.into(), json!(measured));
+            },
+        )
+        .size_full();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(overlay)
+            .into_any_element()
+    }
+
+    /// A measuring child for a rounded surface (a popover, a dialog, a card): place it inside the surface's own
+    /// element, one without a border (a bordered element measures the box inside its border). Its line gives the
+    /// surface's box and the `radius` it is painted with (logical px, at most half the box's shorter side, as a
+    /// corner is drawn); surfaces of one name are numbered in the order they are painted.
+    pub fn surface(&self, name: &'static str, radius: f32) -> AnyElement {
+        let Some(writer) = self.0.clone() else {
+            return div().into_any_element();
+        };
+        let overlay = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let logical = logical_of(bounds);
+                let measured = device_box(logical, window.scale_factor());
+                let radius = radius.min(logical[2].min(logical[3]) / 2.0);
+                let mut writer = writer.borrow_mut();
+                let surfaces = &mut writer.frame.surfaces;
+                let index = surfaces.keys().filter(|(drawn, _)| *drawn == name).count() as u32;
+                surfaces.insert((name, index), (measured, radius));
+                // Painted after the frame's changes were written: write them again for this one.
+                if writer.frame.flushed {
+                    writer.frame.late.insert(format!("surface {name} {index}"));
+                    if let Err(error) = writer.write_changes() {
+                        eprintln!("writing the control record: {error}");
+                    }
+                }
             },
         )
         .size_full();
@@ -4062,6 +4176,7 @@ impl ControlRecord {
                 if let Err(error) = writer.write_changes() {
                     eprintln!("writing the control record: {error}");
                 }
+                writer.frame.flushed = true;
             },
         ))
         .priority(usize::MAX)
@@ -4178,6 +4293,21 @@ fn opt_box(measured: Option<&DeviceBox>) -> Value {
 }
 
 impl Writer {
+    /// Writes surface `key` ("surface NAME INDEX") gone, with an empty box, unless its last line already says so.
+    fn write_gone(&mut self, key: &str) -> io::Result<()> {
+        let mut words = key.splitn(3, ' ').skip(1);
+        let (Some(name), Some(index)) = (words.next(), words.next().and_then(|n| n.parse::<u32>().ok())) else {
+            return Ok(());
+        };
+        let line = json!({"record": "surface", "name": name, "index": index, "radius": 0.0, "box": [0, 0, 0, 0]});
+        let text = line.to_string();
+        if self.last.get(key) != Some(&text) {
+            self.write_line(&line)?;
+            self.last.insert(key.to_owned(), text);
+        }
+        Ok(())
+    }
+
     fn write_line(&mut self, line: &Value) -> io::Result<()> {
         writeln!(self.out, "{line}")?;
         self.out.flush()
@@ -4208,7 +4338,31 @@ impl Writer {
             .iter()
             .map(|screen| (format!("screen {screen}"), self.screen_line(screen)))
             .collect();
-        for (key, line) in landmarks.into_iter().chain(screens) {
+        // A surface drawn in the last frame and not in this one is written once more with an empty box.
+        let mut surfaces: Vec<(String, Value)> = self
+            .frame
+            .surfaces
+            .iter()
+            .map(|((name, index), (measured, radius))| {
+                let line = json!({"record": "surface", "name": name, "index": index, "radius": radius, "box": measured});
+                (format!("surface {name} {index}"), line)
+            })
+            .collect();
+        for key in self.last.keys().filter(|key| key.starts_with("surface ")) {
+            if surfaces.iter().any(|(drawn, _)| drawn == key) || self.late_before.contains(key) {
+                continue;
+            }
+            let mut words = key.splitn(3, ' ').skip(1);
+            let (Some(name), Some(index)) = (
+                words.next(),
+                words.next().and_then(|n| n.parse::<u32>().ok()),
+            ) else {
+                continue;
+            };
+            let line = json!({"record": "surface", "name": name, "index": index, "radius": 0.0, "box": [0, 0, 0, 0]});
+            surfaces.push((key.clone(), line));
+        }
+        for (key, line) in landmarks.into_iter().chain(surfaces).chain(screens) {
             let text = line.to_string();
             if self.last.get(&key) != Some(&text) {
                 self.write_line(&line)?;
@@ -4234,6 +4388,7 @@ impl Writer {
                     "group": spec.group, "axis": spec.axis, "checked": spec.checked, "primary": spec.primary,
                     "label_box": opt_box(frame.parts.get(&(screen, spec.id, Part::Label))),
                     "icon": opt_box(frame.parts.get(&(screen, spec.id, Part::Icon))),
+                    "radius": spec.radius,
                 });
                 if let Some(text) = &spec.field_text {
                     line["field_text"] = json!(text);
@@ -4417,6 +4572,7 @@ mod tests {
             cursor: "pointer",
             tooltip: None,
             saved: None,
+            radius: 8.0,
         }
     }
 

@@ -36,22 +36,31 @@ use gpui::{
 struct Tip {
     text: SharedString,
     colors: (Color, Color, Color),
+    /// The window's record, for the card's `tooltip` surface line.
+    record: ControlRecord,
 }
 
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (background, foreground, edge) = self.colors;
+        let radius = t::radius(t::RADIUS_SMALL, window.scale_factor());
+        // The surface line measures the borderless wrapper: the card's outer box, border included.
         div()
-            .px(px(t::SPACE_8))
-            .py(px(t::SPACE_4))
-            .rounded(px(t::RADIUS_SMALL))
-            .border(px(t::BORDER_WIDTH))
-            .border_color(paint(edge, 1.0))
-            .bg(paint(background, 1.0))
-            .text_color(paint(foreground, 1.0))
-            .text_size(px(t::TEXT_DESCRIPTION))
-            .font_family(interface_font())
-            .child(self.text.clone())
+            .relative()
+            .child(
+                div()
+                    .px(px(t::SPACE_8))
+                    .py(px(t::SPACE_4))
+                    .rounded(px(t::painted(radius, t::RADIUS_SMALL)))
+                    .border(px(t::BORDER_WIDTH))
+                    .border_color(paint(edge, 1.0))
+                    .bg(paint(background, 1.0))
+                    .text_color(paint(foreground, 1.0))
+                    .text_size(px(t::TEXT_DESCRIPTION))
+                    .font_family(interface_font())
+                    .child(self.text.clone()),
+            )
+            .child(self.record.surface("tooltip", radius))
     }
 }
 
@@ -688,6 +697,9 @@ impl Kit {
                 .card
                 .as_ref()
                 .map(|card| card.mark == theme_card::Mark::Saved),
+            radius: control
+                .kind
+                .corner(control.own_height(), control.width, scale),
         };
         let mut control = control;
         let field_content = Inside {
@@ -774,6 +786,7 @@ impl Kit {
         let kind = control.kind;
         let height = control.own_height();
         let hair = t::hairline(scale);
+        let corner = t::painted(kind.corner(height, control.width, scale), kind.radius());
         let mut body = div()
             .id(ElementId::NamedInteger(
                 SharedString::from(screen),
@@ -784,7 +797,7 @@ impl Kit {
             .flex_none()
             .items_center()
             .h(px(height))
-            .rounded(px(kind.radius()));
+            .rounded(px(corner));
         // A control without a width of its own is at least the smallest hit size wide; one given a narrower width
         // (the block toolbar's 22 px buttons) is drawn at it, in a hit area of the smallest hit size (see `build`).
         if control.width.is_none() {
@@ -838,7 +851,7 @@ impl Kit {
         };
         body = body.border(px(width)).border_color(paint(edge, 1.0));
         if state == State::Focus {
-            body = body.child(focus_ring(kind, scale, width, colors));
+            body = body.child(focus_ring(corner, scale, width, colors));
         }
         if kind == Kind::Tab {
             body = body.max_w(px(t::TAB_MAX_WIDTH));
@@ -861,6 +874,7 @@ impl Kit {
     ) -> gpui::Stateful<gpui::Div> {
         let colors = &self.colors;
         let kind = control.kind;
+        let corner = kind.corner(control.own_height(), control.width, scale);
         let mut body = div()
             .id(ElementId::NamedInteger(
                 SharedString::from(screen),
@@ -872,10 +886,15 @@ impl Kit {
             .flex_none()
             .w(px(control.width.unwrap_or(t::THEME_CARD_WIDTH)))
             .p(px(t::THEME_CARD_PADDING))
-            .rounded(px(kind.radius()));
+            // The planted `theme-card-fixed-radius` paints the body at Default's radius at every step.
+            .rounded(px(if self.record.faults().is("theme-card-fixed-radius") {
+                kind.radius()
+            } else {
+                t::painted(corner, kind.radius())
+            }));
         // The planted fault rings the focused card as any other control, with no plate.
         if state == State::Focus && self.record.faults().is("theme-focus-ring") {
-            body = body.child(focus_ring(kind, scale, 0.0, colors));
+            body = body.child(focus_ring(corner, scale, 0.0, colors));
         } else if let Some(fill) = fill(kind, state, control.primary, control.checked, colors) {
             body = body.bg(paint(fill, 1.0));
         }
@@ -962,10 +981,12 @@ impl Kit {
                 self.colors.foreground,
                 self.colors.border,
             );
+            let record = self.record.clone();
             body = body.tooltip(move |_, cx| {
                 cx.new(|_| Tip {
                     text: text.clone(),
                     colors,
+                    record: record.clone(),
                 })
                 .into()
             });
@@ -1264,7 +1285,7 @@ impl Kit {
                         .absolute()
                         .right(px(t::SPACE_4))
                         .top(px((height - t::ICON_BUTTON_INLINE_SIZE) / 2.0))
-                        .rounded(px(t::RADIUS_SMALL))
+                        .rounded(px(t::radius(t::RADIUS_SMALL, scale)))
                         .bg(paint(colors.card, 1.0))
                         .child(trailing),
                 );
@@ -1342,15 +1363,18 @@ impl Kit {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        let radius = t::radius_in(t::RADIUS_MEDIUM, window.scale_factor(), t::TAB_HEIGHT);
         let mut pill = div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(t::SPACE_2))
             .h(px(t::TAB_HEIGHT))
             .p(px(t::SPACE_2))
-            .rounded(px(t::RADIUS_MEDIUM))
-            .bg(paint(self.colors.muted, t::SWITCHER_FILL_OPACITY));
+            .rounded(px(radius))
+            .bg(paint(self.colors.muted, t::SWITCHER_FILL_OPACITY))
+            .child(self.record.surface("switcher", radius));
         for (index, (id, label)) in switcher.segments.iter().enumerate() {
             let choose = Rc::clone(&switcher.choose);
             let mut segment = Control::new(Kind::Segment, *id, (*label).to_owned());
@@ -1370,7 +1394,7 @@ impl Kit {
 /// The keyboard focus ring: `FOCUS_RING_WIDTH` outside the control, rounded to whole device pixels, in the ring
 /// colour at `FOCUS_RING_OPACITY`. It is drawn around the box, so the fill inside stays the state's own. An absolute
 /// child is placed from inside the control's own edge (`edge` wide), so the ring reaches out past that edge too.
-fn focus_ring(kind: Kind, scale: f32, edge: f32, colors: &Colors) -> AnyElement {
+fn focus_ring(corner: f32, scale: f32, edge: f32, colors: &Colors) -> AnyElement {
     let ring = ring_width(scale);
     let out = px(-(ring + edge));
     div()
@@ -1379,7 +1403,7 @@ fn focus_ring(kind: Kind, scale: f32, edge: f32, colors: &Colors) -> AnyElement 
         .left(out)
         .right(out)
         .bottom(out)
-        .rounded(px(kind.radius() + ring))
+        .rounded(px(t::ring_radius(corner, ring)))
         .border(px(ring))
         .border_color(paint(colors.ring, t::FOCUS_RING_OPACITY))
         .into_any_element()
@@ -1406,7 +1430,7 @@ fn switch_knob(on: bool, scale: f32, colors: &Colors) -> AnyElement {
             div()
                 .flex_none()
                 .size(px(knob))
-                .rounded(px(knob / 2.0))
+                .rounded(px(t::pill(knob, scale)))
                 .bg(paint(ink, 1.0)),
         )
         .into_any_element()
@@ -1435,7 +1459,7 @@ fn slider_knob(value: Option<[f64; 3]>, scale: f32, colors: &Colors) -> AnyEleme
                 .left(px(left))
                 .top(px(t::SPACE_2 - t::hairline(scale)))
                 .size(px(knob))
-                .rounded(px(knob / 2.0))
+                .rounded(px(t::pill(knob, scale)))
                 .bg(paint(colors.foreground, 1.0)),
         )
         .into_any_element()

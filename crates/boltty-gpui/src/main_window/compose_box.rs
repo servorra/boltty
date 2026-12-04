@@ -17,6 +17,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::{MainWindow, SCREEN};
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
@@ -173,6 +174,12 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let record = self.kit.record();
+        // The planted fault `corner-literal` keeps the box at Default's radius whatever the step.
+        let box_radius = if record.faults().is("corner-literal") {
+            t::RADIUS_LARGE
+        } else {
+            t::radius(t::RADIUS_LARGE, window.scale_factor())
+        };
         let pane = self.panes.get(id)?.0.clone();
         let Some(shown) = pane.update(cx, |pane, _| pane.compose_shown(window)) else {
             record.landmark_absent("compose-box", index);
@@ -199,8 +206,8 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(t::SPACE_8))
-            .pl(px(12.0))
-            .pr(px(4.0))
+            .pl(px(t::COMPOSE_BAR_PAD_LEFT))
+            .pr(px(t::COMPOSE_HEAD_PAD_RIGHT))
             .font_family(interface_font())
             .text_size(px(t::TEXT_UI))
             .whitespace_nowrap()
@@ -238,8 +245,8 @@ impl MainWindow {
                 .flex()
                 .items_center()
                 .gap(px(t::SPACE_8))
-                .pl(px(12.0))
-                .pr(px(6.0))
+                .pl(px(t::COMPOSE_BAR_PAD_LEFT))
+                .pr(px(t::COMPOSE_BAR_PAD_RIGHT))
                 .border_t(px(hair))
                 .border_color(paint(self.colors.border, 1.0))
                 .font_family(interface_font())
@@ -303,8 +310,8 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(t::SPACE_8))
-            .pl(px(12.0))
-            .pr(px(6.0))
+            .pl(px(t::COMPOSE_BAR_PAD_LEFT))
+            .pr(px(t::COMPOSE_BAR_PAD_RIGHT))
             .border_t(px(hair))
             .border_color(paint(self.colors.border, 1.0))
             .font_family(interface_font())
@@ -380,10 +387,10 @@ impl MainWindow {
         let start_move = Rc::clone(&start);
         let grip = div()
             .absolute()
-            .top(px(-4.0))
+            .top(px(-t::COMPOSE_GRIP_HEIGHT / 2.0))
             .left_0()
             .right_0()
-            .h(px(8.0))
+            .h(px(t::COMPOSE_GRIP_HEIGHT))
             .cursor(CursorStyle::ResizeUpDown)
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                 start.set(Some((f32::from(event.position.y), rows_now)));
@@ -417,7 +424,8 @@ impl MainWindow {
             .mb(px(crate::pane::compose::MARGIN))
             .border_1()
             .border_color(paint(ring, 1.0))
-            .rounded(px(10.0))
+            .rounded(px(t::painted(box_radius, t::RADIUS_LARGE)))
+            .child(self.kit.record().surface("compose-box", box_radius))
             .bg(paint(self.colors.background, 1.0))
             .text_color(paint(self.colors.foreground, 1.0))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -480,7 +488,7 @@ impl MainWindow {
         let mut field = div()
             .flex_none()
             .w(px(FIND_WIDTH))
-            .h(px(24.0))
+            .h(px(t::COMPOSE_FIND_HEIGHT))
             .flex()
             .items_center()
             .gap(px(t::SPACE_4))
@@ -490,7 +498,7 @@ impl MainWindow {
                 if keyboard { colors.ring } else { colors.input },
                 1.0,
             ))
-            .rounded(px(6.0));
+            .rounded_surface(self.kit.record(), "compose-find", t::RADIUS_SMALL);
         field = if find.query.is_empty() {
             field.children(caret).child(query)
         } else {
@@ -635,8 +643,8 @@ impl MainWindow {
                             .absolute()
                             .left_0()
                             .right_0()
-                            .bottom(px(1.0))
-                            .h(px(2.0))
+                            .bottom(px(t::SPELL_MARK_LIFT))
+                            .h(px(t::SPELL_MARK_HEIGHT))
                             .bg(squiggle),
                     )
                     .child(record.landmark_with_fields(
@@ -655,7 +663,7 @@ impl MainWindow {
                     .absolute()
                     .top(px(row as f32 * line + 2.0))
                     .left(px(col as f32 * cell_width))
-                    .w(px(2.0))
+                    .w(px(t::COMPOSE_CARET_WIDTH))
                     .h(px(line - 4.0))
                     .bg(paint(self.colors.foreground, 1.0)),
             );
@@ -693,11 +701,11 @@ impl MainWindow {
             .left(px(
                 crate::pane::compose::BODY_PAD_X + col as f32 * cell_width
             ))
-            .w(px(220.0))
-            .p(px(4.0))
+            .w(px(t::COMPOSE_SPELL_MENU_WIDTH))
+            .p(px(t::POPOVER_PADDING))
             .flex()
             .flex_col()
-            .rounded(px(10.0))
+            .rounded_surface(self.kit.record(), "compose-spell", t::RADIUS_LARGE)
             .border_1()
             .border_color(paint(self.colors.border, 1.0))
             .bg(paint(self.colors.card, 1.0))

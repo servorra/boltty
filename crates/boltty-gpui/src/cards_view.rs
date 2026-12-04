@@ -237,7 +237,8 @@ pub fn cards_layers(
                 *slot = slot.min(left - t::CARD_DURATION_GAP * s);
             }
         }
-        let radius = px(t::CARD_RADIUS);
+        let card_radius = t::radius(t::CARD_RADIUS, s);
+        let radius = px(t::painted(card_radius, t::CARD_RADIUS));
         // The header band under the text: rounded at the top like the frame, square where the rows go on.
         under = under.child(
             at(parts.header)
@@ -256,23 +257,28 @@ pub fn cards_layers(
                 .size_full()
                 .rounded(radius)
                 .border(px(t::hairline(s)))
-                .border_color(edge),
+                .border_color(edge)
+                .child(look.record.surface("block-card", card_radius)),
         );
         let mut exit_box = None;
         if let Some(badge) = parts.badge {
+            let badge_radius = t::radius_in(t::CARD_BADGE_RADIUS, s, t::CARD_BADGE_HEIGHT);
             let tone = if text.failed { colors.err } else { colors.ok };
             let mark = if text.failed {
                 Icon::Close
             } else {
                 Icon::Check
             };
+            // The surface line measures the borderless wrapper: the badge's outer box, border included.
             over = over.child(
-                at(badge)
+                at(badge).child(look.record.surface("block-badge", badge_radius)).child(
+                div()
+                    .size_full()
                     .flex()
                     .items_center()
                     .justify_center()
                     .gap(px(t::CARD_BADGE_ICON_GAP))
-                    .rounded(px(t::CARD_BADGE_RADIUS))
+                    .rounded(px(t::painted(badge_radius, t::CARD_BADGE_RADIUS)))
                     .border(px(t::hairline(s)))
                     .border_color(paint(tone, t::CARD_BADGE_BORDER))
                     .bg(paint(tone, t::CARD_BADGE_FILL))
@@ -290,6 +296,7 @@ pub fn cards_layers(
                             .text_color(paint(tone, 1.0)),
                     )
                     .child(text.code.clone()),
+                ),
             );
             exit_box = Some(badge);
         }

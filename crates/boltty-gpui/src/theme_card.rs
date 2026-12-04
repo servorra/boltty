@@ -4,7 +4,7 @@
 
 use boltty_state::themes::{Color, Colors};
 use gpui::{
-    AnyElement, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
+    AnyElement, Div, FontWeight, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
     linear_color_stop, linear_gradient, px, relative, svg,
 };
 
@@ -83,7 +83,7 @@ pub fn draw(
             .left(px(-reach))
             .w(px(t::THEME_PREVIEW_WIDTH + 2.0 * reach))
             .h(px(t::THEME_PREVIEW_HEIGHT + 2.0 * reach))
-            .rounded(px(t::THEME_PREVIEW_RADIUS + reach))
+            .rounded(px(t::ring_radius(preview_radius(scale), reach)))
             .border(px(t::THEME_RING_WIDTH))
             .border_color(paint(colors.ring, 1.0))
     });
@@ -95,7 +95,7 @@ pub fn draw(
     let picture = div()
         .relative()
         .flex_none()
-        .child(preview(&miniature, edge, scale))
+        .child(preview(&miniature, edge, scale, record))
         .children(ring);
 
     // The name has the room the check leaves, as a width of its own: a long name's height is then measured with
@@ -146,42 +146,121 @@ pub fn draw(
         .into_any_element()
 }
 
-/// The miniature itself: the sidebar strip, then text bars on the background.
-fn preview(miniature: &Miniature, edge: Color, scale: f32) -> AnyElement {
-    let hair = t::hairline(scale);
-    // The inside and the strip round their own corners to the edge's inside curve: a box clips to a rectangle,
-    // not to its corners.
-    let corner = px(t::THEME_PREVIEW_RADIUS - hair);
+/// The miniature's corner at the corner step in use, as a card's (Default's is `THEME_PREVIEW_RADIUS`), before the
+/// planted `corner-record-only` keeps the paint at Default's.
+fn preview_corner(scale: f32) -> f32 {
+    t::radius_in(t::THEME_PREVIEW_RADIUS, scale, t::THEME_PREVIEW_HEIGHT)
+}
+
+/// The miniature's corner as painted.
+fn preview_radius(scale: f32) -> f32 {
+    t::painted(preview_corner(scale), t::THEME_PREVIEW_RADIUS)
+}
+
+/// The strip rounding its own corners: one colour, or a gradient piece per pair of colours, the first and last
+/// piece rounded at the miniature's left corners.
+fn own_corner_strip(colours: &[Color], corner: Pixels) -> Div {
     let mut strip = div()
         .flex()
         .flex_col()
         .flex_none()
         .h_full()
         .w(px(t::THEME_STRIP_WIDTH));
-    if let [only] = miniature.strip.as_slice() {
-        strip = strip
+    if let [only] = colours {
+        return strip
             .rounded_tl(corner)
             .rounded_bl(corner)
             .bg(paint(*only, 1.0));
-    } else {
-        // gpui's gradients have two stops, so a longer one is drawn as one piece for each pair.
-        let pieces = miniature.strip.len().saturating_sub(1);
-        for (place, pair) in miniature.strip.windows(2).enumerate() {
-            let mut piece = div().w_full().flex_1().bg(linear_gradient(
-                180.0,
-                linear_color_stop(paint(pair[0], 1.0), 0.0),
-                linear_color_stop(paint(pair[1], 1.0), 1.0),
-            ));
-            if place == 0 {
-                piece = piece.rounded_tl(corner);
-            }
-            if place + 1 == pieces {
-                piece = piece.rounded_bl(corner);
-            }
-            strip = strip.child(piece);
-        }
     }
+    // gpui's gradients have two stops, so a longer one is drawn as one piece for each pair.
+    let pieces = colours.len().saturating_sub(1);
+    for (place, pair) in colours.windows(2).enumerate() {
+        let mut piece = div().w_full().flex_1().bg(gradient(pair));
+        if place == 0 {
+            piece = piece.rounded_tl(corner);
+        }
+        if place + 1 == pieces {
+            piece = piece.rounded_bl(corner);
+        }
+        strip = strip.child(piece);
+    }
+    strip
+}
 
+/// The strip for a corner larger than half its width or its end pieces: at least two corners wide, its first and
+/// last colours in rounded caps two corners high behind the square gradient pieces between them.
+fn layered_strip(colours: &[Color], corner: Pixels) -> Div {
+    let width = px(t::THEME_STRIP_WIDTH).max(corner * 2.0);
+    let layer = || div().absolute().left_0().w(width);
+    let (Some(first), Some(last)) = (colours.first(), colours.last()) else {
+        return div();
+    };
+    let mut strip = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(width)
+        .child(
+            layer()
+                .top_0()
+                .h(corner * 2.0)
+                .rounded_tl(corner)
+                .bg(paint(*first, 1.0)),
+        )
+        .child(
+            layer()
+                .bottom_0()
+                .h(corner * 2.0)
+                .rounded_bl(corner)
+                .bg(paint(*last, 1.0)),
+        );
+    if colours.len() > 1 {
+        let pieces = colours
+            .windows(2)
+            .map(|pair| div().w_full().flex_1().bg(gradient(pair)));
+        strip = strip.child(
+            layer()
+                .top(corner)
+                .bottom(corner)
+                .flex()
+                .flex_col()
+                .children(pieces),
+        );
+    } else {
+        strip = strip.child(layer().top(corner).bottom(corner).bg(paint(*first, 1.0)));
+    }
+    strip
+}
+
+/// One gradient piece of the strip, from the first colour of `pair` at the top to the second at the bottom.
+fn gradient(pair: &[Color]) -> gpui::Background {
+    linear_gradient(
+        180.0,
+        linear_color_stop(paint(pair[0], 1.0), 0.0),
+        linear_color_stop(paint(pair[1], 1.0), 1.0),
+    )
+}
+
+/// The miniature itself: the sidebar strip, then text bars on the background.
+fn preview(miniature: &Miniature, edge: Color, scale: f32, record: &ControlRecord) -> AnyElement {
+    let hair = t::hairline(scale);
+    // The inside and the strip round their own corners to the edge's inside curve: a box clips to a rectangle,
+    // not to its corners.
+    let outer = preview_radius(scale);
+    let corner = px((outer - hair).max(0.0));
+    // gpui clamps a corner to half its element's shorter side. While the strip and its end pieces hold the corner
+    // whole they round their own corners; at a rounder step the strip is drawn wide enough for its corner, under the
+    // text's ground, with its end colours in caps one corner high.
+    let pieces = miniature.strip.len().saturating_sub(1).max(1);
+    let inside_height = t::THEME_PREVIEW_HEIGHT - 2.0 * hair;
+    let end_height = inside_height / pieces as f32;
+    let layered = 2.0 * f32::from(corner) > t::THEME_STRIP_WIDTH.min(end_height);
+    let strip = if layered {
+        layered_strip(&miniature.strip, corner)
+    } else {
+        own_corner_strip(&miniature.strip, corner)
+    };
     let bar = |colour: Color, share: f32| -> Div {
         div()
             .flex_none()
@@ -220,20 +299,42 @@ fn preview(miniature: &Miniature, edge: Color, scale: f32) -> AnyElement {
 
     // The edge lies over the window's own ground, not over the miniature: its colours are the window's and half
     // clear, so over another theme's background (a light window's edge on a dark theme) they would not show.
-    let inside = div()
-        .flex()
-        .size_full()
-        .rounded(corner)
-        .bg(paint(miniature.background, 1.0))
-        .child(strip)
-        .child(text);
+    let inside = if layered {
+        // The text's ground starts where the strip shows its edge and covers the rest of the wider strip.
+        div().relative().size_full().child(strip).child(
+            text.absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .left(px(t::THEME_STRIP_WIDTH))
+                .rounded_tr(corner)
+                .rounded_br(corner)
+                .bg(paint(miniature.background, 1.0)),
+        )
+    } else {
+        div()
+            .flex()
+            .size_full()
+            .rounded(corner)
+            .bg(paint(miniature.background, 1.0))
+            .child(strip)
+            .child(text)
+    };
+    // The surface line measures a borderless wrapper: the miniature's outer box, its edge included.
     div()
-        .flex()
+        .relative()
+        .flex_none()
         .w(px(t::THEME_PREVIEW_WIDTH))
         .h(px(t::THEME_PREVIEW_HEIGHT))
-        .rounded(px(t::THEME_PREVIEW_RADIUS))
-        .border(px(hair))
-        .border_color(paint(edge, 1.0))
-        .child(inside)
+        .child(
+            div()
+                .flex()
+                .size_full()
+                .rounded(px(outer))
+                .border(px(hair))
+                .border_color(paint(edge, 1.0))
+                .child(inside),
+        )
+        .child(record.surface("theme-preview", preview_corner(scale)))
         .into_any_element()
 }

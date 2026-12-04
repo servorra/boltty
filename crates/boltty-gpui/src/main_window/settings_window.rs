@@ -482,6 +482,10 @@ impl MainWindow {
         if after.animations != before.animations {
             self.kit.set_motion(after.animations);
         }
+        // The planted fault `corner-not-live` keeps the corners the window started with.
+        if !faults.is("corner-not-live") {
+            self.apply_corners(after);
+        }
         // The colours: a theme chosen, a colour token changed, a terminal colour scheme chosen. The planted faults
         // leave the window's colours as they were for a theme choice or a scheme.
         let faults = self.kit.record().faults();
@@ -580,6 +584,32 @@ impl MainWindow {
                 "ansi": palette.ansi.iter().map(|rgb| hex(*rgb)).collect::<Vec<_>>(),
             },
         }));
+    }
+
+    /// The corner step every frame draws at, from the settings; a value that is none of the four draws Default and
+    /// is named in the notice (and on the error output) once.
+    pub(super) fn apply_corners(&mut self, config: &Config) {
+        let faults = self.kit.record().faults();
+        crate::tokens::set_corners(crate::tokens::Corners {
+            step: config.corner_roundness,
+            faults,
+        });
+        // The planted fault `corner-bad-silent` says nothing about an unknown value.
+        let now = config
+            .corner_roundness_unknown
+            .as_deref()
+            .filter(|_| !faults.is("corner-bad-silent"))
+            .map(boltty_state::config::roundness_notice);
+        if now == self.corners_notice {
+            return;
+        }
+        let before = std::mem::replace(&mut self.corners_notice, now.clone());
+        if let Some(sentence) = &now {
+            eprintln!("boltty: {sentence}");
+            self.notice = now;
+        } else if self.notice == before {
+            self.notice = None;
+        }
     }
 
     /// The notice about Omarchy's theme: a new sentence shows (and goes to the error output once); none takes the

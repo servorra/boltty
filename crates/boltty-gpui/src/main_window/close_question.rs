@@ -27,6 +27,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::{MainWindow, SCREEN, chord_of, close_guard::Route};
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
@@ -984,7 +985,7 @@ impl MainWindow {
             .bg(paint(colors.card, 1.0))
             .border_1()
             .border_color(paint(colors.border, 1.0))
-            .rounded(px(t::RADIUS_LARGE))
+            .rounded_surface(self.kit.record(), "close-question", t::RADIUS_LARGE)
             .font_family(interface_font())
             .text_size(px(t::TEXT_UI))
             .text_color(paint(colors.foreground, 1.0))

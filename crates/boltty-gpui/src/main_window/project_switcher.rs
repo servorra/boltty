@@ -257,9 +257,11 @@ impl MainWindow {
             fields.insert("tabs".into(), json!(tabs));
             fields.insert("needs_you".into(), json!(section.needs_you));
             fields.insert("detail".into(), json!(detail));
+            let row_radius = t::radius(t::RADIUS_ROW, window.scale_factor());
             let mut row = div()
                 .relative()
-                .rounded(px(t::RADIUS_ROW))
+                .rounded(px(t::painted(row_radius, t::RADIUS_ROW)))
+                .child(self.kit.record().surface("project-switcher", row_radius))
                 .child(self.kit.build(SCREEN_NAME, control, window, cx))
                 .child(record.landmark_with_fields("project-switcher-row", index as u32, fields));
             if selected == Some(index) {

@@ -135,8 +135,10 @@ impl MainWindow {
                 .on_click(move |window, cx| {
                     this.update(cx, |this, cx| this.pick_model(index, window, cx));
                 });
+            let row_radius = t::radius(t::RADIUS_ROW, window.scale_factor());
             let mut row = div()
-                .rounded(px(t::RADIUS_ROW))
+                .rounded(px(t::painted(row_radius, t::RADIUS_ROW)))
+                .child(self.kit.record().surface("model-menu", row_radius))
                 .child(self.kit.build(SCREEN, control, window, cx));
             if selected == Some(index) {
                 row = row.bg(paint(self.colors.accent, 1.0));

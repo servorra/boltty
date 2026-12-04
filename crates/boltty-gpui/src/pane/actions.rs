@@ -20,6 +20,7 @@ use gpui::{
 use serde_json::json;
 
 use super::{PaneEvent, TerminalPane};
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind},
@@ -191,7 +192,7 @@ impl TerminalPane {
             .top(px(top))
             .w(px(width))
             .h(px(height))
-            .rounded(px(t::RADIUS_MEDIUM))
+            .rounded_surface(&self.record, "block-actions", t::RADIUS_MEDIUM)
             .bg(paint(self.colors.card, 1.0))
             .shadow(vec![gpui::BoxShadow {
                 color: paint(shadow.color(), 1.0).into(),
@@ -242,7 +243,7 @@ impl TerminalPane {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(t::RADIUS_MEDIUM))
+                    .rounded(px(t::painted_now(t::RADIUS_MEDIUM)))
                     .border(px(t::hairline(s)))
                     .border_color(paint(self.colors.border, 1.0)),
             )

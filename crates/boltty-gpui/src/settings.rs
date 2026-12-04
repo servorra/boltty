@@ -35,9 +35,10 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
-    control_record::Faults,
+    control_record::{ControlRecord, Faults},
     controls::{Control, Group, Kind, Kit, interface_font},
     icons::Icon,
     theme_card::{Face, Mark},
@@ -1204,6 +1205,10 @@ impl SettingsWindow {
         if self.faults.reset_keeps_value() {
             return Some(vec![(row.key, row.value())]);
         }
+        // The planted fault `corner-reset-writes-default` writes the default's value instead of taking the key out.
+        if row.key == "corner_roundness" && self.faults.is("corner-reset-writes-default") {
+            return Some(vec![(row.key, Some(json!("default")))]);
+        }
         match (&row.own_reset, setting) {
             (Some(_), _) if self.faults.row_reset_whole_list() => {
                 Some(vec![("language_servers", None)])
@@ -1234,6 +1239,14 @@ impl SettingsWindow {
                     lines.push((row.label.to_string(), row.value_text(), shown));
                 }
                 for change in reset_changes(setting) {
+                    // The planted fault `corner-reset-writes-default` writes the default's value here too.
+                    let change = if change.0 == "corner_roundness"
+                        && self.faults.is("corner-reset-writes-default")
+                    {
+                        (change.0, Some(json!("default")))
+                    } else {
+                        change
+                    };
                     add(change, &mut changes);
                 }
             } else if row.user_data && !row.key.is_empty() && self.faults.page_reset_clears_models()
@@ -2123,7 +2136,7 @@ impl SettingsWindow {
             .overflow_hidden()
             .track_focus(&self.focus)
             .occlude()
-            .rounded(px(t::SETTINGS_PANEL_RADIUS))
+            .rounded_surface(kit.record(), "settings-panel", t::SETTINGS_PANEL_RADIUS)
             .border(px(hair))
             .border_color(paint(colors.border, 1.0))
             .bg(paint(colors.background, 1.0))
@@ -2191,7 +2204,8 @@ impl SettingsWindow {
         if self.faults.settings_corners_square() {
             0.0
         } else {
-            t::SETTINGS_PANEL_RADIUS - hair
+            // The panel's own corner at the corner step in use, inside its hairline.
+            (t::painted_now(t::SETTINGS_PANEL_RADIUS) - hair).max(0.0)
         }
     }
 
@@ -2689,7 +2703,7 @@ impl SettingsWindow {
                     .gap(px(t::SPACE_2))
                     .h(px(t::SETTINGS_TAB_PILL_HEIGHT))
                     .p(px(t::SPACE_2))
-                    .rounded(px(t::SETTINGS_PILL_RADIUS))
+                    .rounded_surface(kit.record(), "settings-pill", t::SETTINGS_PILL_RADIUS)
                     .bg(paint(colors.muted, t::SWITCHER_FILL_OPACITY));
                 let group = Group::horizontal(row_group(row.key));
                 // A locked row's segments are drawn disabled and take no click (General's "On the same side" while
@@ -2760,7 +2774,10 @@ impl SettingsWindow {
                     .flex_none()
                     .items_center()
                     .gap(px(t::SPACE_8))
-                    .children(row.swatch.map(|colour| swatch(colour, colors)))
+                    .children(
+                        row.swatch
+                            .map(|colour| swatch(colour, colors, kit.record())),
+                    )
                     .child(field);
                 if let Some(changes) = row.reset.clone() {
                     let host = Rc::clone(host);
@@ -2799,7 +2816,7 @@ impl SettingsWindow {
                             host(Request::Choose(index, place), window, cx);
                         });
                     if let Some(colour) = item.swatch {
-                        entry = entry.leading(swatch(colour, colors));
+                        entry = entry.leading(swatch(colour, colors, kit.record()));
                     }
                     list = list.child(kit.build(SCREEN, entry, window, cx));
                 }
@@ -3032,14 +3049,22 @@ impl SettingsWindow {
 }
 
 /// A colour shown as a small square with the border colour round it: a token's value, a scheme's background.
-fn swatch(colour: [u8; 4], colors: &Colors) -> AnyElement {
+fn swatch(colour: [u8; 4], colors: &Colors, record: &ControlRecord) -> AnyElement {
+    let radius = t::radius_in(t::RADIUS_SMALL, t::scale_now(), t::SETTINGS_SWATCH);
+    // The surface line measures the borderless wrapper: the swatch's outer box, border included.
     div()
         .flex_none()
+        .relative()
         .size(px(t::SETTINGS_SWATCH))
-        .rounded(px(t::RADIUS_SMALL))
-        .border_1()
-        .border_color(paint(colors.border, 1.0))
-        .bg(paint(colour, 1.0))
+        .child(record.surface("swatch", radius))
+        .child(
+            div()
+                .size_full()
+                .rounded(px(t::painted(radius, t::RADIUS_SMALL)))
+                .border_1()
+                .border_color(paint(colors.border, 1.0))
+                .bg(paint(colour, 1.0)),
+        )
         .into_any_element()
 }
 

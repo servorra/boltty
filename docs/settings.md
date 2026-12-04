@@ -39,8 +39,8 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   disabled while the panels sit on different sides), **Group by project** On | Off (`tab_groups` `project` or
   `none`) and **Change counts** On | Off (`change_counts`: the lines changed in a folder's git work tree, on the side
   tabs and in the input). Each takes effect at once.
-- **Appearance:** the groups **Panels**, **Theme**, **Text**, **Window** and last **Window colours** (the
-  longest group).
+- **Appearance:** the groups **Panels**, **Text**, **Window**, then **Theme**, **Corners** and last **Window colours**
+  (the longest group).
   - Panels: **Tools panel** On | Off with the tool chips
     Files, Changes, Recent and Agents (`tools_panel`, `tools`), **Command input** Editor | Classic (`command_input`; Classic gives the pane its rows back and the shell its own prompt at its next prompt),
     and **Status line** Show | Hide (`status_line`). A click saves at
@@ -57,6 +57,11 @@ view below the title bar. A thin thumb at the right of a long page shows how far
     **Down** by one row, **Home** and **End** to the first and last, and each previews its theme in the window behind
     Settings without saving. **Enter** saves the previewed theme; **Escape** puts the saved one back (a second Escape
     closes Settings). A click on a card saves it.
+  - Corners: **Corner roundness** Square | Subtle | Default | Round (`corner_roundness`, Default checked when the
+    file has no key). It scales the corners of buttons, fields, tabs, chips, menus, popovers, dialogs, cards and
+    the compose box: Square draws them square, Subtle at half, Round at one and a half times Default's radius, on
+    whole device pixels. Switches and sliders stay pills, and terminal cells, lines, dots and the window frame never
+    change. Reset to default and Reset page to defaults take the key out.
   - Text: **Font size** (`font_size`, pixels), **Terminal font** (type a family, or pick one of the
     installed monospace families from the menu beside it), **Interface font**, **Cell width** and
     **Line height** (1 to 2). Window: **Opacity** (its value, 0.5 to 1, and a slider across the page under it).
