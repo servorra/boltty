@@ -1,0 +1,11 @@
+{
+  "columns": 96,
+  "rows": 28,
+  "theme": "dark",
+  "font_size": 15.0,
+  "restore_layout": false,
+  "tools_panel": "off",
+  "colors": {
+    "accent": "#B8327A"
+  }
+}

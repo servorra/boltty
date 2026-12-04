@@ -58,8 +58,8 @@ Interface fixed by this gate.
                 animations), Notify after (field, notify_after_seconds),
                 Columns (field, columns), Rows (field, rows)
     Appearance  Follow the system On | Off and the theme lists of the Q1 gate (theme, theme_dark, theme_light), the
-                Layout group of the Q1 gate (segments Horizontal | Vertical, Tools panel On | Off, chips Files Recent
-                Agents, Editor | Classic, Quiet | Cards, Show | Hide), Font size (field, font_size), Terminal font
+                Layout group of the Q1 gate (segments Horizontal | Vertical, Tools panel On | Off, chips Files Changes
+                Recent Agents, Editor | Classic, Quiet | Cards, Show | Hide), Font size (field, font_size), Terminal font
                 (field, font_family), Interface font (field, ui_font_family), Cell width (field, cell_width_scale),
                 Line height (field, cell_height_scale), Opacity (field, opacity), Window colours (one swatch per
                 colour token, colors)
@@ -124,16 +124,18 @@ Expected results, fixed before the work.
      Appearance  Follow the system On: theme "system"; "Mocha" in the dark list: theme_dark "catppuccin-mocha" and the
                title bar pixel (900,4) changes (by > 6 in a channel); "Paper" in the light list: theme_light
                "paper-light"; Follow Off: theme "dark" (no desktop style under GSETTINGS_BACKEND=memory: dark [D]).
-               Vertical: tab_style "vertical", >= 10 fewer columns [Q1]; Tools panel Off: tools_panel "off", >= 10
-               more columns; chip Recent: tools ["files","agents"]; Classic: command_input "classic"; Cards:
+               Vertical (boltty-gpui: General's Tabs, Side): tab_style "vertical", >= 10 fewer columns [Q1]; Tools panel Off: tools_panel "off", >= 10
+               more columns; chip Recent: tools ["files","changes","agents"]; Classic: command_input "classic"; Cards:
                block_style "cards"; Hide: status_line "hide", >= 1 more row. Font size 15 -> 18: font_size 18,
                columns at most 0.9 x before; Terminal font -> "Geist Mono" [F]: font_family, the strip
                y 40..140 of the pane (above Settings) changes; Interface font -> "Inter" [F]: ui_font_family,
-               the nav column's pixels change; Cell width 1 -> 1.2: at most 0.9 x the columns; Line height 1.25 -> 1.5
-               (R1 2026-11-14 made 1.25 the default):
-               at most 0.9 x the rows; Window colours: the accent swatch (#b8327a) set to #3a7bd5 gives colors
-               {accent #3a7bd5, err #d2462c} and a #3a7bd5 swatch on screen; Reset on the err swatch's row gives
-               colors {accent #3a7bd5}; Opacity 1 -> 0.85 (last, so no pixel check above sees the alpha).
+               the nav column's pixels change; Cell width 1 -> 1.2: at most 0.9 x the columns; Line height -> 1.5 from
+               the default (1.25, R1 2026-11-14; boltty-gpui 1.2): at most 0.9 x the rows (boltty-gpui: Font size is a
+               stepper, + three times; Terminal font a menu; Interface font "JetBrains Mono" first, then "Inter", which
+               is its default; Opacity a slider from 0.5 to 1, clicked 70 % along); Window colours: the accent swatch
+               (#b8327a) set to #3a7bd5 gives colors {accent #3a7bd5, err #d2462c} and a #3a7bd5 swatch on screen;
+               Reset on the err swatch's row gives colors {accent #3a7bd5}; Opacity 1 -> 0.85 (last, so no pixel
+               check above sees the alpha).
      General   post_ai true (last: the switch turns agents off; on boltty-gpui a click on "AI features").
      The window process is the same one from S0 to here.
   X1 the final config.xml: root <boltty version="1">, exactly the 36 keys, each equal to EXPECT (the values above),
@@ -150,12 +152,12 @@ Expected results, fixed before the work.
   B3 live: a window on {BASE, tab_style vertical}; the file is replaced by one malformed at line 5: within 3 s
      Settings reads "line 5", the columns stay the same (last good values kept), the file is unchanged 3 s later;
      then Restore layout clicked: config.xml well-formed with tab_style "vertical" and restore_layout false.
-  M1 a copy of Marc's own config.json, or of his config.json.migrated when his window has already migrated it (the
-     same bytes, docs/config.md) (read only; the copy lives in the gate's folder and is deleted with it) as
-     $XDG_CONFIG_HOME/boltty/config.json, no config.xml, no --config: within 5 s config.xml exists, config.json is
-     gone, config.json.migrated equals the copy byte for byte, and config.xml has exactly the copy's keys (an empty
-     colors object may be left out), each value equal to what Python's json reads [J] (numbers within 1e-6, colours
-     compared lowercase); Settings shows no "line N" error.
+  M1 a hand-written old config.json (config/m1-old-config.json, made up: seven settings over several lines,
+     a whole number written 15.0, a colour in capitals) as $XDG_CONFIG_HOME/boltty/config.json, no config.xml, no
+     --config: within 5 s config.xml exists, config.json is gone, config.json.migrated equals the file byte for byte,
+     and config.xml has exactly the file's keys (an empty colors object may be left out), each value equal to what
+     Python's json reads [J] (numbers within 1e-6, colours compared lowercase); Settings shows no "line N" error.
+     It covers a file's own layout and spellings; M3 covers every key and M2 the legacy ones.
   M2 a legacy config.json {"font_size_pt": 12, "rails": false, "columns": 90, "theme": "light"} migrates to exactly
      font_size 16, tools_panel "off", columns 90, theme "light" (no font_size_pt, no rails).
   M3 a config.json holding EXPECT (all 36 keys) migrates to a config.xml equal to EXPECT, key for key.
@@ -194,10 +196,7 @@ Fail, require, until = q1.Fail, q1.require, q1.until
 REPO = Path(__file__).resolve().parents[1]
 APP = q1.APP
 W, H = 1400, 900
-MARC_CONFIG = Path.home() / ('.config/boltty/config.json')
-# Once Marc's own window has migrated, config.json is gone and config.json.migrated holds the same bytes
-# (docs/config.md: "renames the old file to config.json.migrated, unchanged").
-MARC_CONFIG_MIGRATED = Path.home() / ('.config/boltty/config.json.migrated')
+M1_CONFIG = Path(__file__).resolve().parent / 'config' / 'm1-old-config.json'
 
 OLD = {'background': '#1b2a3a', 'foreground': '#d9c8a9', 'cursor': '#f2a541',
        'ansi': ['#2e1f4d', '#c23b3b', '#3bb273', '#d9a21b', '#3b6fd9', '#b03bd9', '#2bb3b3', '#c8b88a',
@@ -212,6 +211,9 @@ BASE = dict(animations=False, cursor_blink='off', theme='dark', theme_dark='grap
 # The section list's pages by one word each ("help" is AI help); Post-AI mode leaves AI help out.
 NAV = ['general', 'appearance', 'terminal', 'editor', 'agents', 'help', 'history', 'keys']
 NAV_POST_AI = [n for n in NAV if n != 'help']
+PANEL_W, PANEL_H = 780, 600  # the Settings panel (the approved mockup)
+TITLE_H, FOOTER_H = 44, 45  # its title bar and footer, which the page scrolls between
+NAV_W = 200  # its section list
 DEFAULT_AGENTS = [{'name': 'Claude Code', 'command': 'claude'}, {'name': 'Codex', 'command': 'codex'},
                   {'name': 'Pi', 'command': 'pi'}]
 FAKE = {'name': 'Fake Tool', 'command': 'fake-tool --x'}
@@ -223,7 +225,7 @@ def expect_all(home):
         post_ai=True, restore_layout=False, animations=False, notify_after_seconds=25,
         columns=100, rows=30,
         theme='dark', theme_dark='catppuccin-mocha', theme_light='paper-light', tab_style='vertical',
-        tools_panel='off', tools=['files', 'agents'], command_input='classic', block_style='cards',
+        tools_panel='off', tools=['files', 'changes', 'agents'], command_input='classic', block_style='cards',
         status_line='hide', font_size=18, font_family='Geist Mono', ui_font_family='Inter',
         opacity=0.85, cell_width_scale=1.2, cell_height_scale=1.5, colors={'accent': ACCENT_NEW},
         cursor_blink='off', cursor_blink_time_ms=800, cursor_blink_timeout_s=5, osc52_write=False, osc52_read=True,
@@ -403,6 +405,14 @@ def readings(im, box):
     yield q1.ocr_words(im, box, 4, 6)
     yield faint_words(im, box, 3)
     yield q1.ocr_words(im, box, 4, 11)
+    yield light_words(im, box)
+
+
+def light_words(im, box, scale=3):
+    """OCR of the light text alone: white text on a filled control (the selected section) is lost otherwise."""
+    ink = im.crop(box).convert('L').point(lambda v: 0 if v >= 170 else 255).convert('RGB')
+    return [(t, box[0] + a, box[1] + b, box[0] + c, box[1] + d)
+            for t, a, b, c, d in q1.ocr_words(ink, (0, 0, ink.width, ink.height), scale, 11)]
 
 
 def norm(t):
@@ -411,6 +421,8 @@ def norm(t):
 
 def token_ok(read, want):
     a, b = norm(read), norm(want)
+    if b == 'ai' and a == 'al':  # in the interface font a capital I looks like an l, and OCR reads "AI" as "Al"
+        return True
     if len(b) <= 3:
         return a == b
     return a == b or SequenceMatcher(None, a, b).ratio() >= .8
@@ -452,7 +464,8 @@ def settings_open(win):
 
 
 def open_settings(win, label, pages=NAV):
-    """Ctrl+, ; the frame is the box of pixels that changed; the nav is its left column."""
+    """Ctrl+, ; the frame is the Settings panel, centred in the window; the nav is its left column. The window behind
+    the panel is dimmed, so the pixels that change do not outline it."""
     import numpy as np
     if settings_open(win):
         return
@@ -461,15 +474,19 @@ def open_settings(win, label, pages=NAV):
     time.sleep(1)
     after = np.asarray(win.shot('settings')).astype(int)
     changed = np.abs(after - before).max(axis=2) > 12
-    rows, cols = np.where(changed.sum(axis=1) >= 50)[0], np.where(changed.sum(axis=0) >= 50)[0]
-    require(len(rows) and len(cols), f'{label}: Ctrl+, opens Settings')
-    fx0, fy0, fx1, fy1 = int(cols[0]), int(rows[0]), int(cols[-1]), int(rows[-1])
+    require((changed.sum(axis=1) >= 50).any() and (changed.sum(axis=0) >= 50).any(), f'{label}: Ctrl+, opens Settings')
+    fx0, fy0 = (W - PANEL_W) // 2, (H - PANEL_H) // 2
+    fx1, fy1 = fx0 + PANEL_W, fy0 + PANEL_H
     im = win.shot('settings')
-    navbox = (fx0, fy0, fx0 + int(.34 * (fx1 - fx0)), fy1)
+    navbox = (fx0, fy0, fx0 + NAV_W, fy1)
     found = None
+    hits = {}  # each name from the first reading that has it: the filled item and the others suit different ones
     for words in readings(im, navbox):
-        hits = {n: next((w for w in words if token_ok(w[0], n)), None) for n in pages}
-        if all(hits.values()):
+        for n in pages:
+            word = next((w for w in words if token_ok(w[0], n)), None)
+            if word:
+                hits.setdefault(n, word)
+        if len(hits) == len(pages):
             found = hits
             break
     names = ', '.join('AI help' if n == 'help' else n.title() for n in pages)
@@ -478,7 +495,7 @@ def open_settings(win, label, pages=NAV):
     require(ys == sorted(ys), f'{label}: nav groups in the order {names} ({ys})')
     win.frame, win.nav = (fx0, fy0, fx1, fy1), found
     right = max(w[3] for w in found.values())
-    win.content = (int(right) + 16, fy0, fx1 - 4, fy1)
+    win.content = (int(right) + 16, fy0 + TITLE_H, fx1 - 4, fy1 - FOOTER_H)
 
 
 def close_settings(win):
@@ -502,15 +519,21 @@ def wheel(win, button, n=1):
     time.sleep(.4)
 
 
-def seek(win, found, what, notches=30):
+def seek(win, found, what, notches=150):
     """Scrolls the page from its top until found(im) gives a hit inside the content box's middle part."""
-    wheel(win, 4, 30)
-    top, bottom = win.content[1] + 30, win.content[3] - 50
+    wheel(win, 4, notches)
+    top, bottom = win.content[1] + 8, win.content[3] - 25  # the row's control clear of title bar and footer
+    seen, still = None, 0
     for _ in range(notches):
         im = win.shot('page')
         hit = found(im)
         if hit and top <= hit[1] <= bottom:
             return hit, im
+        body = im.crop(win.content).tobytes()
+        still = still + 1 if body == seen else 0
+        if still == 3:  # the page no longer moves: its end (one still picture can be a late repaint)
+            break
+        seen = body
         wheel(win, 5)
     raise Fail(f'{what} found on the page')
 
@@ -534,12 +557,19 @@ def row_band(win, lab):
 
 def rightmost_mark(im, x0, band):
     """Centre of the rightmost cluster of columns holding ink (> 30 from the band's commonest colour)."""
+    span = rightmost_span(im, x0, band)
+    return span and ((span[0] + span[1]) / 2, span[2])
+
+
+def rightmost_span(im, x0, band):
+    """(first column, last column, middle row) of the rightmost cluster of columns holding ink."""
     import numpy as np
     a = np.asarray(im.crop((x0, band[1], band[2], band[3]))).astype(int)
     flat = a.reshape(-1, 3)
     vals, counts = np.unique(flat, axis=0, return_counts=True)
     bg = vals[counts.argmax()]
     ink = np.abs(a - bg).max(axis=2) > 30
+    ink[ink.mean(axis=1) > .8] = False  # the divider between rows runs the band's whole width: no control
     cols = np.where(ink.any(axis=0))[0]
     if not len(cols):
         return None
@@ -551,7 +581,52 @@ def rightmost_mark(im, x0, band):
         else:
             break
     ys = np.where(ink[:, start:end + 1].any(axis=1))[0]
-    return x0 + (start + end) / 2, band[1] + (ys[0] + ys[-1]) / 2
+    return x0 + start, x0 + end, band[1] + (ys[0] + ys[-1]) / 2
+
+
+def stepper(win, label, presses, key, want, tag):
+    """Clicks the + of the stepper on the row of label, the rightmost mark of the row, `presses` times."""
+    for _ in range(presses):
+        lab, im = label_at(win, label)
+        plus = rightmost_mark(im, int(lab[2]) + 40, row_band(win, lab))
+        require(plus, f'{tag}: the "{label}" row has a stepper')
+        win.click(*plus)
+        time.sleep(.4)
+    expect(win, key, want, f'{tag} {label}')
+
+
+def font_menu(win, label, now, choose, key, tag):
+    """Opens the font menu on the row of label, whose button reads `now`, and clicks the family `choose`."""
+    lab, im = label_at(win, label)
+    opener = None
+    for words in band_words(win, im, row_band(win, lab)):
+        opener = next((w for w in words if w[1] > lab[2] + 6 and now(w[0])), None)
+        if opener:
+            break
+    require(opener, f'{tag}: the "{label}" button shows its family')
+    win.click(*q1.centre(opener))
+    time.sleep(.8)
+    x, y = q1.centre(opener)
+    for _ in range(12):
+        for words in readings(win.shot('fonts'), (0, 0, W, H)):
+            box = find_phrase(words, choose)
+            if box:
+                win.click((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+                expect(win, key, choose, f'{tag} {label}')
+                return
+        # Further down the menu, which opens under its button.
+        win.x('mousemove', '--window', win.wid, str(int(x)), str(int(y + 80)), 'click', '5')
+        time.sleep(.5)
+    raise Fail(f'{tag}: the "{label}" menu offers {choose}')
+
+
+def slider(win, label, share, key, want, tag):
+    """Clicks the slider on the row of label `share` of the way along its track."""
+    lab, im = label_at(win, label)
+    track = rightmost_span(im, int(lab[2]) + 40, row_band(win, lab))
+    require(track and track[1] - track[0] > 100, f'{tag}: the "{label}" row has a slider ({track})')
+    win.click(track[0] + share * (track[1] - track[0]), track[2])
+    expect(win, key, want, f'{tag} {label}')
 
 
 def switch(win, label, key, want, tag, absent_ok=False):
@@ -661,7 +736,9 @@ def find_swatch(win, colour, what):
 
 def set_swatch(win, old, new, key, want, tag):
     box, _ = find_swatch(win, old, f'{tag}: a swatch of {old}')
-    win.click((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+    # boltty-gpui's swatch only shows the colour: the hex field beside it takes the edit.
+    x = box[2] + 40 if t2.gate_app.override() is not None else (box[0] + box[2]) / 2
+    win.click(x, (box[1] + box[3]) / 2)
     time.sleep(.5)
     win.key('ctrl+a')
     win.type(new)
@@ -775,7 +852,7 @@ def editor_page(win):
     field(win, 'Dictionary', text_has('en_us'), 'de_DE', 'compose_dictionary', 'de_DE', tag)
     field(win, 'Dictionary folder', lambda t: 'usr' in t.lower() or 'hunspell' in t.lower(), str(win.home / 'dicts'), 'compose_dictionary_dir',
           str(win.home / 'dicts'), tag)
-    switch(win, 'Enter after send', 'compose_send_enter', True, tag)
+    switch(win, 'Enter after sending', 'compose_send_enter', True, tag)
     print('ok: S1 Editor')
 
 
@@ -829,25 +906,29 @@ def history_page(win):
 
 def appearance_page(win):
     tag = 'S1 Appearance'
+    title0 = win.shot('title0').getpixel((900, 4))  # before Settings opens: it dims the window behind it
     open_settings(win, tag)
     page(win, 'Appearance')
-    centre_x = (win.frame[0] + win.frame[2]) / 2
-    title0 = win.shot('title0').getpixel((900, 4))
     segment(win, 'Follow the system', 'on', 'theme', 'system', tag)
 
-    def pick(word, left):
+    def pick(word, heading):
+        """The card named `word` in the theme set under the row `heading`: the first such name below the heading."""
         def f(im):
             for r in readings(im, win.content):
-                for w in r:
-                    if token_ok(w[0], word) and ((w[1] + w[3]) / 2 < centre_x) == left:
-                        return w[1:]
-        return seek(win, f, f'{tag}: "{word}" in the {"dark" if left else "light"} list')[0]
-    box = pick('mocha', True)
+                head = find_phrase(r, heading)
+                below = [w for w in r if head and token_ok(w[0], word) and w[2] > head[3]]
+                if below:
+                    return min(below, key=lambda w: w[2])[1:]
+        return seek(win, f, f'{tag}: "{word}" under "{heading}"')[0]
+    box = pick('mocha', 'Dark theme')
     win.click((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
     expect(win, 'theme_dark', 'catppuccin-mocha', f'{tag} Mocha')
+    close_settings(win)
     title1 = win.shot('title1').getpixel((900, 4))
     require(diff(title0, title1) > 6, f'{tag}: the title bar shows the Mocha theme ({title0} -> {title1})')
-    box = pick('paper', False)
+    open_settings(win, tag)
+    page(win, 'Appearance')
+    box = pick('paper', 'Light theme')
     win.click((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
     expect(win, 'theme_light', 'paper-light', f'{tag} Paper (light)')
     segment(win, 'Follow the system', 'off', 'theme', 'dark', tag)
@@ -855,12 +936,17 @@ def appearance_page(win):
     cols = lambda: win.info()['cols']
     rows = lambda: win.info()['rows']
     c0 = cols()
-    segment(win, None, 'vertical', 'tab_style', 'vertical', tag)
+    if t2.gate_app.override() is not None:  # boltty-gpui: the row is General's "Tabs", Top and Side
+        page(win, 'General')
+        segment(win, 'Tabs', 'side', 'tab_style', 'vertical', tag)
+        page(win, 'Appearance')
+    else:
+        segment(win, None, 'vertical', 'tab_style', 'vertical', tag)
     until(lambda: c0 - cols() >= 10, f'{tag}: Vertical takes >= 10 columns (from {c0})', 3)
     c1 = cols()
     segment(win, 'Tools panel', 'off', 'tools_panel', 'off', tag)
     until(lambda: cols() - c1 >= 10, f'{tag}: Tools panel Off gives >= 10 columns (from {c1})', 3)
-    segment(win, None, 'recent', 'tools', ['files', 'agents'], tag)
+    segment(win, None, 'recent', 'tools', ['files', 'changes', 'agents'], tag)
     segment(win, None, 'classic', 'command_input', 'classic', tag)
     segment(win, None, 'cards', 'block_style', 'cards', tag)
     r0 = rows()
@@ -868,16 +954,31 @@ def appearance_page(win):
     until(lambda: rows() >= r0 + 1, f'{tag}: Hide gives >= 1 more row (from {r0})', 3)
 
     c2 = cols()
-    field(win, 'Font size', num_is(15), '18', 'font_size', 18, tag)
+    # boltty-gpui draws the approved mockup's stepper, font menu and slider where the old window has fields.
+    gpui = t2.gate_app.override() is not None
+    if gpui:
+        stepper(win, 'Font size', 3, 'font_size', 18, tag)  # from the base file's 15
+    else:
+        field(win, 'Font size', num_is(15), '18', 'font_size', 18, tag)
     until(lambda: cols() <= .9 * c2, f'{tag}: font size 18 leaves <= 0.9 x {c2} columns', 3)
     strip = (240, 40, W, 140)
     pane0 = win.shot('pane0').crop(strip).tobytes()
-    field(win, 'Terminal font', text_has('jetbrains'), 'Geist Mono', 'font_family', 'Geist Mono', tag)
+    if gpui:
+        font_menu(win, 'Terminal font', text_has('jetbrains'), 'Geist Mono', 'font_family', tag)
+    else:
+        field(win, 'Terminal font', text_has('jetbrains'), 'Geist Mono', 'font_family', 'Geist Mono', tag)
     until(lambda: win.shot('pane1').crop(strip).tobytes() != pane0, f'{tag}: the terminal font changes the pane', 3)
     navbox = (win.frame[0], win.frame[1], win.content[0] - 8, win.frame[3])
     nav0 = win.shot('nav0').crop(navbox).tobytes()
-    field(win, 'Interface font', text_has('geist'), 'Inter', 'ui_font_family', 'Inter', tag)
+    # Inter is boltty-gpui's own default, so there another bundled family goes in first and Inter after it.
+    first = ('inter', 'JetBrains Mono') if gpui else ('geist', 'Inter')
+    field(win, 'Interface font', text_has(first[0]), first[1], 'ui_font_family', first[1], tag)
     until(lambda: win.shot('nav1').crop(navbox).tobytes() != nav0, f'{tag}: the interface font changes Settings', 3)
+    if gpui:
+        close_settings(win)
+        open_settings(win, tag)
+        page(win, 'Appearance')
+        field(win, 'Interface font', text_has('jetbrains'), 'Inter', 'ui_font_family', 'Inter', tag)
     close_settings(win)  # the frame and nav may have moved with the new font: measure them again
     open_settings(win, tag)
     page(win, 'Appearance')
@@ -885,7 +986,8 @@ def appearance_page(win):
     field(win, 'Cell width', num_is(1), '1.2', 'cell_width_scale', 1.2, tag)
     until(lambda: cols() <= .9 * c3, f'{tag}: cell width 1.2 leaves <= 0.9 x {c3} columns', 3)
     r1 = rows()
-    field(win, 'Line height', num_is(1.25), '1.5', 'cell_height_scale', 1.5, tag)  # 1.25 is R1's default
+    # The field shows the default: 1.2 in boltty-gpui (the rulebook's), 1.25 in the old window.
+    field(win, 'Line height', num_is(1.2 if gpui else 1.25), '1.5', 'cell_height_scale', 1.5, tag)
     until(lambda: rows() <= .9 * r1, f'{tag}: line height 1.5 leaves <= 0.9 x {r1} rows', 3)
 
     set_swatch(win, ACCENT_OLD, ACCENT_NEW, 'colors', {'accent': ACCENT_NEW, 'err': ERR_OLD}, f'{tag} Window colours accent')
@@ -902,7 +1004,10 @@ def appearance_page(win):
     require(reset, f'{tag}: the err row has a Reset button')
     win.click(*q1.centre(reset))
     expect(win, 'colors', {'accent': ACCENT_NEW}, f'{tag} Reset err')
-    field(win, 'Opacity', num_is(1), '0.85', 'opacity', 0.85, tag)
+    if gpui:
+        slider(win, 'Opacity', 0.7, 'opacity', 0.85, tag)  # the track runs from 0.5 to 1
+    else:
+        field(win, 'Opacity', num_is(1), '0.85', 'opacity', 0.85, tag)
     print('ok: S1 Appearance')
 
 
@@ -1025,29 +1130,33 @@ def migrated(win, source_bytes, tag):
 
 
 def migration_story():
-    marc = MARC_CONFIG if MARC_CONFIG.is_file() else MARC_CONFIG_MIGRATED
-    require(marc.is_file(), 'M1 the source config.json exists')
-    source = marc.read_bytes()
+    source = M1_CONFIG.read_bytes()
     want = json.loads(source)
     if want.get('colors') == {}:
         want_keys = set(want) - {'colors'}
     else:
         want_keys = set(want)
-    win = migrate_window('m1', source, 'M1 a window starts on a copy of the real config.json')
+    win = migrate_window('m1', source, 'M1 a window starts on a hand-written config.json')
     try:
         path = migrated(win, source, 'M1')
         got = config_xml.load(path)
         require(set(got) - {'colors'} == want_keys - {'colors'} and ('colors' in got) <= ('colors' in want),
                 f'M1 the same keys (extra {sorted(set(got) - set(want))}, missing {sorted(want_keys - set(got))})')
         wrong = [k for k in want_keys if not same(got.get(k), want[k], 1e-6)]
-        require(not wrong and got.get('colors', {}) == {k: v.lower() for k, v in want.get('colors', {}).items()},
-                f'M1 the same values (differ: {wrong})')
+        colours = [{k: v.lower() for k, v in doc.get('colors', {}).items()} for doc in (got, want)]
+        require(not wrong and colours[0] == colours[1], f'M1 the same values (differ: {wrong or colours})')
+        if t2.gate_app.override() is not None:
+            # A hand-written file records no choice about AI features, so boltty-gpui's first-start card holds the
+            # keyboard: Escape keeps the default and records only that the card was answered.
+            win.key('Escape')
+            until(lambda: '<ai_features_asked>true</ai_features_asked>' in path.read_text(),
+                  'M1 Escape closes the first-start card', 3)
         open_settings(win, 'M1')
         texts = all_text(win.shot('m1'), win.frame)
         require(not any(re.search(r'line\s*\d', t) for t in texts), 'M1 Settings shows no error')
     finally:
         win.close()
-    print('ok: M1 the real config migrates with the same values')
+    print('ok: M1 a hand-written config.json migrates with the same values')
     legacy = {'font_size_pt': 12, 'rails': FAULT == 'legacy', 'columns': 90, 'theme': 'light'}
     src = json.dumps(legacy).encode()
     win = migrate_window('m2', src, 'M2 a window starts on a legacy config.json')
@@ -1068,7 +1177,7 @@ def migration_story():
     win = migrate_window('m4', src, 'M4 a window starts with config.json and config.xml', xml={'tab_style': 'vertical'})
     try:
         d = win.w / 'config/boltty'
-        xml_bytes = config_xml.dump({'tab_style': 'vertical'}).encode()
+        xml_bytes = config_xml.dump(config_xml.with_ai_choice({'tab_style': 'vertical'})).encode()  # as written above
         time.sleep(3)
         require((d / 'config.json').read_bytes() == src and (d / 'config.xml').read_bytes() == xml_bytes
                 and not (d / 'config.json.migrated').exists(), 'M4 with both files nothing is migrated or rewritten')
@@ -1132,13 +1241,8 @@ def main():
                'idle': [idle_story], 'malformed': [bad_story], 'migrate': [migration_story],
                'legacy': [migration_story]}
     require(FAULT in stories, f'known fault {FAULT}')
-    try:
-        for story in stories[FAULT]:
-            story()
-    finally:
-        # the copy of the real config.json never stays behind
-        for d in ('m1',):
-            shutil.rmtree(ROOT / d, ignore_errors=True)
+    for story in stories[FAULT]:
+        story()
     if FAULT is None:
         shutil.rmtree(ROOT, ignore_errors=True)
     print('PASS: C1 every setting in Settings, config.xml')
