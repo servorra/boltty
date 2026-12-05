@@ -74,6 +74,13 @@ pub(crate) fn command_mask_skipped() -> bool {
     planted("command-mask-skipped")
 }
 
+/// A finished command's text is kept unmasked in the blocks every client lists, so the window's Copy command puts a
+/// secret on the clipboard in clear. The window names the same fault, and its Copy output then reads the command's
+/// raw output.
+pub(crate) fn copy_unmasked() -> bool {
+    planted("copy-unmasked")
+}
+
 /// A stale socket is treated as before it could be replaced: the launcher starts no server over it, and a server
 /// does not remove it, so binding fails.
 pub fn stale_socket_refused() -> bool {

@@ -653,7 +653,7 @@ impl Terminal {
                     // as a whole. The undecided-prefix rule is for a live screen, where the word at the cursor may
                     // still be the start of a secret being typed; here it would hide the tail of the command.
                     let cursor = crate::faults::command_mask_cursor().then_some((row, byte));
-                    if !crate::faults::command_mask_skipped() && !mask(&mut lines, &wraps, cursor) { return None; }
+                    if !crate::faults::command_mask_skipped() && !crate::faults::copy_unmasked() && !mask(&mut lines, &wraps, cursor) { return None; }
                     let masked = truncated || lines.get(start..=row) != Some(&typed[..]);
                     if truncated {
                         for (i, text) in lines.iter_mut().enumerate() {

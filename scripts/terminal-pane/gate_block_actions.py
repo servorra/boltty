@@ -40,8 +40,11 @@ and the main-window screen lists one control per action, kind icon-button, group
 (the ⋯ action labelled "⋯"); written only while the bar shows, on the pane that last had the keyboard. Keyboard
 focus on an action is the screen line's "focus" (its id) with "keyboard" true.
 
-The clipboard is read back the way a person pastes: `cat > ~/clip.txt` runs in the pane, Ctrl+Shift+V pastes into it,
-two Ctrl+D end it, and the file holds what was on the clipboard. Grid geometry comes from the pane-text landmark.
+The clipboard is read straight from the gate's X display (`xclip -o -selection clipboard`), so a check sees what
+Copy put there and nothing else: a paste into the pane would go to Boltty's input, which takes typed and pasted
+text whenever the shell waits at a prompt or a program reads a line. After each read the gate puts a marker of its
+own on the clipboard, so a later Copy that writes nothing reads as the marker, never as an earlier Copy's text. Grid
+geometry comes from the pane-text landmark.
 
 Expected results, fixed before the run:
   A1 hover-quiet   block_style quiet, after `echo a1-first` and `echo a1-second`: the pointer on the second block's
@@ -80,6 +83,7 @@ import base64
 import itertools
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -254,22 +258,34 @@ def click_action(win, label):
     win.click_box(control["box"])
 
 
+CLIPBOARD_MARKER = "gate-clipboard-read"
+
+
 def read_clipboard(win, pane):
-    """What the clipboard holds, pasted into `cat` in the pane."""
-    path = win.work / "home" / "clip.txt"
-    path.unlink(missing_ok=True)
-    count = len(blocks(win, pane))
-    to_shell(win, pane, b"cat > ~/clip.txt\r")
-    time.sleep(0.8)
-    win.away()
-    win.key("ctrl+shift+v")
-    time.sleep(0.5)
-    to_shell(win, pane, b"\x04\x04")
-    wait_for(
-        lambda: any(b.get("complete") for b in blocks(win, pane)[count:]), RUN_SECONDS
+    """What the window's X clipboard holds (None when nothing owns it), read with xclip on the gate's display; the
+    gate's marker then takes the clipboard over, so the next read shows only what a later Copy writes. `pane` is
+    unused: the clipboard belongs to the display, not to a pane."""
+    del pane
+    done = subprocess.run(
+        ["xclip", "-o", "-selection", "clipboard"],
+        env=win.env,
+        capture_output=True,
+        timeout=5,
+        check=False,
     )
-    time.sleep(0.3)
-    return path.read_text(errors="replace") if path.exists() else None
+    got = done.stdout.decode(errors="replace") if done.returncode == 0 else None
+    # xclip -i stays in the background serving the marker until another owner takes the clipboard or the display
+    # ends with the window's Xvfb.
+    subprocess.run(
+        ["xclip", "-i", "-selection", "clipboard"],
+        env=win.env,
+        input=CLIPBOARD_MARKER.encode(),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+        check=False,
+    )
+    return got
 
 
 def tasks(win, pane):

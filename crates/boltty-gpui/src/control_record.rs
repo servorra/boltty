@@ -2332,7 +2332,9 @@ impl Faults {
         self == Self::ActionsOverText
     }
 
-    /// Copy command and Copy output that put the text on the clipboard without masking secrets.
+    /// Copy command and Copy output that put the text on the clipboard without masking secrets: the session server
+    /// reads the same name (boltty_core::faults::copy_unmasked) and keeps the command unmasked, and Copy output reads
+    /// the command's raw output.
     pub fn copy_unmasked(self) -> bool {
         self == Self::CopyUnmasked
     }

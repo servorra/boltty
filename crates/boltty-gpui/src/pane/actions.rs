@@ -278,31 +278,49 @@ impl TerminalPane {
             .and_then(|b| b["command"].as_str())
             .map(str::to_owned);
         let result: Result<(), String> = match action {
-            BlockAction::CopyOutput => {
-                if faults.copy_unmasked() {
-                    let output = listed
-                        .as_ref()
-                        .and_then(|b| b["output"].as_str())
+            // Both copies come from the server, which masks them. Under the planted `copy-unmasked` fault the server
+            // keeps the command unmasked, and Copy output reads the command's raw output (the owner's get_output).
+            BlockAction::CopyOutput if faults.copy_unmasked() => self
+                .client
+                .request("list_blocks", &json!({"tab_id": self.tab, "limit": 64}), true)
+                .map_err(|e| format!("reading the command's output: {}", e.message))
+                .and_then(|listing| {
+                    listing["blocks"]
+                        .as_array()
+                        .and_then(|blocks| blocks.iter().find(|b| b["block_id"].as_str() == Some(block)))
+                        .and_then(|b| b["command_id"].as_str())
+                        .map(str::to_owned)
+                        .ok_or_else(|| "this command is no longer on screen".to_owned())
+                })
+                .and_then(|command_id| {
+                    self.client
+                        .request(
+                            "get_output",
+                            &json!({"tab_id": self.tab, "command_id": command_id, "offset": 0,
+                                "limit": 65536, "encoding": "utf8"}),
+                            true,
+                        )
+                        .map_err(|e| format!("reading the command's output: {}", e.message))
+                })
+                .map(|reply| {
+                    // The command's whole raw stream, its control characters dropped so the clipboard takes it.
+                    let raw: String = reply["data"]
+                        .as_str()
                         .unwrap_or_default()
-                        .to_owned();
-                    cx.write_to_clipboard(ClipboardItem::new_string(output));
-                    Ok(())
-                } else {
-                    context_menu::block_output(&self.client, &self.tab, block).map(|bytes| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            String::from_utf8_lossy(&bytes).into_owned(),
-                        ));
-                    })
-                }
+                        .chars()
+                        .filter(|c| *c == '\n' || !c.is_control())
+                        .collect();
+                    cx.write_to_clipboard(ClipboardItem::new_string(raw.trim_end().to_owned()));
+                }),
+            BlockAction::CopyOutput => {
+                context_menu::block_output(&self.client, &self.tab, block).map(|bytes| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        String::from_utf8_lossy(&bytes).into_owned(),
+                    ));
+                })
             }
             BlockAction::CopyCommand => {
-                // The server keeps a block's command masked; the planted `copy-unmasked` fault copies the command
-                // row as the screen shows it to the owner instead.
-                let text = if faults.copy_unmasked() {
-                    self.command_row_text(block)
-                } else {
-                    command.map(|command| command.trim().to_owned())
-                };
+                let text = command.map(|command| command.trim().to_owned());
                 match text {
                     Some(text) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -406,21 +424,6 @@ impl TerminalPane {
             )
             .map(|_| ())
             .map_err(|e| format!("asking an agent: {}", e.message))
-    }
-
-    /// The text of a block's command row as the screen shows it, trimmed.
-    fn command_row_text(&self, block: &str) -> Option<String> {
-        let place = self.bar_places.iter().find(|place| place.block == block)?;
-        let snapshot = self.snapshot.as_ref()?;
-        let row = place.first_row;
-        (row < snapshot.rows).then(|| {
-            snapshot.cells[row * snapshot.cols..(row + 1) * snapshot.cols]
-                .iter()
-                .map(|cell| cell.ch)
-                .collect::<String>()
-                .trim()
-                .to_owned()
-        })
     }
 }
 
