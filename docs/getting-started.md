@@ -7,7 +7,8 @@ See [shortcuts](shortcuts.md) and [configuration](config.md).
 
 ## The calm window
 
-The Boltty icon at the left of the title bar opens a menu with Settings and About Boltty (the version and licence).
+The Boltty icon at the left of the title bar opens a menu with Settings and About Boltty (the version, the
+credit, the copyright and the licence).
 Tabs sit in the title bar, each named for its folder, with a green dot while a command runs
 and an amber one on an agent's tab (the agent's tab stays amber while its program runs); **+** opens a tab and the mark beside the active tab
 closes it. The search field opens the command palette, and the gear opens [Settings](settings.md)

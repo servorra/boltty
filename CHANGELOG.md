@@ -169,6 +169,8 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- The About dialog shows "© 2026 Servorra LLC" on its own line under the credit, and the app-store metadata
+  names Servorra LLC as Boltty's developer.
 - More of the config file can be changed in Settings: Agents has **Add agent** and a **Remove** button on each tool
   (and shows all 32 tools the file may hold, not 16), Terminal has the **Background**, **Foreground**, **Cursor** and
   **Selection** colours, the sixteen ANSI colours and the **Line editor programs** field, and Appearance has a

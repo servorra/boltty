@@ -17,7 +17,9 @@ Usage: gate-rename.py [--only R1,R4,...] [--stage DIR [--stage-git DIR]] [--faul
                command. Nothing else is renamed: usr/bin holds exactly boltty, boltty-gui and the old name's link;
                usr/bin/boltty is still a program file of its own (not a link, not a copy of boltty-gui); the app-menu
                entry keeps Name=Boltty, Icon=boltty and StartupWMClass=boltty; the AppStream metadata keeps the id
-               com.servorra.Boltty and the launchable boltty.desktop.
+               com.servorra.Boltty and the launchable boltty.desktop, and names its developer with exactly one
+               <developer id="com.servorra"> element whose one child is <name>Servorra LLC</name> (Marc,
+               2026-12-05, Y177 A).
   R5 both run  for boltty-gui and for the old name, from the staged root, in a private home on a private display: the
                window opens, a command typed in it runs, the session server it started is the staged boltty-gui;
                `--server --socket` starts a server that takes a connection; `--print-defaults` prints the same JSON
@@ -43,6 +45,7 @@ made by the gate itself on a copy of the staged root, each failing only the chec
   drops-old-boltty (usr/bin/boltty gone)        R4      renames-app-id (the AppStream id)         R4
   renames-icon (the entry's Icon)               R4      renames-wm-class (its StartupWMClass)     R4
   arch-git-link-missing (only the arch-git root loses the old name's link)                         R4
+  no-developer (the AppStream metadata's developer element taken out)                              R4
   window-class-renamed (the open window's class is set to boltty-gui)                              R5
 That last one stands in for a changed application id in the window's code, which the gate cannot make without a
 build; to see R5 catch a build with another id, stage it and give it with --stage.
@@ -92,6 +95,7 @@ MUST_NAME_NEW = (
 KEPT_ENTRY = {"Name": "Boltty", "Icon": "boltty", "StartupWMClass": "boltty"}
 KEPT_ID = "com.servorra.Boltty"
 KEPT_LAUNCHABLE = "boltty.desktop"
+DEVELOPER_ID, DEVELOPER_NAME = "com.servorra", "Servorra LLC"
 KEPT_CLASS = 'WM_CLASS(STRING) = "boltty", "boltty"'
 CRATES = ("boltty-git", "boltty-state", "boltty-core", "boltty-api", "boltty", NEW_NAME)
 PACKAGES = ("arch", "arch-git")
@@ -115,6 +119,7 @@ FAULTS = {
     "renames-icon": ("R4",),
     "renames-wm-class": ("R4",),
     "arch-git-link-missing": ("R4",),
+    "no-developer": ("R4",),
     "window-class-renamed": ("R5",),
 }
 
@@ -290,6 +295,9 @@ def planted(name, staged, work):
     elif FAULT == "no-provides":
         text = metainfo.read_text(encoding="utf-8")
         metainfo.write_text(re.sub(r"(?s)\s*<provides>.*?</provides>", "", text), encoding="utf-8")
+    elif FAULT == "no-developer":
+        text = metainfo.read_text(encoding="utf-8")
+        metainfo.write_text(re.sub(r"(?s)\s*<developer\b.*?</developer>", "", text), encoding="utf-8")
     elif FAULT == "drops-old-boltty":
         (copy / "usr/bin/boltty").unlink()
     elif FAULT == "renames-app-id":
@@ -357,6 +365,15 @@ def package_faults(root):
         launchable = [e.text for e in component.findall("./launchable")]
         if launchable != [KEPT_LAUNCHABLE]:
             wrong.append(f"the AppStream metadata launches {launchable}, want {KEPT_LAUNCHABLE}")
+        developers = [
+            (e.get("id"), [(child.tag, (child.text or "").strip()) for child in e])
+            for e in component.findall("./developer")
+        ]
+        if developers != [(DEVELOPER_ID, [("name", DEVELOPER_NAME)])]:
+            wrong.append(
+                f"the AppStream metadata's developers are {developers}, want one "
+                f"<developer id={DEVELOPER_ID!r}> holding only <name>{DEVELOPER_NAME}</name>"
+            )
         binaries = [b.text for b in component.findall("./provides/binary")]
         if NEW_NAME not in binaries:
             wrong.append(f"the AppStream metadata provides the binaries {binaries}, want {NEW_NAME}")

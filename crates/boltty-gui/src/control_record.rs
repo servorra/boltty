@@ -527,6 +527,7 @@ pub enum Faults {
     AboutRawColours,
     AboutEscDead,
     AboutCreditMissing,
+    AboutCopyrightMissing,
     ResetKeepsValue,
     ResetShownAtDefault,
     PageResetClearsModels,
@@ -1163,6 +1164,7 @@ impl Faults {
             "about-raw-colours" => Self::AboutRawColours,
             "about-esc-dead" => Self::AboutEscDead,
             "about-credit-missing" => Self::AboutCreditMissing,
+            "about-copyright-missing" => Self::AboutCopyrightMissing,
             "reset-keeps-value" => Self::ResetKeepsValue,
             "reset-shown-at-default" => Self::ResetShownAtDefault,
             "page-reset-clears-models" => Self::PageResetClearsModels,
@@ -3044,6 +3046,11 @@ impl Faults {
     /// The About dialog draws no credit line.
     pub fn about_credit_missing(self) -> bool {
         self == Self::AboutCreditMissing
+    }
+
+    /// The About dialog draws no copyright line.
+    pub fn about_copyright_missing(self) -> bool {
+        self == Self::AboutCopyrightMissing
     }
 
     /// A row's Reset to default writes the value it shows instead of taking the key out of the file.

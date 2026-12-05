@@ -5,9 +5,9 @@
 //! of 1.5, 32 px at 2), not the scalable master scaled down, which loses its lines at that size.
 //!
 //! About Boltty (from the app menu or the palette) is a dialog over the dimmed window, like Settings: a header titled
-//! "About Boltty" with a Close button, then the app icon, the name, the build's version, the credit line and the
-//! licence. Escape, Close
-//! or a click on the dim layer closes it, and the keyboard goes back to what had it.
+//! "About Boltty" with a Close button, then the app icon, the name, the build's version, the credit line, the
+//! copyright line and the licence. Escape, Close or a click on the dim layer closes it, and the keyboard goes back to
+//! what had it.
 
 use std::sync::{Arc, OnceLock};
 
@@ -42,6 +42,9 @@ const NAME_SIZE: f32 = 18.0;
 const LICENCE: &str = "MIT OR Apache-2.0";
 /// Who made Boltty, shown under the version: the same credit NOTICE and the README carry.
 const CREDIT: &str = "Created by Marc Mironescu (@rustytensor)";
+/// The copyright holder, on its own line under the credit: the company holds the copyright, the credit names the
+/// person.
+const COPYRIGHT: &str = "\u{a9} 2026 Servorra LLC";
 /// The version the planted `about-version-stale` shows, as a dialog written once and never updated would.
 const STALE_VERSION: &str = "1.8.0";
 /// The colours the planted `about-raw-colours` draws with: the dark theme's, whatever the theme.
@@ -196,6 +199,7 @@ impl MainWindow {
                 "about-name",
                 "about-version",
                 "about-credit",
+                "about-copyright",
                 "about-licence",
             ] {
                 record.landmark_absent(name, 0);
@@ -293,6 +297,17 @@ impl MainWindow {
             body = body.child(line(
                 "about-credit",
                 CREDIT.into(),
+                t::TEXT_UI,
+                muted,
+                t::WEIGHT_REGULAR,
+            ));
+        }
+        if faults.about_copyright_missing() {
+            record.landmark_absent("about-copyright", 0);
+        } else {
+            body = body.child(line(
+                "about-copyright",
+                COPYRIGHT.into(),
                 t::TEXT_UI,
                 muted,
                 t::WEIGHT_REGULAR,

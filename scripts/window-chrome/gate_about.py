@@ -64,6 +64,10 @@ Checks:
                     with no full stop; its box lies inside the "about" box; its top is at or below the bottom of
                     "about-version" and at most 16s below it; and no other text landmark of the dialog (about-name,
                     about-licence, about-title) starts between the two.
+  A10 copyright     dark, the same dialog (Marc, 2026-12-05, Y177 A): the landmark "about-copyright" has exactly the
+                    text "© 2026 Servorra LLC" (U+00A9, one space after it); its box lies inside the "about" box; it
+                    is on its own line under the credit: its top is at or below the bottom of "about-credit" and at
+                    most 16s below it, and no other text landmark of the dialog starts between the two.
 
 Prints one "PASS An name" or "FAIL An name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gui built with control-faults, BOLTTY_CONTROL_FAULT), each failing its check:
@@ -72,7 +76,8 @@ Prints one "PASS An name" or "FAIL An name: why" line per check, then PASS (exit
   file with its filters takes seconds to rasterise and would still be blank when the gate looks),
   app-menu-dead A2 (the button draws but its click does nothing, so A3 fails too), palette-no-about A4,
   about-version-stale A5 (a fixed version string), about-logo-missing A6, about-raw-colours A7 (the dark theme's
-  colours in light), about-esc-dead A8, about-credit-missing A9 (the dialog draws no credit line).
+  colours in light), about-esc-dead A8, about-credit-missing A9 (the dialog draws no credit line),
+  about-copyright-missing A10 (the dialog draws no copyright line).
 
 With --fault, a fault that names its reason (FAULT_REASONS) must fail its check with that reason: otherwise the gate
 prints "WRONG-REASON fault NAME: why" and exits 3, so a fault that fails for another fault's reason is not counted
@@ -126,6 +131,7 @@ NAMES = {
     "A7": "tokens",
     "A8": "keyboard",
     "A9": "credit",
+    "A10": "copyright",
 }
 FAULTS = {
     "title-icon-missing": "A1",
@@ -137,6 +143,7 @@ FAULTS = {
     "about-raw-colours": "A7",
     "about-esc-dead": "A8",
     "about-credit-missing": "A9",
+    "about-copyright-missing": "A10",
 }
 # The reason a fault must fail its check with (a phrase of that check's message).
 FAULT_REASONS = {
@@ -166,6 +173,7 @@ ECHO, ECHOED = "echo a87-$((40+47))", "a87-87"
 LICENCE = "MIT OR Apache-2.0"
 CREDIT = "Created by Marc Mironescu (@rustytensor)"
 CREDIT_GAP = 16
+COPYRIGHT = "© 2026 Servorra LLC"
 
 results = {}
 
@@ -644,6 +652,42 @@ def credit(win, scale, problems):
             note(problems, "A9", f"{other} starts between the version and the credit")
 
 
+def copyright_line(win, scale, problems):
+    """A10: the copyright line, exact, inside the dialog and on its own line directly under the credit."""
+    s = scale
+    text = landmark_text(win, "about-copyright")
+    if text != COPYRIGHT:
+        note(problems, "A10", f"about-copyright is {text!r}, want {COPYRIGHT!r}")
+    about = shown_box(win, "about")
+    credit_box = shown_box(win, "about-credit")
+    box = shown_box(win, "about-copyright")
+    if not box:
+        note(problems, "A10", "no about-copyright landmark box")
+        return
+    if about and not (
+        about[0] <= box[0]
+        and about[1] <= box[1]
+        and box[0] + box[2] <= about[0] + about[2]
+        and box[1] + box[3] <= about[1] + about[3]
+    ):
+        note(problems, "A10", f"the copyright line {box} is not inside the dialog {about}")
+    if not credit_box:
+        note(problems, "A10", "no about-credit landmark box to place the copyright line under")
+        return
+    below = credit_box[1] + credit_box[3]
+    gap = box[1] - below
+    if not 0 <= gap <= CREDIT_GAP * s:
+        note(
+            problems,
+            "A10",
+            f"the copyright line's top is {gap} px below the credit's bottom (0 to {CREDIT_GAP * s:g})",
+        )
+    for other in ("about-name", "about-version", "about-licence", "about-title"):
+        top = (shown_box(win, other) or [0, -1])[1]
+        if below <= top < box[1]:
+            note(problems, "A10", f"{other} starts between the credit and the copyright line")
+
+
 def version_wanted():
     said = subprocess.run(
         [str(APP), "--version"], capture_output=True, text=True, check=False
@@ -721,7 +765,7 @@ def dark_window(problems):
             note(problems, "A3", str(error))
             not_reached(
                 problems,
-                ("A5", "A6", "A7", "A8", "A9"),
+                ("A5", "A6", "A7", "A8", "A9", "A10"),
                 "no About dialog from the menu",
             )
             return
@@ -741,6 +785,7 @@ def dark_window(problems):
             if text != want:
                 note(problems, "A5", f"{name} is {text!r}, want {want!r}")
         credit(win, 1, problems)
+        copyright_line(win, 1, problems)
         logo(win, 1, "dark", problems)
         tokens(win, 1, "dark", problems)
         if not close_about(win):
@@ -797,7 +842,7 @@ def main():
         return 2
     problems = {}
     windows = [
-        (("A1", "A2", "A3", "A5", "A6", "A7", "A8", "A9"), dark_window),
+        (("A1", "A2", "A3", "A5", "A6", "A7", "A8", "A9", "A10"), dark_window),
         (("A1", "A4", "A7"), light_window),
         (("A1", "A6", "A7"), big_window),
     ]
