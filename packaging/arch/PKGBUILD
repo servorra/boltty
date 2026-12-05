@@ -1,10 +1,10 @@
 # Maintainer: Marc Mironescu
 pkgname=boltty
-pkgver=2.0.0
+pkgver=2.0.1
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
-url='https://git.servorra.com/servorra/boltty'
+url='https://github.com/servorra/boltty'
 # Boltty is MIT OR Apache-2.0. Its bundled fonts are OFL-1.1 and, for DejaVu, Bitstream-Vera. The Nerd Fonts
 # symbols are MIT, with glyph sets under CC-BY-4.0, Apache-2.0, OFL-1.1, MIT and the Unlicense (see NOTICE).
 license=('MIT OR Apache-2.0' 'OFL-1.1' 'Bitstream-Vera' 'MIT' 'Apache-2.0' 'CC-BY-4.0' 'Unlicense')
@@ -18,7 +18,7 @@ optdepends=('libx11: X11 sessions'
 # Release builds carry no debug information, so there is nothing for a split debug package. makepkg's LTO
 # turns the C code the crates build (tree-sitter, wayland glue) into GCC bitcode Rust's linker cannot read.
 options=('!debug' '!lto')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {

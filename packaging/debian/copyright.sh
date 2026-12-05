@@ -6,8 +6,8 @@ text() { sed -e 's/[[:space:]]*$//' -e 's/^$/./' -e 's/^/ /' "$1"; }
 cat <<'HEAD'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: boltty
-Upstream-Contact: https://git.servorra.com/servorra/boltty/issues
-Source: https://git.servorra.com/servorra/boltty
+Upstream-Contact: https://github.com/servorra/boltty/issues
+Source: https://github.com/servorra/boltty
 
 Files: *
 Copyright: 2026 Servorra LLC

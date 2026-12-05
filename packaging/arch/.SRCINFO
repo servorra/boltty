@@ -1,8 +1,8 @@
 pkgbase = boltty
 	pkgdesc = GPU-rendered terminal for coding agents
-	pkgver = 2.0.0
+	pkgver = 2.0.1
 	pkgrel = 1
-	url = https://git.servorra.com/servorra/boltty
+	url = https://github.com/servorra/boltty
 	arch = x86_64
 	license = MIT OR Apache-2.0
 	license = OFL-1.1
@@ -24,7 +24,7 @@ pkgbase = boltty
 	optdepends = libglvnd: EGL when Vulkan is not available
 	options = !debug
 	options = !lto
-	source = boltty-2.0.0.tar.gz::https://git.servorra.com/servorra/boltty/archive/v2.0.0/boltty-2.0.0.tar.gz
+	source = boltty-2.0.1.tar.gz::https://github.com/servorra/boltty/archive/v2.0.0.tar.gz
 	sha256sums = SKIP
 
 pkgname = boltty

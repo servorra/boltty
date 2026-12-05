@@ -3,7 +3,7 @@
 
 [package]
 publish = false
-repository = "https://git.servorra.com/servorra/boltty"
+repository = "https://github.com/servorra/boltty"
 edition = "2021"
 rust-version = "1.62.1"
 name = "boltty-vte"

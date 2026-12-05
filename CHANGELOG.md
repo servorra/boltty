@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.1 - 2026-12-05
+
+### Changed
+
+- Boltty's home is now https://github.com/servorra/boltty: the packages, the AppStream metainfo, the man page and the
+  terminal crates point there, and the Arch and Fedora packages fetch their source from GitHub's release archives.
+- The README opens with a turning 3D bolt drawn in ASCII characters (a still one when the system asks for less
+  motion), a short demo and new screenshots, and the pictures live in docs/media.
+
 ## 2.0.0 - 2026-12-05
 
 Boltty 2.0.0 is the new window, built on gpui-ce. I made it for working beside coding agents. They run in panes, and
