@@ -139,6 +139,24 @@ pub fn refused_peer_ends_server() -> bool {
     planted("refused-peer-ends-server")
 }
 
+/// The server's shutdown stops its panes one after another, each waited for before the next starts, as it did before
+/// they were stopped together: with many panes the server takes seconds to exit.
+pub fn shutdown_panes_in_turn() -> bool {
+    planted("shutdown-panes-in-turn")
+}
+
+/// A pane being stopped waits for the SIGKILL step even when its program has ended and nothing holds its terminal, as
+/// it did before such a pane was let go at once: closing a tab with an idle shell takes 200 ms.
+pub(crate) fn close_waits_deadline() -> bool {
+    planted("close-waits-deadline")
+}
+
+/// The server's shutdown also ends the processes the user detached from its panes into sessions of their own, such as
+/// a tmux server started from one, which a shutdown leaves running, as a closed terminal does.
+pub(crate) fn stop_kills_detached() -> bool {
+    planted("stop-kills-detached")
+}
+
 /// The server's shutdown leaves pending waits (window_changes, workspace_wait, events, wait_input) as they were, so
 /// each runs to its own deadline while the server waits for its client threads, as it did before shutdown ended them.
 pub fn shutdown_skips_wait_wake() -> bool {

@@ -840,9 +840,14 @@ impl Process {
             }
         }
     }
-    pub fn stop(&self) {
+    /// Asks the pane's thread to end its program, without waiting for it: a shutdown asks every pane first and then
+    /// waits for them all, so the server takes as long as its slowest pane, not the sum of them.
+    pub fn begin_stop(&self) {
         self.stop.store(true, Ordering::Release);
         self.wake_control();
+    }
+    pub fn stop(&self) {
+        self.begin_stop();
         if let Some(j) = self.join.lock().unwrap().take() {
             let _ = j.join();
         }
@@ -860,6 +865,25 @@ fn size(rows: usize, cols: usize) -> WindowSize {
         cell_width: 16,
         cell_height: 32,
     }
+}
+/// The planted fault `stop-kills-detached`: every child of the server outside its own session gets SIGKILL, the
+/// processes the server adopted (it is a child subreaper) after the user detached them from a pane included. A real
+/// stop leaves those alone: the user started them in a session of their own.
+pub(crate) fn kill_detached_children() {
+    let Ok(own) = process_identity(std::process::id() as i32) else { return };
+    let Ok(tasks) = fs::read_dir("/proc/self/task") else { return };
+    for task in tasks.flatten() {
+        let children = fs::read_to_string(task.path().join("children")).unwrap_or_default();
+        for child in children.split_whitespace().filter_map(|pid| pid.parse::<i32>().ok()) {
+            if process_identity(child).is_ok_and(|identity| identity.session != own.session) {
+                unsafe { libc::kill(child, libc::SIGKILL) };
+            }
+        }
+    }
+}
+/// Whether the process group `pgid` still has a member (one this server may signal or not).
+fn group_alive(pgid: i32) -> bool {
+    pgid > 1 && (unsafe { libc::kill(-pgid, 0) } == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 fn group_signal(pid: i32, signal: i32) {
     // tty::new calls setsid; child PID is the session's original PGID.
@@ -1054,6 +1078,19 @@ pub(crate) fn spawn(
                 }
             }
             if eof && status && (deadline.is_none() || killed) {
+                break;
+            }
+            // Being stopped, a pane whose program has ended, whose terminal nothing holds any more and whose groups
+            // have no member left is done before the SIGKILL step: closing a tab with an idle shell is immediate. A
+            // group with a member left still gets its SIGKILL. The planted fault `close-waits-deadline` always waits.
+            if eof
+                && status
+                && deadline.is_some()
+                && !killed
+                && !group_alive(pid)
+                && !foreground.is_some_and(group_alive)
+                && !crate::faults::close_waits_deadline()
+            {
                 break;
             }
             // During forced shutdown never wait indefinitely for an unrelated slave holder.

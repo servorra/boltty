@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Gates S1 to S4: the session server stops promptly on SIGTERM, whoever is waiting on it.
+"""Gates S1 to S6: the session server stops promptly on SIGTERM, whoever is waiting on it and however many panes it
+holds, and closing one tab is quick.
 
-Usage: gate_server_stop.py [--app PATH] [--only S1,S2,...] [--fault shutdown-skips-wait-wake] [--keep]
+Usage: gate_server_stop.py [--app PATH] [--only S1,S2,...] [--fault NAME] [--keep]
 
 boltty-gui is --app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults. Run it under
 gate-env and the gate lock. Nothing reaches the user's session: every folder is scratch and every process the gate
@@ -24,16 +25,33 @@ Expected results, fixed before the run:
                   SIGTERM: the server is gone within 2.0 s.
   S4 input-wait   the same server setup with `sleep 60` run in the tab (v1 run); an agent waits in v4 wait_input
                   (timeout_ms 30000), unanswered after 1 s. SIGTERM: the server is gone within 2.0 s.
+  S5 many-panes   a server without a window with 30 tabs, each running the shell (v3 shell_defaults, v1 run): 10 left
+                  idle, 10 typed `trap '' HUP; exec sleep 10NN` (a foreground program that ignores SIGHUP), 10 typed
+                  `setsid sleep 20NN </dev/tty >/dev/tty 2>&1 &` (a process in a session of its own that holds the
+                  pane's terminal), NN 01 to 10. Once all 20 sleeps run (at most 10 s) the gate notes each pane's
+                  session (each pane's shell leads one) and sends SIGTERM: the server is gone within 2.0 s, and within
+                  1.0 s after that no live process is left in any pane's session, and all 10 setsid sleeps are still
+                  alive: a program that left its pane's session on purpose (a tmux server started from a pane) is not
+                  the server's to end. The gate then stops them by process ID.
+  S6 quick-close  a server without a window, 5 tabs each running the shell and left idle for 1.5 s, then closed one
+                  after another with v1 close_tab: each close answers within 100 ms, the tab is no longer in
+                  list_tabs, and its shell is gone within 100 ms of the call.
 
 Prints one "PASS Sn name" or "FAIL Sn name: why" line per check (with the measured times), then PASS (exit 0) or FAIL
 (exit 1).
 
-Planted fault (BOLTTY_CONTROL_FAULT in the server):
+Planted faults (BOLTTY_CONTROL_FAULT in the server):
   shutdown-skips-wait-wake   shutdown leaves the pending waits (window_changes, workspace_wait, events, wait_input)
                              unwoken while the server joins its client threads, so each runs to its own deadline.
                              Must fail S1, S3 and S4 (S2 follows from S1).
+  shutdown-panes-in-turn     shutdown stops the panes one after another, each waiting for its own to end.
+                             Must fail S5.
+  stop-kills-detached        shutdown also ends the processes in sessions of their own that hold a pane's terminal.
+                             Must fail S5.
+  close-waits-deadline       closing a tab waits a fixed 200 ms for its shell before it answers. Must fail S6.
 """
 
+import base64
 import json
 import os
 import select
@@ -63,13 +81,31 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+).resolve()
 FAULT = arg("--fault")
 ONLY = set((arg("--only") or "").split(",")) - {""}
 KEEP = "--keep" in ARGS
 
-NAMES = {"S1": "window-stop", "S2": "restart", "S3": "events-wait", "S4": "input-wait"}
-FAULTS = ("shutdown-skips-wait-wake",)
+NAMES = {
+    "S1": "window-stop",
+    "S2": "restart",
+    "S3": "events-wait",
+    "S4": "input-wait",
+    "S5": "many-panes",
+    "S6": "quick-close",
+}
+FAULTS = (
+    "shutdown-skips-wait-wake",
+    "shutdown-panes-in-turn",
+    "stop-kills-detached",
+    "close-waits-deadline",
+)
+PANES_EACH = 10
+LEFT_LIMIT = 1.0
+CLOSE_LIMIT = 0.1
+CLOSES = 5
 LIMIT = 2.0
 # How long a late server is still watched, so a failure says how late it was.
 WATCH = 40.0
@@ -94,8 +130,14 @@ def report(number, wrong, note=""):
 
 
 def stopped(error):
-    frame = traceback.extract_tb(error.__traceback__)[-1] if error.__traceback__ else None
-    where = f" at {Path(frame.filename).name}:{frame.lineno} ({frame.line})" if frame else ""
+    frame = (
+        traceback.extract_tb(error.__traceback__)[-1] if error.__traceback__ else None
+    )
+    where = (
+        f" at {Path(frame.filename).name}:{frame.lineno} ({frame.line})"
+        if frame
+        else ""
+    )
     return f"stopped: {error!r}{where}"
 
 
@@ -124,17 +166,24 @@ class Stop:
                 self.process_at = now
             if self.socket_at is None and not os.path.exists(self.sock):
                 self.socket_at = now
-            if (self.process_at is not None and self.socket_at is not None) or now >= seconds:
+            if (
+                self.process_at is not None and self.socket_at is not None
+            ) or now >= seconds:
                 return
             time.sleep(0.02)
 
     def wrong(self):
         found = []
-        for what, at in (("the server process", self.process_at), ("its socket file", self.socket_at)):
+        for what, at in (
+            ("the server process", self.process_at),
+            ("its socket file", self.socket_at),
+        ):
             if at is None:
                 found.append(f"{what} still there {WATCH:.0f} s after SIGTERM")
             elif at > LIMIT:
-                found.append(f"{what} gone only {at:.2f} s after SIGTERM, want at most {LIMIT} s")
+                found.append(
+                    f"{what} gone only {at:.2f} s after SIGTERM, want at most {LIMIT} s"
+                )
         return found
 
     def note(self):
@@ -163,7 +212,9 @@ def waiting_pane(win, log):
         if count and after == count:
             return pane
         if time.monotonic() >= deadline:
-            raise Fail(f"no long wait of pane {pane}: {count} then {after} '{line}' lines 3 s apart")
+            raise Fail(
+                f"no long wait of pane {pane}: {count} then {after} '{line}' lines 3 s apart"
+            )
 
 
 def restart(win, old_server, work):
@@ -233,7 +284,11 @@ def with_window(work):
             APP,
             SETTINGS,
             fault=FAULT,
-            extra_env={"SHELL": "/bin/bash", "PATH": "/usr/bin:/bin", "BOLTTY_REQUEST_LOG": str(log)},
+            extra_env={
+                "SHELL": "/bin/bash",
+                "PATH": "/usr/bin:/bin",
+                "BOLTTY_REQUEST_LOG": str(log),
+            },
             keep=KEEP,
         )
         server = win.server
@@ -253,7 +308,15 @@ def with_window(work):
             report("S1", stop.wrong(), "" if stop.wrong() else stop.note())
         if wrong2 is not None:
             report("S2", wrong2)
-    except (Fail, KeyError, IndexError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (
+        Fail,
+        KeyError,
+        IndexError,
+        TypeError,
+        ValueError,
+        OSError,
+        subprocess.CalledProcessError,
+    ) as error:
         for number in ("S1", "S2"):
             if number in chosen() and number not in results:
                 report(number, [stopped(error) if number >= first else "not run"])
@@ -303,7 +366,9 @@ def pending_wait(number, work):
             stdout=subprocess.DEVNULL,
             stderr=(work / "server.err").open("wb"),
         )
-        until(lambda: sock.exists() and server.poll() is None, "the server's socket", 20)
+        until(
+            lambda: sock.exists() and server.poll() is None, "the server's socket", 20
+        )
         owner = owner_of(sock)
         tab = owner.call(1, "open_tab", allow_agent=True)["tab_id"]
         time.sleep(1.5)
@@ -315,20 +380,216 @@ def pending_wait(number, work):
                 if page["next_cursor"] == cursor:
                     break
                 cursor = page["next_cursor"]
-            message = {"v": 4, "id": "wait", "op": "events", "after": cursor, "kinds": ["agent_started"],
-                       "timeout_ms": 30000}
+            message = {
+                "v": 4,
+                "id": "wait",
+                "op": "events",
+                "after": cursor,
+                "kinds": ["agent_started"],
+                "timeout_ms": 30000,
+            }
         else:
-            owner.call(1, "run", tab_id=tab, argv=["/usr/bin/sleep", "60"], cwd=str(work / "home"))
+            owner.call(
+                1,
+                "run",
+                tab_id=tab,
+                argv=["/usr/bin/sleep", "60"],
+                cwd=str(work / "home"),
+            )
             time.sleep(1.5)
-            message = {"v": 4, "id": "wait", "op": "wait_input", "tab_id": tab, "timeout_ms": 30000}
+            message = {
+                "v": 4,
+                "id": "wait",
+                "op": "wait_input",
+                "tab_id": tab,
+                "timeout_ms": 30000,
+            }
         agent.stream.sendall((json.dumps(message) + "\n").encode())
         if select.select([agent.stream], [], [], 1.0)[0]:
-            raise Fail(f"the wait was answered at once: {agent.reader.readline(1 << 20)[:300]!r}")
+            raise Fail(
+                f"the wait was answered at once: {agent.reader.readline(1 << 20)[:300]!r}"
+            )
         stop = Stop(server.pid, sock)
         stop.watch(WATCH)
         report(number, stop.wrong(), "" if stop.wrong() else stop.note())
     except (Fail, KeyError, IndexError, TypeError, ValueError, OSError) as error:
         report(number, [stopped(error)])
+    finally:
+        if server is not None and server.poll() is None:
+            server.kill()
+            server.wait()
+
+
+def processes():
+    """{pid: (parent, process group, session, command line)} of every process now, read from /proc."""
+    found = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text()
+            argv = (
+                (entry / "cmdline")
+                .read_bytes()
+                .replace(b"\0", b" ")
+                .decode(errors="replace")
+                .strip()
+            )
+        except OSError:
+            continue
+        fields = stat[stat.rindex(")") + 2 :].split()
+        found[int(entry.name)] = (int(fields[1]), int(fields[2]), int(fields[3]), argv)
+    return found
+
+
+def start_server(work):
+    sock = work / "server.sock"
+    server = subprocess.Popen(
+        [str(APP), "--server", "--socket", str(sock)],
+        env=server_env(work),
+        cwd=str(work / "home"),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=(work / "server.err").open("wb"),
+    )
+    until(lambda: sock.exists() and server.poll() is None, "the server's socket", 20)
+    return server, sock
+
+
+def shell_tab(owner, server, work):
+    """A tab running the shell; returns (tab, the shell's process ID): the server's new child whose program is the
+    shell's (the server adds its shell integration arguments, so only the first word is compared). The server is a
+    child subreaper, so a process that left a pane (a setsid sleep whose parent exited) becomes its child too and must
+    not be taken for the new tab's shell."""
+    before = {pid for pid, info in processes().items() if info[0] == server.pid}
+    shell = owner.call(3, "shell_defaults")["argv"]
+    program = shell[0]
+    tab = owner.call(1, "open_tab", allow_agent=False)["tab_id"]
+    owner.call(1, "run", tab_id=tab, argv=shell, cwd=str(work / "home"))
+    new = until(
+        lambda: [
+            pid
+            for pid, info in processes().items()
+            if info[0] == server.pid
+            and pid not in before
+            and info[3].split(" ")[0] == program
+        ],
+        "the tab's shell",
+        10,
+    )
+    if len(new) != 1:
+        raise Fail(f"{len(new)} new shells for one tab: {new}")
+    return tab, new[0]
+
+
+def type_into(owner, tab, text):
+    owner.call(3, "input", tab_id=tab, data=base64.b64encode(text.encode()).decode())
+
+
+def many_panes(work):
+    """S5: 30 panes of three kinds, then SIGTERM."""
+    server, sock = None, None
+    leftovers = []
+    try:
+        server, sock = start_server(work)
+        owner = owner_of(sock)
+        shells = []
+        for n in range(1, PANES_EACH * 3 + 1):
+            tab, shell = shell_tab(owner, server, work)
+            shells.append(shell)
+            kind, number = divmod(n - 1, PANES_EACH)
+            time.sleep(0.3)
+            if kind == 1:
+                type_into(owner, tab, f"trap '' HUP; exec sleep {1001 + number}\n")
+            elif kind == 2:
+                type_into(
+                    owner,
+                    tab,
+                    f"setsid sleep {2001 + number} </dev/tty >/dev/tty 2>&1 &\n",
+                )
+        sleeps = [f"sleep {1001 + i}" for i in range(PANES_EACH)] + [
+            f"sleep {2001 + i}" for i in range(PANES_EACH)
+        ]
+
+        def running():
+            commands = {info[3] for info in processes().values()}
+            return all(name in commands for name in sleeps)
+
+        until(running, "all 20 sleeps running", 10)
+        now = processes()
+        sessions = {now[pid][2] for pid in shells if pid in now}
+        own = [pid for pid, info in now.items() if info[3] in sleeps[PANES_EACH:]]
+        stop = Stop(server.pid, sock)
+        stop.watch(WATCH)
+        wrong = stop.wrong()
+        gone_at = time.monotonic()
+        left = []
+        while True:
+            left = [
+                (pid, info[3])
+                for pid, info in processes().items()
+                if info[2] in sessions and alive(pid)
+            ]
+            if not left or time.monotonic() - gone_at > LEFT_LIMIT:
+                break
+            time.sleep(0.05)
+        if left:
+            wrong.append(
+                f"{len(left)} processes of the panes' sessions left {LEFT_LIMIT:g} s on: {left[:4]}"
+            )
+        leftovers = [pid for pid in own if alive(pid)]
+        if len(own) != PANES_EACH or len(leftovers) != PANES_EACH:
+            wrong.append(
+                f"{len(leftovers)} of the {len(own)} setsid sleeps alive after the stop, want all {PANES_EACH}"
+            )
+        report("S5", wrong, f"{stop.note()}; all {PANES_EACH} setsid sleeps alive")
+    except (Fail, KeyError, IndexError, TypeError, ValueError, OSError) as error:
+        report("S5", [stopped(error)])
+    finally:
+        for pid in leftovers:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        if server is not None and server.poll() is None:
+            server.kill()
+            server.wait()
+
+
+def quick_close(work):
+    """S6: idle tabs closed one by one."""
+    server = None
+    try:
+        server, sock = start_server(work)
+        owner = owner_of(sock)
+        tabs = [shell_tab(owner, server, work) for _ in range(CLOSES)]
+        time.sleep(1.5)
+        wrong, took = [], []
+        for tab, shell in tabs:
+            began = time.monotonic()
+            owner.call(1, "close_tab", tab_id=tab)
+            answered = time.monotonic() - began
+            listed = [
+                t.get("tab_id", t.get("id")) if isinstance(t, dict) else t
+                for t in owner.call(1, "list_tabs")["tabs"]
+            ]
+            while alive(shell) and time.monotonic() - began <= CLOSE_LIMIT:
+                time.sleep(0.005)
+            ended = time.monotonic() - began
+            took.append(f"{answered * 1000:.0f} ms")
+            if answered > CLOSE_LIMIT:
+                wrong.append(
+                    f"close_tab {tab} answered after {answered * 1000:.0f} ms, want at most 100"
+                )
+            if tab in listed:
+                wrong.append(f"{tab} still in list_tabs after its close")
+            if alive(shell):
+                wrong.append(
+                    f"{tab}'s shell still running {ended * 1000:.0f} ms after the close"
+                )
+        report("S6", wrong, f"closes answered after {', '.join(took)}")
+    except (Fail, KeyError, IndexError, TypeError, ValueError, OSError) as error:
+        report("S6", [stopped(error)])
     finally:
         if server is not None and server.poll() is None:
             server.kill()
@@ -350,12 +611,17 @@ def main():
         finally:
             if not KEEP:
                 shutil.rmtree(work, ignore_errors=True)
-    for number in ("S3", "S4"):
+    for number in ("S3", "S4", "S5", "S6"):
         if number in chosen():
             work = Path(tempfile.mkdtemp(prefix="boltty-stop-"))
             try:
                 private_folder(work)
-                pending_wait(number, work)
+                if number in ("S3", "S4"):
+                    pending_wait(number, work)
+                elif number == "S5":
+                    many_panes(work)
+                else:
+                    quick_close(work)
             finally:
                 if not KEEP:
                     shutil.rmtree(work, ignore_errors=True)

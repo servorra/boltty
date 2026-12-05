@@ -19,7 +19,7 @@
   </developer>
   <url type="homepage">https://git.servorra.com/servorra/boltty</url>
   <releases>
-    <release version="2.0.0~dev.100" date="2026-12-05" type="development"/>
+    <release version="2.0.0~dev.101" date="2026-12-05" type="development"/>
     <release version="1.7.0" date="2026-11-15" type="stable"/>
     <release version="1.6.0" date="2026-11-14" type="stable"/>
     <release version="1.5.0" date="2026-11-13" type="stable"/>

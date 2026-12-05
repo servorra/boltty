@@ -6,6 +6,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The session server exits within a second of being told to stop, however many panes it holds. It stopped its panes
+  one after another and waited at least 0.2 s for each, up to 0.7 s when a program such as a tmux client left
+  something holding the terminal, so a server with fifty panes took half a minute. It now stops them all at once,
+  and closing a tab whose shell has already ended is immediate.
 - The new window switches tabs again on a session server started by an older Boltty, which an update leaves running
   until it is restarted: it sent each tab's name even when the tab had none, which a server from before tab names
   refused, so every switch, split and close failed. It also says at start when the session server runs another

@@ -436,6 +436,12 @@ impl Tab {
             .cloned()
             .ok_or_else(|| error("not_found", "unknown command"))
     }
+    /// Asks the tab's program to end without waiting for it (the process's `begin_stop`); `close` then waits for it.
+    fn begin_stop(&self) {
+        if let Some(process) = self.process.lock().unwrap().as_ref() {
+            process.begin_stop();
+        }
+    }
     fn close(&self) {
         let _guard = self.lifecycle.lock().unwrap();
         if !self.closed.swap(true, Ordering::AcqRel) {
@@ -649,6 +655,17 @@ impl Engine {
             s.workspace = Workspace::empty();
             std::mem::take(&mut s.tabs)
         };
+        // Every pane is asked to end first and then waited for, so the server takes as long as its slowest pane
+        // rather than the sum of them (each may take up to 0.7 s). The planted `shutdown-panes-in-turn` asks one at
+        // a time.
+        if !crate::faults::shutdown_panes_in_turn() {
+            for t in tabs.values() {
+                t.begin_stop();
+            }
+        }
+        if crate::faults::stop_kills_detached() {
+            platform::kill_detached_children();
+        }
         for t in tabs.values() {
             t.close();
         }
