@@ -71,7 +71,8 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   - Window colours (under Opacity): one swatch per colour token of the theme in use, in two columns
     (`colors`), accents and signals first, then surfaces, text and lines; each named
     after its key (`muted_foreground` is "Muted foreground") with its value; a changed colour keeps its value
-    and adds **Reset**. Save as new theme, Import and Export follow.
+    and adds **Reset**. **Reset page to defaults** takes every override out. While the window follows Omarchy, a
+    window colour changes only itself ([Omarchy](themes.md#omarchy)). Save as new theme, Import and Export follow.
 - **Terminal:** **Cursor blink** System | On | Off, **Blink cycle** (ms), **Stop blinking after** (s),
   **Clipboard writes** and **Clipboard reads** (OSC 52), then the terminal's own colours
   (`terminal_colors`): background, foreground, cursor, selection and the 16 ANSI colours (normal 0–7, bright 8–15),
@@ -88,9 +89,8 @@ view below the title bar. A thin thumb at the right of a long page shows how far
     the key out; the last one takes `terminal_colors` out. Under them the sixteen ANSI colours, **Black** to
     **Bright white**, in the same shape: the file holds them as one list (`ansi`), so the first change writes the
     theme's sixteen with yours in its place, and a **Reset** that leaves the theme's sixteen takes the list out.
-    On Omarchy, a window that follows only because the file
-    chooses no colours stops following once a terminal colour is set; with `theme` `omarchy` the colour lies on top
-    ([Omarchy](themes.md#omarchy)).
+    While the window follows Omarchy, a terminal colour changes only itself
+    and the rest keeps following ([Omarchy](themes.md#omarchy)).
   - **Colour scheme:** **Follow the window theme** (takes `terminal_colors` out) and the built-in schemes. A scheme
     sets every colour; changing one afterwards keeps the others and marks no scheme.
   - **Ctrl+R** (`history_ctrl_r`) and, under it, **Line editor programs** (`line_input_programs`): names as `ps`

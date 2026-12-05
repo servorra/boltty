@@ -5,7 +5,7 @@
 
 use std::{path::Path, rc::Rc};
 
-use boltty::config::Config;
+use boltty::config::{Config, ThemePreference};
 use boltty_state::{
     ai_config::{AiConfig, AiModel},
     cursor_blink::Blink,
@@ -162,13 +162,51 @@ impl MainWindow {
     /// theme being previewed ends: what is saved shows.
     pub(super) fn store_settings(&mut self, changes: &Changes, cx: &mut Context<Self>) {
         let previewed = self.theme_preview.take().is_some();
-        if let Some((before, after)) = self.settings.store(changes) {
+        let changes = self.keeping_omarchy(changes);
+        if let Some((before, after)) = self.settings.store(&changes) {
             self.apply_config(&before, &after, cx);
         }
         if previewed {
             self.apply_theme(cx);
         }
         cx.notify();
+    }
+
+    /// `changes` as they are written. A colour picked while the window follows Omarchy by default changes only that
+    /// colour: a file that chooses a colour would stop following, so `theme` "omarchy" is written with it. The
+    /// planted faults `omarchy-terminal-pick-leaves` and `omarchy-window-pick-leaves` write the colour alone.
+    fn keeping_omarchy(&self, changes: &Changes) -> Changes {
+        let faults = self.kit.record().faults();
+        let picks = changes.iter().any(|(key, value)| {
+            value.is_some()
+                && match *key {
+                    "terminal_colors" => !faults.is("omarchy-terminal-pick-leaves"),
+                    "colors" => !faults.is("omarchy-window-pick-leaves"),
+                    _ => false,
+                }
+        });
+        let mut changes = changes.clone();
+        if picks
+            && !changes.iter().any(|(key, _)| *key == "theme")
+            && self.follows_omarchy_by_default()
+        {
+            changes.push(("theme", Some(json!("omarchy"))));
+        }
+        changes
+    }
+
+    /// Whether the window follows Omarchy only because the settings file chooses no colours.
+    fn follows_omarchy_by_default(&self) -> bool {
+        let Some(mut config) = self.settings.config().cloned() else {
+            return false;
+        };
+        self.overrides.apply(&mut config);
+        let named = self.settings.keys_set();
+        let is_set = |name: &str| named.iter().any(|set| set == name);
+        config.theme != ThemePreference::Omarchy
+            && self
+                .omarchy
+                .in_use(&config, &is_set, self.kit.record().faults())
     }
 
     /// What a control of Settings asked for.

@@ -43,8 +43,13 @@ folder into place) or removed, the colours last taken stay.
 
 A settings file that chooses no colours at all (none of `theme`, `theme_dark`, `theme_light`, `terminal_colors`,
 `colors`) follows Omarchy by default while the file exists; anywhere else Graphite stays the default. Nothing is
-written for this, so Reset to default leads back to following Omarchy. Picking a theme, Follow the system or Save as
-new theme leaves Omarchy; colour overrides and a terminal colour scheme still lie on top of it.
+written for this. Picking a theme, Follow the system or Save as new theme leaves Omarchy.
+
+A window colour, a terminal colour or a terminal colour scheme picked in Settings while the window follows Omarchy
+changes only that: it lies on top, and the window and every other colour keep following. If the file chose no
+colours until then, `"theme": "omarchy"` is written with the pick. **Reset page to defaults** on Appearance takes
+the window colour overrides out and leads back to following Omarchy, also while terminal colours remain (they are
+reset on the Terminal page).
 
 Boltty only reads the file, a regular file of at most 64 KiB, and fills in a key the theme leaves out as Omarchy's
 own `omarchy-theme-color` does (`color0` to `color15`, `bg`, `fg`, `purple`, a missing `orange` from yellow, a missing

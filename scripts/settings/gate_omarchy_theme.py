@@ -61,6 +61,27 @@ move next-theme to current/theme, write theme.generation.
                    Right: the previewed card is checked, the Omarchy card not. Escape: the Omarchy card checked again,
                    "theme" still "omarchy".
 
+  O17 terminal-pick following by default (no theme key). A settings file with other keys: Terminal > Background
+                   "#1b2a3a" changes only the terminal's background: the record keeps id "omarchy", fake-a's tokens and
+                   every other terminal colour, the Omarchy card stays checked, and a switch to fake-b changes all of
+                   those while the background stays. Then the Dracula scheme: the terminal shows Dracula's colours, the
+                   window still fake-b's. A window started again on that file still follows, and a switch to fake-a
+                   changes its window; "Follow the window theme" then gives fake-a's terminal colours. No settings
+                   file (after the first-start card): the Dracula scheme alone keeps following the same way.
+
+  O18 window-pick  following, chosen (theme "omarchy") and by default (no theme key): Appearance > Window colours >
+                   background "#405060" changes only that token (the pane, which takes the window's background,
+                   with it): id "omarchy", every other token and terminal colour fake-a's, the card checked; a
+                   switch to fake-b changes the others and the picked one stays; a window started again on the file
+                   still follows.
+  O19 reset-follows Appearance > Reset page to defaults leads to following Omarchy whatever terminal_colors remain, and
+                   they remain; the window colour overrides (`colors`) are removed. From theme "dark", theme_dark
+                   "ink", a window background and a terminal background; and after the Dracula scheme and then a window
+                   colour picked while following by default: afterwards a theme switch changes the window, also in a
+                   window started again on the file. From a file holding only a window colour the reset removes it and
+                   follows. (The reset also returns the command input to its default; the gate writes classic back into
+                   the file, so that its pixel samples stay on terminal background.)
+
 Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature; the run ends with "fault run: failed checks [...]"):
   omarchy-card-always            O1     omarchy-default-off            O2
@@ -75,6 +96,10 @@ Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit
   omarchy-opens-fifo             O11    omarchy-preview-sticks         O13
   omarchy-override-ignored       O13    omarchy-saved-theme-follows    O14
   omarchy-writes-state           O15
+  omarchy-terminal-pick-leaves   O17    (a picked terminal colour or scheme ends following by default)
+  omarchy-window-pick-leaves     O18    (a picked window colour ends following by default)
+  omarchy-reset-leaves           O19    (after the Appearance page reset, remaining terminal_colors end following)
+  page-reset-keeps-window-colors O19    (the Appearance page reset leaves the colour overrides in the file)
 """
 
 import itertools
@@ -111,6 +136,8 @@ NO_FILE_NOTICE = "Omarchy theme: no colors.toml, using Graphite"
 NO_COLOURS_NOTICE = "Omarchy theme: colors.toml holds no colours, using Graphite"
 NOTICE_PREFIX = "Omarchy theme:"
 THEME_KEYS = ("theme", "theme_dark", "theme_light", "terminal_colors", "colors")
+TERMINAL_NAMES = ("background", "foreground", "cursor", "selection", "ansi")
+PICKED_BACKGROUND = "#1b2a3a"
 CARD_GROUP = "row:theme-omarchy"
 DOTS = ("red", "green", "blue")
 TOKEN_OVERRIDE = "#405060"
@@ -132,6 +159,9 @@ NAMES = {
     "O14": "save-new",
     "O15": "read-only",
     "O16": "following",
+    "O17": "terminal-pick",
+    "O18": "window-pick",
+    "O19": "reset-follows",
 }
 
 # What the gate found wrong in an Omarchy folder after a window closed, for O15.
@@ -290,7 +320,7 @@ def settings_xml(extra):
 
 class Scene:
     """One window with a fake Omarchy folder. `state` is what colors.toml holds (None: no folder at all); `settings`
-    is the settings file's extra keys, or None for no settings file."""
+    is the settings file's extra keys, its whole text, or None for no settings file."""
 
     def __init__(self, state, settings):
         self.state, self.settings = state, settings
@@ -309,7 +339,8 @@ class Scene:
             self.path = folder / "config/boltty/config.xml"
             return None
         self.path = folder / "config.xml"
-        self.path.write_text(settings_xml(self.settings), encoding="utf-8")
+        text = self.settings if isinstance(self.settings, str) else settings_xml(self.settings)
+        self.path.write_text(text, encoding="utf-8")
         return self.path
 
     def __enter__(self):
@@ -368,8 +399,9 @@ class Scene:
     def painted(self):
         return f"pane {themes.pane_background(self.win)}, side tabs {self.sidebar_pixel()}"
 
-    def differences(self, name, ident="omarchy"):
-        """What differs between the theme line and fixture `name`'s expected colours."""
+    def differences(self, name, ident="omarchy", picked=None, tokens=None):
+        """What differs between the theme line and fixture `name`'s expected colours, the terminal colours in
+        `picked` and the window tokens in `tokens` laid over them."""
         want, line = expected(name), self.theme_line()
         if not line:
             return ["no theme line in the record"]
@@ -379,28 +411,34 @@ class Scene:
         if line.get("appearance") != want["appearance"]:
             out.append(f"appearance {line.get('appearance')!r}, want {want['appearance']!r}")
         got = line.get("tokens") or {}
-        for token, colour in want["tokens"].items():
+        for token, colour in {**want["tokens"], **(tokens or {})}.items():
             if plain(got.get(token)) != colour:
                 out.append(f"{token} {got.get(token)}, want {colour}")
         terminal = line.get("terminal") or {}
-        for key in ("selection", "cursor"):
-            if plain(terminal.get(key)) != want["terminal"][key]:
-                out.append(f"terminal {key} {terminal.get(key)}, want {want['terminal'][key]}")
-        if plain(terminal.get("background")) != want["background"]:
-            out.append(f"terminal background {terminal.get('background')}, want {want['background']}")
-        if plain(terminal.get("foreground")) != want["tokens"]["foreground"]:
-            out.append(f"terminal foreground {terminal.get('foreground')}, want {want['tokens']['foreground']}")
+        colours = {
+            "selection": want["terminal"]["selection"],
+            "cursor": want["terminal"]["cursor"],
+            "background": want["background"],
+            "foreground": want["tokens"]["foreground"],
+            **(picked or {}),
+        }
+        ansi_wanted = colours.pop("ansi", want["terminal"]["ansi"])
+        for key, colour in colours.items():
+            if plain(terminal.get(key)) != colour:
+                out.append(f"terminal {key} {terminal.get(key)}, want {colour}")
         ansi = [plain(c) for c in terminal.get("ansi") or []]
-        if ansi != want["terminal"]["ansi"]:
-            out.append(f"ansi {ansi}, want {want['terminal']['ansi']}")
+        if ansi != ansi_wanted:
+            out.append(f"ansi {ansi}, want {ansi_wanted}")
         return out
 
-    def follows(self, name, seconds=LIVE, ident="omarchy"):
+    def follows(self, name, seconds=LIVE, ident="omarchy", picked=None, tokens=None):
         """Waits until record and pixels show fixture `name`; returns what is wrong (empty when it shows)."""
         want = expected(name)
-        background, sidebar = want["background"], column(want["tokens"])
-        themes.wait_for(lambda: not self.differences(name, ident) and self.paints(background, sidebar), seconds)
-        wrong = self.differences(name, ident)
+        background, sidebar = (picked or {}).get("background", want["background"]), column(want["tokens"])
+        themes.wait_for(
+            lambda: not self.differences(name, ident, picked, tokens) and self.paints(background, sidebar), seconds
+        )
+        wrong = self.differences(name, ident, picked, tokens)
         if not self.paints(background, sidebar):
             wrong.append(f"{self.painted()}, want {background} and {sidebar}")
         return wrong
@@ -798,6 +836,25 @@ def o12():
     return wrong
 
 
+def reset_appearance(s):
+    """Settings > Appearance, "Reset page to defaults", then "Reset page" in its question."""
+    s.appearance_page()
+    reset = themes.scan(
+        s.win, lambda c: c.get("group") == "settings-page" and c.get("label") == "Reset page to defaults"
+    )
+    if reset is None:
+        raise Fail("no 'Reset page to defaults' on the Appearance page")
+    s.win.click_box(reset["box"])
+
+    def confirm():
+        controls = (s.win.screen("reset-confirm") or {}).get("controls", [])
+        return next((c for c in controls if c.get("label") == "Reset page"), None)
+
+    if not themes.wait_for(lambda: confirm() is not None, 3):
+        raise Fail("Reset page to defaults asks nothing")
+    s.win.click_box(confirm()["box"])
+
+
 def o13():
     wrong = []
     fake = expected("fake-a")
@@ -848,21 +905,7 @@ def o13():
         s.click_row("theme-dark", "Ink")
         if not themes.wait_for(lambda: s.value("theme") == "dark", LIVE):
             wrong.append(f"the Ink row: theme {s.value('theme')!r}, want 'dark'")
-        s.appearance_page()
-        reset = themes.scan(
-            s.win, lambda c: c.get("group") == "settings-page" and c.get("label") == "Reset page to defaults"
-        )
-        if reset is None:
-            raise Fail("no 'Reset page to defaults' with Ink chosen")
-        s.win.click_box(reset["box"])
-
-        def confirm():
-            controls = (s.win.screen("reset-confirm") or {}).get("controls", [])
-            return next((c for c in controls if c.get("label") == "Reset page"), None)
-
-        if not themes.wait_for(lambda: confirm() is not None, 3):
-            raise Fail("Reset page to defaults asks nothing")
-        s.win.click_box(confirm()["box"])
+        reset_appearance(s)
         if not themes.wait_for(lambda: not s.differences("fake-a") and not s.theme_keys(), LIVE):
             wrong.append(f"after Reset page: keys {s.theme_keys()}; {s.differences('fake-a')[:3]}")
     return wrong
@@ -899,8 +942,157 @@ def o14():
     return wrong
 
 
+def pick(s, label, test):
+    """Clicks the Settings control that passes `test`."""
+    themes.click(s.win, test, label)
+    time.sleep(0.4)
+
+
+def still_follows(s, what, name, picked, tokens=None):
+    """What is wrong unless the window shows Omarchy's fixture `name` with `picked` (terminal colours) and `tokens`
+    (window colours) on top, the card checked."""
+    themes.close_settings(s.win)
+    wrong = [f"{what}: {d}" for d in s.follows(name, picked=picked, tokens=tokens)[:4]]
+    card = s.card()
+    if not card or card.get("checked") is not True:
+        wrong.append(f"{what}: the Omarchy card is {'unchecked' if card else 'missing'}")
+    themes.close_settings(s.win)
+    return wrong
+
+
+def keep_ai_on(s):
+    """Answers the first-start card a window without a settings file shows."""
+    keep = next(
+        (c for c in s.win.controls() if c.get("group") == "ai-first-start" and c.get("label") == "Keep them on"),
+        None,
+    )
+    if keep is None:
+        raise Fail("the first-start card does not show without a settings file")
+    s.win.click_box(keep["box"])
+    s.win.away()
+
+
+def o17():
+    wrong = []
+    dracula = next(scheme for scheme in themes.SCHEMES if scheme["id"] == "dracula")
+    scheme = {key: dracula[key] for key in TERMINAL_NAMES}
+    scheme = {key: [c.lower() for c in v] if key == "ansi" else v.lower() for key, v in scheme.items()}
+    background = {"background": PICKED_BACKGROUND}
+
+    def field(c):
+        return c.get("group") == "row:terminal_colors.background" and c.get("kind") == "field"
+
+    with Scene("fake-a", {}) as s:
+        wrong += still_follows(s, "before any pick", "fake-a", None)
+        pick(s, "the terminal's Background field", field)
+        s.win.key("ctrl+a")
+        s.win.type(PICKED_BACKGROUND)
+        s.win.key("Return")
+        wrong += still_follows(s, "after the colour", "fake-a", background)
+        s.omarchy.switch("fake-b")
+        wrong += still_follows(s, "colour, then theme set", "fake-b", background)
+        pick(s, "the Dracula scheme", themes.row("terminal-schemes", "Dracula"))
+        wrong += still_follows(s, "after the scheme", "fake-b", scheme)
+        kept = s.path.read_text(encoding="utf-8")
+    with Scene("fake-b", kept) as s:
+        wrong += still_follows(s, "started again", "fake-b", scheme)
+        s.omarchy.switch("fake-a")
+        wrong += still_follows(s, "started again, then theme set", "fake-a", scheme)
+        pick(s, "Follow the window theme", themes.row("terminal-schemes", "Follow the window theme"))
+        wrong += still_follows(s, "scheme off", "fake-a", None)
+    with Scene("fake-a", None) as s:
+        keep_ai_on(s)
+        pick(s, "the Dracula scheme", themes.row("terminal-schemes", "Dracula"))
+        wrong += still_follows(s, "no settings file, scheme", "fake-a", scheme)
+        s.omarchy.switch("fake-b")
+        wrong += still_follows(s, "no settings file, then theme set", "fake-b", scheme)
+    return wrong
+
+
+def pick_background(s):
+    """Types TOKEN_OVERRIDE into Appearance > Window colours > background."""
+    themes.set_token(s.win, "background", TOKEN_OVERRIDE)
+    time.sleep(0.4)
+
+
+def o18():
+    wrong = []
+    # The pane takes the window's background while terminal_colors sets none.
+    tokens, pane = {"background": TOKEN_OVERRIDE}, {"background": TOKEN_OVERRIDE}
+    for what, settings in (("chosen", {"theme": "omarchy"}), ("by default", {})):
+        with Scene("fake-a", settings) as s:
+            wrong += still_follows(s, f"{what}, before the pick", "fake-a", None)
+            pick_background(s)
+            wrong += still_follows(s, f"{what}, after the pick", "fake-a", pane, tokens)
+            s.omarchy.switch("fake-b")
+            wrong += still_follows(s, f"{what}, then theme set", "fake-b", pane, tokens)
+            kept = s.path.read_text(encoding="utf-8")
+        with Scene("fake-b", kept) as s:
+            wrong += still_follows(s, f"{what}, started again", "fake-b", pane, tokens)
+            s.omarchy.switch("fake-a")
+            wrong += still_follows(s, f"{what}, started again, then theme set", "fake-a", pane, tokens)
+    return wrong
+
+
+def colours_removed(s, what):
+    """What is wrong unless the settings file loses its window colour overrides."""
+    if themes.wait_for(lambda: "colors" not in s.theme_keys(), LIVE):
+        return []
+    return [f"{what}: the file keeps its window colours after the reset"]
+
+
+def classic_again(s):
+    """Puts `command_input` classic back into the settings file, which the page reset took out with the rest."""
+    text = s.path.read_text(encoding="utf-8")
+    if "<command_input>" not in text:
+        s.path.write_text(text.replace("</boltty>", "<command_input>classic</command_input>\n</boltty>"),
+                          encoding="utf-8")
+        time.sleep(1.5)
+
+
+def after_reset(s, what, picked):
+    """What is wrong unless, after the Appearance reset, the window follows Omarchy with the terminal colours `picked`
+    kept, through a theme switch and a new window on the same file."""
+    reset_appearance(s)
+    wrong = colours_removed(s, what)
+    classic_again(s)
+    wrong += still_follows(s, f"{what}, after the reset", "fake-a", picked)
+    s.omarchy.switch("fake-b")
+    wrong += still_follows(s, f"{what}, then theme set", "fake-b", picked)
+    with Scene("fake-b", s.path.read_text(encoding="utf-8")) as again:
+        wrong += still_follows(again, f"{what}, started again", "fake-b", picked)
+        again.omarchy.switch("fake-a")
+        wrong += still_follows(again, f"{what}, started again, then theme set", "fake-a", picked)
+    return wrong
+
+
+def o19():
+    wrong = []
+    dracula = next(scheme for scheme in themes.SCHEMES if scheme["id"] == "dracula")
+    scheme = {key: dracula[key] for key in TERMINAL_NAMES}
+    scheme = {key: [c.lower() for c in v] if key == "ansi" else v.lower() for key, v in scheme.items()}
+    background = {"background": PICKED_BACKGROUND}
+    colour = {"background": TOKEN_OVERRIDE}
+    saved = {"theme": "dark", "theme_dark": "ink", "terminal_colors": background, "colors": colour}
+    with Scene("fake-a", saved) as s:
+        wrong += after_reset(s, "from a saved theme", background)
+    with Scene("fake-a", {}) as s:
+        pick(s, "the Dracula scheme", themes.row("terminal-schemes", "Dracula"))
+        pick_background(s)
+        wrong += after_reset(s, "after picks while following", scheme)
+    try:
+        with Scene("fake-a", {"colors": colour}) as s:
+            reset_appearance(s)
+            wrong += colours_removed(s, "from a window colour alone")
+            classic_again(s)
+            wrong += still_follows(s, "from a window colour alone", "fake-a", None)
+    except Fail as error:
+        wrong.append(f"from a window colour alone: {error}")
+    return wrong
+
+
 # In NAMES order; O15 reads what every other window wrote, after them.
-CHECKS = [o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, None, o16]
+CHECKS = [o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, None, o16, o17, o18, o19]
 
 
 def main():

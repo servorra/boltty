@@ -691,6 +691,10 @@ pub enum Faults {
     AnsiWriteZeroesOthers,
     ToolsWrittenInClickOrder,
     ToolsDefaultKept,
+    OmarchyTerminalPickLeaves,
+    OmarchyWindowPickLeaves,
+    OmarchyResetLeaves,
+    PageResetKeepsWindowColors,
 }
 
 impl Faults {
@@ -1282,6 +1286,10 @@ impl Faults {
             "ansi-write-zeroes-others" => Self::AnsiWriteZeroesOthers,
             "tools-written-in-click-order" => Self::ToolsWrittenInClickOrder,
             "tools-default-kept" => Self::ToolsDefaultKept,
+            "omarchy-terminal-pick-leaves" => Self::OmarchyTerminalPickLeaves,
+            "omarchy-window-pick-leaves" => Self::OmarchyWindowPickLeaves,
+            "omarchy-reset-leaves" => Self::OmarchyResetLeaves,
+            "page-reset-keeps-window-colors" => Self::PageResetKeepsWindowColors,
             _ => Self::None,
         }
     }

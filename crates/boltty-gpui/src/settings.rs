@@ -1328,15 +1328,44 @@ impl SettingsWindow {
                 }
             }
         }
+        if self.page == Page::Appearance {
+            // The window colours have no entry in the table of defaults: the page's reset takes the overrides out
+            // all the same (the planted fault `page-reset-keeps-window-colors` leaves them).
+            if self.sets("colors") && !self.faults.is("page-reset-keeps-window-colors") {
+                lines.push((
+                    "Window colours".to_owned(),
+                    "changed".to_owned(),
+                    "the theme's".to_owned(),
+                ));
+                add(("colors", None), &mut changes);
+            }
+            // Following Omarchy is the default there, and terminal colours left in the file (the Terminal page's)
+            // would read as a choice against it, so following is written down (the planted fault
+            // `omarchy-reset-leaves` takes `theme` out as elsewhere).
+            if self.omarchy.is_some()
+                && self.sets("terminal_colors")
+                && !self.faults.is("omarchy-reset-leaves")
+            {
+                changes.retain(|(key, _)| *key != "theme");
+                changes.push(("theme", Some(json!("omarchy"))));
+            }
+        }
         (lines, changes)
+    }
+
+    /// Whether the settings file sets `key` itself.
+    fn sets(&self, key: &str) -> bool {
+        self.set_keys.iter().any(|set| set == key)
     }
 
     /// Whether any row of the page shown differs from its default (Reset page to defaults shows then).
     fn page_changed(&self) -> bool {
-        self.rows()
-            .iter()
-            .filter(|row| row.own_reset.is_none() || row.page_reset.is_some())
-            .any(|row| self.changed(row).is_some_and(|(changed, _)| changed))
+        self.page == Page::Appearance && self.sets("colors")
+            || self
+                .rows()
+                .iter()
+                .filter(|row| row.own_reset.is_none() || row.page_reset.is_some())
+                .any(|row| self.changed(row).is_some_and(|(changed, _)| changed))
     }
 
     /// The planted faults the rows carry out.

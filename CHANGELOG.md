@@ -6,6 +6,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- On Omarchy, picking a window or terminal colour while the window follows Omarchy by default no longer stops it
+  following: only the picked colour changes. Appearance's "Reset page to defaults" now takes the window colour
+  overrides out and leads back to following Omarchy, whatever terminal colours remain.
 - A split, close or tab key pressed just after an agent or another window switched tabs acts on the tab now shown.
   The window could stay up to a second behind such a switch: after two changes close together it took itself to be
   behind and waited, so the key split the tab shown before and switched back to it. The window now catches up
