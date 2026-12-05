@@ -314,7 +314,7 @@ The code editor's keys. Each has a Settings > Editor row with Boltty's default; 
 | `editor_trim_trailing_spaces` | bool | `true` | |
 | `editor_final_newline` | bool | `true` | |
 | `editor_non_utf8` | string | `read-only` | `read-only` opens such a file read-only, `refuse` does not open it |
-| `editor_syntax_limit_mib` | integer | `8` | 1 to 64: larger files get no colours or folding |
+| `editor_syntax_limit_mib` | integer | `8` | 1 to 64: larger files get no colours |
 | `editor_long_line_bytes` | integer | `20000` | 1000 to 200000: longer lines get no colours |
 | `editor_git_marks` | bool | `true` | git marks in the gutter |
 | `lsp_restarts` | integer | `5` | 0 to 20 restarts of a crashed server ... |

@@ -17,7 +17,7 @@ Record contract (screen "settings"), shared with scripts/ai-help/gate_ai_setting
     of the page is changed. It opens the popover screen reset-confirm: one landmark reset-confirm-line per changed row
     (index in page order; fields row, value and default, as shown) and the buttons "Reset page" and "Cancel".
   - Editor > Tab size is a stepper ("−"/"+", step 1) in group row:editor_tab_size; Soft wrap a segmented control (Off,
-    On); Format on save a switch; Colours and folding up to a field; Files that are not UTF-8 a segmented control
+    On); Format on save a switch; Colours up to a field; Files that are not UTF-8 a segmented control
     ("Open read-only", "Don't open"); Restart a crashed server a field for the count.
   - `boltty-gui --print-defaults` prints config::DEFAULTS as one JSON object {key: default}.
   - The editor pane (Ctrl+Shift+O, a path, Enter): landmark editor-bar (field text: the bar's message), editor-notice
@@ -50,7 +50,7 @@ Expected results, fixed before the run:
                    has no key for, has a null default; every key of the table but language_servers has a row. At the
                    gate's base config (BASE), a row is changed exactly when BASE sets its key to a value other than
                    the table's. Fault default-twice (a row's shown value bent: changed at the base config).
-  P5 Editor values A 1.5 MiB Rust file open with colours (editor-spans count above 0): Colours and folding up to typed
+  P5 Editor values A 1.5 MiB Rust file open with colours (editor-spans count above 0): Colours up to typed
      live          1 makes, within 1 s, editor-spans count 0 and editor-bar text exactly "Colours are off for files over
                    1 MiB". Files that are not UTF-8 "Don't open": opening latin1.txt gives editor-notice text exactly
                    "This file is not valid UTF-8 and is not opened.". Restart a crashed server 0, with the Kotlin

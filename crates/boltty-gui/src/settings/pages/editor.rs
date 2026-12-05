@@ -136,8 +136,8 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         .in_group("Files"),
         whole(
             "editor_syntax_limit_mib",
-            "Colours and folding up to",
-            "Larger files open without colours or folding, in MiB.",
+            "Colours up to",
+            "Larger files open without colours, in MiB.",
             u64::from(editor.syntax_limit_mib),
         ),
         whole(

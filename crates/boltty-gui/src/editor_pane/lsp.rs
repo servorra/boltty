@@ -1516,8 +1516,8 @@ impl EditorView {
         };
         let language = language_name(tab.editor.language());
         let text = format!(
-            "No language server for {language}, so no completions, errors or rename; colours, folding and the \
-             outline still work. Install {command} and put it on PATH, or set its command in Settings."
+            "No language server for {language}, so no completions, errors or rename; colours still work. \
+             Install {command} and put it on PATH, or set its command in Settings."
         );
         let ids = LSP_IDS + 100 * self.slot + 10;
         let settings = cx.entity();
