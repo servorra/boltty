@@ -40,6 +40,10 @@ pub enum Command {
     NewWorktree(bool),
     /// The repository's worktrees.
     Worktrees,
+    /// Stop the session server, which ends every shell and agent, and start a new one (asks first).
+    RestartServer,
+    /// Stop the session server, which ends every shell and agent (asks first).
+    StopServer,
 }
 
 /// One row of the palette.
@@ -162,6 +166,16 @@ fn commands(context: &Context) -> Vec<Entry> {
             command: Command::ResumeAgents,
         });
     }
+    out.push(Entry {
+        label: "Restart session server".to_owned(),
+        keys: None,
+        command: Command::RestartServer,
+    });
+    out.push(Entry {
+        label: "Stop session server".to_owned(),
+        keys: None,
+        command: Command::StopServer,
+    });
     for (index, (title, active)) in context.tabs.iter().enumerate() {
         if !active {
             out.push(Entry {
@@ -324,6 +338,8 @@ mod tests {
                 "Pane agent access",
                 "Stop agents",
                 "Resume agents",
+                "Restart session server",
+                "Stop session server",
                 "Go to lotus"
             ]
         );
@@ -358,8 +374,8 @@ mod tests {
     fn word_starts_come_before_letters_inside_and_ties_keep_the_list_order() {
         // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "tab" (New worktree tab), "tab" (Rename tab),
         // "to"/"the", "text" and "to" start words;
-        // "split", "settings", "history", "start", "worktrees", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent" and
-        // "stop" only hold one.
+        // "split", "settings", "history", "start", "worktrees", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent",
+        // "stop", "restart" and "stop" (Stop session server) only hold one.
         assert_eq!(
             labels(&two_tabs(), "t"),
             [
@@ -389,6 +405,8 @@ mod tests {
                 "Pane agent access",
                 "Stop agents",
                 "Resume agents",
+                "Restart session server",
+                "Stop session server",
                 "Run \u{201c}t\u{201d} in boltty \u{b7} pane 1"
             ]
         );
@@ -468,7 +486,8 @@ mod tests {
             ..two_tabs()
         };
         assert_eq!(labels(&context, "agent"), Vec::<String>::new());
-        assert_eq!(labels(&context, "stop"), Vec::<String>::new());
+        // Stopping the session server is not an agent command: it stays.
+        assert_eq!(labels(&context, "stop"), ["Stop session server"]);
         assert_eq!(labels(&context, "resume"), Vec::<String>::new());
     }
 
@@ -532,6 +551,9 @@ mod tests {
                 Some("Ctrl+Shift+H"),
                 Some("Ctrl+Shift+A"),
                 Some("Ctrl+Shift+Escape"),
+                // Resume agents, Restart session server, Stop session server, Go to lotus.
+                None,
+                None,
                 None,
                 None
             ]

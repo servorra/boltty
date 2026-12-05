@@ -119,7 +119,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         Row::inverted_switch(
             "post_ai",
             label,
-            "Restart the server without --post-ai to turn AI features on.",
+            "Restart the server without --post-ai to turn AI features on: run boltty-gui server restart.",
             false,
         )
         .locked()

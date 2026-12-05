@@ -4,6 +4,7 @@
 //!   boltty-gui [--config FILE] [--size WxH] [--exec "CMD"] [--socket PATH] [--post-ai]
 //!   boltty-gui --server --socket PATH [--config FILE] [--post-ai]
 //!   boltty-gui --print-defaults
+//!   boltty-gui server stop|restart|status [--socket PATH]
 //! ```
 //!
 //! The window starts the session server from its own executable when none is running, exactly as today's
@@ -50,6 +51,7 @@ mod pane;
 #[allow(dead_code)]
 mod popover;
 mod request_log;
+mod server_command;
 mod settings;
 mod theme_card;
 // The controls and the window chrome use the rest of the table.
@@ -705,6 +707,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         tools_panel_side: config.tools_panel_side,
         side_panel_order: config.side_panel_order,
         config_file,
+        socket: socket.clone(),
     };
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -742,6 +745,10 @@ fn main() -> ExitCode {
     }
     if raw.first().map(String::as_str) == Some("hook") {
         return hook::run(&raw[1..]);
+    }
+    // `boltty-gui server stop|restart|status`: the session server from the command line (server_command.rs).
+    if raw.first().map(String::as_str) == Some("server") {
+        return server_command::run(&raw[1..]);
     }
     let args = match parse_arguments() {
         Ok(args) => args,

@@ -133,7 +133,9 @@ SWITCH_LABEL = "AI features"
 DESCRIPTION = (
     "Agents, Ask and the help panel. Off gives a plain terminal with tabs and splits."
 )
-LOCKED_DESCRIPTION = "Restart the server without --post-ai to turn AI features on."
+LOCKED_DESCRIPTION = (
+    "Restart the server without --post-ai to turn AI features on: run boltty-gui server restart."
+)
 OLD_WORDS = re.compile(r"Post[- ]AI")
 # The agent controls: name -> (kind, label, group); group None matches any.
 AGENT_CONTROLS = {

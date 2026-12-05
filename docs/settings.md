@@ -30,7 +30,7 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   and splits."; the switch shows the opposite of `post_ai`, and turning it off applies the server policy and hides
   agent UI at once; its Reset to default, shown while AI features are on, takes `post_ai` out of the file and keeps
   `ai_features_asked`; a server started with `--post-ai` keeps them off and the switch says "Restart the server
-  without --post-ai to turn AI features on."),
+  without --post-ai to turn AI features on: run boltty-gui server restart."),
   Restore layout, New windows open with (One pane | Two panes, `new_window_panes`, default One
   pane; it applies to the next new window, and a restored layout keeps its own panes),
   Animations, Logo at first start (`first_start_logo`, default on: Boltty's logo above the first prompt in the

@@ -169,6 +169,11 @@ pub(crate) fn shell_dir_any_program() -> bool {
     planted("shell-dir-any-program")
 }
 
+/// The session server carries out `server_stop` for any client, not only its owner.
+pub fn stop_op_for_anyone() -> bool {
+    planted("stop-op-for-anyone")
+}
+
 /// Whether the fault `name` is planted.
 pub(crate) fn planted(name: &str) -> bool {
     #[cfg(feature = "control-faults")]

@@ -1,5 +1,6 @@
 //! The app menu: the title bar's Boltty icon opens it under itself, in the window's popover. It holds Settings, which
-//! opens Settings as Ctrl+, does, and About Boltty. The arrows move the selection, Enter or a click picks a row, and
+//! opens Settings as Ctrl+, does, About Boltty, and Restart session server and Stop session server, which ask first
+//! as the palette's entries do (server_control.rs). The arrows move the selection, Enter or a click picks a row, and
 //! Escape or a press outside closes it; the keyboard goes back to the pane that had it.
 
 use boltty_state::{keys::Chord, list_selection::ListKey};
@@ -23,7 +24,12 @@ const ROWS: Group = Group::vertical("app-menu");
 /// Row ids in the record: the first row's, counting on down the menu.
 const FIRST_ROW_ID: u32 = 1;
 /// The menu's rows, top to bottom.
-const ROW_LABELS: [(&str, Icon); 2] = [("Settings", Icon::Settings), ("About Boltty", Icon::Agent)];
+const ROW_LABELS: [(&str, Icon); 4] = [
+    ("Settings", Icon::Settings),
+    ("About Boltty", Icon::Agent),
+    ("Restart session server", Icon::Reset),
+    ("Stop session server", Icon::Close),
+];
 
 impl MainWindow {
     /// A click on the Boltty icon: the press gave the button the keyboard, but the button only opens the menu, so the pane
@@ -135,6 +141,8 @@ impl MainWindow {
         match index {
             0 => self.open_settings(window, cx),
             1 => self.open_about(window, cx),
+            2 => self.ask_server(true, window, cx),
+            3 => self.ask_server(false, window, cx),
             _ => {}
         }
     }

@@ -346,6 +346,34 @@ drafts and text in an agent's prompt box, in every tab.
 Settings > Terminal: "Ask before closing" (`ask_before_closing`, on by default; off closes panes at once, as before)
 and "Close without asking" (`close_without_asking`, the list above), each with Reset to default.
 
+## The session server
+
+The session server holds every shell and agent; windows are its clients, so closing a window keeps them running. A
+server keeps running the program it was started from, also after an upgrade, until it restarts, which ends its shells
+and agents.
+
+From a terminal:
+
+```text
+boltty-gui server status [--socket PATH]    version, pid and pane count; exit 3 when no server runs
+boltty-gui server stop [--socket PATH]      stops it (every pane ends at once) and waits until it is gone, at most 5 s
+boltty-gui server restart [--socket PATH]   stops it and starts a new one from the installed boltty-gui
+```
+
+Without `--socket` the commands take the server of the pane they run in (`BOLTTY_SOCKET`), else the default one.
+Only the server's owner may stop it: a program inside one of its own panes is not the owner, so `server stop` and
+`server restart` from a Boltty pane are refused; run them from another terminal, or use the palette. An older server
+without the stop operation is sent SIGTERM, which stops it the same way.
+
+In the window: "Restart session server" and "Stop session server", in the command palette and the app menu (the
+Boltty icon in the title bar). Both ask first, in the close question's card: "This ends N shells and agents.", with
+Keep it holding the keyboard, so Enter and Escape keep. Restart comes back on the new server with one new tab; Stop
+leaves the window without a server, with its editor tabs, and says so.
+
+Open windows follow the server: when it goes away the window says so and waits; when a new one starts at the same
+socket (`server restart`, or a new window), each window connects to it by itself, opens one new tab there unless
+another window already did, and says so in a notice. The old server's panes are gone.
+
 ## Compose box
 
 Ctrl+Shift+Enter, "Compose" in the palette or the pane's right-click menu, and the Compose button on an agent's strip

@@ -64,6 +64,10 @@ impl fmt::Display for CoreError {
     }
 }
 impl std::error::Error for CoreError {}
+/// What a request that needs the workspace gets while the server stops.
+fn stopping_error() -> CoreError {
+    error("server_stopping", "The session server is stopping")
+}
 fn error(code: &str, message: impl Into<String>) -> CoreError {
     CoreError {
         code: code.into(),
@@ -853,7 +857,11 @@ impl Engine {
             return Ok(json!({"argv":[shell],"cwd":cwd,"home":home}));
         }
         if op == "workspace_get" {
-            return Ok(json!(self.0.0.lock().unwrap().workspace));
+            let s = self.0.0.lock().unwrap();
+            if s.shutdown || self.0.1.stopping() {
+                return Err(stopping_error());
+            }
+            return Ok(json!(s.workspace));
         }
         if op == "status" {
             return self.status_request(args);
@@ -869,7 +877,12 @@ impl Engine {
                 {
                     let s = self.0.0.lock().unwrap();
                     let left = deadline.saturating_duration_since(Instant::now());
-                    if s.workspace.revision != after || left.is_zero() || s.shutdown || self.0.1.stopping() {
+                    // A stopping server has emptied its workspace: a window must not take that for its last tab
+                    // closing (and close itself) when the server ends under it.
+                    if s.shutdown || self.0.1.stopping() {
+                        return Err(stopping_error());
+                    }
+                    if s.workspace.revision != after || left.is_zero() {
                         return Ok(json!(s.workspace));
                     }
                 }

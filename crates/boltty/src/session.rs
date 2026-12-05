@@ -152,7 +152,10 @@ pub fn server_build_notice(client: &Client) -> Option<String> {
     let build = &hello["build"];
     if build["executable"].as_str() == Some(ours.as_str()) { return None; }
     let version = build["version"].as_str().map_or_else(|| "an older build".to_owned(), |v| format!("another v{v} build"));
-    Some(format!("Session server is {version}. Restart it to update; that closes its shells."))
+    Some(format!(
+        "Session server is {version}. Restart it to update (boltty-gui server restart or the palette); that closes \
+         its shells."
+    ))
 }
 
 pub fn run_server(socket: &Path) -> Result<(), String> {

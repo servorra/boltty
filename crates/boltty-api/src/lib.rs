@@ -263,6 +263,8 @@ fn client(
                 Err(_) => return,
             }
         }
+        // An owner's server_stop is answered first; the server stops after the reply is on its way.
+        let mut stopping = false;
         let response = match serde_json::from_slice::<Value>(&line) {
             Ok(request) => {
                 let was_owner = owner;
@@ -281,6 +283,10 @@ fn client(
                 if was_owner != owner {
                     engine.agent_connection_role(connection, &peer, owner);
                 }
+                stopping = (owner || boltty_core::faults::stop_op_for_anyone())
+                    && response["ok"] == true
+                    && request["v"] == 3
+                    && request["op"] == "server_stop";
                 engine.agent_connection_busy(connection, false);
                 if !was_owner && !owner {
                     // Only successful runs supply a real, generated command ID.
@@ -322,7 +328,13 @@ fn client(
         };
         // Do not deliver a successful agent result from a pre-revocation request.
         if !owner && engine.post_ai_epoch() != admission_epoch { return; }
-        if send(reader.get_mut(), &response).is_err() {
+        let sent = send(reader.get_mut(), &response);
+        // The same stop as SIGTERM's: the accept loop sees it within one look, ends every pane at once
+        // (Engine::shutdown) and removes the socket.
+        if stopping {
+            stop.store(true, Ordering::Release);
+        }
+        if sent.is_err() {
             return;
         }
         if !owner && engine.post_ai() { return; }
@@ -413,7 +425,7 @@ fn dispatch(
             return json!({"id":id,"ok":true,"result":{"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner"],
                 "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"pane_changes":true,
                 "pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,
-                "logo_first":boltty_core::shell::logo_program().is_some()}});
+                "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true}});
         }
         if version == 2 {
             return json!({"id":id,"ok":true,"result":{"version":2,"capabilities":["block_actions","tasks","palette"]}});
@@ -472,8 +484,17 @@ fn dispatch(
             ids.clear();
             return json!({"id":id,"ok":true,"result":{"authenticated":true}});
         }
-        if !*owner {
+        // The planted fault `stop-op-for-anyone` takes server_stop from any client.
+        let anyone = op == "server_stop" && boltty_core::faults::stop_op_for_anyone();
+        if !*owner && !anyone {
             return error(id, "permission_denied", "Owner authentication required");
+        }
+        if op == "server_stop" {
+            if obj.keys().any(|k| !matches!(k.as_str(), "v" | "id" | "op")) {
+                return error(id, "invalid_request", "Unknown server_stop field");
+            }
+            return json!({"id":id,"ok":true,"result":{"stopping":true,"server_pid":std::process::id(),
+                "panes":engine.tab_ids().len()}});
         }
         if op == "focus_set" {
             if obj.keys().any(|k| !matches!(k.as_str(), "v" | "id" | "op" | "tab_id")) {

@@ -32,7 +32,9 @@ The server applies config changes live. An authenticated owner can also use the
 
 **`--post-ai` keeps AI features off at the target server until it restarts**, including when attaching to an
 existing server. Config edits and owner RPC cannot turn them back on then; the switch shows "Restart the server
-without --post-ai to turn AI features on."
+without --post-ai to turn AI features on: run boltty-gui server restart." (the command starts the new server
+without --post-ai; Restart session server in a window started with --post-ai keeps it, see
+[the session server](terminal.md#the-session-server))
 
 Otherwise, set `post_ai` to false (or turn the switch on) to turn AI features on again. Revoked permissions are not
 restored: the owner must explicitly resume agents and grant the required tab permissions again.

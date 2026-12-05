@@ -716,6 +716,11 @@ pub enum Faults {
     OmarchyRowResetEverywhere,
     OmarchyRowResetDropsCards,
     OmarchyRowResetShownFollowing,
+    StopSkipsWait,
+    StatusNoneExit0,
+    RestartKeepsServer,
+    WindowNoReconnect,
+    PaletteNoAsk,
 }
 
 impl Faults {
@@ -1332,6 +1337,11 @@ impl Faults {
             "omarchy-row-reset-everywhere" => Self::OmarchyRowResetEverywhere,
             "omarchy-row-reset-drops-cards" => Self::OmarchyRowResetDropsCards,
             "omarchy-row-reset-shown-following" => Self::OmarchyRowResetShownFollowing,
+            "stop-skips-wait" => Self::StopSkipsWait,
+            "status-none-exit-0" => Self::StatusNoneExit0,
+            "restart-keeps-server" => Self::RestartKeepsServer,
+            "window-no-reconnect" => Self::WindowNoReconnect,
+            "palette-no-ask" => Self::PaletteNoAsk,
             _ => Self::None,
         }
     }
@@ -1345,6 +1355,31 @@ impl Faults {
     #[cfg(not(feature = "control-faults"))]
     pub(crate) fn from_environment() -> Self {
         Self::default()
+    }
+
+    /// `boltty-gui server stop` says the server stopped without waiting for it to be gone.
+    pub fn stop_skips_wait(self) -> bool {
+        self == Self::StopSkipsWait
+    }
+
+    /// `boltty-gui server status` with no server running exits 0, as if one were.
+    pub fn status_none_exit_0(self) -> bool {
+        self == Self::StatusNoneExit0
+    }
+
+    /// `boltty-gui server restart` says it restarted the server but leaves the old one running.
+    pub fn restart_keeps_server(self) -> bool {
+        self == Self::RestartKeepsServer
+    }
+
+    /// A window whose session server went away never connects to the next one.
+    pub fn window_no_reconnect(self) -> bool {
+        self == Self::WindowNoReconnect
+    }
+
+    /// The window's Restart session server and Stop session server act at once, without asking.
+    pub fn palette_no_ask(self) -> bool {
+        self == Self::PaletteNoAsk
     }
 
     /// A hit box 4 device pixels larger than the painted box on every side.

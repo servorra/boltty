@@ -35,15 +35,15 @@ use crate::{
 };
 
 /// The question's two buttons, one group so the arrow keys step between them.
-const GROUP: Group = Group::horizontal("close-question");
+pub(super) const GROUP: Group = Group::horizontal("close-question");
 /// Control ids of the buttons.
-const ASK_IDS: u32 = 9650;
+pub(super) const ASK_IDS: u32 = 9650;
 /// How long the window waits for the server before it says it got no answer.
 const SILENT_AFTER: Duration = Duration::from_millis(1200);
 /// How often a showing question asks the server again.
 const LOOK_EVERY: Duration = Duration::from_millis(900);
 /// The card's width.
-const CARD_WIDTH: f32 = 440.0;
+pub(super) const CARD_WIDTH: f32 = 440.0;
 /// Rows drawn before "and N more" (the record always lists all of them).
 const ROWS_DRAWN: usize = 14;
 /// The longest a row's name may be drawn.
@@ -215,7 +215,7 @@ fn look(client: &Client, panes: &[String]) -> Result<Vec<Seen>, String> {
 impl MainWindow {
     /// Whether a close question is up, waiting for the server or showing.
     pub(super) fn asking(&self) -> bool {
-        self.ask.is_some()
+        self.ask.is_some() || self.server_ask.is_some()
     }
 
     /// Whether the question that is up is about closing the window.
@@ -929,6 +929,10 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // The question before a server restart or stop is drawn in the same card (server_control.rs).
+        if self.server_ask.is_some() {
+            return self.server_card(window, cx);
+        }
         let record = self.kit.record();
         let Some(ask) = self.ask.as_ref().filter(|ask| ask.shown.is_some()) else {
             record.landmark_absent("close-question", 0);

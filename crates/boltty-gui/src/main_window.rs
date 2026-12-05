@@ -71,6 +71,7 @@ mod path_open;
 mod project_switcher;
 mod reset_confirm;
 mod review;
+mod server_control;
 mod settings_window;
 mod side_panels;
 mod side_tabs;
@@ -258,6 +259,8 @@ pub struct WindowSetup {
     pub side_panel_order: PanelOrder,
     /// The settings file the window was started with, where the palette's tab switch saves `tab_style`.
     pub config_file: Option<PathBuf>,
+    /// The session server's socket, where the window finds the next server when this one goes away.
+    pub socket: PathBuf,
 }
 
 /// The config's settings the window follows live beyond its layout and theme: the status line, command blocks as
@@ -405,6 +408,12 @@ pub struct MainWindow {
     /// The Settings window over this one, open or closed, with the settings file's store.
     settings: SettingsWindow,
     _status: Task<()>,
+    /// The window's session server: whether it still answers, and the next one once it has gone.
+    server: server_control::ServerLink,
+    /// The question before Restart session server or Stop session server.
+    server_ask: Option<server_control::ServerAsk>,
+    /// Checks that the server answers and moves the window onto a new one (server_control.rs).
+    _server_watch: Task<()>,
     /// Waits for the server's workspace to change (a tab switched or opened by another owner) and applies it at once.
     _workspace_follow: Task<()>,
     /// Reads the changes of the work trees on screen, one at a time, off the window's thread.
@@ -505,6 +514,10 @@ impl MainWindow {
                 notifications = tracker;
                 one_request = Some(one);
                 let applied = this.update_in(cx, |this, window, cx| {
+                    // Without a server there is nothing to look at; the notice says why (server_control.rs).
+                    if this.server.lost() || this.client.is_closed() {
+                        return;
+                    }
                     match finished {
                         Ok(finished) => {
                             if let Some(last) = finished.last() {
@@ -577,6 +590,7 @@ impl MainWindow {
             }
         });
         let workspace_follow = Self::follow_workspace(window, cx);
+        let server_watch = Self::watch_server(window, cx);
         let changes_poll = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(pane_changes::TICK).await;
@@ -620,16 +634,7 @@ impl MainWindow {
         let live = setup.live;
         let (clipboard, requests) =
             ClipboardBridge::start(setup.client.clone(), live.osc52_write, live.osc52_read);
-        let clipboard_requests = cx.spawn(async move |this, cx| {
-            while let Ok(request) = requests.recv().await {
-                if this
-                    .update(cx, |_, cx| clipboard_bridge::serve(request, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
+        let clipboard_requests = Self::serve_clipboard(requests, cx);
         let mut this = Self {
             client: setup.client,
             history: history_panel::HistoryPanel::default(),
@@ -723,6 +728,9 @@ impl MainWindow {
             give_way: give_way::GiveWay::default(),
             settings,
             _status: status,
+            server: server_control::ServerLink::new(setup.socket.clone()),
+            server_ask: None,
+            _server_watch: server_watch,
             _workspace_follow: workspace_follow,
             _settings_poll: settings_poll,
             _changes_poll: changes_poll,
@@ -801,6 +809,35 @@ impl MainWindow {
         self.workspace = workspace;
         self.remember_startup_names();
         Ok(())
+    }
+
+    /// Carries out the clipboard bridge's requests on the window's thread, where gpui's clipboard lives.
+    fn serve_clipboard(
+        requests: async_channel::Receiver<clipboard_bridge::ClipboardRequest>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            while let Ok(request) = requests.recv().await {
+                if this
+                    .update(cx, |_, cx| clipboard_bridge::serve(request, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    }
+
+    /// A new clipboard bridge on the window's current client (after it moved to another server), with the rules the
+    /// old one had; the next sync gives it the panes.
+    fn restart_clipboard(&mut self, cx: &mut Context<Self>) {
+        let (clipboard, requests) = ClipboardBridge::start(
+            self.client.clone(),
+            self.live.osc52_write,
+            self.live.osc52_read,
+        );
+        self.clipboard = clipboard;
+        self._clipboard_requests = Self::serve_clipboard(requests, cx);
     }
 
     /// Applies the live settings: the clipboard bridge takes the new OSC 52 rules, every pane draws its blocks as
@@ -1358,8 +1395,9 @@ impl MainWindow {
                 .close_key_down
                 .replace(Instant::now())
                 .is_some_and(|since| since.elapsed() < Duration::from_millis(1000));
-        // A close question takes every key: only its own reach anything.
-        if self.ask_key(event, repeating, window, cx) {
+        // A close question, and the question before a server restart or stop, take every key: only their own reach
+        // anything.
+        if self.server_ask_key(event, window, cx) || self.ask_key(event, repeating, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1942,6 +1980,7 @@ impl Render for MainWindow {
         self.rename_field_absent();
         self.record_settings();
         self.ask_frame(window, cx);
+        self.server_ask_frame(window, cx);
         let background = background_for(self.live.opacity);
         if background != self.background {
             window.set_background_appearance(background);

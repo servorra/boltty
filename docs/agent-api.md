@@ -155,7 +155,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.1","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.2","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -252,11 +252,13 @@ Request: `{"v":3,"id":"1","op":"clipboard_events","tab_id":"t0","write":true,"re
 Request: `{"v":3,"id":"1","op":"clipboard_reply","tab_id":"t0","request_id":1,"data":"d29ybGQ="}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"history_runs","tab_ids":["t0"]}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"history_forget","command":"cargo test"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"server_stop"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
 | Operation | Successful use / result |
 | --- | --- |
 | workspace_get / workspace_set | Layout, focus, active group and revision; stale update revisions conflict |
 | workspace_wait | `after` (a workspace revision) and optional timeout_ms 0–30,000 (default 30,000); returns the workspace, as workspace_get, once its revision differs from `after` (another owner switched, opened or closed a tab), or as it is when the timeout ends. Windows wait on a connection of their own |
+| server_stop | No arguments. Answers `{"stopping": true, "server_pid": PID, "panes": N}` and then stops the server as SIGTERM does: every pane (shell or agent) ends at once and the socket goes. While it stops, workspace_get and workspace_wait answer `server_stopping`. The reply comes before the stop, so it is not a long wait; `boltty-gui server stop` watches the socket and the process itself. A server's hello says `"server_stop": true` when it takes the operation |
 | status | `tab_ids` (at most 1,024); one look for a window's status tick: `look` (look_state), `agent_look`, `workspace_revision` and `panes`, by tab id, each `{info, input, allow_agent}` (its terminal_info, input_state and agent access) or `{error}` for a tab that is gone; an `info` the terminal cannot give is `{error}` too |
 | tab_rename | `tab_id` (any pane of the tab) and `name` (a string, or null); names the window tab that holds the pane, or clears its name; returns `{"name": saved or null}`. See below for what is kept of a name |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |

@@ -1845,6 +1845,30 @@ fn socket_problem(path: &Path) -> Option<io::Error> {
     ))
 }
 
+/// Whether process `pid` still runs: it exists and has not ended (a process that ended and waits to be reaped
+/// counts as ended, since it holds no lock or socket any more).
+pub fn process_running(pid: u32) -> bool {
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    // The state follows the command name, which is in parentheses and may itself hold ") ".
+    stat.rfind(')')
+        .and_then(|end| stat[end + 1..].split_whitespace().next())
+        .is_some_and(|state| state != "Z" && state != "X")
+}
+
+/// Sends SIGTERM to process `pid`: how an older session server without `server_stop` is asked to stop, the same
+/// stop its signal handler runs.
+pub fn terminate(pid: u32) -> io::Result<()> {
+    let pid = libc::pid_t::try_from(pid).map_err(|_| io::Error::other("pid out of range"))?;
+    // SAFETY: kill only sends a signal; it takes no pointers.
+    if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// Whether the socket at `path` is one an ended server left behind, which a new server may replace: a socket of this
 /// user's in a private folder of this user's, whose connect is refused.
 pub fn socket_is_stale(path: &Path) -> bool {

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.2 - 2026-12-05
+
+### Added
+
+- `boltty-gui server status`, `server stop` and `server restart`: the session server's version, pid and pane count;
+  stopping it (every shell and agent ends at once) and waiting until it is gone; and starting a new one from the
+  installed program, which is how a server gets an upgrade. Only the server's owner may stop it, through the socket
+  API's new owner-only `server_stop`.
+- "Restart session server" and "Stop session server" in the command palette and the app menu. Both ask first
+  ("This ends N shells and agents."), and Enter and Escape keep. After a restart the window is on the new server with
+  one new tab.
+- Open windows follow their session server: when it stops they say so, and when a new one starts they connect to it,
+  open a new tab and say so. The locked AI features switch and the notice about an older session server name the
+  command that restarts the server.
+
 ## 2.0.1 - 2026-12-05
 
 ### Changed
