@@ -87,6 +87,25 @@ pub fn device_box_of(bounds: Bounds<Pixels>, scale: f32) -> DeviceBox {
     device_box(logical_of(bounds), scale)
 }
 
+/// The variable with which a gate fails the window's workspace lane once, read only by a build with the
+/// `control-faults` feature.
+#[cfg(feature = "control-faults")]
+const LANE_FAIL_VARIABLE: &str = "BOLTTY_LANE_FAIL_ONCE";
+
+/// Whether the first answer on the window's workspace lane is to fail as if the server had refused it
+/// (`BOLTTY_LANE_FAIL_ONCE=1`), so a gate can show that the lane outlives a failure. Always false in a build without
+/// the `control-faults` feature.
+pub(crate) fn lane_fail_once() -> bool {
+    #[cfg(feature = "control-faults")]
+    {
+        std::env::var(LANE_FAIL_VARIABLE).is_ok_and(|value| value == "1")
+    }
+    #[cfg(not(feature = "control-faults"))]
+    {
+        false
+    }
+}
+
 /// The fault the gates plant (`BOLTTY_CONTROL_FAULT`), if any: a build without the `control-faults` feature has none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Faults {
@@ -326,6 +345,9 @@ pub enum Faults {
     AgentPoll,
     ExitPoll,
     WorkspacePoll,
+    FollowSleepsWhenAhead,
+    SplitTargetStale,
+    LaneEndsOnError,
     StatusPerPane,
     ImageChannelsSwapped,
     ImageLimitsOff,
@@ -933,6 +955,9 @@ impl Faults {
             "agent-poll" => Self::AgentPoll,
             "exit-poll" => Self::ExitPoll,
             "workspace-poll" => Self::WorkspacePoll,
+            "follow-sleeps-when-ahead" => Self::FollowSleepsWhenAhead,
+            "split-target-stale" => Self::SplitTargetStale,
+            "lane-ends-on-error" => Self::LaneEndsOnError,
             "status-per-pane" => Self::StatusPerPane,
             "image-channels-swapped" => Self::ImageChannelsSwapped,
             "image-limits-off" => Self::ImageLimitsOff,
@@ -2179,6 +2204,26 @@ impl Faults {
     /// waited for the change.
     pub fn workspace_poll(self) -> bool {
         self == Self::WorkspacePoll
+    }
+
+    /// The window follows the workspace as before it told being ahead from being behind: whenever the wait's revision
+    /// differs from the window's, also when the window's own read is the newer one, it waits a status tick before
+    /// asking again, so a change made in that second reaches it only at the next tick.
+    pub fn follow_sleeps_when_ahead(self) -> bool {
+        self == Self::FollowSleepsWhenAhead
+    }
+
+    /// A key that acts on a tab or a pane picks its target from the window's own copy of the workspace without
+    /// reading the server's first, and the window learns of changes made elsewhere only from its status tick, so a
+    /// switch made elsewhere just before the key is acted on as if it had not happened.
+    pub fn split_target_stale(self) -> bool {
+        self == Self::SplitTargetStale
+    }
+
+    /// A failed answer on the window's workspace lane gives the lane up for good, as before it was retried: from then
+    /// on only the status tick follows the workspace. Gates fail the lane with [`lane_fail_once`].
+    pub fn lane_ends_on_error(self) -> bool {
+        self == Self::LaneEndsOnError
     }
 
     /// The status tick asks the server one request per pane and kind (terminal_info, input_state, permission_get),

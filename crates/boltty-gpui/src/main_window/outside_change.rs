@@ -38,6 +38,27 @@ impl MainWindow {
             })
     }
 
+    /// Before a key acts on a tab or a pane: a change made elsewhere that the window has not taken yet is taken now,
+    /// as the follow loop would have taken it, so the key picks its target from the server's workspace and never from
+    /// an older copy (a split right after another owner switched tabs splits the tab now shown, and does not switch
+    /// back). Costs one `workspace_get` per such key. The planted fault `split-target-stale` skips it.
+    pub(super) fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.kit.record().faults().split_target_stale() {
+            return;
+        }
+        let Ok(server) = self.client.workspace_get() else {
+            // The action reads the workspace itself and says what failed.
+            return;
+        };
+        if server.revision == self.workspace.revision {
+            return;
+        }
+        let before = self.panes.len();
+        let held = self.keyboard_holder(window, cx);
+        self.after_outside_change(held, window, cx);
+        self.ask_after_outside_close(before, window, cx);
+    }
+
     /// Reads a change made elsewhere and moves the keyboard only where it has to move; `held` is what
     /// [`Self::keyboard_holder`] said before the change.
     pub(super) fn after_outside_change(

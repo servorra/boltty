@@ -897,74 +897,118 @@ impl MainWindow {
         Ok((pane, Subscription::join(events, focus_in)))
     }
 
-    /// After anything that changed the workspace: read it back, give the keyboard to the active tab's focused pane,
-    /// and close the window when no pane is left.
     /// Follows the server's workspace: one long `workspace_wait` on a connection of its own, renewed as each ends, so
     /// a tab switched by another owner is shown (and the tab left stops fetching its screen) within a frame or two
-    /// instead of at the next status tick. A server without the wait, and the planted fault `workspace-poll`, leave
+    /// instead of at the next status tick. It waits a status tick before asking again only while the server is ahead
+    /// of what the window could take; a window whose own read is newer than the wait's answer asks again at once. A
+    /// wait that fails is given a new connection at once, and a status tick later when the new one fails too before
+    /// it answers. A server without the wait, and the planted faults `workspace-poll` and `split-target-stale`, leave
     /// it to the status tick.
     fn follow_workspace(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
-            let Ok((client, poll)) = this.update(cx, |this, _| {
-                (
-                    this.client.clone(),
-                    this.kit.record().faults().workspace_poll(),
-                )
+            let Ok((client, faults)) = this.update(cx, |this, _| {
+                (this.client.clone(), this.kit.record().faults())
             }) else {
                 return;
             };
-            if poll {
+            if faults.workspace_poll() || faults.split_target_stale() {
                 return;
             }
-            let lane = cx
-                .background_executor()
-                .spawn(async move {
-                    let lane = client.fork_owner().ok()?;
-                    let hello = request_log::exchange(&lane, 3, "hello", &json!({})).ok()?;
-                    (hello["workspace_wait"] == true).then_some(lane)
-                })
-                .await;
-            let Some(lane) = lane else {
-                return;
-            };
+            // A gate's planted lane failure (control_record::lane_fail_once), spent on the first wait.
+            let mut fail_once = crate::control_record::lane_fail_once();
+            // Failures since the last answer: the first reconnects at once, the next ones a status tick apart.
+            let mut failures = 0_u32;
             loop {
-                let Ok(after) = this.update(cx, |this, _| this.workspace.revision) else {
-                    break;
-                };
-                let waiting = lane.clone();
-                let reply = cx
+                if failures > 1 {
+                    cx.background_executor().timer(STATUS_INTERVAL).await;
+                    if this.update(cx, |_, _| ()).is_err() {
+                        return;
+                    }
+                }
+                let opening = client.clone();
+                let lane = cx
                     .background_executor()
                     .spawn(async move {
-                        request_log::exchange(
-                            &waiting,
-                            3,
-                            "workspace_wait",
-                            &json!({"after": after, "timeout_ms": 30_000}),
-                        )
+                        let lane = opening.fork_owner().map_err(drop)?;
+                        let hello =
+                            request_log::exchange(&lane, 3, "hello", &json!({})).map_err(drop)?;
+                        Ok::<_, ()>((hello["workspace_wait"] == true).then_some(lane))
                     })
                     .await;
-                let Ok(reply) = reply else {
-                    // The server went away or refused: the status tick still follows the workspace.
-                    break;
-                };
-                let revision = reply["revision"].as_u64();
-                let applied = this.update_in(cx, |this, window, cx| {
-                    if revision.is_some_and(|revision| revision != this.workspace.revision) {
-                        let before = this.panes.len();
-                        let held = this.keyboard_holder(window, cx);
-                        this.after_outside_change(held, window, cx);
-                        this.ask_after_outside_close(before, window, cx);
+                let lane = match lane {
+                    Ok(Some(lane)) => lane,
+                    // A server without the wait: the status tick follows the workspace.
+                    Ok(None) => return,
+                    // No connection now: try again, a status tick later, while the window lasts.
+                    Err(()) => {
+                        failures = failures.max(1) + 1;
+                        continue;
                     }
-                    // Still behind (the window could not take the change): wait before asking again.
-                    revision.is_some_and(|revision| revision != this.workspace.revision)
-                });
-                match applied {
-                    Ok(true) => cx.background_executor().timer(STATUS_INTERVAL).await,
-                    Ok(false) => {}
-                    Err(_) => break,
+                };
+                loop {
+                    let Ok(after) = this.update(cx, |this, _| this.workspace.revision) else {
+                        lane.disconnect();
+                        return;
+                    };
+                    let reply = if std::mem::take(&mut fail_once) {
+                        // Refused at once, as a server that turned the wait down would.
+                        eprintln!("workspace lane: injected failure");
+                        Err(())
+                    } else {
+                        let waiting = lane.clone();
+                        cx.background_executor()
+                            .spawn(async move {
+                                request_log::exchange(
+                                    &waiting,
+                                    3,
+                                    "workspace_wait",
+                                    &json!({"after": after, "timeout_ms": 30_000}),
+                                )
+                            })
+                            .await
+                            .map_err(drop)
+                    };
+                    let Ok(reply) = reply else {
+                        // The planted `lane-ends-on-error` gives the lane up, as the window did before.
+                        if faults.lane_ends_on_error() {
+                            lane.disconnect();
+                            return;
+                        }
+                        // The server went away or refused: a new connection.
+                        failures += 1;
+                        break;
+                    };
+                    failures = 0;
+                    let revision = reply["revision"].as_u64();
+                    let sleeps_when_ahead = faults.follow_sleeps_when_ahead();
+                    let behind = this.update_in(cx, |this, window, cx| {
+                        if revision.is_some_and(|revision| revision != this.workspace.revision) {
+                            let before = this.panes.len();
+                            let held = this.keyboard_holder(window, cx);
+                            this.after_outside_change(held, window, cx);
+                            this.ask_after_outside_close(before, window, cx);
+                        }
+                        // Still behind (the window could not take the change): wait before asking again. A window
+                        // whose own read went past the answer is ahead, not behind, and asks again at once.
+                        revision.is_some_and(|revision| {
+                            if sleeps_when_ahead {
+                                revision != this.workspace.revision
+                            } else {
+                                revision > this.workspace.revision
+                            }
+                        })
+                    });
+                    match behind {
+                        Ok(true) => cx.background_executor().timer(STATUS_INTERVAL).await,
+                        Ok(false) => {}
+                        Err(_) => {
+                            lane.disconnect();
+                            return;
+                        }
+                    }
                 }
+                lane.disconnect();
             }
-            lane.disconnect();
         })
     }
 
@@ -1345,6 +1389,25 @@ impl MainWindow {
         // its other keys go to its controls.
         if self.settings.is_open() && !self.popover.is_open() && action != Action::EnterControls {
             return;
+        }
+        // A key that picks a tab or a pane from the workspace first takes a change made elsewhere that the window has
+        // not heard of yet, so it never acts on an older copy than the server's.
+        if matches!(
+            action,
+            Action::NewTab
+                | Action::RenameTab
+                | Action::NextTab
+                | Action::SplitRight
+                | Action::SplitDown
+                | Action::ClosePane
+                | Action::CycleCardFocus
+                | Action::FocusLeft
+                | Action::FocusRight
+                | Action::FocusUp
+                | Action::FocusDown
+        ) && !(action == Action::ClosePane && repeating)
+        {
+            self.catch_up(window, cx);
         }
         match action {
             Action::EnterControls => {

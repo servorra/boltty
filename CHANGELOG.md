@@ -6,6 +6,11 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- A split, close or tab key pressed just after an agent or another window switched tabs acts on the tab now shown.
+  The window could stay up to a second behind such a switch: after two changes close together it took itself to be
+  behind and waited, so the key split the tab shown before and switched back to it. The window now catches up
+  before such a key, follows a switch within a frame or two, and keeps following after a failed read instead of
+  falling back to once a second.
 - Ctrl+R over fish opens the history panel again while fish keeps its own history search on the key, and hands the
   line to fish when something else is bound there. Since the scripts folder was limited to bash and zsh, fish was
   started without Boltty's script, so it never said what Ctrl+R does and the panel never opened.
