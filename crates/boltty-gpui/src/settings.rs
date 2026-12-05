@@ -26,7 +26,7 @@ use boltty_state::{
     config::{Config, DefaultValue, SettingDefault, default_of},
     keys::{Chord, Key},
     settings::Settings,
-    themes::{Appearance, Colors},
+    themes::{Appearance, Colors, Theme},
 };
 use gpui::{
     AnyElement, App, Bounds, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton,
@@ -228,13 +228,15 @@ pub struct PageContext<'a> {
     pub themes: &'a ThemeLists,
     /// The window theme's colour tokens now, the file's overrides included.
     pub theme_colors: &'a Colors,
+    /// The window's theme now, whose colours the terminal takes where `terminal_colors` sets none.
+    pub terminal_theme: &'a Theme,
     /// The theme row the arrows have highlighted and the window previews, by appearance and place in its list.
     pub highlight: Option<(Appearance, usize)>,
     /// The Omarchy card, while Omarchy's colors.toml is there.
     pub omarchy: Option<&'a crate::omarchy_follow::Card>,
     /// The mode Omarchy's theme shows, while the window follows it.
     pub omarchy_mode: Option<Appearance>,
-    /// The theme file sheet open under the theme file buttons, if any.
+    /// The sheet open in place, if any: a theme file's, or the Add agent editor.
     pub sheet: Option<&'a Sheet>,
     /// The planted faults the pages' rows carry out.
     pub faults: Faults,
@@ -259,7 +261,7 @@ pub struct AiPage {
     pub test: Option<(String, Option<Vec<String>>)>,
 }
 
-/// What a theme file sheet does when its Apply is clicked.
+/// What a sheet opened in place does when it is applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SheetKind {
     /// The window's colours now, as a theme of the user's own, which the window then uses.
@@ -268,6 +270,8 @@ pub enum SheetKind {
     Import,
     /// The theme in use, written to a new file.
     Export,
+    /// A new agent tool, added at the end of `agents`.
+    AddAgent,
 }
 
 impl SheetKind {
@@ -277,11 +281,12 @@ impl SheetKind {
             SheetKind::SaveNew => &["Name", "File name"],
             SheetKind::Import => &["Source file", "File name"],
             SheetKind::Export => &["Destination file"],
+            SheetKind::AddAgent => &["Name", "Command"],
         }
     }
 }
 
-/// An open theme file sheet: what it does, and its fields' text as typed.
+/// An open sheet: what it does, and its fields' text as typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sheet {
     pub kind: SheetKind,
@@ -291,12 +296,16 @@ pub struct Sheet {
 /// A button of a row of buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonAction {
-    /// Opens the theme file sheet of that kind.
+    /// Opens the sheet of that kind.
     OpenSheet(SheetKind),
-    /// Carries out the open sheet.
+    /// Carries out the open theme file sheet.
     Apply,
     /// Closes the open sheet.
     Cancel,
+    /// Adds the tool the Add agent editor names.
+    AddAgent,
+    /// Takes the agent tool at this place in `agents` out.
+    RemoveAgent(usize),
     /// Opens the AI help model editor for the model at this place in `ai_models`, closing any other.
     EditModel(usize),
     /// Adds a model to `ai_models` and opens its editor.
@@ -343,8 +352,10 @@ pub struct Row {
     pub swatch: Option<[u8; 4]>,
     /// A Reset button after the control, writing these settings: the row's value is changed from the theme's.
     pub reset: Option<Changes>,
-    /// The field is one of the open theme file sheet's, by place: its text is kept for Apply, not written.
+    /// The field is one of the open sheet's, by place: its text is kept for Apply, not written.
     pub sheet_field: Option<usize>,
+    /// An agent tool's row has a Remove button for the tool at this place in `agents`.
+    pub remove: Option<usize>,
     /// Landmarks over the row with fields of their own (an agent tool's `agent-tool-row`): name, index, fields.
     pub landmarks: Vec<(&'static str, u32, serde_json::Map<String, Value>)>,
     /// The row shows the user's own data (an agent tool, an AI help model or choice): it has no default, so no
@@ -357,10 +368,12 @@ pub struct Row {
     pub secret: bool,
     /// A field's width, where it is not the Settings field width.
     pub field_width: Option<f32>,
-    /// A row of the user's own data that still has a default of its own (a language server Boltty knows): whether
-    /// it differs from it, the default as the row shows it, and what its Reset to default writes. Reset page to
-    /// defaults leaves such rows alone.
+    /// A row with a default the table of defaults does not hold under its key: whether it differs from it, the
+    /// default as the row shows it, and what its Reset to default writes. Reset page to defaults leaves such rows
+    /// alone (they are the user's own data) unless [`Row::page_reset`] is set.
     pub own_reset: Option<(bool, String, Changes)>,
+    /// For a setting with a reset of its own: the name and value Reset page to defaults lists it by.
+    pub page_reset: Option<(&'static str, String)>,
     /// The value the settings file stores for the row, where it is not what the control shows: a menu whose words
     /// name a value of another spelling ("Auto" for `auto`).
     pub stored: Option<Value>,
@@ -435,12 +448,14 @@ impl Row {
             swatch: None,
             reset: None,
             sheet_field: None,
+            remove: None,
             landmarks: Vec::new(),
             user_data: false,
             range: None,
             secret: false,
             field_width: None,
             own_reset: None,
+            page_reset: None,
             stored: None,
             shown: None,
             inverted: false,
@@ -573,6 +588,13 @@ impl Row {
         self
     }
 
+    /// Reset page to defaults takes this row's own reset too, listing it as `name` with `value` as what it is now.
+    #[must_use]
+    pub fn reset_with_page(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.page_reset = Some((name, value.into()));
+        self
+    }
+
     /// A field's width.
     #[must_use]
     pub fn field_width(mut self, width: f32) -> Self {
@@ -601,10 +623,17 @@ impl Row {
         self
     }
 
-    /// The field belongs to the open theme file sheet, at this place.
+    /// The field belongs to the open sheet, at this place.
     #[must_use]
     pub fn sheet_field(mut self, place: usize) -> Self {
         self.sheet_field = Some(place);
+        self
+    }
+
+    /// A Remove button for the agent tool at `place` in `agents`.
+    #[must_use]
+    pub fn removable(mut self, place: usize) -> Self {
+        self.remove = Some(place);
         self
     }
 
@@ -1016,6 +1045,8 @@ pub struct SettingsWindow {
     /// The themes to choose from, and the window theme's colour tokens now, from the window.
     themes: ThemeLists,
     theme_colors: Colors,
+    /// The window's theme now, for the terminal colours the file leaves unset.
+    terminal_theme: Theme,
     /// The Omarchy card, while Omarchy's colors.toml is there, and the mode its theme shows while the window
     /// follows it.
     omarchy: Option<crate::omarchy_follow::Card>,
@@ -1043,6 +1074,8 @@ impl SettingsWindow {
         let store = path
             .ok_or_else(|| "there is no settings file to save to".to_owned())
             .and_then(Settings::open);
+        let graphite = boltty_state::themes::builtin("graphite-dark")
+            .expect("the built-in Graphite theme loads");
         SettingsWindow {
             store,
             open: false,
@@ -1064,9 +1097,8 @@ impl SettingsWindow {
             post_ai_locked: false,
             set_keys: Vec::new(),
             themes: ThemeLists::default(),
-            theme_colors: boltty_state::themes::builtin("graphite-dark")
-                .map(|theme| theme.colors)
-                .expect("the built-in Graphite theme loads"),
+            theme_colors: graphite.colors.clone(),
+            terminal_theme: graphite,
             omarchy: None,
             omarchy_mode: None,
             cursor: None,
@@ -1095,6 +1127,11 @@ impl SettingsWindow {
         self.omarchy_mode = omarchy_mode;
     }
 
+    /// The window's theme, after it changed.
+    pub fn set_terminal_theme(&mut self, theme: Theme) {
+        self.terminal_theme = theme;
+    }
+
     /// The page shown.
     pub fn page(&self) -> Page {
         self.page
@@ -1110,14 +1147,19 @@ impl SettingsWindow {
         self.reveal_editor = true;
     }
 
-    /// Scrolls the model editor into view, from the boxes of a frame that laid it out; until one has, asks for
-    /// another frame. An editor taller than the body shows from its model's row down.
+    /// Scrolls the editor opened in place (an AI help model's, or Add agent's) into view, from the boxes of a frame
+    /// that laid it out; until one has, asks for another frame. An editor taller than the body shows from the row
+    /// above it down.
     fn reveal(&mut self, window: &mut Window) {
         let rows = self.rows();
+        let editors = [pages::ai_help::EDITOR_GROUP, pages::agents::EDITOR_GROUP];
         let editor: Vec<usize> = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| row.record_group == Some(pages::ai_help::EDITOR_GROUP))
+            .filter(|(_, row)| {
+                row.record_group
+                    .is_some_and(|group| editors.contains(&group))
+            })
             .map(|(index, _)| index)
             .collect();
         let (Some(&first), Some(&last)) = (editor.first(), editor.last()) else {
@@ -1231,7 +1273,13 @@ impl SettingsWindow {
             }
         };
         for row in self.rows() {
-            if row.own_reset.is_some() {
+            if let Some((changed, shown, own)) = &row.own_reset {
+                if *changed && let Some((name, value)) = &row.page_reset {
+                    lines.push(((*name).to_owned(), value.clone(), shown.clone()));
+                    for change in own {
+                        add(change.clone(), &mut changes);
+                    }
+                }
                 continue;
             }
             if let Some((changed, (Some(setting), shown))) = self.changed(&row) {
@@ -1265,6 +1313,14 @@ impl SettingsWindow {
                 add((key, None), &mut changes);
             }
         }
+        // The planted fault `page-reset-keeps-terminal-colors` leaves the terminal's colours in the file.
+        if self.faults.is("page-reset-keeps-terminal-colors") {
+            changes.retain(|(key, _)| *key != "terminal_colors");
+        }
+        // The planted fault `page-reset-clears-agents` takes the agent tools out with the page's settings.
+        if self.page == Page::Agents && self.faults.is("page-reset-clears-agents") {
+            add(("agents", None), &mut changes);
+        }
         if self.faults.reset_page_all() {
             for setting in boltty_state::config::DEFAULTS {
                 for change in reset_changes(setting) {
@@ -1279,7 +1335,7 @@ impl SettingsWindow {
     fn page_changed(&self) -> bool {
         self.rows()
             .iter()
-            .filter(|row| row.own_reset.is_none())
+            .filter(|row| row.own_reset.is_none() || row.page_reset.is_some())
             .any(|row| self.changed(row).is_some_and(|(changed, _)| changed))
     }
 
@@ -1306,13 +1362,85 @@ impl SettingsWindow {
         Some(row_now.changes(value))
     }
 
-    /// A theme file button: opens its sheet, empty, or closes the open one.
+    /// A button that opens a sheet: opens it, empty, or closes the open one.
     pub fn open_sheet(&mut self, kind: Option<SheetKind>) {
         self.edit = None;
         self.sheet = kind.map(|kind| Sheet {
             kind,
             values: vec![String::new(); kind.fields().len()],
         });
+    }
+
+    /// Puts the keyboard on the open sheet's first field, to type at once.
+    pub fn focus_sheet(&mut self, window: &mut Window, cx: &mut App) {
+        let first = self
+            .rows()
+            .iter()
+            .position(|row| row.sheet_field == Some(0));
+        let Some(index) = first else {
+            return;
+        };
+        while self.fields.len() <= index {
+            self.fields.push(cx.focus_handle());
+        }
+        window.focus(&self.fields[index].clone(), cx);
+        self.begin_edit(index);
+    }
+
+    /// Whether the Agents page shows the Add agent editor.
+    fn adding_agent(&self) -> bool {
+        self.page == Page::Agents
+            && self
+                .sheet
+                .as_ref()
+                .is_some_and(|sheet| sheet.kind == SheetKind::AddAgent)
+    }
+
+    /// Done in the Add agent editor, the field being typed in included: the settings that add the tool, the editor
+    /// closing; or None with the editor still open and the banner saying why.
+    pub fn add_agent(&mut self) -> Option<Changes> {
+        if !self.adding_agent() {
+            return None;
+        }
+        if self
+            .edit
+            .as_ref()
+            .is_some_and(|edit| self.sheet_place(edit.row).is_some())
+        {
+            self.commit();
+        }
+        let config = self
+            .config()
+            .cloned()
+            .unwrap_or_else(Config::window_defaults);
+        let sheet = self.sheet.as_ref()?;
+        let (name, command) = (&sheet.values[0], &sheet.values[1]);
+        match pages::agents::with_added(&config.agents, name, command, self.faults) {
+            Err(why) => {
+                self.problem = Some(why);
+                None
+            }
+            Ok(list) => {
+                self.sheet = None;
+                // The planted fault `agent-add-not-written` closes the editor and writes nothing.
+                (!self.faults.is("agent-add-not-written")).then(|| vec![("agents", Some(list))])
+            }
+        }
+    }
+
+    /// The settings that take the agent tool at `place` out.
+    pub fn remove_agent(&self, place: usize) -> Option<Changes> {
+        let config = self
+            .config()
+            .cloned()
+            .unwrap_or_else(Config::window_defaults);
+        pages::agents::without(&config.agents, place, self.faults)
+            .map(|list| vec![("agents", Some(list))])
+    }
+
+    /// Ends the edit being typed, if any: the settings its field writes.
+    pub fn finish_edit(&mut self) -> Option<Changes> {
+        self.commit()
     }
 
     /// Apply on the open sheet: its kind and its fields' text, the one being typed in included; the sheet closes.
@@ -1574,6 +1702,7 @@ impl SettingsWindow {
             post_ai_locked: self.post_ai_locked,
             themes: &self.themes,
             theme_colors: &self.theme_colors,
+            terminal_theme: &self.terminal_theme,
             highlight: self.cursor.filter(|_| self.previewing),
             omarchy: self.omarchy.as_ref(),
             omarchy_mode: self.omarchy_mode,
@@ -1657,6 +1786,14 @@ impl SettingsWindow {
         self.scroll = 0.0;
         self.edit = None;
         self.ai = AiPage::default();
+        // The Add agent editor closes with its page; a theme file sheet stays open.
+        if self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.kind == SheetKind::AddAgent)
+        {
+            self.sheet = None;
+        }
         // A field or theme card of the page left behind may hold the keyboard; the panel takes it back.
         if self
             .fields
@@ -1799,6 +1936,14 @@ impl SettingsWindow {
         let plain = !chord.mods.ctrl && !chord.mods.alt;
         match chord.key {
             Key::Escape if plain => {
+                // The Add agent editor closes at once, writing nothing.
+                if self.adding_agent() {
+                    self.sheet = None;
+                    self.edit = None;
+                    self.problem = None;
+                    window.focus(&self.focus, cx);
+                    return KeyOutcome::Taken;
+                }
                 if self.edit.take().is_some() {
                     return KeyOutcome::Taken;
                 }
@@ -1853,6 +1998,19 @@ impl SettingsWindow {
             .iter()
             .position(|field| field.is_focused(window))
         {
+            // Enter in a field of the Add agent editor is its Done.
+            if chord.key == Key::Enter
+                && !chord.mods.ctrl
+                && !chord.mods.alt
+                && self.adding_agent()
+                && self.sheet_place(row).is_some()
+            {
+                let changes = self.add_agent();
+                if self.sheet.is_none() {
+                    window.focus(&self.focus, cx);
+                }
+                return changes.map_or(KeyOutcome::Taken, KeyOutcome::Store);
+            }
             return self.field_key(row, chord, typed);
         }
         // The theme cards: the arrows preview, Enter saves the theme they reached.
@@ -2465,7 +2623,15 @@ impl SettingsWindow {
         let height = Rc::clone(&self.content_height);
         let column = column.child(
             canvas(
-                move |bounds, _, _| height.set(f32::from(bounds.size.height)),
+                move |bounds, window, _| {
+                    // The scroll is held within the page by the last frame's height, so a page whose height changed
+                    // is drawn once more: without that, a page that shrank stays scrolled past its end until the
+                    // next input, which then moves it from under the pointer.
+                    let new = f32::from(bounds.size.height);
+                    if (height.replace(new) - new).abs() > 0.5 {
+                        window.request_animation_frame();
+                    }
+                },
                 |_, (), _, _| {},
             )
             .absolute()
@@ -2546,6 +2712,21 @@ impl SettingsWindow {
                 .on_click(move |window, cx| host(Request::ResetRow(index), window, cx));
                 kit.build(SCREEN, button, window, cx)
             });
+        // An agent tool's Remove, where a changed row has its Reset to default.
+        let remove = row.remove.map(|tool| {
+            let host = Rc::clone(host);
+            let button = Control::new(
+                Kind::ButtonSmall,
+                FIRST_OPTION_ID + OPTIONS_PER_ROW * place + RESET_PLACE,
+                "Remove",
+            )
+            .group(Group::horizontal(row_group(row.key)))
+            .scrolls()
+            .on_click(move |window, cx| {
+                host(Request::Button(ButtonAction::RemoveAgent(tool)), window, cx);
+            });
+            kit.build(SCREEN, button, window, cx)
+        });
         // The dot before a changed row's title, out in the row's left padding so the words do not move.
         let dot = changed.then(|| {
             div()
@@ -2632,6 +2813,7 @@ impl SettingsWindow {
             // Reset sits before the control, so the control keeps its place when Reset comes and goes: a second
             // click on a stepper's + after the first must not land on Reset.
             .children(reset)
+            .children(remove)
             .child(self.control(index, row, kit, colors, host, window, cx))
             .child(record.landmark_with_fields("settings-row", place, fields))
             .children(

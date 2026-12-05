@@ -2,9 +2,11 @@
 
 Open Settings from the gear at the right of the title bar, the Boltty icon's menu at its left, **Ctrl+,**, or "Settings"
 in the command palette (Ctrl+Shift+P). It opens on General. Escape closes it;
-inside a field or a colour dialog, Escape cancels that edit first. Every setting of the
-[config file](config.md) has a row here, and each change is saved to `config.xml` at once, so the file
-never needs editing by hand. Rows say so when a change applies later ("Applies to new windows").
+inside a field or a colour dialog, Escape cancels that edit first. The settings of the
+[config file](config.md) have rows here, and each change is saved to `config.xml` at once. Without a row are the
+legacy `font_size_pt` and `rails`, and `ai_features_asked`, which the first-start card writes; a language
+server's command and options are set in the file, which its row opens. Rows say so when a change applies later
+("Applies to new windows").
 
 Controls: a **switch** flips a boolean (a click anywhere on its row works too); **segments** pick one
 of a few words; a **field** shows the value as the file writes it: click it, type (Ctrl+A selects all),
@@ -41,8 +43,9 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   tabs and in the input). Each takes effect at once.
 - **Appearance:** the groups **Panels**, **Text**, **Window**, then **Theme**, **Corners** and last **Window colours**
   (the longest group).
-  - Panels: **Tools panel** On | Off with the tool chips
-    Files, Changes, Recent and Agents (`tools_panel`, `tools`), **Command input** Editor | Classic (`command_input`; Classic gives the pane its rows back and the shell its own prompt at its next prompt),
+  - Panels: **Tools panel** On | Off (`tools_panel`), under it a switch each for **Files**, **Changes**, **Recent**
+    and **Agents** (`tools`: what the panel offers, at once; **Reset to default** on the first switch and **Reset
+    page to defaults** turn all four on again, and with AI features off there is no Agents switch), **Command input** Editor | Classic (`command_input`; Classic gives the pane its rows back and the shell its own prompt at its next prompt),
     and **Status line** Show | Hide (`status_line`). A click saves at
     once and the window changes at once, without a restart. A default value is removed from the file.
   - Theme: on Omarchy, first an **Omarchy** card ("Follow the Omarchy theme, live.") showing Omarchy's current theme
@@ -76,6 +79,24 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   schemes you imported and 40 built-in ones, with a sample terminal in the highlighted scheme's
   colours (Down and Up preview one in the terminal, Enter or a click keeps it, Escape puts the saved
   colours back). See [colour schemes](terminal.md#colour-schemes).
+  In the gpui-ce window the Terminal page has, besides the cursor and clipboard rows:
+  - **Ask before closing** and **Close without asking** (`ask_before_closing`, `close_without_asking`).
+  - **Terminal colours:** **Background**, **Foreground**, **Cursor** and **Selection** (the keys of
+    `terminal_colors`), each a swatch and a field taking `#rrggbb` or `rrggbb`. A row shows what the terminal
+    draws: your colour, or the theme's while the key is unset (the cursor then takes the text colour if the theme
+    names none, the selection the theme's accent). **Reset** shows while your colour differs from that, and takes
+    the key out; the last one takes `terminal_colors` out. Under them the sixteen ANSI colours, **Black** to
+    **Bright white**, in the same shape: the file holds them as one list (`ansi`), so the first change writes the
+    theme's sixteen with yours in its place, and a **Reset** that leaves the theme's sixteen takes the list out.
+    On Omarchy, a window that follows only because the file
+    chooses no colours stops following once a terminal colour is set; with `theme` `omarchy` the colour lies on top
+    ([Omarchy](themes.md#omarchy)).
+  - **Colour scheme:** **Follow the window theme** (takes `terminal_colors` out) and the built-in schemes. A scheme
+    sets every colour; changing one afterwards keeps the others and marks no scheme.
+  - **Ctrl+R** (`history_ctrl_r`) and, under it, **Line editor programs** (`line_input_programs`): names as `ps`
+    shows them, separated by spaces. Enter saves, a name over 15 characters or with a slash is refused, an emptied
+    field takes the key out, and open panes follow at once.
+  - **Worktree folder** (`worktree_folder`).
 - **Editor:** the compose editor's spelling **Dictionary**, **Dictionary folder**, and **Enter after send**.
 - **Agents:** **New agent panes** Read + run | Off (`agent_pane_access`); **Notifications** (not with AI features off): **Needs you**, **Done** and **Stopped** each a menu of Card and desktop, Card, Desktop and Nothing (`notify_needs_you`, `notify_done`, `notify_stopped`), **Card stays for** seconds (`notify_card_seconds`) and **Cards in** Bottom right | Top right (`notify_corner`); the agent tools (`agents`), one row
   each with **Remove**, and **Add agent** (type the name, Tab, the command, Enter); then masking status,
@@ -84,8 +105,12 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   In the gpui-ce window the Agents page shows **New agent panes** and one row per agent tool: it says whether the
   tool starts in Blocks or shows its own screen, and its field sets or clears the tool's `acp_command` (Enter saves,
   Escape puts the saved text back, an emptied field takes the command out). A tool without one names the adapter to
-  install; nothing on the page installs anything. The change applies to the open window at once. With AI features
-  off the tool rows are hidden.
+  install; nothing on the page installs anything. Each tool's row has **Remove**, which takes it out of `agents`
+  at once. **Add agent**, under the tools, opens **Name** and **Command** in place: Enter or **Done** adds the tool at
+  the end of the list, Escape adds nothing, and both fields are needed (256 bytes at most each). The list holds 32
+  tools, after which Add agent is gone; to rename a tool, remove it and add it again. "Reset page to defaults" leaves
+  the tools alone. The change applies to the open window at once, in the agent picker too. With AI features
+  off the tool rows and Add agent are hidden.
 - **History:** **Save history**, **Keep for** (days, 0 keeps everything) and **Output per command** (KiB).
 - **Keys:** current shortcuts as right-aligned key chips; unavailable screens are omitted.
 

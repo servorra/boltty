@@ -316,6 +316,8 @@ fn file_rows(context: &PageContext<'_>) -> Vec<Row> {
 
 /// The terminal's colour scheme list, for the Terminal page: Follow the window theme, then the built-in schemes.
 pub fn scheme_row(context: &PageContext<'_>) -> Row {
+    // The planted fault `scheme-colour-keeps-mark` marks a scheme by its ANSI colours alone.
+    let by_ansi = context.faults.is("scheme-colour-keeps-mark");
     let set = &context.config.terminal_colors;
     let follow = *set == Default::default();
     let mut items = vec![ListItem {
@@ -328,7 +330,7 @@ pub fn scheme_row(context: &PageContext<'_>) -> Row {
     items.extend(terminal_schemes::builtin().iter().map(|scheme| ListItem {
         label: scheme.name.clone().into(),
         value: json!(scheme.id),
-        checked: !follow && scheme.colors == *set,
+        checked: !follow && (scheme.colors == *set || by_ansi && scheme.colors.ansi == set.ansi),
         swatch: scheme.colors.background,
         card: None,
     }));

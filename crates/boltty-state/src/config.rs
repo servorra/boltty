@@ -1249,6 +1249,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("osc52_read", Bool(false), Free),
         setting("ask_before_closing", Bool(true), Free),
         setting("history_ctrl_r", Text("panel_unless_bound"), Choices(&["panel_unless_bound", "panel", "shell"])),
+        setting("line_input_programs", Text(""), Free),
         setting("close_without_asking", List(CLOSE_WITHOUT_ASKING), Free),
         setting("worktree_folder", Text("{repository}.worktrees/{branch}"), Free),
         setting("terminal_colors", Unset, Free),

@@ -164,6 +164,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- More of the config file can be changed in Settings: Agents has **Add agent** and a **Remove** button on each tool
+  (and shows all 32 tools the file may hold, not 16), Terminal has the **Background**, **Foreground**, **Cursor** and
+  **Selection** colours, the sixteen ANSI colours and the **Line editor programs** field, and Appearance has a
+  switch for each tool the tools panel offers, which now follows the file without a restart.
 - A git worktree per tab: the arrow beside "New tab" opens "New worktree tab…", which fills in a branch and a folder
   beside the repository, shows the `git worktree add` command and runs it in the new tab's own shell, optionally
   starting an agent there. A repository's worktrees group under one header in the side tabs, and "Worktrees of …"

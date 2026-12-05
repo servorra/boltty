@@ -212,7 +212,27 @@ impl MainWindow {
             }
             Request::ResetPage => self.open_reset_confirm(window, cx),
             Request::OpenFile => self.open_settings_file(window, cx),
-            Request::Button(ButtonAction::OpenSheet(kind)) => self.settings.open_sheet(Some(kind)),
+            Request::Button(ButtonAction::OpenSheet(kind)) => {
+                self.settings.open_sheet(Some(kind));
+                if kind == SheetKind::AddAgent {
+                    self.settings.focus_sheet(window, cx);
+                    self.settings.reveal_editor();
+                }
+            }
+            Request::Button(ButtonAction::AddAgent) => {
+                if let Some(changes) = self.settings.add_agent() {
+                    self.store_settings(&changes, cx);
+                }
+            }
+            Request::Button(ButtonAction::RemoveAgent(place)) => {
+                // A field being typed in is saved first: taking a row out moves the ones under it.
+                if let Some(changes) = self.settings.finish_edit() {
+                    self.store_settings(&changes, cx);
+                }
+                if let Some(changes) = self.settings.remove_agent(place) {
+                    self.store_settings(&changes, cx);
+                }
+            }
             Request::Button(ButtonAction::Cancel) => self.settings.open_sheet(None),
             Request::Button(ButtonAction::Apply) => {
                 if let Some(sheet) = self.settings.take_sheet()
@@ -476,6 +496,9 @@ impl MainWindow {
             self.apply_editor_settings(after, cx);
         }
         self.sides = super::side_panels::Sides::of(after);
+        if after.tools != before.tools {
+            self.set_listed_tools(after.tools.clone(), cx);
+        }
         if after.tools_panel != before.tools_panel && after.tools_panel != self.tools.open {
             self.toggle_tools(cx);
         }
@@ -548,6 +571,7 @@ impl MainWindow {
         self.tools.lines.colours = crate::tree_lines::Colours::of(&theme);
         self.record_theme(&id, &theme);
         let card = self.omarchy.card(following, faults);
+        self.settings.set_terminal_theme(theme.clone());
         self.settings.set_themes(
             ThemeLists::of(&self.themes),
             theme.colors,
@@ -689,6 +713,8 @@ impl MainWindow {
                 }
                 return Ok(());
             }
+            // The Add agent editor has its own Done and no Apply.
+            SheetKind::AddAgent => return Ok(()),
         };
         self.store_settings(&changes, cx);
         self.apply_theme(cx);
@@ -718,7 +744,10 @@ impl MainWindow {
                 .then(|| SharedInput::new(&config.line_input_programs, config.history_ctrl_r));
         }
         if let Some(inputs) = &self.inputs {
-            inputs.set_line_editors(&config.line_input_programs);
+            // The planted fault `line-programs-not-followed` leaves the panes on the programs they had.
+            if !self.kit.record().faults().is("line-programs-not-followed") {
+                inputs.set_line_editors(&config.line_input_programs);
+            }
             inputs.set_history_ctrl_r(config.history_ctrl_r);
         }
         self.compose.configure(crate::pane::compose_settings(config));

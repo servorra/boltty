@@ -16,6 +16,12 @@ ROWS = json.loads(
 )["rows"]
 
 
+# A table of the file whose entries rows name by a dotted key.
+TABLES = ("terminal_colors",)
+# The tools panel's list, whose rows are switches keyed tools.NAME, and what the list holds while the file has none.
+TOOLS = ("files", "changes", "recent", "agents")
+
+
 def row_for(label):
     return next(r for r in ROWS if r["label"] == label)
 
@@ -81,20 +87,63 @@ def parse_scalar(text):
 
 
 def read_config(path):
-    """The config file's settings as {key: value}; scalars only (the structured settings are not in rows.json)."""
+    """The config file's settings as {key: value}: the scalars; each entry of a table in TABLES under its dotted key,
+    its ansi list as ansi.0 and on; and tools.NAME, whether the tools list holds NAME (the other structured settings are
+    not in rows.json)."""
     path = Path(path)
     if path.suffix == ".json":
-        return json.loads(path.read_text(encoding="utf-8"))
-    root = ElementTree.fromstring(path.read_text(encoding="utf-8"))
-    return {
-        child.tag: parse_scalar((child.text or "").strip())
-        for child in root
-        if len(child) == 0
-    }
+        values = json.loads(path.read_text(encoding="utf-8"))
+        tables = {table: values.pop(table, None) or {} for table in TABLES}
+        tools = values.pop("tools", None)
+    else:
+        root = ElementTree.fromstring(path.read_text(encoding="utf-8"))
+        values = {
+            child.tag: parse_scalar((child.text or "").strip())
+            for child in root
+            if len(child) == 0 and child.tag != "tools"
+        }
+        tables = {table: {} for table in TABLES}
+        for table, entries in tables.items():
+            for child in root.findall(f"{table}/*"):
+                text = (child.text or "").strip()
+                entries[child.tag] = [(c.text or "").strip() for c in child] if len(child) else parse_scalar(text)
+        found = root.find("tools")
+        tools = None if found is None else [(child.text or "").strip() for child in found]
+    for table, entries in tables.items():
+        for name, value in entries.items():
+            if isinstance(value, list):
+                values.update({f"{table}.{name}.{n}": item for n, item in enumerate(value)})
+            else:
+                values[f"{table}.{name}"] = value
+    values.update({f"tools.{name}": tools is None or name in tools for name in TOOLS})
+    return values
+
+
+def nested(values):
+    """{key: value} as the file holds it: a dotted key becomes an entry of its table (name.N a place in a list), and
+    the tools.NAME switches that are on become the tools list."""
+    out, lists, tools = {}, {}, {}
+    for key, value in values.items():
+        table, _, name = key.partition(".")
+        if table == "tools" and name:
+            tools[name] = value
+        elif table in TABLES and name:
+            name, _, place = name.partition(".")
+            if place:
+                lists.setdefault((table, name), {})[int(place)] = value
+            else:
+                out.setdefault(table, {})[name] = value
+        else:
+            out[key] = value
+    for (table, name), places in lists.items():
+        out.setdefault(table, {})[name] = [places[n] for n in sorted(places)]
+    if tools:
+        out["tools"] = [name for name in TOOLS if tools.get(name)]
+    return out
 
 
 def write_config(path, values):
-    Path(path).write_text(json.dumps(values, indent=1) + "\n", encoding="utf-8")
+    Path(path).write_text(json.dumps(nested(values), indent=1) + "\n", encoding="utf-8")
 
 
 def holds_list(row):

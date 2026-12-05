@@ -1,5 +1,5 @@
 {
- "about": "Settings pages and rows from the answers file (2026-11-17-g4-g5-answers.md), config.xml keys as the C1 gate fixes them. initial is the config value before the run, set is what the control is given, expect is the config value after. values, where a segmented row has it, is the config value each option stores, in the order of options. A stepper row (Font size) is two buttons labelled \u2212 and + with the value between them: set is the buttons pressed in turn, each a step to the next whole number, so 16 and + + give 18. A menu row (Terminal font) is a button labelled with the family in use that opens the popover screen font-menu: set is the menu item picked. The Keys page has no control. Where the tabs sit and how they are grouped (Tabs, Group by project) are on General, in its Layout group, since the side panels moved them from Appearance; their keys and values are unchanged. A switch with inverted true shows the opposite of its stored value (checked when the key is false): Marc renamed the Post-AI switch to AI features on 2026-11-29, on by default, so its switch is checked while post_ai is false; set and expect stay the stored value. Side tab lines and Files tree lines follow Status line on Appearance since the side tabs' hierarchy lines (mockups/side-tabs-hierarchy.html, whose labels, descriptions and choices these are, Git graph the default; the Files tree has no Cards).",
+ "about": "Settings pages and rows from the answers file (2026-11-17-g4-g5-answers.md), config.xml keys as the C1 gate fixes them. initial is the config value before the run, set is what the control is given, expect is the config value after. values, where a segmented row has it, is the config value each option stores, in the order of options. A stepper row (Font size) is two buttons labelled \u2212 and + with the value between them: set is the buttons pressed in turn, each a step to the next whole number, so 16 and + + give 18. A menu row (Terminal font) is a button labelled with the family in use that opens the popover screen font-menu: set is the menu item picked. The Keys page has no control. A key with a dot (terminal_colors.cursor) is an entry of that table in the file; terminal_colors.ansi.N is place N of its list of sixteen, and tools.NAME is whether the list tools holds NAME (all four while the file has no tools). Where the tabs sit and how they are grouped (Tabs, Group by project) are on General, in its Layout group, since the side panels moved them from Appearance; their keys and values are unchanged. A switch with inverted true shows the opposite of its stored value (checked when the key is false): Marc renamed the Post-AI switch to AI features on 2026-11-29, on by default, so its switch is checked while post_ai is false; set and expect stay the stored value. Side tab lines and Files tree lines follow Status line on Appearance since the side tabs' hierarchy lines (mockups/side-tabs-hierarchy.html, whose labels, descriptions and choices these are, Git graph the default; the Files tree has no Cards).",
  "pages": [
   "General",
   "Appearance",
@@ -144,6 +144,50 @@
     "on",
     "off"
    ]
+  },
+  {
+   "page": "Appearance",
+   "label": "Files",
+   "description": "Whether the tools panel offers Files.",
+   "key": "tools.files",
+   "control": "switch",
+   "initial": true,
+   "set": false,
+   "expect": false,
+   "options": null
+  },
+  {
+   "page": "Appearance",
+   "label": "Changes",
+   "description": "Whether the tools panel offers Changes.",
+   "key": "tools.changes",
+   "control": "switch",
+   "initial": true,
+   "set": false,
+   "expect": false,
+   "options": null
+  },
+  {
+   "page": "Appearance",
+   "label": "Recent",
+   "description": "Whether the tools panel offers Recent.",
+   "key": "tools.recent",
+   "control": "switch",
+   "initial": true,
+   "set": false,
+   "expect": false,
+   "options": null
+  },
+  {
+   "page": "Appearance",
+   "label": "Agents",
+   "description": "Whether the tools panel offers Agents.",
+   "key": "tools.agents",
+   "control": "switch",
+   "initial": true,
+   "set": false,
+   "expect": false,
+   "options": null
   },
   {
    "page": "Appearance",
@@ -411,6 +455,237 @@
    "initial": "less man more top htop btop",
    "set": "less man more top htop btop sleep",
    "expect": ["less", "man", "more", "top", "htop", "btop", "sleep"],
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Background",
+   "description": "Behind the terminal's text; the theme's until changed here.",
+   "key": "terminal_colors.background",
+   "control": "field",
+   "initial": "#101418",
+   "set": "#1b2a3a",
+   "expect": "#1b2a3a",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Foreground",
+   "description": "Text a program gives no colour of its own.",
+   "key": "terminal_colors.foreground",
+   "control": "field",
+   "initial": "#d0d0d0",
+   "set": "#e0f0a0",
+   "expect": "#e0f0a0",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Cursor",
+   "description": "The cursor; the theme's, or the text colour, until changed here.",
+   "key": "terminal_colors.cursor",
+   "control": "field",
+   "initial": "#c0c0c0",
+   "set": "#ff00aa",
+   "expect": "#ff00aa",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Selection",
+   "description": "Behind selected cells.",
+   "key": "terminal_colors.selection",
+   "control": "field",
+   "initial": "#334455",
+   "set": "#7a3fbf",
+   "expect": "#7a3fbf",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Black",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.0",
+   "control": "field",
+   "initial": "#102030",
+   "set": "#406050",
+   "expect": "#406050",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Red",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.1",
+   "control": "field",
+   "initial": "#112030",
+   "set": "#406150",
+   "expect": "#406150",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Green",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.2",
+   "control": "field",
+   "initial": "#122030",
+   "set": "#406250",
+   "expect": "#406250",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Yellow",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.3",
+   "control": "field",
+   "initial": "#132030",
+   "set": "#406350",
+   "expect": "#406350",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Blue",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.4",
+   "control": "field",
+   "initial": "#142030",
+   "set": "#406450",
+   "expect": "#406450",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Magenta",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.5",
+   "control": "field",
+   "initial": "#152030",
+   "set": "#406550",
+   "expect": "#406550",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Cyan",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.6",
+   "control": "field",
+   "initial": "#162030",
+   "set": "#406650",
+   "expect": "#406650",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "White",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.7",
+   "control": "field",
+   "initial": "#172030",
+   "set": "#406750",
+   "expect": "#406750",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Bright black",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.8",
+   "control": "field",
+   "initial": "#182030",
+   "set": "#406850",
+   "expect": "#406850",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Bright red",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.9",
+   "control": "field",
+   "initial": "#192030",
+   "set": "#406950",
+   "expect": "#406950",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Bright green",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.10",
+   "control": "field",
+   "initial": "#1a2030",
+   "set": "#406a50",
+   "expect": "#406a50",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Bright yellow",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.11",
+   "control": "field",
+   "initial": "#1b2030",
+   "set": "#406b50",
+   "expect": "#406b50",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Bright blue",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.12",
+   "control": "field",
+   "initial": "#1c2030",
+   "set": "#406c50",
+   "expect": "#406c50",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Bright magenta",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.13",
+   "control": "field",
+   "initial": "#1d2030",
+   "set": "#406d50",
+   "expect": "#406d50",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Bright cyan",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.14",
+   "control": "field",
+   "initial": "#1e2030",
+   "set": "#406e50",
+   "expect": "#406e50",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Bright white",
+   "description": "One of the terminal's sixteen colours.",
+   "key": "terminal_colors.ansi.15",
+   "control": "field",
+   "initial": "#1f2030",
+   "set": "#406f50",
+   "expect": "#406f50",
+   "options": null
+  },
+  {
+   "page": "Terminal",
+   "label": "Line editor programs",
+   "description": "Programs the command input also edits lines for, besides the ones Boltty knows. Names as ps shows them, separated by spaces.",
+   "key": "line_input_programs",
+   "control": "field",
+   "initial": "",
+   "set": "mytool other",
+   "expect": "mytool other",
    "options": null
   },
   {

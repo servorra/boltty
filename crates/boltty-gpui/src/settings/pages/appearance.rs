@@ -1,13 +1,93 @@
 //! Appearance: the window's panels and blocks, theme, text and opacity. Where the tabs and the side panels sit is
 //! General's Layout group.
 
-use boltty_state::config::{BlockStyle, CommandInput, LineStyle};
+use boltty_state::config::{BlockStyle, CommandInput, LineStyle, TOOLS, Tool};
 use serde_json::json;
 
 use crate::{
-    settings::{PageContext, Row, number, number_text, text},
+    settings::{PageContext, Row, number, number_text, row_group, text},
     tokens as t,
 };
+
+/// Each tool's switch: the row's key and what it says, in Boltty's order of the tools.
+const TOOL_ROWS: [(Tool, &str, &str); 4] = [
+    (
+        Tool::Files,
+        "tools.files",
+        "Whether the tools panel offers Files.",
+    ),
+    (
+        Tool::Changes,
+        "tools.changes",
+        "Whether the tools panel offers Changes.",
+    ),
+    (
+        Tool::Recent,
+        "tools.recent",
+        "Whether the tools panel offers Recent.",
+    ),
+    (
+        Tool::Agents,
+        "tools.agents",
+        "Whether the tools panel offers Agents.",
+    ),
+];
+
+/// The tools' names as one line, "none" for an empty list.
+fn tool_names(tools: impl Iterator<Item = Tool>) -> String {
+    let names: Vec<&str> = tools.map(Tool::label).collect();
+    if names.is_empty() {
+        "none".to_owned()
+    } else {
+        names.join(", ")
+    }
+}
+
+/// A switch for each tool the panel can offer, writing the key `tools` in Boltty's order and taking it out once all
+/// are on. The first row carries the reset of the whole list. With AI features off there is no Agents switch, and
+/// the list keeps what it says about Agents.
+fn tool_rows(context: &PageContext<'_>) -> Vec<Row> {
+    let listed = &context.config.tools;
+    // The planted fault `tools-written-in-click-order` puts a tool switched on at the end of the list.
+    let click_order = context.faults.is("tools-written-in-click-order");
+    // The planted fault `tools-default-kept` writes the list also when it is the default.
+    let default_kept = context.faults.is("tools-default-kept");
+    TOOL_ROWS
+        .iter()
+        .filter(|(tool, _, _)| !(context.post_ai && *tool == Tool::Agents))
+        .enumerate()
+        .map(|(place, &(tool, key, description))| {
+            let before = listed.clone();
+            let mut row = Row::switch(key, tool.label(), description, listed.contains(&tool))
+                .record_group(row_group(key))
+                .writes(move |value| {
+                    let on = value.as_bool() == Some(true);
+                    let mut chosen: Vec<Tool> =
+                        before.iter().copied().filter(|t| *t != tool).collect();
+                    if on {
+                        chosen.push(tool);
+                    }
+                    if !click_order {
+                        chosen.sort_by_key(|tool| TOOLS.iter().position(|t| t.0 == *tool));
+                    }
+                    let all = chosen.len() == TOOLS.len();
+                    let names: Vec<&str> = chosen.iter().map(|tool| tool.id()).collect();
+                    vec![("tools", (default_kept || !all).then(|| json!(names)))]
+                });
+            if place == 0 {
+                let changed = listed.len() != TOOLS.len();
+                row = row
+                    .own_reset(
+                        changed,
+                        tool_names(TOOLS.iter().map(|t| t.0)),
+                        vec![("tools", None)],
+                    )
+                    .reset_with_page("Tools", tool_names(listed.iter().copied()));
+            }
+            row
+        })
+        .collect()
+}
 
 /// The Appearance page's rows.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
@@ -26,14 +106,15 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             &json!(if config.tools_panel { "on" } else { "off" }),
         )
         .in_group("Panels"),
-        Row::segments(
-            "command_input",
-            "Command input",
-            "An editor under each pane, or the shell's own prompt.",
-            &[("Editor", json!("editor")), ("Classic", json!("classic"))],
-            &json!(input),
-        ),
     ];
+    rows.extend(tool_rows(context));
+    rows.push(Row::segments(
+        "command_input",
+        "Command input",
+        "An editor under each pane, or the shell's own prompt.",
+        &[("Editor", json!("editor")), ("Classic", json!("classic"))],
+        &json!(input),
+    ));
     // The planted `blocks-row-missing` fault leaves the Blocks row out.
     if !context.faults.blocks_row_missing() {
         let blocks = match config.block_style {

@@ -380,6 +380,17 @@ impl MainWindow {
         self.read_now(cx);
     }
 
+    /// The tools the config lists changed: the panel offers these at once, and a tool taken away while it was shown
+    /// gives its place to the first one offered.
+    pub(super) fn set_listed_tools(&mut self, listed: Vec<Tool>, cx: &mut Context<Self>) {
+        self.tools.listed = listed;
+        if let Some(shown) = self.shown_tool() {
+            self.tools.tool = shown;
+        }
+        self.status.tools = ToolsData::default();
+        self.read_now(cx);
+    }
+
     /// A click on the folder at row `index`: it opens or closes, and the tree takes the keyboard there, so L
     /// steps its lines.
     fn toggle_folder(
