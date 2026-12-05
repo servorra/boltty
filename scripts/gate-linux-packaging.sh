@@ -22,12 +22,15 @@
 #               put into usr/share/licenses/$pkgname a file with the contents of every licence file (LICENSE* or
 #               OFL*) NOTICE names, and of the assets/fonts licence of every font crates/boltty-gui/src/fonts.rs
 #               embeds. Both lists are read from NOTICE and fonts.rs. A font's licence is the assets/fonts OFL-NAME.txt
-#               or LICENSE-NAME.txt whose NAME (less a final "s") is part of the font file's family name.
+#               or LICENSE-NAME.txt whose NAME (less a final "s") is part of the font file's family name. A
+#               SOURCES.md NOTICE names (it gives each terminal scheme's licence) goes into the same folder as
+#               SOURCES-FOLDER.md, FOLDER being the folder it lies in.
 #
 # Planted faults (BOLTTY_GATE_FAULT; each must make the gate fail): version (the spec's Version, Fedora only),
 # desktop (Exec=boltty-broken in the entry), arch-git-debug ('!debug' taken out of a copy of packaging/arch-git's
 # options; --arch only), arch-old-window (the Exec rewrite taken out of a copy of packaging/arch's PKGBUILD; --arch
-# only), arch-git-drops-licence (OFL-Inter.txt taken out of a copy of packaging/arch-git's package(); --arch only).
+# only), arch-git-drops-licence (OFL-Inter.txt taken out of a copy of packaging/arch-git's package(); --arch only),
+# arch-drops-sources (SOURCES-terminal-schemes.md taken out of packaging/arch's staged root; --arch only).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -151,11 +154,15 @@ from pathlib import Path
 root, work = Path(sys.argv[1]), Path(sys.argv[2])
 problems = []
 
-named = sorted({m.rstrip('.') for m in re.findall(r'[\w./-]*(?:LICENSE|OFL)[\w.-]*', (root / 'NOTICE').read_text())})
+notice = (root / 'NOTICE').read_text()
+named = sorted({m.rstrip('.') for m in re.findall(r'[\w./-]*(?:LICENSE|OFL)[\w.-]*', notice)})
+# These keep a name of their own in the licences folder, since "SOURCES.md" alone would not say whose it is.
+sources = {path: f'SOURCES-{Path(path).parent.name}.md' for path in re.findall(r'[\w./-]*/SOURCES\.md', notice)}
 source = (root / 'crates/boltty-gui/src/fonts.rs').read_text()
 fonts = sorted(set(re.findall(r'"\.\./\.\./\.\./assets/fonts/([^"/]+\.(?:ttf|otf))"', source)))
-if not named or not fonts:
-    sys.exit(f'FAIL: licences: NOTICE names {len(named)} licence files and fonts.rs embeds {len(fonts)} fonts')
+if not named or not fonts or not sources:
+    sys.exit(f'FAIL: licences: NOTICE names {len(named)} licence files and {len(sources)} SOURCES.md, '
+             f'fonts.rs embeds {len(fonts)} fonts')
 licences = {}
 for path in (root / 'assets/fonts').iterdir():
     match = re.fullmatch(r'(?:OFL|LICENSE)-(.+)\.txt', path.name)
@@ -168,7 +175,8 @@ for font in fonts:
     if len(held) != 1:
         problems.append(f'assets/fonts/{font}: licence files in assets/fonts for it: {held}')
     wanted.update(held)
-problems += [f'NOTICE names {path}, which is not in the tree' for path in sorted(wanted) if not (root / path).is_file()]
+problems += [f'NOTICE names {path}, which is not in the tree'
+             for path in sorted(wanted | set(sources)) if not (root / path).is_file()]
 
 for package in ('arch', 'arch-git'):
     folder = work / package
@@ -196,15 +204,25 @@ for package in ('arch', 'arch-git'):
     if done.returncode:
         problems.append(f'{label}: package() failed: {done.stderr.strip()[-300:]}')
         continue
-    installed = {path.read_bytes() for path in (pkgdir / 'usr/share/licenses' / name).glob('*') if path.is_file()}
+    folder_installed = pkgdir / 'usr/share/licenses' / name
+    if os.environ.get('BOLTTY_GATE_FAULT') == 'arch-drops-sources' and package == 'arch':
+        planted = folder_installed / 'SOURCES-terminal-schemes.md'
+        if not planted.is_file():
+            sys.exit('FAIL: fault arch-drops-sources plants nothing')
+        planted.unlink()
+    installed = {path.read_bytes() for path in folder_installed.glob('*') if path.is_file()}
     missing = [path for path in sorted(wanted) if (root / path).is_file() and (root / path).read_bytes() not in installed]
     if missing:
         problems.append(f'{label}: usr/share/licenses/{name} lacks {", ".join(missing)}')
+    for path, kept in sources.items():
+        copy = folder_installed / kept
+        if (root / path).is_file() and not (copy.is_file() and copy.read_bytes() == (root / path).read_bytes()):
+            problems.append(f'{label}: usr/share/licenses/{name}/{kept} is not {path}')
 
 for problem in problems:
     print(f'FAIL: licences: {problem}', file=sys.stderr)
 if not problems:
-    print(f'licences: {len(wanted)} files installed by both packages ({len(fonts)} embedded fonts)')
+    print(f'licences: {len(wanted) + len(sources)} files installed by both packages ({len(fonts)} embedded fonts)')
 sys.exit(1 if problems else 0)
 PY
     echo 'PASS: Linux packaging (Arch: desktop entries, AppStream, both PKGBUILDs, licences; Fedora not built)'

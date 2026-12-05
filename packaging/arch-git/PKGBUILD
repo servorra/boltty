@@ -82,4 +82,6 @@ package() {
     install -Dm644 crates/boltty-vt/LICENSE-APACHE "$licences/LICENSE-APACHE-boltty-vt"
     install -Dm644 crates/boltty-vte/LICENSE-APACHE "$licences/LICENSE-APACHE-boltty-vte"
     install -Dm644 crates/boltty-vte/LICENSE-MIT "$licences/LICENSE-MIT-boltty-vte"
+    # Where each built-in terminal colour scheme comes from and under which licence (NOTICE).
+    install -Dm644 assets/terminal-schemes/SOURCES.md "$licences/SOURCES-terminal-schemes.md"
 }

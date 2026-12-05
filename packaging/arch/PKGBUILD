@@ -1,6 +1,6 @@
 # Maintainer: Marc Mironescu
 pkgname=boltty
-pkgver=2.0.0dev.98
+pkgver=2.0.0dev.99
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
@@ -63,4 +63,6 @@ package() {
     install -Dm644 crates/boltty-vt/LICENSE-APACHE "$licences/LICENSE-APACHE-boltty-vt"
     install -Dm644 crates/boltty-vte/LICENSE-APACHE "$licences/LICENSE-APACHE-boltty-vte"
     install -Dm644 crates/boltty-vte/LICENSE-MIT "$licences/LICENSE-MIT-boltty-vte"
+    # Where each built-in terminal colour scheme comes from and under which licence (NOTICE).
+    install -Dm644 assets/terminal-schemes/SOURCES.md "$licences/SOURCES-terminal-schemes.md"
 }
