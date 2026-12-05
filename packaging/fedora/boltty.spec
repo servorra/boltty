@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.0.0~dev.101
+Version:        2.0.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -62,8 +62,8 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
-* Sat Dec 05 2026 Marc Mironescu <marcm@servorra.com> - 2.0.0~dev.101-1
-- Development build.
+* Sat Dec 05 2026 Marc Mironescu <marcm@servorra.com> - 2.0.0-1
+- Boltty 2.0.0: the new window built on gpui-ce, with blocks for agents, side tabs grouped by project, the code editor, Ask and the help panel, the compose box and themes.
 
 * Sun Nov 15 2026 Marc Mironescu <marcm@servorra.com> - 1.7.0-1
 - Every setting has a control in Settings; settings live in config.xml, and config.json is converted on first start.
