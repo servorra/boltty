@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Gate for the actions on command blocks in the gpui-ce window: the hover bar (Quiet and Cards), its keyboard route,
-Copy output, Copy command, Run again and Ask agent.
+Copy output, Copy command, Run again, Ask agent and Ask about this.
 
 Usage: gate_block_actions.py [--app PATH] [--fault NAME] [--keep] [--only A1|A2|...]
 
@@ -12,6 +12,8 @@ server; boxes and focus from the control record.
 The rules and their sources:
   [T] docs/terminal.md: "Hovering a block shows one floating bar over the meta text: Copy output, Copy command, Run
       again, Ask agent (not in Post-AI mode) and ⋯ (the right-click menu)".
+  [A] AI help (Marc, 2026-11-27, Y56 B; pane/actions.rs): "Ask about this" on every block, before ⋯ (at the end
+      of a card's bar, which has no ⋯); none in Post-AI mode. docs/terminal.md's sentence in [T] predates it.
   [P] docs/post-ai.md: Post-AI leaves Ask agent out; outside it Ask agent shows whatever the pane's agent access, as
       in the old window.
   [S] docs/shortcuts.md: Ctrl+Shift+F6 focuses a block's actions; Card:ArrowRight and Card:Tab choose the next one,
@@ -24,12 +26,13 @@ The rules and their sources:
   [R] the design rulebook: the block toolbar 18 high (h_block_bar), its buttons 22 x 18; opacity 72 % / 100 % and the
       shadow are not measured here.
   [H] the maintainer's ruling (2026-11-26): each action's hit is 24 x 24 (the 24 px minimum), centred
-      on its drawn 22 x 18 box, the hits not overlapping, so the buttons stand 2 apart (a quiet bar 118 wide, a card's
-      70).
+      on its drawn 22 x 18 box, the hits not overlapping, so the buttons stand 2 apart (a quiet bar 142 wide, a card's
+      94, with Ask about this [A]).
   [D] the decided placement (the maintainer, 2026-11-26): the bar shows while the pointer is over any row
       of a block, on that block only. Quiet: its right edge 12 inside the pane's right edge (the pane padding),
       centred on the block's meta row. Cards: in the header band, centred in it, its right edge 8 left of the
-      duration. Quiet shows Copy output, Copy command, Run again, Ask agent, ⋯; Cards show Copy, Rerun, Ask agent;
+      duration. Quiet shows Copy output, Copy command, Run again, Ask agent, ⋯; Cards show Copy, Rerun, Ask agent
+      (each with Ask about this added [A]);
       Ask agent queues the block with the label "Look at this command and its output"; ⋯ opens the right-click menu.
 
 Record contract (to go into scripts/window-chrome/RECORD.md): while a bar shows, landmark block-actions has its box,
@@ -43,14 +46,14 @@ two Ctrl+D end it, and the file holds what was on the clipboard. Grid geometry c
 Expected results, fixed before the run:
   A1 hover-quiet   block_style quiet, after `echo a1-first` and `echo a1-second`: the pointer on the second block's
                    output row shows, within 1 s, one bar (no other block's) whose actions are, left to right, Copy
-                   output, Copy command, Run again, Ask agent, ⋯ [T][D], each 22 x 18 and the bar 18 high [R], each
+                   output, Copy command, Run again, Ask agent, Ask about this, ⋯ [T][D][A], each 22 x 18 and the bar 18 high [R], each
                    action's hit 24 x 24 centred on its button, no two hits overlapping [H]; the bar's right edge 12
                    inside the pane's right edge and its centre on the meta row above the block's command (the
                    meta-text box ending nearest above it) [D], all within 1 px; neither the bar nor an action
                    overlaps a grid cell holding a character; ⋯ opens the right-click menu (the context-menu screen
                    lists controls within 1 s); the pointer moved to an empty row of the pane hides the bar within
                    1 s, and so does the pointer moved out of the pane (just above it).
-  A2 hover-cards   block_style cards, the same block: the actions are Copy, Rerun, Ask agent [D], each 22 x 18
+  A2 hover-cards   block_style cards, the same block: the actions are Copy, Rerun, Ask agent, Ask about this [D][A], each 22 x 18
                    with a 24 x 24 hit as in A1, the bar 18 high, inside the block's header band (block-card-header)
                    and centred in it, its right edge 8 left of the duration (block-card-duration) [D], within 1 px,
                    over no character; hidden within 1 s of the pointer leaving, both ways as in A1.
@@ -106,8 +109,8 @@ KEEP = "--keep" in ARGS
 ONLY = arg("--only")
 
 FIXED_PATH = "/usr/bin:/bin"
-QUIET_ACTIONS = ["Copy output", "Copy command", "Run again", "Ask agent", "⋯"]  # [T][D]
-CARD_ACTIONS = ["Copy", "Rerun", "Ask agent"]  # [D]
+QUIET_ACTIONS = ["Copy output", "Copy command", "Run again", "Ask agent", "Ask about this", "⋯"]  # [T][D][A]
+CARD_ACTIONS = ["Copy", "Rerun", "Ask agent", "Ask about this"]  # [D][A]
 BAR_HEIGHT = 18  # [R] h_block_bar
 BUTTON = (22, 18)  # [R]
 HIT = (24, 24)  # the 24 px hit minimum, centred on the drawn button [H]

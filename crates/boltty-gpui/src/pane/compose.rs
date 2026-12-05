@@ -806,6 +806,7 @@ impl TerminalPane {
             return true;
         }
         cx.stop_propagation();
+        let faults = self.record.faults();
         // The suggestion list has the arrows, Enter and Esc while it is open.
         if let Some(list) = self.compose.suggestions.as_mut() {
             let count = list.words.len() + 1;
@@ -825,7 +826,7 @@ impl TerminalPane {
                     self.compose_pick(selected, cx);
                     return true;
                 }
-                "escape" => {
+                "escape" if !faults.compose_esc_closes_first() => {
                     self.compose.suggestions = None;
                     cx.notify();
                     return true;
@@ -833,7 +834,6 @@ impl TerminalPane {
                 _ => self.compose.suggestions = None,
             }
         }
-        let faults = self.record.faults();
         // While the find field is open it has Backspace, Enter, Shift+Enter and Esc besides the typing; the other
         // keys edit the draft as before.
         if self.compose.find.is_some() {

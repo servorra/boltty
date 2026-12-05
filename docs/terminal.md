@@ -450,8 +450,8 @@ alternate screen) and output without OSC 133 draw the plain grid. In `classic` m
 hairline sits above each command row (none above the first row; red, with "exit N" in the error
 colour, when the command failed), the command row is bold, and the folder, start time and duration
 are right-aligned on the command row. Hovering a block
-shows one floating bar over the meta text: **Copy output**, **Copy command**, **Run again**, **Ask agent** (not with
-AI features off) and **⋯** (the right-click menu). When a block's command row has scrolled off the
+shows one floating bar over the meta text: **Copy output**, **Copy command**, **Run again**, **Ask agent** and
+**Ask about this** (neither with AI features off), and **⋯** (the right-click menu). When a block's command row has scrolled off the
 top while its output still shows, a sticky line at the top of the pane names the command; while
 it runs it counts "running N s", redrawing once a second and no more. A running block whose
 command row is on screen counts the same way in its meta text. `block_style` `cards`

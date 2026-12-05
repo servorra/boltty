@@ -2074,7 +2074,7 @@ impl Faults {
         self == Self::ComposeFindLeaks
     }
 
-    /// Esc closes the compose box at once, whatever find field or carets are open.
+    /// Esc closes the compose box at once, whatever spelling list, find field or carets are open.
     pub fn compose_esc_closes_first(self) -> bool {
         self == Self::ComposeEscClosesFirst
     }

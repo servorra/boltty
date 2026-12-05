@@ -53,8 +53,9 @@ The box:
   CB3 the pane's terminal has fewer rows while the box is open (same columns), and the same rows after
   CB4 it opens showing 8 text rows; 60 lines grow it to at most half the pane; a window too low to leave 3 terminal
       rows opens no box, shows a notice and sends nothing
-  CB5 letters, Enter, Tab, the arrows, Ctrl+C, Ctrl+D, Ctrl+L, Ctrl+R, Ctrl+Z, F7 and Esc in the box: nothing
-      reaches the program
+  CB5 with the gate's own dictionary: letters, Enter, Tab, the arrows, Ctrl+C, Ctrl+D, Ctrl+L, Ctrl+R and Ctrl+Z in
+      the box, then the box emptied and "abc" written (marked); F7 opens the spelling list, the first Esc closes
+      only the list, the second the box; nothing reaches the program
   CB6 Esc keeps the draft; an agent's strip then reads "Compose · draft", another pane shows the chip
       "Draft · 2 lines"; each pane keeps its own text
   CB7 262144 bytes are accepted and arrive whole, byte for byte, in one paste; one more is refused with a note;
@@ -173,7 +174,8 @@ FAIL; all others must PASS on a finished build:
   compose-find-no-wrap         Enter at the last match stops                        CE6
   compose-find-types-text      the find field's keys go into the draft              CE6
   compose-find-leaks           keys typed in the find field also reach the program  CE6 CE7
-  compose-esc-closes-first     Esc closes the box whatever find or carets are open  CE8
+  compose-esc-closes-first     Esc closes the box whatever list, find or carets     CB5 CE8
+                               are open
 
 On v2.0.0-dev.40 (no compose box): F1 to F11 PASS, every other check FAILs (CE1 to CE8 too), and no line says HARNESS ERROR.
 
@@ -693,15 +695,25 @@ def cb4(suite: Suite, expect: Expect) -> None:
 
 
 def cb5(suite: Suite, expect: Expect) -> None:
-    with suite.window() as win:
+    # The gate's own dictionary, so F7 has a list to open on every machine (the system's may be missing).
+    with spelling_window(suite) as win:
         agent = win.start(AGENT)
         open_box(win)
         mark = agent.mark()
         win.type("abc")
         win.key("Return", "Tab", "Left", "Right", "Up", "Down", "ctrl+c", "ctrl+d", "ctrl+l", "ctrl+r",
-                "ctrl+z", "F7", "Escape")
+                "ctrl+z")
+        clear(win)
+        write(win, "abc")
+        need(wait(lambda: marks(win) == ["abc"], 5), f"marks {marks(win)}")
+        win.key("F7")
+        need(wait(lambda: suggestions(win), 3), "F7 lists nothing")
+        win.key("Escape")
+        expect.that(wait(lambda: not suggestions(win), 3), "the first Esc leaves the list")
+        expect.that(box(win) is not None, "the first Esc closed the box")
+        win.key("Escape")
+        expect.that(closed(win), "the second Esc leaves the box")
         expect.equal("the program got", agent.got_since(mark), b"")
-        expect.that(closed(win), "Esc did not close the box")
 
 
 def cb6(suite: Suite, expect: Expect) -> None:

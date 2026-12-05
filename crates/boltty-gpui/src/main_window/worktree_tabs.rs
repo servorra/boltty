@@ -831,7 +831,7 @@ impl MainWindow {
             let _ = std::process::Command::new("sh")
                 .args([
                     "-c",
-                    &line.split(" && cd ").next().unwrap_or_default().to_owned(),
+                    line.split(" && cd ").next().unwrap_or_default(),
                 ])
                 .current_dir(&main)
                 .stdin(std::process::Stdio::null())
@@ -1434,11 +1434,11 @@ impl MainWindow {
             word(&question.main_folder),
             word(&question.folder)
         );
-        if faults.remove_deletes_branch() && rules.is_some() {
+        if let Some(rules) = rules.filter(|_| faults.remove_deletes_branch()) {
             command.push_str(&format!(
                 " && git -C {} branch -D {}",
                 word(&question.main_folder),
-                quote(rules.unwrap(), &question.branch)
+                quote(rules, &question.branch)
             ));
         }
         command
