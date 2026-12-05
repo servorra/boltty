@@ -92,6 +92,9 @@ move next-theme to current/theme, write theme.generation.
                    again, and the row has its dot and reset. Without a colors.toml the reset, from theme "dark", takes
                    `theme` out of the file and writes nothing in its place.
 
+A theme that is not there within its time also gets a line saying whether it came in the 10 s after that, to tell a
+slow window from one that never takes it. The check fails either way.
+
 Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature; the run ends with "fault run: failed checks [...]"):
   omarchy-card-always            O1     omarchy-default-off            O2
@@ -146,6 +149,7 @@ ONLY = themes.ONLY
 LIVE = themes.LIVE_SECONDS
 TOLERANCE = themes.PIXEL_TOLERANCE
 GAP_SECONDS = 1.2
+LATE_WATCH = 10.0
 NO_FILE_NOTICE = "Omarchy theme: no colors.toml, using Graphite"
 NO_COLOURS_NOTICE = "Omarchy theme: colors.toml holds no colours, using Graphite"
 NOTICE_PREFIX = "Omarchy theme:"
@@ -447,16 +451,19 @@ class Scene:
         return out
 
     def follows(self, name, seconds=LIVE, ident="omarchy", picked=None, tokens=None):
-        """Waits until record and pixels show fixture `name`; returns what is wrong (empty when it shows)."""
+        """Waits until record and pixels show fixture `name`; returns what is wrong (empty when it shows). What is
+        wrong is what showed when `seconds` ran out; a first line then says whether the fixture came later."""
         want = expected(name)
         background, sidebar = (picked or {}).get("background", want["background"]), column(want["tokens"])
-        themes.wait_for(
-            lambda: not self.differences(name, ident, picked, tokens) and self.paints(background, sidebar), seconds
-        )
+        def there():
+            return not self.differences(name, ident, picked, tokens) and self.paints(background, sidebar)
+
+        themes.wait_for(there, seconds)
         wrong = self.differences(name, ident, picked, tokens)
         if not self.paints(background, sidebar):
             wrong.append(f"{self.painted()}, want {background} and {sidebar}")
-        return wrong
+        # First, so that a caller keeping only the first differences keeps it.
+        return [watch_on(there, seconds), *wrong] if wrong else wrong
 
     def cursor_shows(self, colour):
         """Whether the pane holds a solid block of `colour`, as wide and high as a block cursor."""
@@ -526,6 +533,14 @@ class Scene:
 
     def click_row(self, group, label):
         themes.click(self.win, themes.row(group, label), f"{group} {label!r}")
+
+
+def watch_on(there, seconds):
+    """Watches LATE_WATCH more seconds for a theme that missed its `seconds`, and says what happened."""
+    began = time.monotonic()
+    if themes.wait_for(there, LATE_WATCH):
+        return f"late: it came {time.monotonic() - began:.1f} s after the {seconds:g} s limit"
+    return f"missing: not there {LATE_WATCH:g} s after the {seconds:g} s limit either"
 
 
 def close(pixel, want):
