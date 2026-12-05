@@ -34,7 +34,7 @@ fi
 
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$REPO/target}
 TMP=${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}
-GATE_LOCK=$TMP/boltty-gate.lock
+GATE_LOCK=${BOLTTY_GATE_LOCK:-$TMP/boltty-gate.lock}
 mkdir -p "$RUN_DIR/bin" "$RUN_DIR/logs" "$RUN_DIR/state"
 SUMMARY=$RUN_DIR/summary.txt
 
