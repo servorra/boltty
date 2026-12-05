@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.3 - 2026-12-05
+
+### Changed
+
+- GitHub's language bar counts Boltty itself: the gate scripts in scripts/ and the test fixtures in tests/ are left
+  out of it, so a project that is mostly Rust no longer shows as a third Python.
+
 ## 2.0.2 - 2026-12-05
 
 ### Added

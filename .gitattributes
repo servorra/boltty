@@ -1,0 +1,3 @@
+# GitHub language statistics: count Boltty itself, not its gate scripts and test fixtures.
+scripts/** linguist-vendored
+tests/** linguist-vendored
