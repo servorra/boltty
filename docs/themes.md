@@ -44,8 +44,9 @@ folder into place) or removed, the colours last taken stay.
 A settings file that chooses no colours at all (none of `theme`, `theme_dark`, `theme_light`, `terminal_colors`,
 `colors`) follows Omarchy by default while the file exists; anywhere else Graphite stays the default. Nothing is
 written for this. Picking a theme, Follow the system or Save as new theme leaves Omarchy.
-**Reset to default** on Follow the system does not: the window follows Omarchy again, and colours and saved themes
-in the file stay (`"theme": "omarchy"` is written where they would otherwise read as a choice against it).
+On Omarchy, following is that row's default: it offers **Reset to default** only while the window does not follow,
+and the reset leads back to following, with colours and saved themes in the file kept (`"theme": "omarchy"` is written
+where they would otherwise read as a choice against it).
 
 A window colour, a terminal colour or a terminal colour scheme picked in Settings while the window follows Omarchy
 changes only that: it lies on top, and the window and every other colour keep following. If the file chose no

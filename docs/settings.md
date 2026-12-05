@@ -51,7 +51,9 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   - Theme: on Omarchy, first an **Omarchy** card ("Follow the Omarchy theme, live.") showing Omarchy's current theme
     in miniature, there only while its `colors.toml` exists and ringed while the window follows it; choosing it
     writes `theme` `omarchy` ([Omarchy](themes.md#omarchy)). While the window follows Omarchy, Follow the system shows
-    Off, Off or a theme card leaves Omarchy for that mode, and the saved dark and light themes keep a faint check.
+    Off, Off or a theme card leaves Omarchy for that mode, and the saved dark and light themes keep a faint check. On
+    Omarchy, following is the Follow the system row's default: its **Reset to default** shows only while the window
+    does not follow, and leads back to following.
   - Theme: **Follow the system** On | Off, then **Dark theme** and **Light theme**: one card per theme, six across
     (four in a narrow window), each the theme in miniature (its sidebar, text and agent colour) with its name. The
     chosen theme's card (Graphite while the file names none) has a ring and a check. Choosing a card saves its slot

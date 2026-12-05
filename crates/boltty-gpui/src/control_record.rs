@@ -698,6 +698,7 @@ pub enum Faults {
     OmarchyRowResetLeaves,
     OmarchyRowResetEverywhere,
     OmarchyRowResetDropsCards,
+    OmarchyRowResetShownFollowing,
 }
 
 impl Faults {
@@ -1296,6 +1297,7 @@ impl Faults {
             "omarchy-row-reset-leaves" => Self::OmarchyRowResetLeaves,
             "omarchy-row-reset-everywhere" => Self::OmarchyRowResetEverywhere,
             "omarchy-row-reset-drops-cards" => Self::OmarchyRowResetDropsCards,
+            "omarchy-row-reset-shown-following" => Self::OmarchyRowResetShownFollowing,
             _ => Self::None,
         }
     }

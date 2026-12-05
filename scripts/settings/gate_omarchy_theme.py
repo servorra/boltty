@@ -82,13 +82,15 @@ move next-theme to current/theme, write theme.generation.
                    follows. (The reset also returns the command input to its default; the gate writes classic back into
                    the file, so that its pixel samples stay on terminal background.)
 
-  O20 row-reset    On Omarchy, "Reset to default" on the Follow the system row alone leaves the window following
-                   Omarchy, and the colours and saved theme cards stay in the file: from theme "omarchy" with a window
-                   background; from theme "dark" with a terminal background; and from theme "dark" with theme_dark
-                   "ink" and theme_light "paper-light". Afterwards a theme switch changes the window, also in a window
-                   started again on the file. From the saved cards, Follow the system "Off" then shows Ink again.
-                   Without a colors.toml the same reset, from theme "dark", takes `theme` out of the file and writes
-                   nothing in its place.
+  O20 row-reset    On Omarchy, following it is the Follow the system row's default. While the window follows, the row
+                   has no changed dot and no "Reset to default": from theme "omarchy" with a window background, and
+                   from a file without a theme. While it does not follow, the row has both, and "Reset to default" on
+                   it alone leaves the window following Omarchy, the row then without them, the colours and saved theme
+                   cards kept in the file: from theme "dark" with a terminal background, and from theme "dark" with
+                   theme_dark "ink" and theme_light "paper-light". Afterwards a theme switch changes the window, also
+                   in a window started again on the file. From the saved cards, Follow the system "Off" then shows Ink
+                   again, and the row has its dot and reset. Without a colors.toml the reset, from theme "dark", takes
+                   `theme` out of the file and writes nothing in its place.
 
 Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature; the run ends with "fault run: failed checks [...]"):
@@ -111,6 +113,7 @@ Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit
   omarchy-row-reset-leaves       O20    (on Omarchy, the Follow the system row's reset takes `theme` out alone)
   omarchy-row-reset-everywhere   O20    (without Omarchy too, that reset writes theme "omarchy")
   omarchy-row-reset-drops-cards  O20    (that reset takes theme_dark and theme_light out as well)
+  omarchy-row-reset-shown-following O20 (while following, the row keeps its changed dot and Reset to default)
 """
 
 import itertools
@@ -1113,20 +1116,50 @@ def reset_follow_row(s):
     time.sleep(1.5)
 
 
+def row_marks(s, what, changed):
+    """What is wrong unless the Follow the system row has its changed dot and "Reset to default" exactly when
+    `changed`."""
+    themes.close_settings(s.win)
+    s.appearance_page()
+    if themes.scan(s.win, themes.row("row:theme", "Off")) is None:
+        raise Fail(f"{what}: no Follow the system row")
+    time.sleep(0.4)
+    s.reader.update()
+    lines = [
+        line
+        for (name, _), line in s.reader.landmarks.items()
+        if name == "settings-row" and line.get("key") == "theme"
+    ]
+    if len(lines) != 1:
+        raise Fail(f"{what}: {len(lines)} settings-row lines for theme in the record")
+    reset = any(
+        c.get("group") == "row:theme" and c.get("label") == "Reset to default" for c in themes.controls(s.win)
+    )
+    themes.close_settings(s.win)
+    wrong = []
+    for mark, there in (("changed dot", bool(lines[0].get("changed"))), ("Reset to default", reset)):
+        if there != changed:
+            wrong.append(f"{what}: the Follow the system row has {'a' if there else 'no'} {mark}")
+    return wrong
+
+
 def after_row_reset(settings, what, picked=None, tokens=None, then=None):
     """What is wrong unless, from `settings`, the Follow the system row's reset leaves the window following Omarchy
     with `picked` and `tokens` on top and every other key still in the file, through a theme switch and a new window.
     `then` checks more in that new window."""
     with Scene("fake-a", settings) as s:
+        wrong = row_marks(s, f"{what}, before the reset", True)
         reset_follow_row(s)
         lost = [key for key in settings if key != "theme" and key not in s.theme_keys()]
-        wrong = [f"{what}: the reset took {', '.join(lost)} out of the file"] if lost else []
+        wrong += [f"{what}: the reset took {', '.join(lost)} out of the file"] if lost else []
         wrong += still_follows(s, f"{what}, after the reset", "fake-a", picked, tokens)
+        wrong += row_marks(s, f"{what}, after the reset", False)
         s.omarchy.switch("fake-b")
         wrong += still_follows(s, f"{what}, then theme set", "fake-b", picked, tokens)
         kept = s.path.read_text(encoding="utf-8")
     with Scene("fake-b", kept) as again:
         wrong += still_follows(again, f"{what}, started again", "fake-b", picked, tokens)
+        wrong += row_marks(again, f"{what}, started again", False)
         again.omarchy.switch("fake-a")
         wrong += still_follows(again, f"{what}, started again, then theme set", "fake-a", picked, tokens)
         if then:
@@ -1144,15 +1177,16 @@ def cards_come_back(s):
     saved = (s.value("theme_dark"), s.value("theme_light"))
     if saved != ("ink", "paper-light"):
         wrong.append(f"saved cards, following turned off: the file holds {saved}, want ('ink', 'paper-light')")
-    return wrong
+    return wrong + row_marks(s, "saved cards, following turned off", True)
 
 
 def o20():
-    # The pane takes the window's background while terminal_colors sets none.
     colour = {"background": TOKEN_OVERRIDE}
     background = {"background": PICKED_BACKGROUND}
-    chosen = {"theme": "omarchy", "colors": colour}
-    wrong = after_row_reset(chosen, "chosen, a window colour", colour, colour)
+    wrong = []
+    for what, settings in (("chosen", {"theme": "omarchy", "colors": colour}), ("by default", {})):
+        with Scene("fake-a", settings) as s:
+            wrong += row_marks(s, f"following, {what}", False)
     saved = {"theme": "dark", "terminal_colors": background}
     wrong += after_row_reset(saved, "saved dark, a terminal colour", background)
     cards = {"theme": "dark", "theme_dark": "ink", "theme_light": "paper-light"}

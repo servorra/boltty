@@ -1229,6 +1229,14 @@ impl SettingsWindow {
             return None;
         }
         let setting = self.default_of(row.key)?;
+        // On Omarchy, following it is Follow the system's default, which neither of the row's two options says. The
+        // planted fault `omarchy-row-reset-shown-following` judges the row by its options there too.
+        if row.key == "theme"
+            && let Some(card) = &self.omarchy
+            && !self.faults.is("omarchy-row-reset-shown-following")
+        {
+            return Some((!card.checked, (Some(setting), "Omarchy".to_owned())));
+        }
         let default = setting.default.json();
         let changed = if setting.default == DefaultValue::Unset {
             self.set_keys.iter().any(|key| key == setting.key)
