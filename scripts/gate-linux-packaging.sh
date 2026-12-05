@@ -18,11 +18,16 @@
 #               installs both binaries into $pkgdir/usr/bin (boltty stays the command-line tool) and rewrites the
 #               desktop entry's Exec=boltty to Exec=boltty-gui. Building and installing packaging/arch for real is
 #               gate-p1-packages.sh --arch.
+#   licences    both package() functions, run into a staged root with empty stand-ins for the two programs (no build),
+#               put into usr/share/licenses/$pkgname a file with the contents of every licence file (LICENSE* or
+#               OFL*) NOTICE names, and of the assets/fonts licence of every font crates/boltty-gui/src/fonts.rs
+#               embeds. Both lists are read from NOTICE and fonts.rs. A font's licence is the assets/fonts OFL-NAME.txt
+#               or LICENSE-NAME.txt whose NAME (less a final "s") is part of the font file's family name.
 #
 # Planted faults (BOLTTY_GATE_FAULT; each must make the gate fail): version (the spec's Version, Fedora only),
 # desktop (Exec=boltty-broken in the entry), arch-git-debug ('!debug' taken out of a copy of packaging/arch-git's
 # options; --arch only), arch-old-window (the Exec rewrite taken out of a copy of packaging/arch's PKGBUILD; --arch
-# only).
+# only), arch-git-drops-licence (OFL-Inter.txt taken out of a copy of packaging/arch-git's package(); --arch only).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -104,6 +109,10 @@ if [[ -n $arch_only ]]; then
         arch-old-window)
             grep -q 'Exec=boltty-gui' "$work/arch/PKGBUILD" || { echo "FAIL: fault arch-old-window plants nothing" >&2; exit 1; }
             sed -i '/Exec=boltty-gui/d' "$work/arch/PKGBUILD" ;;
+        arch-git-drops-licence)
+            grep -q 'assets/fonts/OFL-Inter\.txt' "$work/arch-git/PKGBUILD" ||
+                { echo "FAIL: fault arch-git-drops-licence plants nothing" >&2; exit 1; }
+            sed -i 's| assets/fonts/OFL-Inter\.txt||' "$work/arch-git/PKGBUILD" ;;
     esac
     timeout 30 python3 - "$work/arch/PKGBUILD" "$work/arch-git/PKGBUILD" <<'PY'
 import re, sys
@@ -135,7 +144,70 @@ for name in sys.argv[1:]:
             failed = True
 sys.exit(1 if failed else 0)
 PY
-    echo 'PASS: Linux packaging (Arch: desktop entries, AppStream, both PKGBUILDs; Fedora not built)'
+    timeout 120 python3 - "$root" "$work" <<'PY'
+import os, re, subprocess, sys
+from pathlib import Path
+
+root, work = Path(sys.argv[1]), Path(sys.argv[2])
+problems = []
+
+named = sorted({m.rstrip('.') for m in re.findall(r'[\w./-]*(?:LICENSE|OFL)[\w.-]*', (root / 'NOTICE').read_text())})
+source = (root / 'crates/boltty-gui/src/fonts.rs').read_text()
+fonts = sorted(set(re.findall(r'"\.\./\.\./\.\./assets/fonts/([^"/]+\.(?:ttf|otf))"', source)))
+if not named or not fonts:
+    sys.exit(f'FAIL: licences: NOTICE names {len(named)} licence files and fonts.rs embeds {len(fonts)} fonts')
+licences = {}
+for path in (root / 'assets/fonts').iterdir():
+    match = re.fullmatch(r'(?:OFL|LICENSE)-(.+)\.txt', path.name)
+    if match:
+        licences[match.group(1).removesuffix('s')] = f'assets/fonts/{path.name}'
+wanted = set(named)
+for font in fonts:
+    family = font.split('-')[0]
+    held = [path for name, path in licences.items() if name in family]
+    if len(held) != 1:
+        problems.append(f'assets/fonts/{font}: licence files in assets/fonts for it: {held}')
+    wanted.update(held)
+problems += [f'NOTICE names {path}, which is not in the tree' for path in sorted(wanted) if not (root / path).is_file()]
+
+for package in ('arch', 'arch-git'):
+    folder = work / package
+    label = f'packaging/{package}/PKGBUILD'
+    name, version = subprocess.run(
+        ['bash', '-c', 'source "$1" && echo "$pkgname $pkgver"', '_', str(folder / 'PKGBUILD')],
+        check=True, capture_output=True, text=True,
+    ).stdout.split()
+    srcdir, pkgdir = work / f'src-{package}', work / f'pkg-{package}'
+    # The tree where package() looks for it: the release tarball's folder, or the clone of the -git package.
+    tree = srcdir / (f'{name}-{version}' if package == 'arch' else 'boltty')
+    tree.mkdir(parents=True)
+    pkgdir.mkdir()
+    for entry in root.iterdir():
+        if entry.name != 'target':
+            (tree / entry.name).symlink_to(entry)
+    (tree / 'target/release').mkdir(parents=True)
+    for program in ('boltty', 'boltty-gui'):
+        (tree / 'target/release' / program).write_text('stand-in\n')
+    done = subprocess.run(
+        ['bash', '-c', 'set -e; startdir="$1" srcdir="$2" pkgdir="$3"; source "$startdir/PKGBUILD"; cd "$srcdir"; package',
+         '_', str(folder), str(srcdir), str(pkgdir)],
+        env={**os.environ, 'CARGO_TARGET_DIR': str(tree / 'target')}, capture_output=True, text=True,
+    )
+    if done.returncode:
+        problems.append(f'{label}: package() failed: {done.stderr.strip()[-300:]}')
+        continue
+    installed = {path.read_bytes() for path in (pkgdir / 'usr/share/licenses' / name).glob('*') if path.is_file()}
+    missing = [path for path in sorted(wanted) if (root / path).is_file() and (root / path).read_bytes() not in installed]
+    if missing:
+        problems.append(f'{label}: usr/share/licenses/{name} lacks {", ".join(missing)}')
+
+for problem in problems:
+    print(f'FAIL: licences: {problem}', file=sys.stderr)
+if not problems:
+    print(f'licences: {len(wanted)} files installed by both packages ({len(fonts)} embedded fonts)')
+sys.exit(1 if problems else 0)
+PY
+    echo 'PASS: Linux packaging (Arch: desktop entries, AppStream, both PKGBUILDs, licences; Fedora not built)'
     exit 0
 fi
 timeout 1800 "$root/scripts/vendor-tarball.sh" "$tarball"

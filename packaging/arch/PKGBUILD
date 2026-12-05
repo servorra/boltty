@@ -1,12 +1,13 @@
 # Maintainer: Marc Mironescu
 pkgname=boltty
-pkgver=2.0.0dev.97
+pkgver=2.0.0dev.98
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
 url='https://git.servorra.com/servorra/boltty'
-# Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
-license=('MIT OR Apache-2.0' 'OFL-1.1' 'Bitstream-Vera')
+# Boltty is MIT OR Apache-2.0. Its bundled fonts are OFL-1.1 and, for DejaVu, Bitstream-Vera. The Nerd Fonts
+# symbols are MIT, with glyph sets under CC-BY-4.0, Apache-2.0, OFL-1.1, MIT and the Unlicense (see NOTICE).
+license=('MIT OR Apache-2.0' 'OFL-1.1' 'Bitstream-Vera' 'MIT' 'Apache-2.0' 'CC-BY-4.0' 'Unlicense')
 # The windows open libxkbcommon, Vulkan or EGL, and Wayland or X11 at run time.
 depends=('glibc' 'libgcc' 'sqlite' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader' 'wayland'
          'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11' 'hunspell-en_us')
@@ -54,5 +55,12 @@ package() {
     install -Dm644 packaging/linux/boltty.1 "$pkgdir/usr/share/man/man1/boltty.1"
     install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE NOTICE \
         assets/fonts/OFL-Geist.txt assets/fonts/OFL-JetBrainsMono.txt assets/fonts/OFL-Inter.txt \
-        assets/fonts/LICENSE-DejaVu.txt assets/themes/upstream/LICENSE-Catppuccin
+        assets/fonts/OFL-FiraCode.txt assets/fonts/OFL-CascadiaCode.txt assets/fonts/OFL-Monaspace.txt \
+        assets/fonts/OFL-MapleMono.txt assets/fonts/OFL-IBMPlexMono.txt assets/fonts/OFL-Iosevka.txt \
+        assets/fonts/LICENSE-DejaVu.txt assets/fonts/LICENSE-NerdFonts.txt assets/themes/upstream/LICENSE-Catppuccin
+    # The forked terminal crates keep their own licence files (NOTICE), under names that say whose they are.
+    local licences="$pkgdir/usr/share/licenses/$pkgname"
+    install -Dm644 crates/boltty-vt/LICENSE-APACHE "$licences/LICENSE-APACHE-boltty-vt"
+    install -Dm644 crates/boltty-vte/LICENSE-APACHE "$licences/LICENSE-APACHE-boltty-vte"
+    install -Dm644 crates/boltty-vte/LICENSE-MIT "$licences/LICENSE-MIT-boltty-vte"
 }
