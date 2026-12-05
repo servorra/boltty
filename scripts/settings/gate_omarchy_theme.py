@@ -82,6 +82,14 @@ move next-theme to current/theme, write theme.generation.
                    follows. (The reset also returns the command input to its default; the gate writes classic back into
                    the file, so that its pixel samples stay on terminal background.)
 
+  O20 row-reset    On Omarchy, "Reset to default" on the Follow the system row alone leaves the window following
+                   Omarchy, and the colours and saved theme cards stay in the file: from theme "omarchy" with a window
+                   background; from theme "dark" with a terminal background; and from theme "dark" with theme_dark
+                   "ink" and theme_light "paper-light". Afterwards a theme switch changes the window, also in a window
+                   started again on the file. From the saved cards, Follow the system "Off" then shows Ink again.
+                   Without a colors.toml the same reset, from theme "dark", takes `theme` out of the file and writes
+                   nothing in its place.
+
 Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (a boltty-gpui built with the control-faults feature; the run ends with "fault run: failed checks [...]"):
   omarchy-card-always            O1     omarchy-default-off            O2
@@ -100,6 +108,9 @@ Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit
   omarchy-window-pick-leaves     O18    (a picked window colour ends following by default)
   omarchy-reset-leaves           O19    (after the Appearance page reset, remaining terminal_colors end following)
   page-reset-keeps-window-colors O19    (the Appearance page reset leaves the colour overrides in the file)
+  omarchy-row-reset-leaves       O20    (on Omarchy, the Follow the system row's reset takes `theme` out alone)
+  omarchy-row-reset-everywhere   O20    (without Omarchy too, that reset writes theme "omarchy")
+  omarchy-row-reset-drops-cards  O20    (that reset takes theme_dark and theme_light out as well)
 """
 
 import itertools
@@ -162,6 +173,7 @@ NAMES = {
     "O17": "terminal-pick",
     "O18": "window-pick",
     "O19": "reset-follows",
+    "O20": "row-reset",
 }
 
 # What the gate found wrong in an Omarchy folder after a window closed, for O15.
@@ -1091,8 +1103,69 @@ def o19():
     return wrong
 
 
+def reset_follow_row(s):
+    """Settings > Appearance, "Reset to default" on the Follow the system row."""
+    s.appearance_page()
+    reset = themes.scan(s.win, lambda c: c.get("group") == "row:theme" and c.get("label") == "Reset to default")
+    if reset is None:
+        raise Fail("no 'Reset to default' on the Follow the system row")
+    s.win.click_box(reset["box"])
+    time.sleep(1.5)
+
+
+def after_row_reset(settings, what, picked=None, tokens=None, then=None):
+    """What is wrong unless, from `settings`, the Follow the system row's reset leaves the window following Omarchy
+    with `picked` and `tokens` on top and every other key still in the file, through a theme switch and a new window.
+    `then` checks more in that new window."""
+    with Scene("fake-a", settings) as s:
+        reset_follow_row(s)
+        lost = [key for key in settings if key != "theme" and key not in s.theme_keys()]
+        wrong = [f"{what}: the reset took {', '.join(lost)} out of the file"] if lost else []
+        wrong += still_follows(s, f"{what}, after the reset", "fake-a", picked, tokens)
+        s.omarchy.switch("fake-b")
+        wrong += still_follows(s, f"{what}, then theme set", "fake-b", picked, tokens)
+        kept = s.path.read_text(encoding="utf-8")
+    with Scene("fake-b", kept) as again:
+        wrong += still_follows(again, f"{what}, started again", "fake-b", picked, tokens)
+        again.omarchy.switch("fake-a")
+        wrong += still_follows(again, f"{what}, started again, then theme set", "fake-a", picked, tokens)
+        if then:
+            wrong += then(again)
+    return wrong
+
+
+def cards_come_back(s):
+    """What is wrong unless turning Follow the system off shows the saved dark card, both cards still in the file."""
+    s.appearance_page()
+    s.click_row("row:theme", "Off")
+    wrong = []
+    if not themes.wait_for(lambda: s.theme_line().get("id") == "ink", LIVE):
+        wrong.append(f"saved cards, following turned off: id {s.theme_line().get('id')!r}, want 'ink'")
+    saved = (s.value("theme_dark"), s.value("theme_light"))
+    if saved != ("ink", "paper-light"):
+        wrong.append(f"saved cards, following turned off: the file holds {saved}, want ('ink', 'paper-light')")
+    return wrong
+
+
+def o20():
+    # The pane takes the window's background while terminal_colors sets none.
+    colour = {"background": TOKEN_OVERRIDE}
+    background = {"background": PICKED_BACKGROUND}
+    chosen = {"theme": "omarchy", "colors": colour}
+    wrong = after_row_reset(chosen, "chosen, a window colour", colour, colour)
+    saved = {"theme": "dark", "terminal_colors": background}
+    wrong += after_row_reset(saved, "saved dark, a terminal colour", background)
+    cards = {"theme": "dark", "theme_dark": "ink", "theme_light": "paper-light"}
+    wrong += after_row_reset(cards, "saved cards", then=cards_come_back)
+    with Scene(None, {"theme": "dark"}) as s:
+        reset_follow_row(s)
+        if not themes.wait_for(lambda: "theme" not in s.theme_keys(), LIVE):
+            wrong.append(f"without Omarchy the file holds theme {s.value('theme')!r} after the reset, want none")
+    return wrong
+
+
 # In NAMES order; O15 reads what every other window wrote, after them.
-CHECKS = [o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, None, o16, o17, o18, o19]
+CHECKS = [o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, None, o16, o17, o18, o19, o20]
 
 
 def main():

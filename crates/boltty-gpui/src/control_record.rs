@@ -695,6 +695,9 @@ pub enum Faults {
     OmarchyWindowPickLeaves,
     OmarchyResetLeaves,
     PageResetKeepsWindowColors,
+    OmarchyRowResetLeaves,
+    OmarchyRowResetEverywhere,
+    OmarchyRowResetDropsCards,
 }
 
 impl Faults {
@@ -1290,6 +1293,9 @@ impl Faults {
             "omarchy-window-pick-leaves" => Self::OmarchyWindowPickLeaves,
             "omarchy-reset-leaves" => Self::OmarchyResetLeaves,
             "page-reset-keeps-window-colors" => Self::PageResetKeepsWindowColors,
+            "omarchy-row-reset-leaves" => Self::OmarchyRowResetLeaves,
+            "omarchy-row-reset-everywhere" => Self::OmarchyRowResetEverywhere,
+            "omarchy-row-reset-drops-cards" => Self::OmarchyRowResetDropsCards,
             _ => Self::None,
         }
     }

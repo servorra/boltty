@@ -1251,6 +1251,14 @@ impl SettingsWindow {
         if row.key == "corner_roundness" && self.faults.is("corner-reset-writes-default") {
             return Some(vec![(row.key, Some(json!("default")))]);
         }
+        if row.key == "theme" && self.reset_must_write_omarchy() {
+            let mut changes: Changes = vec![(row.key, Some(json!("omarchy")))];
+            // The planted fault `omarchy-row-reset-drops-cards` takes the saved themes out with it.
+            if self.faults.is("omarchy-row-reset-drops-cards") {
+                changes.extend([("theme_dark", None), ("theme_light", None)]);
+            }
+            return Some(changes);
+        }
         match (&row.own_reset, setting) {
             (Some(_), _) if self.faults.row_reset_whole_list() => {
                 Some(vec![("language_servers", None)])
@@ -1351,6 +1359,21 @@ impl SettingsWindow {
             }
         }
         (lines, changes)
+    }
+
+    /// Whether resetting Follow the system has to write that the window follows Omarchy. Following is the default
+    /// there, but any other colour key left in the file would read as a choice against it. The planted
+    /// `omarchy-row-reset-leaves` takes `theme` out as elsewhere, and `omarchy-row-reset-everywhere` writes
+    /// following without Omarchy too.
+    fn reset_must_write_omarchy(&self) -> bool {
+        if self.faults.is("omarchy-row-reset-everywhere") {
+            return true;
+        }
+        self.omarchy.is_some()
+            && !self.faults.is("omarchy-row-reset-leaves")
+            && boltty_state::omarchy::THEME_KEYS
+                .iter()
+                .any(|key| *key != "theme" && self.sets(key))
     }
 
     /// Whether the settings file sets `key` itself.
