@@ -8,8 +8,8 @@ Runs boltty-gpui under Xvfb at scale 1 with a config.xml the gate writes, picks 
 
   P1 top tabs: the palette lists "Switch to side tabs" and no "Switch to top tabs".
   P2 picking it: the side-tabs landmark is 236 wide within 5 s, and config.xml holds tab_style "vertical" with every
-     other setting it had (font_size 18, tab_groups none, theme_dark graphite-dark, one agent "Pi" running "pi")
-     unchanged.
+     other setting it had (font_size 18, tab_groups none, theme_dark graphite-dark, one agent "Pi" running "pi",
+     post_ai false) unchanged.
   P3 "Switch to top tabs": the side-tabs landmark is [0,0,0,0] within 5 s, config.xml holds tab_style "horizontal"
      and the other settings, and its mode is 0600.
   P4 no settings file yet, the window started without --config: picking the switch creates the default one,
@@ -19,6 +19,9 @@ Runs boltty-gpui under Xvfb at scale 1 with a config.xml the gate writes, picks 
      other setting.
   P5 a settings file that does not parse: the window still switches (width 236), the file's bytes are unchanged, and
      the status line's notice says "not saved".
+
+Every settings file the gate writes holds its own AI features answer (post_ai false, AI features on), so SideWindow
+adds none (side_window.add_ai_choice) and P2, P3 and P5 compare the whole file, that answer included.
 
 Prints one "PASS Pn name" or "FAIL Pn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). With
 --fault tab-switch-unsaved (a boltty-gpui built with the control-faults feature) the switch saves nothing, and P2
@@ -56,14 +59,16 @@ OTHERS = (
     "  <tab_groups>none</tab_groups>\n"
     "  <theme_dark>graphite-dark</theme_dark>\n"
     "  <agents>\n    <agent><name>Pi</name><command>pi</command></agent>\n  </agents>\n"
+    "  <post_ai>false</post_ai>\n"
 )
 OTHER_SETTINGS = {
     "font_size": "18",
     "tab_groups": "none",
     "theme_dark": "graphite-dark",
     "agents": (("agent", (("name", "Pi"), ("command", "pi"))),),
+    "post_ai": "false",
 }
-BROKEN = HEAD + "  <font_size>18</font_sizee>\n</boltty>\n"
+BROKEN = HEAD + "  <font_size>18</font_sizee>\n  <post_ai>false</post_ai>\n</boltty>\n"
 
 results = []
 

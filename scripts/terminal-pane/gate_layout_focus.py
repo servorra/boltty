@@ -49,7 +49,8 @@ M5: the side tabs and the tools panel give way in narrow windows (side tabs, too
   W4  800x500, one pane            tools hidden, side collapsed (side full leaves 56 columns; collapsed 75 or more)
   W5 1400x900, two panes side by side (Ctrl+Shift+D)
                                    tools hidden, side collapsed (side full leaves 58 each; collapsed 67 or more)
-  W6 1000x800, one pane and an agent pane beside it (the pane's "Agent" segment, Return in the picker)
+  W6 1000x800, one pane and an agent pane beside it (the pane's "Agent" segment, a typed task, Alt+Return: Agent is a
+     mode of the input since Y42 B, where Enter starts the agent in this pane and Alt+Enter in a split)
                                    tools hidden, side collapsed (even collapsed they get under 60: both give way)
   W7 1400x900, back to one pane (Ctrl+Shift+W on the agent pane)
                                    tools shown, side full, and config.xml tools_panel still "on"
@@ -346,7 +347,11 @@ def open_agent(win):
     )
     win.click_box(agent["box"])
     time.sleep(0.5)
-    win.key("Return")
+    # Agent is a mode of the input (Y42 B): an empty input starts nothing, a task with Alt+Enter starts the agent
+    # in a split beside this pane.
+    win.type("look at the layout 6")
+    time.sleep(0.3)
+    win.key("alt+Return")
     new = until(lambda: set(win.panes()) - before, "the agent's pane opens", 5)
     time.sleep(SETTLE)
     return next(iter(new))
