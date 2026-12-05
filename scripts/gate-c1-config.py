@@ -329,7 +329,7 @@ def _start(self, cfg, extra_env):
     env.update(HOME=str(self.w / 'home'), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',
-               LP_NUM_THREADS='8', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
+               LP_NUM_THREADS=os.environ.get('LP_NUM_THREADS', '8'), BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
     render_env(env)
     self.home = self.w / 'home'
     (self.home / 'dicts').mkdir()

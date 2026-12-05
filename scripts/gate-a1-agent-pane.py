@@ -234,7 +234,7 @@ def window(post):
                            post_ai=post and FAULT != 'window-post-ai')
     x, display = gate_app.start_xvfb('1600x1000x24')
     PROCS.append(x)
-    env.update(DISPLAY=display, WINIT_UNIX_BACKEND='x11', LP_NUM_THREADS='8')
+    env.update(DISPLAY=display, WINIT_UNIX_BACKEND='x11', LP_NUM_THREADS=os.environ.get('LP_NUM_THREADS', '8'))
     gate_app.render_env(env)
     sock = w / 'window.sock'
     record = w / 'controls.jsonl'

@@ -185,7 +185,7 @@ class Window:
                if not k.startswith(('XDG_', 'BOLTTY', 'WAYLAND', 'DBUS', 'GNOME', 'GSETTINGS'))}
         env.update(HOME=str(self.w / 'home'), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                    XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
-                   GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1', LP_NUM_THREADS='8',
+                   GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1', LP_NUM_THREADS=os.environ.get('LP_NUM_THREADS', '8'),
                    BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
         gate_app.render_env(env)
         config = self.w / 'config.xml'

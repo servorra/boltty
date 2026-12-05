@@ -159,7 +159,7 @@ def _start(self, cfg, extra_env):
                XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                PATH=f'{b}:{os.environ.get("PATH", "/usr/bin:/bin")}', ENV='',
                TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',
-               LP_NUM_THREADS='8', BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
+               LP_NUM_THREADS=os.environ.get('LP_NUM_THREADS', '8'), BOLTTY_FRAME_TRACE=str(self.w / 'frames.csv'))
     render_env(env)
     self.config = self.w / 'config.xml'
     if isinstance(cfg, dict):

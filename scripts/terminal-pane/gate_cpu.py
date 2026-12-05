@@ -955,7 +955,7 @@ class Load:
             TZ="UTC",
             GSETTINGS_BACKEND="memory",
             GPUI_X11_SCALE_FACTOR="1",
-            LP_NUM_THREADS="8",
+            LP_NUM_THREADS=os.environ.get("LP_NUM_THREADS", "8"),
             PATH="/usr/bin:/bin",
             DISPLAY=display,
         )

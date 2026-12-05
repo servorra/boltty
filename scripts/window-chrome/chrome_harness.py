@@ -142,7 +142,7 @@ class RealWindow:
             TZ="UTC",
             GSETTINGS_BACKEND="memory",
             GPUI_X11_SCALE_FACTOR=f"{self.scale:g}",
-            LP_NUM_THREADS="8",
+            LP_NUM_THREADS=os.environ.get("LP_NUM_THREADS", "8"),
             BOLTTY_CONTROL_RECORD=str(self.record_path),
             BOLTTY_FRAME_TRACE=str(self.work / "frames.csv"),
         )

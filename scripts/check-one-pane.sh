@@ -9,7 +9,7 @@ if [[ -z ${BOLTTY_BIN:-} ]]; then
 fi
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 export CARGO_TARGET_DIR="$(realpath -m "$CARGO_TARGET_DIR")"
-export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=8
+export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${LP_NUM_THREADS:-8}"
 . scripts/gate-render-env.sh
 mkdir -p "$CARGO_TARGET_DIR"
 if [[ ${BOLTTY_GATE_BINARIES_READY:-0} != 1 && -z ${BOLTTY_AGENT_GATE:-} ]]; then

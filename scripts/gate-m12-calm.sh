@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.." || exit 2
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 export BOLTTY_BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
 . scripts/gate-render-env.sh
-export LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=vulkan LP_NUM_THREADS=8
+export LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=vulkan LP_NUM_THREADS="${LP_NUM_THREADS:-8}"
 case ${BOLTTY_GATE_FAULT:-} in ''|look|click|idle) ;; *) echo 'FAIL: unknown M12 fault' >&2; exit 1;; esac
 mkdir -p "$CARGO_TARGET_DIR/look" || exit 1
 work=$(mktemp -d "$CARGO_TARGET_DIR/look/m12.XXXXXXXX") || exit 1

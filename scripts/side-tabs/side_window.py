@@ -171,7 +171,7 @@ class SideWindow(RealWindow):
             TZ="UTC",
             GSETTINGS_BACKEND="memory",
             GPUI_X11_SCALE_FACTOR="1",
-            LP_NUM_THREADS="8",
+            LP_NUM_THREADS=os.environ.get("LP_NUM_THREADS", "8"),
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL=os.devnull,
             BOLTTY_CONTROL_RECORD=str(self.record_path),

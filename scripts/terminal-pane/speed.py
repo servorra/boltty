@@ -264,7 +264,7 @@ class Session:
             'WINIT_UNIX_BACKEND': 'x11',
             'GPUI_X11_SCALE_FACTOR': f'{scale:g}',
             'WINIT_X11_SCALE_FACTOR': f'{scale:g}',
-            'LP_NUM_THREADS': '8',
+            'LP_NUM_THREADS': os.environ.get('LP_NUM_THREADS', '8'),
             # The window's frame log: the end of each paint, which the key and popover numbers are timed to.
             'BOLTTY_FRAME_TRACE': str(work / 'frames.csv'),
         }

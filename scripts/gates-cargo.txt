@@ -1,0 +1,77 @@
+# Gates that run cargo themselves, one gate path per line (relative to the repository), then " # " and the reason.
+# Blank lines and lines starting with # are ignored. bin/gate-slot starts one of these beside another cargo-running
+# gate only when both come from the same tree at the same commit: two trees building into the one cargo cache use each
+# other's crates (a crate from the other tree passes as fresh).
+#
+# Read from every file under scripts/ that names cargo, at main bbfd09c. Files that only name a cargo command in text
+# (a hint printed when a binary is missing, a command typed into a pane, a fixture) are not here. A wrapper that runs
+# one of these gates is listed with it. Builds take the build lock (BOLTTY_BUILD_LOCK) and use CARGO_TARGET_DIR.
+
+# Compiles: cargo build, test, clippy, vendor or a package build
+scripts/check-one-pane.sh # builds boltty-agent-gate unless BOLTTY_AGENT_GATE or BOLTTY_GATE_BINARIES_READY is set
+scripts/check-settings-clicks.sh # builds boltty and boltty-agent-gate
+scripts/gate-a1-agent-pane.sh # builds boltty
+scripts/gate-a1-agent-pane.py # A9 cargo test -p boltty --lib recent_credits_agent
+scripts/gate-c1-config.sh # builds boltty
+scripts/gate-c2-schemes.sh # builds boltty unless BOLTTY_BIN is set
+scripts/gate-c3-sizes.sh # builds boltty
+scripts/gate-c5-panes.sh # builds boltty
+scripts/gate-exit.sh # builds boltty unless BOLTTY_BIN is set
+scripts/gate-h1-history.sh # builds boltty
+scripts/gate-menu.sh # builds boltty unless BOLTTY_BIN is set
+scripts/gate-mouse.sh # builds boltty unless BOLTTY_BIN is set
+scripts/gate-m6-masking.sh # builds masking-gate
+scripts/gate-m7-core.sh # builds editor-core-gate
+scripts/gate-m7-panel.sh # builds every workspace binary
+scripts/gate-m8-compose.sh # builds every workspace binary
+scripts/gate-m9.sh # builds boltty
+scripts/gate-m11-look.sh # builds boltty and boltty-look-gate
+scripts/gate-m12-calm.sh # builds boltty and runs cargo test themes::tests::builtin_documents
+scripts/gate-m12-postai.sh # builds boltty and boltty-postai-gate
+scripts/gate-m12-themes.sh # builds boltty-theme-gate
+scripts/gate-polish-session.sh # builds boltty and polish-session-gate
+scripts/gate-polish-window.sh # builds every workspace binary
+scripts/gate-q1-look.sh # builds boltty
+scripts/gate-q2-input.sh # builds boltty
+scripts/gate-q3-syntax.sh # builds boltty
+scripts/gate-q4-blocks.sh # builds boltty
+scripts/gate-t1-themes.sh # builds boltty-theme-gate
+scripts/gate-t2-terminal.sh # builds boltty unless BOLTTY_BIN is set
+scripts/gate-t2-terminal.py # cargo test -p boltty-render
+scripts/gate-terminal-cwd.sh # builds boltty-cwd-gate
+scripts/gate-rc.sh # builds every workspace binary
+scripts/gate-editor-pane.sh # builds boltty, boltty-panel-gate and editor-core-gate
+scripts/gate-terminal-pane.sh # builds boltty-gpui (release) and boltty-agent-gate
+scripts/gate-window-chrome.sh # builds boltty-agent-gate (release)
+scripts/gate-s1-side-tabs.sh # builds boltty-gpui and boltty (release)
+scripts/side-tabs/gate_side_tabs.py # part 1 runs cargo clippy on boltty-gpui (and cargo fmt --check)
+scripts/side-tabs/gate_projects.py # cargo test -p boltty-state --test project_gate
+scripts/gate-rename.py # cargo clean and cargo build of the workspace crates
+scripts/gate-greeting-removed.py # cargo test -p boltty-state themes
+scripts/agent-view/gate_agent_cards.py # cargo test -p boltty-core --lib anchor_tests
+scripts/editor/gate_config.py # cargo test -p boltty-state --test editor_config_gate
+scripts/editor/gate_document.py # cargo tests of the Document
+scripts/editor/gate_editing.py # cargo tests of the editing model
+scripts/editor/gate_git.py # cargo test -p boltty-git --test git_gate (and cargo tree)
+scripts/editor/gate_lsp.py # cargo tests against the fake server (and cargo tree)
+scripts/editor/gate_syntax.py # cargo tests of the syntax crate
+scripts/gate-p1-packages.sh # scripts/build-deb.sh and makepkg build the packages
+scripts/gate-linux-packaging.sh # scripts/vendor-tarball.sh (cargo vendor) and scripts/build-srpm.sh
+
+# Umbrellas that run one of the above
+scripts/gate-editor.sh # runs the editor gates that build their own tests
+scripts/gate-m5.py # runs gate-m6-masking.sh, gate-m7-core.sh and gate-linux-packaging.sh
+scripts/gate-final.sh # runs every gate
+
+# Runs cargo without compiling (cargo tree reads the lock file): safe beside a build of the same tree, listed so the
+# runner knows they need a cargo and the workspace
+scripts/editor/gate_pane.py # cargo tree for the window's dependencies
+scripts/agent-view/check_licences.py # cargo tree -p NAME for the licences
+scripts/terminal-pane/check_engine_free.sh # cargo tree for the engine's dependencies
+scripts/agent-view/gate_acp_client.py # runs check_licences.py
+scripts/agent-view/gate_agent_model.py # runs check_licences.py
+scripts/ai-help/gate_ai_view.py # runs check_licences.py
+scripts/ai-help/gate_model_client.py # runs check_licences.py
+scripts/gate-floating.sh # runs check_engine_free.sh (its engine check)
+scripts/gate-settings.sh # runs check_engine_free.sh (its engine check)
+scripts/gate-agent-view.sh # runs gate_acp_client.py and gate_agent_model.py

@@ -297,7 +297,7 @@ class Suite:
         clean_up_on_exit(self)
         base = isolated_env()
         self.environment = {key: value for key, value in base.items() if not key.startswith(DROPPED)}
-        self.environment.update(SHELL="/bin/bash", TZ="UTC", GSETTINGS_BACKEND="memory", LP_NUM_THREADS="8")
+        self.environment.update(SHELL="/bin/bash", TZ="UTC", GSETTINGS_BACKEND="memory", LP_NUM_THREADS=os.environ.get("LP_NUM_THREADS", "8"))
         render_env(self.environment)
         if fault:
             self.environment["BOLTTY_CONTROL_FAULT"] = fault

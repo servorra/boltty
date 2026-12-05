@@ -1,0 +1,74 @@
+# Gates that must run alone: they take both gate slots (bin/gate-slot), because a second run beside them changes what
+# they measure. One gate path per line (relative to the repository), then " # " and the reason. Blank lines and lines
+# starting with # are ignored. A gate not on this list may share the machine with one other gate.
+#
+# What puts a gate here: a check that measures time to a limit under 1 s (or a server stop to 2 s), counts frames
+# (idle frames, frames per tick, key-to-frame latency), counts CPU ticks, or compares speed with a baseline; and every
+# umbrella script that runs such a gate. Waits of 1 s and more for something to appear, and "nothing changed 0.5 s
+# later" checks, may share: load makes them slower or more lenient, not wrong. Memory read from the gate's own
+# processes (gate_lazy_fonts Z5) may share too. Checked against the scripts at main bbfd09c.
+
+# CPU and speed
+scripts/terminal-pane/gate_cpu.py # server and window CPU ticks per load, A2/A3 limits, and 0.2 to 0.5 s request timings
+scripts/terminal-pane/gate_pane_changes.py # W3/W8 server CPU ticks over 10 s, W7 a snapshot within 300 ms
+scripts/sessions/gate_sessions_p1.py # N12 server CPU ticks per s, X5 every owner echo within 20 ms
+scripts/terminal-pane/speed.py # key-to-paint p50/p99, idle draws and cat time against the baseline
+scripts/terminal-pane/speed.sh # runs speed.py
+scripts/gate-floating.sh # runs speed.py --scene palette and judges it against the baseline
+scripts/gate-settings.sh # runs speed.py --scene settings and judges it against the baseline
+
+# Time limits under 1 s, or a stop within 2 s
+scripts/side-tabs/gate_follow.py # outside tab switches shown within 300 ms
+scripts/terminal-pane/gate_server_stop.py # the server gone within 2.0 s of SIGTERM
+scripts/gate-h1-history.py # the server answers within 250 ms while writing history
+scripts/gate-h1-history.sh # runs gate-h1-history.py
+scripts/history-panel/gate_history_panel.py # HW3/HW4 a typed letter shown within 0.5 s
+scripts/agent-view/gate_acp_client.py # no chunk later than 0.2 s after cancel
+scripts/ai-help/gate_model_client.py # cancel disconnects within 0.3 s
+scripts/side-tabs/gate_change_counts.py # each key draws a frame within 0.5 s while a huge file is read
+scripts/settings/gate_post_ai_live.py # two clicks 0.2 s apart must land inside the window's 500 ms look
+scripts/gate-c3-sizes.py # S1 the overlay scrollbar within 0.5 s, and I1 idle frames
+scripts/gate-c3-sizes.sh # runs gate-c3-sizes.py
+
+# Frame counts and key-to-frame latency
+scripts/check-one-pane.sh # 0 idle frames, first frame time, 0 frames after an unseen change
+scripts/check-one-pane.py # the same, run by check-one-pane.sh
+scripts/gate-greeting-removed.py # G11 runs check-one-pane
+scripts/check-settings-clicks.py # frames counted per Settings click
+scripts/check-settings-clicks.sh # runs check-settings-clicks.py
+scripts/terminal-pane/gate_images.py # I8 0 frames in 5 s with an image shown
+scripts/agent-view/gate_agent_view.py # B8 every frame after the first second at most 50 ms
+scripts/editor/gate_lsp_pane.py # each key's frame-trace latency at most 50 ms
+scripts/editor/gate_pane.py # each key's frame-trace latency at most 50 ms on a 750,000-line file
+scripts/editor-pane/check_editor_pane.py # 0 idle frames and key-to-frame p99 against the baseline
+scripts/gate-editor-pane.sh # runs check_editor_pane.py
+scripts/gate-c1-config.py # I1/I2 0 idle frames
+scripts/gate-c1-config.sh # runs gate-c1-config.py
+scripts/gate-c2-schemes.py # I1/I2 0 idle frames
+scripts/gate-c2-schemes.sh # runs gate-c2-schemes.py
+scripts/gate-c5-panes.py # I1 to I3 0 idle frames
+scripts/gate-c5-panes.sh # runs gate-c5-panes.py
+scripts/gate-q1-look.py # I1/E2 0 idle frames, S1 2 to 8 frames in 4 s
+scripts/gate-q1-look.sh # runs gate-q1-look.py
+scripts/gate-q3-syntax.py # I1 0 frames in 3 s of quiet, re-parse at most 5 ms more
+scripts/gate-q3-syntax.sh # runs gate-q3-syntax.py
+scripts/gate-q4-blocks.py # I1 0 idle frames
+scripts/gate-q4-blocks.sh # runs gate-q4-blocks.py
+scripts/gate-t2-terminal.py # B1 at least 14 blink frames in 10 s, B2 0 frames with blink off
+scripts/gate-t2-terminal.sh # runs gate-t2-terminal.py
+scripts/gate-m11-look.py # 0 idle frames over 2 s after start
+scripts/gate-m11-look.sh # runs gate-m11-look.py
+scripts/gate-m12-calm.py # 0 idle frames
+scripts/gate-m12-calm.sh # runs gate-m12-calm.py, gate-m12-idle.py and check-settings-clicks.py
+scripts/gate-m12-idle.py # 0 idle frames in 2 s, 1 to 3 frames after a key
+
+# Umbrella scripts that run one of the above
+scripts/side-tabs/gate_side_tabs.py # part 17 runs gate-c5-panes.sh and gate-floating.sh
+scripts/gate-s1-side-tabs.sh # runs gate_side_tabs.py
+scripts/gate-window-chrome.sh # runs gate-c5 and gate-q4
+scripts/gate-terminal-pane.sh # runs speed.sh, check-one-pane, gate-c2, gate-m12-idle and gate-t2
+scripts/gate-editor.sh # runs gate-floating, gate-settings, gate_lsp_pane and gate_pane.py
+scripts/gate-agent-view.sh # runs gate_acp_client, gate_agent_view, gate-floating and gate-settings
+scripts/gate-ai-help.sh # runs gate_model_client, gate-floating and gate-settings
+scripts/gate-rc.sh # runs gate-m11-look and gate-m12-calm
+scripts/gate-final.sh # runs every gate, the speed gates included
