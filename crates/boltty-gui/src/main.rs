@@ -463,10 +463,13 @@ fn without_fix(message: String) -> String {
 }
 
 fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
-    // The one session fault the window's launcher reads itself: with it, a stale socket starts no server.
+    // The session faults the window's own process reads: with `stale-socket-refused` a stale socket starts no server,
+    // and with `workspace-name-null` the workspace the window sends names unnamed tabs as null.
     #[cfg(feature = "control-faults")]
-    if std::env::var("BOLTTY_CONTROL_FAULT").as_deref() == Ok("stale-socket-refused") {
-        boltty_core::faults::plant("stale-socket-refused");
+    if let Ok(name @ ("stale-socket-refused" | "workspace-name-null")) =
+        std::env::var("BOLTTY_CONTROL_FAULT").as_deref()
+    {
+        boltty_core::faults::plant(name);
     }
     let socket = match args.socket {
         Some(path) => path,
@@ -568,6 +571,14 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         .map(|(_, id)| id.clone())
         .collect();
     if let Some(message) = themes.retired_notice(&chosen) {
+        eprintln!("boltty: {message}");
+        start_notice.push(message);
+    }
+    // A session server that runs another executable (an older build its shells kept alive after an update) keeps that
+    // build's behaviour: the notice says to restart it. The planted fault `build-notice-off` leaves it out.
+    if !faults.build_notice_off()
+        && let Some(message) = boltty::session::server_build_notice(&client)
+    {
         eprintln!("boltty: {message}");
         start_notice.push(message);
     }

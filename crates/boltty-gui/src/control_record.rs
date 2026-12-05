@@ -528,6 +528,7 @@ pub enum Faults {
     AboutEscDead,
     AboutCreditMissing,
     AboutCopyrightMissing,
+    BuildNoticeOff,
     ResetKeepsValue,
     ResetShownAtDefault,
     PageResetClearsModels,
@@ -1165,6 +1166,7 @@ impl Faults {
             "about-esc-dead" => Self::AboutEscDead,
             "about-credit-missing" => Self::AboutCreditMissing,
             "about-copyright-missing" => Self::AboutCopyrightMissing,
+            "build-notice-off" => Self::BuildNoticeOff,
             "reset-keeps-value" => Self::ResetKeepsValue,
             "reset-shown-at-default" => Self::ResetShownAtDefault,
             "page-reset-clears-models" => Self::PageResetClearsModels,
@@ -3051,6 +3053,11 @@ impl Faults {
     /// The About dialog draws no copyright line.
     pub fn about_copyright_missing(self) -> bool {
         self == Self::AboutCopyrightMissing
+    }
+
+    /// A window on a session server that runs another executable says nothing about it at start.
+    pub fn build_notice_off(self) -> bool {
+        self == Self::BuildNoticeOff
     }
 
     /// A row's Reset to default writes the value it shows instead of taking the key out of the file.

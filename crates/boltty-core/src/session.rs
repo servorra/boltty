@@ -16,9 +16,18 @@ pub struct Workspace {
 pub struct WorkspaceGroup {
     pub layout: Layout,
     pub focus: String,
-    /// The name the user gave the tab; None while it goes by its automatic title.
-    #[serde(default)]
+    /// The name the user gave the tab; None while it goes by its automatic title. Left out of the JSON while there is
+    /// none, so a session server older than tab names, which refuses keys it does not know, still takes the workspace
+    /// a window sends (and with it every tab switch, split and close).
+    #[serde(default, skip_serializing_if = "name_left_out")]
     pub name: Option<String>,
+}
+
+/// Whether a group's name stays out of the JSON: while it has none, unless the planted fault `workspace-name-null`
+/// writes it as null, as windows did before.
+#[allow(clippy::ref_option)] // serde's skip_serializing_if hands the field by reference
+fn name_left_out(name: &Option<String>) -> bool {
+    name.is_none() && !crate::faults::workspace_name_null()
 }
 
 impl Workspace {

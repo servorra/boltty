@@ -19,6 +19,12 @@ pub fn owners_count_as_agents() -> bool {
     planted("owners-count-as-agents")
 }
 
+/// A workspace group without a name is written with `"name": null`, as windows did before the name was left out, so
+/// a session server older than tab names refuses every workspace a window sends.
+pub(crate) fn workspace_name_null() -> bool {
+    planted("workspace-name-null")
+}
+
 /// A pane's wait for its own tab sleeps on the session-wide change signal, as it once did, so every tab's output
 /// wakes every waiting pane inside the server.
 pub(crate) fn pane_wait_session_wide() -> bool {

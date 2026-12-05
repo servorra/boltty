@@ -6,6 +6,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Fixed
 
+- The new window switches tabs again on a session server started by an older Boltty, which an update leaves running
+  until it is restarted: it sent each tab's name even when the tab had none, which a server from before tab names
+  refused, so every switch, split and close failed. It also says at start when the session server runs another
+  build, and that restarting the server updates it.
 - On Omarchy, picking a window or terminal colour while the window follows Omarchy by default no longer stops it
   following: only the picked colour changes. Appearance's "Reset page to defaults" now takes the window colour
   overrides out and leads back to following Omarchy, whatever terminal colours remain. Following is also
