@@ -129,6 +129,21 @@ fn write_mode(dir: &Path, key: &str, editor: bool) {
     if editor { let _ = std::fs::write(path, b"editor\n"); } else { let _ = std::fs::remove_file(path); }
 }
 
+/// The program that draws Boltty's logo in a terminal (`PROGRAM +logo --then COMMAND...`), set once by the window's
+/// binary when it runs as the session server. A server started by a binary without the logo has none, and then offers
+/// no first-start logo.
+static LOGO_PROGRAM: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Names the program that draws the logo for first-start tabs (the first call wins).
+pub fn set_logo_program(program: std::path::PathBuf) {
+    let _ = LOGO_PROGRAM.set(program);
+}
+
+/// The program that draws the logo, if this server has one.
+pub fn logo_program() -> Option<&'static Path> {
+    LOGO_PROGRAM.get().map(std::path::PathBuf::as_path)
+}
+
 /// A shell's argv with the integration, and the extra environment it needs.
 pub(crate) type Integration = (Vec<String>, Vec<(String, String)>);
 /// The argv and extra environment that start `argv` (a lone bash, zsh or fish) with the integration,

@@ -68,6 +68,19 @@ def with_ai_choice(cfg):
     return {**cfg, 'post_ai': False}
 
 
+def mark_logo_shown(state_home):
+    """Writes the first-start logo's marker ($XDG_STATE_HOME/boltty/first-start-logo) into a gate's own state folder,
+    as the window writes it once it has shown the logo, so a gate's window is not a new install's first start and
+    shows no logo in its first tab. The marker is state, not a setting: no config key, no changed Settings row, and a
+    build from before the logo never looks at it. scripts/logo/gate_logo.py starts without it to see the first start.
+    Folders it makes are private (0700), as the window wants its state folder."""
+    home = Path(state_home)
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    folder = home / "boltty"
+    folder.mkdir(exist_ok=True, mode=0o700)
+    (folder / "first-start-logo").write_text("shown\n", encoding="utf-8")
+
+
 def write(path, cfg, ask_ai=False):
     Path(path).write_text(dump(cfg if ask_ai else with_ai_choice(cfg)))
 

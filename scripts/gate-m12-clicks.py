@@ -50,6 +50,7 @@ import sys
 import tempfile
 import time
 from PIL import ImageChops, ImageGrab
+from boltty_config_xml import mark_logo_shown
 
 
 def require(ok, label):
@@ -136,6 +137,7 @@ def main_gpui(gpui):
         for key in ('WAYLAND_DISPLAY','DBUS_SESSION_BUS_ADDRESS'):env.pop(key,None)
         for name in ('home','config','state','runtime'):(work/name).mkdir(mode=0o700)
         rec=work/'record.jsonl'
+        mark_logo_shown(str(work/'state'))
         env.update(HOME=str(work/'home'),XDG_CONFIG_HOME=str(work/'config'),XDG_STATE_HOME=str(work/'state'),
                    XDG_RUNTIME_DIR=str(work/'runtime'),SHELL='/bin/sh',BOLTTY_CONTROL_RECORD=str(rec))
         config=work/'config.xml';config_xml.write(config,{'animations':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':14.67,'theme':'dark'})
@@ -209,6 +211,7 @@ def main():
         env={k:v for k,v in os.environ.items() if not any(x in k.upper() for x in ('KEY','TOKEN','SECRET','PASSWORD','PASSWD'))}
         for key in ('WAYLAND_DISPLAY','DBUS_SESSION_BUS_ADDRESS'):env.pop(key,None)
         for name in ('home','config','state','runtime'):(work/name).mkdir(mode=0o700)
+        mark_logo_shown(str(work/'state'))
         env.update(HOME=str(work/'home'),XDG_CONFIG_HOME=str(work/'config'),XDG_STATE_HOME=str(work/'state'),
                    XDG_RUNTIME_DIR=str(work/'runtime'),SHELL='/bin/sh',WINIT_UNIX_BACKEND='x11')
         config=work/'config.xml';config_xml.write(config,{'animations':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':14.67,'theme':'dark'})

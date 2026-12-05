@@ -19,6 +19,7 @@ scripts/gate-settings.sh # runs speed.py --scene settings and judges it against 
 
 # Time limits under 1 s, or a stop within 2 s
 scripts/side-tabs/gate_follow.py # outside tab switches shown within 300 ms
+scripts/logo/gate_logo.py # +logo ends within 0.3 s of a key, Ctrl+C or a resize; the 2.6 s sequence and its frames
 scripts/terminal-pane/gate_server_stop.py # the server gone within 2.0 s of SIGTERM
 scripts/gate-h1-history.py # the server answers within 250 ms while writing history
 scripts/gate-h1-history.sh # runs gate-h1-history.py

@@ -68,6 +68,17 @@ pub fn new_terminal(
     new_terminal_with(client, focused, None, false, rows, cols)
 }
 
+/// What `run` may carry besides the command, for a session server whose hello offers it (`logo_first`): the window's
+/// appearance, which the server puts in the pane's BOLTTY_APPEARANCE, and the first-start logo before the shell. An
+/// older server refuses arguments it does not know, so a window sends none of these to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunExtras {
+    /// "dark" or "light".
+    pub appearance: Option<&'static str>,
+    /// Boltty's logo first, then the shell.
+    pub logo_first: bool,
+}
+
 /// A new terminal running the server's shell. `cwd` overrides the focused pane's
 /// folder; `allow_agent` sets the new terminal's agent access from the start.
 pub fn new_terminal_with(
@@ -77,6 +88,19 @@ pub fn new_terminal_with(
     allow_agent: bool,
     rows: usize,
     cols: usize,
+) -> Result<String, String> {
+    new_terminal_extra(client, focused, cwd, allow_agent, rows, cols, RunExtras::default())
+}
+
+/// [`new_terminal_with`], with `extras` sent along with the shell's command.
+pub fn new_terminal_extra(
+    client: &Client,
+    focused: Option<&str>,
+    cwd: Option<&str>,
+    allow_agent: bool,
+    rows: usize,
+    cols: usize,
+    extras: RunExtras,
 ) -> Result<String, String> {
     // Resolve everything on the server before creating anything. Never consult GUI cwd/HOME.
     let defaults = client.exchange(3, "shell_defaults", &json!({})).map_err(|e| e.message)?;
@@ -97,7 +121,10 @@ pub fn new_terminal_with(
     let tab = client.request("open_tab", &json!({"rows":rows,"cols":cols,"allow_agent":allow_agent}), true)
         .map_err(|e| e.message)?;
     let id = tab["tab_id"].as_str().ok_or("Missing tab ID")?.to_owned();
-    if let Err(run) = client.request("run", &json!({"tab_id":id,"argv":argv,"cwd":cwd}), true) {
+    let mut run_args = json!({"tab_id":id,"argv":argv,"cwd":cwd});
+    if let Some(appearance) = extras.appearance { run_args["appearance"] = json!(appearance); }
+    if extras.logo_first { run_args["logo_first"] = json!(true); }
+    if let Err(run) = client.request("run", &run_args, true) {
         if let Err(close) = client.request("close_tab", &json!({"tab_id":id}), true) {
             return Err(format!("{}; closing new tab failed: {}", run.message, close.message));
         }

@@ -1259,6 +1259,10 @@ impl SettingsWindow {
         if row.key == "corner_roundness" && self.faults.is("corner-reset-writes-default") {
             return Some(vec![(row.key, Some(json!("default")))]);
         }
+        // The planted fault `logo-reset-writes-default` writes true instead of taking first_start_logo out.
+        if row.key == "first_start_logo" && self.faults.is("logo-reset-writes-default") {
+            return Some(vec![(row.key, Some(json!(true)))]);
+        }
         if row.key == "theme" && self.reset_must_write_omarchy() {
             let mut changes: Changes = vec![(row.key, Some(json!("omarchy")))];
             // The planted fault `omarchy-row-reset-drops-cards` takes the saved themes out with it.

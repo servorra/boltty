@@ -14,6 +14,7 @@ gold edge, set into brushed dark aluminium, with a lit block cursor beside it.
 | `source/boltty-mid.svg` | Source of the 48 and 64 px PNGs: the full drawing without its finest detail. |
 | `source/boltty-1024.svg` | The full drawing framed for the macOS icon grid (an 824 px body on 1024), for platforms that use it. |
 | `favicon/favicon-16x16.png`, `favicon/favicon-32x32.png`, `favicon/favicon.ico` | Favicon PNGs from the 16 and 32 px drawings, and an .ico holding both. |
+| `ascii-logo-40.txt`, `ascii-logo-20.txt` | The logo in block characters for the terminal, 40 and 20 columns wide, sampled from the icon's own shape: what `boltty-gui +logo` draws. |
 
 The 128, 256 and 512 px PNGs are rendered from the scalable icon. From 48 px up the icon's body fills nine tenths of
 the canvas, so it keeps its size from one file to the next.

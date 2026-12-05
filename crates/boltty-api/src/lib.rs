@@ -412,7 +412,8 @@ fn dispatch(
         if version == 3 {
             return json!({"id":id,"ok":true,"result":{"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner"],
                 "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"pane_changes":true,
-                "pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}});
+                "pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,
+                "logo_first":boltty_core::shell::logo_program().is_some()}});
         }
         if version == 2 {
             return json!({"id":id,"ok":true,"result":{"version":2,"capabilities":["block_actions","tasks","palette"]}});

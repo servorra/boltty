@@ -8,6 +8,8 @@ binary=$1 runtime=$2 home=$3 xdg=$4 config=$5
 WINDOW_SECONDS=10
 # shellcheck source=SCRIPTDIR/../gate-render-env.sh
 . "$(dirname "$0")/../gate-render-env.sh"
+# The first-start logo's marker: this window is not a new install's first start (boltty_config_xml.mark_logo_shown).
+mkdir -p "$xdg/state/boltty" && chmod u=rwx,go= "$xdg/state" "$xdg/state/boltty" && printf 'shown\n' >"$xdg/state/boltty/first-start-logo"
 
 env -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE=x11 \
   HOME="$home" XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$xdg/config" XDG_STATE_HOME="$xdg/state" \

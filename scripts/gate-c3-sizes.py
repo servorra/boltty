@@ -130,6 +130,7 @@ spec.loader.exec_module(q2)
 q1, gm, t2 = q2.q1, q2.gm, q2.t2
 Fail, require, until = q1.Fail, q1.require, q1.until
 import numpy as np
+from boltty_config_xml import mark_logo_shown
 from PIL import Image, ImageDraw, ImageFont
 
 REPO = Path(__file__).resolve().parents[1]
@@ -1095,6 +1096,7 @@ def live():
     if not wl.startswith('/'):
         wl = str(Path(os.environ['XDG_RUNTIME_DIR']) / wl)
     keep = ' '.join(f'{k}={json.dumps(os.environ[k])}' for k in ('PATH', 'LANG') if k in os.environ)
+    mark_logo_shown(str(w / 'state'))
     launch.write_text(f'#!/bin/sh\necho $$ > {pidf}\nexec env -i {keep} WAYLAND_DISPLAY={wl} HOME={home} '
                       f'XDG_CONFIG_HOME={w / "config"} XDG_DATA_HOME={w / "data"} XDG_STATE_HOME={w / "state"} '
                       f'XDG_RUNTIME_DIR={w / "runtime"} SHELL={shell} TZ=UTC WINIT_UNIX_BACKEND=wayland '

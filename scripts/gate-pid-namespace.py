@@ -90,6 +90,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from boltty_config_xml import mark_logo_shown
 from boltty_config_xml import write as write_config
 from boltty_gate_app import pin_binaries, print_window_errors, render_env, start_xvfb
 
@@ -319,6 +320,7 @@ class Server:
         for name in ("run", "home"):
             (work / name).mkdir(mode=0o700, exist_ok=True)
         self.path = str(work / "run" / "s.sock")
+        mark_logo_shown(str(work / "home" / ".local" / "state"))
         self.environment = {
             "PATH": os.environ["PATH"],
             "HOME": str(work / "home"),
@@ -626,6 +628,7 @@ def window_check(work: Path, app: str, fault: str) -> list[str]:
     write_config(config, {})
     record = folder / "record.jsonl"
     xvfb, display = start_xvfb("1200x800x24")
+    mark_logo_shown(str(folder / "state"))
     environment = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(folder / "home"),

@@ -44,6 +44,8 @@ pub struct Config {
     pub restore_layout: bool,
     pub opacity: f32,
     pub animations: bool,
+    /// Boltty's logo above the first prompt in the first tab, once, the first time Boltty runs.
+    pub first_start_logo: bool,
     /// The uncommitted changes of a folder's git work tree show as counts on the side tabs and in the input.
     pub change_counts: bool,
     /// The tools panel on the left at start (`tools_panel`; the old `rails` key still reads into it).
@@ -440,6 +442,7 @@ impl Default for Config {
             restore_layout: true,
             opacity: 0.94,
             animations: true,
+            first_start_logo: true,
             change_counts: true,
             tools_panel: true,
             tab_style: TabStyle::Horizontal,
@@ -829,6 +832,9 @@ impl Config {
                 "change_counts" => {
                     config.change_counts = value.as_bool().ok_or("change_counts must be boolean")?;
                 }
+                "first_start_logo" => {
+                    config.first_start_logo = value.as_bool().ok_or("first_start_logo must be boolean")?;
+                }
                 "animations" | "rails" => {
                     let enabled = value.as_bool().ok_or_else(|| format!("{key} must be a boolean"))?;
                     if key == "animations" { config.animations = enabled; } else { legacy_rails = Some(enabled); }
@@ -1213,6 +1219,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("restore_layout", Bool(true), Free),
         setting("post_ai", Bool(false), Free),
         setting("animations", Bool(true), Free),
+        setting("first_start_logo", Bool(true), Free),
         setting("notify_after_seconds", Whole(10), Free),
         setting("columns", Whole(80), Free),
         setting("rows", Whole(24), Free),

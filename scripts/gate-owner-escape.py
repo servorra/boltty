@@ -76,6 +76,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+from boltty_config_xml import mark_logo_shown
 from boltty_gate_app import (
     clean_up_on_exit,
     closed,
@@ -304,6 +305,7 @@ class Server:
         for name in ("run", "home", "tm", "orphans"):
             (work / name).mkdir(mode=0o700)
         self.path = str(work / "run" / "s.sock")
+        mark_logo_shown(str(work / "home" / ".local" / "state"))
         self.environment = {
             "PATH": os.environ["PATH"],
             "HOME": str(work / "home"),

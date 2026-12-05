@@ -229,6 +229,11 @@ pub struct WindowSetup {
     pub worktree_folder: String,
     /// What the status line says at start: a replaced terminal font, ignored config keys.
     pub start_notice: Option<String>,
+    /// Whether the session server takes the appearance (and the first-start logo) with `run`: its hello says
+    /// `logo_first`. An older server refuses arguments it does not know.
+    pub run_extras: bool,
+    /// The window's appearance at start, which new panes are told while the server takes it.
+    pub appearance: boltty_state::themes::Appearance,
     /// Panes the window's first tab opens with: 2 splits it down once the window has drawn (a new window, the
     /// config's `new_window_panes`); 1 leaves the tab as it is.
     pub opens_with: u8,
@@ -333,6 +338,10 @@ pub struct MainWindow {
     status: Status,
     /// The last action's failure, shown in the status line until the next action succeeds.
     notice: Option<String>,
+    /// The session server takes the appearance with `run` (see [`WindowSetup::run_extras`]).
+    run_extras: bool,
+    /// The window's appearance now: dark or light, told to each new pane as BOLTTY_APPEARANCE.
+    appearance: boltty_state::themes::Appearance,
     /// Stop agents ran and Resume agents has not since, as this window last told the server.
     agents_stopped: bool,
     /// The access switches as they were at Stop agents, kept over later looks (the fault `stop-stale-switches`).
@@ -655,6 +664,8 @@ impl MainWindow {
             panes: HashMap::new(),
             status: Status::default(),
             notice: setup.start_notice.clone(),
+            run_extras: setup.run_extras,
+            appearance: setup.appearance,
             agents_stopped: false,
             held_access: None,
             finished: None,

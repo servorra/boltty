@@ -42,6 +42,7 @@ mod icons;
 mod images;
 mod keys;
 mod link;
+mod logo;
 mod main_window;
 mod palette;
 mod pane;
@@ -65,6 +66,7 @@ use std::{
 };
 
 use boltty::config::{Config, StartupOverrides};
+use boltty::window_tools::RunExtras;
 use boltty_api::Client;
 use boltty_state::cursor_blink::Blink;
 use gpui::{
@@ -156,11 +158,47 @@ fn parse_arguments() -> Result<Arguments, String> {
 /// has one (as today's window shows the session it joins), or a new tab running the server's default shell. The
 /// flag says the window opened that shell tab itself (a fresh session, no --exec): such a window is a new window,
 /// which `new_window_panes` may split.
+/// Whether the session server takes what a window may send with `run` besides the command (the appearance and the
+/// first-start logo): its hello says `logo_first`. An older server refuses arguments it does not know.
+fn server_takes_extras(client: &Client) -> bool {
+    client
+        .exchange(3, "hello", &json!({}))
+        .is_ok_and(|hello| hello["logo_first"] == true)
+}
+
+/// The file in Boltty's state folder that records that the first-start logo was shown, so it shows once.
+const LOGO_MARKER: &str = "first-start-logo";
+
+/// Whether the first tab opened by this window draws Boltty's logo before its shell: only the first time Boltty runs
+/// (no marker yet), with the "Logo at first start" setting on, on a server that takes it, and where the state folder
+/// can hold the marker, which is written now. The planted faults `logo-every-start`, `logo-setting-ignored` and
+/// `logo-first-sent-to-old-server` each drop one of these conditions.
+fn first_start_logo(config: &Config, takes: bool, faults: control_record::Faults) -> bool {
+    if !config.first_start_logo && !faults.is("logo-setting-ignored") {
+        return false;
+    }
+    if !takes && !faults.is("logo-first-sent-to-old-server") {
+        return false;
+    }
+    let Some(folder) = boltty_state::platform::state_folder() else {
+        return false;
+    };
+    let marker = folder.join(LOGO_MARKER);
+    if marker.exists() && !faults.is("logo-every-start") {
+        return false;
+    }
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&marker, b"shown\n"))
+        .is_ok()
+}
+
 fn open_tab(
     client: &Client,
     exec: Option<&str>,
     rows: usize,
     cols: usize,
+    extras: RunExtras,
+    logo: impl FnOnce() -> bool,
 ) -> Result<(String, bool), String> {
     let Some(command) = exec else {
         let existing = client
@@ -169,7 +207,15 @@ fn open_tab(
         return match existing.into_iter().next() {
             Some(tab) => Ok((tab, false)),
             None => {
-                boltty::window_tools::new_terminal(client, None, rows, cols).map(|tab| (tab, true))
+                // Only a tab opened here can show the first-start logo; one the session already has never does.
+                let extras = RunExtras {
+                    logo_first: logo(),
+                    ..extras
+                };
+                boltty::window_tools::new_terminal_extra(
+                    client, None, None, false, rows, cols, extras,
+                )
+                .map(|tab| (tab, true))
             }
         };
     };
@@ -543,8 +589,6 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let cols = (((args.size.0 - 2.0 * PANE_PADDING) / (text.size * 0.6)) as usize).clamp(2, 1000);
     let rows =
         (((args.size.1 - 2.0 * PANE_PADDING) / (text.size * line_height)) as usize).clamp(1, 1000);
-    // The workspace needs a tab to show: the session's own when it has one, else a new one.
-    let (tab, opened) = open_tab(&client, args.exec.as_deref(), rows, cols)?;
     let trace = boltty::frame_trace::FrameTrace::from_env()
         .map_err(|e| format!("opening BOLTTY_FRAME_TRACE: {e}"))?;
     let record = ControlRecord::from_environment().map_err(|e| e.to_string())?;
@@ -590,6 +634,16 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         None,
         omarchy_theme.as_ref(),
     )?;
+    // The workspace needs a tab to show: the session's own when it has one, else a new one, which on a server that
+    // takes it is told the window's appearance and, the first time Boltty runs, draws the logo before its shell.
+    let takes_extras = server_takes_extras(&client);
+    let extras = RunExtras {
+        appearance: takes_extras.then_some(theme.appearance.as_str()),
+        logo_first: false,
+    };
+    let (tab, opened) = open_tab(&client, args.exec.as_deref(), rows, cols, extras, || {
+        first_start_logo(&config, takes_extras, faults)
+    })?;
     let colors = theme.colors.clone();
     let gnome_blink = boltty_state::platform::gnome_cursor_blink();
     let live = LiveSettings::from_config(&config);
@@ -622,6 +676,8 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         close_without_asking: config.close_without_asking.clone(),
         worktree_folder: config.worktree_folder.clone(),
         start_notice,
+        run_extras: takes_extras,
+        appearance: theme.appearance,
         // A new window opens with the panes the config asks for (one by default); a restored layout keeps its own.
         // The `two-panes-at-start` fault opens two when the file does not say, as the default did before.
         opens_with: if !opened {
@@ -670,6 +726,12 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // `boltty-gui +logo ...`: the logo in the terminal, no window (logo.rs). It is looked for first and its arguments
+    // are taken as they are, since `--then` passes a program's command line on, which need not be UTF-8.
+    let os_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if os_args.first().and_then(|arg| arg.to_str()) == Some("+logo") {
+        return logo::run(&os_args[1..]);
+    }
     // `boltty-gui hook ask ...`: an agent's permission hook, answered by a click in the window (hook.rs).
     let raw: Vec<String> = std::env::args().skip(1).collect();
     // The editor's file reading takes its planted fault from boltty-edit's own variable.
@@ -699,6 +761,10 @@ fn main() -> ExitCode {
         #[cfg(feature = "control-faults")]
         if let Ok(name) = std::env::var("BOLTTY_CONTROL_FAULT") {
             boltty_core::faults::plant(&name);
+        }
+        // This program draws Boltty's logo (`+logo`), so the server can start a first-start tab with it.
+        if let Ok(program) = std::env::current_exe() {
+            boltty_core::shell::set_logo_program(program);
         }
         if control_record::Faults::from_environment().resize_junk() {
             // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other

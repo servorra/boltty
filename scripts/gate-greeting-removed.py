@@ -67,6 +67,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from boltty_config_xml import mark_logo_shown
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 for folder in (HERE, HERE / "side-tabs", HERE / "window-chrome"):
@@ -544,6 +546,7 @@ def g4(run: Run, problems: Problems) -> None:
 
 def g5(run: Run, problems: Problems) -> None:
     work = Path(tempfile.mkdtemp(prefix="boltty-greet-"))
+    mark_logo_shown(str(work))
     env = {"PATH": os.environ["PATH"], "HOME": str(work), "XDG_CONFIG_HOME": str(work), "XDG_STATE_HOME": str(work),
            "XDG_RUNTIME_DIR": str(work)}
 
@@ -741,6 +744,7 @@ def g10(run: Run, problems: Problems) -> None:
     env.pop("BOLTTY_FRAME_TRACE", None)
     for name in ("home", "config", "state", "runtime", "data", "cache"):
         (work / name).mkdir(mode=0o700)
+    mark_logo_shown(str(work / "state"))
     env.update(
         HOME=str(work / "home"), XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "state"),
         XDG_RUNTIME_DIR=str(work / "runtime"), XDG_DATA_HOME=str(work / "data"),

@@ -1,0 +1,136 @@
+{
+ "about": "The tables the ASCII logo's sequence and colours follow, taken once from the approved mockup ascii-logo.html (sha256 fb3cf2ab53e5b636). Rows and columns count from the tile's top left. parts: per size, the cursor's first row and column and the first row below the bolt's upper arm. bolt_rows: per size, the bolt's top and tip rows. sparks: per size, two spreads of sparks as [row, column, character]. time: milliseconds into the 2.6 s sequence (charge and pulse as [start, end], sparks as the times each spread starts and the last ends, cursor as [on, off] spans, 1e9 for never off). colours: the palette index of each part of the still picture, null for the terminal's text colour.",
+ "parts": {
+  "40": {
+   "cursorRow": 13,
+   "cursorCol": 20,
+   "upper": 7
+  },
+  "20": {
+   "cursorRow": 7,
+   "cursorCol": 11,
+   "upper": 4
+  }
+ },
+ "bolt_rows": {
+  "40": [
+   2,
+   15
+  ],
+  "20": [
+   1,
+   7
+  ]
+ },
+ "sparks": {
+  "40": [
+   [
+    [
+     15,
+     9,
+     "·"
+    ],
+    [
+     15,
+     13,
+     "·"
+    ],
+    [
+     16,
+     10,
+     "╱"
+    ],
+    [
+     16,
+     12,
+     "╲"
+    ]
+   ],
+   [
+    [
+     15,
+     7,
+     "·"
+    ],
+    [
+     15,
+     15,
+     "·"
+    ],
+    [
+     16,
+     8,
+     "∙"
+    ],
+    [
+     16,
+     14,
+     "∙"
+    ]
+   ]
+  ],
+  "20": [
+   [
+    [
+     7,
+     5,
+     "╱"
+    ],
+    [
+     7,
+     8,
+     "╲"
+    ]
+   ],
+   [
+    [
+     7,
+     3,
+     "∙"
+    ],
+    [
+     7,
+     10,
+     "∙"
+    ]
+   ]
+  ]
+ },
+ "time": {
+  "charge": [
+   100,
+   1000
+  ],
+  "sparks": [
+   1000,
+   1150,
+   1300
+  ],
+  "pulse": [
+   1400,
+   1900
+  ],
+  "cursor": [
+   [
+    1000,
+    1500
+   ],
+   [
+    1850,
+    2200
+   ],
+   [
+    2550,
+    1000000000.0
+   ]
+  ],
+  "end": 2600,
+  "step": 33
+ },
+ "colours": {
+  "upper": 11,
+  "lower": 3,
+  "tile": 8,
+  "cursor": null
+ }
+}

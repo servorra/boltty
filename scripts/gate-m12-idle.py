@@ -63,6 +63,7 @@ def run(extra):
         work = Path(tmp)
         env = app.isolated_env()
         for directory in ('home','config','state','runtime','data','cache'): (work / directory).mkdir(mode=0o700)
+        config_xml.mark_logo_shown(str(work/'state'))
         trace = work / 'frames.csv'
         env.update(HOME=str(work/'home'), XDG_CONFIG_HOME=str(work/'config'), XDG_STATE_HOME=str(work/'state'),
                    XDG_RUNTIME_DIR=str(work/'runtime'), XDG_DATA_HOME=str(work/'data'), XDG_CACHE_HOME=str(work/'cache'), SHELL='/bin/sh', WINIT_UNIX_BACKEND='x11', BOLTTY_FRAME_TRACE=str(trace))

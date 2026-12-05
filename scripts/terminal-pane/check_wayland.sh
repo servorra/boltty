@@ -210,6 +210,8 @@ launch() {
   # classic one, where the shell draws its prompt row: these checks prove the native Wayland window and its typing,
   # and the command input that is the default since G2 has its own gate (q2-input).
   echo "${3:-$classic_config}" >"$scratch/app-config/config.json"
+  # The first-start logo's marker: this window is not a new install's first start (boltty_config_xml.mark_logo_shown).
+  mkdir -p "$scratch/xdg/state/boltty" && chmod u=rwx,go= "$scratch/xdg/state" "$scratch/xdg/state/boltty" && printf 'shown\n' >"$scratch/xdg/state/boltty/first-start-logo"
   env -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XDG_SESSION_TYPE \
     HOME="$scratch/home" WAYLAND_DISPLAY="$2" XDG_RUNTIME_DIR="$1" XDG_CONFIG_HOME="$scratch/xdg/config" \
     XDG_STATE_HOME="$scratch/xdg/state" XDG_DATA_HOME="$scratch/xdg/data" XDG_CACHE_HOME="$scratch/xdg/cache" \

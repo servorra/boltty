@@ -158,6 +158,7 @@ _config_xml_spec.loader.exec_module(config_xml)  # config.xml writer and reader 
 # The run's work folder: $BOLTTY_Q2_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate_work import work_folder  # noqa: E402
+from boltty_config_xml import mark_logo_shown
 ROOT = work_folder('BOLTTY_Q2_WORK', 'q2')
 os.environ['BOLTTY_Q1_WORK'] = str(ROOT)
 spec = importlib.util.spec_from_file_location('q1', Path(__file__).with_name('gate-q1-look.py'))
@@ -248,6 +249,7 @@ class Win(q1.Win):
         shell = str(self.home / 'bin/minish') if self.shell == 'minish' else self.shell
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(('XDG_', 'BOLTTY', 'WAYLAND', 'DBUS', 'GNOME', 'GSETTINGS', 'VTE'))}
+        mark_logo_shown(str(self.w / 'state'))
         env.update(HOME=str(self.home), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                    XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL=shell,
                    TZ='UTC', GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1',

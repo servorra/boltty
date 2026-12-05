@@ -173,6 +173,10 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Added
 
+- Boltty's logo in the terminal: `boltty-gui +logo` draws the app icon's bolt and cursor with block characters, 40 or
+  20 columns wide, in the theme's own yellows, with a 2.6 second charge that ends on the still picture. It plays once
+  above the first prompt in the first tab the first time Boltty runs; Settings > General has "Logo at first start" to
+  turn that off. A key ends it at once and reaches the shell, and `NO_COLOR` or a pipe gets the plain characters.
 - The About dialog shows "© 2026 Servorra LLC" on its own line under the credit, and the app-store metadata
   names Servorra LLC as Boltty's developer.
 - More of the config file can be changed in Settings: Agents has **Add agent** and a **Remove** button on each tool

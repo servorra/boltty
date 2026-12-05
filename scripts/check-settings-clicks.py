@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 from PIL import ImageGrab
+from boltty_config_xml import mark_logo_shown
 
 
 class Failure(Exception):
@@ -133,6 +134,7 @@ def main(work, bins):
         env.pop(key, None)
     for name in ('home', 'config', 'state', 'runtime'):
         (work / name).mkdir(mode=0o700)
+    mark_logo_shown(str(work / 'state'))
     env.update(HOME=str(work / 'home'), XDG_CONFIG_HOME=str(work / 'config'),
                XDG_STATE_HOME=str(work / 'state'), XDG_RUNTIME_DIR=str(work / 'runtime'),
                SHELL='/bin/sh', WINIT_UNIX_BACKEND='x11')

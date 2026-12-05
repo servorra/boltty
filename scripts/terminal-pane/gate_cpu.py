@@ -129,6 +129,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
+from boltty_config_xml import mark_logo_shown
 from boltty_gate_app import (
     pin_binaries,
     render_env,
@@ -441,6 +442,7 @@ class Headless:
             '<?xml version="1.0"?>\n<boltty version="1">\n  <post_ai>false</post_ai>\n</boltty>\n',
             encoding="utf-8",
         )
+        mark_logo_shown(str(self.work / "state"))
         env = {
             "HOME": str(self.home),
             "PATH": "/usr/bin:/bin",
@@ -943,6 +945,7 @@ class Load:
                 )
             )
         }
+        mark_logo_shown(str(self.work / "state"))
         env.update(
             HOME=str(self.work / "home"),
             XDG_CONFIG_HOME=str(self.work / "config"),

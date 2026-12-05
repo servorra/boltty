@@ -151,6 +151,7 @@ settings plus the change.
 | `new_window_panes` | integer | 1 | `1` or `2`: a new window opens with one pane, or two (one above the other); applies to the next new window, and a restored layout keeps its own panes. A bad value falls back to 1, keeps the other settings, and Settings shows the error with its line |
 | `opacity` | number | 1.0 | Finite, 0.5–1.0; window background alpha |
 | `animations` | boolean | true | Enable M11 cursor, panel and scroll motion |
+| `first_start_logo` | boolean | true | Boltty's logo above the first prompt in the first tab, once, the first time Boltty runs on a new install (a file `first-start-logo` in Boltty's state folder records that it was shown). Settings > General, "Logo at first start" |
 | `rails` | boolean | true | Legacy: read as `tools_panel` (`true` on, `false` off) when `tools_panel` is absent; Settings removes it the first time it writes `tools_panel` |
 | `tools_panel` | string | `on` | `on` or `off`: the tools panel at start, on the side `tools_panel_side` gives; Ctrl+Shift+B shows or hides it for the session |
 | `tools_panel_side` | string | `auto` | `auto`, `left` or `right`: the window edge the tools panel sits on; `auto` is right with side tabs and left with top tabs. Another value is reported (`tools_panel_side must be "left", "right" or "auto"`) and the panel stays where `auto` puts it, the rest of the file kept |

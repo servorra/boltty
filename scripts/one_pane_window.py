@@ -27,6 +27,7 @@ import sys
 import time
 import importlib.util
 from pathlib import Path
+from boltty_config_xml import mark_logo_shown
 
 
 def _load(name):
@@ -92,6 +93,7 @@ def unseen_change(work, bins):
     env.pop('BOLTTY_FRAME_TRACE', None)
     for name in ('home', 'config', 'state', 'runtime', 'data', 'cache'):
         (work / name).mkdir(mode=0o700)
+    mark_logo_shown(str(work / 'state'))
     env.update(HOME=str(work / 'home'), XDG_CONFIG_HOME=str(work / 'config'), XDG_STATE_HOME=str(work / 'state'),
                XDG_RUNTIME_DIR=str(work / 'runtime'), XDG_DATA_HOME=str(work / 'data'),
                XDG_CACHE_HOME=str(work / 'cache'), SHELL='/bin/sh')
@@ -167,6 +169,7 @@ def check(work, bins, pixels=False):
     env.pop('BOLTTY_FRAME_TRACE', None)
     for name in ('home', 'config', 'state', 'runtime', 'data', 'cache'):
         (work / name).mkdir(mode=0o700)
+    mark_logo_shown(str(work / 'state'))
     env.update(HOME=str(work / 'home'), XDG_CONFIG_HOME=str(work / 'config'), XDG_STATE_HOME=str(work / 'state'),
                XDG_RUNTIME_DIR=str(work / 'runtime'), XDG_DATA_HOME=str(work / 'data'),
                XDG_CACHE_HOME=str(work / 'cache'), SHELL='/bin/sh')

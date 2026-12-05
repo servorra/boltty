@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # scripts/, the harnesses' shared helpers
 from boltty_config_xml import with_ai_choice
 from boltty_gate_app import clean_up_on_exit, closed, render_env, start_xvfb, stop_processes, window_servers
+from boltty_config_xml import mark_logo_shown
 
 LOGICAL_W, LOGICAL_H = 1200, 800
 
@@ -131,6 +132,7 @@ class RealWindow:
                 )
             )
         }
+        mark_logo_shown(str(self.work / "state"))
         env.update(
             HOME=str(self.work / "home"),
             XDG_CONFIG_HOME=str(self.work / "config"),

@@ -8,6 +8,7 @@ Diagnostics are fixed labels only; observed text is never printed.
 import base64, csv, hashlib, io, json, os, secrets, shutil, socket, sqlite3, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 import importlib.util as _config_xml_util
+from boltty_config_xml import mark_logo_shown
 _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml', Path(__file__).with_name('boltty_config_xml.py'))
 config_xml = _config_xml_util.module_from_spec(_config_xml_spec)
 _config_xml_spec.loader.exec_module(config_xml)  # config.xml writer and reader shared by the gate harnesses
@@ -115,6 +116,7 @@ def setup(root, name, **cfg):
     for d in ('home', 'config', 'data', 'state', 'runtime'):
         (w / d).mkdir(parents=True, mode=0o700)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('XDG_', 'BOLTTY'))}
+    mark_logo_shown(str(w / 'state'))
     env.update(HOME=str(w / 'home'), XDG_CONFIG_HOME=str(w / 'config'), XDG_DATA_HOME=str(w / 'data'),
                XDG_STATE_HOME=str(w / 'state'), XDG_RUNTIME_DIR=str(w / 'runtime'), SHELL='/bin/sh',
                BOLTTY_TEST_SECRET=SECRET)

@@ -78,6 +78,7 @@ from boltty_gate_app import render_env  # the gates' Vulkan driver
 # The run's work folder: $BOLTTY_C5_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate_work import work_folder  # noqa: E402
+from boltty_config_xml import mark_logo_shown
 ROOT = work_folder('BOLTTY_C5_WORK', 'c5')
 os.environ['BOLTTY_C1_WORK'] = str(ROOT)
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
@@ -155,6 +156,7 @@ def _start(self, cfg, extra_env):
     b.mkdir(parents=True, exist_ok=True)
     (b / 'c5prog').write_text(PROG)
     (b / 'c5prog').chmod(0o755)
+    mark_logo_shown(str(self.w / 'state'))
     env.update(HOME=str(self.home), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                PATH=f'{b}:{os.environ.get("PATH", "/usr/bin:/bin")}', ENV='',

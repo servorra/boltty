@@ -33,7 +33,8 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   without --post-ai to turn AI features on."),
   Restore layout, New windows open with (One pane | Two panes, `new_window_panes`, default One
   pane; it applies to the next new window, and a restored layout keeps its own panes),
-  Animations, Notify after (seconds), and the Columns and Rows of a
+  Animations, Logo at first start (`first_start_logo`, default on: Boltty's logo above the first prompt in the
+  first tab, once, the first time Boltty runs), Notify after (seconds), and the Columns and Rows of a
   new window.
 - **General, Layout:** **Tabs** Top | Side (`tab_style` `horizontal` or `vertical`), **Side tabs** Left | Right
   (`side_tabs_side`), **Tools panel** a menu of Auto (right with side tabs, left with top tabs), Left and Right

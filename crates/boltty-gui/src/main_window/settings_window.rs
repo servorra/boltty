@@ -598,6 +598,7 @@ impl MainWindow {
             (None, false) => chosen_id(&config, &is_set),
         };
         self.colors = theme.colors.clone();
+        self.appearance = theme.appearance;
         self.kit.set_colors(theme.colors.clone());
         self.palette = Palette::from_config(&config, &theme);
         for (pane, _) in self.panes.values() {

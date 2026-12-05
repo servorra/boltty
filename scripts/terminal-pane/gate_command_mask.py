@@ -66,6 +66,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
+from boltty_config_xml import mark_logo_shown
 from chrome_harness import Conn, Fail  # noqa: E402
 
 GATE = "gate-command-mask"
@@ -128,6 +129,7 @@ class Server:
         env = {
             k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "BOLTTY", "WAYLAND", "DBUS", "DISPLAY"))
         }
+        mark_logo_shown(str(work / "state"))
         env.update(
             HOME=str(work / "home"),
             XDG_CONFIG_HOME=str(work / "config"),

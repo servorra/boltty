@@ -51,6 +51,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "scripts/side-tabs"))
 sys.path.insert(0, str(REPO / "scripts/window-chrome"))
 import chrome_harness
+from boltty_config_xml import mark_logo_shown
 from boltty_gate_app import render_env
 from chrome_harness import Conn, Fail, private_folder, until
 from side_window import SideWindow
@@ -272,6 +273,7 @@ def server_env(work):
     }
     for name in ("home", "config", "data", "state", "runtime", "cache"):
         private_folder(work / name)
+    mark_logo_shown(str(work / "state"))
     env.update(
         HOME=str(work / "home"),
         XDG_CONFIG_HOME=str(work / "config"),

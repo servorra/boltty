@@ -142,6 +142,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
+from boltty_config_xml import mark_logo_shown
 from chrome_harness import Conn, Fail, private_folder, render_env, start_xvfb, until
 from pane_api import blocks, click_output, cursor_row_text, to_shell, view, wait_for
 from side_window import SideWindow
@@ -527,6 +528,7 @@ def startup_error():
         folder.mkdir(mode=0o700, parents=True)
     work.chmod(0o700)
     xvfb, display = start_xvfb("1400x900x24")
+    mark_logo_shown(str(work / "state"))
     env = {
         "PATH": FIXED_PATH,
         "HOME": str(work / "home"),
@@ -668,6 +670,7 @@ def plain_start(runtime_mode, config_mode, watch, prepare=None):
         prepare(work)
     xvfb, display = start_xvfb("1400x900x24")
     record, said = work / "record.jsonl", work / "said.txt"
+    mark_logo_shown(str(work / "state"))
     env = {
         "PATH": FIXED_PATH,
         "HOME": str(work / "home"),
@@ -1399,6 +1402,7 @@ class ShellServer:
         private_folder(self.old)
         (self.old / "boltty.bash").write_text("# an older server's scripts\n")
         self.sock = work / "s.sock"
+        mark_logo_shown(str(work / "state"))
         env = {
             "PATH": FIXED_PATH,
             "HOME": str(work / "home"),

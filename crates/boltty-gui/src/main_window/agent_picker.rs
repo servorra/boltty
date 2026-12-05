@@ -479,11 +479,33 @@ impl MainWindow {
         rows: usize,
         cols: usize,
     ) -> Result<String, String> {
+        // The pane is told the window's appearance, on a server that takes it.
+        // The planted fault `logo-every-tab` asks for the first-start logo in every new pane.
+        let extras = boltty::window_tools::RunExtras {
+            appearance: self.run_extras.then_some(self.appearance.as_str()),
+            logo_first: self.run_extras && self.kit.record().faults().is("logo-every-tab"),
+        };
         if let Some(cwd) = self.worktrees.spawn_cwd.clone() {
-            return boltty::window_tools::new_terminal_with(&self.client, focused, Some(&cwd), false, rows, cols);
+            return boltty::window_tools::new_terminal_extra(
+                &self.client,
+                focused,
+                Some(&cwd),
+                false,
+                rows,
+                cols,
+                extras,
+            );
         }
         let Some(tool) = &self.agent_tools.pending else {
-            return boltty::window_tools::new_terminal(&self.client, focused, rows, cols);
+            return boltty::window_tools::new_terminal_extra(
+                &self.client,
+                focused,
+                None,
+                false,
+                rows,
+                cols,
+                extras,
+            );
         };
         let id = boltty::agent_launch::open(
             &self.client,

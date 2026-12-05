@@ -9,6 +9,10 @@ See [shortcuts](shortcuts.md) and [configuration](config.md).
 
 The Boltty icon at the left of the title bar opens a menu with Settings and About Boltty (the version, the
 credit, the copyright and the licence).
+The first time Boltty runs, its logo plays once above the first prompt in the first tab (Settings > General, "Logo
+at first start"); `boltty-gui +logo` draws it again in any terminal. With the editor input, what you type waits for
+the prompt and runs after the logo; with the classic input, or in another terminal, a key ends it at once and is not
+lost. With `NO_COLOR` set, or into a pipe or a file, it prints the plain characters.
 Tabs sit in the title bar, each named for its folder, with a green dot while a command runs
 and an amber one on an agent's tab (the agent's tab stays amber while its program runs); **+** opens a tab and the mark beside the active tab
 closes it. The search field opens the command palette, and the gear opens [Settings](settings.md)

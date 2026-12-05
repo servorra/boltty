@@ -81,6 +81,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from boltty_config_xml import mark_logo_shown
 from boltty_gate_app import (
     clean_up_on_exit,
     closed,
@@ -219,6 +220,7 @@ class Case:
         errors = self.folder / f"{self.started}.err"
         record = self.folder / f"{self.started}.controls.jsonl"
         environment = dict(self.suite.environment)
+        mark_logo_shown(str(self.folder / "state"))
         environment.update(
             HOME=str(self.folder / "home"),
             XDG_CONFIG_HOME=str(self.folder / "config"),

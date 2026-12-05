@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from PIL import ImageChops, ImageGrab
+from boltty_config_xml import mark_logo_shown
 
 
 def require(ok,label):
@@ -44,6 +45,7 @@ def main():
         for key in ('WAYLAND_DISPLAY','DBUS_SESSION_BUS_ADDRESS'):env.pop(key,None)
         for name in ('home','config','state','runtime'):(work/name).mkdir(mode=0o700)
         secret=''.join(secrets.choice('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') for _ in range(24));expected=b'*'*len(secret)
+        mark_logo_shown(str(work/'state'))
         env.update(HOME=str(work/'home'),XDG_CONFIG_HOME=str(work/'config'),XDG_STATE_HOME=str(work/'state'),
                    XDG_RUNTIME_DIR=str(work/'runtime'),SHELL='/bin/sh',WINIT_UNIX_BACKEND='x11',BOLTTY_TEST_SECRET=secret)
         config=work/'config.xml';config_xml.write(config,{'animations':False,'restore_layout':False,'osc52_read':False,'osc52_write':False,'font_size':13,'theme':'dark'})

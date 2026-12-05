@@ -206,6 +206,8 @@ launch() {
   # inherit it: the server outlives the window, and would hold the lock after the step ends.
   local lock_descriptor=9
   [[ $GATE_FAULT == lock-leak ]] && lock_descriptor=1000
+  # The first-start logo's marker: this window is not a new install's first start (boltty_config_xml.mark_logo_shown).
+  mkdir -p "$scratch/xdg/state/boltty" && chmod u=rwx,go= "$scratch/xdg/state" "$scratch/xdg/state/boltty" && printf 'shown\n' >"$scratch/xdg/state/boltty/first-start-logo"
   # Without WAYLAND_DISPLAY gone, gpui-ce opens the window on the user's own Wayland desktop instead of Xvfb.
   env -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XDG_SESSION_TYPE \
     HOME=$scratch/home DISPLAY=:$display_number GPUI_X11_SCALE_FACTOR=$scale \

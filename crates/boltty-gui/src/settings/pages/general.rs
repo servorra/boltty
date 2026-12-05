@@ -181,6 +181,12 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     }
     rows.extend([
         Row::switch("animations", "Animations", "Motion in the window.", config.animations),
+        Row::switch(
+            "first_start_logo",
+            "Logo at first start",
+            "Shows Boltty's logo above the prompt in the first tab.",
+            config.first_start_logo,
+        ),
         Row::field(
             "notify_after_seconds",
             "Notify after",

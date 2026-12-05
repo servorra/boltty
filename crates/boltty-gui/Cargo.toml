@@ -11,6 +11,7 @@ name = "boltty-gui"
 path = "src/main.rs"
 
 [dependencies]
+libc = "=0.2.191"
 boltty = { path = "../boltty" }
 boltty-state = { path = "../boltty-state" }
 boltty-api = { path = "../boltty-api" }

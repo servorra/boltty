@@ -1220,7 +1220,7 @@ impl Engine {
         let allowed: &[&str] = match op {
             "open_tab" => &["rows", "cols", "allow_agent"],
             "list_tabs" => &[],
-            "run" => &["tab_id", "argv", "cwd"],
+            "run" => &["tab_id", "argv", "cwd", "logo_first", "appearance"],
             "wait" => &["tab_id", "command_id", "timeout_ms"],
             "get_exit_code" => &["tab_id", "command_id"],
             "get_output" => &["tab_id", "command_id", "offset", "limit", "encoding"],
@@ -1293,6 +1293,21 @@ impl Engine {
                 {
                     return Err(invalid("invalid argv size"));
                 }
+                // A first-start tab draws Boltty's logo before its shell, and every pane can be told whether the
+                // window is dark or light (BOLTTY_APPEARANCE), which the logo's moving front follows.
+                let logo_first = match args.get("logo_first") {
+                    None => false,
+                    Some(value) => value.as_bool().ok_or_else(|| invalid("logo_first must be boolean"))?,
+                };
+                let appearance = match args.get("appearance") {
+                    None => None,
+                    Some(value) => Some(
+                        value
+                            .as_str()
+                            .filter(|v| matches!(*v, "dark" | "light"))
+                            .ok_or_else(|| invalid("appearance must be \"dark\" or \"light\""))?,
+                    ),
+                };
                 let cwd = string(args, "cwd")?;
                 let cwd = Path::new(cwd);
                 if !cwd.is_absolute()
@@ -1333,8 +1348,21 @@ impl Engine {
                 let command = Arc::new(Command::new(id.clone(), tab_id.into(), &tab, trusted)?);
                 let size = tab.terminal.lock().unwrap().size;
                 // The owner's shell gets Boltty's prompt marks; an agent's argv runs as given.
-                let (argv, env) = trusted.then(|| crate::shell::integrate(&argv, tab_id)).flatten()
+                let (argv, mut env) = trusted.then(|| crate::shell::integrate(&argv, tab_id)).flatten()
                     .unwrap_or((argv, Vec::new()));
+                if let Some(appearance) = appearance {
+                    env.push(("BOLTTY_APPEARANCE".to_owned(), appearance.to_owned()));
+                }
+                // The logo runs first and then becomes the shell (`+logo --then`), so the shell keeps its integration
+                // and the logo is ordinary output above its first prompt. The command keeps the shell's name.
+                let program_argv = argv.clone();
+                let argv = match crate::shell::logo_program() {
+                    Some(logo) if logo_first && trusted => [logo.to_string_lossy().into_owned(), "+logo".into(), "--then".into()]
+                        .into_iter()
+                        .chain(argv)
+                        .collect(),
+                    _ => argv,
+                };
                 let process =
                     platform::spawn(&argv, cwd, size.0, size.1, &env, command.clone(), tab.clone())
                         .map_err(|e| error("spawn_failed", e.to_string()))?;
@@ -1346,7 +1374,7 @@ impl Engine {
                 *tab.last_output.lock().unwrap()=Instant::now();
                 *tab.last_input.lock().unwrap()=None;
                 self.0.1.readiness.activity(tab_id);
-                let program=Path::new(&argv[0]).file_name().and_then(|name|name.to_str()).unwrap_or("command");
+                let program=Path::new(&program_argv[0]).file_name().and_then(|name|name.to_str()).unwrap_or("command");
                 // "by" lets the window credit an agent's command to the agent, not the pane.
                 let by = if trusted { "owner" } else { "agent" };
                 self.0.1.record_recent("command_run",tab_id,json!({"program":self.mask_message(program),"by":by}));

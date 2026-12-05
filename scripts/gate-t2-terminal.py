@@ -88,6 +88,7 @@ FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 # The run's work folder: $BOLTTY_T2_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate_work import work_folder  # noqa: E402
+from boltty_config_xml import mark_logo_shown
 ROOT = work_folder('BOLTTY_T2_WORK', 't2')
 RILEY = {'background': '#151a23', 'foreground': '#d6d2c4', 'cursor': '#f0ece0',
          'ansi': ['#151a23', '#e5776a', '#9fc184', '#e3c169', '#7fa7d8', '#bf98d9', '#68bfb5', '#d6d2c4',
@@ -183,6 +184,7 @@ class Window:
     def _start(self, cfg):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(('XDG_', 'BOLTTY', 'WAYLAND', 'DBUS', 'GNOME', 'GSETTINGS'))}
+        mark_logo_shown(str(self.w / 'state'))
         env.update(HOME=str(self.w / 'home'), XDG_CONFIG_HOME=str(self.w / 'config'), XDG_DATA_HOME=str(self.w / 'data'),
                    XDG_STATE_HOME=str(self.w / 'state'), XDG_RUNTIME_DIR=str(self.w / 'runtime'), SHELL='/bin/sh',
                    GSETTINGS_BACKEND='memory', WINIT_UNIX_BACKEND='x11', WINIT_X11_SCALE_FACTOR='1', LP_NUM_THREADS=os.environ.get('LP_NUM_THREADS', '8'),
