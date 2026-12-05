@@ -1,9 +1,9 @@
-//! boltty-gpui: one window with one terminal pane, drawn with gpui-ce, as a client of Boltty's session server.
+//! boltty-gui: one window with one terminal pane, drawn with gpui-ce, as a client of Boltty's session server.
 //!
 //! ```text
-//!   boltty-gpui [--config FILE] [--size WxH] [--exec "CMD"] [--socket PATH] [--post-ai]
-//!   boltty-gpui --server --socket PATH [--config FILE] [--post-ai]
-//!   boltty-gpui --print-defaults
+//!   boltty-gui [--config FILE] [--size WxH] [--exec "CMD"] [--socket PATH] [--post-ai]
+//!   boltty-gui --server --socket PATH [--config FILE] [--post-ai]
+//!   boltty-gui --print-defaults
 //! ```
 //!
 //! The window starts the session server from its own executable when none is running, exactly as today's
@@ -81,7 +81,7 @@ use crate::{
     palette::Palette,
 };
 
-const TITLE: &str = "boltty-gpui";
+const TITLE: &str = "boltty-gui";
 /// The window's application id: xdg_toplevel app_id on Wayland, WM_CLASS on X11. It matches the desktop file's
 /// StartupWMClass and the icon name, so a panel or taskbar finds the entry and the icon for the window.
 const APP_ID: &str = "boltty";
@@ -216,7 +216,7 @@ fn open_tab(
     Ok((id, false))
 }
 
-/// The settings the settings file sets itself, by name, so a value it leaves out takes boltty-gpui's own default
+/// The settings the settings file sets itself, by name, so a value it leaves out takes boltty-gui's own default
 /// rather than the old window's. An unreadable or broken file sets nothing: `Config::load` has already reported it
 /// and used the defaults. A bad value of a setting that falls back on its own (`tab_groups`, `new_window_panes`)
 /// leaves the others set, as `Config::load` does.
@@ -659,7 +659,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    // `boltty-gpui hook ask ...`: an agent's permission hook, answered by a click in the window (hook.rs).
+    // `boltty-gui hook ask ...`: an agent's permission hook, answered by a click in the window (hook.rs).
     let raw: Vec<String> = std::env::args().skip(1).collect();
     // The editor's file reading takes its planted fault from boltty-edit's own variable.
     #[cfg(feature = "control-faults")]
@@ -697,7 +697,7 @@ fn main() -> ExitCode {
         if control_record::Faults::from_environment().shell_cleanup_ignores_use() {
             boltty_core::shell::plant_cleanup_ignores_use();
         }
-        // Programs in the panes find this server through BOLTTY_SOCKET (`boltty-gpui hook ask` does), also when it
+        // Programs in the panes find this server through BOLTTY_SOCKET (`boltty-gui hook ask` does), also when it
         // runs on a socket other than the default one.
         // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other thread
         // reads the environment while it changes.

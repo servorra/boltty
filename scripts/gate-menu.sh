@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Menu gate: prints "PASS: menu" or fails. --faults plants five faults and passes only if all are caught.
-# With BOLTTY_BIN (boltty-gpui built with the control-faults feature) it drives that window instead, and --faults
+# With BOLTTY_BIN (boltty-gui built with the control-faults feature) it drives that window instead, and --faults
 # plants a sixth: the window drawing its menu over the pointer that opened it.
 set -euo pipefail
 cd "$(dirname "$0")/.."

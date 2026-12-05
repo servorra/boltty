@@ -4,7 +4,7 @@ keys that move focus between splits.
 
 Usage: gate_layout_focus.py [--app PATH] [--fault NAME] [--keep] [--only M3,M5,M6]
 
-Runs boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) under Xvfb at scale 1 in the side
+Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
 tabs harness (scripts/side-tabs/side_window.py), one window per group, with a config.xml the gate writes. It reads
 the control record (landmarks and controls), the session server's own copy of each pane (owner API `screen`: its
 lines, rows and columns) and the workspace (owner API `workspace_get`: the panes and which one has the focus).
@@ -77,7 +77,7 @@ M6: keys move the focus between splits (Classic input)
                    so whatever reads the focus from the server (a restored layout, agents) sees the pane in use.
 
 Prints one "PASS <check> name" or "FAIL <check> name: why" line per check, then PASS (exit 0) or FAIL (exit 1).
-Planted faults (a boltty-gpui built with the control-faults feature): --fault block-header-over-text must fail H2;
+Planted faults (a boltty-gui built with the control-faults feature): --fault block-header-over-text must fail H2;
 --fault panels-never-give-way must fail W3 to W6; --fault pane-focus-swapped must fail F3, F4 and F5;
 --fault click-focus-unsaved must fail F6. A fault run
 ends with "fault run: failed checks [...]".
@@ -106,7 +106,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

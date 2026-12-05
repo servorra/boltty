@@ -155,7 +155,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.93","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.0.0-dev.94","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -350,7 +350,7 @@ Request: `{"v":4,"id":"1","op":"post_ai","enabled":true}` Response: `{"id":"1","
 | revoke_all | Revoke current agent grants, cancel waits and latch agent tab creation; returns revoked count and epoch |
 | resume_agents | Clear creation latch only; returns resumed:true; refused while AI features are off |
 | post_ai | Required boolean enabled; optional boolean force (default false); returns effective post_ai boolean |
-| ask | tab_id, text (1–500 characters, no control characters), options (1–4 names of lower-case letters, digits, `-` and `_`), timeout_ms 1–600,000. Shows the question on that pane and waits; returns `{"answer": OPTION}` for the option the person clicked, or `{"answer": null}` on timeout, AI features turned off, the pane closing or the server stopping. Only a program running in that pane may ask (the connection's process descends from the pane's); refused with AI features off. Nothing answers by itself. `boltty-gpui hook ask` is its command-line form |
+| ask | tab_id, text (1–500 characters, no control characters), options (1–4 names of lower-case letters, digits, `-` and `_`), timeout_ms 1–600,000. Shows the question on that pane and waits; returns `{"answer": OPTION}` for the option the person clicked, or `{"answer": null}` on timeout, AI features turned off, the pane closing or the server stopping. Only a program running in that pane may ask (the connection's process descends from the pane's); refused with AI features off. Nothing answers by itself. `boltty-gui hook ask` is its command-line form |
 
 `post_ai` set means AI features are off. An authenticated owner setting `enabled:true` receives
 `{"post_ai":true}`. Turning AI features off revokes agent grants, cancels waits and disconnects agent sockets;

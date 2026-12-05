@@ -4,14 +4,14 @@ at the socket's path is ever removed.
 
 Usage: gate-stale-socket.py [--app PATH] [--fault NAME] [--keep]
 
-The binary is boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with the
+The binary is boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with the
 control-faults feature), copied first into a folder of its own under the gates' temp folder. The gate takes the
 window-gate lock, <tmp>/boltty-gate.lock (BOLTTY_GATE_LOCK, else in BOLTTY_GATE_TMP or TMPDIR), unless
 BOLTTY_GATE_LOCK_HELD=1 says the caller holds it. Run it through a short TMPDIR: the sockets are made in its work
 folder. Every socket it touches is in that folder, and it only ever stops processes it started or session servers
 whose command line names one of those sockets. R8 needs `unshare --map-auto` (a subordinate user id).
 
-"Window" below is `boltty-gpui --socket P` on a private Xvfb, "server" is `boltty-gpui --server --socket P`. "Opens"
+"Window" below is `boltty-gui --socket P` on a private Xvfb, "server" is `boltty-gui --server --socket P`. "Opens"
 means that within 15 s the window has drawn its main window (the control record), a new owner connection's `hello`
 names a process that is the only `--server` process for P, that server lists at least one tab, and P is a new socket
 of mode 0600. A stale socket is a socket file that was bound and closed, so nothing listens on it.
@@ -774,7 +774,7 @@ def run_checks(app: Path, fault: str | None, keep: bool) -> None:
 def main() -> int:
     """Takes the gate lock, pins the binary, runs the checks and prints the verdict."""
     parser = argparse.ArgumentParser(description="A stale socket is replaced; nothing else is ever removed.")
-    default = os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gpui")
+    default = os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gui")
     parser.add_argument("--app", type=Path, default=Path(default))
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--keep", action="store_true")
@@ -786,7 +786,7 @@ def main() -> int:
         os.execvpe("flock", ["flock", lock, sys.executable, "-B", SCRIPT, *sys.argv[1:]], environment)
     if not options.app.is_file():
         print(
-            f"FAIL no window binary at {options.app} (cargo build --release -j 8 -p boltty-gpui "
+            f"FAIL no window binary at {options.app} (cargo build --release -j 8 -p boltty-gui "
             "--features control-faults)"
         )
         return 1

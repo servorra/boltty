@@ -33,8 +33,8 @@ licence check reads fixtures/tree-gpl.txt).
 Expected results, fixed before the run (CWD is a scratch folder; the prompt is "go"):
   A1 turn         `turn`, --answer allow_once: exactly 7 entries, in order: user "go"; text "I'll find where the status
                   line counts the tabs."; tool search "status-count" done; tool read
-                  "crates/boltty-gpui/src/main_window/status.rs" done; edit "main_window/status.rs", path
-                  CWD/crates/boltty-gpui/src/main_window/status.rs, +6 -1, done; permission for t3 with option ids
+                  "crates/boltty-gui/src/main_window/status.rs" done; edit "main_window/status.rs", path
+                  CWD/crates/boltty-gui/src/main_window/status.rs, +6 -1, done; permission for t3 with option ids
                   allow_once, allow_always, reject_once and outcome "selected:allow_once"; turn_end "end_turn".
                   error null, pending 0.
   A2 capabilities the same run's fake log: initialize's clientCapabilities has fs.readTextFile false,
@@ -91,7 +91,7 @@ PROBE = Path(
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEY_TEXT = "FAKE-KEY-a3-not-a-real-key"
-STATUS = "crates/boltty-gpui/src/main_window/status.rs"
+STATUS = "crates/boltty-gui/src/main_window/status.rs"
 
 NAMES = {
     "A1": "turn",

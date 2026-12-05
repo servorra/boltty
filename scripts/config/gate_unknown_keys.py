@@ -2,7 +2,7 @@
 """Unknown config keys gate (Marc, 2026-11-28, Y86 A): an unknown key in the config file is ignored and named in a
 notice in the window; the rest of the file still applies; it is never a config error.
 
-Each check starts a real boltty-gpui window (side_window.SideWindow: a private Xvfb, an isolated HOME and XDG
+Each check starts a real boltty-gui window (side_window.SideWindow: a private Xvfb, an isolated HOME and XDG
 folders, the control record) with a config file of its own. "Unknown" means a top-level key Boltty does not read;
 fields inside agents, ai_models and language_servers entries keep their own errors and are not checked here.
 
@@ -53,7 +53,7 @@ Checks (a window each; "light" is the window's look, see is_light):
                       be", as before Y86; the unknown key is named in the notice or the error output.
 
 Prints one "PASS Un name" or "FAIL Un name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT), each failing its check:
+(a boltty-gui built with control-faults, BOLTTY_CONTROL_FAULT), each failing its check:
   unknown-key-fails U1 and U6 (the file is a config error again: the defaults are used),
   unknown-key-silent U2 (the key is ignored without a notice), unknown-prefix-error U3 (an unknown editor_ or ai_ key
   is still an error), notice-uncapped U4 (every key named, in full), notice-name-raw U5 (the key shown as written),
@@ -86,7 +86,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

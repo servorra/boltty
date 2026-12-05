@@ -3,7 +3,7 @@
 
 Usage: gate_server_stop.py [--app PATH] [--only S1,S2,...] [--fault shutdown-skips-wait-wake] [--keep]
 
-boltty-gpui is --app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults. Run it under
+boltty-gui is --app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults. Run it under
 gate-env and the gate lock. Nothing reaches the user's session: every folder is scratch and every process the gate
 stops is one it started, by process ID.
 
@@ -19,7 +19,7 @@ Expected results, fixed before the run:
                   is terminated and a new window starts with the same socket and settings: within 20 s the socket
                   answers the owner with a server_pid that is not the old one, with at least one tab, the new window
                   still runs and its stderr holds no "cannot connect".
-  S3 events-wait  a server without a window (boltty-gpui --server) with one tab open to agents; an agent waits in v4
+  S3 events-wait  a server without a window (boltty-gui --server) with one tab open to agents; an agent waits in v4
                   events (kinds ["agent_started"], which never happens here, timeout_ms 30000), unanswered after 1 s.
                   SIGTERM: the server is gone within 2.0 s.
   S4 input-wait   the same server setup with `sleep 60` run in the tab (v1 run); an agent waits in v4 wait_input
@@ -62,7 +62,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = set((arg("--only") or "").split(",")) - {""}
 KEEP = "--keep" in ARGS

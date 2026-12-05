@@ -100,7 +100,7 @@ Expected results, fixed before the work:
   K3 with a second pane (palette "Split right"), each pane's input has its own "access" chip; a click on the right
      pane's switch sets allow_agent true for that pane only.
   K4 a click on "Agent" in the Shell | Agent switch opens the agent picker ("Start an agent" on screen within 3 s);
-     Escape closes it (the old window; boltty-gpui follows Marc's Y42 B, below). N1: the window and server processes
+     Escape closes it (the old window; boltty-gui follows Marc's Y42 B, below). N1: the window and server processes
      then hold no TCP or UDP socket (/proc/<pid>/fd against /proc/net/{tcp,tcp6,udp,udp6}): Boltty makes no AI calls
      itself.
   R1 steps aside while a command runs: with a key logger running (the T2 gate's LOGGER, raw mode), the folder chip
@@ -125,7 +125,7 @@ Expected results, fixed before the work:
   Z1 zsh: /usr/bin/zsh must exist (it is not installed on this machine on 2026-11-13: notes finding 4). With
      SHELL=zsh and ~/.zshrc setting PROMPT='ZUSERPS1> ' and exporting ZRCMARK=sourced-zrc: no "ZUSERPS1" on screen,
      `echo $ZRCMARK` prints sourced-zrc, `false` exits 1, the D3 two-line command is one block.
-On boltty-gpui (BOLTTY_BIN, G2), from the Graphite dark theme file and the rulebook (rulebook-tokens.json), never from
+On boltty-gui (BOLTTY_BIN, G2), from the Graphite dark theme file and the rulebook (rulebook-tokens.json), never from
 the binary: background #141414 (20,20,20); the input's hairline is the border role, white at 9 % over it (41,41,41)
 (rulebook:46); status line 32 px (h_status), so its top is at 868; the pane's inside ends at 868 - 8 (pane margin) - 1
 (its edge) = 859. The input above that is 1 + 8 + 28 + 8 + 18 + 12 = 75 px: hairline, the 8 px step above the chips,
@@ -177,8 +177,8 @@ THEME = json.loads((REPO / 'assets/themes/graphite-dark.json').read_text())
 HAIR_RANGE, CHIP_H, CHIP_LEFT, CLASSIC_ROWS = (788, 803), 32, 258, (2, 3, 4)
 GPUI = t2.gate_app.override() is not None
 if GPUI:
-    # boltty-gpui: the theme file's background and border role, the rulebook's heights, steps and padding (see the
-    # docstring's paragraph on boltty-gpui for the sums).
+    # boltty-gui: the theme file's background and border role, the rulebook's heights, steps and padding (see the
+    # docstring's paragraph on boltty-gui for the sums).
     _tokens = json.loads((REPO / 'scripts/window-chrome/rulebook-tokens.json').read_text())
     _bg = tuple(int(THEME['colors']['background'][i:i + 2], 16) for i in (1, 3, 5))
     _white = lambda a: tuple(round(c + a * (255 - c)) for c in _bg)
@@ -588,7 +588,7 @@ def filled_chip(im, folder, yc, hair):
 
 
 def outlined_chip(im, folder, yc, hair):
-    """boltty-gpui's chip, found by its border with the background inside: its left edge, top and bottom rows."""
+    """boltty-gui's chip, found by its border with the background inside: its left edge, top and bottom rows."""
     px = im.load()
     start = int(folder[1]) - 2
     left = next((x for x in range(start, 237, -1) if near(px[x, yc], CHIP_BORDER, 6)), None)
@@ -914,7 +914,7 @@ def input_mode(win):
 
 
 def agent_step_gpui(win):
-    """K4 on boltty-gpui, from the control record (see the docstring)."""
+    """K4 on boltty-gui, from the control record (see the docstring)."""
     label = 'Shell' if FAULT == 'agent' else 'Agent'
     segment = until(lambda: next((c for c in (record_screen(win, 'main-window') or {}).get('controls', [])
                                   if c['kind'] == 'segment' and c['label'] == label), None),
@@ -945,7 +945,7 @@ def no_network(win):
 
 
 def editor_rows_step(win):
-    """boltty-gpui keeps its editor window's rows for M1 (today's window takes them in M2), and checks N1."""
+    """boltty-gui keeps its editor window's rows for M1 (today's window takes them in M2), and checks N1."""
     EDITOR_ROWS_SEEN.append(win.info()['rows'])
     no_network(win)
     print('ok: N1 no network')

@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/boltty-core", "crates/boltty-render", "crates/boltty-api", "crates/boltty", "crates/boltty-state", "crates/boltty-gpui", "crates/boltty-vt", "crates/boltty-vte", "crates/boltty-edit", "crates/boltty-editor", "crates/boltty-mask", "crates/boltty-syntax", "crates/boltty-transcript", "crates/boltty-acp", "crates/boltty-model", "crates/boltty-lsp", "crates/boltty-git"]
+members = ["crates/boltty-core", "crates/boltty-render", "crates/boltty-api", "crates/boltty", "crates/boltty-state", "crates/boltty-gui", "crates/boltty-vt", "crates/boltty-vte", "crates/boltty-edit", "crates/boltty-editor", "crates/boltty-mask", "crates/boltty-syntax", "crates/boltty-transcript", "crates/boltty-acp", "crates/boltty-model", "crates/boltty-lsp", "crates/boltty-git"]
 resolver = "3"
 
 [workspace.package]
-version = "2.0.0-dev.93"
+version = "2.0.0-dev.94"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["Marc Mironescu (@rustytensor)"]

@@ -3,7 +3,7 @@
 
 Usage: gate_compose_box.py [--app PATH] [--fault NAME] [--only CB1,CA2] [--keep]
 
-One check opens one or more boltty-gpui windows (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui,
+One check opens one or more boltty-gui windows (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui,
 copied first so a build during the run cannot change what is tested) in pane_gate_kit.PaneWindow: a private Xvfb,
 scratch HOME and XDG folders, bash in ~/HIH, xdotool, and stand-in programs that log every byte they receive.
 `fakeagent` is the config's one agent. The gate runs under the window-gate lock. It installs nothing.
@@ -150,7 +150,7 @@ Spelling (with the gate's own en_US dictionary in a private folder, so the resul
       compose_dictionary_dir (/usr/share/hunspell) and compose_send_enter (false); a change writes the key and the
       row's "Reset to default" removes it
 
-Planted faults (a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT), each with every check that must
+Planted faults (a boltty-gui built with control-faults, BOLTTY_CONTROL_FAULT), each with every check that must
 FAIL; all others must PASS on a finished build:
   compose-enter-to-agent       compose_send_enter's Enter goes to an agent too      CA2 CA3 CA6
   compose-agent-launched-only  only launcher-started programs count as agents       CA1 CA2 CA3 CA4 CA5
@@ -1749,7 +1749,7 @@ FAULTS = (
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--app", default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gpui"))
+    parser.add_argument("--app", default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gui"))
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--only", help="comma-separated check numbers")
     parser.add_argument("--keep", action="store_true")

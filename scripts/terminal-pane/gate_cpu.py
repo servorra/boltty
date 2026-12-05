@@ -5,7 +5,7 @@ and the server's CPU under a fixed load.
 
 Usage: gate_cpu.py [--app PATH] [--only CHECK[,CHECK...]] [--fault NAME] [--keep]
 
-The binary is boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with the
+The binary is boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with the
 control-faults feature), copied first into a folder of its own under the gates' temp folder so a build of target/
 during the run cannot change what is tested. The gate takes the window-gate lock, <tmp>/boltty-gate.lock
 (BOLTTY_GATE_LOCK, else in BOLTTY_GATE_TMP or TMPDIR), unless BOLTTY_GATE_LOCK_HELD=1 says the caller holds it. Run it
@@ -148,7 +148,7 @@ def arg(name: str, default: str | None = None) -> str | None:
 APP = Path(
     arg("--app")
     or os.environ.get("BOLTTY_GPUI_BIN")
-    or str(REPO / "target/release/boltty-gpui")
+    or str(REPO / "target/release/boltty-gui")
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -1551,7 +1551,7 @@ def main() -> int:
         signal.signal(number, lambda received, _frame: sys.exit(128 + received))
     if not APP.exists():
         print(
-            f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gpui --features control-faults)"
+            f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gui --features control-faults)"
         )
         return 1
     pinned = Path(tempfile.mkdtemp(prefix="cpu-pin-", dir=TMP))

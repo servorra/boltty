@@ -39,9 +39,9 @@ Expected results, fixed before the work from independent sources:
      build machine, so the windows fell back to another face and the cell checks measured that one.
   F2 bold (SGR 1) text has at least 1.3 times the ink pixels of the same text in regular (Ptyxis measured 1.57).
      Ink: over 72 px by one row from the grid's left edge, the pixels whose red + green + blue is more than 150 above
-     the background's, in two rows of "MMMMMMMM" in C1's riley colours. boltty-gpui is held to gpui's own counts
+     the background's, in two rows of "MMMMMMMM" in C1's riley colours. boltty-gui is held to gpui's own counts
      instead, 493 in regular and 612 in bold, each within 2 %. They come from a reference program with none of
-     boltty-gpui's drawing code (2026-11-29, gpui-ce revision b327731): it loads the bundled
+     boltty-gui's drawing code (2026-11-29, gpui-ce revision b327731): it loads the bundled
      JetBrainsMono-Regular.ttf and -Bold.ttf, sets grey text rendering as the window does (gpui's default, colour
      sub-pixels, gives 527 and 622), and draws both lines with shape_line at 11 x 4/3 px on 18 px rows, ligatures
      off, #d6d2c4 on #151a23, on the same private X display and Vulkan driver. Starting on a whole pixel, where the
@@ -62,7 +62,7 @@ Expected results, fixed before the work from independent sources:
      Marc's screenshots). The lib test `cargo test -p boltty-render surface_format_hyprland_radv` must exist, feed
      that list in that order to the window's real format choice, and expect Bgra8Unorm.
 
-With BOLTTY_BIN (boltty-gpui) the window's checks run. F1's cell there comes from the bundled font file, since its
+With BOLTTY_BIN (boltty-gui) the window's checks run. F1's cell there comes from the bundled font file, since its
 line height is the font size x cell_height_scale: 'm' advances 600 of 1000 units, so at 11 pt (11 x 4/3 = 14.67 px)
 14 cells are 14 x 8.8 = 123.2 px wide, and one row is round(14.67 x 1.25) = 18 px tall. Left out, and listed in the
 output: I1 (a command of today's boltty, not the window) and the surface format lib test (today's renderer).
@@ -80,10 +80,10 @@ _app_spec.loader.exec_module(gate_app)  # which window binary to drive (BOLTTY_B
 TARGET = Path(os.environ['CARGO_TARGET_DIR'])
 APP = gate_app.window_binary(TARGET / 'debug')
 GPUI = gate_app.override() is not None
-# F1's cell: today's window rounds the advance and scales the font's natural height (see F1 above); boltty-gpui's is
+# F1's cell: today's window rounds the advance and scales the font's natural height (see F1 above); boltty-gui's is
 # worked out from the bundled font file.
 CELL_W, CELL_H = gate_app.gpui_cell('JetBrains Mono', 11, 1.25) if GPUI else (9, 25)
-GPUI_INK = (493, 612)  # F2 on boltty-gpui: the regular and the bold line, from the reference program F2 describes
+GPUI_INK = (493, 612)  # F2 on boltty-gui: the regular and the bold line, from the reference program F2 describes
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 # The run's work folder: $BOLTTY_T2_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -243,7 +243,7 @@ class Window:
         f = self.w / 'frames.csv'
         lines = f.read_text().splitlines() if f.exists() else []
         clock = next((int(l.split(',')[1]) for l in lines if l.startswith('clock,')), 0)
-        # Today's window writes "phases,TIME,..."; boltty-gpui writes "frame,0,TIME" (its trace's event lines).
+        # Today's window writes "phases,TIME,..."; boltty-gui writes "frame,0,TIME" (its trace's event lines).
         return [(clock + int(l.split(',')[1 if l.startswith('phases,') else 2])) / 1e6
                 for l in lines if l.startswith(('phases,', 'frame,'))]
 
@@ -407,7 +407,7 @@ def main():
     if FAULT == 'keys':
         stories = stories[:1]
     if GPUI:
-        print('note: boltty-gpui: left out I1 (`terminal-colors import` is a command of today\'s boltty) and the '
+        print('note: boltty-gui: left out I1 (`terminal-colors import` is a command of today\'s boltty) and the '
               'surface format lib test (today\'s renderer)')
     try:
         if FAULT is None and not GPUI:

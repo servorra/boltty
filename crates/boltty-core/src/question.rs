@@ -1,4 +1,4 @@
-//! Questions a program in a pane asks through `boltty-gpui hook ask`, for agents that have a permission hook but no
+//! Questions a program in a pane asks through `boltty-gui hook ask`, for agents that have a permission hook but no
 //! Agent Client Protocol. The window shows each open question as a bar on its pane; the asking request waits until
 //! the person clicks an option, the question times out, Post-AI mode turns on, the pane closes or the server stops.
 //! Only a click answers: nothing here ever picks an option by itself.

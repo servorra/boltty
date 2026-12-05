@@ -10,8 +10,8 @@ character ("echo quietok2" became "echo quietok*", "ls -la" became "ls -l*"), bo
 used the masked text, and the history marked such commands as having held a secret. The fix masks the finished
 command with no cursor: whole-token rules still apply, so a real secret stays masked, wherever it stands.
 
-The gate starts its own session server (--app, a boltty-gpui built with control-faults, else $BOLTTY_GPUI_BIN, else
-target/release/boltty-gpui, run as `--server`) in a private scratch folder with its own HOME and XDG folders, opens
+The gate starts its own session server (--app, a boltty-gui built with control-faults, else $BOLTTY_GPUI_BIN, else
+target/release/boltty-gui, run as `--server`) in a private scratch folder with its own HOME and XDG folders, opens
 one tab through the owner API (v1 open_tab, 120 columns) and runs `sh` in it (v1 run), then types each block into that
 shell (v3 input) the way gate-q1-look prints one:
 printf '\\033]133;A\\007$ \\033]133;B\\007COMMAND\\033]133;C\\007\\r\\n' then printf 'OUTPUT\\r\\n\\033]133;D;0\\007'.
@@ -240,7 +240,7 @@ def run_checks(server: Server, wanted: list[str]) -> dict[str, list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--app", default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gpui"))
+    parser.add_argument("--app", default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gui"))
     parser.add_argument("--fault", choices=sorted(FAULTS))
     parser.add_argument("--only", help="comma-separated check numbers")
     parser.add_argument("--keep", action="store_true")

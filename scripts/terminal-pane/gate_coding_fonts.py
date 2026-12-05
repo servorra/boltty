@@ -5,7 +5,7 @@ checksum and named in NOTICE with OFL-1.1, and a "Ligatures" setting that is off
 
 Usage: gate_coding_fonts.py [--app PATH] [--only T1|...|T7] [--fault NAME] [--keep]
 
-Each window is boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults)
+Each window is boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults)
 in the side tabs harness (scripts/side-tabs/side_window.py) at scale 1, with bash as the shell, the classic command
 input (keys go to the shell), the terminal's block cursor, cursor_blink off, font_size 16 (24 for the ligature windows), the
 theme graphite-dark, and a private FONTCONFIG_FILE whose only font is DejaVu Sans Mono (assets/fonts): the six
@@ -17,7 +17,7 @@ primary face). Settings > Appearance: the Terminal font row's button (group row:
 font-menu, whose menu-item controls are the families. A new row "Ligatures" on the same page: a `switch` in group
 row:font_ligatures, the config key font_ligatures (boolean, default false), with the settings-row landmark (fields
 key, value "on"/"off", changed, default) and Reset to default (a button in group row:font_ligatures, tooltip
-"Reset to default: off") as scripts/settings/gate_settings_reset.py's contract has them. `boltty-gpui --print-defaults`
+"Reset to default: off") as scripts/settings/gate_settings_reset.py's contract has them. `boltty-gui --print-defaults`
 lists font_ligatures.
 
 Cells are found from pane-text: its box's x, cell_width, and the row's top from its row_tops; the row is the screen
@@ -99,7 +99,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
@@ -680,7 +680,7 @@ def main():
         guarded(["T2"], t2)
     if not APP.is_file() and any(n != "T2" for n in chosen):
         for number in chosen:
-            check(number, False, f"no boltty-gpui at {APP}")
+            check(number, False, f"no boltty-gui at {APP}")
     else:
         if "T1" in chosen:
             guarded(["T1"], lambda: window({}, t1))

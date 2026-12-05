@@ -3,7 +3,7 @@
 
 Usage: gate_worktree_tabs.py [--app PATH] [--only W1,W2,...] [--fault NAME] [--keep]
 
-Windows: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
+Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
 side tabs harness (side_window.py) at scale 1, 2000 x 1000, side tabs grouped per project, one fresh window per part
 of a check. The agents list holds one tool, "Stand-in", whose command `stand-agent` records its arguments.
 
@@ -155,7 +155,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = set((arg("--only") or "").split(",")) - {""}

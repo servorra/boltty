@@ -19,11 +19,11 @@
 #
 # --faults runs the same agent-view gates good first (each must pass), then every planted fault in FAULTS below, each
 #   alone on the check it is aimed at: a fault counts as CAUGHT when its run exits non-zero with "FAIL <check> " in
-#   its output. The window and server faults need a boltty-gpui built with `--features control-faults`, S1's need
+#   its output. The window and server faults need a boltty-gui built with `--features control-faults`, S1's need
 #   acp_probe built with `--features faults`; the fake agent's faults and S3's need nothing more. The older window
 #   gates are not run in --faults (each has its own --faults).
 #
-# Nothing is built here. The binaries are absolute paths: BOLTTY_GPUI_BIN (else target/release/boltty-gpui),
+# Nothing is built here. The binaries are absolute paths: BOLTTY_GPUI_BIN (else target/release/boltty-gui),
 # BOLTTY_ACP_PROBE (else target/release/examples/acp_probe) and BOLTTY_AGENT_VIEW_DUMP (else
 # target/release/examples/agent_view_dump); a missing one is a FAIL naming the command that builds it. Every step that
 # starts a window or a server takes the gate lock (BOLTTY_GATE_LOCK, else boltty-gate.lock in BOLTTY_GATE_TMP or
@@ -34,7 +34,7 @@ cd "$(dirname "$0")/.."
 DIR=scripts/agent-view
 GATE_TMP=${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}
 GATE_LOCK=${BOLTTY_GATE_LOCK:-$GATE_TMP/boltty-gate.lock}
-binary=$(realpath -m "${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}")
+binary=$(realpath -m "${BOLTTY_GPUI_BIN:-target/release/boltty-gui}")
 probe=$(realpath -m "${BOLTTY_ACP_PROBE:-target/release/examples/acp_probe}")
 model=$(realpath -m "${BOLTTY_AGENT_VIEW_DUMP:-target/release/examples/agent_view_dump}")
 
@@ -176,7 +176,7 @@ run_gate() {
 
 summary() { grep '^FAIL' <<<"$1" | head -n 3 | tr '\n' ';' || true; }
 
-for path in "$binary:cargo build -j 8 --release -p boltty-gpui --features control-faults" \
+for path in "$binary:cargo build -j 8 --release -p boltty-gui --features control-faults" \
   "$probe:cargo build -j 8 --release -p boltty-acp --example acp_probe --features faults" \
   "$model:cargo build -j 8 --release -p boltty-state --example agent_view_dump"; do
   file=${path%%:*}

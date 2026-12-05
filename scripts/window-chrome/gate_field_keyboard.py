@@ -7,7 +7,7 @@ The bug this gate holds shut: when the workspace changes from outside the window
 the owner API, the same workspace set again) while one of the window's own text fields has the keyboard, the window
 gave the keyboard to the active pane, so the rest of the typing went to the shell and the field kept only half.
 
-Each check opens its own boltty-gpui window (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, copied
+Each check opens its own boltty-gui window (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, copied
 first) in pane_gate_kit.PaneWindow: a private Xvfb, scratch HOME and XDG folders, bash in ~/HIH, xdotool. Side tabs
 grouped per project, the tools panel off. Tab 0 is in ~/HIH/repo and tab 1 in ~/HIH/other, both git repositories.
 The gate runs under the window-gate lock and installs nothing.
@@ -956,7 +956,7 @@ FAULTS = (
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--app", default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gpui"))
+    parser.add_argument("--app", default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gui"))
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--only", help="comma-separated check numbers")
     parser.add_argument("--keep", action="store_true")

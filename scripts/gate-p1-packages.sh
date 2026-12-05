@@ -17,9 +17,9 @@
 #                   with its "-" left out (2.0.0-dev.29 -> 2.0.0dev.29, packaging/arch-git's rule, so vercmp sorts it
 #                   before 2.0.0); namcap reports no error (E:) lines. The package ships the new window (Marc,
 #                   2026-11-29: build and package for Arch/Omarchy only; packaging/arch ships it
-#                   as packaging/arch-git does): /usr/bin/boltty-gpui and /usr/bin/boltty are installed,
-#                   /usr/share/applications/boltty.desktop says Exec=boltty-gpui, `ldd /usr/bin/boltty-gpui` has no
-#                   "not found", and `boltty-gpui --version`'s last word is the Cargo version. boltty stays the
+#                   as packaging/arch-git does): /usr/bin/boltty-gui and /usr/bin/boltty are installed,
+#                   /usr/share/applications/boltty.desktop says Exec=boltty-gui, `ldd /usr/bin/boltty-gui` has no
+#                   "not found", and `boltty-gui --version`'s last word is the Cargo version. boltty stays the
 #                   command-line tool: the probe above runs it, and `boltty --version`'s last word is the Cargo
 #                   version too. The PKGBUILD's options hold '!debug' and '!lto', as packaging/arch-git's do: makepkg
 #                   builds exactly one package file (no boltty-debug split package), and neither binary has a
@@ -33,11 +33,11 @@
 #   deb-depends     libsqlite3 dependency removed from the .deb    -> caught by install/ldd in Debian 13
 #   deb-files       the man page removed from the .deb             -> caught by the file list
 #   arch-version    pkgver changed to 0.0.0 in the PKGBUILD        -> caught by pacman -Q
-#   arch-old-window the PKGBUILD's line that points the .desktop at boltty-gpui removed -> caught by the Exec check
-#   arch-no-gpui    the PKGBUILD's line that installs boltty-gpui removed               -> caught by the file check
+#   arch-old-window the PKGBUILD's line that points the .desktop at boltty-gui removed -> caught by the Exec check
+#   arch-no-gpui    the PKGBUILD's line that installs boltty-gui removed               -> caught by the file check
 #   arch-debug      '!debug' turned into 'debug' in the PKGBUILD's options               -> caught by the package count
 #   arch-lto        '!lto' turned into 'lto' in the PKGBUILD's options                   -> caught by makepkg failing
-# (the window faults delete the PKGBUILD lines matching "Exec=boltty-gpui" and "install .*boltty-gpui", the option
+# (the window faults delete the PKGBUILD lines matching "Exec=boltty-gui" and "install .*boltty-gui", the option
 # faults change the quoted option; a fault that finds no such text fails loudly, since it would plant nothing). With
 # --arch only the arch faults run.
 set -euo pipefail
@@ -150,8 +150,8 @@ plant() {
     grep -Eq "$1" "$work/arch/PKGBUILD" || fail "fault $fault: no PKGBUILD line matches /$1/, so nothing is planted"
     sed -i -E "\\|$1|d" "$work/arch/PKGBUILD"
 }
-[[ $fault == arch-old-window ]] && plant 'Exec=boltty-gpui'
-[[ $fault == arch-no-gpui ]] && plant 'install .*boltty-gpui'
+[[ $fault == arch-old-window ]] && plant 'Exec=boltty-gui'
+[[ $fault == arch-no-gpui ]] && plant 'install .*boltty-gui'
 # The option faults turn one quoted option on; options=() must hold it quoted, or nothing would be planted.
 plant_option() {
     grep -Eq "^options=.*'!$1'" "$work/arch/PKGBUILD" || fail "fault $fault: options=() holds no '!$1', so nothing is planted"
@@ -175,23 +175,23 @@ built=$(find /home/b/pkg -maxdepth 1 -name "*.pkg.tar.zst" -printf "%f\n" | sort
 [ "$(printf "%s\n" "$built" | wc -l)" = 1 ] || { echo "FAIL: makepkg built more than one package (debug on?): $(echo $built)"; exit 1; }
 pacman -U --noconfirm /home/b/pkg/$built >/dev/null
 echo "PACMAN-Q $(pacman -Q boltty)"
-for b in /usr/bin/boltty /usr/bin/boltty-gpui; do
+for b in /usr/bin/boltty /usr/bin/boltty-gui; do
     [ -x "$b" ] || continue
     if readelf -S "$b" | grep -q "\.debug_info"; then echo "FAIL: $b carries debug information (.debug_info)"; exit 1; fi
 done
 echo "CLI-VERSION $(/usr/bin/boltty --version 2>&1 | tail -n 1)"
-[ -x /usr/bin/boltty-gpui ] || { echo "FAIL: /usr/bin/boltty-gpui is not installed"; exit 1; }
-if ldd /usr/bin/boltty-gpui | grep -q "not found"; then echo "FAIL: boltty-gpui misses a library: $(ldd /usr/bin/boltty-gpui | grep "not found")"; exit 1; fi
+[ -x /usr/bin/boltty-gui ] || { echo "FAIL: /usr/bin/boltty-gui is not installed"; exit 1; }
+if ldd /usr/bin/boltty-gui | grep -q "not found"; then echo "FAIL: boltty-gui misses a library: $(ldd /usr/bin/boltty-gui | grep "not found")"; exit 1; fi
 echo "DESKTOP-EXEC $(grep -m1 "^Exec=" /usr/share/applications/boltty.desktop)"
-echo "GPUI-VERSION $(/usr/bin/boltty-gpui --version 2>&1 | tail -n 1)"
+echo "GPUI-VERSION $(/usr/bin/boltty-gui --version 2>&1 | tail -n 1)"
 '"$probe" 2>&1) || fail "Arch: $(grep -m1 FAIL <<<"$out" || tail -n 3 <<<"$out")"
 grep -q PROBE-OK <<<"$out" || fail "Arch: probe did not finish"
 got=$(sed -n 's/^PACMAN-Q //p' <<<"$out")
 [[ $got == "boltty ${arch_version}-1" ]] || fail "Arch: pacman -Q printed '$got', expected 'boltty ${arch_version}-1'"
 exec_line=$(sed -n 's/^DESKTOP-EXEC //p' <<<"$out")
-[[ $exec_line == "Exec=boltty-gpui" ]] || fail "Arch: boltty.desktop says '$exec_line', expected 'Exec=boltty-gpui' (the new window)"
+[[ $exec_line == "Exec=boltty-gui" ]] || fail "Arch: boltty.desktop says '$exec_line', expected 'Exec=boltty-gui' (the new window)"
 gpui_version=$(sed -n 's/^GPUI-VERSION //p' <<<"$out")
-[[ ${gpui_version##* } == "$cargo_version" ]] || fail "Arch: boltty-gpui --version printed '$gpui_version', expected it to end with $cargo_version"
+[[ ${gpui_version##* } == "$cargo_version" ]] || fail "Arch: boltty-gui --version printed '$gpui_version', expected it to end with $cargo_version"
 cli_version=$(sed -n 's/^CLI-VERSION //p' <<<"$out")
 [[ ${cli_version##* } == "$cargo_version" ]] || fail "Arch: boltty --version printed '$cli_version', expected it to end with $cargo_version"
 echo "ok: $ARCH"

@@ -76,7 +76,7 @@ quits with confirmation for unsaved changes. F1 lists its controls.
 ## Compose prompts
 
 Focus a terminal and press Ctrl+Shift+Enter or choose Compose. (In the new window,
-`boltty-gpui`, the box opens at the bottom of the pane and Ctrl+Enter does what its
+`boltty-gui`, the box opens at the bottom of the pane and Ctrl+Enter does what its
 button says: see docs/terminal.md, "Compose box".) Enter adds a line;
 Ctrl+Enter sends one bracketed paste to the captured terminal, with no extra Enter
 unless configured. Drafts are limited to **256 KiB UTF-8**; the window sends large

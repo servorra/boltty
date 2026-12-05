@@ -15,7 +15,7 @@ Checks, expected results fixed before the build:
                   palette: no "robot" in any string of the control record or in OCR of what is drawn; General's rows
                   are exactly GENERAL_KEYS in that order; Animations reads "Motion in the window."; the colour rows
                   are exactly COLOR_TOKENS (18)
-  G5  commands    `boltty-gpui --print-defaults` holds neither retired name; `boltty --help` holds neither "robot"
+  G5  commands    `boltty-gui --print-defaults` holds neither retired name; `boltty --help` holds neither "robot"
                   nor "hello"; `boltty +hello` fails with "unknown argument: +hello"
   G6  old-config  config.xml with startup_animation on line 2, theme light on line 3 and a colors element on lines 4
                   to 7 (robot_paint #112233 on line 5, background #010203): window and session server start, nothing
@@ -39,14 +39,14 @@ Checks, expected results fixed before the build:
   G12 existing    only with --only G12 (long, and each takes the locks itself): the gates in EXISTING pass
 
 Planted faults. The gate plants these itself in a copy of the tree: sweep-line and sweep-path (G1), file-back (G2),
-old-picture (G3), gate-config-key (G8). These go to a boltty-gpui built with control-faults:
+old-picture (G3), gate-config-key (G8). These go to a boltty-gui built with control-faults:
   greeting-row-kept, paint-row-kept (G4; build the word with concat! so the sweep stays clean),
   old-colour-fails, old-colour-silent, unknown-key-fails (G6), old-element-dropped (G6b), any-colour-accepted (G6c),
   old-theme-rejected, old-theme-silent (G7), any-theme-colour-accepted, unused-theme-named (G7b),
   folds-moved, marker-written (G9).
 G5 and G10 are proven by the build from before the change, which must fail them. G11 and G12 move existing gates.
 
-Usage: gate-greeting-removed.py [--app boltty-gpui] [--old boltty] [--root DIR] [--only G1,G4] [--fault NAME] [--keep]
+Usage: gate-greeting-removed.py [--app boltty-gui] [--old boltty] [--root DIR] [--only G1,G4] [--fault NAME] [--keep]
 Without --only, G1 to G11 run. The window checks hold the gate lock (<TMPDIR>/boltty-gate.lock) while they run.
 """
 
@@ -868,7 +868,7 @@ CHECKS: dict[str, Callable[[Run, Problems], None]] = {
 def main() -> int:
     parser = argparse.ArgumentParser(description="Greeting removal gate.")
     release = REPO / "target/release"
-    parser.add_argument("--app", type=Path, default=release / "boltty-gpui")
+    parser.add_argument("--app", type=Path, default=release / "boltty-gui")
     parser.add_argument("--old", type=Path, default=release / "boltty")
     parser.add_argument("--root", type=Path, default=REPO)
     parser.add_argument("--only")

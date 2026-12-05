@@ -3,7 +3,7 @@
 
 Usage: gate_tab_switch.py [--app PATH] [--fault NAME] [--keep]
 
-Runs boltty-gpui under Xvfb at scale 1 with a config.xml the gate writes, picks the switch from the palette
+Runs boltty-gui under Xvfb at scale 1 with a config.xml the gate writes, picks the switch from the palette
 (Ctrl+Shift+P, typed words, Enter) and reads the control record and the file. Expected results, fixed before the run:
 
   P1 top tabs: the palette lists "Switch to side tabs" and no "Switch to top tabs".
@@ -24,7 +24,7 @@ Every settings file the gate writes holds its own AI features answer (post_ai fa
 adds none (side_window.add_ai_choice) and P2, P3 and P5 compare the whole file, that answer included.
 
 Prints one "PASS Pn name" or "FAIL Pn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). With
---fault tab-switch-unsaved (a boltty-gpui built with the control-faults feature) the switch saves nothing, and P2
+--fault tab-switch-unsaved (a boltty-gui built with the control-faults feature) the switch saves nothing, and P2
 must fail.
 """
 
@@ -49,7 +49,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", REPO / "target/release/boltty-gpui"))
+APP = Path(arg("--app", REPO / "target/release/boltty-gui"))
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
 SIDE_WIDTH = 236

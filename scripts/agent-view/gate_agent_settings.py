@@ -6,7 +6,7 @@ adapter: nothing on the page installs anything or runs npx.
 
 Usage: gate_agent_settings.py [--app PATH] [--fault NAME] [--only E1|E2|...] [--keep]
 
-Runs boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) under Xvfb in the side tabs
+Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb in the side tabs
 harness (scripts/side-tabs/side_window.py), one fresh window per check, with a config.xml the gate writes: post_ai
 false and four agent tools, in this order,
 
@@ -61,7 +61,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                   control's group starts "row:agents.", as the Keys page drops the agent shortcuts today.
 
 Prints one "PASS En name" or "FAIL En name: why" line per check, then PASS (exit 0) or FAIL (exit 1). The planted
-faults go in BOLTTY_CONTROL_FAULT (a boltty-gpui built with the control-faults feature), one per check:
+faults go in BOLTTY_CONTROL_FAULT (a boltty-gui built with the control-faults feature), one per check:
   agent-row-mode-swapped E1, adapter-install-button E2, acp-command-not-applied E3 (written to the file, not to the
   open window), acp-command-empty-kept E4 (an emptied field writes an empty <acp_command>), agent-field-out-of-tab-order
   E5, postai-agent-tool-rows E6.
@@ -95,7 +95,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS

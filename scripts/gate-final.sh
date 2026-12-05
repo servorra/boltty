@@ -8,7 +8,7 @@
 #   (never rebuilt or re-copied), and the summary is written again from the states.
 #
 # Before starting: the tree is the commit under test (git status clean; the older gates build `boltty` from it with
-# cargo, so the source must not change during the run), target/release holds boltty-gpui, boltty and
+# cargo, so the source must not change during the run), target/release holds boltty-gui, boltty and
 # boltty-agent-gate built from that commit with --features control-faults, and nothing else on the machine runs gates
 # or builds (the speed checks wait for a quiet machine). The run takes the whole machine for most of a day.
 #
@@ -47,14 +47,14 @@ pin() {
         cp "$CARGO_TARGET_DIR/release/$name" "$RUN_DIR/bin/$name"
     fi
 }
-for binary in boltty-gpui boltty boltty-agent-gate; do pin "$binary"; done
-export BOLTTY_GPUI_BIN=$RUN_DIR/bin/boltty-gpui
+for binary in boltty-gui boltty boltty-agent-gate; do pin "$binary"; done
+export BOLTTY_GPUI_BIN=$RUN_DIR/bin/boltty-gui
 export BOLTTY_AGENT_GATE=$RUN_DIR/bin/boltty-agent-gate
 if [[ ! -f $RUN_DIR/start.txt ]]; then
     {
         echo "start $(date '+%F %T')"
         echo "HEAD $(git rev-parse HEAD)"
-        for binary in boltty-gpui boltty boltty-agent-gate; do
+        for binary in boltty-gui boltty boltty-agent-gate; do
             echo "$binary $(sha256sum "$RUN_DIR/bin/$binary" | cut -d' ' -f1)"
         done
         echo "git status:"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Side tabs gate: boltty-gpui's tab_style "vertical" side column, its rows, groups, states and limits.
+"""Side tabs gate: boltty-gui's tab_style "vertical" side column, its rows, groups, states and limits.
 
 Usage: gate_side_tabs.py --app PATH [--fault side-width] [--only N,N...] [--keep]
 Prints one line per gate, "PASS <n> <name>" or "FAIL <n> <name>: <why>", then "PASS" (exit 0) or "FAIL" (exit 1).
@@ -25,8 +25,8 @@ Gates 3, 8, 10, 12 and 15 run with tab_groups "none" (FLAT_GATES: since Y79 the 
 active one, so these gates, which count or click every row, would not see them all); the others group by project.
 
 Gates and their expected values:
-   1 standards       cargo fmt -p boltty-gpui -- --check and cargo clippy -j 8 -p boltty-gpui --all-targets --no-deps -- -D warnings exit 0;
-                     the design gate's loose-numbers check finds 0 hits in crates/boltty-gpui/src.
+   1 standards       cargo fmt -p boltty-gui -- --check and cargo clippy -j 8 -p boltty-gui --all-targets --no-deps -- -D warnings exit 0;
+                     the design gate's loose-numbers check finds 0 hits in crates/boltty-gui/src.
    2 horizontal      default tab_style, 2 tabs: side-tabs [0,0,0,0]; 2 "tab" controls; gate-controls.py passes.
    3 vertical        3 tabs: side-tabs width 236 +-0.5; 3 list-row controls (group side-tabs), each 48 tall; no
                      "tab" control.
@@ -98,7 +98,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 )
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -248,7 +248,7 @@ def theme_values():
 def standards():
     for argv in (
         # The window crate is rustfmt-clean; the older crates keep a compact hand style, so only this one is checked.
-        ["cargo", "fmt", "-p", "boltty-gpui", "--", "--check"],
+        ["cargo", "fmt", "-p", "boltty-gui", "--", "--check"],
         # --no-deps: the path dependencies carry findings from newer clippy lints that predate this crate's code.
         [
             "cargo",
@@ -257,7 +257,7 @@ def standards():
             "-j",
             "8",
             "-p",
-            "boltty-gpui",
+            "boltty-gui",
             "--all-targets",
             "--no-deps",
             "--",

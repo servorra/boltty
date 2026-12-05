@@ -29,7 +29,7 @@ from the mockup CSS [M] and the Q1 gate [Q1]:
     11 x 4 / 3 = 14.67 px; the old default was 13), and 16 px is 12 pt, one point up (the old + step was 13 -> 14).
     Animations is a switch row on the General page [C1], found by its label; a click on the label flips it.
 
-With BOLTTY_BIN (boltty-gpui, G2) the window chrome's clicks run, each control found by its label in the window's
+With BOLTTY_BIN (boltty-gui, G2) the window chrome's clicks run, each control found by its label in the window's
 control record (scripts/window-chrome/RECORD.md) and clicked with the real pointer at its box's centre: the tools
 panel's "Agents" segment, then the pane's "Agent access to ..." switch turns access on; "New tab" makes 2 sessions;
 a click on the first tab selects session 0; two splits make 2 then 3 panes; a click on the second tab selects
@@ -126,7 +126,7 @@ def record_centre(path,pick,label):
 
 
 def main_gpui(gpui):
-    """The window chrome's clicks on boltty-gpui (see the docstring)."""
+    """The window chrome's clicks on boltty-gui (see the docstring)."""
     target=Path(os.environ['CARGO_TARGET_DIR'])
     helper=next((d/'boltty-agent-gate' for d in (target/'release',target/'debug') if (d/'boltty-agent-gate').exists()),None)
     require(helper,f'the owner helper boltty-agent-gate is built in {target}/release or debug')

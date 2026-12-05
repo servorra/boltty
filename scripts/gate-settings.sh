@@ -2,13 +2,13 @@
 # Settings gate: every page of the Settings window, its look, its controls and the config file behind them.
 # Prints one "ok:", "CAUGHT:" or "FAIL:" line per step, then PASS or FAIL.
 # Without --faults, after the two gates it measures speed (speed.py --scene settings) and runs the engine check.
-# --faults needs no boltty-gpui binary and no display: the controls gate and the design gate (window-chrome/) run on a
+# --faults needs no boltty-gui binary and no display: the controls gate and the design gate (window-chrome/) run on a
 #   simulated window with the Settings pages (settings/simulated_settings.py); the good runs must pass and each of
 #   the planted faults must fail the check aimed at it. The speed verdict (floating/speed_verdict.py) is proven on
 #   fixture results, one slow number each, and the engine check on a boltty-state that depends on gpui-ce. Without
-#   --faults the gate stops with "FAIL: boltty-gpui has no Settings yet" until the window code writes an
+#   --faults the gate stops with "FAIL: boltty-gui has no Settings yet" until the window code writes an
 #   `error-banner` landmark in its control record; after that it runs both gates on the real window, with
-#   BOLTTY_GPUI_BIN=PATH or target/release/boltty-gpui, under the gate lock.
+#   BOLTTY_GPUI_BIN=PATH or target/release/boltty-gui, under the gate lock.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=parallel-jobs.sh
@@ -119,11 +119,11 @@ if [[ ${1:-} == --faults ]]; then
   exit 1
 fi
 
-if ! grep -rqs '"error-banner"' crates/boltty-gpui/src; then
-  echo "FAIL: boltty-gpui has no Settings yet"
+if ! grep -rqs '"error-banner"' crates/boltty-gui/src; then
+  echo "FAIL: boltty-gui has no Settings yet"
   exit 1
 fi
-binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}
+binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gui}
 # The controls and design gates' Settings checks describe the layout of Marc's Y26 (the approved mockup's structure:
 # a section list, a title bar, rows with dividers, a footer), as scripts/settings/gate_settings_layout.py does. Set
 # this to 0 to skip them, with a note, while the window's Settings layout and these checks are out of step.

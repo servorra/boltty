@@ -5,7 +5,7 @@ secret an agent or a program shows never lands in it.
 
 Usage: gate_record_masked.py [--app PATH] [--fault NAME] [--keep]
 
-One boltty-gpui window (built with control-faults) in the window chrome harness (chrome_harness.RealWindow: scratch
+One boltty-gui window (built with control-faults) in the window chrome harness (chrome_harness.RealWindow: scratch
 HOME and XDG folders, two tabs). The fixture secret is the masker's GitHub token pattern, "ghp_" and 36 A's, made at
 run time so no file and no typed command holds it.
   - Tab 1: the fake ACP agent (fake_acp_agent.py) on a scenario written at run time whose one turn says
@@ -46,7 +46,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
 FAULTS = {"record-unmasked": "M1"}
@@ -115,7 +115,7 @@ def main():
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
         return 1
     if not APP.is_file():
-        print(f"FAIL: no boltty-gpui at {APP}")
+        print(f"FAIL: no boltty-gui at {APP}")
         return 1
     root = Path(tempfile.mkdtemp(prefix="boltty-masked-"))
     wrong = []

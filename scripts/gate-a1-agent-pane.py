@@ -3,7 +3,7 @@
 
 Usage: gate-a1-agent-pane.py [--fault missing|access|post-ai|network|picker|window-post-ai]
 A fault tampers with the run on purpose; the gate must then FAIL. picker and window-post-ai run only A8, on
-boltty-gpui: picker lists the window's agents in reverse order, window-post-ai starts the Post-AI window without
+boltty-gui: picker lists the window's agents in reverse order, window-post-ai starts the Post-AI window without
 Post-AI.
 
 Interface fixed by this gate (the work must provide it):
@@ -32,7 +32,7 @@ Expected results, fixed before the work:
      "FAKE-AGENT"; in a Post-AI window Ctrl+Shift+G opens nothing within 3 s.
   A9 `cargo test -p boltty --lib recent_credits_agent` runs at least 1 test and passes: a command block run by
      the agent "rusty" is shown in Recent as rusty's, not the pane's.
-On boltty-gpui (BOLTTY_BIN): the servers and the windows are BOLTTY_BIN (`--server --socket PATH` for the servers);
+On boltty-gui (BOLTTY_BIN): the servers and the windows are BOLTTY_BIN (`--server --socket PATH` for the servers);
 the `boltty agent` command line stays today's boltty, as it is not part of the window. A8 also reads the window's
 control record (scripts/window-chrome/RECORD.md) after Ctrl+Shift+G: the screen "agent-picker" holds exactly the rows
 "Fake" (enabled, checked: the first found tool is the highlighted one) and "Missing" (disabled: not installed), in
@@ -244,7 +244,7 @@ def window(post):
                          cwd=str(w / 'project'), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     PROCS.append(p)
     until(lambda: sock.exists() or require(p.poll() is None, 'A8 window startup'), 'A8 socket', 30)
-    # Only a mapped window takes the focus: boltty-gpui also owns an unmapped one, which xdotool lists first.
+    # Only a mapped window takes the focus: boltty-gui also owns an unmapped one, which xdotool lists first.
     wid = until(lambda: (subprocess.run(['xdotool', 'search', '--onlyvisible', '--pid', str(p.pid)], env=env, capture_output=True,
                                         text=True).stdout.split() or [None])[0], 'A8 window', 30)
     subprocess.run(['xdotool', 'windowfocus', '--sync', wid], env=env, check=True)

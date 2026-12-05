@@ -195,8 +195,8 @@ for movement in re.findall(r'((?:KeyCode::\w+\s*(?:\|\s*)?)+)=>\s*self\.move_cur
     shortcuts.update('TUI:Shift+'+x for x in re.findall(r'KeyCode::(\w+)',movement))
 # The new window's shortcuts are a table of data. Each entry is written out as Chord::label writes it.
 shortcuts.update(binding_labels(read('crates/boltty-state/src/keys.rs'), planted=fault == 'keys'))
-side_tabs = read('crates/boltty-gpui/src/main_window/side_tabs.rs')
-files_tree = read('crates/boltty-gpui/src/main_window/tools.rs')
+side_tabs = read('crates/boltty-gui/src/main_window/side_tabs.rs')
+files_tree = read('crates/boltty-gui/src/main_window/tools.rs')
 if fault == 'window-keys':
     # In memory, the Files tree answers another letter than the one the docs name.
     require('keystroke.key != "l"' in files_tree, 'the window-keys fault found nothing to change')

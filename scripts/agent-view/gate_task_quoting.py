@@ -8,7 +8,7 @@ from the input's Agent mode: Enter (this pane) or Alt+Enter (a new split). The C
 
 Usage: gate_task_quoting.py [--app PATH] [--only T1,T2,...] [--fault NAME] [--keep]
 
-Windows: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
+Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
 side tabs harness (side_window.py) at scale 1, Editor input. The one agent is "Stand-in", command
 `stand-agent --model x`, a program that adds its arguments to a file as one JSON line and exits. The task is pasted
 into the input in Agent mode.
@@ -95,7 +95,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = set((arg("--only") or "").split(",")) - {""}

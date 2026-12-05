@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cursor gate: the pointer's shape over the parts of boltty-gpui's main window that are not controls of the record:
+"""Cursor gate: the pointer's shape over the parts of boltty-gui's main window that are not controls of the record:
 terminal text, the command input, the editor's text, split dividers and a tab being dragged. The controls themselves
 are checked by gate-controls.py (check "cursor"). The expected shapes are RECORD.md's "Cursor shapes".
 
@@ -19,7 +19,7 @@ Checks, in this order on one window:
                   ClosedHand.
   editor-text     the pointer over the text of an editor pane (a file opened from the Files tree): IBeam.
 
-Planted faults (--fault NAME, a boltty-gpui built with control-faults; each must fail the check named):
+Planted faults (--fault NAME, a boltty-gui built with control-faults; each must fail the check named):
   mouse-mode-ibeam  the I-beam while the program captures the mouse   -> terminal-mouse
   divider-arrow     dividers show the arrow                           -> divider
   tab-drag-arrow    a tab drag keeps the arrow                        -> tab-drag
@@ -53,7 +53,7 @@ FAULTS = {
 }
 SCALES = [float(v) for v in arg("--scales", "1").split(",")]
 KEEP = "--keep" in ARGS
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 CONFIG = {
     "restore_layout": False,
     "new_window_panes": 1,

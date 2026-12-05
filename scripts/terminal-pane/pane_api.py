@@ -1,4 +1,4 @@
-"""What the terminal-pane gates read from a boltty-gpui window's session server, and the few acts they share.
+"""What the terminal-pane gates read from a boltty-gui window's session server, and the few acts they share.
 
 Pane text, the rows the view shows, the cursor and the command blocks come from the server's owner API (screen v4,
 list_blocks v1, input v3) through a side_window.SideWindow. `screen` gives the history and the rows visible at the

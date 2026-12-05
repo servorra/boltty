@@ -129,8 +129,8 @@ cd packaging/arch-git && makepkg -si
 Or build it with Rust and Cargo:
 
 ```sh
-cargo build --release -p boltty --bin boltty -p boltty-gpui --bin boltty-gpui
-./target/release/boltty-gpui
+cargo build --release -p boltty --bin boltty -p boltty-gui --bin boltty-gui
+./target/release/boltty-gui
 ```
 
 The window needs a graphical display. `boltty edit FILE[:LINE[:COL]]` also works in a plain terminal.

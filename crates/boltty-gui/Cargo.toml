@@ -1,5 +1,5 @@
 [package]
-name = "boltty-gpui"
+name = "boltty-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,7 +7,7 @@ authors.workspace = true
 description = "Boltty's window drawn with gpui-ce: one terminal pane, a client of Boltty's session server"
 
 [[bin]]
-name = "boltty-gpui"
+name = "boltty-gui"
 path = "src/main.rs"
 
 [dependencies]

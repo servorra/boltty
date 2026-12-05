@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-# With BOLTTY_BIN (boltty-gpui) the gate drives that binary and today's boltty is not built.
+# With BOLTTY_BIN (boltty-gui) the gate drives that binary and today's boltty is not built.
 if [[ -z ${BOLTTY_BIN:-} ]]; then
     flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
 fi

@@ -3,7 +3,7 @@
 
 Usage: gate_open_settings.py [--app PATH] [--fault NAME] [--keep]
 
-Runs boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) under Xvfb at scale 1 in the side
+Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
 tabs harness, with a config.xml the gate writes (tab_style horizontal, tab_groups project, new_window_panes 2), and
 reads the control record, the owner API and the file. Expected results, fixed before the run:
 
@@ -29,7 +29,7 @@ The settings screen counts as open when its last line has a non-empty controls l
 empty list or no line at all. A landmark the window takes away is written again with the box [0,0,0,0].
 
 Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit 0) or FAIL (exit 1). With
---fault settings-button-dead (a boltty-gpui built with the control-faults feature) the title-bar button draws but a
+--fault settings-button-dead (a boltty-gui built with the control-faults feature) the title-bar button draws but a
 click on it does nothing, and O2 must fail.
 """
 
@@ -56,7 +56,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 )
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

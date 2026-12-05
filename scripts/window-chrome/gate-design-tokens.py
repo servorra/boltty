@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Design token gate for boltty-gpui's window chrome: every interface size, radius, colour and text size comes from one
+"""Design token gate for boltty-gui's window chrome: every interface size, radius, colour and text size comes from one
 token module, and the window drawn on screen matches the rulebook's table.
 
 Usage: gate-design-tokens.py [--sources PATH] [--scales 1] [--theme graphite-dark] [--app PATH] [--simulate]
@@ -10,7 +10,7 @@ check passed. Exit status 0 only on PASS.
 Retargeted from the calm window's gate (design-tokens branch). Every expected value comes from expected.py (the
 rulebook's table and the Inter font files); nothing from the program under test.
 
-Check 1, no loose numbers. In crates/boltty-gpui/src/*.rs outside tokens.rs (or the PATH given by --sources), outside
+Check 1, no loose numbers. In crates/boltty-gui/src/*.rs outside tokens.rs (or the PATH given by --sources), outside
 comments and test modules, a number literal given as a size, spacing, radius or text size, or a colour literal, is a
 hit. gpui-ce builder calls count: .h(px(..)) .w .min_h .max_w .size .top .left .inset (size); .p .px .py .pt .m .mx
 .mt .gap .gap_x (spacing); .rounded (radius, also rounded_sm and rounded_md); .text_size (text); the numbered forms
@@ -35,7 +35,7 @@ named HIH, so the active tab's label is "HIH", all flat-topped capitals):
   selection-colour   a drag over the pane's first text row fills with the theme's selection colour, +-3 levels
 The tab, status and meta heights and the selection need the landmarks of RECORD.md; a missing one fails its check.
 
-Check 3, the token table: every token of TOKEN_TABLE below is in crates/boltty-gpui/src/tokens.rs (a number, or the
+Check 3, the token table: every token of TOKEN_TABLE below is in crates/boltty-gui/src/tokens.rs (a number, or the
 name of another token) with the value rulebook-tokens.json gives its entry. A value decided for the window and kept
 outside the token module, or a token that drifts from its decision, fails. Expected: every entry equal.
 
@@ -103,11 +103,11 @@ SOURCES = Path(
         "--sources",
         HERE / "fixtures/loose-literal.rs"
         if FAULT == "loose-literal"
-        else REPO / "crates/boltty-gpui/src",
+        else REPO / "crates/boltty-gui/src",
     )
 )
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 )
 # The run's work folder: $BOLTTY_DESIGN_WORK, else a new one of its own made in main() (scripts/gate_work.py), so
 # a module that only imports this gate (editor-pane/check_loose_numbers.py) makes no folder.
@@ -337,7 +337,7 @@ def token_values(text):
 
 def check_token_table():
     table = expected_values.load_tokens()
-    values = token_values((REPO / "crates/boltty-gpui/src/tokens.rs").read_text())
+    values = token_values((REPO / "crates/boltty-gui/src/tokens.rs").read_text())
     if FAULT == "token-drift":
         values.update(token_values((HERE / "fixtures/token-drift.rs").read_text()))
     wrong = []

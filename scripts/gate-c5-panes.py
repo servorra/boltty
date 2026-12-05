@@ -59,7 +59,7 @@ Expected results, fixed before the work (window 1400 x 900, scale 1, default the
      <new_window_panes>1</new_window_panes>, restore_layout true and that layout.json in its config folder opens
      the saved 3 panes (API and pixels), not 1.
 
-On boltty-gpui (BOLTTY_BIN, G2): P1, I1, P2, I2, E1's pane count and R1 run; S1, I3, S2 and E1's Settings text
+On boltty-gui (BOLTTY_BIN, G2): P1, I1, P2, I2, E1's pane count and R1 run; S1, I3, S2 and E1's Settings text
 move to G4 (Settings). Its values come from the rulebook
 (rulebook-tokens.json), never from the binary: the gap between panes 8 (rulebook:103); the padding inside a pane 12
 (rulebook:103; today's 14) on every side of the grid; below the grid's padding, the command input of
@@ -103,7 +103,7 @@ INPUT_H = 1 + 8 + 32 + 7 + 10  # command input without its text line (command_ba
 EDGE = 0  # today's pane region has no edge of its own
 GPUI = t2.gate_app.override() is not None
 if GPUI:
-    # boltty-gpui: flush panes, one divider row between them and no edge of their own, the rulebook's padding, and
+    # boltty-gui: flush panes, one divider row between them and no edge of their own, the rulebook's padding, and
     # its command input (see the docstring).
     _tokens = json.loads((Path(__file__).with_name('window-chrome') / 'rulebook-tokens.json').read_text())
     GAP, PAD = _tokens['pane']['divider']['device_px'], _tokens['pane']['padding']['px']

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Editor pane gate, window part: today's editor pane in boltty-gpui, judged from the control record, bytes on disk,
+"""Editor pane gate, window part: today's editor pane in boltty-gui, judged from the control record, bytes on disk,
 screenshots and the frame trace.
 
 Usage: check_editor_pane.py --app BINARY [--fault NAME] [--speed] [--keep]
 (--speed runs the speed check alone.)
 
-Runs one boltty-gpui (built with the control-faults feature, so a fault can be planted with BOLTTY_CONTROL_FAULT) on a
+Runs one boltty-gui (built with the control-faults feature, so a fault can be planted with BOLTTY_CONTROL_FAULT) on a
 private Xvfb at scale 1, 2000 x 1000 logical pixels, one terminal pane, the Graphite dark theme, cursor blink off,
 with the window chrome gates' harness (scratch HOME and XDG folders, no Wayland, no session bus). The shell starts in
 ~/HIH; the gate copies its fixtures there and clicks them in the Files tree, as a person would.
@@ -254,7 +254,7 @@ def speed_story(win, home):
 
 def main():
     if not APP.is_file():
-        result("setup", False, f"no boltty-gpui at {APP}")
+        result("setup", False, f"no boltty-gui at {APP}")
         return
     if WORK.exists():
         shutil.rmtree(WORK)

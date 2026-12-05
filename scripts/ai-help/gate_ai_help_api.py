@@ -6,7 +6,7 @@ of the attack cases, which need no window. No window, no real model, no network.
 Usage: gate_ai_help_api.py [--app PATH] [--fault NAME] [--only H1|...|X6] [--keep]
 
 Each check starts its own session server, `<app> --server --socket <work>/s.sock` (--app, else $BOLTTY_GPUI_BIN, else
-target/release/boltty-gpui; H3 adds --post-ai), with HOME and the XDG folders in a scratch folder, PATH=/usr/bin:/bin,
+target/release/boltty-gui; H3 adds --post-ai), with HOME and the XDG folders in a scratch folder, PATH=/usr/bin:/bin,
 SHELL=/bin/bash and FIXTURE_API_KEY=<gate_ai_help.OUTPUT_SECRET> (masked by the environment rule, its name holding
 KEY). It talks to it as the owner (v3 auth with the token in s.sock.owner, as the window does) and, where a check
 says so, as an agent: a plain connection that never authenticates. The model is the fake model server
@@ -76,7 +76,7 @@ as JSON text; seconds are the longest wait):
                      Proven with H2's fault, ai-update-to-agents.
 
 Prints one "PASS name" or "FAIL name: why" line per check, then PASS (exit 0) or FAIL (exit 1). The faults go to the
-server in BOLTTY_CONTROL_FAULT (a boltty-gpui built with the control-faults feature).
+server in BOLTTY_CONTROL_FAULT (a boltty-gui built with the control-faults feature).
 """
 
 import base64
@@ -103,7 +103,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS

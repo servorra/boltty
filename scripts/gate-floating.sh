@@ -2,18 +2,18 @@
 # Floating screens gate (G3): the palette, the agent picker, the completion list, the find bar and the context menu.
 # Prints one "ok:", "CAUGHT:" or "FAIL:" line per step, then PASS or FAIL.
 # Without --faults, after the two gates it measures speed (speed.py --scene palette) and runs the engine check.
-# --faults needs no boltty-gpui binary and no display: the controls gate and the design gate (window-chrome/) run on a
+# --faults needs no boltty-gui binary and no display: the controls gate and the design gate (window-chrome/) run on a
 #   simulated window with the floating screens (floating/simulated_floating.py); the good runs must pass and each of
 #   the planted faults must fail the check aimed at it. The speed verdict (floating/speed_verdict.py) is proven on
-#   fixture results, one slow number each, and the engine check on a boltty-state that depends on gpui-ce. Without --faults the gate stops with "FAIL: boltty-gpui has no
+#   fixture results, one slow number each, and the engine check on a boltty-state that depends on gpui-ce. Without --faults the gate stops with "FAIL: boltty-gui has no
 #   floating screens yet" until the window code writes a `find-bar` screen in its control record; after that it runs
-#   both gates on the real window, with BOLTTY_GPUI_BIN=PATH or target/release/boltty-gpui, under the gate lock.
-# --popover checks the one popover every floating screen uses, on the test popover of a boltty-gpui built with
+#   both gates on the real window, with BOLTTY_GPUI_BIN=PATH or target/release/boltty-gui, under the gate lock.
+# --popover checks the one popover every floating screen uses, on the test popover of a boltty-gui built with
 #   `--features control-faults,test-popover` (BOLTTY_GPUI_BIN=PATH): the controls gate's checks on both of its screens
 #   (placement inside the window and clear of the opener, beside it and from the bottom-right corner; Esc closing it and
 #   giving the keyboard back; Tab kept inside; arrows; no idle frames), then the planted faults popover-over-opener and
 #   esc-loses-focus, each of which must fail the check aimed at it.
-# --palette checks the command palette alone on a boltty-gpui built with `--features control-faults`
+# --palette checks the command palette alone on a boltty-gui built with `--features control-faults`
 #   (BOLTTY_GPUI_BIN=PATH): the controls gate's palette screen at both scales, the design gate's palette rows, its behaviour
 #   (floating/palette_steps.py: today's q1 T3 and q2 K3 steps on the control record), then the planted fault
 #   palette-no-run, which must fail the controls gate's filter check and the steps' P4.
@@ -134,7 +134,7 @@ if [[ ${1:-} == --faults ]]; then
 fi
 
 if [[ ${1:-} == --popover ]]; then
-  binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}
+  binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gui}
   # run_real ARGS...: the controls gate on the real window's test popover; sets output and status.
   run_real() {
     status=0
@@ -163,7 +163,7 @@ if [[ ${1:-} == --popover ]]; then
 fi
 
 if [[ ${1:-} == --palette ]]; then
-  binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}
+  binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gui}
   # in_lock CMD...: a window run under the gate lock, with no desktop session reachable.
   in_lock() { env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS flock "$GATE_LOCK" "$@"; }
   status=0
@@ -192,11 +192,11 @@ if [[ ${1:-} == --palette ]]; then
   exit 1
 fi
 
-if ! grep -rqs '"find-bar"' crates/boltty-gpui/src; then
-  echo "FAIL: boltty-gpui has no floating screens yet"
+if ! grep -rqs '"find-bar"' crates/boltty-gui/src; then
+  echo "FAIL: boltty-gui has no floating screens yet"
   exit 1
 fi
-binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}
+binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gui}
 for gate in gate-controls.py gate-design-tokens.py; do
   status=0
   args=(--floating --app "$binary")

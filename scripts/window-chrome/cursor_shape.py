@@ -1,7 +1,7 @@
 """The pointer's shape on a gate's Xvfb, read the way the user sees it: XFixes' current cursor image, matched against
 the cursor theme's own images.
 
-boltty-gpui loads its cursors through x11rb from the Xcursor theme named by XCURSOR_THEME at the size XCURSOR_SIZE,
+boltty-gui loads its cursors through x11rb from the Xcursor theme named by XCURSOR_THEME at the size XCURSOR_SIZE,
 and x11rb gives the server no cursor name, so the shape is told by its pixels. `pin_theme` sets both variables (and
 XCURSOR_PATH) in this process before any window starts, so the windows a gate starts inherit them; `Shapes` loads the
 reference image for each shape with libXcursor from the same theme, trying the names gpui-ce tries, in its order

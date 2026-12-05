@@ -1,6 +1,6 @@
 //! The terminal fallback of the agent view (Marc, Y41 C and Y47 A), for agent tools without the Agent Client Protocol:
 //! a strip over a pane that runs an agent tool (its name, place and state), and a question bar when the agent's
-//! permission hook asks something (`boltty-gpui hook ask`, see hook.rs). The bar answers through the hook: a click
+//! permission hook asks something (`boltty-gui hook ask`, see hook.rs). The bar answers through the hook: a click
 //! sends the chosen option to the session server, and nothing is ever typed into the pane. Post-AI mode shows
 //! neither.
 

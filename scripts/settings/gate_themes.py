@@ -4,7 +4,7 @@ system, the keyboard preview, window colour tokens, theme files (save, export, i
 
 Usage: gate_themes.py [--app PATH] [--fault NAME] [--keep] [--only T1,T2,...]
 
-Runs boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) under Xvfb at scale 1 in the side
+Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
 tabs harness (scripts/side-tabs/side_window.py), Classic input, one pane, with a config.xml and a themes folder the
 gate writes. Nothing depends on where a control sits: every control is found in the control record by kind, group and
 label, on whichever Settings page lists it (the gate shows each page in turn and scrolls it with the wheel until the
@@ -114,7 +114,7 @@ once with theme light (Graphite light); sizes in px at scale 1.
                          push it down).
 
 Prints one "PASS Tn name" or "FAIL Tn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults,
-one per area (a boltty-gpui built with the control-faults feature; the run ends with "fault run: failed checks"):
+one per area (a boltty-gui built with the control-faults feature; the run ends with "fault run: failed checks"):
   --fault theme-choice-not-applied   a chosen theme is written but the window keeps its colours: T2 fails
   --fault preview-saves              Down and Up write the highlighted theme to the file: T3 fails
   --fault follow-off-forces-dark     Follow the system Off writes theme "dark": T6 fails
@@ -161,7 +161,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

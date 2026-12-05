@@ -41,10 +41,10 @@ scripts/gate-t2-terminal.py # cargo test -p boltty-render
 scripts/gate-terminal-cwd.sh # builds boltty-cwd-gate
 scripts/gate-rc.sh # builds every workspace binary
 scripts/gate-editor-pane.sh # builds boltty, boltty-panel-gate and editor-core-gate
-scripts/gate-terminal-pane.sh # builds boltty-gpui (release) and boltty-agent-gate
+scripts/gate-terminal-pane.sh # builds boltty-gui (release) and boltty-agent-gate
 scripts/gate-window-chrome.sh # builds boltty-agent-gate (release)
-scripts/gate-s1-side-tabs.sh # builds boltty-gpui and boltty (release)
-scripts/side-tabs/gate_side_tabs.py # part 1 runs cargo clippy on boltty-gpui (and cargo fmt --check)
+scripts/gate-s1-side-tabs.sh # builds boltty-gui and boltty (release)
+scripts/side-tabs/gate_side_tabs.py # part 1 runs cargo clippy on boltty-gui (and cargo fmt --check)
 scripts/side-tabs/gate_projects.py # cargo test -p boltty-state --test project_gate
 scripts/gate-rename.py # cargo clean and cargo build of the workspace crates
 scripts/gate-greeting-removed.py # cargo test -p boltty-state themes

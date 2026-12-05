@@ -53,7 +53,7 @@ Interface fixed by this gate.
              Window colours also has a "Reset" button that removes that token's override.
   Every change is written to config.xml within 3 s and applied at once in the same window process (no restart);
   a row whose setting takes effect later says so ("applies to new panes" / "after restart").
-    General     Post-AI mode (switch, post_ai; on boltty-gpui "AI features", on by default, shown as the opposite of
+    General     Post-AI mode (switch, post_ai; on boltty-gui "AI features", on by default, shown as the opposite of
                 post_ai: Marc renamed it on 2026-11-29), Restore layout (switch, restore_layout), Animations (switch,
                 animations), Notify after (field, notify_after_seconds),
                 Columns (field, columns), Rows (field, rows)
@@ -88,7 +88,7 @@ interface and its effects (Vertical takes 26-27 columns, Tools panel Off gives t
 [T] assets/themes/*.json. [X] XML 1.0 as Python's ElementTree reads it. [J] Python's json module reading the
 migrated config.json. [V] xterm SGR: 40-47 paint ANSI 0-7 backgrounds, 100-107 ANSI 8-15. [F] fonts Boltty bundles
 (assets/fonts), so every machine has them: Geist Mono and Inter. The gate named DejaVu Sans Mono and IBM Plex Sans
-before 2026-11-26; neither is installed on the build machine nor loaded by boltty-gpui, so those changes showed a
+before 2026-11-26; neither is installed on the build machine nor loaded by boltty-gui, so those changes showed a
 fallback face. The starting font is JetBrains Mono (bundled) instead of IBM Plex Mono for the same reason.
 
 The window's starting config (BASE), written by the gate: animations false, cursor_blink
@@ -124,19 +124,19 @@ Expected results, fixed before the work.
      Appearance  Follow the system On: theme "system"; "Mocha" in the dark list: theme_dark "catppuccin-mocha" and the
                title bar pixel (900,4) changes (by > 6 in a channel); "Paper" in the light list: theme_light
                "paper-light"; Follow Off: theme "dark" (no desktop style under GSETTINGS_BACKEND=memory: dark [D]).
-               Vertical (boltty-gpui: General's Tabs, Side): tab_style "vertical", >= 10 fewer columns [Q1]; Tools panel Off: tools_panel "off", >= 10
+               Vertical (boltty-gui: General's Tabs, Side): tab_style "vertical", >= 10 fewer columns [Q1]; Tools panel Off: tools_panel "off", >= 10
                more columns; chip Recent: tools ["files","changes","agents"]; Classic: command_input "classic"; Cards:
                block_style "cards"; Hide: status_line "hide", >= 1 more row. Font size 15 -> 18: font_size 18,
                columns at most 0.9 x before; Terminal font -> "Geist Mono" [F]: font_family, the strip
                y 40..140 of the pane (above Settings) changes; Interface font -> "Inter" [F]: ui_font_family,
                the nav column's pixels change; Cell width 1 -> 1.2: at most 0.9 x the columns; Line height -> 1.5 from
-               the default (1.25, R1 2026-11-14; boltty-gpui 1.2): at most 0.9 x the rows (boltty-gpui: Font size is a
+               the default (1.25, R1 2026-11-14; boltty-gui 1.2): at most 0.9 x the rows (boltty-gui: Font size is a
                stepper, + three times; Terminal font a menu; Interface font "JetBrains Mono" first, then "Inter", which
                is its default; Opacity a slider from 0.5 to 1, clicked 70 % along); Window colours: the accent swatch
                (#b8327a) set to #3a7bd5 gives colors {accent #3a7bd5, err #d2462c} and a #3a7bd5 swatch on screen;
                Reset on the err swatch's row gives colors {accent #3a7bd5}; Opacity 1 -> 0.85 (last, so no pixel
                check above sees the alpha).
-     General   post_ai true (last: the switch turns agents off; on boltty-gpui a click on "AI features").
+     General   post_ai true (last: the switch turns agents off; on boltty-gui a click on "AI features").
      The window process is the same one from S0 to here.
   X1 the final config.xml: root <boltty version="1">, exactly the 36 keys, each equal to EXPECT (the values above),
      no font_size_pt and no rails; tools children all <tool>, agents children <agent> with exactly <name> and
@@ -736,7 +736,7 @@ def find_swatch(win, colour, what):
 
 def set_swatch(win, old, new, key, want, tag):
     box, _ = find_swatch(win, old, f'{tag}: a swatch of {old}')
-    # boltty-gpui's swatch only shows the colour: the hex field beside it takes the edit.
+    # boltty-gui's swatch only shows the colour: the hex field beside it takes the edit.
     x = box[2] + 40 if t2.gate_app.override() is not None else (box[0] + box[2]) / 2
     win.click(x, (box[1] + box[3]) / 2)
     time.sleep(.5)
@@ -770,7 +770,7 @@ def settings_story():
         appearance_page(win)
         open_settings(win, 'S1 General')
         page(win, 'General')
-        # boltty-gpui calls the switch "AI features" and it is on by default, so the click turns AI off and writes
+        # boltty-gui calls the switch "AI features" and it is on by default, so the click turns AI off and writes
         # post_ai true as before (Marc renamed it on 2026-11-29); the legacy window keeps "Post-AI mode".
         gpui = t2.gate_app.override() is not None
         switch(win, 'AI features' if gpui else 'Post-AI mode', 'post_ai', True, 'S1 General')
@@ -936,7 +936,7 @@ def appearance_page(win):
     cols = lambda: win.info()['cols']
     rows = lambda: win.info()['rows']
     c0 = cols()
-    if t2.gate_app.override() is not None:  # boltty-gpui: the row is General's "Tabs", Top and Side
+    if t2.gate_app.override() is not None:  # boltty-gui: the row is General's "Tabs", Top and Side
         page(win, 'General')
         segment(win, 'Tabs', 'side', 'tab_style', 'vertical', tag)
         page(win, 'Appearance')
@@ -954,7 +954,7 @@ def appearance_page(win):
     until(lambda: rows() >= r0 + 1, f'{tag}: Hide gives >= 1 more row (from {r0})', 3)
 
     c2 = cols()
-    # boltty-gpui draws the approved mockup's stepper, font menu and slider where the old window has fields.
+    # boltty-gui draws the approved mockup's stepper, font menu and slider where the old window has fields.
     gpui = t2.gate_app.override() is not None
     if gpui:
         stepper(win, 'Font size', 3, 'font_size', 18, tag)  # from the base file's 15
@@ -970,7 +970,7 @@ def appearance_page(win):
     until(lambda: win.shot('pane1').crop(strip).tobytes() != pane0, f'{tag}: the terminal font changes the pane', 3)
     navbox = (win.frame[0], win.frame[1], win.content[0] - 8, win.frame[3])
     nav0 = win.shot('nav0').crop(navbox).tobytes()
-    # Inter is boltty-gpui's own default, so there another bundled family goes in first and Inter after it.
+    # Inter is boltty-gui's own default, so there another bundled family goes in first and Inter after it.
     first = ('inter', 'JetBrains Mono') if gpui else ('geist', 'Inter')
     field(win, 'Interface font', text_has(first[0]), first[1], 'ui_font_family', first[1], tag)
     until(lambda: win.shot('nav1').crop(navbox).tobytes() != nav0, f'{tag}: the interface font changes Settings', 3)
@@ -986,7 +986,7 @@ def appearance_page(win):
     field(win, 'Cell width', num_is(1), '1.2', 'cell_width_scale', 1.2, tag)
     until(lambda: cols() <= .9 * c3, f'{tag}: cell width 1.2 leaves <= 0.9 x {c3} columns', 3)
     r1 = rows()
-    # The field shows the default: 1.2 in boltty-gpui (the rulebook's), 1.25 in the old window.
+    # The field shows the default: 1.2 in boltty-gui (the rulebook's), 1.25 in the old window.
     field(win, 'Line height', num_is(1.2 if gpui else 1.25), '1.5', 'cell_height_scale', 1.5, tag)
     until(lambda: rows() <= .9 * r1, f'{tag}: line height 1.5 leaves <= 0.9 x {r1} rows', 3)
 
@@ -1146,7 +1146,7 @@ def migration_story():
         colours = [{k: v.lower() for k, v in doc.get('colors', {}).items()} for doc in (got, want)]
         require(not wrong and colours[0] == colours[1], f'M1 the same values (differ: {wrong or colours})')
         if t2.gate_app.override() is not None:
-            # A hand-written file records no choice about AI features, so boltty-gpui's first-start card holds the
+            # A hand-written file records no choice about AI features, so boltty-gui's first-start card holds the
             # keyboard: Escape keeps the default and records only that the card was answered.
             win.key('Escape')
             until(lambda: '<ai_features_asked>true</ai_features_asked>' in path.read_text(),

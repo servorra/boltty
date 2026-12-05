@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Window chrome gate (G2): the design token gate and the controls gate, retargeted to boltty-gpui, then today's
-# behaviour gates for these parts run on boltty-gpui (q2-input, q4-blocks, c5-panes, mouse, m12-clicks' chrome steps).
+# Window chrome gate (G2): the design token gate and the controls gate, retargeted to boltty-gui, then today's
+# behaviour gates for these parts run on boltty-gui (q2-input, q4-blocks, c5-panes, mouse, m12-clicks' chrome steps).
 # Prints one "ok:", "CAUGHT:" or "FAIL:" line per step, then PASS or FAIL.
-# --faults needs no boltty-gpui binary and no display: both gates run on a simulated window (scripts/window-chrome/
+# --faults needs no boltty-gui binary and no display: both gates run on a simulated window (scripts/window-chrome/
 #   simulated_window.py) and on the fixtures; the good runs must pass and each of eight planted faults must fail the check
-#   aimed at it. Without --faults the gate stops with "FAIL: boltty-gpui writes no control record yet" until the window
+#   aimed at it. Without --faults the gate stops with "FAIL: boltty-gui writes no control record yet" until the window
 #   code writes the record (scripts/window-chrome/RECORD.md); after that it runs both gates on the real window, with
-#   BOLTTY_GPUI_BIN=PATH or target/release/boltty-gpui, under the gate lock.
+#   BOLTTY_GPUI_BIN=PATH or target/release/boltty-gui, under the gate lock.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=parallel-jobs.sh
@@ -91,18 +91,18 @@ if [[ ${1:-} == --faults ]]; then
   exit 1
 fi
 
-if ! grep -rqs BOLTTY_CONTROL_RECORD crates/boltty-gpui/src; then
-  echo "FAIL: boltty-gpui writes no control record yet"
+if ! grep -rqs BOLTTY_CONTROL_RECORD crates/boltty-gui/src; then
+  echo "FAIL: boltty-gui writes no control record yet"
   exit 1
 fi
-binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}
+binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gui}
 for gate in gate-controls.py gate-design-tokens.py; do
   status=0
   output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS flock "$GATE_LOCK" python3 "$DIR/$gate" --app "$binary" 2>&1) || status=$?
   if ((status == 0)); then ok "$gate: $(tail -n 1 <<<"$output")"; else fail "$gate: $(grep '^FAIL' <<<"$output" | head -n 3 | tr '\n' ';')"; fi
 done
-# Today's behaviour gates on boltty-gpui, each with its own window on a private display, under the gate lock. Each
-# names in its docstring the steps it runs on boltty-gpui and the ones moved to G3 or G4.
+# Today's behaviour gates on boltty-gui, each with its own window on a private display, under the gate lock. Each
+# names in its docstring the steps it runs on boltty-gui and the ones moved to G3 or G4.
 # Their helper is built into the project's one cargo cache: the binary under test may be a pinned copy in a temp
 # folder, so its place says nothing about where cargo builds.
 target=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")

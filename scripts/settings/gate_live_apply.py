@@ -3,7 +3,7 @@
 
 Usage: gate_live_apply.py [--app PATH] [--fault NAME] [--keep] [--only L1,L5,...]
 
-Runs boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) under Xvfb at scale 1 in the side
+Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
 tabs harness, with a config.xml the gate writes, and drives Settings the way a person does: Ctrl+, opens it, a click on
 a page's segment shows the page, a click on a row's segment, switch or slider changes it, and a field takes a click,
 Ctrl+A, the new text and Return. Escape closes Settings before anything is measured, so the panel covers nothing.
@@ -61,7 +61,7 @@ Window 2 (command input Classic, one pane, cursor blink off, Clipboard writes on
                          reach the clipboard (Ctrl+Shift+V does not paste it). Before the change, a first text did.
 
 Prints one "PASS Ln name" or "FAIL Ln name: why" line per check, then PASS (exit 0) or FAIL (exit 1). With
---fault status-line-not-live (a boltty-gpui built with the control-faults feature) a status line change is written to
+--fault status-line-not-live (a boltty-gui built with the control-faults feature) a status line change is written to
 the file but not applied to the open window: L1 must fail and every other check must give the result it gives without
 the fault. The run then ends with a line "fault run: failed checks [...]".
 """
@@ -92,7 +92,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

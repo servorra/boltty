@@ -3,7 +3,7 @@
 
 Usage: gate-pid-namespace.py [--app PATH] [--fault NAME] [--keep]
 
-The binary is boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with the
+The binary is boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with the
 control-faults feature), copied first into a folder of its own under the gates' temp folder. The gate takes the
 window-gate lock, <tmp>/boltty-gate.lock (BOLTTY_GATE_LOCK, else in BOLTTY_GATE_TMP or TMPDIR), unless
 BOLTTY_GATE_LOCK_HELD=1 says the caller holds it. Run it through a short TMPDIR: the sockets are made in its work
@@ -29,7 +29,7 @@ Expected results, fixed before the fix (approved 2026-12-02):
   NS1 server-up     `--server --socket` started in the namespace without setsid answers v3 hello within 5 s.
   NS2 outside-pane  a client in the namespace outside every pane, its own session reading 0 (asserted): Owner; then
                     open_tab and run `printf ok` in it give exactly the output "ok".
-  NS3 window        boltty-gpui (no --server) started in the namespace without setsid, on the gate's Xvfb, starts its
+  NS3 window        boltty-gui (no --server) started in the namespace without setsid, on the gate's Xvfb, starts its
                     own server and draws one pane within 20 s: the control record's landmark "pane" 0 has a box other
                     than [0, 0, 0, 0].
   NS4 pane-child    in the NS1 server, a child of a pane's program: Refused.
@@ -801,7 +801,7 @@ def run_checks(app: str, fault: str, keep: bool) -> None:
 def gate(arguments: list[str]) -> int:
     """Takes the gate lock, pins the binary, runs the checks and prints the verdict."""
     parser = argparse.ArgumentParser(description="Boltty inside a new pid namespace, without owner rights for panes.")
-    default = os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gpui")
+    default = os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gui")
     parser.add_argument("--app", type=Path, default=Path(default))
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--keep", action="store_true")
@@ -813,7 +813,7 @@ def gate(arguments: list[str]) -> int:
         os.execvpe("flock", ["flock", lock, *PYTHON, *arguments], environment)
     if not options.app.is_file():
         print(
-            f"FAIL no window binary at {options.app} (cargo build --release -j 8 -p boltty-gpui "
+            f"FAIL no window binary at {options.app} (cargo build --release -j 8 -p boltty-gui "
             "--features control-faults)"
         )
         return 1

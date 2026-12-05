@@ -10,13 +10,13 @@
 # instead. Expected, fixed before the work:
 #   desktop     packaging/linux/boltty.desktop passes desktop-file-validate and has exactly one each of
 #               Exec=boltty, Icon=boltty, Name=Boltty; the entry the Arch packages ship (Exec rewritten to
-#               boltty-gpui, the new window) passes desktop-file-validate too and has exactly Exec=boltty-gpui,
+#               boltty-gui, the new window) passes desktop-file-validate too and has exactly Exec=boltty-gui,
 #               Icon=boltty, Name=Boltty.
 #   AppStream   appstreamcli validate --no-net passes on the metainfo file.
 #   PKGBUILDs   packaging/arch/PKGBUILD and packaging/arch-git/PKGBUILD each: options=() holds '!debug' and '!lto';
-#               the cargo build line builds -p boltty-gpui --bin boltty-gpui and -p boltty --bin boltty; package()
+#               the cargo build line builds -p boltty-gui --bin boltty-gui and -p boltty --bin boltty; package()
 #               installs both binaries into $pkgdir/usr/bin (boltty stays the command-line tool) and rewrites the
-#               desktop entry's Exec=boltty to Exec=boltty-gpui. Building and installing packaging/arch for real is
+#               desktop entry's Exec=boltty to Exec=boltty-gui. Building and installing packaging/arch for real is
 #               gate-p1-packages.sh --arch.
 #
 # Planted faults (BOLTTY_GATE_FAULT; each must make the gate fail): version (the spec's Version, Fedora only),
@@ -91,9 +91,9 @@ check_desktop "$work/desktop/boltty.desktop"
 timeout 30 appstreamcli validate --no-net packaging/linux/com.servorra.Boltty.metainfo.xml
 if [[ -n $arch_only ]]; then
     # The entry the Arch packages ship: the same file with Exec pointed at the new window.
-    sed 's/^Exec=boltty$/Exec=boltty-gpui/' "$work/desktop/boltty.desktop" > "$work/desktop/arch.desktop"
+    sed 's/^Exec=boltty$/Exec=boltty-gui/' "$work/desktop/boltty.desktop" > "$work/desktop/arch.desktop"
     timeout 30 desktop-file-validate "$work/desktop/arch.desktop"
-    check_desktop "$work/desktop/arch.desktop" boltty-gpui
+    check_desktop "$work/desktop/arch.desktop" boltty-gui
     mkdir -p "$work/arch" "$work/arch-git"
     cp packaging/arch/PKGBUILD "$work/arch/PKGBUILD"
     cp packaging/arch-git/PKGBUILD "$work/arch-git/PKGBUILD"
@@ -102,8 +102,8 @@ if [[ -n $arch_only ]]; then
             grep -q "^options=.*'!debug'" "$work/arch-git/PKGBUILD" || { echo "FAIL: fault arch-git-debug plants nothing" >&2; exit 1; }
             sed -i "/^options=/s/'!debug'//" "$work/arch-git/PKGBUILD" ;;
         arch-old-window)
-            grep -q 'Exec=boltty-gpui' "$work/arch/PKGBUILD" || { echo "FAIL: fault arch-old-window plants nothing" >&2; exit 1; }
-            sed -i '/Exec=boltty-gpui/d' "$work/arch/PKGBUILD" ;;
+            grep -q 'Exec=boltty-gui' "$work/arch/PKGBUILD" || { echo "FAIL: fault arch-old-window plants nothing" >&2; exit 1; }
+            sed -i '/Exec=boltty-gui/d' "$work/arch/PKGBUILD" ;;
     esac
     timeout 30 python3 - "$work/arch/PKGBUILD" "$work/arch-git/PKGBUILD" <<'PY'
 import re, sys
@@ -119,14 +119,14 @@ for name in sys.argv[1:]:
     wants = {
         "options=() holds '!debug'": '!debug' in held,
         "options=() holds '!lto'": '!lto' in held,
-        'cargo build builds -p boltty-gpui --bin boltty-gpui': any('-p boltty-gpui --bin boltty-gpui' in b for b in builds),
+        'cargo build builds -p boltty-gui --bin boltty-gui': any('-p boltty-gui --bin boltty-gui' in b for b in builds),
         'cargo build builds -p boltty --bin boltty': any('-p boltty --bin boltty' in b for b in builds),
-        'package() installs boltty-gpui into $pkgdir/usr/bin':
-            re.search(r'install -Dm755 \S*boltty-gpui"? "\$pkgdir/usr/bin/boltty-gpui"', text) is not None,
+        'package() installs boltty-gui into $pkgdir/usr/bin':
+            re.search(r'install -Dm755 \S*boltty-gui"? "\$pkgdir/usr/bin/boltty-gui"', text) is not None,
         'package() installs boltty into $pkgdir/usr/bin':
             re.search(r'install -Dm755 \S*/boltty"? "\$pkgdir/usr/bin/boltty"', text) is not None,
-        'package() rewrites the desktop entry to Exec=boltty-gpui':
-            re.search(r"sed -i 's/\^Exec=boltty\$/Exec=boltty-gpui/' \"\$pkgdir/usr/share/applications/boltty.desktop\"",
+        'package() rewrites the desktop entry to Exec=boltty-gui':
+            re.search(r"sed -i 's/\^Exec=boltty\$/Exec=boltty-gui/' \"\$pkgdir/usr/share/applications/boltty.desktop\"",
                       text) is not None,
     }
     for want, ok in wants.items():

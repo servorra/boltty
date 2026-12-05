@@ -48,7 +48,7 @@ build() {
     cd boltty
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
-    cargo build --frozen --release -j 8 -p boltty --bin boltty -p boltty-gpui --bin boltty-gpui
+    cargo build --frozen --release -j 8 -p boltty --bin boltty -p boltty-gui --bin boltty-gui
 }
 
 check() {
@@ -60,10 +60,12 @@ package() {
     cd boltty
     local out="${CARGO_TARGET_DIR:-target}/release"
     install -Dm755 "$out/boltty" "$pkgdir/usr/bin/boltty"
-    install -Dm755 "$out/boltty-gpui" "$pkgdir/usr/bin/boltty-gpui"
+    install -Dm755 "$out/boltty-gui" "$pkgdir/usr/bin/boltty-gui"
+    # The window's old name stays a link for a while, so hooks and launchers that name it keep working.
+    ln -s boltty-gui "$pkgdir/usr/bin/boltty-gpui"
     # The launcher opens the gpui-ce window.
     install -Dm644 packaging/linux/boltty.desktop "$pkgdir/usr/share/applications/boltty.desktop"
-    sed -i 's/^Exec=boltty$/Exec=boltty-gpui/' "$pkgdir/usr/share/applications/boltty.desktop"
+    sed -i 's/^Exec=boltty$/Exec=boltty-gui/' "$pkgdir/usr/share/applications/boltty.desktop"
     install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml \
         "$pkgdir/usr/share/metainfo/com.servorra.Boltty.metainfo.xml"
     # The icon cache is refreshed by pacman's own gtk-update-icon-cache hook, so no install script is needed.

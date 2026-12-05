@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Gate for step W, the editor pane in boltty-gpui (editor-plan.md section 12, W1 to W8), judged from the control
+"""Gate for step W, the editor pane in boltty-gui (editor-plan.md section 12, W1 to W8), judged from the control
 record, bytes on disk, screenshots and the frame trace.
 
 Usage: gate_pane.py [--app PATH] [--fault NAME] [--only W1|...|W8] [--keep]
 
-Runs boltty-gpui (built with the control-faults feature) on a private Xvfb, 2000 x 1000 logical px, one terminal pane,
+Runs boltty-gui (built with the control-faults feature) on a private Xvfb, 2000 x 1000 logical px, one terminal pane,
 cursor blink off, with the window chrome gates' harness (chrome_harness.RealWindow: scratch HOME and XDG folders). The
 shell starts in ~/HIH; the gate puts each file there and clicks it in the Files tree, as a person would. The corpora
 come from make_corpora.py (G0).
@@ -106,7 +106,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
@@ -507,9 +507,9 @@ def w1_rest():
     if run.returncode != 0 or "PASS: controls" not in run.stdout:
         failed = [line for line in run.stdout.splitlines() if line.startswith("FAIL")][:3]
         wrong.append(f"controls gate with the editor open: {failed or run.stdout.strip()[-200:]}")
-    sources = sorted((REPO / "crates/boltty-gpui/src").glob("editor_pane*.rs"))
-    sources += sorted((REPO / "crates/boltty-gpui/src/editor_pane").rglob("*.rs"))
-    sources.append(REPO / "crates/boltty-gpui/src/main_window/editors.rs")
+    sources = sorted((REPO / "crates/boltty-gui/src").glob("editor_pane*.rs"))
+    sources += sorted((REPO / "crates/boltty-gui/src/editor_pane").rglob("*.rs"))
+    sources.append(REPO / "crates/boltty-gui/src/main_window/editors.rs")
     for source in (s for s in sources if s.is_file()):
         loose = subprocess.run(
             [sys.executable, str(REPO / "scripts/editor-pane/check_loose_numbers.py"), str(source)],
@@ -961,7 +961,7 @@ def main():
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
         return 1
     if not APP.is_file():
-        print(f"FAIL: no boltty-gpui at {APP}")
+        print(f"FAIL: no boltty-gui at {APP}")
         return 1
     chosen = [ONLY] if ONLY else ([FAULTS[FAULT]] if FAULT else list(CHECKS))
     if WORK.exists():

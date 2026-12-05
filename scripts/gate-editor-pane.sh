@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Editor pane gate: today's editor pane drawn by boltty-gpui. Prints one "ok:", "CAUGHT:", "pending:" or "FAIL:" line
+# Editor pane gate: today's editor pane drawn by boltty-gui. Prints one "ok:", "CAUGHT:", "pending:" or "FAIL:" line
 # per check, then PASS or FAIL.
 #
 # Usage: BOLTTY_GPUI_BIN=PATH scripts/gate-editor-pane.sh [--faults]
-#   PATH is a boltty-gpui built with `--features control-faults` (planted faults need it; without a fault it behaves as
+#   PATH is a boltty-gui built with `--features control-faults` (planted faults need it; without a fault it behaves as
 #   a release build).
 #
 # Without --faults:
@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 
 GATE_LOCK=${BOLTTY_GATE_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock}
 BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
-binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}
+binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gui}
 WINDOW=scripts/editor-pane/check_editor_pane.py
 ENGINE_CHECK=scripts/terminal-pane/check_engine_free.sh
 LOAD_LIMIT=8
@@ -104,7 +104,7 @@ grep -E '^FAIL:' <<<"$output" || true
 if ((status == 0)) && [[ $output == *"PASS: controls"* ]]; then ok "controls gate: $(grep -c '^ok:' <<<"$output") checks pass with the editor's bar"; else fail "controls gate with the editor's bar"; fi
 
 # 4. No loose numbers in the pane's sources.
-for source in crates/boltty-gpui/src/editor_pane.rs crates/boltty-gpui/src/main_window/editors.rs; do
+for source in crates/boltty-gui/src/editor_pane.rs crates/boltty-gui/src/main_window/editors.rs; do
   status=0
   output=$(python3 scripts/editor-pane/check_loose_numbers.py "$source" 2>&1) || status=$?
   if ((status == 0)); then ok "$output"; else fail "$output"; fi

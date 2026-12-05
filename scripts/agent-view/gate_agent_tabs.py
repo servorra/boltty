@@ -6,7 +6,7 @@ and its access, and Post-AI mode hides all of it.
 
 Usage: gate_agent_tabs.py [--app PATH] [--fault NAME] [--only T1|T2|...] [--keep]
 
-Runs boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) in agent_kit.AgentWindow (a
+Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) in agent_kit.AgentWindow (a
 side_window.SideWindow at scale 1, 1200 x 800, under Xvfb), one fresh window per check, with the kit's settings
 except: tab_style vertical so the side column shows, and one agent tool "claude" (command "claude") with no
 acp_command. The agent is the fake ACP agent (README.md here), started on a pane through the owner API as
@@ -74,7 +74,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                    exactly "Agents: 2 need you" on every look for 1 s (one agent "needs you", two "need you").
 
 Prints one "PASS Tn name" or "FAIL Tn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). The planted
-faults go in BOLTTY_CONTROL_FAULT (a boltty-gpui built with the control-faults feature), one per check:
+faults go in BOLTTY_CONTROL_FAULT (a boltty-gui built with the control-faults feature), one per check:
   pending-not-needs-you T1, turn-not-working T2, done-stays-unread T3, crash-not-failed T4,
   status-agents-miscounted T5 (a waiting agent also counts as working), changes-miscounted T6 (+5),
   tools-agent-state-stale T7 (the state as it was when the tool opened), access-switch-noop T8,
@@ -103,7 +103,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")

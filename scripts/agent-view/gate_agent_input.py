@@ -5,7 +5,7 @@ picker, which starts a tool with `acp_command` in Blocks.
 
 Usage: gate_agent_input.py [--app PATH] [--fault NAME] [--only I1|I2|...] [--keep]
 
-Runs boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) in agent_kit.AgentWindow, one fresh
+Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) in agent_kit.AgentWindow, one fresh
 window per check: one pane, Editor input, and the two agent tools in this order, "Fake ACP" (with acp_command, the
 fake ACP agent on "echo-prompt") and "Fake terminal" (the same program as a plain command). The fake's log is
 win.fake_log (README.md, "Log"). Keys and text are typed with xdotool, as a person types them.
@@ -40,7 +40,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                     within 1 s; the fake's log does not exist or is empty.
 
 Prints one "PASS In name" or "FAIL In name: why" line per check, then PASS (exit 0) or FAIL (exit 1). The planted
-faults go in BOLTTY_CONTROL_FAULT (a boltty-gpui built with the control-faults feature), one per check:
+faults go in BOLTTY_CONTROL_FAULT (a boltty-gui built with the control-faults feature), one per check:
   start-in-new-pane I1, alt-enter-same-pane I2, shell-mode-starts-agent I3, picker-unbound I4, postai-agent-mode I5.
 """
 
@@ -65,7 +65,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS

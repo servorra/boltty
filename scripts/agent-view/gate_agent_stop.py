@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Gates S1 to S13: the stop key (Ctrl+Shift+Escape), the palette's Stop agents, Pane agent access and Resume agents
-rows, and Ctrl+Shift+A in the boltty-gpui window.
+rows, and Ctrl+Shift+A in the boltty-gui window.
 
 docs/shortcuts.md: "Ctrl+Shift+Escape is handled before every window modal: it revokes agent access and cancels
 waits, but does not kill running commands", and Ctrl+Shift+A "Toggle agent access to the focused terminal".
@@ -11,7 +11,7 @@ creation (an agent's open_tab gets permission_denied "agent creation is revoked"
 
 Usage: gate_agent_stop.py [--app PATH] [--fault NAME] [--only S1,S2,...] [--keep]
 
-Each window is boltty-gpui (built with control-faults) in the side tabs harness (side_window.SideWindow: scratch HOME
+Each window is boltty-gui (built with control-faults) in the side tabs harness (side_window.SideWindow: scratch HOME
 and XDG folders, the shell in ~/HIH) at scale 1, 1800 x 900, side tabs on the left and the tools panel on, AI features
 on. The gate runs under the window-gate lock, <tmp>/boltty-gate.lock (BOLTTY_GATE_LOCK, else in BOLTTY_GATE_TMP or
 TMPDIR), which it takes itself unless BOLTTY_GATE_LOCK_HELD=1 says the caller holds it.
@@ -78,7 +78,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                    window-notice NOTICE_RESUME, and permission_get still false on A and B (panes stay off until the
                    owner grants them).
 
-Planted faults (BOLTTY_CONTROL_FAULT, a boltty-gpui built with control-faults); each must make its check fail:
+Planted faults (BOLTTY_CONTROL_FAULT, a boltty-gui built with control-faults); each must make its check fail:
   stop-key-unbound S1 (the key does nothing: no shortcut arm)   stop-local-only S1 (the window turns its switches off
   but never calls revoke_all)   stop-after-side-filter S2   stop-after-settings S3   stop-after-popover S4
   stop-after-palette S5   stop-after-about S6   stop-after-open-file S7 (each: that overlay takes the key first)
@@ -114,7 +114,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = set(arg("--only", "").split(",")) - {""}
 KEEP = "--keep" in ARGS
@@ -738,7 +738,7 @@ def main():
         env = dict(os.environ, BOLTTY_GATE_LOCK_HELD="1")
         os.execvpe("flock", ["flock", GATE_LOCK, sys.executable, str(Path(__file__).resolve()), *ARGS], env)
     if not APP.exists():
-        print(f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gpui --features control-faults)")
+        print(f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gui --features control-faults)")
         return 1
     groups = [
         (("S1", "S9", "S11"), window_one),

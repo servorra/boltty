@@ -1,4 +1,4 @@
-"""A simulated boltty-gpui main window that answers the gates' pointer and key input and writes the control record.
+"""A simulated boltty-gui main window that answers the gates' pointer and key input and writes the control record.
 
 The gates are proven on this before the real window exists (G2 builds the writer): it follows the rulebook, so the
 good run must pass every check, and each planted fault (a switch in `fault`) must be caught by the check aimed at it.

@@ -4,7 +4,7 @@ click lost to the shell, and keyboard scrollback.
 
 Usage: gate_daily_use.py [--app PATH] [--fault NAME] [--keep] [--only B1|B2|B3]
 
-Runs boltty-gpui (--app, an absolute path, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) under Xvfb at
+Runs boltty-gui (--app, an absolute path, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at
 scale 1 in the side tabs harness. Every window starts with one pane (new_window_panes 1, restore_layout false) and
 its own config.xml. Pane text, the rows the view shows, the cursor and the command blocks are read from the session
 server's owner API (screen v4, list_blocks v1): `screen` gives the history and the rows visible at the current
@@ -63,7 +63,7 @@ history's length, ROWS the screen's rows. Expected view after each key, within 2
   B3a editor-scroll (Editor input), B3b classic-scroll (Classic input).
 
 Prints one "PASS Bn name" or "FAIL Bn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gpui built with the control-faults feature, see control_record.rs):
+(a boltty-gui built with the control-faults feature, see control_record.rs):
   --fault resize-junk         B1a must fail.
   --fault first-key-to-shell  B2a to B2f must fail.
   --fault scroll-keys-dead    B3a and B3b must fail.
@@ -104,7 +104,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

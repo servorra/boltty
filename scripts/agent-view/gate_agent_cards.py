@@ -4,7 +4,7 @@ N2), built on the session server's agent events (gate_agent_events.py, step N1).
 
 Usage: gate_agent_cards.py [--app PATH] [--fault NAME] [--only N1|...|N12] [--keep]
 
-Each check runs boltty-gpui (built with control-faults) in the side tabs harness (side_window.SideWindow: scratch HOME
+Each check runs boltty-gui (built with control-faults) in the side tabs harness (side_window.SideWindow: scratch HOME
 and XDG folders, the fixture repositories ~/alpha and ~/beta) at scale 1, with a fake `notify-send` first on PATH that
 logs its argv as one JSON line per call. Agents are the fake ACP agent (fake_acp_agent.py), started through the owner
 API in a pane whose shell was sent `cd ~/alpha`, so the pane's project is `alpha`; questions come from the window's
@@ -29,7 +29,7 @@ notify_corner "bottom-right" (the default) | "top-right".
 
 Expected results, fixed before the run (seconds are the longest wait):
   N1 needs you, ACP   ask-run (agent "claude"), prompt "Run the test": within 5 s one event-card, kind needs_you,
-                      title "claude needs you", text "cargo test -j 8 -p boltty-gpui status_line", project "alpha",
+                      title "claude needs you", text "cargo test -j 8 -p boltty-gui status_line", project "alpha",
                       its option buttons exactly ["Allow once", "Always allow cargo test", "Deny"] (the Blocks card's
                       agent-ask labels, the same list); a click on "Allow once": within 2 s the fake's log holds the
                       response {"outcome": "selected", "optionId": "allow_once"}, the Blocks card's agent-ask buttons
@@ -55,7 +55,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                       keyboard (at most 40 presses), Enter: the response is the card's first option, allow_once.
   N6 desktop          window unfocused, ask-run: within 5 s exactly one notify-send call, argv exactly
                       ["--app-name=Boltty", "--", "claude needs you",
-                      "cargo test -j 8 -p boltty-gpui status_line · alpha · <tab id>"], none holding "--action". A
+                      "cargo test -j 8 -p boltty-gui status_line · alpha · <tab id>"], none holding "--action". A
                       second window, focused, same story: no call within 5 s.
   N7 markup           window unfocused, a permission titled `<a href="http://127.0.0.1:PORT/">x</a> & <img src=x>`
                       (PORT the gate's own listener): the body argument starts with
@@ -118,7 +118,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
@@ -126,7 +126,7 @@ PYTHON = "/usr/bin/python3"
 FAKE = HERE / "fake_acp_agent.py"
 SCENARIOS = HERE / "scenarios"
 SCREEN = "main-window"
-ASK_RUN_TITLE = "cargo test -j 8 -p boltty-gpui status_line"
+ASK_RUN_TITLE = "cargo test -j 8 -p boltty-gui status_line"
 ASK_RUN_OPTIONS = ["Allow once", "Always allow cargo test", "Deny"]
 SECRET = "ghp_" + "A" * 36
 CONFIG = {
@@ -824,7 +824,7 @@ def main():
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
         return 1
     if not APP.is_file():
-        print(f"FAIL: no boltty-gpui at {APP}")
+        print(f"FAIL: no boltty-gui at {APP}")
         return 1
     chosen = [ONLY] if ONLY else ([FAULTS[FAULT]] if FAULT else list(CHECKS))
     for number in chosen:

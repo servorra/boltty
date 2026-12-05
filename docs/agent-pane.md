@@ -54,7 +54,7 @@ its terminal screen. A strip over the pane names the tool, the pane's branch or 
 An agent that runs a hook before it acts (a permission hook) can ask through Boltty instead of its own menu:
 
 ```sh
-boltty-gpui hook ask --pane "$TAB_ID" --text "Run cargo test?" --options yes,no --timeout 60
+boltty-gui hook ask --pane "$TAB_ID" --text "Run cargo test?" --options yes,no --timeout 60
 ```
 
 The question shows as a bar on that pane, with one button per option. The hook prints one word and exits 0:

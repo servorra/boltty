@@ -42,7 +42,7 @@ class Gate:
         self.args = sys.argv[1:] if argv is None else argv
         self.names = names
         self.faults = faults
-        default = os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui")
+        default = os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui")
         self.app = Path(self.arg("--app", default)).resolve()
         self.fault = self.arg("--fault")
         self.only = self.arg("--only")

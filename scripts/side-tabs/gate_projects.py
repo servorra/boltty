@@ -5,7 +5,7 @@ follows its pane's `cd` (Y83 A), and grouping off giving one list.
 
 Usage: gate_projects.py [--app PATH] [--only J1|J2|...] [--fault NAME] [--keep]
 
-Windows: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
+Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
 side tabs harness (side_window.py) at scale 1, config {tab_style vertical, tab_groups project (J5: none), tools_panel
 on}. In ~/HIH the gate makes git repositories work/app, forks/app and tools (each with README and src/), a worktree
 of tools at wt (`git worktree add ../wt`, so it belongs to the project tools), and a plain folder plain. Tabs are opened with Ctrl+Shift+T and moved with
@@ -105,7 +105,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS

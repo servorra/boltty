@@ -3,7 +3,7 @@
 
     scripts/themes/shoot_themes.py [--app PATH] [--out DIR] [--scale S]
 
-One real boltty-gpui window per theme, started the way the window chrome gates start it (scripts/window-chrome/
+One real boltty-gui window per theme, started the way the window chrome gates start it (scripts/window-chrome/
 chrome_harness.py), with the theme named in its settings file. Writes DIR/<theme>.png. Run it under the gate lock
 (`flock "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock"`), because it starts a window and a display.
 """
@@ -39,7 +39,7 @@ BASE_CONFIG = {
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--app", type=Path, default=HERE.parents[1] / "target/release/boltty-gpui"
+        "--app", type=Path, default=HERE.parents[1] / "target/release/boltty-gui"
     )
     parser.add_argument(
         "--out", type=Path, default=Path(os.environ.get("BOLTTY_GATE_TMP") or tempfile.gettempdir()) / "boltty-themes"

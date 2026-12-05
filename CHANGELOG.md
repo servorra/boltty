@@ -405,6 +405,9 @@ The new window, built on gpui-ce, becomes usable for daily work.
 
 ### Changed
 
+- The new window's command is now `boltty-gui`: the program, the package's app-menu entry and its crate
+  folder carry the new name. `boltty-gpui` stays installed as a link to it for a while, so agent hooks, launchers
+  and scripts that name it keep working. The old window keeps `boltty`.
 - Removed the start-up greeting, its Settings row and the theme colour it used. A config or theme file that
   still names them loads as before; the window says which settings it ignores.
 - Post-AI mode is now "AI features" on Settings > General: turning it off gives the plain terminal it gave. AI

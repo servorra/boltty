@@ -3,7 +3,7 @@
 
 Usage: gate_review.py [--app PATH] [--only R1|...|R8] [--fault NAME] [--keep]
 
-Windows: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
+Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
 side tabs harness (scripts/side-tabs/side_window.py) at scale 1, tools panel on. The corpus's proj/ (make_corpora.py)
 is copied to ~/HIH/proj. The agent is the fake ACP agent (scripts/agent-view/fake_acp_agent.py) started on the first
 pane by the owner API (agent_tool_set "Fake ACP", then agent_start with cwd ~/HIH/proj and the scenario), and given
@@ -93,7 +93,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS

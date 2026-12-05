@@ -12,7 +12,7 @@ with the number of panes squared. A pane on a tab that is not the active tab fet
 2 s while it changes (enough for the tab's unread mark), and at once when its tab becomes active; panes on the active
 tab fetch every change.
 
-The window: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with the
+The window: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with the
 control-faults feature), copied first into a folder of its own under the repository's tmp/ so a build of target/
 during the run cannot change what is tested. It runs in the side tabs harness (side_window.SideWindow: private Xvfb,
 scratch HOME and XDG folders, bash in ~/HIH) at scale 1, 1200 x 800, side tabs without grouping (tab_groups none, so every tab has its row), the
@@ -67,7 +67,7 @@ named agent-client (one per connection, where the waits run), and the busy tab's
                      before this limit was set: fixed 44 ticks for the rest (1302 for all 123 threads), fault 4425
                      (5653 for all), about 150 for each idle pane's thread; see W8_LIMIT_TICKS.
 
-Planted faults (a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT), each must make the run FAIL:
+Planted faults (a boltty-gui built with control-faults, BOLTTY_CONTROL_FAULT), each must make the run FAIL:
   session-wide-notice  puts the window's pane threads back on the session-wide form; W1 must FAIL. W3 is not covered
                        by any fault: the idle panes' extra requests cost the server little CPU, see W3_LIMIT_TICKS.
   hidden-panes-fetch   hidden panes fetch every change, as if shown; W5 must FAIL.
@@ -112,7 +112,7 @@ def arg(name: str, default: str | None = None) -> str | None:
 APP = Path(
     arg("--app")
     or os.environ.get("BOLTTY_GPUI_BIN")
-    or str(REPO / "target/release/boltty-gpui")
+    or str(REPO / "target/release/boltty-gui")
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -477,7 +477,7 @@ def main() -> int:
         )
     if not APP.exists():
         print(
-            f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gpui --features control-faults)"
+            f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gui --features control-faults)"
         )
         return 1
     pinned = Path(tempfile.mkdtemp(prefix="pane-changes-", dir=TMP))

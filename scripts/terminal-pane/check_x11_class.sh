@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts boltty-gpui on the X display in DISPLAY (no Wayland) and prints the xprop answer for its window's WM_CLASS.
+# Starts boltty-gui on the X display in DISPLAY (no Wayland) and prints the xprop answer for its window's WM_CLASS.
 # Usage: check_x11_class.sh BINARY RUNTIME_DIR HOME_DIR XDG_PARENT CONFIG_FILE
 # Prints xprop's line, or "WM_CLASS: no window within SECONDS s" and exits 1 when the window never shows. The caller
 # stops the session server the window started.

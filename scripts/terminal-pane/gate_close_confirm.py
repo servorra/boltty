@@ -5,7 +5,7 @@ are scripts/editor/gate_close_unsaved.py, and no window of this gate opens an ed
 
 Usage: gate_close_confirm.py [--app PATH] [--only Q1,Q2,...,D1,D2] [--fault NAME] [--keep]
 
-Windows: boltty-gpui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui, built with control-faults) in the
+Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
 side tabs harness (side_window.py) at scale 1, 2000 x 1000, tools panel off, one fresh window per part of a check,
 `ask_before_closing` and `close_without_asking` left at their defaults unless a check says otherwise. Commands reach
 a pane through the owner API's input. ~/stand holds copies of /usr/bin/sleep named less, man, more, top, htop, btop,
@@ -152,7 +152,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gpui"))
+    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = set((arg("--only") or "").split(",")) - {""}

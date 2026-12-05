@@ -25,7 +25,7 @@
 # then gate-window-chrome.sh, gate-floating.sh, gate-settings.sh and gate-agent-view.sh.
 #
 # --faults runs the gates good first, then every planted fault below on the check it is aimed at (hours; the older
-# gates are not run, each has its own --faults). The binary is BOLTTY_GPUI_BIN (else target/release/boltty-gpui, built
+# gates are not run, each has its own --faults). The binary is BOLTTY_GPUI_BIN (else target/release/boltty-gui, built
 # with control-faults), pinned for the run; the cargo-test gates build their own tests. Speed gates wait for a quiet
 # machine first (BOLTTY_QUIET_LOAD per CPU, at most BOLTTY_QUIET_WAIT_S). scripts/full-gate-lib.sh does the running.
 set -euo pipefail

@@ -8,7 +8,7 @@ the palette, Settings (Keys, and the Editor page's compose settings) and the doc
 
 Usage: gate_compose_key.py [--app PATH] [--fault compose-key-to-pane] [--keep]
 
-One boltty-gpui window (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui), copied first into a scratch
+One boltty-gui window (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui), copied first into a scratch
 folder so a build during the run cannot change what is tested, in the side tabs harness (side_window.SideWindow:
 private Xvfb, scratch HOME and XDG folders, bash in ~/HIH) at scale 1 with the default settings. The raw reader is a
 script this gate writes: it puts its terminal in raw mode, appends every chunk it reads to a log as hex and ends at
@@ -41,7 +41,7 @@ Shift+Enter, Ctrl+Enter and Ctrl+Shift+Enter each sent 0d, on both screens.
                       Indentation, Editing, Saving, Files, Language servers, Git, Compose); the rows
                       editor_git_marks and lsp_idle_stop_s are there.
 
-Planted fault (a boltty-gpui built with control-faults, BOLTTY_CONTROL_FAULT): compose-key-to-pane, the chord that
+Planted fault (a boltty-gui built with control-faults, BOLTTY_CONTROL_FAULT): compose-key-to-pane, the chord that
 opens and closes the box also reaches the pane's program. K1 and K2 must FAIL; K3 to K8 pass.
 
 Prints one "PASS Kn name" or "FAIL Kn name: why" line per check, "measured" lines with what was seen, then PASS
@@ -79,7 +79,7 @@ def arg(name: str, default: str | None = None) -> str | None:
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app") or os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gpui")).resolve()
+APP = Path(arg("--app") or os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gui")).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
 TMP = os.environ.get("BOLTTY_GATE_TMP") or os.environ.get("TMPDIR") or "/tmp"
@@ -439,7 +439,7 @@ def main() -> int:
         env = dict(os.environ, BOLTTY_GATE_LOCK_HELD="1")
         os.execvpe("flock", ["flock", GATE_LOCK, sys.executable, str(Path(__file__).resolve()), *ARGS], env)
     if not APP.exists():
-        print(f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gpui --features control-faults)")
+        print(f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gui --features control-faults)")
         return 1
     pinned = Path(tempfile.mkdtemp(prefix="ck-pin-"))
     try:

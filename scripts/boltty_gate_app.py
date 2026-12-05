@@ -1,6 +1,6 @@
 """Which Boltty the gate harnesses drive, and the environment every one of them must use.
 
-BOLTTY_BIN names another window binary (boltty-gpui) to drive instead of today's boltty from the build folder. That
+BOLTTY_BIN names another window binary (boltty-gui) to drive instead of today's boltty from the build folder. That
 binary is also its own session server (`--server --socket PATH`), as today's boltty is. A gate that leaves a check
 out for it says so in its output.
 
@@ -293,8 +293,8 @@ def isolated_env(base=None):
 
 
 def gpui_cell(family, size_pt, height_scale, scale=1.0):
-    """boltty-gpui's terminal cell in device px for a config's font, worked out from the font file (fc-match), never
-    from the binary: the width is the advance of 'm', not rounded (boltty-gpui places columns at its multiples), and
+    """boltty-gui's terminal cell in device px for a config's font, worked out from the font file (fc-match), never
+    from the binary: the width is the advance of 'm', not rounded (boltty-gui places columns at its multiples), and
     the height is the line height round(size x height_scale x scale), the size being points x 4/3 (the config's
     font_size_pt rule)."""
     import subprocess

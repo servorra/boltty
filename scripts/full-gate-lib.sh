@@ -11,7 +11,7 @@
 #   NO_ONLY  paths of gates without --only (a fault runs the whole gate; the named check must still fail)
 #   OLDER    older gate scripts that must still pass (not run with --faults)
 #
-# Binaries are pinned: BOLTTY_GPUI_BIN (else target/release/boltty-gpui) and every probe are copied into a private
+# Binaries are pinned: BOLTTY_GPUI_BIN (else target/release/boltty-gui) and every probe are copied into a private
 # folder first, so a build by someone else during the run changes nothing. Nothing is built here; a missing binary is a
 # FAIL naming the command that builds it. A gate that starts a window or a server runs under the gate lock
 # (BOLTTY_GATE_LOCK, else boltty-gate.lock in BOLTTY_GATE_TMP or TMPDIR), with no display or session bus of the
@@ -110,8 +110,8 @@ binary_of() {
 full_gate_main() {
   PIN_DIR=$(mktemp -d "$GATE_TMP/boltty-full-gate-pin.XXXXXX")
   trap 'rm -rf "$PIN_DIR"' EXIT
-  pin APP "${BOLTTY_GPUI_BIN:-target/release/boltty-gpui}" \
-    "cargo build -j 8 --release -p boltty-gpui --features control-faults"
+  pin APP "${BOLTTY_GPUI_BIN:-target/release/boltty-gui}" \
+    "cargo build -j 8 --release -p boltty-gui --features control-faults"
   declare -gA PROBES=()
   local entry step path binary speed spec env default
   for entry in "${GATES[@]}"; do
