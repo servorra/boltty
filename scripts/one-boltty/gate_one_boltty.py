@@ -214,6 +214,7 @@ FINAL_RETIRED: dict[str, str] = {
 FINAL_ADDED: dict[str, str] = {
     "help": "scripts/one-boltty/gate_help.py, --help and -h on every program and command, with its fault",
     "release-paths": "scripts/one-boltty/gate_release_paths.py, no build-machine path in the release binaries, with its faults",
+    "static": "scripts/one-boltty/gate_static.py, the static musl boltty-server and boltty-cli, with its faults",
 }
 UPGRADE_WORDS = ("boltty-gui", "boltty-gpui", "boltty-cli hook ask", "boltty-cli mcp")
 HELLO = '{"v":3,"id":"1","op":"hello"}\n'

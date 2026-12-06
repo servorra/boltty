@@ -63,6 +63,21 @@ machine without a desktop installs `boltty-server` and `boltty-cli`. `boltty-ser
 unit `boltty-server.service`, switched off (`systemctl --user enable --now boltty-server` turns it on; see
 [the session server](terminal.md#the-session-server)). `packaging/arch-git` does the same from a git checkout.
 
+## A static build for a server
+
+`boltty-server` and `boltty-cli` also build as static programs for x86_64 Linux (target `x86_64-unknown-linux-musl`),
+which need no shared library and run on any distribution, for example a VPS that has no Boltty package:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+scripts/build-programs.sh --release --static
+```
+
+The build needs `musl-gcc` (Arch: `musl`, Debian: `musl-tools`), or a C compiler for that target named by
+`CC_x86_64_unknown_linux_musl`. The two programs are in `target/x86_64-unknown-linux-musl/release/`. The window has no
+static build, since it needs the system's graphics libraries. Like every release build, the programs carry no path of
+the machine that built them.
+
 Commit `PKGBUILD` and `.SRCINFO` together. Publishing to the AUR is done by hand.
 `scripts/gate-p1-packages.sh` checks both packages in clean Debian, Ubuntu and Arch containers
 (`--arch`: the Arch package only), and `scripts/gate-linux-packaging.sh --arch` checks the

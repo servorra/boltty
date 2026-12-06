@@ -2,12 +2,13 @@
 """Gate for release binaries that carry no path of the machine they were built on.
 
 Usage: gate_release_paths.py --bin DIR [--tree DIR] [--home PATH] [--user NAME] [--also PREFIX ...]
-                             [--only RP1,RP2,RP3] [--fault NAME]
+                             [--programs NAME,...] [--only RP1,RP2,RP3] [--fault NAME]
 
 --bin is the folder holding the built boltty, boltty-cli and boltty-server, from a release build made on THIS machine
 (the paths looked for are this machine's). --tree is the source tree they were built from (default: this checkout; its
 build files are read by RP2). --home and --user default to the running user's. --also adds a path prefix to look
-for; the folders named by CARGO_HOME, CARGO_TARGET_DIR and TMPDIR are looked for too, when set.
+for; the folders named by CARGO_HOME, CARGO_TARGET_DIR and TMPDIR are looked for too, when set. --programs names
+the programs to scan when the folder holds fewer than the three (a static build holds two).
 
 A panic message, an assertion or a `file!()` carries the path of the source file it came from. Built as it is, a
 release binary names the builder's home folder (the cargo registry and git checkouts below it) and, for the
@@ -75,6 +76,7 @@ class Scan:
         self.user = args.user
         self.tree = args.tree
         self.fault = args.fault
+        self.programs = tuple(args.programs.split(",")) if args.programs else PROGRAMS
         self.needles = self.build_needles()
 
     def build_needles(self) -> list[tuple[str, bytes]]:
@@ -125,7 +127,7 @@ def string_around(data: bytes, needle: bytes, at: int | None = None) -> str:
 
 def rp1(scan: Scan) -> list[str]:
     wrong = []
-    for name in PROGRAMS:
+    for name in scan.programs:
         path = scan.args.bin / name
         if not path.is_file():
             wrong.append(f"{name}: not found in {scan.args.bin}")
@@ -176,7 +178,7 @@ def rp2(scan: Scan) -> list[str]:
 
 def rp3(scan: Scan) -> list[str]:
     wrong = []
-    for name in PROGRAMS:
+    for name in scan.programs:
         path = scan.args.bin / name
         if not path.is_file():
             wrong.append(f"{name}: not found")
@@ -186,7 +188,11 @@ def rp3(scan: Scan) -> list[str]:
             wrong.append(
                 f"{name}: not an ELF file of at least 1 MiB ({len(data)} bytes)"
             )
-    if (scan.args.bin / "boltty").is_file() and NEUTRAL not in scan.program("boltty"):
+    if (
+        "boltty" in scan.programs
+        and (scan.args.bin / "boltty").is_file()
+        and NEUTRAL not in scan.program("boltty")
+    ):
         wrong.append(
             f"boltty holds no {NEUTRAL.decode()}: the remap did not reach the registry crates"
         )
@@ -205,6 +211,7 @@ def main() -> int:
     parser.add_argument("--home", type=Path, default=Path.home())
     parser.add_argument("--user", default=getpass.getuser())
     parser.add_argument("--also", action="append", default=[])
+    parser.add_argument("--programs", default="")
     parser.add_argument("--only", default="")
     parser.add_argument("--fault", choices=sorted(FAULTS))
     args = parser.parse_args()

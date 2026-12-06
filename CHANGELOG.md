@@ -14,6 +14,10 @@
 
 ### Added
 
+- `scripts/build-programs.sh --release --static` builds `boltty-server` and `boltty-cli` as static programs for
+  x86_64 Linux (musl), with no shared library needed, for a VPS or any distribution; the bundled SQLite replaces the
+  system one in that build. `scripts/one-boltty/gate_static.py` checks them: no loader or library asked for, they run
+  (`--help`, `--stdio --lanes`, a server answering hello), no build-machine paths and no debug information.
 - In the side tabs, drag a tab's row to move it within its project, or a project's header to move the whole project.
   A line shows where it will land, a card with its name follows the pointer, and Esc cancels. A tab never leaves its
   project, Other stays last, and the order is the session server's, so every window shows it and it survives a

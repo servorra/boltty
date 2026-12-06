@@ -10,7 +10,8 @@
 # Before starting: the tree is the commit under test (git status clean; the older gates build `boltty` from it with
 # cargo, so the source must not change during the run), target/release holds the three programs and
 # boltty-agent-gate built from that commit (scripts/build-programs.sh --faults --release, then cargo build --release
-# -p boltty-server --bin boltty-agent-gate), and nothing else on the machine runs gates
+# -p boltty-server --bin boltty-agent-gate), target/x86_64-unknown-linux-musl/release holds the static boltty-server and
+# boltty-cli (scripts/build-programs.sh --release --static), and nothing else on the machine runs gates
 # or builds (the speed checks wait for a quiet machine). The run takes the whole machine for most of a day.
 #
 # Steps run in the order of STEPS below. Kinds:
@@ -36,7 +37,7 @@ fi
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$REPO/target}
 TMP=${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}
 GATE_LOCK=${BOLTTY_GATE_LOCK:-$TMP/boltty-gate.lock}
-mkdir -p "$RUN_DIR/bin" "$RUN_DIR/logs" "$RUN_DIR/state"
+mkdir -p "$RUN_DIR/bin" "$RUN_DIR/static" "$RUN_DIR/logs" "$RUN_DIR/state"
 SUMMARY=$RUN_DIR/summary.txt
 
 # ---------------------------------------------------------------- the pinned build
@@ -49,6 +50,13 @@ pin() {
     fi
 }
 for binary in boltty boltty-server boltty-cli boltty-agent-gate; do pin "$binary"; done
+for binary in boltty-server boltty-cli; do
+    if [[ ! -x $RUN_DIR/static/$binary ]]; then
+        musl_binary=$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/$binary
+        [[ -x $musl_binary ]] || { echo "FAIL: $musl_binary is missing" >&2; exit 1; }
+        cp "$musl_binary" "$RUN_DIR/static/$binary"
+    fi
+done
 export BOLTTY_BIN=$RUN_DIR/bin/boltty
 export BOLTTY_AGENT_GATE=$RUN_DIR/bin/boltty-agent-gate
 if [[ ! -f $RUN_DIR/start.txt ]]; then
@@ -57,6 +65,9 @@ if [[ ! -f $RUN_DIR/start.txt ]]; then
         echo "HEAD $(git rev-parse HEAD)"
         for binary in boltty boltty-server boltty-cli boltty-agent-gate; do
             echo "$binary $(sha256sum "$RUN_DIR/bin/$binary" | cut -d' ' -f1)"
+        done
+        for binary in boltty-server boltty-cli; do
+            echo "static $binary $(sha256sum "$RUN_DIR/static/$binary" | cut -d' ' -f1)"
         done
         echo "git status:"
         git status --short
@@ -100,6 +111,8 @@ STEPS=(
     "help|prove|scripts/one-boltty/gate_help.py --bin $RUN_DIR/bin|~1"
     # The release binaries carry no path of the build machine: the good run, then each planted fault.
     "release-paths|prove|scripts/one-boltty/gate_release_paths.py --bin $RUN_DIR/bin|~1"
+    # The static boltty-server and boltty-cli (musl): no loader, no shared library, run, no paths, no debug info.
+    "static|prove|scripts/one-boltty/gate_static.py --bin $RUN_DIR/static|~1"
 )
 
 # The planted faults of the "prove" gates, fault -> the checks that must be among its FAIL lines (a fault with none

@@ -2,11 +2,39 @@
 # Builds Boltty's three programs: the window (boltty), then boltty-cli and boltty-server in a cargo run of their own
 # (built in one run with the window they would link its graphics libraries). Both runs take the build lock.
 #
-# Usage: scripts/build-programs.sh [--faults] [CARGO_ARG...]
+# Usage: scripts/build-programs.sh [--faults] [--static] [CARGO_ARG...]  (the two options may stand anywhere)
 #   --faults  with the control-faults feature, which behaves as a release build until a gate plants a fault
+#   --static  only boltty-server and boltty-cli, for x86_64-unknown-linux-musl: statically linked, with no shared
+#             library needed, for a VPS or any Linux (the window needs the system's graphics libraries, so it has no
+#             static build). Needs `rustup target add x86_64-unknown-linux-musl` and a C compiler for that target:
+#             musl-gcc (Arch: musl, Debian: musl-tools) or the one CC_x86_64_unknown_linux_musl names. The programs
+#             are in target/x86_64-unknown-linux-musl/ (below CARGO_TARGET_DIR when it is set).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 lock=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
+faults=false
+static=false
+cargo_args=()
+for arg in "$@"; do
+    case $arg in
+        --faults) faults=true ;;
+        --static) static=true ;;
+        *) cargo_args+=("$arg") ;;
+    esac
+done
+set -- "${cargo_args[@]}"
+musl=x86_64-unknown-linux-musl
+if $static; then
+    if [[ -z ${CC_x86_64_unknown_linux_musl:-} ]]; then
+        if ! command -v musl-gcc > /dev/null; then
+            echo "build-programs.sh: --static needs a C compiler for $musl: install musl (musl-gcc) or set" \
+                "CC_x86_64_unknown_linux_musl" >&2
+            exit 1
+        fi
+        export CC_x86_64_unknown_linux_musl=musl-gcc
+    fi
+    set -- --target "$musl" "$@"
+fi
 # A release build writes the paths of the machine it was built on into its panic and assertion messages: the registry
 # crates and git checkouts below the cargo home, the source folder, and a cargo target folder outside it. Mapping them
 # to /cargo, /boltty and /target lets a release binary be published. Rust code takes rustc's flag; the C and C++ code
@@ -25,10 +53,11 @@ if [[ " $* " == *" --release "* ]]; then
 fi
 window=()
 others=()
-if [[ ${1:-} == --faults ]]; then
-    shift
+if $faults; then
     window=(--features boltty/control-faults)
     others=(--features "boltty-cli/control-faults,boltty-server/control-faults")
 fi
-flock "$lock" cargo build -j 8 -p boltty "${window[@]}" "$@"
+if ! $static; then
+    flock "$lock" cargo build -j 8 -p boltty "${window[@]}" "$@"
+fi
 flock "$lock" cargo build -j 8 -p boltty-cli --bin boltty-cli -p boltty-server --bin boltty-server "${others[@]}" "$@"
