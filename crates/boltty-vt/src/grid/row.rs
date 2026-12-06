@@ -1,3 +1,4 @@
+// Modified by the Boltty project; see FORK.md in this crate.
 //! Defines the Row type which makes up lines in the grid.
 
 use std::cmp::{max, min};
@@ -15,7 +16,7 @@ use crate::term::cell::ResetDiscriminant;
 #[derive(Default, Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Row<T> {
-    inner: Vec<T>,
+    pub(crate) inner: Vec<T>,
 
     /// Maximum number of occupied entries.
     ///

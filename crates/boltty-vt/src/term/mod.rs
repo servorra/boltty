@@ -30,6 +30,7 @@ use crate::vte::ansi::{
 pub mod cell;
 pub mod color;
 pub mod search;
+mod snapshot;
 
 /// Minimum number of columns.
 ///

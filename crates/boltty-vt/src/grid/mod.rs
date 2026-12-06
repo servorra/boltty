@@ -14,6 +14,7 @@ use crate::vte::ansi::{CharsetIndex, StandardCharset};
 pub mod resize;
 mod row;
 mod storage;
+pub(crate) mod snapshot;
 #[cfg(test)]
 mod tests;
 

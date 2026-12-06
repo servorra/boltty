@@ -1,3 +1,4 @@
+// Modified by the Boltty project; see FORK.md in this crate.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -123,9 +124,9 @@ impl ResetDiscriminant<Color> for Cell {
 #[derive(Default, Debug, Clone, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct CellExtra {
-    zerowidth: Vec<char>,
-    underline_color: Option<Color>,
-    hyperlink: Option<Hyperlink>,
+    pub(crate) zerowidth: Vec<char>,
+    pub(crate) underline_color: Option<Color>,
+    pub(crate) hyperlink: Option<Hyperlink>,
 }
 
 /// Content and attributes of a single cell in the terminal grid.

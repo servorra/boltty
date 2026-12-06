@@ -14,6 +14,8 @@ pub enum Error {
     TooManyPatterns,
     UnsafeMarker,
     Finished,
+    /// A saved stream state that does not fit this masker (see [`Masker::resume`]).
+    StreamState,
 }
 
 impl fmt::Display for Error {
@@ -25,6 +27,7 @@ impl fmt::Display for Error {
             Self::TooManyPatterns => "too many masking literals",
             Self::UnsafeMarker => "unsafe masking marker",
             Self::Finished => "masking stream already finished",
+            Self::StreamState => "masking stream state does not fit this masker",
         })
     }
 }
@@ -197,6 +200,50 @@ impl Builtin {
                 self.alphabet.contains(byte)
             }
         })
+    }
+}
+
+/// The format of [`StreamState`]: version, three flags, the tail's kind and two numbers, then the held bytes.
+const STATE_VERSION: u8 = 1;
+const STATE_HEADER: usize = 21;
+/// The longest body a built-in trigger counts down (AWS keys).
+const MAX_BODY: u64 = 16;
+
+fn alphabet_code(alphabet: Alphabet) -> u64 {
+    match alphabet {
+        Alphabet::Token => 0,
+        Alphabet::Bearer => 1,
+        Alphabet::Aws => 2,
+    }
+}
+
+fn alphabet_from_code(code: u64) -> Result<Alphabet, Error> {
+    match code {
+        0 => Ok(Alphabet::Token),
+        1 => Ok(Alphabet::Bearer),
+        2 => Ok(Alphabet::Aws),
+        _ => Err(Error::StreamState),
+    }
+}
+
+/// The built-in whose private-key tail ends with `end`.
+fn private_index(end: &'static [u8]) -> usize {
+    BUILTINS
+        .iter()
+        .position(|builtin| matches!(builtin.tail, Tail::Private { end: other, .. } if other == end))
+        .unwrap_or(usize::MAX)
+}
+
+/// A stream's undecided part, from [`Masker::stream_state`]. It may hold the beginning of a secret: it is wiped
+/// when dropped and has no Debug output. Keep it in memory only.
+pub struct StreamState {
+    bytes: Secret,
+}
+
+impl StreamState {
+    /// The encoded state, for [`Masker::resume`].
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.bytes()
     }
 }
 
@@ -382,6 +429,76 @@ impl Masker {
         Ok(output)
     }
 
+    /// The undecided part of this stream: the withheld bytes, the open tail of a recognized secret and whether
+    /// the stream ended. With [`Masker::resume`] a masker built the same way in another process goes on exactly
+    /// where this one stopped. The withheld bytes may begin a secret, so the state is kept in wiped storage.
+    pub fn stream_state(&self) -> StreamState {
+        let (tag, a, b) = match self.tail {
+            Tail::None => (0u8, 0u64, 0u64),
+            Tail::Run(alphabet) => (1, alphabet_code(alphabet), 0),
+            Tail::AwsBody(remaining) => (2, remaining as u64, 0),
+            Tail::Private { end, position } => (3, private_index(end) as u64, position as u64),
+        };
+        let mut bytes = Secret::zeroed(STATE_HEADER + self.held);
+        let out = bytes.bytes_mut();
+        out[0] = STATE_VERSION;
+        out[1] = u8::from(self.fixed_width);
+        out[2] = u8::from(self.display_headers);
+        out[3] = u8::from(self.finished);
+        out[4] = tag;
+        out[5..13].copy_from_slice(&a.to_le_bytes());
+        out[13..21].copy_from_slice(&b.to_le_bytes());
+        out[STATE_HEADER..].copy_from_slice(&self.hold.bytes()[..self.held]);
+        StreamState { bytes }
+    }
+
+    /// Takes over a stream saved with [`Masker::stream_state`]. Only a fresh masker of the same kind (labels or
+    /// stars) takes a state, and only one whose withheld bytes fit its hold buffer; anything else is
+    /// [`Error::StreamState`] and leaves this masker unchanged.
+    pub fn resume(&mut self, state: &[u8]) -> Result<(), Error> {
+        let fresh = self.held == 0 && matches!(self.tail, Tail::None) && !self.finished;
+        if !fresh || state.len() < STATE_HEADER || state[0] != STATE_VERSION {
+            return Err(Error::StreamState);
+        }
+        let flag = |byte: u8| match byte {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Error::StreamState),
+        };
+        if flag(state[1])? != self.fixed_width || flag(state[2])? != self.display_headers {
+            return Err(Error::StreamState);
+        }
+        let finished = flag(state[3])?;
+        let word = |at: usize| {
+            let mut buf = [0; 8];
+            buf.copy_from_slice(&state[at..at + 8]);
+            u64::from_le_bytes(buf)
+        };
+        let (a, b) = (word(5), word(13));
+        let tail = match state[4] {
+            0 => Tail::None,
+            1 => Tail::Run(alphabet_from_code(a)?),
+            2 if a > 0 && a <= MAX_BODY => Tail::AwsBody(a as usize),
+            3 => match BUILTINS.get(usize::try_from(a).map_err(|_| Error::StreamState)?).map(|b| b.tail) {
+                Some(Tail::Private { end, .. }) if b < end.len() as u64 => {
+                    Tail::Private { end, position: b as usize }
+                },
+                _ => return Err(Error::StreamState),
+            },
+            _ => return Err(Error::StreamState),
+        };
+        let held = &state[STATE_HEADER..];
+        // drain() always leaves fewer bytes than the buffer holds.
+        if held.len() >= self.hold.bytes().len() {
+            return Err(Error::StreamState);
+        }
+        self.hold.bytes_mut()[..held.len()].copy_from_slice(held);
+        self.held = held.len();
+        self.tail = tail;
+        self.finished = finished;
+        Ok(())
+    }
+
     /// End the stream, flushing nonmatches and suppressing recognized secret tails.
     /// Calling finish or push again returns a static Finished error.
     pub fn finish(&mut self) -> Result<Vec<u8>, Error> {
@@ -548,4 +665,70 @@ fn public_fallback(end: &[u8], position: usize) -> usize {
         .rev()
         .find(|&length| end[..length] == end[position - length..position])
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENV: &[(&str, &str)] = &[("DEPLOY_TOKEN", "abcdefghijklmnop0123")];
+
+    /// A masker constructor: labels or stars.
+    type Make = fn(&[(&str, &str)], &[(&str, &str)]) -> Result<Masker, Error>;
+
+    /// A configured literal, two built-in tokens with runs after them, an AWS key, a bearer header and a private
+    /// key block: every kind of tail and held prefix the masker keeps between pushes.
+    fn stream() -> Vec<u8> {
+        let mut out = b"start abcdefghijklmnop0123 then ghp_abcdefghijklmnopq-rest ".to_vec();
+        out.extend_from_slice(b"AKIAABCDEFGHIJKLMNOP and Authorization: bearer abc.def~ghi ");
+        out.extend_from_slice(concat!("-----BEGIN ", "PRIVATE KEY-----\nMIIBody\n-----END ", "PRIVATE KEY-----").as_bytes());
+        out.extend_from_slice(b" end sk-");
+        out
+    }
+
+    fn whole(make: Make) -> Vec<u8> {
+        let mut masker = make(ENV, &[]).unwrap();
+        let mut out = masker.push(&stream()).unwrap();
+        out.extend(masker.finish().unwrap());
+        out
+    }
+
+    #[test]
+    fn resumed_stream_masks_exactly_like_one_stream() {
+        for make in [Masker::new as Make, Masker::new_fixed_width as Make] {
+            let expected = whole(make);
+            let input = stream();
+            for cut in 0..=input.len() {
+                let mut before = make(ENV, &[]).unwrap();
+                let mut out = before.push(&input[..cut]).unwrap();
+                let state = before.stream_state();
+                let mut after = make(ENV, &[]).unwrap();
+                after.resume(state.as_bytes()).unwrap();
+                out.extend(after.push(&input[cut..]).unwrap());
+                out.extend(after.finish().unwrap());
+                assert_eq!(out, expected, "cut at byte {cut}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_state_that_does_not_fit_is_refused() {
+        let mut labels = Masker::new(ENV, &[]).unwrap();
+        labels.push(b"ghp_abcdefghijklmnop").unwrap();
+        let state = labels.stream_state();
+        // Another kind of masker, a masker already in use, and damaged states.
+        assert_eq!(Masker::new_fixed_width(ENV, &[]).unwrap().resume(state.as_bytes()), Err(Error::StreamState));
+        let mut used = Masker::new(ENV, &[]).unwrap();
+        used.push(b"ghp_").unwrap();
+        assert_eq!(used.resume(state.as_bytes()), Err(Error::StreamState));
+        for len in 0..STATE_HEADER {
+            assert_eq!(Masker::new(ENV, &[]).unwrap().resume(&state.as_bytes()[..len]), Err(Error::StreamState));
+        }
+        let mut bad = state.as_bytes().to_vec();
+        bad[4] = 9;
+        assert_eq!(Masker::new(ENV, &[]).unwrap().resume(&bad), Err(Error::StreamState));
+        let mut long = state.as_bytes()[..STATE_HEADER].to_vec();
+        long.extend(std::iter::repeat_n(b'x', 4096));
+        assert_eq!(Masker::new(ENV, &[]).unwrap().resume(&long), Err(Error::StreamState));
+    }
 }

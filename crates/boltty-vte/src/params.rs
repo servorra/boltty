@@ -1,3 +1,4 @@
+// Modified by the Boltty project; see FORK.md in this crate.
 //! Fixed size parameters list with optional subparameters.
 
 use core::fmt::{self, Debug, Formatter};
@@ -73,6 +74,43 @@ impl Params {
         self.params[self.len] = item;
         self.current_subparams += 1;
         self.len += 1;
+    }
+
+    /// Writes the parameters collected so far, for [`crate::Parser::save`].
+    #[cfg(feature = "std")]
+    pub(crate) fn save(&self, w: &mut crate::snapshot::Writer) {
+        let Params { subparams, params, current_subparams, len } = self;
+        w.usize(*len);
+        w.u8(*current_subparams);
+        for index in 0..*len {
+            w.u16(params[index]);
+            w.u8(subparams[index]);
+        }
+    }
+
+    /// Reads what [`Params::save`] wrote. The subparameter counts are walked once, so the iterator can neither
+    /// loop on a zero count nor run past the end.
+    #[cfg(feature = "std")]
+    pub(crate) fn restore(r: &mut crate::snapshot::Reader<'_>) -> crate::snapshot::Result<Self> {
+        let len = r.usize_max(MAX_PARAMS, "the parameter count")?;
+        let current_subparams = r.u8()?;
+        let mut out = Params { current_subparams, len, ..Params::default() };
+        for index in 0..len {
+            out.params[index] = r.u16()?;
+            out.subparams[index] = r.u8()?;
+        }
+        if usize::from(current_subparams) > len {
+            return Err(crate::snapshot::error("more subparameters than parameters"));
+        }
+        let mut index = 0;
+        while index < len {
+            let group = usize::from(out.subparams[index]);
+            if group == 0 || group > len - index {
+                return Err(crate::snapshot::error("parameter groups do not add up"));
+            }
+            index += group;
+        }
+        Ok(out)
     }
 }
 

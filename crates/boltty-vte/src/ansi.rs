@@ -419,6 +419,39 @@ impl<T: Timeout> Processor<T> {
     }
 }
 
+#[cfg(feature = "std")]
+impl Processor<StdSyncHandler> {
+    /// Writes the processor's whole state: the parser, the character a repeat (REP) would copy, and a
+    /// synchronized update in progress with its bytes and the time left before it times out.
+    pub fn save(&self, w: &mut crate::snapshot::Writer) {
+        let Processor { state: ProcessorState { preceding_char, sync_state: SyncState { timeout, buffer } }, parser } =
+            self;
+        parser.save(w);
+        w.option(*preceding_char, crate::snapshot::Writer::char);
+        w.bytes(buffer);
+        let StdSyncHandler { timeout } = timeout;
+        let left = timeout.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        w.option(left, |w, left| w.u64(u64::try_from(left.as_millis()).unwrap_or(u64::MAX)));
+    }
+
+    /// Reads what [`Processor::save`] wrote. A synchronized update's deadline is set again from the time that
+    /// was left, so it times out as it would have in the process that saved it.
+    pub fn restore(r: &mut crate::snapshot::Reader<'_>) -> crate::snapshot::Result<Self> {
+        let parser = crate::Parser::restore(r)?;
+        let preceding_char = r.option(crate::snapshot::Reader::char)?;
+        let synced = r.bytes()?;
+        if synced.len() >= SYNC_BUFFER_SIZE {
+            return Err(crate::snapshot::error("the synchronized update buffer is over its limit"));
+        }
+        let mut buffer = Vec::with_capacity(SYNC_BUFFER_SIZE);
+        buffer.extend_from_slice(synced);
+        let left = r.option(crate::snapshot::Reader::u64)?;
+        let millis = left.map(|left| left.min(SYNC_UPDATE_TIMEOUT.as_millis() as u64));
+        let timeout = StdSyncHandler { timeout: millis.map(|ms| Instant::now() + Duration::from_millis(ms)) };
+        Ok(Processor { state: ProcessorState { preceding_char, sync_state: SyncState { timeout, buffer } }, parser })
+    }
+}
+
 /// Helper type that implements `crate::Perform`.
 ///
 /// Processor creates a Performer when running advance and passes the Performer
@@ -2019,6 +2052,54 @@ pub mod C0 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records what reaches the screen, for the save and restore tests.
+    #[derive(Default)]
+    struct Printed(String);
+
+    impl Handler for Printed {
+        fn input(&mut self, c: char) {
+            self.0.push(c);
+        }
+
+        fn linefeed(&mut self) {
+            self.0.push('\n');
+        }
+    }
+
+    fn handed_over(processor: &Processor) -> Processor {
+        let mut w = crate::snapshot::Writer::new();
+        processor.save(&mut w);
+        let bytes = w.into_bytes();
+        let mut r = crate::snapshot::Reader::new(&bytes);
+        let restored = Processor::restore(&mut r).unwrap();
+        r.finish().unwrap();
+        restored
+    }
+
+    #[test]
+    fn saved_processor_keeps_repeat_and_sync_update() {
+        // The character REP repeats comes from before the handover.
+        let mut processor = Processor::new();
+        let mut printed = Printed::default();
+        processor.advance(&mut printed, b"x");
+        let mut processor = handed_over(&processor);
+        processor.advance(&mut printed, b"\x1b[3b");
+        assert_eq!(printed.0, "xxxx");
+
+        // A synchronized update in progress keeps its bytes and its deadline, and ends as one.
+        let mut processor = Processor::new();
+        let mut printed = Printed::default();
+        processor.advance(&mut printed, b"\x1b[?2026hab");
+        assert_eq!((printed.0.as_str(), processor.sync_bytes_count()), ("", 2));
+        let mut processor = handed_over(&processor);
+        assert_eq!(processor.sync_bytes_count(), 2);
+        let deadline = processor.sync_timeout().sync_timeout().expect("the update is still pending");
+        assert!(deadline <= Instant::now() + SYNC_UPDATE_TIMEOUT);
+        processor.advance(&mut printed, b"c\x1b[?2026l");
+        assert_eq!(printed.0, "abc");
+        assert_eq!(processor.sync_timeout().sync_timeout(), None);
+    }
 
     #[derive(Default)]
     pub struct TestSyncHandler {

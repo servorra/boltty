@@ -38,6 +38,9 @@ use arrayvec::ArrayVec;
 
 mod params;
 
+#[cfg(feature = "std")]
+pub mod snapshot;
+
 #[cfg(feature = "ansi")]
 pub mod ansi;
 pub use params::{Params, ParamsIter};
@@ -85,6 +88,94 @@ impl Parser {
     /// Create a new Parser
     pub fn new() -> Parser {
         Default::default()
+    }
+
+    /// Writes the parser's whole state, including a sequence or UTF-8 character cut off between two reads, so
+    /// [`Parser::restore`] in another process goes on exactly where this one stopped.
+    #[cfg(feature = "std")]
+    pub fn save(&self, w: &mut snapshot::Writer) {
+        let Parser {
+            state,
+            intermediates,
+            intermediate_idx,
+            params,
+            param,
+            osc_raw,
+            osc_params,
+            osc_num_params,
+            osc_bytes,
+            osc_overflow,
+            osc_escape,
+            apc_raw,
+            apc_overflow,
+            ignoring,
+            partial_utf8,
+            partial_utf8_len,
+        } = self;
+        w.u8(state.code());
+        w.bytes(&intermediates[..*intermediate_idx]);
+        params.save(w);
+        w.u16(*param);
+        w.bytes(osc_raw);
+        w.seq(osc_params[..*osc_num_params].iter(), |w, (start, end)| {
+            w.usize(*start);
+            w.usize(*end);
+        });
+        w.usize(*osc_bytes);
+        w.bool(*osc_overflow);
+        w.bool(*osc_escape);
+        w.bytes(apc_raw);
+        w.bool(*apc_overflow);
+        w.bool(*ignoring);
+        w.bytes(&partial_utf8[..*partial_utf8_len]);
+    }
+
+    /// Reads what [`Parser::save`] wrote, refusing values the parser could never have reached itself.
+    #[cfg(feature = "std")]
+    pub fn restore(r: &mut snapshot::Reader<'_>) -> snapshot::Result<Parser> {
+        let mut parser = Parser::new();
+        parser.state = State::from_code(r.u8()?)?;
+        let intermediates = r.bytes()?;
+        if intermediates.len() > MAX_INTERMEDIATES {
+            return Err(snapshot::error("too many intermediates"));
+        }
+        parser.intermediates[..intermediates.len()].copy_from_slice(intermediates);
+        parser.intermediate_idx = intermediates.len();
+        parser.params = Params::restore(r)?;
+        parser.param = r.u16()?;
+        let osc_raw = r.bytes()?;
+        if osc_raw.len() > MAX_OSC_STD {
+            return Err(snapshot::error("the OSC buffer is over its limit"));
+        }
+        parser.osc_raw = osc_raw.to_vec();
+        let osc_params = r.seq(16, |r| Ok((r.usize()?, r.usize()?)))?;
+        if osc_params.len() > MAX_OSC_PARAMS {
+            return Err(snapshot::error("too many OSC parameters"));
+        }
+        for (index, (start, end)) in osc_params.iter().copied().enumerate() {
+            if start > end || end > parser.osc_raw.len() {
+                return Err(snapshot::error("an OSC parameter lies outside its buffer"));
+            }
+            parser.osc_params[index] = (start, end);
+        }
+        parser.osc_num_params = osc_params.len();
+        parser.osc_bytes = r.usize_max(MAX_OSC_STD, "the OSC byte count")?;
+        parser.osc_overflow = r.bool()?;
+        parser.osc_escape = r.bool()?;
+        let apc_raw = r.bytes()?;
+        if apc_raw.len() > MAX_APC_RAW {
+            return Err(snapshot::error("the APC buffer is over its limit"));
+        }
+        parser.apc_raw = apc_raw.to_vec();
+        parser.apc_overflow = r.bool()?;
+        parser.ignoring = r.bool()?;
+        let partial = r.bytes()?;
+        if partial.len() >= parser.partial_utf8.len() {
+            return Err(snapshot::error("too many bytes of a partial character"));
+        }
+        parser.partial_utf8[..partial.len()].copy_from_slice(partial);
+        parser.partial_utf8_len = partial.len();
+        Ok(parser)
     }
 }
 
@@ -825,6 +916,54 @@ enum State {
     Ground,
 }
 
+#[cfg(feature = "std")]
+impl State {
+    /// The state's number in saved state. Numbers are never reused: a new state takes the next free one. The
+    /// match is exhaustive, so a new state cannot be added without one.
+    fn code(self) -> u8 {
+        match self {
+            State::CsiEntry => 0,
+            State::CsiIgnore => 1,
+            State::CsiIntermediate => 2,
+            State::CsiParam => 3,
+            State::DcsEntry => 4,
+            State::DcsIgnore => 5,
+            State::DcsIntermediate => 6,
+            State::DcsParam => 7,
+            State::DcsPassthrough => 8,
+            State::Escape => 9,
+            State::EscapeIntermediate => 10,
+            State::OscString => 11,
+            State::SosPmApcString => 12,
+            State::ApcString => 13,
+            State::ApcEscape => 14,
+            State::Ground => 15,
+        }
+    }
+
+    fn from_code(code: u8) -> snapshot::Result<State> {
+        Ok(match code {
+            0 => State::CsiEntry,
+            1 => State::CsiIgnore,
+            2 => State::CsiIntermediate,
+            3 => State::CsiParam,
+            4 => State::DcsEntry,
+            5 => State::DcsIgnore,
+            6 => State::DcsIntermediate,
+            7 => State::DcsParam,
+            8 => State::DcsPassthrough,
+            9 => State::Escape,
+            10 => State::EscapeIntermediate,
+            11 => State::OscString,
+            12 => State::SosPmApcString,
+            13 => State::ApcString,
+            14 => State::ApcEscape,
+            15 => State::Ground,
+            _ => return Err(snapshot::error(format!("{code} is not a parser state"))),
+        })
+    }
+}
+
 /// Performs actions requested by the Parser
 ///
 /// Actions in this case mean, for example, handling a CSI escape sequence
@@ -941,9 +1080,14 @@ mod tests {
         Print(char),
         Execute(u8),
         DcsUnhook,
+        Apc(Vec<u8>),
     }
 
     impl Perform for Dispatcher {
+        fn apc_dispatch(&mut self, bytes: &[u8]) {
+            self.dispatched.push(Sequence::Apc(bytes.to_vec()));
+        }
+
         fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
             let params = params.iter().map(|p| p.to_vec()).collect();
             self.dispatched.push(Sequence::Osc(params, bell_terminated));
@@ -980,6 +1124,55 @@ mod tests {
 
         fn execute(&mut self, byte: u8) {
             self.dispatched.push(Sequence::Execute(byte));
+        }
+    }
+
+    /// Every kind of sequence the parser keeps state for between reads: CSI with subparameters and
+    /// intermediates, OSC with several parameters, DCS passthrough, APC, ESC with an intermediate, and UTF-8
+    /// characters of two, three and four bytes.
+    const HANDOVER_STREAM: &[u8] = "a\x1b[38:2:255:0:0;1mé\x1b[?1049h\x1b]8;id=x;file:///tmp\x07\
+        €\x1bP1$qm\x1b\\\x1b_Gf=24;AAAA\x1b\\\x1b(0q\x1b(B😀\x1b[2 qz"
+        .as_bytes();
+
+    #[test]
+    fn saved_parser_goes_on_where_it_stopped() {
+        let mut whole = Dispatcher::default();
+        Parser::new().advance(&mut whole, HANDOVER_STREAM);
+        assert!(whole.dispatched.iter().any(|s| matches!(s, Sequence::Apc(_))));
+
+        // Cut the stream at every byte, so the save happens inside every kind of sequence and character.
+        for cut in 0..=HANDOVER_STREAM.len() {
+            let mut split = Dispatcher::default();
+            let mut before = Parser::new();
+            before.advance(&mut split, &HANDOVER_STREAM[..cut]);
+            let mut w = snapshot::Writer::new();
+            before.save(&mut w);
+            let bytes = w.into_bytes();
+            let mut r = snapshot::Reader::new(&bytes);
+            let mut after = Parser::restore(&mut r).unwrap();
+            r.finish().unwrap();
+            after.advance(&mut split, &HANDOVER_STREAM[cut..]);
+            assert_eq!(split.dispatched, whole.dispatched, "cut at byte {cut}");
+        }
+    }
+
+    #[test]
+    fn damaged_parser_state_is_refused() {
+        let mut parser = Parser::new();
+        parser.advance(&mut Dispatcher::default(), b"\x1b]0;title");
+        let mut w = snapshot::Writer::new();
+        parser.save(&mut w);
+        let good = w.into_bytes();
+
+        let mut bad_state = good.clone();
+        bad_state[0] = 200;
+        assert_eq!(
+            Parser::restore(&mut snapshot::Reader::new(&bad_state)).err(),
+            Some(snapshot::error("200 is not a parser state"))
+        );
+        // Every shorter input is an error, never a panic.
+        for len in 0..good.len() {
+            assert!(Parser::restore(&mut snapshot::Reader::new(&good[..len])).is_err(), "length {len}");
         }
     }
 

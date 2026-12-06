@@ -22,6 +22,17 @@ Licensed under Apache-2.0 (LICENSE-APACHE). Upstream's CHANGELOG.md is kept as i
   reverse/partial-region scrolling and reset invalidate row anchors. Grid bytes and VT
   behaviour are unchanged. The app invalidates anchors on resize instead of guessing reflow.
 
+- `src/term/snapshot.rs`, `src/grid/snapshot.rs` (new): `Term::save` and `Term::restore` write and read a whole
+  terminal (both screens with history and cursors, modes, charsets, tab stops, scroll region, changed colours,
+  cursor style, titles, keyboard mode stacks) in boltty-vte's snapshot format, so Boltty's session server can hand
+  its terminals to a newer build of itself. Each struct is destructured without `..`, so a new field does not
+  compile until it is saved. Selection and damage are not saved (a restored terminal starts fully damaged).
+  Restore checks every size and position. `grid/storage.rs` and `grid/row.rs` fields and `CellExtra`'s fields are
+  `pub(crate)` for this.
+- `src/tty/unix.rs`: `tty::adopt` builds a `Pty` from a kept master fd and the pid of a program this process
+  already parents (started before an `exec` of a newer build); its exit is read with `waitpid`. `Pty::pid` gives
+  the pid either way; `Pty::child` returns `None` for an adopted program.
+
 ## Upstream fixes
 
 Check Alacritty's releases every release or two and port relevant fixes here, noting each one in this file.

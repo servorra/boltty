@@ -946,7 +946,7 @@ pub(crate) fn spawn(
     let (mut wake_reader,wake)=UnixStream::pair()?;
     wake_reader.set_nonblocking(true)?;wake.set_nonblocking(true)?;
     let mut pty = tty::new(&options, size(rows, cols), 0)?;
-    let pid = pty.child().id() as i32;
+    let pid = pty.pid() as i32;
     // pidfd wakes on child exit even when a descendant still holds the slave.
     // Older kernels retain a one-second child-status deadline, not a busy loop.
     let child_fd=unsafe{libc::syscall(libc::SYS_pidfd_open,pid,0)};

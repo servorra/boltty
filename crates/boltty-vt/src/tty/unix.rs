@@ -9,10 +9,10 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 #[cfg(target_os = "macos")]
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::sync::Arc;
 use std::{env, ptr};
 
@@ -101,20 +101,91 @@ fn get_pw_entry(buf: &mut [i8; 1024]) -> Result<Passwd<'_>> {
 }
 
 pub struct Pty {
-    child: Child,
+    child: PtyChild,
     file: File,
     signals: UnixStream,
     sig_id: SigId,
 }
 
+/// The program on the terminal's other side: one this process started, or one it took over from an earlier
+/// build of itself, which started it in the same process before an `exec` (see [`adopt`]).
+enum PtyChild {
+    Spawned(Child),
+    Adopted(u32),
+}
+
+impl PtyChild {
+    fn id(&self) -> u32 {
+        match self {
+            PtyChild::Spawned(child) => child.id(),
+            PtyChild::Adopted(pid) => *pid,
+        }
+    }
+
+    fn try_wait(&mut self) -> Result<Option<ExitStatus>> {
+        match self {
+            PtyChild::Spawned(child) => child.try_wait(),
+            PtyChild::Adopted(pid) => {
+                let mut raw = 0;
+                match unsafe { libc::waitpid(*pid as i32, &mut raw, libc::WNOHANG) } {
+                    0 => Ok(None),
+                    got if got < 0 => Err(Error::last_os_error()),
+                    _ => Ok(Some(ExitStatus::from_raw(raw))),
+                }
+            },
+        }
+    }
+
+    fn wait(&mut self) {
+        match self {
+            PtyChild::Spawned(child) => {
+                let _ = child.wait();
+            },
+            PtyChild::Adopted(pid) => {
+                let mut raw = 0;
+                unsafe { libc::waitpid(*pid as i32, &mut raw, 0) };
+            },
+        }
+    }
+}
+
 impl Pty {
-    pub fn child(&self) -> &Child {
-        &self.child
+    /// The process this terminal started, or `None` for one taken over with [`adopt`].
+    pub fn child(&self) -> Option<&Child> {
+        match &self.child {
+            PtyChild::Spawned(child) => Some(child),
+            PtyChild::Adopted(_) => None,
+        }
+    }
+
+    /// The pid of the program on the terminal's other side, started or taken over.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     pub fn file(&self) -> &File {
         &self.file
     }
+}
+
+/// Signal handling for a child: a socket that becomes readable on every SIGCHLD.
+fn child_signals() -> Result<(UnixStream, SigId)> {
+    let (sender, recv) = UnixStream::pair()?;
+    // Register the recv end of the pipe for SIGCHLD.
+    let sig_id = signal_pipe::register(sigconsts::SIGCHLD, sender)?;
+    recv.set_nonblocking(true)?;
+    Ok((recv, sig_id))
+}
+
+/// Takes over a terminal whose program this process already parents: the PTY's master side and the program's
+/// pid, kept open across an `exec` of a newer build. The program must be a child of this process (it was
+/// started here before the `exec`), so its exit can still be waited for. Nothing is sent to the program.
+pub fn adopt(master: OwnedFd, pid: u32) -> Result<Pty> {
+    let (signals, sig_id) = child_signals()?;
+    unsafe {
+        set_nonblocking(master.as_raw_fd());
+    }
+    Ok(Pty { child: PtyChild::Adopted(pid), file: File::from(master), signals, sig_id })
 }
 
 /// User information that is required for a new shell session.
@@ -283,14 +354,7 @@ pub fn from_fd(config: &Options, window_id: u64, master: OwnedFd, slave: OwnedFd
     }
 
     // Prepare signal handling before spawning child.
-    let (signals, sig_id) = {
-        let (sender, recv) = UnixStream::pair()?;
-
-        // Register the recv end of the pipe for SIGCHLD.
-        let sig_id = signal_pipe::register(sigconsts::SIGCHLD, sender)?;
-        recv.set_nonblocking(true)?;
-        (recv, sig_id)
-    };
+    let (signals, sig_id) = child_signals()?;
 
     match builder.spawn() {
         Ok(child) => {
@@ -300,7 +364,7 @@ pub fn from_fd(config: &Options, window_id: u64, master: OwnedFd, slave: OwnedFd
                 set_nonblocking(master_fd);
             }
 
-            Ok(Pty { child, file: File::from(master), signals, sig_id })
+            Ok(Pty { child: PtyChild::Spawned(child), file: File::from(master), signals, sig_id })
         },
         Err(err) => Err(Error::new(
             err.kind(),
@@ -323,7 +387,7 @@ impl Drop for Pty {
         // Clear signal-hook handler.
         unregister_signal(self.sig_id);
 
-        let _ = self.child.wait();
+        self.child.wait();
     }
 }
 
@@ -452,4 +516,44 @@ unsafe fn set_nonblocking(fd: c_int) {
 fn test_get_pw_entry() {
     let mut buf: [i8; 1024] = [0; 1024];
     let _pw = get_pw_entry(&mut buf).unwrap();
+}
+
+#[test]
+fn adopted_pty_reads_writes_and_reports_exit() {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+
+    let pty = openpty(None, None).unwrap();
+    let (master, slave) = (pty.controller, pty.user);
+    let child = Command::new("sh")
+        .args(["-c", "read x; echo got:$x; exit 7"])
+        .stdin(slave.try_clone().unwrap())
+        .stdout(slave.try_clone().unwrap())
+        .stderr(slave)
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    // The earlier build's handle is gone after an exec: only the pid is left.
+    std::mem::forget(child);
+
+    let mut pty = adopt(master, pid).unwrap();
+    assert_eq!((pty.pid(), pty.child().is_none()), (pid, true));
+    pty.writer().write_all(b"hi\n").unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (mut output, mut status) = (Vec::new(), None);
+    while status.is_none() && Instant::now() < deadline {
+        let mut buf = [0; 256];
+        match pty.reader().read(&mut buf) {
+            Ok(n) => output.extend_from_slice(&buf[..n]),
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {},
+            Err(_) => {},
+        }
+        if let Some(ChildEvent::Exited(Some(exit))) = pty.next_child_event() {
+            status = Some(exit);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(String::from_utf8_lossy(&output).contains("got:hi"), "{output:?}");
+    assert_eq!(status.and_then(|s| s.code()), Some(7));
 }

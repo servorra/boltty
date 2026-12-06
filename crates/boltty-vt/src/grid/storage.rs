@@ -1,3 +1,4 @@
+// Modified by the Boltty project; see FORK.md in this crate.
 use std::cmp::max;
 use std::mem;
 use std::mem::MaybeUninit;
@@ -31,17 +32,17 @@ const MAX_CACHE_SIZE: usize = 1_000;
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Storage<T> {
-    inner: Vec<Row<T>>,
+    pub(crate) inner: Vec<Row<T>>,
 
     /// Starting point for the storage of rows.
     ///
     /// This value represents the starting line offset within the ring buffer. The value of this
     /// offset may be larger than the `len` itself, and will wrap around to the start to form the
     /// ring buffer. It represents the bottommost line of the terminal.
-    zero: usize,
+    pub(crate) zero: usize,
 
     /// Number of visible lines.
-    visible_lines: usize,
+    pub(crate) visible_lines: usize,
 
     /// Total number of lines currently active in the terminal (scrollback + visible)
     ///
@@ -49,7 +50,7 @@ pub struct Storage<T> {
     /// having to truncate the raw `inner` buffer.
     /// As long as `len` is bigger than `inner`, it is also possible to grow the scrollback buffer
     /// without any additional insertions.
-    len: usize,
+    pub(crate) len: usize,
 }
 
 impl<T: PartialEq> PartialEq for Storage<T> {

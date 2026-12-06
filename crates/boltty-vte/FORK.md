@@ -14,5 +14,13 @@ Wilm, Christian Duerr and the vte contributors. Licensed under Apache-2.0 or MIT
   discarded, so the Kitty graphics protocol works. Details in BOLTTY-PATCH.md. Written so it can be offered upstream.
 - `src/ansi.rs`: the unhandled-OSC debug log passes its buffer by value, not by reference, which newer clippy
   rejects (`useless_borrows_in_formatting`). Behaviour is unchanged.
+- `src/snapshot.rs` (new): a small versioned-by-the-caller binary writer and reader with checked lengths, used to
+  save parser and terminal state in one process and read it in another.
+- `src/lib.rs`, `src/params.rs`: `Parser::save` and `Parser::restore` (std only) write and read the whole parser
+  state, including a sequence or UTF-8 character cut off between two reads; restore refuses values the parser could
+  not reach itself. Parser states get fixed numbers for this. The test dispatcher records APC strings.
+- `src/ansi.rs`: `Processor::save` and `Processor::restore` for the std processor: the parser, the character REP
+  repeats, and a synchronized update in progress with its bytes and the time left before its deadline.
+  Boltty's session server uses these to hand its terminals to a newer build without ending the programs in them.
 - Renamed the package to `boltty-vte` and the library to `boltty_vte`; `publish = false`.
 - `examples/parselog.rs` and one doc example: `vte::` renamed to `boltty_vte::`.
