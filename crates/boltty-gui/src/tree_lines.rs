@@ -63,6 +63,11 @@ impl Colours {
             dark,
         }
     }
+
+    /// Trace's route colour, which the side tabs' drop line takes too.
+    pub fn route(&self) -> Color {
+        self.route
+    }
 }
 
 /// What the window draws lines with: both lists' styles and the theme's colours.

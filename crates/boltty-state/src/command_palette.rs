@@ -44,6 +44,8 @@ pub enum Command {
     RestartServer,
     /// Stop the session server, which ends every shell and agent (asks first).
     StopServer,
+    /// Move the shown tab's project one place up (true) or down in the side tabs.
+    MoveProject(bool),
 }
 
 /// One row of the palette.
@@ -74,6 +76,8 @@ pub struct Context {
 const SHORTCUT_COMMANDS: &[(Action, &str, bool)] = &[
     (Action::NextTab, "Next session", false),
     (Action::RenameTab, "Rename tab", false),
+    (Action::MoveTabUp, "Move tab up", false),
+    (Action::MoveTabDown, "Move tab down", false),
     (Action::SwitchProject, "Switch project", false),
     (Action::FocusLeft, "Pane to the left", false),
     (Action::FocusRight, "Pane to the right", false),
@@ -166,6 +170,17 @@ fn commands(context: &Context) -> Vec<Entry> {
             command: Command::ResumeAgents,
         });
     }
+    // Moving a project has no key of its own: the tab keys move it while its header has the keyboard.
+    out.push(Entry {
+        label: "Move project up".to_owned(),
+        keys: None,
+        command: Command::MoveProject(true),
+    });
+    out.push(Entry {
+        label: "Move project down".to_owned(),
+        keys: None,
+        command: Command::MoveProject(false),
+    });
     out.push(Entry {
         label: "Restart session server".to_owned(),
         keys: None,
@@ -317,6 +332,8 @@ mod tests {
                 "About Boltty",
                 "Next session",
                 "Rename tab",
+                "Move tab up",
+                "Move tab down",
                 "Switch project",
                 "Pane to the left",
                 "Pane to the right",
@@ -338,6 +355,8 @@ mod tests {
                 "Pane agent access",
                 "Stop agents",
                 "Resume agents",
+                "Move project up",
+                "Move project down",
                 "Restart session server",
                 "Stop session server",
                 "Go to lotus"
@@ -384,6 +403,8 @@ mod tests {
                 "Switch to side tabs",
                 "New worktree tab",
                 "Rename tab",
+                "Move tab up",
+                "Move tab down",
                 "Pane to the left",
                 "Pane to the right",
                 "Larger text",
@@ -405,6 +426,8 @@ mod tests {
                 "Pane agent access",
                 "Stop agents",
                 "Resume agents",
+                "Move project up",
+                "Move project down",
                 "Restart session server",
                 "Stop session server",
                 "Run \u{201c}t\u{201d} in boltty \u{b7} pane 1"
@@ -465,7 +488,10 @@ mod tests {
             pane: None,
             ..two_tabs()
         };
-        assert_eq!(labels(&context, "tab"), ["New tab", "Switch to side tabs", "New worktree tab", "Rename tab"]);
+        assert_eq!(
+            labels(&context, "tab"),
+            ["New tab", "Switch to side tabs", "New worktree tab", "Rename tab", "Move tab up", "Move tab down"]
+        );
         assert_eq!(
             labels(&context, "agent"),
             [
@@ -531,6 +557,8 @@ mod tests {
                 None,
                 Some("Ctrl+Tab"),
                 Some("Ctrl+Shift+R"),
+                Some("Ctrl+Shift+Page Up"),
+                Some("Ctrl+Shift+Page Down"),
                 Some("Ctrl+Alt+P"),
                 Some("Ctrl+Alt+Left"),
                 Some("Ctrl+Alt+Right"),
@@ -551,7 +579,9 @@ mod tests {
                 Some("Ctrl+Shift+H"),
                 Some("Ctrl+Shift+A"),
                 Some("Ctrl+Shift+Escape"),
-                // Resume agents, Restart session server, Stop session server, Go to lotus.
+                // Resume agents, Move project up and down, Restart session server, Stop session server, Go to lotus.
+                None,
+                None,
                 None,
                 None,
                 None,

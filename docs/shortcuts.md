@@ -48,6 +48,8 @@ until the window's plain-terminal view is connected.
 | `Files tree:L` | While the tools panel's Files tree has the keyboard (a click on a folder gives it): the next line style (Git graph, quiet, trace, off) |
 | `Files tree:Shift+L` | While the Files tree has the keyboard: the line style before |
 | `Ctrl+Alt+P` | Open the project switcher (side tabs grouped per project); Enter brings the chosen project's last-focused tab forward |
+| `Ctrl+Shift+Page Up` | With side tabs: move the tab one place up in its project (from a side tab row that tab, from a pane the shown tab), or, while a project's header has the keyboard, that project; with top tabs the key goes to the program. See [moving tabs and projects](terminal.md#moving-tabs-and-projects) |
+| `Ctrl+Shift+Page Down` | The same, one place down |
 | `Shift+PageUp` / `Shift+PageDown` | Scroll a terminal's history a page up or down (on the alternate screen the keys go to the program) |
 | `Shift+Home` / `Shift+End` | Scroll a terminal's history to the oldest or the newest row; in a command input that holds text they select instead |
 | `Ctrl+Shift+F6` | Focus/cycle visible command cards; reveal block actions (plain F6 goes to the program) |

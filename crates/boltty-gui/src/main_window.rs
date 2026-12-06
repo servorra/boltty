@@ -73,6 +73,7 @@ mod reset_confirm;
 mod review;
 mod server_control;
 mod settings_window;
+mod side_drag;
 mod side_panels;
 mod side_tabs;
 mod tab_rename;
@@ -357,6 +358,8 @@ pub struct MainWindow {
     /// The pane the keyboard came from with Ctrl+F6; Escape in the controls returns it there.
     controls_from: Option<String>,
     places: Places,
+    /// Where the side tabs' rows and headers were drawn, for their drags (side_drag.rs).
+    side_places: side_drag::SidePlaces,
     /// Compose-mark landmarks drawn this frame and the last one.
     compose_marks: std::cell::Cell<(u32, u32)>,
     tools: Tools,
@@ -678,6 +681,7 @@ impl MainWindow {
             drag: None,
             controls_from: None,
             places: Places::default(),
+            side_places: side_drag::SidePlaces::default(),
             compose_marks: std::cell::Cell::default(),
             help: help_panel::HelpPanel::default(),
             agent_tools: AgentTools::new(setup.agent_programs.clone(), setup.agent_pane_access),
@@ -1387,6 +1391,13 @@ impl MainWindow {
             cx.stop_propagation();
             return;
         }
+        // Esc while a tab or a project is dragged in the side tabs cancels the drag, whatever has the keyboard.
+        if chord_of(&event.keystroke).is_some_and(|chord| chord.key == Key::Escape && chord.mods == Mods::NONE)
+            && self.side_drag_escape(cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         // The close key while it is held down and repeats is not a new press (gpui reports no repeat on X11 and
         // drops the releases between repeats, so it is told by the key not having gone up since).
         let close_chord = chord_of(&event.keystroke).and_then(action_for) == Some(Action::ClosePane);
@@ -1514,6 +1525,22 @@ impl MainWindow {
             // The compose box. Never passed on: the pane's key encoding drops the modifiers, so the chord would reach a
             // running program as a plain Enter and could send a half-typed prompt.
             Action::OpenCompose => self.compose_chord(window, cx),
+            // With side tabs only: with top tabs the two keys go to the program.
+            Action::MoveTabUp | Action::MoveTabDown => {
+                let faults = self.kit.record().faults();
+                let from_pane = self.focused_pane(window, cx).is_some();
+                // The planted `top-tabs-key-eaten` takes the keys with top tabs too; `pane-key-to-program` leaves them
+                // to a pane's program.
+                if !self.vertical() {
+                    if !faults.is("top-tabs-key-eaten") {
+                        return;
+                    }
+                } else if from_pane && faults.is("pane-key-to-program") {
+                    return;
+                } else {
+                    self.move_side_by_key(action == Action::MoveTabUp, window, cx);
+                }
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -1987,6 +2014,8 @@ impl Render for MainWindow {
             self.background = background;
         }
         self.places.clear();
+        self.side_places.clear();
+        self.side_drag_frame(window);
         let scale = window.scale_factor();
         self.update_give_way(f32::from(window.viewport_size().width), scale, cx);
         self.side_tabs_frame(cx);
@@ -2030,6 +2059,7 @@ impl Render for MainWindow {
             .children(self.first_start_layer(window, cx))
             .children(self.floating_layer(window, cx))
             .child(crate::popover::shadow_warmup())
+            .children(self.side_drag_layer())
             .child(Self::drag_listener(cx))
             .child(self.frame_end())
             .child(self.kit.record().flush())

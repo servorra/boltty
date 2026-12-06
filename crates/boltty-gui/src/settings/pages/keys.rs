@@ -64,6 +64,18 @@ const SHORTCUTS: &[Shortcut] = &[
         false,
     ),
     shortcut(
+        "Move tab up",
+        "Move the tab, or the project whose header has the keyboard, up the side tabs.",
+        Action::MoveTabUp,
+        false,
+    ),
+    shortcut(
+        "Move tab down",
+        "Move the tab, or the project whose header has the keyboard, down the side tabs.",
+        Action::MoveTabDown,
+        false,
+    ),
+    shortcut(
         "Split columns",
         "Put a new pane beside the current one.",
         Action::SplitRight,

@@ -312,6 +312,35 @@ also carry `ctrl_r=default` or `ctrl_r=bound` (whether Ctrl+R still runs the she
 without a fork) and `n=PID.COUNT`, a number for each prompt: a prompt readline or zle draws again (after a
 `bind -x` or a widget) keeps its number and is not counted as a new prompt.
 
+## Moving tabs and projects
+
+In the side tabs, drag a tab's row to move it within its project, or a project's header to move the whole project.
+A press that moves more than 4 px is a drag; less is a click, which does what it always did. While you drag, the row
+stays in place, dimmed, a card with its name follows the pointer, and a 2 px blue line shows where it will land: above
+the middle of a tab (with its pane rows) it goes before that tab, below the middle after it. A project lands only
+between whole projects, folded or open, and stays as it was. A drag never changes which tab is shown or where the
+keyboard is.
+
+A tab stays in its project, since a tab belongs to the project its folder is in. Over another project, the filter,
+the empty list or anything outside the side tabs there is no line, the pointer shows "not allowed", and a release
+there changes nothing; nor does a release over the row being dragged. Other (tabs outside any repository) stays last:
+it cannot be dragged and nothing goes below it. Esc cancels a drag at once, with the button still held, and so does
+the window losing the keyboard. A long list scrolls while the pointer is within 24 px of its top or bottom.
+
+`Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown` do the same moves one place at a time: from a side tab row they move
+that tab, from a project's header (a click on it, or Up from its first row, gives it the keyboard; Enter or Space folds
+it) that project, and from a pane the shown tab. They stop at the ends. While the side tabs are on, a program in a pane
+no longer gets these two keys; with tabs in the title bar they go to the program, and the title bar's tabs keep their
+own drag. The palette has "Move tab up", "Move tab down", "Move project up" and "Move project down".
+
+Nothing moves while Filter tabs holds text, nor for the tabs a folded project still shows because they need you. With
+grouping off (`tab_groups` none) a tab can go anywhere in the one list.
+
+The order is the session server's tab order: every window shows it, agents see it, and Ctrl+1 to 9 count from the top
+of the list as it is now (Ctrl+Tab goes by recent use, so moving changes nothing there). It survives closing the window
+and reattaching, and a server restart while Restore layout is on. A new tab joins the end of its project, and a new
+project the end of the list, above Other.
+
 ## Closing
 
 Closing a pane, a tab or the window never loses unsaved work, and asks first when something running would end.

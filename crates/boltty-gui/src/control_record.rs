@@ -715,6 +715,20 @@ pub enum Faults {
     OmarchyRowResetShownFollowing,
     WindowNoReconnect,
     PaletteNoAsk,
+    DragCrossesProjects,
+    DragEscIgnored,
+    DropLineOffByOne,
+    OrderNotKept,
+    HeaderDropsInside,
+    FoldsLostOnMove,
+    KeyCrossesProjects,
+    FocusLossIgnored,
+    DragShowsTab,
+    OtherDraggable,
+    FilterIgnored,
+    PaneKeyToProgram,
+    TopTabsKeyEaten,
+    NoEdgeScroll,
 }
 
 impl Faults {
@@ -1330,6 +1344,21 @@ impl Faults {
             "omarchy-row-reset-shown-following" => Self::OmarchyRowResetShownFollowing,
             "window-no-reconnect" => Self::WindowNoReconnect,
             "palette-no-ask" => Self::PaletteNoAsk,
+            // Moving tabs and projects in the side tabs (side_drag.rs).
+            "drag-crosses-projects" => Self::DragCrossesProjects,
+            "drag-esc-ignored" => Self::DragEscIgnored,
+            "drop-line-off-by-one" => Self::DropLineOffByOne,
+            "order-not-kept" => Self::OrderNotKept,
+            "header-drops-inside" => Self::HeaderDropsInside,
+            "folds-lost-on-move" => Self::FoldsLostOnMove,
+            "key-crosses-projects" => Self::KeyCrossesProjects,
+            "focus-loss-ignored" => Self::FocusLossIgnored,
+            "drag-shows-tab" => Self::DragShowsTab,
+            "other-draggable" => Self::OtherDraggable,
+            "filter-ignored" => Self::FilterIgnored,
+            "pane-key-to-program" => Self::PaneKeyToProgram,
+            "top-tabs-key-eaten" => Self::TopTabsKeyEaten,
+            "no-edge-scroll" => Self::NoEdgeScroll,
             _ => Self::None,
         }
     }

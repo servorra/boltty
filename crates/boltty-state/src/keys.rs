@@ -147,6 +147,10 @@ pub enum Action {
     FocusDown,
     /// The project switcher (grouping per project): the open projects, the chosen one's last-focused tab focused.
     SwitchProject,
+    /// With side tabs: move the shown tab (or the side row's tab, or the project whose header has the keyboard) one
+    /// place up or down in the side tabs. With top tabs the keys go to the program.
+    MoveTabUp,
+    MoveTabDown,
 }
 
 /// One row of the table.
@@ -199,6 +203,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(FOCUS_MODS, Key::Up, Action::FocusUp),
     bind(FOCUS_MODS, Key::Down, Action::FocusDown),
     bind(Mods::CTRL_ALT, Key::Char('p'), Action::SwitchProject),
+    bind(Mods::CTRL_SHIFT, Key::PageUp, Action::MoveTabUp),
+    bind(Mods::CTRL_SHIFT, Key::PageDown, Action::MoveTabDown),
 ];
 
 /// The action bound to a chord, if any.
@@ -264,6 +270,10 @@ mod tests {
         // The project switcher (grouping per project, editor-plan 13.2 J, Marc 2026-11-27 R3): free in today's
         // window.
         ("Ctrl+Alt+P", Action::SwitchProject),
+        // Moving a tab or a project in the side tabs (tab reordering mockup, Marc 2026-12-05, Y173 A), as GNOME
+        // Terminal moves its tabs; a program in the pane loses these two only while the side tabs are on.
+        ("Ctrl+Shift+Page Up", Action::MoveTabUp),
+        ("Ctrl+Shift+Page Down", Action::MoveTabDown),
     ];
 
     #[test]

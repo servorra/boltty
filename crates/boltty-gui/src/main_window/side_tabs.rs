@@ -46,6 +46,9 @@ const FIRST_CLOSE_ID: u32 = 8000;
 /// A pane row per pane of a split tab, by its place in the list, up to this many.
 const FIRST_PANE_ID: u32 = 8300;
 const MAX_PANE_ROWS: u32 = 200;
+/// A project header per drawn header, by its place among them, up to this many.
+pub(super) const FIRST_HEAD_ID: u32 = 8600;
+pub(super) const MAX_HEADS: u32 = 300;
 const ROWS: Group = Group::vertical("side-tabs");
 const PANES: Group = Group::vertical("side-panes");
 /// The landmark of each node of the list as a tree (tree_lines.rs).
@@ -91,7 +94,7 @@ pub(super) struct SideTabs {
     pub(super) switch_filter: String,
     /// The projects open in the list, by key; the others are folded to their header. Kept in the state folder, so
     /// a restart opens the same ones (Marc, R6 A).
-    open: BTreeSet<Option<PathBuf>>,
+    pub(super) open: BTreeSet<Option<PathBuf>>,
     /// The projects the list has met, open or folded: a project met for the first time takes its kept state, or
     /// opens when it holds the shown tab.
     known: BTreeSet<Option<PathBuf>>,
@@ -106,6 +109,14 @@ pub(super) struct SideTabs {
     /// The most pane rows, tree nodes and numbers a frame has drawn: the rest are written absent.
     most_panes: u32,
     most_nodes: u32,
+    /// The list as the last frame drew it, project by project, for the drags and keys that move tabs (side_drag.rs).
+    pub(super) laid: Vec<super::side_drag::Laid>,
+    /// The list's scrolling, which a drag held at an edge moves.
+    pub(super) scroll: gpui::ScrollHandle,
+    /// The projects whose headers the last frame drew, by their control's place (FIRST_HEAD_ID + place).
+    pub(super) head_keys: Vec<Option<PathBuf>>,
+    /// The row or header that takes the keyboard at the next frame, after a key moved it.
+    pub(super) refocus: Option<super::side_drag::Refocus>,
 }
 
 /// The file the open and folded projects are kept in, in the state folder.
@@ -177,6 +188,10 @@ impl SideTabs {
             switcher: None,
             most_panes: 0,
             most_nodes: 0,
+            laid: Vec::new(),
+            scroll: gpui::ScrollHandle::new(),
+            head_keys: Vec::new(),
+            refocus: None,
         }
     }
 }
@@ -1198,7 +1213,8 @@ impl MainWindow {
             .is_some_and(|(screen, id, _)| {
                 screen == SCREEN
                     && ((FIRST_ROW_ID..FIRST_CLOSE_ID).contains(&id)
-                        || (FIRST_PANE_ID..FIRST_PANE_ID + MAX_PANE_ROWS).contains(&id))
+                        || (FIRST_PANE_ID..FIRST_PANE_ID + MAX_PANE_ROWS).contains(&id)
+                        || (FIRST_HEAD_ID..FIRST_HEAD_ID + MAX_HEADS).contains(&id))
             })
     }
 
@@ -1326,6 +1342,8 @@ impl MainWindow {
     /// A project's header: a chevron, its label and at the right end its count: the tab count, "N need you" while
     /// it is folded with tabs that need you, "M of N" while the filter has text. A click folds or opens it in place.
     /// Its landmark carries the label, the fold state and the counts; `slots` measure the row and the chevron.
+    // The header needs its section, what is shown of it, the filter, its place, its line slots and the keyboard.
+    #[allow(clippy::too_many_arguments)]
     fn side_group_head(
         &self,
         section: &Section,
@@ -1333,6 +1351,8 @@ impl MainWindow {
         filtering: bool,
         index: u32,
         slots: (tree_lines::Slot, tree_lines::Slot),
+        width: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = &self.colors;
@@ -1363,6 +1383,8 @@ impl MainWindow {
         );
         fields.insert("needs_you".into(), json!(needs_you));
         fields.insert("count".into(), json!(count));
+        let moving = self.side_is_moving(&super::side_drag::Moving::Project(section.key.clone()));
+        fields.insert("moving".into(), json!(moving));
         // The main folder's branch (a worktree's tabs show their own).
         let branch = section
             .key
@@ -1392,18 +1414,18 @@ impl MainWindow {
             .child(tree_lines::measure(slots.1));
         let key = section.key.clone();
         let this = cx.entity();
-        div()
-            .id(("side-tab-group", index as usize))
-            .relative()
+        let presser = cx.entity();
+        let (press_key, press_label, press_tabs) = (section.key.clone(), section.label.clone(), section.tabs.len());
+        // A list-row control in the rows' group, in their arrow order: Up from a project's first row reaches it, and
+        // Enter or Space folds it as a click does; with the keyboard on it the move keys move its project.
+        let content = div()
             .flex()
-            .flex_none()
+            .w_full()
+            .h_full()
             .items_center()
             .gap(px(t::SPACE_6))
-            .h(px(t::SIDE_TREE_HEAD_HEIGHT))
             .pl(px(t::SIDE_TREE_HEAD_PAD_LEFT))
             .pr(px(t::SPACE_8))
-            .rounded_surface(self.kit.record(), "side-tree-head", t::RADIUS_MEDIUM)
-            .cursor_pointer()
             .text_size(px(t::SIDE_GROUP_TEXT))
             .text_color(paint(colors.muted_foreground, 1.0))
             .child(chevron)
@@ -1423,18 +1445,38 @@ impl MainWindow {
                     .whitespace_nowrap()
                     .text_color(paint(ink, 1.0))
                     .child(count),
-            )
-            .on_click(move |_, window, cx| {
+            );
+        let control = Control::new(Kind::ListRow, FIRST_HEAD_ID + index, section.label.clone())
+            .group(ROWS)
+            .height(t::SIDE_TREE_HEAD_HEIGHT)
+            .width(width)
+            .content(content)
+            .on_click(move |window, cx| {
                 let key = key.clone();
                 this.update(cx, |this, cx| {
                     if let Some(tab) = this.toggle_project(key, cx) {
                         this.act(window, cx, move |this, _, _| this.select_tab(tab));
                     }
                 });
+            });
+        let mut head = div()
+            .id(("side-tab-group", index as usize))
+            .relative()
+            .flex_none()
+            .rounded_surface(self.kit.record(), "side-tree-head", t::RADIUS_MEDIUM)
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                let key = press_key.clone();
+                let label = press_label.clone();
+                presser.update(cx, |this, cx| this.press_side_head(key, label, press_tabs, event.position, cx));
             })
+            .child(self.kit.build(SCREEN, control, window, cx))
             .child(tree_lines::measure(slots.0))
-            .child(record.landmark_with_text("side-tab-group", index, section.label.clone()))
-            .into_any_element()
+            .child(self.side_places.head(section.key.clone()))
+            .child(record.landmark_with_text("side-tab-group", index, section.label.clone()));
+        if moving {
+            head = head.opacity(super::side_drag::MOVING_OPACITY);
+        }
+        head.into_any_element()
     }
 
     /// The side column, and whether one of its badges moves (so the window draws its next step).
@@ -1489,7 +1531,20 @@ impl MainWindow {
             // One focus ring's width of room inside the clip, so a focused row's ring is drawn whole.
             .m(px(-t::FOCUS_RING_WIDTH))
             .p(px(t::FOCUS_RING_WIDTH))
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.side.scroll);
+        // What the list holds, for the drags and keys that move tabs.
+        self.side.laid = plan
+            .iter()
+            .map(|shown| super::side_drag::Laid {
+                key: shown.section.map(|place| sections[place].key.clone()).unwrap_or_default(),
+                head: shown.head,
+                open: shown.open,
+                tabs: shown.drawn.clone(),
+            })
+            .collect();
+        let refocus = self.side.refocus.take();
+        self.side.head_keys.clear();
         let (mut row_count, mut group_count, mut pane_count) = (0_u32, 0_u32, 0_u32);
         // The drawn tab rows so far: a row's place among the controls of its group.
         let mut drawn_rows = 0_usize;
@@ -1503,14 +1558,25 @@ impl MainWindow {
             let section = shown.section.map(|place| &sections[place]);
             if let Some(section) = section.filter(|_| !folded && shown.head) {
                 let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
+                if refocus == Some(super::side_drag::Refocus::Head(section.key.clone())) {
+                    let place = drawn_rows;
+                    cx.defer_in(window, move |this, window, cx| {
+                        this.kit.focus_in_group(SCREEN, ROWS, place, window, cx);
+                    });
+                }
+                self.side.head_keys.push(section.key.clone());
                 let head = self.side_group_head(
                     section,
                     shown,
                     !filter.is_empty(),
                     group_count,
                     slots.clone(),
+                    inner,
+                    window,
                     cx,
                 );
+                // The header is a control of the rows' group: the rows after it count it in their places.
+                drawn_rows += 1;
                 list = list.child(head);
                 group_count += 1;
                 if tree {
@@ -1538,6 +1604,12 @@ impl MainWindow {
                 let number = number_of(row.tab).filter(|_| numbers_shown);
                 if let Some(number) = number {
                     numbered.insert(number);
+                }
+                if refocus == Some(super::side_drag::Refocus::Tab(row.tab)) {
+                    let place = drawn_rows;
+                    cx.defer_in(window, move |this, window, cx| {
+                        this.kit.focus_in_group(SCREEN, ROWS, place, window, cx);
+                    });
                 }
                 list = list.child(self.side_row(
                     row,
@@ -1686,7 +1758,17 @@ impl MainWindow {
             .gap(px(t::SPACE_8))
             .overflow_hidden()
             .child(self.side_head(inner, window, cx))
-            .child(list)
+            // The list's visible box, under the filter: where a drag scrolls it at an edge (side_drag.rs).
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .child(record.landmark("side-tabs-list", 0)),
+            )
             .child(record.landmark("side-tabs", 0));
         (column.into_any_element(), animate)
     }
@@ -1798,6 +1880,7 @@ impl MainWindow {
         let id = FIRST_ROW_ID + index as u32;
         let colors = &self.colors;
         let mut fields = row_fields(row);
+        fields.insert("moving".into(), json!(self.side_row_moving(index)));
         let icon = div()
             .relative()
             .flex_none()
@@ -2015,12 +2098,19 @@ impl MainWindow {
             control = control.trailing(self.kit.build(SCREEN, close, window, cx));
         }
         let menu = cx.entity();
+        let presser = cx.entity();
         let mut holder = div()
             .relative()
             .flex_none()
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 menu.update(cx, |this, cx| this.open_tab_menu(index, event.position, window, cx));
+            })
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                presser.update(cx, |this, cx| this.press_side_tab(index, event.position, cx));
             });
+        if self.side_row_moving(index) {
+            holder = holder.opacity(super::side_drag::MOVING_OPACITY);
+        }
         if card {
             holder = holder
                 .rounded_surface(self.kit.record(), "side-card", t::RADIUS_LARGE)
@@ -2032,6 +2122,7 @@ impl MainWindow {
             .child(self.kit.build(SCREEN, control, window, cx))
             .children(number.map(|number| self.tab_number(number, index)))
             .child(tree_lines::measure(row_slot))
+            .child(self.side_places.tab(index))
             .child(
                 self.kit
                     .record()
@@ -2171,17 +2262,23 @@ impl MainWindow {
         fields.insert("pane".into(), json!(pane));
         fields.insert("focused".into(), json!(focused));
         fields.insert("changes".into(), json!(changes));
-        div()
+        fields.insert("moving".into(), json!(self.side_row_moving(tab)));
+        let mut holder = div()
             .relative()
             .flex_none()
             .child(self.kit.build(SCREEN, control, window, cx))
             .child(tree_lines::measure(row_slot))
+            // A tab's pane rows go with it when it is dragged.
+            .child(self.side_places.tab(tab))
             .child(
                 self.kit
                     .record()
                     .landmark_with_fields("side-pane-row", place, fields),
-            )
-            .into_any_element()
+            );
+        if self.side_row_moving(tab) {
+            holder = holder.opacity(super::side_drag::MOVING_OPACITY);
+        }
+        holder.into_any_element()
     }
 
     /// The session icon: the program's mark in a rounded square, with the state badge on its bottom-right corner.

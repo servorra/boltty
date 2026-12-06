@@ -8,6 +8,18 @@
   (the session server). The commands and the server now live in their own crates and build without any window or
   graphics code; the installed programs behave as before until the packages change.
 
+### Added
+
+- In the side tabs, drag a tab's row to move it within its project, or a project's header to move the whole project.
+  A line shows where it will land, a card with its name follows the pointer, and Esc cancels. A tab never leaves its
+  project, Other stays last, and the order is the session server's, so every window shows it and it survives a
+  restart.
+- Ctrl+Shift+PageUp and PageDown move the tab, or the project whose header has the keyboard, one place. While the side
+  tabs are on, a program in a pane no longer gets these two keys. The palette has Move tab up and down and Move
+  project up and down.
+- A project's header in the side tabs takes the keyboard like a tab's row: Up from its first row reaches it, and Enter
+  or Space folds it.
+
 ## 2.0.3 - 2026-12-05
 
 ### Changed

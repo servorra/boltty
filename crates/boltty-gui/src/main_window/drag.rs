@@ -1,4 +1,5 @@
-//! Dragging in the main window: a divider between two panes moves their split, and a tab moves along the title bar.
+//! Dragging in the main window: a divider between two panes moves their split, a tab moves along the title bar, and
+//! tabs and projects move in the side tabs (side_drag.rs).
 //!
 //! While a drag lasts, one listener over the whole window takes the pointer's moves and the release, so nothing under
 //! the pointer (a pane selecting text) sees them. The workspace changes on the screen as the pointer moves and is
@@ -46,6 +47,8 @@ pub(super) enum Drag {
         start_x: f32,
         moved: bool,
     },
+    /// A tab row or a project header of the side tabs.
+    Side(super::side_drag::SideDrag),
 }
 
 /// Where the splits and tabs of the frame were laid out, for the drag that starts on them.
@@ -82,7 +85,7 @@ impl Places {
     }
 }
 
-fn measure(store: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
+pub(super) fn measure(store: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
     div()
         .absolute()
         .top_0()
@@ -282,7 +285,11 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+    fn drag_to(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.drag, Some(Drag::Side(_))) {
+            self.side_drag_to(position, window, cx);
+            return;
+        }
         let active = self.workspace.active;
         match &mut self.drag {
             Some(Drag::Divider {
@@ -335,21 +342,24 @@ impl MainWindow {
                     cx.notify();
                 }
             }
-            None => {}
+            Some(Drag::Side(_)) | None => {}
         }
     }
 
-    /// The release: a divider's or a moved tab's new workspace goes to the server.
-    fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The release: a divider's or a moved tab's new workspace goes to the server, and a side drag lands. True when
+    /// the release belongs to a side drag, so the row under the pointer must not take it as a click.
+    fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let changed = match self.drag.take() {
             Some(Drag::Divider { .. } | Drag::Tab { moved: true, .. }) => true,
             Some(Drag::Tab { moved: false, .. }) | None => false,
+            Some(Drag::Side(drag)) => return self.end_side_drag(drag, window, cx),
         };
         if changed {
             self.act(window, cx, |this, _, _| this.save());
         } else {
             cx.notify();
         }
+        false
     }
 
     /// The window-wide pointer listener for drags. It is in every frame, not only once a drag has begun: a release
@@ -372,22 +382,24 @@ impl MainWindow {
                     {
                         Some(CursorStyle::ClosedHand)
                     }
+                    Some(Drag::Side(_)) => this.side_drag_cursor(),
                     _ => None,
                 };
                 if let Some(cursor) = cursor {
                     window.set_window_cursor_style(cursor);
                 }
                 let moves = moves.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx: &mut App| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx: &mut App| {
                     if phase != DispatchPhase::Capture {
                         return;
                     }
                     let dragging = moves.update(cx, |this, cx| {
                         let dragging = this.drag.is_some();
                         if dragging {
-                            this.drag_to(event.position, cx);
+                            this.drag_to(event.position, window, cx);
                         }
-                        dragging
+                        // A side press that is not a drag yet leaves the move to what is under the pointer.
+                        dragging && !matches!(&this.drag, Some(Drag::Side(side)) if !side.moved)
                     });
                     if dragging {
                         cx.stop_propagation();
@@ -396,11 +408,13 @@ impl MainWindow {
                 let release = release.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx: &mut App| {
                     if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        release.update(cx, |this, cx| {
-                            if this.drag.is_some() {
-                                this.end_drag(window, cx);
-                            }
+                        let taken = release.update(cx, |this, cx| {
+                            this.drag.is_some() && this.end_drag(window, cx)
                         });
+                        // A side drag's release is its own: the row under the pointer does not take it as a click.
+                        if taken {
+                            cx.stop_propagation();
+                        }
                     }
                 });
             },
