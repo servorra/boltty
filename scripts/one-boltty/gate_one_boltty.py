@@ -215,6 +215,7 @@ FINAL_ADDED: dict[str, str] = {
     "help": "scripts/one-boltty/gate_help.py, --help and -h on every program and command, with its fault",
     "release-paths": "scripts/one-boltty/gate_release_paths.py, no build-machine path in the release binaries, with its faults",
     "static": "scripts/one-boltty/gate_static.py, the static musl boltty-server and boltty-cli, with its faults",
+    "build-isolation": "scripts/one-boltty/gate_build_isolation.py, release builds of two checkouts in one target folder, with its fault",
 }
 UPGRADE_WORDS = ("boltty-gui", "boltty-gpui", "boltty-cli hook ask", "boltty-cli mcp")
 HELLO = '{"v":3,"id":"1","op":"hello"}\n'

@@ -113,6 +113,8 @@ STEPS=(
     "release-paths|prove|scripts/one-boltty/gate_release_paths.py --bin $RUN_DIR/bin|~1"
     # The static boltty-server and boltty-cli (musl): no loader, no shared library, run, no paths, no debug info.
     "static|prove|scripts/one-boltty/gate_static.py --bin $RUN_DIR/static|~1"
+    # Release builds of checkouts sharing one cargo target folder never hold each other's crates (builds two programs twice).
+    "build-isolation|prove|scripts/one-boltty/gate_build_isolation.py|~10"
 )
 
 # The planted faults of the "prove" gates, fault -> the checks that must be among its FAIL lines (a fault with none

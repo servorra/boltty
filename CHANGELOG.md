@@ -79,6 +79,11 @@
 
 ### Fixed
 
+- `scripts/build-programs.sh` takes the build lock for the whole build and, for a release build, first cleans the
+  release build of every workspace crate: checkouts building into one target folder name a crate's output the same, so
+  a crate last built from another checkout could count as up to date and a program held that checkout's code.
+  `scripts/one-boltty/gate_build_isolation.py` builds two checkouts one after the other and expects each program to
+  hold its own checkout's text.
 - Release builds no longer carry the builder's paths: `scripts/build-programs.sh --release` and both Arch packages map
   the cargo home to `/cargo`, the source folder to `/boltty` and a target folder outside it to `/target`, for the Rust
   code (`--remap-path-prefix`) and the C code some crates compile (`-ffile-prefix-map`), so a binary can be published.
