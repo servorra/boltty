@@ -37,6 +37,7 @@ pub mod project;
 pub mod settings;
 pub mod shell_complete;
 pub mod terminal_schemes;
+mod retired;
 pub mod theme_runtime;
 pub mod theme_store;
 pub mod themes;

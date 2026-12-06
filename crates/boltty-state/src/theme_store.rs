@@ -85,8 +85,26 @@ impl ThemeStore {
             observed: BTreeMap::new(),
             issues: Vec::new(),
         };
+        store.remove_retired();
         store.reload()?;
         Ok(store)
+    }
+    /// The user's own theme files lose the colours Boltty removed ([`crate::retired`]); the built-in themes are part
+    /// of the program. A directory that cannot be listed is left for `reload` to report.
+    fn remove_retired(&self) {
+        let Ok(files) = scan(&self.directory) else {
+            return;
+        };
+        for path in files.keys() {
+            // Only the files Boltty reads as themes.
+            if path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(valid_slug)
+            {
+                crate::retired::remove_from_theme(path);
+            }
+        }
     }
     pub fn open_default() -> Result<Self, String> {
         Self::open(default_directory().ok_or("no theme directory is available")?)
@@ -139,32 +157,6 @@ impl ThemeStore {
         self.issues = issues;
         self.observed = observed;
         Ok(true)
-    }
-    /// The sentence naming the retired colours that the user theme files among `ids` hold (one sentence per file,
-    /// joined by ". "), or None when they hold none. Built-in ids are skipped.
-    pub fn retired_notice(&self, ids: &[String]) -> Option<String> {
-        // The planted fault `old-theme-silent` ignores the colour without a word.
-        if crate::faults::planted("old-theme-silent") {
-            return None;
-        }
-        // The planted fault `unused-theme-named` names every user theme, chosen or not.
-        let every = crate::faults::planted("unused-theme-named");
-        let mut sentences = Vec::new();
-        for (id, user) in &self.users {
-            if !every && !ids.contains(id) {
-                continue;
-            }
-            let Ok(source) = std::str::from_utf8(&user.bytes) else {
-                continue;
-            };
-            let slug = id.strip_prefix("user:").unwrap_or(id);
-            for token in crate::themes::retired_colors_in(source) {
-                sentences.push(format!(
-                    "Unknown setting \"colors.{token}\" in the theme file {slug}.json is ignored; remove it or check its spelling"
-                ));
-            }
-        }
-        (!sentences.is_empty()).then(|| sentences.join(". "))
     }
     /// Return an independent editable copy; never mutate embedded themes.
     pub fn get(&self, id: &str) -> Result<Theme, String> {

@@ -111,6 +111,11 @@ rows, headers and the server are as at the start of the check, read 1 s after th
                    new window started (a new server, restoring the layout): within 15 s headers B, C, A and rows B2 B3
                    B1 C1 A1 A2, and the server in that order.
   R3 outside       the owner API's v3 workspace_set moving C1's group to the front: within 1 s headers C, A, B.
+  R4 empty-project a project with no tab draws no header, and Other is last: restore_layout true; D1's and D8's drops;
+                   then the window and the server stopped, .bashrc ending in `cd ~/plain` (every restored shell starts
+                   in its saved folder and then leaves for ~/plain, outside any repository), and a new window started
+                   (a new server): once all six rows are drawn with group Other (15 s at most), 1 s later the headers
+                   are exactly [Other].
   L2 escaped       B2's shell moved to ~/B/<"b" + ESC + BEL + U+202E + "-two"> and its name cleared, so the tab goes
                    by that folder's name (tab_rename itself saves no such characters, docs/agent-api.md): its row's
                    text holds exactly 3 U+FFFD and no character below U+0020; dragged onto B3's lower half: B2's row is now after B3's; side-drag's text during
@@ -137,6 +142,7 @@ rows, headers and the server are as at the start of the check, read 1 s after th
   pane-key-to-program    from a pane the keys go to the program and move nothing                K3
   top-tabs-key-eaten     with top tabs the keys are taken from the program                     K4
   no-edge-scroll         the list does not scroll at its edge during a drag                     L3
+  empty-project-shown    a project whose tabs all left it keeps its header                      R4
 
 Prints "PASS <check>" or "FAIL <check>: why" per check, then PASS (exit 0) or FAIL (exit 1).
 """
@@ -181,7 +187,7 @@ KEEP = "--keep" in ARGS
 
 CHECKS = (
     "D1", "D1@1.5", "D2", "D3", "D3@1.5", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12",
-    "O1", "F1", "F2", "G1", "K1", "K2", "K3", "K4", "K5", "N1", "N2", "R1", "R2", "R3", "L2", "L3",
+    "O1", "F1", "F2", "G1", "K1", "K2", "K3", "K4", "K5", "N1", "N2", "R1", "R2", "R3", "R4", "L2", "L3",
 )  # fmt: skip
 FAULTS = {
     "drag-crosses-projects": {"D6"},
@@ -198,6 +204,7 @@ FAULTS = {
     "pane-key-to-program": {"K3"},
     "top-tabs-key-eaten": {"K4"},
     "no-edge-scroll": {"L3"},
+    "empty-project-shown": {"R4"},
 }
 START = ["A1", "A2", "B1", "B2", "B3", "C1"]
 PROJECTS = {"A": ["A1", "A2"], "B": ["B1", "B2", "B3"], "C": ["C1"]}
@@ -1055,9 +1062,11 @@ def n2(win: DragWindow) -> list[str]:
     return wrong
 
 
-def reopen(win: DragWindow, stop_server: bool) -> None:
-    """Closes the window's process (and with stop_server its session server), then starts a new window on the same
-    socket and folders."""
+def reopen(
+    win: DragWindow, stop_server: bool, between: Callable[[], None] | None = None
+) -> None:
+    """Closes the window's process (and with stop_server its session server), runs `between` if given, then starts a
+    new window on the same socket and folders."""
     if win.pointer is not None:
         win.pointer.close()
         win.pointer = None
@@ -1069,8 +1078,12 @@ def reopen(win: DragWindow, stop_server: bool) -> None:
             except subprocess.TimeoutExpired:
                 process.kill()
     win.procs = []
-    # A window refuses to open an existing frame trace, so the new one gets the file fresh.
+    # A window refuses to open an existing frame trace, so the new one gets the file fresh. The control record starts
+    # fresh too: a new window marks absent only what it drew itself, so the old window's last lines (headers it drew,
+    # say) would otherwise still read as drawn.
     (win.work / "frames.csv").unlink(missing_ok=True)
+    win.record_path.unlink(missing_ok=True)
+    win._parsed, win._offset, win._partial = [], 0, b""
     if stop_server and win.server:
         try:
             os.kill(win.server, 15)
@@ -1078,8 +1091,43 @@ def reopen(win: DragWindow, stop_server: bool) -> None:
             pass
         wait(lambda: not Path(f"/proc/{win.server}").exists(), 10)
         wait(lambda: not (win.work / "window.sock").exists(), 5)
+    if between is not None:
+        between()
     win._start()
     win.pointer = cursor_shape.Pointer(win.env["DISPLAY"], SHAPES)
+
+
+def r4(win: DragWindow) -> list[str]:
+    wrong = []
+    # The order of R2's restart: a tab dropped and a project moved while every shell is in its project.
+    win.drag(win.row("B1")["box"], lower_half(win.row("B3")["box"]))
+    win.release()
+    time.sleep(SETTLE)
+    header_down(win)
+    if not wait(lambda: win.headers() == ["B", "C", "A"], 1):
+        raise Fail(f"setup: headers {win.headers()}")
+
+    def into_plain() -> None:
+        # Every restored shell starts in its saved folder, then .bashrc moves it to ~/plain, outside any repository.
+        rc = win.work / "home/.bashrc"
+        rc.write_text(rc.read_text(encoding="utf-8") + "cd ~/plain\n", encoding="utf-8")
+
+    reopen(win, stop_server=True, between=into_plain)
+    want = ["B2", "B3", "B1", "C1", "A1", "A2"]
+    if not wait(
+        lambda: (
+            sorted(win.rows()) == sorted(want)
+            and all(r.get("group") == "Other" for r in win.drawn("side-tab-row"))
+        ),
+        15,
+    ):
+        raise Fail(f"setup: the restored rows {win.rows()} are not all in Other")
+    time.sleep(SETTLE)
+    if win.headers() != ["Other"]:
+        wrong.append(
+            f"after the server restart: headers {win.headers()}, want ['Other']"
+        )
+    return wrong
 
 
 def r1(win: DragWindow) -> list[str]:
@@ -1297,6 +1345,7 @@ def main() -> int:
         ("R1", r1, None),
         ("R2", r2, settings(restore_layout=True)),
         ("R3", r3, None),
+        ("R4", r4, settings(restore_layout=True)),
         ("L2", l2, None),
         ("L3", l3, None),
     ]

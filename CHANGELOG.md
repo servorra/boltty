@@ -20,6 +20,15 @@
 - A project's header in the side tabs takes the keyboard like a tab's row: Up from its first row reaches it, and Enter
   or Space folds it.
 
+### Fixed
+
+- A config file that still held a setting Boltty had removed itself (the start-up greeting's switch and its paint
+  colour) showed a red "Unknown setting" notice asking you to take it out. Boltty now says nothing and takes it out of
+  the file itself, leaving every other byte as it was. Your own theme files are cleaned of the removed colour the same
+  way. Misspelt names are still named, and stay in the file.
+- A config file you may not read no longer stops Boltty from starting: it starts with the defaults, as with a broken
+  file.
+
 ## 2.0.3 - 2026-12-05
 
 ### Changed

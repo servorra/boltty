@@ -608,16 +608,6 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let omarchy_theme = omarchy
         .in_use(&config, &|name| named.iter().any(|set| set == name), faults)
         .then(|| omarchy.theme());
-    // A chosen theme file that still holds a retired colour loads, and the colour is named.
-    let chosen: Vec<String> = [("theme_dark", &config.theme_dark), ("theme_light", &config.theme_light)]
-        .into_iter()
-        .filter(|(key, _)| named.iter().any(|set| set.as_str() == *key))
-        .map(|(_, id)| id.clone())
-        .collect();
-    if let Some(message) = themes.retired_notice(&chosen) {
-        eprintln!("boltty: {message}");
-        start_notice.push(message);
-    }
     // A session server that runs another executable (an older build its shells kept alive after an update) keeps that
     // build's behaviour: the notice says to restart it. The planted fault `build-notice-off` leaves it out.
     if !faults.build_notice_off()

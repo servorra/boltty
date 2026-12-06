@@ -32,11 +32,17 @@ spelling` (the first three of several, then how many more; a long name is cut, a
 not shown). Saving from Settings keeps the element as you wrote it. A field Boltty does not read inside an entry of
 `agents`, `ai_models` or `language_servers` is still an error.
 
+**A setting Boltty removed goes quietly.** If the file still holds a setting that an earlier Boltty had and removed,
+nothing is said about it: when Boltty next loads its settings, at a start, it takes that element or key out of the file
+and leaves every other byte as it was (comments, order, spacing). A file that is read-only or a symbolic link, or that
+does not load for another reason, is left as it is. Names Boltty never had, such as misspelt ones, are still named and
+stay in the file. A colour Boltty removed that one of your own [theme files](themes.md) still holds goes the same way.
+
 **A bad file never stops Boltty.** When `config.xml` is not well-formed, or a setting holds a bad
 value, the window opens with the last good settings (the defaults at a cold start) and Settings
 shows the problem with its line (`config.xml line 4: ...`). The file is left as it is until
 you change something in Settings; that change writes a well-formed file from the last good
-settings plus the change.
+settings plus the change. A file you may not read is treated the same way: Boltty starts with the defaults.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>

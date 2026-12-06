@@ -114,16 +114,6 @@ impl Settings {
         };
         if !document.is_object() { document = Value::Object(Default::default()); }
         change(&mut document)?;
-        // The planted fault `old-element-dropped`: a change from Settings drops the keys Boltty does not read and the
-        // retired colours, instead of writing them back as the user left them.
-        if crate::faults::planted("old-element-dropped")
-            && let Some(object) = document.as_object_mut()
-        {
-            object.retain(|key, _| !crate::unknown_keys::is_unknown(key));
-            if let Some(colors) = object.get_mut("colors").and_then(Value::as_object_mut) {
-                colors.retain(|token, _| !crate::themes::is_retired_color(token));
-            }
-        }
         Config::window_from_json(&document.to_string())?;
         let bytes = if crate::config::is_json_path(&self.path) {
             let mut bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
@@ -181,7 +171,7 @@ fn validate_soft(path: &Path, bytes: &[u8]) -> Result<(Config, Value, Option<Str
     config.compose_words = path.parent().map(|parent| parent.join("compose-words.txt"));
     Ok((config, document, soft.map(named)))
 }
-fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -195,7 +185,7 @@ fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
     if bytes.len() as u64 > MAX_BYTES { return Err("settings file exceeds 1 MiB".into()); }
     Ok(Some(bytes))
 }
-fn atomic_write(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> Result<(), String> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> Result<(), String> {
     if bytes.len() as u64 > MAX_BYTES { return Err("settings file exceeds 1 MiB".into()); }
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;

@@ -87,25 +87,10 @@ colors!(
     primary_pressed
 );
 
-/// Colour tokens Boltty used to have. A theme or config file that still holds one loads as before, the colour is
-/// ignored, and the window names it in the unknown-settings notice. Any other unknown token stays an error.
-pub const RETIRED_COLOR_TOKENS: &[&str] = &["robot_paint"];
-
-/// Whether `token` is a retired colour token ([`RETIRED_COLOR_TOKENS`]).
+/// Whether `token` is a colour Boltty removed ([`crate::retired`]). A theme or config file that still holds one loads
+/// as before and the colour is ignored. Any other unknown token stays an error.
 pub fn is_retired_color(token: &str) -> bool {
-    RETIRED_COLOR_TOKENS.contains(&token)
-}
-
-/// The retired colour tokens a theme file's text holds, in file order; none for a file that does not parse.
-pub fn retired_colors_in(source: &str) -> Vec<String> {
-    let Ok(value) = serde_json::from_str::<Value>(source) else {
-        return Vec::new();
-    };
-    value
-        .get("colors")
-        .and_then(Value::as_object)
-        .map(|colors| colors.keys().filter(|key| is_retired_color(key)).cloned().collect())
-        .unwrap_or_default()
+    crate::retired::is_retired(&["colors", token])
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -600,10 +585,8 @@ mod tests {
         old["colors"]["robot_paint"] = json!("#6b5236");
         let source = old.to_string();
         assert!(Theme::from_json(&source).is_ok());
-        assert_eq!(retired_colors_in(&source), vec!["robot_paint".to_owned()]);
         let mut unknown: Value = serde_json::from_str(BUILTINS[0].source).unwrap();
         unknown["colors"]["paint_x"] = json!("#6b5236");
         assert_eq!(Theme::from_json(&unknown.to_string()).unwrap_err(), "unknown theme color token");
-        assert!(retired_colors_in(BUILTINS[0].source).is_empty());
     }
 }

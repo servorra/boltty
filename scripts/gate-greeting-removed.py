@@ -2,7 +2,12 @@
 """Greeting removal gate (Marc, 2026-12-02: the robot is gone everywhere, from Settings and everywhere else).
 
 No robot greeting, no "Robot greeting" setting, no robot in anything a user reads, no `robot_paint` theme colour.
-A user's old config or theme that still holds the retired names keeps working and is told so (Y86 A).
+A user's old theme that still holds the retired colour keeps working and is told so (Y86 A). A config file that
+still holds a setting Boltty itself retired keeps working, says nothing about it and loses it: Boltty keeps one list
+of retired names (startup_animation, colors.robot_paint and any other retired key or colour token) and rewrites the
+file once without those elements, every other byte unchanged; a name Boltty never knew (a typo) is still named and
+stays (Marc, 2026-12-05, Y215 A, "fix it"). G6 and G6b expected the retired names in the notice before that decision;
+their expected results changed with it, by Marc's decision, not to let a build pass.
 
 Checks, expected results fixed before the build:
   G1  sweep       no file or path of the tree (tracked, or untracked and not ignored; *.diff scratch left out) holds
@@ -19,15 +24,36 @@ Checks, expected results fixed before the build:
                   nor "hello"; `boltty +hello` fails with "unknown argument: +hello"
   G6  old-config  config.xml with startup_animation on line 2, theme light on line 3 and a colors element on lines 4
                   to 7 (robot_paint #112233 on line 5, background #010203): window and session server start, nothing
-                  says "using the default settings", the window is light with that background, and the notice and
-                  the error output hold the two-name sentence
-  G6b old-values  a JSON config with startup_animation alone is named; robot_paint "banana" is no error; after
-                  Columns is changed in Settings the file still holds both old elements
+                  says "using the default settings", the window is light with that background; 5 s after the first
+                  frame neither the notice nor the error output holds "startup_animation" or "robot_paint"; the
+                  file is byte for byte the original without its lines 2 and 5. A second window started on a copy of
+                  that cleaned file leaves it untouched (same bytes and modification time) and names nothing.
+  G6b old-values  a JSON config (indent 2, one member per line) with "startup_animation": false on its own line in
+                  the middle: no notice names it and the file is the original without that line. A config.xml with
+                  robot_paint "banana": no error, no notice names it, and the file loses lines 2 and 5. A JSON
+                  config whose colors object ends with "robot_paint": "#112233": the file is the original with
+                  ',\n    "robot_paint": "#112233"\n' replaced by '\n' (the member and the comma before it go).
+  G6d mixed       config.xml with tab_styel (a typo) on line 2, startup_animation on line 3 and robot_paint on line
+                  6: within 5 s the notice is exactly TYPO_NOTICE_XML (line 2, the typo's line before and after
+                  the rewrite) and the error output holds it but no retired name; the file is the original without
+                  lines 3 and 6, so tab_styel stays. The same in JSON (indent 2; "tab_styel", "startup_animation"
+                  and a colors object starting with "robot_paint"): the notice is exactly TYPO_NOTICE_JSON and the
+                  file is the original without the two retired members' lines.
+  G6e locked      config.xml as G6, mode 0444: the window starts and draws, its process still runs 5 s later,
+                  nothing names a retired name, and the file keeps its bytes and its mode 0444. The same file at
+                  mode 0000: the window starts and draws, still runs 5 s later, and the file keeps its mode 0000 and
+                  (read after its mode is set back) its bytes.
   G6c misspelt    colors.robot_pant is still the error "unknown color token: robot_pant"
-  G7  old-theme   a user theme old.json holding robot_paint, background #030201, chosen as user:old: drawn, listed,
-                  the notice is THEME_NOTICE, and "Save as new theme" writes a file without the colour
-  G7b theme-limits the same theme without the colour draws with no notice; one with robot_pant is not used; an old
-                  theme that is present but not chosen draws no notice
+  G7  old-theme   a user theme old.json (indent 2, its "ansi" list on one line) holding robot_paint (its last
+                  colour), background #030201, chosen as
+                  user:old: drawn, listed; 3 s after the first frame nothing names a retired name and old.json is
+                  the file as written without the robot_paint member and the comma before it (a user's theme is
+                  cleaned like a config, 2026-12-05; a bundled theme is never rewritten, and none holds
+                  the colour: G8); "Save as new theme" writes a file without the colour
+  G7b theme-limits the same theme without the colour draws with no notice; one with robot_pant is not used and its
+                  file keeps its bytes (a theme that does not load is not touched); an old theme with robot_paint
+                  that is present but not chosen draws no notice and is cleaned at start as G7's (every user theme
+                  that loads, chosen or not, 2026-12-05)
   G8  configs     no assets/themes/*.json holds robot_paint; startup_animation appears in scripts/ only in this file
   G9  state       side-folds.json at today's place is honoured and written there; an existing first-meeting file
                   stays byte for byte; a fresh state folder never gets one
@@ -41,10 +67,14 @@ Checks, expected results fixed before the build:
 Planted faults. The gate plants these itself in a copy of the tree: sweep-line and sweep-path (G1), file-back (G2),
 old-picture (G3), gate-config-key (G8). These go to a boltty-gui built with control-faults:
   greeting-row-kept, paint-row-kept (G4; build the word with concat! so the sweep stays clean),
-  old-colour-fails, old-colour-silent, unknown-key-fails (G6), old-element-dropped (G6b), any-colour-accepted (G6c),
-  old-theme-rejected, old-theme-silent (G7), any-theme-colour-accepted, unused-theme-named (G7b),
+  old-colour-fails, retired-key-named (G6), retired-key-kept-in-file (G6b, G7, G7b: it acts on theme files too),
+  typo-silenced, unknown-key-fails (G6d), file-reformatted (G6d, G7), any-colour-accepted (G6c),
+  old-theme-rejected (G7), any-theme-colour-accepted (G7b),
   folds-moved, marker-written (G9).
 G5 and G10 are proven by the build from before the change, which must fail them. G11 and G12 move existing gates.
+Retired with Y215 A, since what they planted is now the expected behaviour: old-colour-silent (the retired names not
+named), old-element-dropped (a save dropping the retired elements), old-theme-silent (the theme's retired colour
+not named) and unused-theme-named (an unused theme's colour named): no notice names a theme's colour any more.
 
 Usage: gate-greeting-removed.py [--app boltty-gui] [--old boltty] [--root DIR] [--only G1,G4] [--fault NAME] [--keep]
 Without --only, G1 to G11 run. The window checks hold the gate lock (<TMPDIR>/boltty-gate.lock) while they run.
@@ -108,13 +138,13 @@ COLOR_TOKENS = {
     "sidebar", "background", "card", "muted", "foreground", "muted_foreground", "accent", "pressed", "border",
     "input", "ring", "primary", "primary_foreground", "sidebar_accent", "ok", "err", "agent", "primary_pressed",
 }
-CONFIG_NOTICE = (
-    'Unknown settings "startup_animation" (line 2) and "colors.robot_paint" (line 5) in the config file are '
-    "ignored; remove them or check their spelling"
-)
-JSON_NOTICE = 'Unknown setting "startup_animation" in the config file is ignored; remove it or check its spelling'
-THEME_NOTICE = (
-    'Unknown setting "colors.robot_paint" in the theme file old.json is ignored; remove it or check its spelling'
+RETIRED_WORDS = ("startup_animation", "robot_paint")
+TYPO_NOTICE_XML = 'Unknown setting "tab_styel" (line 2) in the config file is ignored; remove it or check its spelling'
+TYPO_NOTICE_JSON = 'Unknown setting "tab_styel" in the config file is ignored; remove it or check its spelling'
+# Every fixture states the AI features choice itself, so the harness's add_ai_choice leaves the file as written.
+STEADY_JSON = (
+    '  "restore_layout": false,\n  "new_window_panes": 1,\n  "animations": false,\n  "cursor_blink": "off",\n'
+    '  "post_ai": false\n'
 )
 OLD_BACKGROUND = (3, 2, 1)
 EXISTING = (
@@ -132,17 +162,19 @@ STATIC_FAULTS = {
     "sweep-line": "G1", "sweep-path": "G1", "file-back": "G2", "old-picture": "G3", "gate-config-key": "G8",
 }
 WINDOW_FAULTS = {
-    "greeting-row-kept": "G4", "paint-row-kept": "G4", "old-colour-fails": "G6", "old-colour-silent": "G6",
-    "unknown-key-fails": "G6", "old-element-dropped": "G6b", "any-colour-accepted": "G6c",
-    "old-theme-rejected": "G7", "old-theme-silent": "G7", "any-theme-colour-accepted": "G7b",
-    "unused-theme-named": "G7b", "folds-moved": "G9", "marker-written": "G9",
+    "greeting-row-kept": "G4", "paint-row-kept": "G4", "old-colour-fails": "G6", "retired-key-named": "G6",
+    "retired-key-kept-in-file": "G6b,G7,G7b", "typo-silenced": "G6d", "unknown-key-fails": "G6d",
+    "file-reformatted": "G6d,G7",
+    "any-colour-accepted": "G6c",
+    "old-theme-rejected": "G7", "any-theme-colour-accepted": "G7b",
+    "folds-moved": "G9", "marker-written": "G9",
 }
 NAMES = {
     "G1": "sweep", "G2": "files", "G3": "pictures", "G4": "window", "G5": "commands", "G6": "old-config",
-    "G6b": "old-values", "G6c": "misspelt", "G7": "old-theme", "G7b": "theme-limits", "G8": "configs",
+    "G6b": "old-values", "G6c": "misspelt", "G6d": "mixed", "G6e": "locked", "G7": "old-theme", "G7b": "theme-limits", "G8": "configs",
     "G9": "state", "G10": "old-window", "G11": "one-pane", "G12": "existing",
 }
-LOCKED = {"G4", "G6", "G6b", "G6c", "G7", "G7b", "G9", "G10"}
+LOCKED = {"G4", "G6", "G6b", "G6c", "G6d", "G6e", "G7", "G7b", "G9", "G10"}
 
 
 class Run:
@@ -283,15 +315,16 @@ def plant(root: Path, fault: str, work: Path) -> Path:
 
 @contextmanager
 def window(
-    run: Run, setup: Callable[[Path], Path], extra_env: dict[str, str] | None = None
+    run: Run, setup: Callable[[Path], Path], extra_env: dict[str, str] | None = None, as_written: bool = False
 ) -> Iterator[Any]:
-    """A fresh window whose settings file `setup(work)` writes, its first frame drawn."""
+    """A fresh window whose settings file `setup(work)` writes, its first frame drawn. With as_written the harness
+    does not touch the file (it states the AI features choice itself)."""
     from side_window import SideWindow
 
     work = Path(tempfile.mkdtemp(prefix="boltty-greet-"))
     try:
         win = SideWindow(
-            work, run.app, {}, fault=run.fault, keep=run.keep, config_file=setup,
+            work, run.app, {}, fault=run.fault, keep=run.keep, config_file=setup, ask_ai=as_written,
             extra_env={"SHELL": "/bin/bash", **(extra_env or {})},
         )
         try:
@@ -317,15 +350,17 @@ def json_config(values: dict[str, Any]) -> Callable[[Path], Path]:
     return write
 
 
-def old_config(colours: dict[str, str]) -> Callable[[Path], Path]:
+def old_config(colours: dict[str, str], typo: bool = False, mode: int | None = None) -> Callable[[Path], Path]:
     """config.xml as a user of the earlier version wrote it, with the line numbers the module docstring gives, and a
-    prompt that shows only when the session server read command_input classic."""
+    prompt that shows only when the session server read command_input classic. With typo, line 2 is tab_styel and
+    the rest moves down one line; with mode, the file gets that mode once written."""
 
     def write(work: Path) -> Path:
         with (work / "home/.bashrc").open("a", encoding="utf-8") as rc:
             rc.write("PS1='g6> '\n")
         lines = [
             '<boltty version="1">',
+            *(["  <tab_styel>vertical</tab_styel>"] if typo else []),
             "  <startup_animation>false</startup_animation>",
             "  <theme>light</theme>",
             "  <colors>",
@@ -336,13 +371,70 @@ def old_config(colours: dict[str, str]) -> Callable[[Path], Path]:
             "  <new_window_panes>1</new_window_panes>",
             "  <animations>false</animations>",
             "  <cursor_blink>off</cursor_blink>",
+            "  <post_ai>false</post_ai>",
             "</boltty>",
         ]
         path = work / "config.xml"
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if mode is not None:
+            path.chmod(mode)
         return path
 
     return write
+
+
+def json_text(text: str) -> Callable[[Path], Path]:
+    """A JSON config file holding exactly `text`."""
+
+    def write(work: Path) -> Path:
+        path = work / "config.json"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    return write
+
+
+def copied_config(data: bytes) -> Callable[[Path], Path]:
+    """config.xml holding exactly `data`, with G6's prompt."""
+
+    def write(work: Path) -> Path:
+        with (work / "home/.bashrc").open("a", encoding="utf-8") as rc:
+            rc.write("PS1='g6> '\n")
+        path = work / "config.xml"
+        path.write_bytes(data)
+        return path
+
+    return write
+
+
+def config_text(setup: Callable[[Path], Path]) -> str:
+    """The text a setup writes, made in a scratch folder (the setups also append to home/.bashrc)."""
+    scratch = Path(tempfile.mkdtemp(prefix="boltty-greet-text-"))
+    try:
+        (scratch / "home").mkdir()
+        path = setup(scratch)
+        path.chmod(0o644)
+        return path.read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def without_lines(text: str, numbers: set[int]) -> str:
+    """`text` without its lines `numbers` (counted from 1), every other byte kept."""
+    return "".join(line for i, line in enumerate(text.splitlines(keepends=True), 1) if i not in numbers)
+
+
+def names_retired(text: str) -> list[str]:
+    return [word for word in RETIRED_WORDS if word in text]
+
+
+def theme_text(theme: dict) -> str:
+    """A theme file as a user may keep it: indent 2, but its "ansi" list on one line, a form serde's pretty printer
+    never writes, so a rewrite of the whole file shows in its bytes (file-reformatted)."""
+    text = json.dumps(theme, indent=2) + "\n"
+    if "ansi" in theme:
+        text = re.sub(r'"ansi": \[\n[^\]]*\]', '"ansi": ' + json.dumps(theme["ansi"]), text, count=1)
+    return text
 
 
 def theme_setup(themes: dict[str, dict], chosen: str | None) -> Callable[[Path], Path]:
@@ -350,7 +442,7 @@ def theme_setup(themes: dict[str, dict], chosen: str | None) -> Callable[[Path],
         folder = work / "config/boltty/themes"
         folder.mkdir(parents=True, exist_ok=True)
         for slug, theme in themes.items():
-            (folder / f"{slug}.json").write_text(json.dumps(theme, indent=2) + "\n", encoding="utf-8")
+            (folder / f"{slug}.json").write_text(theme_text(theme), encoding="utf-8")
         values: dict[str, Any] = {"theme": "dark"}
         if chosen:
             values["theme_dark"] = chosen
@@ -583,44 +675,88 @@ def started_well(win: Any, problems: Problems) -> None:
     )
 
 
+def quiet_about_retired(win: Any, problems: Problems, label: str) -> None:
+    """5 s after the first frame (the window helper waited 1 s already), nothing names a retired name."""
+    time.sleep(4.0)
+    problems.equal(f"{label}: retired names in the notice", names_retired(landmark_text(win, "notice")), [])
+    problems.equal(f"{label}: retired names in the error output", names_retired(win.errors()), [])
+
+
 def g6(run: Run, problems: Problems) -> None:
     colours = {"robot_paint": "#112233", "background": "#010203"}
+    want = without_lines(config_text(old_config(colours)), {2, 5})
     with window(run, old_config(colours)) as win:
+        path = Path(win.config_path)
         started_well(win, problems)
-        wait(lambda: landmark_text(win, "notice") == CONFIG_NOTICE, 5)
-        problems.equal("the notice", landmark_text(win, "notice"), CONFIG_NOTICE)
-        problems.that(f"boltty: {CONFIG_NOTICE}" in win.errors(), f"error output: {win.errors().strip()[-200:]!r}")
+        quiet_about_retired(win, problems, "first start")
         ok, got = background_is(win, (1, 2, 3))
         problems.that(ok, f"the pane background is {got}, want (1, 2, 3)")
         red, green, blue = (int(v) for v in win.shot("bar")[4, win.pw // 2][:3])
         luma = 0.299 * red + 0.587 * green + 0.114 * blue
         problems.that(luma > 160, f"the title bar is not light (luma {luma:.0f})")
+        cleaned = path.read_bytes()
+        problems.equal("the file after the first start", cleaned.decode("utf-8", "replace"), want)
+    with window(run, copied_config(cleaned)) as second:
+        path = Path(second.config_path)
+        before = path.read_bytes(), path.stat().st_mtime_ns
+        quiet_about_retired(second, problems, "second start")
+        problems.that((path.read_bytes(), path.stat().st_mtime_ns) == before, "a second start rewrote a clean file")
 
 
 def g6b(run: Run, problems: Problems) -> None:
-    with window(run, json_config({"theme": "light", "startup_animation": False})) as win:
-        wait(lambda: landmark_text(win, "notice") == JSON_NOTICE, 5)
-        problems.equal("JSON: the notice", landmark_text(win, "notice"), JSON_NOTICE)
+    middle = '{\n  "theme": "light",\n  "startup_animation": false,\n  "command_input": "classic",\n' + STEADY_JSON
+    middle += "}\n"
+    with window(run, json_text(middle)) as win:
+        quiet_about_retired(win, problems, "JSON")
         problems.that("using the default settings" not in win.errors(), "JSON: falls back to the defaults")
-    with window(run, old_config({"robot_paint": "banana", "background": "#010203"})) as win:
+        problems.equal("JSON: the file", Path(win.config_path).read_text(encoding="utf-8"), without_lines(middle, {3}))
+    banana = {"robot_paint": "banana", "background": "#010203"}
+    want = without_lines(config_text(old_config(banana)), {2, 5})
+    with window(run, old_config(banana)) as win:
         started_well(win, problems)
-        wait(lambda: landmark_text(win, "notice") == CONFIG_NOTICE, 5)
-        problems.equal("banana: the notice", landmark_text(win, "notice"), CONFIG_NOTICE)
-        open_settings(win)
-        field = find_control(
-            win, lambda c: c.get("group") == "row:columns" and c.get("kind") == "field", "Columns field"
-        )
-        win.click_box(field["box"])
-        win.key("ctrl+a")
-        win.type("100")
-        win.key("Return")
-        path = Path(win.config_path)
-        problems.that(
-            wait(lambda: "<columns>100</columns>" in path.read_text(encoding="utf-8"), 5), "Columns is not saved"
-        )
-        text = path.read_text(encoding="utf-8")
-        for element in ("<startup_animation>false</startup_animation>", "<robot_paint>banana</robot_paint>"):
-            problems.that(element in text, f"the save dropped {element}")
+        quiet_about_retired(win, problems, "banana")
+        problems.equal("banana: the file", Path(win.config_path).read_text(encoding="utf-8"), want)
+    last = '{\n  "theme": "dark",\n  "colors": {\n    "background": "#010203",\n    "robot_paint": "#112233"\n  },\n'
+    last += STEADY_JSON + "}\n"
+    with window(run, json_text(last)) as win:
+        quiet_about_retired(win, problems, "JSON, last member")
+        want = last.replace(',\n    "robot_paint": "#112233"\n', "\n")
+        problems.equal("JSON, last member: the file", Path(win.config_path).read_text(encoding="utf-8"), want)
+
+
+def g6d(run: Run, problems: Problems) -> None:
+    colours = {"robot_paint": "#112233", "background": "#010203"}
+    want = without_lines(config_text(old_config(colours, typo=True)), {3, 6})
+    with window(run, old_config(colours, typo=True)) as win:
+        started_well(win, problems)
+        wait(lambda: landmark_text(win, "notice") == TYPO_NOTICE_XML, 5)
+        problems.equal("XML: the notice", landmark_text(win, "notice"), TYPO_NOTICE_XML)
+        problems.that(f"boltty: {TYPO_NOTICE_XML}" in win.errors(), f"XML: error output {win.errors().strip()[-200:]!r}")
+        problems.equal("XML: retired names in the error output", names_retired(win.errors()), [])
+        problems.equal("XML: the file", Path(win.config_path).read_text(encoding="utf-8"), want)
+    text = '{\n  "tab_styel": "vertical",\n  "startup_animation": false,\n  "colors": {\n'
+    text += '    "robot_paint": "#112233",\n    "background": "#010203"\n  },\n' + STEADY_JSON + "}\n"
+    with window(run, json_text(text)) as win:
+        wait(lambda: landmark_text(win, "notice") == TYPO_NOTICE_JSON, 5)
+        problems.equal("JSON: the notice", landmark_text(win, "notice"), TYPO_NOTICE_JSON)
+        problems.equal("JSON: retired names in the error output", names_retired(win.errors()), [])
+        problems.equal("JSON: the file", Path(win.config_path).read_text(encoding="utf-8"), without_lines(text, {3, 5}))
+
+
+def g6e(run: Run, problems: Problems) -> None:
+    colours = {"robot_paint": "#112233", "background": "#010203"}
+    original = config_text(old_config(colours))
+    for mode in (0o444, 0o000):
+        label = f"mode {mode:04o}"
+        with window(run, old_config(colours, mode=mode), as_written=True) as win:
+            path = Path(win.config_path)
+            time.sleep(4.0)
+            problems.that(win.process.poll() is None, f"{label}: the window exited")
+            if mode:
+                problems.equal(f"{label}: retired names in the notice", names_retired(landmark_text(win, "notice")), [])
+            problems.equal(f"{label}: the file's mode", oct(path.stat().st_mode & 0o777), oct(mode))
+            path.chmod(0o644)
+            problems.equal(f"{label}: the file", path.read_text(encoding="utf-8"), original)
 
 
 def g6c(run: Run, problems: Problems) -> None:
@@ -641,13 +777,26 @@ def theme_listed(win: Any, name: str) -> bool:
     return False
 
 
+def theme_cleaned() -> str:
+    """old.json as theme_setup writes it for G7, without its last colour robot_paint and the comma before it."""
+    text = theme_text(user_theme("Gate Old", {"robot_paint": "#e0956b"}))
+    member = ',\n    "robot_paint": "#e0956b"\n'
+    if member not in text:
+        raise RuntimeError("the G7 theme does not end its colours with robot_paint")
+    return text.replace(member, "\n")
+
+
 def g7(run: Run, problems: Problems) -> None:
+    cleaned = theme_cleaned()
     themes = {"old": user_theme("Gate Old", {"robot_paint": "#e0956b"})}
     with window(run, theme_setup(themes, "user:old")) as win:
         ok, got = background_is(win, OLD_BACKGROUND)
         problems.that(ok, f"the pane background is {got}, want {OLD_BACKGROUND}")
-        wait(lambda: landmark_text(win, "notice") == THEME_NOTICE, 5)
-        problems.equal("the notice", landmark_text(win, "notice"), THEME_NOTICE)
+        time.sleep(3.0)
+        problems.equal("retired names in the notice", names_retired(landmark_text(win, "notice")), [])
+        problems.equal("retired names in the error output", names_retired(win.errors()), [])
+        path = win.work / "config/boltty/themes/old.json"
+        problems.equal("the theme file", path.read_text(encoding="utf-8"), cleaned)
         if not problems.that(theme_listed(win, "Gate Old"), "Settings does not list the old theme"):
             return
         button = find_control(win, lambda c: c.get("label") == "Save as new theme", "'Save as new theme'")
@@ -673,15 +822,20 @@ def g7b(run: Run, problems: Problems) -> None:
         time.sleep(2)
         said = landmark_text(win, "notice") + win.errors()
         problems.that("Unknown" not in said, f"new format: {said.strip()[-200:]!r}")
-    with window(run, theme_setup({"old": user_theme("Gate Pant", {"robot_pant": "#e0956b"})}, "user:old")) as win:
+    pant = user_theme("Gate Pant", {"robot_pant": "#e0956b"})
+    with window(run, theme_setup({"old": pant}, "user:old")) as win:
         ok, _ = background_is(win, OLD_BACKGROUND)
         problems.that(not ok, "a theme with robot_pant is drawn")
         problems.that(not theme_listed(win, "Gate Pant"), "a theme with robot_pant is listed")
+        text = (win.work / "config/boltty/themes/old.json").read_text(encoding="utf-8")
+        problems.equal("robot_pant: the theme file", text, theme_text(pant))
     unused = {"old": user_theme("Gate Old", {"robot_paint": "#e0956b"})}
     with window(run, theme_setup(unused, None)) as win:
         time.sleep(3)
         said = landmark_text(win, "notice") + win.errors()
-        problems.that("Unknown" not in said, f"unused theme: {said.strip()[-200:]!r}")
+        problems.that("Unknown" not in said and not names_retired(said), f"unused theme: {said.strip()[-200:]!r}")
+        text = (win.work / "config/boltty/themes/old.json").read_text(encoding="utf-8")
+        problems.equal("unused theme: the file", text, theme_cleaned())
 
 
 def g9(run: Run, problems: Problems) -> None:
@@ -863,7 +1017,7 @@ CHECKS: dict[str, Callable[[Run, Problems], None]] = {
     "G1": lambda run, problems: sweep(run.root, problems),
     "G2": lambda run, problems: retired_files(run.root, problems),
     "G3": lambda run, problems: pictures(run.root, problems),
-    "G4": g4, "G5": g5, "G6": g6, "G6b": g6b, "G6c": g6c, "G7": g7, "G7b": g7b,
+    "G4": g4, "G5": g5, "G6": g6, "G6b": g6b, "G6c": g6c, "G6d": g6d, "G6e": g6e, "G7": g7, "G7b": g7b,
     "G8": lambda run, problems: configs(run.root, problems),
     "G9": g9, "G10": g10, "G11": g11, "G12": g12,
 }
@@ -880,13 +1034,13 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
     run = Run(args)
-    aimed = {**STATIC_FAULTS, **WINDOW_FAULTS}.get(args.fault)
+    aimed = {**STATIC_FAULTS, **WINDOW_FAULTS}.get(args.fault)  # one check, or several joined by commas
     if args.only:
         wanted = args.only.split(",")
         if set(wanted) - set(CHECKS):
             parser.error(f"unknown check in --only; the checks are {', '.join(CHECKS)}")
     else:
-        wanted = [aimed] if aimed else [name for name in CHECKS if name != "G12"]
+        wanted = aimed.split(",") if aimed else [name for name in CHECKS if name != "G12"]
     work = Path(tempfile.mkdtemp(prefix="boltty-greet-"))
     failed = []
     try:

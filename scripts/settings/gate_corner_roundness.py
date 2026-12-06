@@ -581,7 +581,6 @@ def scene_compose(run, step, scale, seen):
 EDITOR_CONFIG = {
     "restore_layout": False,
     "new_window_panes": 1,
-    "startup_animation": False,
     "history": False,
     "animations": False,
     "cursor_blink": "off",

@@ -648,8 +648,9 @@ impl Config {
         Ok(config)
     }
     /// Reads the settings. With no explicit path, an old config.json beside a missing config.xml is
-    /// migrated first. A file that does not parse or holds a bad value never stops Boltty: the
-    /// defaults are used, the error goes to stderr, and Settings shows it.
+    /// migrated first. A file that does not parse, holds a bad value or may not be read never stops
+    /// Boltty: the defaults are used, the error goes to stderr, and Settings shows it. A file that
+    /// holds a setting Boltty removed loses it here ([`crate::retired`]).
     pub fn load(explicit: Option<&Path>) -> Result<Self, String> {
         let default_path;
         let path = match explicit {
@@ -664,16 +665,29 @@ impl Config {
             }
         };
         let mut config = match fs::read_to_string(path) {
-            Ok(text) => match Self::from_file(path, &text) {
-                Ok(config) => config,
-                Err(error) => {
-                    // The planted fault `bad-value-ignored` treats every error like an unknown key's.
-                    if !crate::faults::planted("bad-value-ignored") {
-                        eprintln!("boltty: config {}: {error}; using the default settings", path.display());
+            Ok(text) => {
+                // The settings Boltty removed leave the file before anything is said about it, so a line number in a
+                // notice counts the file as it now is. The planted fault `retired-key-named` reads it as it was.
+                let text = match crate::retired::remove_from_file(path) {
+                    Some(cleaned) if !crate::faults::planted("retired-key-named") => cleaned,
+                    _ => text,
+                };
+                match Self::from_file(path, &text) {
+                    Ok(config) => config,
+                    Err(error) => {
+                        // The planted fault `bad-value-ignored` treats every error like an unknown key's.
+                        if !crate::faults::planted("bad-value-ignored") {
+                            eprintln!("boltty: config {}: {error}; using the default settings", path.display());
+                        }
+                        Self::window_defaults()
                     }
-                    Self::window_defaults()
                 }
-            },
+            }
+            // A file the user may not read is like a broken one: Boltty starts with the defaults.
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                eprintln!("boltty: config {}: {error}; using the default settings", path.display());
+                Self::window_defaults()
+            }
             Err(error) if explicit.is_none() && error.kind() == ErrorKind::NotFound => Self::window_defaults(),
             Err(error) => return Err(format!("config {}: {error}", path.display())),
         };

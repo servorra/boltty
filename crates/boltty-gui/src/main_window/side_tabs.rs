@@ -98,6 +98,8 @@ pub(super) struct SideTabs {
     /// The projects the list has met, open or folded: a project met for the first time takes its kept state, or
     /// opens when it holds the shown tab.
     known: BTreeSet<Option<PathBuf>>,
+    /// The projects the folds file named when the window started (read only by the planted `empty-project-shown`).
+    folds_at_start: Vec<String>,
     /// The open and folded projects kept from the last run, by project folder ("" for Other).
     kept: Option<BTreeMap<String, bool>>,
     /// Ctrl is held: the tabs' numbers show.
@@ -182,6 +184,7 @@ impl SideTabs {
             switch_filter: String::new(),
             open: BTreeSet::new(),
             known: BTreeSet::new(),
+            folds_at_start: read_folds().into_keys().collect(),
             kept: None,
             ctrl_held: false,
             asked: HashMap::new(),
@@ -640,7 +643,25 @@ impl MainWindow {
         let projects: Vec<Option<PathBuf>> = (0..self.workspace.groups.len())
             .map(|index| self.tab_project(index))
             .collect();
-        let sections = sections_of(&projects);
+        let mut sections = sections_of(&projects);
+        // The planted `empty-project-shown` keeps a header for every project the list has known (met in this window or
+        // kept in the folds file) after all its tabs have left it, before Other.
+        if self.kit.record().faults().is("empty-project-shown") {
+            let kept = self.side.folds_at_start.iter().cloned();
+            let known = self.side.known.iter().flatten().map(|key| key.to_string_lossy().into_owned());
+            let mut gone: Vec<PathBuf> = kept
+                .chain(known)
+                .filter(|name| !name.is_empty())
+                .map(PathBuf::from)
+                .filter(|key| !sections.iter().any(|(other, _)| other.as_ref() == Some(key)))
+                .collect();
+            gone.sort();
+            gone.dedup();
+            let other = sections.iter().position(|(key, _)| key.is_none()).unwrap_or(sections.len());
+            for (offset, key) in gone.into_iter().enumerate() {
+                sections.insert(other + offset, (Some(key), Vec::new()));
+            }
+        }
         let roots: Vec<PathBuf> = sections.iter().filter_map(|(key, _)| key.clone()).collect();
         let mut labels = boltty_state::project::labels(&roots).into_iter();
         let raw = self.kit.record().faults().label_raw();
