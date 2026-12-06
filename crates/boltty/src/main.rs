@@ -2,12 +2,15 @@
 //!
 //! ```text
 //!   boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec "CMD"]
+//!   boltty --connect HOST [--session NAME] [--config FILE] [--size WxH]
 //!   boltty --version
 //! ```
 //!
 //! The commands are `boltty-cli`'s. When no session server runs, the window starts `boltty-server`, the program
 //! beside its own. --size is the window's size in logical pixels; --exec runs CMD with bash -c instead of the
-//! user's shell, and the pane stays open after it ends.
+//! user's shell, and the pane stays open after it ends. --connect opens a window for the session server on HOST,
+//! reached over the system's ssh (connect_view.rs);
+//! --session shows the session of that name first.
 
 // Pixel arithmetic converts between float positions and cell counts all through this crate. The values are
 // bounded (window sides at most 16384 px, grids at most 1000 x 1000 cells), so no cast here can wrap or lose
@@ -24,6 +27,7 @@ mod blocks_view;
 mod cards_view;
 mod cells;
 mod clipboard_bridge;
+mod connect_view;
 // Item by item, the window chrome uses the rest of the control set and the icons.
 #[allow(dead_code)]
 mod control_look;
@@ -86,6 +90,7 @@ use crate::{
 /// The window's title.
 const TITLE: &str = "Boltty";
 const USAGE: &str = "usage: boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec \"CMD\"]
+       boltty --connect HOST [--session NAME] [--config FILE] [--size WxH]
        boltty --version
 Commands are in boltty-cli (boltty-cli --help).";
 /// The window's application id: xdg_toplevel app_id on Wayland, WM_CLASS on X11. It matches the desktop file's
@@ -99,6 +104,10 @@ struct Arguments {
     size: (f32, f32),
     exec: Option<String>,
     overrides: StartupOverrides,
+    /// The host whose session server the window is for (--connect), checked as ssh will be handed it.
+    connect: Option<String>,
+    /// The session the window shows first (--session), by its exact name.
+    session: Option<String>,
 }
 
 fn parse_size(text: &str) -> Result<(f32, f32), String> {
@@ -131,6 +140,8 @@ fn parse_arguments() -> Result<Arguments, Refused> {
         size: DEFAULT_SIZE,
         exec: None,
         overrides: StartupOverrides::default(),
+        connect: None,
+        session: None,
     };
     let mut items = std::env::args().skip(1);
     while let Some(item) = items.next() {
@@ -144,6 +155,24 @@ fn parse_arguments() -> Result<Arguments, Refused> {
             "--config" => args.config = Some(PathBuf::from(value("--config")?)),
             "--size" => args.size = parse_size(&value("--size")?).map_err(Refused::Value)?,
             "--exec" => args.exec = Some(value("--exec")?),
+            "--connect" => {
+                let host = value("--connect")?;
+                if let Some(problem) = boltty_client::remote::host_problem(&host)
+                    && !control_record::Faults::from_environment().is("picker-passes-option")
+                {
+                    return Err(Refused::Value(format!("--connect: {problem}")));
+                }
+                args.connect = Some(host);
+            }
+            "--session" => {
+                let name = value("--session")?;
+                if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_control) {
+                    return Err(Refused::Value(
+                        "--session: a session name cannot be empty, start with \u{201c}-\u{201d} or hold control characters".into(),
+                    ));
+                }
+                args.session = Some(name);
+            }
             "--version" | "-V" => {
                 println!("boltty {}", boltty_client::BUILD_VERSION);
                 std::process::exit(0);
@@ -522,34 +551,45 @@ fn without_fix(message: String) -> String {
     }
 }
 
-fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
-    // The session faults the window's own process reads: with `stale-socket-refused` a stale socket starts no server,
-    // and with `workspace-name-null` the workspace the window sends names unnamed tabs as null.
-    #[cfg(feature = "control-faults")]
-    if let Ok(name @ ("stale-socket-refused" | "workspace-name-null")) =
-        std::env::var("BOLTTY_CONTROL_FAULT").as_deref()
-    {
-        boltty_core::faults::plant(name);
+/// What a window needs before it has a session server: the config read, the fonts loaded, the theme chosen and the
+/// record open. A local window gets its server right after; a remote one shows the connect view while ssh signs in,
+/// then [`finish`] makes the main window from this and the remote server's client.
+pub(crate) struct Prepared {
+    size: (f32, f32),
+    exec: Option<String>,
+    overrides: StartupOverrides,
+    config: Config,
+    named: Vec<String>,
+    faults: control_record::Faults,
+    ai_off: bool,
+    ask_ai: bool,
+    text: TextSettings,
+    start_notice: Vec<String>,
+    rows: usize,
+    cols: usize,
+    trace: crate::frame_trace::FrameTrace,
+    record: ControlRecord,
+    config_file: Option<PathBuf>,
+    themes: boltty_state::theme_store::ThemeStore,
+    omarchy: omarchy_follow::Follow,
+    theme: boltty_state::themes::Theme,
+    session: Option<String>,
+}
+
+impl Prepared {
+    /// The control record, for the connect view's controls.
+    pub(crate) fn record(&self) -> &ControlRecord {
+        &self.record
     }
-    let socket = match args.socket {
-        Some(path) => path,
-        None => boltty_core::platform::default_socket()
-            .map_err(|e| without_fix(format!("finding the session socket: {e}")))?,
-    };
-    let config = Config::load(args.config.as_deref())?;
-    // The session server restores its own tabs after a restart and keeps them saved; the window restores nothing.
-    let client = boltty_client::session::prepare_window_configured(
-        &socket,
-        None,
-        args.config.as_deref(),
-        args.overrides,
-    )
-    .map_err(startup_message)?;
-    // Each window is a client of its own to the server: its own current tab, focus and detached sessions. The lanes
-    // it forks later name themselves the same. A server without client views is not told (it would refuse).
-    if let Err(error) = client.name_client(&window_client_id()) {
-        eprintln!("boltty: naming this window to the session server: {}", error.message);
+
+    /// The theme's colours and whether animations are on, for the connect view.
+    pub(crate) fn look(&self) -> (boltty_state::themes::Colors, bool) {
+        (self.theme.colors.clone(), self.config.animations)
     }
+}
+
+/// Reads the config, loads the fonts it uses and picks the theme: everything a window needs before its server.
+fn prepare(args: &Arguments, config: Config, cx: &mut App) -> Result<Prepared, String> {
     let named = settings_names(args.config.as_deref());
     let faults = crate::control_record::Faults::from_environment();
     // AI features are on unless the file turns them off (Marc, 2026-11-29): a file without post_ai is on the default,
@@ -564,44 +604,19 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         args.overrides.post_ai,
         faults,
     );
-    let policy = client
-        .exchange(
-            4,
-            "post_ai",
-            &json!({"enabled": ai_off || args.overrides.post_ai, "force": args.overrides.post_ai}),
-        )
-        .map_err(|e| {
-            format!(
-                "asking the session server whether AI features are on: {}",
-                e.message
-            )
-        })?;
-    let post_ai = policy["post_ai"]
-        .as_bool()
-        .ok_or("the session server's reply on AI features has no post_ai flag")?;
-    // AI help's models and settings go to the session server, which asks the models; keys stay in the keyring.
-    // The planted fault `postai-calls-model` sends them in Post-AI mode too, so a model can be asked there.
-    let calls_anyway = faults.postai_calls_model();
-    if (!post_ai || calls_anyway)
-        && let Err(error) = client.exchange(4, "ai_models_set", &config.ai.to_json())
-    {
-        eprintln!("boltty: AI help settings: {}", error.message);
-    }
     // Grayscale anti-aliasing, as today's window draws text: sub-pixel colour fringes would tint every glyph edge.
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
     // Only the bundled fonts this config uses are loaded; another one is loaded when it is chosen (fonts::ensure).
-    load_config_fonts(&config, &|name| named.iter().any(|set| set == name), cx)?;
-    let text = text_settings(&config, &|name| named.iter().any(|set| set == name));
+    load_config_fonts(&config, &is_set, cx)?;
+    let text = text_settings(&config, &is_set);
     let (text, font_notice) = usable_text(text, &cx.text_system().all_font_names());
     if let Some(message) = &font_notice {
         eprintln!("boltty: {message}");
     }
     // `Config::load` has already written the ignored keys' sentence to the error output.
     let ignored_keys = unknown_keys_notice(args.config.as_deref());
-    let mut start_notice: Vec<String> = font_notice.into_iter().chain(ignored_keys).collect();
-    controls::set_interface_font(interface_font_family(&config, &|name| {
-        named.iter().any(|set| set == name)
-    }));
+    let start_notice: Vec<String> = font_notice.into_iter().chain(ignored_keys).collect();
+    controls::set_interface_font(interface_font_family(&config, &is_set));
     let line_height = text.line_height;
     // A first guess at the grid in logical pixels; the pane sends the exact size once the window is laid out.
     let cols = (((args.size.0 - 2.0 * PANE_PADDING) / (text.size * 0.6)) as usize).clamp(2, 1000);
@@ -611,7 +626,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         .map_err(|e| format!("opening BOLTTY_FRAME_TRACE: {e}"))?;
     let record = ControlRecord::from_environment().map_err(|e| e.to_string())?;
     // The planted fault `marker-written` writes the old first-start marker into the state folder.
-    if control_record::Faults::from_environment().marker_written()
+    if faults.marker_written()
         && let Some(folder) = boltty_state::platform::state_folder()
     {
         let _ = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join("first-meeting"), b"1\n"));
@@ -624,24 +639,132 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         .map_err(|e| format!("opening the themes folder: {e}"))?;
     let omarchy = omarchy_follow::Follow::start(faults);
     let omarchy_theme = omarchy
-        .in_use(&config, &|name| named.iter().any(|set| set == name), faults)
+        .in_use(&config, &is_set, faults)
         .then(|| omarchy.theme());
+    let theme = window_theme::window_theme(&config, &is_set, &themes, None, omarchy_theme.as_ref())?;
+    Ok(Prepared {
+        size: args.size,
+        exec: args.exec.clone(),
+        overrides: args.overrides,
+        config,
+        named,
+        faults,
+        ai_off,
+        ask_ai,
+        text,
+        start_notice,
+        rows,
+        cols,
+        trace,
+        record,
+        config_file,
+        themes,
+        omarchy,
+        theme,
+        session: args.session.clone(),
+    })
+}
+
+/// The session `name` names on the server, shown first in this window: its tab becomes the window's active one. Says
+/// why when there is no such session (an older server without sessions has none either).
+fn show_session(client: &Client, name: &str, place: &str) -> Result<String, String> {
+    let missing = || format!("There is no session named {} on {place}.", clean_name(name));
+    let found = client.exchange(3, "session_get", &json!({"name": name})).map_err(|_| missing())?;
+    let id = found["tab_id"].as_str().ok_or_else(missing)?.to_owned();
+    let mut workspace = client.workspace_get().map_err(|e| format!("reading the workspace: {}", e.message))?;
+    let index = workspace
+        .groups
+        .iter()
+        .position(|group| group.layout.leaves().contains(&id))
+        .ok_or_else(missing)?;
+    workspace.active = index;
+    client
+        .workspace_set(&workspace)
+        .map_err(|e| format!("showing the session {}: {}", clean_name(name), e.message))?;
+    Ok(id)
+}
+
+/// A session name as a notice says it: control and bidirectional characters replaced, at most 64 characters.
+fn clean_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            let bidi = matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            if c.is_control() || bidi { '\u{fffd}' } else { c }
+        })
+        .take(64)
+        .collect()
+}
+
+/// The window's own settings, from what [`prepare`] read and the session server it talks to through `client`: a
+/// local one at `socket`, or a host's over ssh (`remote`).
+pub(crate) fn finish(
+    prepared: Prepared,
+    client: Client,
+    socket: PathBuf,
+    remote: Option<main_window::Remote>,
+) -> Result<WindowSetup, String> {
+    let Prepared {
+        size: _,
+        exec,
+        overrides,
+        config,
+        named,
+        faults,
+        ai_off,
+        ask_ai,
+        text,
+        mut start_notice,
+        rows,
+        cols,
+        trace,
+        record,
+        config_file,
+        themes,
+        omarchy,
+        theme,
+        session,
+    } = prepared;
+    // Each window is a client of its own to the server: its own current tab, focus and detached sessions. The lanes
+    // it forks later name themselves the same. A server without client views is not told (it would refuse).
+    if let Err(error) = client.name_client(&window_client_id()) {
+        eprintln!("boltty: naming this window to the session server: {}", error.message);
+    }
+    let policy = client
+        .exchange(
+            4,
+            "post_ai",
+            &json!({"enabled": ai_off || overrides.post_ai, "force": overrides.post_ai}),
+        )
+        .map_err(|e| {
+            format!(
+                "asking the session server whether AI features are on: {}",
+                e.message
+            )
+        })?;
+    let post_ai = policy["post_ai"]
+        .as_bool()
+        .ok_or("the session server's reply on AI features has no post_ai flag")?;
+    // AI help's models and settings go to the session server, which asks the models; keys stay in the keyring. A
+    // remote window offers no AI help yet, so a host's server is never given this computer's models. The planted
+    // fault `postai-calls-model` sends them in Post-AI mode too, so a model can be asked there.
+    let calls_anyway = faults.postai_calls_model();
+    if remote.is_none()
+        && (!post_ai || calls_anyway)
+        && let Err(error) = client.exchange(4, "ai_models_set", &config.ai.to_json())
+    {
+        eprintln!("boltty: AI help settings: {}", error.message);
+    }
     // A session server that runs another executable (an older build its shells kept alive after an update) keeps that
-    // build's behaviour: the notice says to restart it. The planted fault `build-notice-off` leaves it out.
-    if !faults.build_notice_off()
+    // build's behaviour: the notice says to restart it. The planted fault `build-notice-off` leaves it out. A host's
+    // server is compared with nothing here.
+    if remote.is_none()
+        && !faults.build_notice_off()
         && let Some(message) = boltty_client::session::server_build_notice(&client)
     {
         eprintln!("boltty: {message}");
         start_notice.push(message);
     }
-    let start_notice = (!start_notice.is_empty()).then(|| start_notice.join(". "));
-    let theme = window_theme::window_theme(
-        &config,
-        &|name| named.iter().any(|set| set == name),
-        &themes,
-        None,
-        omarchy_theme.as_ref(),
-    )?;
+    let mut start_notice = (!start_notice.is_empty()).then(|| start_notice.join(". "));
     // The workspace needs a tab to show: the session's own when it has one, else a new one, which on a server that
     // takes it is told the window's appearance and, the first time Boltty runs, draws the logo before its shell.
     let takes_extras = server_takes_extras(&client);
@@ -649,13 +772,25 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         appearance: takes_extras.then_some(theme.appearance.as_str()),
         logo_first: false,
     };
-    let (tab, opened) = open_tab(&client, args.exec.as_deref(), rows, cols, extras, || {
-        first_start_logo(&config, takes_extras, faults)
+    let local = remote.is_none();
+    let (mut tab, mut opened) = open_tab(&client, exec.as_deref(), rows, cols, extras, || {
+        local && first_start_logo(&config, takes_extras, faults)
     })?;
+    // --session: that session's tab first (the planted fault `session-ignored` leaves the window as it opened).
+    if let Some(name) = session.as_deref().filter(|_| !faults.is("session-ignored")) {
+        let place = remote.as_ref().map_or("this computer's session server".to_owned(), |remote| remote.host.clone());
+        match show_session(&client, name, &place) {
+            Ok(id) => {
+                tab = id;
+                opened = false;
+            }
+            Err(why) => start_notice = Some(start_notice.take().map_or(why.clone(), |before| format!("{before}. {why}"))),
+        }
+    }
     let colors = theme.colors.clone();
     let gnome_blink = boltty_state::platform::gnome_cursor_blink();
     let live = LiveSettings::from_config(&config);
-    let setup = WindowSetup {
+    Ok(WindowSetup {
         client,
         palette: Palette::from_config(&config, &theme),
         text,
@@ -666,18 +801,18 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         post_ai,
         ask_ai,
         file_ai_off: ai_off,
-        overrides: args.overrides,
+        overrides,
         gnome_blink,
         live,
         themes,
         omarchy,
         // A pane started with --exec stays open after its command ends; a shell's pane closes when its shell exits.
-        exec_tab: args.exec.is_some().then_some(tab),
+        exec_tab: exec.is_some().then_some(tab),
         tools_open: config.tools_panel,
         tools: config.tools.clone(),
         agent_programs: config.agents.clone(),
         agent_pane_access: config.agent_pane_access,
-        command_input: args.overrides.editor_mode(&config),
+        command_input: overrides.editor_mode(&config),
         line_input_programs: config.line_input_programs.clone(),
         history_ctrl_r: config.history_ctrl_r,
         compose: pane::compose_settings(&config),
@@ -690,9 +825,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         // The `two-panes-at-start` fault opens two when the file does not say, as the default did before.
         opens_with: if !opened {
             1
-        } else if control_record::Faults::from_environment().two_panes_at_start()
-            && !named.iter().any(|set| set == "new_window_panes")
-        {
+        } else if faults.two_panes_at_start() && !named.iter().any(|set| set == "new_window_panes") {
             2
         } else {
             config.new_window_panes
@@ -712,21 +845,65 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         tools_panel_side: config.tools_panel_side,
         side_panel_order: config.side_panel_order,
         config_file,
-        socket: socket.clone(),
-    };
-    let options = WindowOptions {
+        socket,
+        remote,
+    })
+}
+
+/// The window's options: its size, title and application id.
+fn window_options(sides: (f32, f32), title: &str) -> WindowOptions {
+    WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(0.0), px(0.0)),
-            size(px(args.size.0), px(args.size.1)),
+            size(px(sides.0), px(sides.1)),
         ))),
         titlebar: Some(TitlebarOptions {
-            title: Some(TITLE.into()),
+            title: Some(title.to_owned().into()),
             ..TitlebarOptions::default()
         }),
         app_id: Some(APP_ID.into()),
         ..WindowOptions::default()
+    }
+}
+
+fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
+    // The session faults the window's own process reads: with `stale-socket-refused` a stale socket starts no server,
+    // and with `workspace-name-null` the workspace the window sends names unnamed tabs as null.
+    #[cfg(feature = "control-faults")]
+    if let Ok(name @ ("stale-socket-refused" | "workspace-name-null")) =
+        std::env::var("BOLTTY_CONTROL_FAULT").as_deref()
+    {
+        boltty_core::faults::plant(name);
+    }
+    let socket = match &args.socket {
+        Some(path) => path.clone(),
+        None => boltty_core::platform::default_socket()
+            .map_err(|e| without_fix(format!("finding the session socket: {e}")))?,
     };
-    cx.open_window(options, |window, cx| {
+    // A window for a host opens at once and connects in its connect view (connect_view.rs).
+    if let Some(host) = args.connect.clone() {
+        let config = Config::load(args.config.as_deref())?;
+        let prepared = prepare(&args, config, cx)?;
+        let size = prepared.size;
+        return cx
+            .open_window(window_options(size, &format!("{host} \u{b7} {TITLE}")), |window, cx| {
+                cx.new(|cx| connect_view::ConnectView::new(host, prepared, socket, window, cx))
+            })
+            .map(|_| ())
+            .map_err(|e| format!("opening the window: {e}"));
+    }
+    let config = Config::load(args.config.as_deref())?;
+    // The session server restores its own tabs after a restart and keeps them saved; the window restores nothing.
+    let client = boltty_client::session::prepare_window_configured(
+        &socket,
+        None,
+        args.config.as_deref(),
+        args.overrides,
+    )
+    .map_err(startup_message)?;
+    let prepared = prepare(&args, config, cx)?;
+    let setup = finish(prepared, client, socket, None)?;
+    cx.open_window(window_options(args.size, TITLE), |window, cx| {
         cx.new(|cx| MainWindow::new(setup, window, cx))
     })
     .map(|_| ())

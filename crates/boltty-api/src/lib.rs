@@ -221,6 +221,10 @@ fn serve_inner(
     result
 }
 
+/// The oldest window this server talks to, in the v3 hello: an older window says it must be updated rather than
+/// misread what the server sends. Raised only when the protocol changes in a way older windows cannot follow.
+pub const OLDEST_WINDOW: &str = "2.1.0";
+
 fn error(id: Value, code: &str, message: &str) -> Value {
     json!({"id":id,"ok":false,"error":{"code":code,"message":message}})
 }
@@ -497,16 +501,20 @@ fn dispatch(
             return json!({"id":id,"ok":true,"result":{"version":4,"capabilities":["agent_control","events","masked_reads","audit","revoke"]}});
         }
         if version == 3 {
-            let mut hello = json!({"id":id,"ok":true,"result":{"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner","handover"],"state_format":boltty_core::handover::VERSION,
+            let mut hello = json!({"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner","handover"],"state_format":boltty_core::handover::VERSION,
                 "image":boltty_core::handover::update::image_id(),
                 "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"pane_changes":true,
                 "pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,
-                "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true,"client_view":true}});
+                "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true,"client_view":true,
+                "oldest_window":OLDEST_WINDOW});
             // The systemd user unit this server is the main process of: stop and restart go through it.
             if let Some(unit) = boltty_core::platform::own_unit() {
-                hello["result"]["unit"] = json!(unit);
+                hello["unit"] = json!(unit);
             }
-            return hello;
+            if let (Some(over), Some(hello)) = (boltty_core::faults::hello_override(), hello.as_object_mut()) {
+                hello.extend(over);
+            }
+            return json!({"id":id,"ok":true,"result":hello});
         }
         if version == 2 {
             return json!({"id":id,"ok":true,"result":{"version":2,"capabilities":["block_actions","tasks","palette"]}});

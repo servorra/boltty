@@ -61,6 +61,7 @@ mod font_menu;
 mod give_way;
 mod help_panel;
 mod history_panel;
+mod host_picker;
 mod line_style_menu;
 mod model_menu;
 mod open_file;
@@ -69,6 +70,7 @@ mod pane_changes;
 mod pane_focus;
 mod path_open;
 mod project_switcher;
+mod remote_link;
 mod reset_confirm;
 mod review;
 mod server_control;
@@ -83,6 +85,8 @@ mod tab_switcher;
 mod test_popover;
 mod tools;
 mod worktree_tabs;
+
+pub use remote_link::Remote;
 
 use crate::{
     clipboard_bridge::{self, ClipboardBridge},
@@ -261,6 +265,8 @@ pub struct WindowSetup {
     pub config_file: Option<PathBuf>,
     /// The session server's socket, where the window finds the next server when this one goes away.
     pub socket: PathBuf,
+    /// A window for a host's server over ssh: the host and the link (remote_link.rs); None for this computer's.
+    pub remote: Option<Remote>,
 }
 
 /// The config's settings the window follows live beyond its layout and theme: the status line, command blocks as
@@ -456,10 +462,17 @@ pub struct MainWindow {
     close_quiet: Vec<String>,
     /// When the close key last went down and was not released since: a press while it is held is a repeat.
     close_key_down: Option<Instant>,
+    /// The host's link in a window for a host's server (remote_link.rs).
+    remote: Option<remote_link::RemoteLink>,
+    /// Connect to host…'s picker while it is open (host_picker.rs).
+    host_picker: host_picker::HostPicker,
 }
 
 impl MainWindow {
     pub fn new(setup: WindowSetup, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let remote = setup
+            .remote
+            .map(|remote| remote_link::RemoteLink::new(remote, &setup.client));
         let status = cx.spawn_in(window, async move |this, cx| {
             // Which commands in each pane have finished, so one that ran long sends its notice once; it lives as
             // long as the window, which is attached to one server.
@@ -765,6 +778,8 @@ impl MainWindow {
             prompt_seen: HashMap::new(),
             close_quiet: setup.close_without_asking.clone(),
             close_key_down: None,
+            remote,
+            host_picker: host_picker::HostPicker::default(),
         };
         // The window manager's close stops while an editor holds unsaved files (close_guard.rs).
         let weak = cx.weak_entity();
@@ -777,6 +792,10 @@ impl MainWindow {
             this.first_start = Some(first_start::FirstStart::open(faults, window, cx));
         }
         this.after_change(window, cx);
+        if let Some(host) = this.remote_host() {
+            host_picker::remember(host);
+            this.watch_remote(window, cx);
+        }
         let start_config = this.settings.config().cloned().unwrap_or_default();
         this.apply_corners(&start_config);
         // The colours once more with everything in place: the record's theme line and Omarchy's notice from the start.
@@ -1415,6 +1434,24 @@ impl MainWindow {
             cx.stop_propagation();
             return;
         }
+        // The reconnect dialog over a remote window takes the keys (connect_view.rs).
+        if self.reconnecting() {
+            return;
+        }
+        if self.keep_key_while_down(event) {
+            cx.stop_propagation();
+            return;
+        }
+        // What a remote window does not offer yet says why instead of acting.
+        if let Some(reason) = chord_of(&event.keystroke)
+            .and_then(action_for)
+            .and_then(|action| self.remote_refuses_action(action))
+        {
+            self.notice = Some(reason.to_owned());
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         // Esc while a tab or a project is dragged in the side tabs cancels the drag, whatever has the keyboard.
         if chord_of(&event.keystroke).is_some_and(|chord| chord.key == Key::Escape && chord.mods == Mods::NONE)
             && self.side_drag_escape(cx)
@@ -1627,6 +1664,11 @@ impl MainWindow {
         bar = bar.child(self.title_icon(window, cx));
         bar = bar.children(self.panel_toggles(PanelSide::Left, window, cx));
         bar = bar.children(self.project_button(window, cx));
+        if self.vertical() || !self.kit.record().faults().is("top-tabs-no-host") {
+            bar = bar.children(self.host_chip());
+        } else {
+            self.kit.record().landmark_absent("host-chip", 0);
+        }
         if self.vertical() {
             for index in 0..self.workspace.groups.len() {
                 let record = self.kit.record();
@@ -1785,13 +1827,21 @@ impl MainWindow {
         match layout {
             Layout::Leaf(id) => {
                 // The landmark measures the pane's box; flush panes have no border of their own, the dividers do.
+                let dimmed = self.panes_dimmed();
+                if self.remote.is_some() {
+                    let mut fields = serde_json::Map::new();
+                    fields.insert("dimmed".into(), json!(dimmed));
+                    self.kit.record().set_landmark_fields("pane-area", *index, fields);
+                }
                 let pane = room
                     .relative()
+                    .children(self.remote.is_some().then(|| self.kit.record().landmark("pane-area", *index)))
                     .child(
                         div()
                             .flex()
                             .size_full()
                             .overflow_hidden()
+                            .opacity(if dimmed { remote_link::DIMMED_OPACITY } else { 1.0 })
                             .bg(crate::grid_element::colour_alpha(
                                 self.palette.background,
                                 self.live.opacity,
@@ -1886,11 +1936,17 @@ impl MainWindow {
             .flex_none()
             .child(tabs.to_string())
             .child(self.kit.record().landmark("status-count", 0));
+        let host = self.host_status();
+        let (host_first, host_last) = match host {
+            Some((first, last)) => (Some(first), Some(last)),
+            None => (None, None),
+        };
         let mut left = div()
             .flex()
             .flex_1()
             .min_w_0()
             .gap(px(t::SPACE_16))
+            .children(host_first)
             .child(word("Session 1".into()))
             .child(
                 div()
@@ -1981,7 +2037,7 @@ impl MainWindow {
                 if agents == 1 { "agent" } else { "agents" }
             )));
         }
-        right = right.children(self.status_agents());
+        right = right.children(self.status_agents()).children(host_last);
         // The landmark measures the whole line, its top line included, so the line is the inner element's border.
         div()
             .relative()
@@ -2046,6 +2102,7 @@ impl Render for MainWindow {
         self.record_settings();
         self.ask_frame(window, cx);
         self.server_ask_frame(window, cx);
+        self.remote_frame();
         let background = background_for(self.live.opacity);
         if background != self.background {
             window.set_background_appearance(background);
@@ -2089,7 +2146,9 @@ impl Render for MainWindow {
             .children(self.loosen_banner(window, cx))
             .children(self.clipboard_banner(window, cx))
             .children(self.close_notice(window, cx))
+            .children(self.link_banner(window, cx))
             .child(body)
+            .children(self.input_refused())
             .children(self.status_line(scale))
             .children(self.agent_cards_layer(window, cx))
             .children(self.open_file_layer(window, cx))
@@ -2098,6 +2157,7 @@ impl Render for MainWindow {
             .children(self.about_layer(window, cx))
             .children(self.first_start_layer(window, cx))
             .children(self.floating_layer(window, cx))
+            .children(self.reconnect_layer())
             .child(crate::popover::shadow_warmup())
             .children(self.side_drag_layer())
             .child(Self::drag_listener(cx))
@@ -2235,7 +2295,7 @@ fn read_status(
         .map(|id| {
             (
                 id.clone(),
-                read_pane_look(infos.get(id), input_of(id), home.as_deref()),
+                read_pane_look(infos.get(id), input_of(id), home.as_deref(), query.local_disk),
             )
         })
         .collect();
@@ -2245,7 +2305,7 @@ fn read_status(
         .chain(splits)
         .chain(inputs)
         .filter_map(|id| {
-            let cwd = infos.get(id)?["cwd"].as_str()?;
+            let cwd = infos.get(id)?["cwd"].as_str().filter(|_| query.local_disk)?;
             Some((id.clone(), boltty_state::project::worktree_of(std::path::Path::new(cwd))?))
         })
         .collect();
@@ -2294,7 +2354,7 @@ fn read_status(
         masking_ready: look["masking_ready"].as_bool().unwrap_or(false),
         agents: look["agents"].as_array().map_or(0, Vec::len),
         tools: read_tools(client, &look, query, &access, files),
-        chips: read_chips(inputs, &infos, &access),
+        chips: read_chips(inputs, &infos, &access, query.local_disk),
         side,
         agent: agent_fallback::read_agent_look(&look),
         agent_look: status.as_ref().map(|status| status["agent_look"].clone()),

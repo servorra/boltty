@@ -65,6 +65,7 @@ pub(super) fn read_chips(
     ids: &[String],
     infos: &BTreeMap<String, Value>,
     access: &dyn Fn(&str) -> bool,
+    local_disk: bool,
 ) -> BTreeMap<String, Chips> {
     let home = boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
     ids.iter()
@@ -77,7 +78,8 @@ pub(super) fn read_chips(
                 } else {
                     boltty_state::blocks::home_short(cwd, home.as_deref())
                 },
-                branch: (!cwd.is_empty())
+                // A host's folder is not on this computer's disk: its branch is not read here.
+                branch: (!cwd.is_empty() && local_disk)
                     .then(|| pane_input::git_branch(Path::new(cwd)))
                     .flatten(),
                 shell: info["exe"]
@@ -417,6 +419,9 @@ impl MainWindow {
             row = row.child(self.kit.build(SCREEN, chip, window, cx));
         }
         let ask = self.ask_offered() && !self.kit.record().faults().ask_segment_missing();
+        // A remote window shows Ask greyed with its reason (the approved mockup).
+        let ask_off = self.remote_refuses_action(boltty_state::keys::Action::ToggleAsk);
+        let off: Vec<(usize, &str)> = ask_off.map(|reason| (2, reason)).into_iter().collect();
         if ask && shown.ask {
             row = row.child(self.ask_chip(id, base + 4, &shown.asking, window, cx));
         }
@@ -435,6 +440,7 @@ impl MainWindow {
             };
             let switcher = Switcher {
                 narrow: false,
+                off: &off,
                 group: Group::horizontal("command-mode"),
                 segments: &segments,
                 selected,

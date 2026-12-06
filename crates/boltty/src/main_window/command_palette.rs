@@ -60,7 +60,8 @@ fn icon_of(command: &Command) -> Icon {
         Command::ResumeAgents => Icon::Shield,
         Command::RestartServer | Command::UpdateServer => Icon::Reset,
         Command::MoveProject(_) => Icon::Folder,
-        Command::StopServer => Icon::Close,
+        Command::StopServer | Command::StopRemoteServer | Command::Disconnect => Icon::Close,
+        Command::ConnectHost => Icon::Plus,
         Command::SearchHistory => Icon::Search,
         Command::NewWorktree(_) | Command::Worktrees => Icon::Folder,
         Command::GoToTab(_) | Command::Run(_) => Icon::Terminal,
@@ -200,6 +201,7 @@ impl MainWindow {
             post_ai: self.post_ai,
             editor_shown: self.editor_shown(),
             editor_hidden: self.editor_hidden(),
+            remote: self.remote_host().map(str::to_owned),
         };
         let mut found = entries(&context, self.palette_state.query.text());
         if self.kit.record().faults().palette_no_run() {
@@ -210,6 +212,14 @@ impl MainWindow {
         }
         if self.kit.record().faults().palette_drops_find() {
             found.retain(|entry| entry.command != Command::Action(Action::FindInScrollback));
+        }
+        // The planted fault `connect-shortcut` shows a shortcut on Connect to host…, which has none.
+        if self.kit.record().faults().is("connect-shortcut") {
+            for entry in &mut found {
+                if entry.command == Command::ConnectHost {
+                    entry.keys = Some("Ctrl+Shift+J".to_owned());
+                }
+            }
         }
         found
     }
@@ -290,6 +300,9 @@ impl MainWindow {
             Command::UpdateServer => self.update_server(window, cx),
             Command::NewWorktree(agent) => self.worktree_entry(0, agent.then_some(0), window, cx),
             Command::Worktrees => self.worktree_entry(1, None, window, cx),
+            Command::ConnectHost => self.open_host_picker(window, cx),
+            Command::Disconnect => self.disconnect(cx),
+            Command::StopRemoteServer => self.ask_stop_remote(window, cx),
             Command::SearchHistory => {
                 if let Some(pane) = pane {
                     let query = self
@@ -311,6 +324,10 @@ impl MainWindow {
             // the same way through the window as the key does, so the command does exactly what its shortcut does
             // and runs once. Deferred, because the press reaches this window, which is being updated now.
             Command::Action(action) => {
+                // What a remote window does not offer yet is greyed in the list; picked anyway, it does nothing.
+                if self.remote_refusal(&Command::Action(action)).is_some() {
+                    return;
+                }
                 let faults = self.kit.record().faults();
                 if (action == Action::StopAgents && faults.palette_stop_noop())
                     || (action == Action::ToggleAgentAccess && faults.palette_access_noop())
@@ -373,6 +390,9 @@ impl MainWindow {
             });
             if let Some(keys) = &entry.keys {
                 row = row.keys(keys.clone());
+            }
+            if let Some(reason) = self.remote_refusal(&entry.command) {
+                row = row.enabled(false).tooltip(reason);
             }
             let mut fields = serde_json::Map::new();
             fields.insert("text".into(), serde_json::json!(entry.label));

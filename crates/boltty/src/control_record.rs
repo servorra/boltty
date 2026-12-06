@@ -539,6 +539,52 @@ pub enum Faults {
     LogoSettingIgnored,
     LogoReadsKey,
     LogoNoThen,
+    /// Connect to host… has a default shortcut.
+    ConnectShortcut,
+    /// The host picker lists ssh config patterns (with * or ?).
+    PickerPatternHosts,
+    /// The host picker connects to a name ssh would read as an option.
+    PickerPassesOption,
+    /// A connection replaces the window it was asked from.
+    ConnectInPlace,
+    /// A remote window draws no host line above its side tabs.
+    NoHostLine,
+    /// A remote window with top tabs draws no host chip.
+    TopTabsNoHost,
+    /// Files and Changes stay on in a remote window.
+    FilesOnRemote,
+    /// ssh's hidden answer is drawn as typed.
+    AnswerShown,
+    /// Cancel while connecting closes the window and leaves ssh running.
+    CancelLeavesSsh,
+    /// The panes stay undimmed while the link is down.
+    LostNotDimmed,
+    /// Keys typed while the link is down reach the panes.
+    KeysKeptWhileDown,
+    /// The quiet retries run every second.
+    RetryEverySecond,
+    /// The panes stay dimmed once the link is back.
+    BackNotUndimmed,
+    /// A new server is reported as the same one.
+    RestartSaidSame,
+    /// The quiet retries go on asking ssh after it needed an answer.
+    RetryAsks,
+    /// Closing a remote window asks first.
+    CloseAsks,
+    /// Disconnect stops the host's server.
+    DisconnectStopsServer,
+    /// Stop server on HOST gives the keyboard to Stop server.
+    StopDefaultStop,
+    /// No server on the host is said as a plain failure.
+    MissingSaidGeneric,
+    /// A remote window reads this computer's disk for Files, Changes and paths.
+    LocalReads,
+    /// --session leaves the window on the tab it opened with.
+    SessionIgnored,
+    /// A server too new for this window is connected to anyway.
+    NewerTalks,
+    /// An older server's missing parts are not said.
+    OlderNotSaid,
     LogoAlwaysColour,
     LogoIgnoresAnimations,
     LogoAppearanceIgnored,
@@ -1225,6 +1271,29 @@ impl Faults {
             "logo-setting-ignored" => Self::LogoSettingIgnored,
             "logo-reads-key" => Self::LogoReadsKey,
             "logo-no-then" => Self::LogoNoThen,
+            "connect-shortcut" => Self::ConnectShortcut,
+            "picker-pattern-hosts" => Self::PickerPatternHosts,
+            "picker-passes-option" => Self::PickerPassesOption,
+            "connect-in-place" => Self::ConnectInPlace,
+            "no-host-line" => Self::NoHostLine,
+            "top-tabs-no-host" => Self::TopTabsNoHost,
+            "files-on-remote" => Self::FilesOnRemote,
+            "answer-shown" => Self::AnswerShown,
+            "cancel-leaves-ssh" => Self::CancelLeavesSsh,
+            "lost-not-dimmed" => Self::LostNotDimmed,
+            "keys-kept-while-down" => Self::KeysKeptWhileDown,
+            "retry-every-second" => Self::RetryEverySecond,
+            "back-not-undimmed" => Self::BackNotUndimmed,
+            "restart-said-same" => Self::RestartSaidSame,
+            "retry-asks" => Self::RetryAsks,
+            "close-asks" => Self::CloseAsks,
+            "disconnect-stops-server" => Self::DisconnectStopsServer,
+            "stop-default-stop" => Self::StopDefaultStop,
+            "missing-said-generic" => Self::MissingSaidGeneric,
+            "local-reads" => Self::LocalReads,
+            "session-ignored" => Self::SessionIgnored,
+            "newer-talks" => Self::NewerTalks,
+            "older-not-said" => Self::OlderNotSaid,
             "logo-always-colour" => Self::LogoAlwaysColour,
             "logo-ignores-animations" => Self::LogoIgnoresAnimations,
             "logo-appearance-ignored" => Self::LogoAppearanceIgnored,

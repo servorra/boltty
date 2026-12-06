@@ -428,6 +428,7 @@ impl MainWindow {
             .exchange(3, "terminal_cwd", &json!({"tab_id": pane}))
             .ok()
             .and_then(|reply| reply["cwd"].as_str().map(std::path::PathBuf::from))
+            .filter(|_| self.reads_local_disk())
             .and_then(|cwd| boltty_state::project::project_of(&cwd));
         let Some(root) = root else {
             return super::side_tabs::OTHER_GROUP.to_owned();

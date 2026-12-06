@@ -62,6 +62,27 @@ struct Shared {
     changed: Condvar,
 }
 
+/// The most of ssh's error output kept for a failure's text.
+const SAID_LIMIT: usize = 64 * 1024;
+
+/// Why lanes could not start: Boltty's reason, what ssh wrote to its error output (a refusal, a host-key warning; raw,
+/// for the caller to show as plain text) and ssh's exit status.
+#[derive(Debug)]
+pub struct StartFailure {
+    pub reason: String,
+    pub said: String,
+    pub status: Option<i32>,
+}
+
+impl std::fmt::Display for StartFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.said.lines().rev().find(|line| !line.trim().is_empty()) {
+            Some(line) => write!(f, "{}", plain(line.as_bytes())),
+            None => f.write_str(&self.reason),
+        }
+    }
+}
+
 /// One child process carrying lanes.
 pub struct Lanes {
     shared: Arc<Shared>,
@@ -84,18 +105,57 @@ fn header(lane: u32, kind: u8, len: usize) -> [u8; 8] {
 impl Lanes {
     /// Starts `command` (an `ssh` running `boltty-server --stdio --lanes`) and exchanges the magic. Its standard
     /// error is left to the caller's setup of `command`.
-    pub fn start(mut command: Command) -> io::Result<Lanes> {
+    pub fn start(command: Command) -> Result<Lanes, StartFailure> {
+        Self::start_with(command, |_| {})
+    }
+
+    /// As [`Lanes::start`], telling `spawned` the child's pid as soon as it runs, before the handshake: ssh may ask
+    /// its questions (through askpass) while it signs in, and only that process and its children may ask.
+    pub fn start_with(mut command: Command, spawned: impl FnOnce(u32)) -> Result<Lanes, StartFailure> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = command.spawn()?;
-        let mut stdin = child.stdin.take().ok_or_else(|| io::Error::other("no input to the bridge"))?;
-        let mut stdout = child.stdout.take().ok_or_else(|| io::Error::other("no output from the bridge"))?;
-        stdin.write_all(MAGIC)?;
-        stdin.flush()?;
+        let failed = |reason: String| StartFailure { reason, said: String::new(), status: None };
+        let mut child = command.spawn().map_err(|e| failed(format!("cannot start ssh: {e}")))?;
+        spawned(child.id());
+        // What ssh writes to its error output (a refusal, a host key warning), kept for the failure's text.
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let collector = child.stderr.take().map(|mut stderr| {
+            let said = said.clone();
+            thread::spawn(move || {
+                let mut buffer = [0u8; 4096];
+                while let Ok(n) = stderr.read(&mut buffer) {
+                    if n == 0 {
+                        break;
+                    }
+                    let mut kept = said.lock().unwrap();
+                    let room = SAID_LIMIT.saturating_sub(kept.len());
+                    kept.extend_from_slice(&buffer[..n.min(room)]);
+                }
+            })
+        });
+        let mut stdin = child.stdin.take().ok_or_else(|| failed("no input to the bridge".into()))?;
+        let mut stdout = child.stdout.take().ok_or_else(|| failed("no output from the bridge".into()))?;
+        let _ = stdin.write_all(MAGIC).and_then(|()| stdin.flush());
         let mut magic = [0u8; 8];
         if stdout.read_exact(&mut magic).is_err() || &magic != MAGIC {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::other("the remote side is not a Boltty session server bridge"));
+            // ssh ends by itself after a refusal; anything else that does not answer is ended here.
+            drop(stdin);
+            let status = match child.try_wait() {
+                Ok(Some(status)) => Some(status),
+                _ => {
+                    thread::sleep(Duration::from_millis(200));
+                    let _ = child.kill();
+                    child.wait().ok()
+                },
+            };
+            if let Some(collector) = collector {
+                let _ = collector.join();
+            }
+            let said = String::from_utf8_lossy(&said.lock().unwrap()).into_owned();
+            return Err(StartFailure {
+                reason: "the remote side is not a Boltty session server bridge".into(),
+                said,
+                status: status.and_then(|status| status.code()),
+            });
         }
         let shared = Arc::new(Shared { state: Mutex::new(State { next: 1, ..State::default() }), changed: Condvar::new() });
         {

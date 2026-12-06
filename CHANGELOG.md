@@ -10,7 +10,8 @@
   `import-colors`, `terminal-colors`, `--print-defaults` and `+logo`. `boltty --server` and `--headless` are now
   `boltty-server`. Change agent hooks, agent configs, launchers and scripts that name the old commands, for example
   `boltty-gui hook ask` to `boltty-cli hook ask` and `boltty-gui mcp` to `boltty-cli mcp`.
-- The old window is removed, and with it `boltty attach HOST`: attaching to another machine is not in this version.
+- The old window is removed, and with it `boltty attach HOST`: another machine is now reached with
+  `boltty-cli connect HOST` or Connect to host… in the window.
 
 ### Added
 
@@ -67,9 +68,15 @@
   windows reconnect by themselves. The new build checks first that it can read the old one's state and refuses the
   update otherwise. The window offers the same update when its server is an older build. The setting
   keep_shells_on_upgrade (on by default) decides whether an update may end shells without `--end-shells`.
-- `boltty-cli connect HOST` reaches the session server on another machine over the system's `ssh` and prints its
-  version, pid and pane count. One ssh connection carries every connection to that server, and your ssh config
-  decides user, port, keys and jumps.
+- A window for another machine's session server, over the system's `ssh`: `boltty-cli connect HOST [SESSION]`,
+  `boltty --connect HOST` or Connect to host… in the palette and the app menu (no default shortcut). Each connection
+  opens a new window whose title bar and side tabs name the host. ssh's questions appear in Boltty's own dialogs,
+  with what you type hidden until you press Show. Files, Changes, Ask and the help panel are greyed with the reason.
+  While the link is down the panes stay, dimmed, and Boltty retries after 1, 2, 4 and 8 seconds, then every 30.
+  Closing the window just disconnects, and Stop server on HOST asks first with Keep running as the default. A
+  server too new for this window, or one that lacks features, says so. Without a display, `connect HOST` prints the
+  server's version, pid and pane count. One ssh connection carries every connection to that server, and your ssh
+  config decides user, port, keys and jumps.
 - The session server can run as the systemd user unit `boltty-server.service` (switched off in the packages). While
   the unit is enabled, a window or `boltty-cli server restart` that finds no server starts the unit; a server run by
   it is stopped and restarted through systemctl, and `boltty-cli server status` says `Run by boltty-server.service.`

@@ -234,6 +234,11 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.reads_local_disk() {
+            self.notice = Some(format!("{}: the editor in a remote window", super::remote_link::NOT_REMOTE));
+            cx.notify();
+            return;
+        }
         let shown = path.display().to_string();
         let path = shown.as_str();
         let Some(beside) = self.focused_pane(window, cx) else {

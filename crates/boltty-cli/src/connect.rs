@@ -7,109 +7,67 @@
 //! The user's ssh config decides user, port, keys and jumps; Boltty never sets host-key checking or touches
 //! known_hosts. Connections are shared through ssh's ControlMaster, its socket in a folder private to the user.
 //!
-//! Until a window can connect, this prints the remote server's version, pid and pane count, then disconnects; the
-//! shells there keep running.
+//! With a display (WAYLAND_DISPLAY or DISPLAY set) it opens a window for the host: the `boltty` program found on
+//! PATH, as `boltty --connect HOST`, which signs in with Boltty's own dialogs; boltty-cli itself links no graphics.
+//! Without one it prints the remote server's version, pid and pane count, then disconnects; the shells there keep
+//! running. A session name after the host opens that session in the window; without a display there is no window,
+//! and the command says how to attach on the host instead.
 
 use std::{
-    fs,
-    sync::Arc,
-    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
-    path::PathBuf,
     process::{Command, ExitCode, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
-use boltty_api::Client;
 use boltty_client::{
     faults::Faults,
-    lanes::{Lanes, plain},
+    lanes::plain,
+    remote::{ConnectError, connect, failure, host_problem},
 };
 use serde_json::json;
 
-const USAGE: &str = "usage: boltty-cli connect HOST";
-/// What `ssh` runs on the far side: the user's own install first on PATH, then the session server's lane bridge. A
-/// fixed text; nothing the user typed is in it.
-pub const REMOTE_COMMAND: &str = "sh -c 'PATH=\"$HOME/.local/bin:$PATH\" exec boltty-server --stdio --lanes'";
-
-/// Why `host` cannot be handed to ssh, if it cannot: empty, an option (a leading `-`, as in `-oProxyCommand=...`),
-/// or holding spaces or control characters.
-pub fn host_problem(host: &str) -> Option<&'static str> {
-    if host.is_empty() {
-        Some("a host name cannot be empty")
-    } else if host.starts_with('-') {
-        Some("a host name cannot start with \u{201c}-\u{201d}")
-    } else if host.chars().any(char::is_whitespace) {
-        Some("a host name cannot hold a space")
-    } else if host.chars().any(char::is_control) {
-        Some("a host name cannot hold a control character")
-    } else {
-        None
-    }
-}
-
-/// The folder for ssh's ControlMaster sockets: `$XDG_RUNTIME_DIR/boltty/ssh`, made private (0700) if missing, and
-/// refused unless it is a real folder owned by this user that nobody else may enter.
-pub fn control_folder() -> Result<PathBuf, String> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .ok_or("XDG_RUNTIME_DIR is not set, so there is no private place for ssh's connection sockets")?;
-    let folder = runtime.join("boltty/ssh");
-    // ssh names each shared connection's socket in this folder with 40 characters (%C) after a slash, and first
-    // creates it under a temporary name 17 characters longer; a socket path holds at most 107 bytes. Past that ssh
-    // only says the path is too long. Checked before anything is made, so a folder that does not exist yet is judged
-    // the same.
-    let longest = 107 - 1 - 40 - 17;
-    if folder.as_os_str().len() > longest {
-        return Err(format!(
-            "{} is too long for ssh's connection sockets ({} bytes, at most {longest}); set XDG_RUNTIME_DIR to a \
-             shorter folder",
-            folder.display(),
-            folder.as_os_str().len()
-        ));
-    }
-    if fs::symlink_metadata(&folder).is_err() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&folder)
-            .map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
-    }
-    let meta = fs::symlink_metadata(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
-    if !meta.is_dir() || meta.uid() != uid || meta.permissions().mode() & 0o077 != 0 {
-        return Err(format!(
-            "{} must be a folder of yours that nobody else may enter (mode 0700); fix it or remove it",
-            folder.display()
-        ));
-    }
-    Ok(folder)
-}
-
-/// The `ssh` command that reaches `host`'s session server.
-pub fn ssh_command(host: &str, control: &std::path::Path) -> Command {
-    let mut command = Command::new("ssh");
-    command
-        .args(["-T", "-o", "ControlMaster=auto"])
-        .arg("-o")
-        .arg(format!("ControlPath={}/%C", control.display()))
-        .args(["-o", "ControlPersist=60", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--"])
-        .arg(host)
-        .arg(REMOTE_COMMAND)
-        .stdin(Stdio::piped())
-        .stderr(Stdio::inherit());
-    command
-}
-
+const USAGE: &str = "usage: boltty-cli connect HOST [SESSION]";
 /// Runs `boltty-cli connect ...`, given the arguments after `connect`.
 pub fn run(args: &[String]) -> ExitCode {
-    let [host] = args else {
-        eprintln!("boltty-cli connect: say which host\n{USAGE}");
-        return ExitCode::from(2);
+    let (host, session) = match args {
+        [host] => (host, None),
+        [host, session] => (host, Some(session.as_str())),
+        _ => {
+            eprintln!("boltty-cli connect: say which host, and at most one session\n{USAGE}");
+            return ExitCode::from(2);
+        }
     };
+    // A name that starts with "-" would read as an option (the planted fault `connect-session-dash` takes it).
+    let dash = |name: &str| name.starts_with('-') && !Faults::from_environment().is("connect-session-dash");
+    if session.is_some_and(|name| name.is_empty() || dash(name) || name.chars().any(char::is_control)) {
+        eprintln!("boltty-cli: a session name cannot be empty, start with \u{201c}-\u{201d} or hold control characters");
+        return ExitCode::from(2);
+    }
     if let Some(problem) = host_problem(host) {
         eprintln!("boltty-cli: {problem}");
         return ExitCode::from(2);
+    }
+    // The planted faults `connect-cli-line-only` (never a window) and `connect-cli-window-headless` (a window
+    // without a display).
+    let faults = Faults::from_environment();
+    let display = ["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    if (display && !faults.is("connect-cli-line-only")) || faults.is("connect-cli-window-headless") {
+        return match open_window(host, session) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("boltty-cli: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some(name) = session {
+        eprintln!(
+            "boltty-cli: there is no display here to open session {name} in. On the host, run it in a terminal: ssh \
+             {host}, then boltty-cli attach {name}"
+        );
+        return ExitCode::FAILURE;
     }
     match status(host) {
         Ok(line) => {
@@ -123,28 +81,70 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
+/// How long the window is watched after it starts: one that fails at once (an older boltty that does not know
+/// `--connect`, no display it can open) has ended by then.
+const START_WATCH: Duration = Duration::from_millis(1500);
+
+/// Starts the window for `host`, on its own: `boltty --connect HOST` from PATH, left running after this ends. A window
+/// that ends within [`START_WATCH`] with a failure is reported (its own message is already on this terminal, since it
+/// shares the error output); the planted fault `connect-cli-ignores-window-exit` does not look.
+fn open_window(host: &str, session: Option<&str>) -> Result<(), String> {
+    let mut command = Command::new("boltty");
+    command.arg("--connect").arg(host);
+    if let Some(name) = session {
+        command.arg("--session").arg(name);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start the window (boltty): {e}"))?;
+    if Faults::from_environment().is("connect-cli-ignores-window-exit") {
+        return Ok(());
+    }
+    let deadline = Instant::now() + START_WATCH;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(status)) if !status.success() => {
+                let how = status.code().map_or_else(|| "a signal".to_owned(), |code| format!("status {code}"));
+                return Err(format!("the window could not start (boltty exited with {how})"));
+            }
+            Ok(Some(_)) | Err(_) => return Ok(()),
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    Ok(())
+}
+
 /// Connects, asks the remote server who it is (on one lane) and how many panes it holds (on another, a fork of
 /// the first client), and disconnects.
 fn status(host: &str) -> Result<String, String> {
-    let control = control_folder()?;
-    let connect = || {
-        Lanes::start(ssh_command(host, &control))
-            .map(Arc::new)
-            .map_err(|e| format!("cannot reach the session server on {host}: {e}"))
+    let reached = |found: Result<_, ConnectError>| match found {
+        Ok((lanes, client)) => Ok((lanes, client)),
+        Err(ConnectError::Setup(message)) => Err(message),
+        Err(ConnectError::Ssh(start)) => {
+            let shown = failure(host, &start);
+            let mut message = format!("{}: {}", shown.title, shown.text.replace('\n', " "));
+            if let Some(line) = shown.line {
+                message.push(' ');
+                message.push_str(&line);
+            }
+            Err(message)
+        },
     };
-    let lanes = connect()?;
-    let refused = |e: std::io::Error| format!("the session server on {host} refused the connection: {e}");
-    let first = Client::connect_lanes(&lanes).map_err(refused)?;
+    let (lanes, first) = reached(connect(host, &[]))?;
     // The planted fault `lane-per-channel`: a second ssh for the second connection instead of a second lane.
-    let other = if Faults::from_environment().is("lane-per-channel") {
-        Client::connect_lanes(&connect()?).map_err(refused)?
+    let (_second, other) = if Faults::from_environment().is("lane-per-channel") {
+        let (lanes, client) = reached(connect(host, &[]))?;
+        (Some(lanes), client)
     } else {
-        first.fork_owner().map_err(refused)?
+        (None, first.fork_owner().map_err(|e| format!("the session server on {host} refused the connection: {e}"))?)
     };
     let hello = first.exchange(3, "hello", &json!({})).map_err(|e| plain(e.message.as_bytes()))?;
     let panes = other.tab_ids().map_err(|e| plain(e.message.as_bytes()))?.len();
     first.disconnect();
     other.disconnect();
+    drop(lanes);
     let version = plain(hello["build"]["version"].as_str().unwrap_or("unknown").as_bytes());
     let pid = hello["server_pid"].as_u64().unwrap_or(0);
     let panes = if panes == 1 { "1 pane".to_owned() } else { format!("{panes} panes") };

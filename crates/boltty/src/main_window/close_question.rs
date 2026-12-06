@@ -233,6 +233,7 @@ impl MainWindow {
             .is_some_and(|ask| ask.scope == Scope::Window)
             && !faults.window_close_asks()
             && !faults.window_lists_commands()
+            && !(self.remote.is_some() && faults.is("close-asks"))
     }
 
     /// What closing `ids` would lose, one item for each thing that would end, and how many of the panes are idle.

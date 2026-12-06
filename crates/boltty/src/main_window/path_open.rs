@@ -20,6 +20,12 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A path in a host's pane names a file there, not on this computer's disk.
+        if !self.reads_local_disk() {
+            self.notice = Some(format!("{}: opening files from a remote host", super::remote_link::NOT_REMOTE));
+            cx.notify();
+            return;
+        }
         let faults = self.kit.record().faults();
         let mut cwd = self
             .client

@@ -5,6 +5,18 @@
 #[cfg(feature = "control-faults")]
 static PLANTED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// What a gate puts over the owner's v3 hello (`BOLTTY_GATE_HELLO`, a JSON object whose keys replace the hello's),
+/// so a server can be made to look older or newer than it is; None without the feature or the variable.
+pub fn hello_override() -> Option<serde_json::Map<String, serde_json::Value>> {
+    #[cfg(feature = "control-faults")]
+    {
+        let text = std::env::var("BOLTTY_GATE_HELLO").ok()?;
+        serde_json::from_str::<serde_json::Value>(&text).ok()?.as_object().cloned()
+    }
+    #[cfg(not(feature = "control-faults"))]
+    None
+}
+
 /// Plants the fault `name` for this process (the first call wins). Without the feature it does nothing.
 pub fn plant(name: &str) {
     #[cfg(feature = "control-faults")]

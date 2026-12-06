@@ -8,6 +8,7 @@ pub mod faults;
 pub use boltty_api::lanes;
 pub mod lifecycle;
 pub mod programs;
+pub mod remote;
 pub mod session;
 pub mod window_tools;
 

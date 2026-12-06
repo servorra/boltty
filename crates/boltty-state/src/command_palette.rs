@@ -52,6 +52,12 @@ pub enum Command {
     StopServer,
     /// Move the shown tab's project one place up (true) or down in the side tabs.
     MoveProject(bool),
+    /// Pick a host and open a window for its session server, over ssh.
+    ConnectHost,
+    /// A remote window: leave the host, with everything there left running.
+    Disconnect,
+    /// A remote window: stop the host's session server, which ends its shells (asks first).
+    StopRemoteServer,
 }
 
 /// One row of the palette.
@@ -78,6 +84,9 @@ pub struct Context {
     pub editor_shown: bool,
     /// Whether an editor pane of the active tab is hidden: Show editor is offered only then.
     pub editor_hidden: bool,
+    /// The host of a remote window: its server is left or stopped there, and this computer's session server and
+    /// worktrees are not offered.
+    pub remote: Option<String>,
 }
 
 /// Every other action that has a shortcut, so the palette offers all of them: its name, as Settings' Keys page
@@ -150,6 +159,8 @@ fn commands(context: &Context) -> Vec<Entry> {
         },
         Entry { label: "New worktree tab".to_owned(), keys: None, command: Command::NewWorktree(false) },
         Entry { label: "Worktrees".to_owned(), keys: None, command: Command::Worktrees },
+        // No default shortcut (Marc, 2026-12-05).
+        Entry { label: "Connect to host\u{2026}".to_owned(), keys: None, command: Command::ConnectHost },
         Entry {
             label: "About Boltty".to_owned(),
             keys: None,
@@ -171,7 +182,7 @@ fn commands(context: &Context) -> Vec<Entry> {
     // Starting an agent in a new worktree is an agent command: none with AI features off.
     if !context.post_ai {
         out.insert(
-            out.len() - 2,
+            out.len() - 3,
             Entry {
                 label: "Start an agent in a new worktree".to_owned(),
                 keys: None,
@@ -203,21 +214,32 @@ fn commands(context: &Context) -> Vec<Entry> {
         keys: None,
         command: Command::MoveProject(false),
     });
-    out.push(Entry {
-        label: "Restart session server".to_owned(),
-        keys: None,
-        command: Command::RestartServer,
-    });
-    out.push(Entry {
-        label: "Update the session server".to_owned(),
-        keys: None,
-        command: Command::UpdateServer,
-    });
-    out.push(Entry {
-        label: "Stop session server".to_owned(),
-        keys: None,
-        command: Command::StopServer,
-    });
+    if let Some(host) = &context.remote {
+        // A host's worktrees would be made on this computer's disk: not offered.
+        out.retain(|entry| !matches!(entry.command, Command::NewWorktree(_) | Command::Worktrees));
+        out.push(Entry { label: format!("Disconnect from {host}"), keys: None, command: Command::Disconnect });
+        out.push(Entry {
+            label: format!("Stop server on {host}\u{2026}"),
+            keys: None,
+            command: Command::StopRemoteServer,
+        });
+    } else {
+        out.push(Entry {
+            label: "Restart session server".to_owned(),
+            keys: None,
+            command: Command::RestartServer,
+        });
+        out.push(Entry {
+            label: "Update the session server".to_owned(),
+            keys: None,
+            command: Command::UpdateServer,
+        });
+        out.push(Entry {
+            label: "Stop session server".to_owned(),
+            keys: None,
+            command: Command::StopServer,
+        });
+    }
     for (index, (title, active)) in context.tabs.iter().enumerate() {
         if !active {
             out.push(Entry {
@@ -329,6 +351,22 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_remote_window_leaves_and_stops_its_host_and_offers_no_worktrees() {
+        let local = labels(&two_tabs(), "");
+        assert!(local.iter().any(|label| label == "Connect to host\u{2026}"));
+        let remote = Context { remote: Some("vps".into()), ..two_tabs() };
+        let found = labels(&remote, "");
+        assert!(found.iter().any(|label| label == "Connect to host\u{2026}"));
+        assert!(found.iter().any(|label| label == "Disconnect from vps"));
+        assert!(found.iter().any(|label| label == "Stop server on vps\u{2026}"));
+        for gone in ["New worktree tab", "Worktrees", "Start an agent in a new worktree", "Restart session server",
+            "Update the session server", "Stop session server"]
+        {
+            assert!(!found.iter().any(|label| label == gone), "{gone} is offered in a remote window");
+        }
+    }
+
     fn two_tabs() -> Context {
         Context {
             tabs: vec![("boltty".into(), true), ("lotus".into(), false)],
@@ -382,6 +420,7 @@ mod tests {
                 "New worktree tab",
                 "Start an agent in a new worktree",
                 "Worktrees",
+                "Connect to host\u{2026}",
                 "About Boltty",
                 "Next session",
                 "Rename tab",
@@ -445,7 +484,8 @@ mod tests {
 
     #[test]
     fn word_starts_come_before_letters_inside_and_ties_keep_the_list_order() {
-        // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "tab" (New worktree tab), "tab" (Rename tab),
+        // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "tab" (New worktree tab), "to" (Connect to
+        // host), "tab" (Rename tab),
         // "to"/"the", "text", "the" (Update the session server) and "to" start words;
         // "split", "settings", "history", "start", "worktrees", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent",
         // "stop", "restart" and "stop" (Stop session server) only hold one.
@@ -456,6 +496,7 @@ mod tests {
                 "Show or hide the tools panel",
                 "Switch to side tabs",
                 "New worktree tab",
+                "Connect to host\u{2026}",
                 "Rename tab",
                 "Move tab up",
                 "Move tab down",
@@ -489,7 +530,7 @@ mod tests {
             ]
         );
         // "ne": "New tab", "New worktree tab" and "Next session" start with it, "new" in "Start an agent in a new
-        // worktree" starts a word; "pane" and "panel" only hold it.
+        // worktree" starts a word; "pane", "panel" and "Connect" only hold it.
         assert_eq!(
             labels(&two_tabs(), "NE"),
             [
@@ -499,6 +540,7 @@ mod tests {
                 "Start an agent in a new worktree",
                 "Close pane",
                 "Show or hide the tools panel",
+                "Connect to host\u{2026}",
                 "Pane to the left",
                 "Pane to the right",
                 "Pane above",
@@ -606,6 +648,7 @@ mod tests {
                 None,
                 Some("Ctrl+,"),
                 Some("Ctrl+R"),
+                None,
                 None,
                 None,
                 None,

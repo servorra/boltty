@@ -418,13 +418,46 @@ and changes nothing unless `--end-shells` is given; with `--end-shells` the pane
 [restore after a restart](#restore-after-a-restart)). A crash or a reboot still ends every shell, and so do `server
 restart` and a restart of the systemd unit.
 
-`boltty-cli connect HOST` reaches the session server on another machine over the system's `ssh` and prints its
-version, pid and pane count. The far side runs `boltty-server --stdio --lanes` from `~/.local/bin` or PATH, which
-starts a server there if none runs; one ssh connection carries every connection to it, so sshd's session limit is
-never reached, and a large reply never holds up typing. The host is checked before ssh runs (no leading `-`, no
-spaces or control characters); your ssh config decides user, port, keys and jumps, and Boltty never answers a
-host-key question or edits known_hosts. ssh's shared connections live in `$XDG_RUNTIME_DIR/boltty/ssh`, which must
-be private to you (mode 0700).
+`boltty-cli connect HOST [SESSION]` reaches the session server on another machine over the system's `ssh`. With a
+display it opens a window for that host (it starts `boltty --connect HOST`), showing SESSION first when one is named;
+without one it prints the server's version, pid and pane count (a session then has to be attached on the host:
+`ssh HOST`, then `boltty-cli attach NAME`). The far side runs `boltty-server --stdio --lanes` from `~/.local/bin` or PATH, which starts a server
+there if none runs; one ssh connection carries every connection to it, so sshd's session limit is never reached, and
+a large reply never holds up typing. The host is checked before ssh runs (no leading `-`, no spaces or control
+characters); your ssh config decides user, port, keys and jumps, and Boltty never answers a host-key question or
+edits known_hosts. ssh's shared connections live in `$XDG_RUNTIME_DIR/boltty/ssh`, which must be private to you
+(mode 0700); a second window for the same host reuses the connection for 60 s after the last one closed.
+
+### A window for another machine
+
+"Connect to host…", in the command palette and the app menu (no default shortcut), lists your recent hosts and then
+the `Host` names of `~/.ssh/config` (patterns with `*` or `?` left out); what you type filters the list and can be
+connected to as it is. Enter opens a new window for the host; the window you are in stays as it is. A name that
+starts with `-` or holds a space or a control character is refused, and the field says why.
+
+While ssh signs in, the new window says "Connecting to HOST", and Cancel ends ssh and the window. When ssh asks
+something (a password, a key's passphrase, a new host key), the question opens in a dialog under "ssh to HOST asks:",
+with ssh's own text as plain text. What you type is hidden until you press Show, goes to ssh and nowhere else, and is
+never stored or logged; only the ssh Boltty started can ask. A new host key starts on Cancel, and Enter and Escape
+cancel: only Connect answers yes. A changed host key is ssh's refusal, with no way to accept it. A refused sign-in is
+tried once and then shown, with Try again; a host without boltty-server says so and shows how to install it there.
+
+A host's server that is older than this window works with what it has, and a banner names what is missing and the
+version that has it. One too new to talk to says so and asks you to update Boltty on this computer; your shells on
+the host keep running.
+
+A connected window shows the host in the title bar, above the side tabs and at both ends of the status bar. Its tabs,
+shells, history and agents are the host's; the window, fonts, themes, settings and clipboard are this computer's.
+What would read this computer's disk is off, with its reason: Files and Changes in the tools panel, the editor,
+opening `path:line`, worktrees, and Ask and the help panel.
+
+When the link is lost the window says so at once; the panes stay readable, dimmed, and what you type then is not sent
+or kept. It tries again by itself, without ever asking, after 1, 2, 4 and 8 s and then every 30 s; when ssh needs an
+answer to sign in again, the banner says so and Reconnect (which may ask) brings it back. Back on the same server
+everything is as it was; a server that was restarted meanwhile means the old shells ended, and the banner says so.
+
+Closing a remote window, or Disconnect from HOST, leaves everything on the host running, with no question. Stop
+server on HOST… ends the host's shells, so it asks first, with Keep running holding the keyboard.
 
 A server that runs as the systemd user unit (below) adds a line to `status`: `Run by boltty-server.service.`
 

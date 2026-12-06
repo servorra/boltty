@@ -90,6 +90,8 @@ enum AskKind {
     Stop,
     /// An update that would end the shells: the server's count, as the card's title, and one row per shell.
     Update { title: String, rows: Vec<String> },
+    /// Stop server on HOST in a remote window: its title (with the count of shells that end) and one row per shell.
+    StopRemote { host: String, title: String, rows: Vec<String> },
 }
 
 /// The open question before a restart, a stop or an update that ends the shells.
@@ -143,25 +145,37 @@ fn wait_back(socket: &std::path::Path, pid: Option<u32>, image: &Value) -> Resul
     }
 }
 
-/// One row per shell the server holds, as the warning lists them: the program in front, then whether it runs a
-/// command or waits at its prompt.
-fn shell_rows(client: &Client) -> Vec<String> {
+/// One row per shell the server holds, as the warning lists them, and whether it runs a command: the program in
+/// front of the shell and how long it has run, or the shell at its prompt. `close_info` lists the programs a pane
+/// runs besides its shell; a pane with none waits at its prompt, and the shell is named from `terminal_info`.
+fn shell_rows(client: &Client) -> Vec<(String, bool)> {
     let tabs = client.tab_ids().unwrap_or_default();
     tabs.iter()
-        .filter_map(|tab| {
-            let info = client.exchange(3, "close_info", &json!({"tab_id": tab})).ok()?;
-            let members = info["members"].as_array()?;
-            let front: Vec<&Value> = members.iter().filter(|member| member["foreground"] == true).collect();
-            let shell = members.first()?;
+        .map(|tab| {
+            let info = client.exchange(3, "close_info", &json!({"tab_id": tab})).unwrap_or_default();
+            let members = info["members"].as_array().cloned().unwrap_or_default();
             let name = |member: &Value| clean(member["name"].as_str().unwrap_or("program"));
-            Some(match front.last() {
-                Some(program) if front.len() > 1 || program["pid"] != shell["pid"] => format!(
-                    "{} \u{b7} running for {}",
-                    name(program),
-                    super::close_question::duration(program["seconds"].as_u64().unwrap_or(0))
+            match members.iter().rfind(|member| member["foreground"] == true) {
+                Some(program) => (
+                    format!(
+                        "{} \u{b7} running for {}",
+                        name(program),
+                        super::close_question::duration(program["seconds"].as_u64().unwrap_or(0))
+                    ),
+                    true,
                 ),
-                _ => format!("{} \u{b7} at its prompt", name(shell)),
-            })
+                None => {
+                    let shell = client
+                        .exchange(3, "terminal_info", &json!({"tab_id": tab}))
+                        .ok()
+                        .and_then(|info| {
+                            let exe = info["exe"].as_str()?;
+                            Some(clean(std::path::Path::new(exe).file_name()?.to_str()?))
+                        })
+                        .unwrap_or_else(|| "shell".to_owned());
+                    (format!("{shell} \u{b7} at its prompt"), false)
+                }
+            }
         })
         .collect()
 }
@@ -198,7 +212,8 @@ impl MainWindow {
                         this.server.socket.clone(),
                         this.server.pid,
                         this.server.busy,
-                        this.kit.record().faults().window_no_reconnect(),
+                        // A remote window follows its link itself (remote_link.rs).
+                        this.kit.record().faults().window_no_reconnect() || this.remote.is_some(),
                     )
                 }) else {
                     return;
@@ -256,14 +271,14 @@ impl MainWindow {
     }
 
     /// Talks to the server through `client` from now on: the window's requests, and the clipboard bridge's.
-    fn use_client(&mut self, client: Client, cx: &mut Context<Self>) {
+    pub(super) fn use_client(&mut self, client: Client, cx: &mut Context<Self>) {
         self.client = client;
         self.restart_clipboard(cx);
     }
 
     /// Gives every pane new connections to the same server, which kept its shells (an update in place, or a broken
     /// connection to a server that still runs): each pane's input, screen updates and agent link go through them.
-    fn relink_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn relink_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.panes.keys().cloned().collect();
         for id in ids {
             let watch_exit = self.exec_tab.as_deref() != Some(id.as_str());
@@ -372,6 +387,46 @@ impl MainWindow {
             AskKind::Restart => self.server_action(true, window, cx),
             AskKind::Stop => self.server_action(false, window, cx),
             AskKind::Update { .. } => self.end_shells_and_update(window, cx),
+            AskKind::StopRemote { .. } => self.stop_remote_server(cx),
+        }
+    }
+
+    /// Stop server on HOST, from the palette or the app menu of a remote window: asks first, with Keep running
+    /// holding the keyboard (the approved mockup's warning).
+    pub(super) fn ask_stop_remote(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(host) = self.remote_host().map(str::to_owned) else {
+            return;
+        };
+        if self.asking() || self.link_down() {
+            return;
+        }
+        let judged = shell_rows(&self.client);
+        let shells = judged.len();
+        let running = judged.iter().filter(|(_, running)| *running).count();
+        let rows: Vec<String> = judged.into_iter().map(|(row, _)| row).collect();
+        let ends = if shells == 1 { "1 shell ends".to_owned() } else { format!("{shells} shells end") };
+        let title = if running > 0 {
+            format!("Stop the server on {host}? {ends} ({running} with a running command)")
+        } else {
+            format!("Stop the server on {host}? {ends}")
+        };
+        self.server_ask = Some(ServerAsk {
+            kind: AskKind::StopRemote { host, title, rows },
+            panes: shells,
+            focus_wanted: true,
+        });
+        self.block_panes(true, cx);
+        cx.notify();
+    }
+
+    /// The warning's Stop server: the host's server ends with its shells, and the window with it.
+    fn stop_remote_server(&mut self, cx: &mut Context<Self>) {
+        match self.client.exchange(3, "server_stop", &json!({})) {
+            Ok(_) => self.disconnect(cx),
+            Err(error) => {
+                self.notice = Some(format!("stopping the server: {}", error.message));
+                cx.notify();
+            }
         }
     }
 
@@ -398,7 +453,10 @@ impl MainWindow {
                     match client.exchange(3, "update_server", &json!({})) {
                         Ok(_) => Updated::Kept(wait_back(&socket, pid, &image)),
                         Err(error) if error.code == "update_refused" && error.message.starts_with("This update ends ") => {
-                            Updated::Ask(error.message.trim_end_matches('.').to_owned(), shell_rows(&client))
+                            Updated::Ask(
+                                error.message.trim_end_matches('.').to_owned(),
+                                shell_rows(&client).into_iter().map(|(row, _)| row).collect(),
+                            )
                         }
                         Err(error) => Updated::Failed(error.message),
                     }
@@ -605,8 +663,15 @@ impl MainWindow {
             return;
         };
         ask.focus_wanted = false;
-        cx.defer_in(window, |this, window, cx| {
-            this.kit.focus_first(SCREEN, GROUP, window, cx);
+        // Stop server on HOST's warning has Disconnect first in its group, so Keep running is the second; the planted
+        // fault `stop-default-stop` gives the keyboard to Stop server instead.
+        let place = match ask.kind {
+            AskKind::StopRemote { .. } if self.kit.record().faults().is("stop-default-stop") => 2,
+            AskKind::StopRemote { .. } => 1,
+            _ => 0,
+        };
+        cx.defer_in(window, move |this, window, cx| {
+            this.kit.focus_in_group(SCREEN, GROUP, place, window, cx);
         });
     }
 
@@ -626,8 +691,13 @@ impl MainWindow {
                 let back = if self.restore_layout_on() { BACK_ON } else { BACK_OFF };
                 (title.clone(), back.to_owned(), rows.clone())
             }
+            AskKind::StopRemote { title, rows, .. } => (
+                title.clone(),
+                "To only leave, disconnect: everything keeps running.".to_owned(),
+                rows.clone(),
+            ),
         };
-        let update = matches!(ask.kind, AskKind::Update { .. });
+        let update = matches!(ask.kind, AskKind::Update { .. } | AskKind::StopRemote { .. });
         let keep = {
             let entity = cx.entity();
             Control::new(Kind::Button, ASK_IDS, if update { "Keep running" } else { "Keep it" })
@@ -639,10 +709,11 @@ impl MainWindow {
         };
         let confirm = {
             let entity = cx.entity();
-            let label = match ask.kind {
-                AskKind::Restart => "Restart server",
-                AskKind::Stop => "Stop server",
-                AskKind::Update { .. } => "End shells and update",
+            let label = match &ask.kind {
+                AskKind::Restart => "Restart server".to_owned(),
+                AskKind::Stop => "Stop server".to_owned(),
+                AskKind::Update { .. } => "End shells and update".to_owned(),
+                AskKind::StopRemote { host, .. } => format!("Stop server on {host}"),
             };
             Control::new(Kind::Button, ASK_IDS + 1, label)
                 .group(GROUP)
@@ -650,6 +721,14 @@ impl MainWindow {
                     entity.update(cx, |this, cx| this.confirm_server(window, cx));
                 })
         };
+        // Stop server on HOST offers to only leave, at the card's left, first of the question's buttons.
+        let disconnect = matches!(ask.kind, AskKind::StopRemote { .. }).then(|| {
+            let entity = cx.entity();
+            let control = Control::new(Kind::Button, ASK_IDS + 2, "Disconnect").group(GROUP).on_click(move |_, cx| {
+                entity.update(cx, |this, cx| this.disconnect(cx));
+            });
+            self.kit.build(SCREEN, control, window, cx)
+        });
         let card = div()
             .relative()
             .flex()
@@ -683,6 +762,8 @@ impl MainWindow {
                     .justify_end()
                     .gap(px(t::SPACE_8))
                     .pt(px(t::SPACE_4))
+                    .children(disconnect)
+                    .child(div().flex_1())
                     .child(self.kit.build(SCREEN, keep, window, cx))
                     .child(self.kit.build(SCREEN, confirm, window, cx)),
             )

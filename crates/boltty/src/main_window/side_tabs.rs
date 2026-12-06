@@ -345,10 +345,13 @@ pub(super) fn read_pane_look(
     info: Option<&Value>,
     input: Option<Value>,
     home: Option<&str>,
+    local_disk: bool,
 ) -> PaneLook {
     let info = info.cloned().unwrap_or_default();
     let cwd = info["cwd"].as_str().unwrap_or_default();
-    let branch = (!cwd.is_empty())
+    // A host's folder is not on this computer's disk: no branch, project or worktree is read for it here.
+    let local = |cwd: &str| local_disk && !cwd.is_empty();
+    let branch = local(cwd)
         .then(|| pane_input::git_branch(Path::new(cwd)))
         .flatten();
     let sub = match &branch {
@@ -356,7 +359,7 @@ pub(super) fn read_pane_look(
         None if cwd.is_empty() => String::new(),
         None => home_short(cwd, home),
     };
-    let project = (!cwd.is_empty())
+    let project = local(cwd)
         .then(|| boltty_state::project::project_of(Path::new(cwd)))
         .flatten();
     let project_branch = project
@@ -1783,6 +1786,7 @@ impl MainWindow {
             .py(px(t::SIDE_COLUMN_PADDING))
             .gap(px(t::SPACE_8))
             .overflow_hidden()
+            .children(self.host_line())
             .child(self.side_head(inner, window, cx))
             // The list's visible box, under the filter: where a drag scrolls it at an edge (side_drag.rs).
             .child(

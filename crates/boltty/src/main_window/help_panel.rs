@@ -173,7 +173,7 @@ impl MainWindow {
     /// Ctrl+Shift+H and the title bar's button: the panel opens with the keyboard in its composer, or closes and
     /// gives the keyboard back to the pane.
     pub(super) fn toggle_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.help_offered() {
+        if !self.help_offered() || self.remote.is_some() {
             return;
         }
         self.help.open = !self.help.open;
@@ -248,10 +248,13 @@ impl MainWindow {
             return None;
         }
         let this = cx.entity();
-        let button = Control::new(Kind::IconButton, HELP_BUTTON_ID, "Help panel")
+        let mut button = Control::new(Kind::IconButton, HELP_BUTTON_ID, "Help panel")
             .icon(Icon::Message)
             .checked(self.help.open)
             .on_click(move |window, cx| this.update(cx, |this, cx| this.toggle_help(window, cx)));
+        if let Some(reason) = self.remote_refuses_action(boltty_state::keys::Action::ToggleHelp) {
+            button = button.enabled(false).tooltip(reason);
+        }
         Some(self.kit.build(SCREEN, button, window, cx))
     }
 

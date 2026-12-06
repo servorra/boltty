@@ -182,7 +182,7 @@ impl MainWindow {
 
     /// The next tree to read, marked as read now; None when none is due.
     pub(super) fn changes_due(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<PathBuf> {
-        if self.changes.reading {
+        if self.changes.reading || !self.reads_local_disk() {
             return None;
         }
         // With counts off only the Changes tool reads, and only the shown pane's tree.

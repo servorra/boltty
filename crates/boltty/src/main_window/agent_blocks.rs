@@ -56,6 +56,7 @@ impl MainWindow {
         let place = self.pane_place(id).map(super::side_tabs::escape);
         let switcher = Switcher {
             narrow: false,
+            off: &[],
             group: STRIP_GROUP,
             segments: &[(ids + BLOCKS_ID, "Blocks"), (ids + TERMINAL_ID, "Terminal")],
             selected: usize::from(side == Side::Terminal),

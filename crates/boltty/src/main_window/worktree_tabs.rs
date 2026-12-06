@@ -193,6 +193,10 @@ impl MainWindow {
 
     /// The repository of the focused pane, with why the worktree entries are disabled when there is none.
     fn menu_repository(&self) -> Result<Repository, &'static str> {
+        // A host's folders are not on this computer's disk.
+        if !self.reads_local_disk() {
+            return Err(super::remote_link::NOT_REMOTE);
+        }
         if !Self::git_found() {
             return Err(NO_GIT_NOTE);
         }

@@ -96,6 +96,20 @@ impl MainWindow {
         if faults.wm_close_unguarded() || self.guard_off_by_setting() {
             return true;
         }
+        // A remote window just disconnects: everything runs on on the host (Marc, 2026-12-05, Y227 A). The planted
+        // fault `close-asks` asks first, about what runs there, as a local pane's close does.
+        if self.remote.is_some() {
+            if !faults.is("close-asks") {
+                self.disconnect(cx);
+                return true;
+            }
+            if !self.asking() {
+                let all: Vec<String> =
+                    self.workspace.groups.iter().flat_map(|group| group.layout.leaves()).collect();
+                self.begin_ask(all, Scope::Window, window, cx);
+            }
+            return false;
+        }
         if self.unsaved_files(cx).is_empty() {
             return self.window_close_goes_on(window, cx);
         }

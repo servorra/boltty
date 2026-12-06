@@ -49,6 +49,11 @@ impl MainWindow {
         !self.post_ai || faults.postai_ask_segment() || faults.postai_calls_model()
     }
 
+    /// Whether Ask can be used here: offered, and not in a remote window, where it is shown greyed.
+    pub(super) fn ask_usable(&self) -> bool {
+        self.ask_offered() && self.remote.is_none()
+    }
+
     fn ai(&self) -> AiConfig {
         self.settings
             .config()
@@ -69,7 +74,7 @@ impl MainWindow {
 
     /// Ctrl+Shift+K: the focused pane's input to Ask and back.
     pub(super) fn toggle_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ask_offered() {
+        if !self.ask_usable() {
             return;
         }
         let Some(id) = self.focused_pane(window, cx) else {
@@ -287,7 +292,7 @@ impl MainWindow {
         let Some(entity) = self.panes.get(id).map(|(entity, ..)| entity.clone()) else {
             return;
         };
-        if !self.ask_offered() {
+        if !self.ask_usable() {
             entity.update(cx, |pane, cx| pane.ask_done(Outcome::Cancelled, cx));
             return;
         }

@@ -90,6 +90,9 @@ impl MainWindow {
         if screen == super::app_menu::SCREEN {
             return self.app_menu(window, cx);
         }
+        if screen == super::host_picker::SCREEN {
+            return self.host_picker(window, cx);
+        }
         if screen == super::tab_switcher::SCREEN {
             return self.tab_switcher(window, cx);
         }

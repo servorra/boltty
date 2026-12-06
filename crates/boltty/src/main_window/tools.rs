@@ -164,6 +164,8 @@ pub(super) struct ToolsQuery {
     project_root: bool,
     /// The planted `ignored-children-plain`.
     ignored_children_plain: bool,
+    /// Whether the look may read this computer's disk (git branches, projects, Files): not in a remote window.
+    pub(super) local_disk: bool,
 }
 
 impl ToolsQuery {
@@ -352,8 +354,14 @@ impl MainWindow {
                 labels.push((id, crate::recent::pane_label(&title, pane)));
             }
         }
+        let local_disk = self.reads_local_disk();
         ToolsQuery {
-            shown: self.shown_tool().filter(|_| self.tools_shown()),
+            // A remote window's Files and Changes would read this computer's disk: nothing is read for them.
+            shown: self
+                .shown_tool()
+                .filter(|_| self.tools_shown())
+                .filter(|tool| local_disk || !matches!(tool, Tool::Files | Tool::Changes)),
+            local_disk,
             focused,
             tree_open: self.tools.tree_open.clone(),
             labels,
@@ -598,7 +606,13 @@ impl MainWindow {
                 None
             }
         };
+        let off_here = !self.reads_local_disk() && matches!(shown, Tool::Files | Tool::Changes);
+        let title = match self.remote_host() {
+            Some(host) if off_here => host.to_owned(),
+            _ => title,
+        };
         let body = match shown {
+            _ if off_here => self.tools_off_note(),
             Tool::Files => self.files_body(window, cx),
             Tool::Changes => self.changes_body(window, cx),
             Tool::Recent => self.recent_body(cx),
@@ -611,9 +625,21 @@ impl MainWindow {
             .enumerate()
             .map(|(index, tool)| (SEGMENT_IDS + index as u32, tool.label()))
             .collect();
+        // A remote window greys Files and Changes, which read this computer's disk.
+        let off: Vec<(usize, &str)> = if self.reads_local_disk() {
+            Vec::new()
+        } else {
+            offered
+                .iter()
+                .enumerate()
+                .filter(|(_, tool)| matches!(tool, Tool::Files | Tool::Changes))
+                .map(|(index, _)| (index, super::remote_link::NOT_REMOTE))
+                .collect()
+        };
         let switcher = Switcher {
             // Four labels fit the column only with the narrow padding.
             narrow: !self.kit.record().faults().tool_tabs_wide(),
+            off: &off,
             group: Group::horizontal("tools"),
             segments: &labels,
             selected: offered.iter().position(|tool| *tool == shown).unwrap_or(0),
@@ -690,6 +716,28 @@ impl MainWindow {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The body of Files and Changes in a remote window: they read this computer's disk, so they say so.
+    fn tools_off_note(&self) -> AnyElement {
+        let note = "Files are not shown for a remote host yet";
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(t::SPACE_6))
+            .px(px(t::SPACE_8))
+            .child(
+                div()
+                    .relative()
+                    .text_size(px(t::TEXT_UI))
+                    .font_weight(gpui::FontWeight(f32::from(t::WEIGHT_MEDIUM)))
+                    .child(note)
+                    .child(self.kit.record().landmark_with_text("tools-off-note", 0, note.to_owned())),
+            )
+            .child(self.quiet_line(
+                "This panel reads this computer's files. Changes and the editor wait for the same work.",
+            ))
+            .into_any_element()
     }
 
     fn quiet_line(&self, text: &str) -> AnyElement {

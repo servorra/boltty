@@ -10,7 +10,7 @@ const USAGE: &str = "usage: boltty-cli COMMAND
   server status [--socket PATH]: the session server's version, pid and pane count
   server stop [--socket PATH]: stop the session server and its shells
   server restart [--socket PATH]: stop it and start a new one
-  connect HOST: the session server on HOST, over ssh: its version, pid and pane count
+  connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first); without a display, its version, pid and pane count
   update-server [--end-shells] [--socket PATH]: move the session server to the installed build, keeping its shells
   attach [NAME] [-d] [--socket PATH]: show a session in this terminal (no name: the picker)
   new [-d] [-s NAME] [-c DIR] [-- COMMAND...]: a new session; has, ls, rename, kill, detach, send, capture, wait
@@ -89,7 +89,11 @@ fn help_text(args: &[OsString]) -> Option<String> {
     let is_help = |text: Option<&str>| matches!(text, Some("--help" | "-h"));
     let command = word(0)?;
     let takes_word = matches!(command, "server" | "terminal-colors");
-    if !(is_help(word(1)) || takes_word && is_help(word(2))) {
+    // `connect HOST --help` asks too: the host comes first (the planted fault `connect-help-after-host` misses it).
+    let connect_asks = command == "connect"
+        && !Faults::from_environment().is("connect-help-after-host")
+        && args.iter().skip(1).any(|arg| is_help(arg.to_str()));
+    if !(is_help(word(1)) || takes_word && is_help(word(2)) || connect_asks) {
         return None;
     }
     let mut text = String::from("usage: boltty-cli COMMAND\n");

@@ -492,6 +492,12 @@ impl Kit {
     /// Called at the start of every frame the window draws, before any control is built.
     pub fn begin_frame(&self) {
         self.record.begin_frame();
+        self.begin_own_frame();
+    }
+
+    /// As [`Kit::begin_frame`] for a kit of a view drawn inside another's frame, which has begun the record's: only
+    /// this kit's own groups and stops start again.
+    pub fn begin_own_frame(&self) {
         self.groups.borrow_mut().clear();
         self.tab_stops.set(0);
         self.stops.borrow_mut().clear();
@@ -1348,6 +1354,8 @@ pub struct Switcher<'a> {
     pub choose: Choose,
     /// The switcher stands in a narrow column, so its segments are padded less (`Control::narrow`).
     pub narrow: bool,
+    /// Segments shown greyed, by their place, with the reason their tooltip gives.
+    pub off: &'a [(usize, &'a str)],
 }
 
 /// What choosing a segment does, given its index.
@@ -1381,10 +1389,13 @@ impl Kit {
             if switcher.narrow {
                 segment = segment.narrow();
             }
-            let segment = segment
+            let mut segment = segment
                 .checked(index == switcher.selected)
                 .group(switcher.group)
                 .on_click(move |window, cx| choose(index, window, cx));
+            if let Some((_, reason)) = switcher.off.iter().find(|(place, _)| *place == index) {
+                segment = segment.enabled(false).tooltip(*reason);
+            }
             pill = pill.child(self.build(screen, segment, window, cx));
         }
         pill.into_any_element()
