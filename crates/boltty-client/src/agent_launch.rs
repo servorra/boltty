@@ -186,8 +186,8 @@ pub fn place_right(client: &Client, id: &str) -> Result<bool, String> {
 mod tests {
     use super::*;
     fn tools() -> Vec<AgentTool> {
-        vec![AgentTool { name: "Claude Code".into(), command: "claude".into(), acp_command: None },
-             AgentTool { name: "Aider".into(), command: "aider --no-auto-commits".into(), acp_command: None }]
+        vec![AgentTool { name: "Claude Code".into(), command: "claude".into(), acp_command: None, resume_command: None },
+             AgentTool { name: "Aider".into(), command: "aider --no-auto-commits".into(), acp_command: None, resume_command: None }]
     }
     #[test]
     fn a_task_is_one_argument_for_each_shell_or_refused() {
