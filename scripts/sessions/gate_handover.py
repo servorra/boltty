@@ -8,7 +8,7 @@ The server replaces itself in its own process with the build at its own path, so
 a copy in the check's own folder and replaces that file (a fresh copy, or a shell script that plants a bad build).
 Every run is on private servers, sockets, HOME and config under the run's temporary folder (TMPDIR, which the gate
 environment sets to a short temporary folder), under the gate lock; nothing touches the user's own server. The window program
-(--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) and the server program (--server, else the window
+(--app, else $BOLTTY_BIN, else target/release/boltty) and the server program (--server, else the window
 program, started with --server) are copied side by side first. --cli is the program with `update-server` (U10, S3).
 
 The contract read here (fixed 2026-12-05):
@@ -81,7 +81,8 @@ Setting keep_shells_on_upgrade:
 Planted faults (BOLTTY_CONTROL_FAULT), each with the checks that must FAIL; all others PASS on a finished build:
   handover-skip-mode U2          handover-drop-parser U3        handover-skip-check U4      handover-honour-path U5
   handover-state-file U6         handover-leak-fd U12           handover-token-in-env U13   handover-ignore-acp U11
-  handover-setting-ignored S2 S3  layout-save-not-held S3b    handover-no-layout-hold S3 (the end-shells path)
+  handover-setting-ignored S2 S3  handover-no-layout-hold S3 (the end-shells path)
+  layout-save-not-held S3 S3b (the one save hold, which covers the end-shells update and the stop)
 On 2.0.x (no handover): every check FAILs.
 
 Prints "PASS Xn name", "FAIL Xn name: why" or "MANUAL Xn: why" per check, then "gate-handover: PASS" (exit 0) or
@@ -939,8 +940,14 @@ def s3(suite: Handover, expect: Expect) -> None:
 
 
 def saved_names(h: Server) -> list[str]:
-    """The group names in the server's saved layout (config/boltty/layout.json), in order."""
-    path = h.work / "config/boltty/layout.json"
+    """The group names in the server's saved layout, in order: state.json in its restore folder
+    ($XDG_STATE_HOME/boltty/restore/<FNV-1a 64 of the socket path>/) on a build that restores after a restart, else
+    config/boltty/layout.json."""
+    value = 0xCBF29CE484222325
+    for byte in str(h.sock).encode():
+        value = ((value ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    state = h.work / "state/boltty/restore" / f"{value:016x}" / "state.json"
+    path = state if state.parent.is_dir() else h.work / "config/boltty/layout.json"
     try:
         groups = json.loads(path.read_text()).get("groups") or []
     except (OSError, ValueError):
@@ -1076,7 +1083,7 @@ FAULTS = (
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--app", default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gpui"))
+    parser.add_argument("--app", default=os.environ.get("BOLTTY_BIN") or str(REPO / "target/release/boltty"))
     parser.add_argument("--server", help="the server program (boltty-server once the programs are split)")
     parser.add_argument("--cli", help="the program with update-server (U10, S3)")
     parser.add_argument("--old-server", help="a 2.0 server program, for U10")

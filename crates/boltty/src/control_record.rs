@@ -731,6 +731,12 @@ pub enum Faults {
     PaneKeyToProgram,
     TopTabsKeyEaten,
     NoEdgeScroll,
+    /// A pane's question card takes the keyboard as it shows.
+    CardTakesKeys,
+    /// "Keep" to a looser config file leaves the file as it is.
+    KeepNotWritten,
+    /// Settings writes `pane_commands` and sends the server no yes.
+    SettingsNoConfirm,
 }
 
 impl Faults {
@@ -1363,6 +1369,9 @@ impl Faults {
             "pane-key-to-program" => Self::PaneKeyToProgram,
             "top-tabs-key-eaten" => Self::TopTabsKeyEaten,
             "no-edge-scroll" => Self::NoEdgeScroll,
+            "card-takes-keys" => Self::CardTakesKeys,
+            "keep-not-written" => Self::KeepNotWritten,
+            "settings-no-confirm" => Self::SettingsNoConfirm,
             _ => Self::None,
         }
     }

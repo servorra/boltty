@@ -22,6 +22,24 @@ pub fn session_names_value(names: SessionNames) -> &'static str {
     }
 }
 
+/// The "Commands typed in a pane" row. While the file asks for more than the server applies, the row shows the value
+/// in force and says what the file asks; the line under the title bar answers.
+fn pane_commands_row(applied: Option<&str>, file: &str) -> Row {
+    let label = crate::main_window::sessions::pane_commands_label;
+    let waiting = applied.filter(|applied| *applied != file);
+    let description = match waiting {
+        Some(applied) => format!(
+            "The settings file says \u{201c}{}\u{201d}. \u{201c}{}\u{201d} stays until you answer.",
+            label(file),
+            label(applied)
+        ),
+        None => "The basic actions: list, rename this tab, create, switch, detach. Never your full rights. With \
+                 Nothing, such a command counts as an agent."
+            .to_owned(),
+    };
+    Row::menu("pane_commands", "Commands typed in a pane", description, label(waiting.unwrap_or(file)))
+}
+
 /// The Sessions page's rows.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
@@ -80,6 +98,9 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             &[("Cover", json!("cover")), ("Never", json!("never"))],
             &json!(if sessions.detach_others { "cover" } else { "never" }),
         ),
+        pane_commands_row(context.pane_commands_applied, sessions.pane_commands.name())
+        .stores(json!(sessions.pane_commands.name()))
+        .in_group("From inside a pane"),
         Row::switch(
             "session_menu_entries",
             "Session entries in a tab's menu",

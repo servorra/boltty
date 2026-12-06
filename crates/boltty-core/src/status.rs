@@ -7,6 +7,11 @@ use super::*;
 struct Connection {
     peer_pid: u32,
     tab_id: Option<String>,
+    /// The pane the peer's processes come from, as ancestry proved it when the connection was admitted. Unlike
+    /// `tab_id` nothing rebinds it, so it is what the pane's own commands (`pane_commands`) are tied to.
+    pane: Option<String>,
+    /// The peer's start time when it connected, so a later check never takes another process that got its pid.
+    peer_start: Option<u64>,
     busy: bool,
     client_name: Option<String>,
     model: Option<String>,
@@ -66,6 +71,9 @@ impl Status {
             if peer.tab_id.as_deref() == Some(tab_id) {
                 peer.tab_id = None;
             }
+            if peer.pane.as_deref() == Some(tab_id) {
+                peer.pane = None;
+            }
         }
     }
 }
@@ -89,7 +97,8 @@ impl Engine {
         let _lifecycle = tab.map(|t| t.lifecycle.lock().unwrap());
         let tab_id = tab_id.filter(|_| tab.is_some_and(|t| !t.closed.load(Ordering::Acquire)));
         self.0.1.status.connections.lock().unwrap().insert(connection_id,
-            Connection { peer_pid: peer.pid, tab_id, busy: false, client_name: None, model: None, announced: false });
+            Connection { peer_pid: peer.pid, pane: tab_id.clone(), peer_start: platform::process_start(peer.pid),
+                tab_id, busy: false, client_name: None, model: None, announced: false });
     }
 
     /// Untrusted display labels only; never an authentication or permission input.
@@ -150,6 +159,29 @@ impl Engine {
     }
 
     /// The pane a connection's process runs in, found from its process ancestry when it connected.
+    /// The pane connection `connection_id` comes from, proved by its processes' ancestry; None for the owner, a
+    /// program outside every pane and one that left its pane (the server adopts it, so its pane is unknown).
+    pub(super) fn connection_pane(&self, connection_id: u64) -> Option<String> {
+        self.0.1.status.connections.lock().unwrap().get(&connection_id).and_then(|c| c.pane.clone())
+    }
+
+    /// Whether connection `connection_id`'s peer is still the process that connected and still comes from pane
+    /// `pane`, by the rule it was admitted with: a program that left the pane after connecting (`setsid`, its parent
+    /// gone) keeps no rights tied to it. Usually one read of the peer's /proc stat.
+    pub(super) fn connection_still_in(&self, connection_id: u64, pane: &str) -> bool {
+        let peer = self.0.1.status.connections.lock().unwrap().get(&connection_id).map(|c| (c.peer_pid, c.peer_start));
+        let Some((pid, Some(start))) = peer else { return false };
+        let Ok(tab) = self.tab(pane, true) else { return false };
+        let Some(root) = tab.process.lock().unwrap().as_ref().map(|p| p.pid()) else { return false };
+        platform::still_under(pid, start, root)
+    }
+
+    /// The process id of connection `connection_id`'s peer.
+    pub(super) fn connection_pid(&self, connection_id: u64) -> Option<u32> {
+        self.0.1.status.connections.lock().unwrap().get(&connection_id).map(|c| c.peer_pid)
+    }
+
+    /// The pane connection `connection_id` peers from, or the one an agent's command last bound it to.
     pub(super) fn connection_tab(&self, connection_id: u64) -> Option<String> {
         self.0.1.status.connections.lock().unwrap().get(&connection_id).and_then(|c| c.tab_id.clone())
     }
@@ -185,8 +217,20 @@ impl Engine {
                     "connection_id":driver.connection_id,"peer_pid":driver.peer_pid,"running":running}));
             }
         }
-        // Post-AI mode shows no questions (Y47 A); their requests are being withdrawn.
-        let questions = if self.post_ai() && !self.questions_in_post_ai() { json!([]) } else { self.0.1.questions.open() };
+        // Post-AI mode shows no questions (Y47 A); their requests are being withdrawn. Questions of the panes' own
+        // commands (`pane_commands`) stay: it is the person's answer that counts.
+        let mut questions = self.0.1.questions.open();
+        if self.post_ai() && !self.questions_in_post_ai()
+            && let Some(open) = questions.as_array_mut()
+        {
+            open.retain(|question| question.get("card").is_some());
+        }
+        // The panes holding rights over their session (the window marks them), and a loosening of `pane_commands`
+        // read from the config file that waits for the window's yes.
+        let pane_grants = self.session_access_list()["panes"].clone();
+        let pane_commands = self.pane_commands_state();
+        // Sessions a pane's command started, by their id: the pane they came from (the window marks them).
+        let started_from = json!(self.0.0.lock().unwrap().pane_door.started_from);
         let activity = {
             let mut activity = self.0.1.status.activity.lock().unwrap();
             activity.advance(self.0.1.status.started.elapsed().as_secs() / 60);
@@ -195,7 +239,8 @@ impl Engine {
         json!({"uptime_ms":self.0.1.status.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
             "masking_ready":self.0.1.policy.stream().is_ok(),
             "agents":agents,"drivers":drivers,"events":self.0.1.look_events(),"recent":self.0.1.look_recent(),"activity":activity,
-            "agent_panes":agent_panes,"questions":questions})
+            "agent_panes":agent_panes,"questions":questions,"pane_grants":pane_grants,"pane_commands":pane_commands,
+            "started_from":started_from})
     }
 }
 

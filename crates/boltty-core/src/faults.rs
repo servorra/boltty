@@ -239,6 +239,17 @@ pub fn token_in_log() -> bool {
     planted("token-in-log")
 }
 
+/// Commands typed in panes are refused while AI features are off, as every agent request is.
+pub fn verbs_blocked_ai_off() -> bool {
+    planted("verbs-blocked-ai-off")
+}
+
+/// The server saves its layout while the shells are ended on purpose (held, stopping, shut down), reading the
+/// emptying workspace as it is, and once more after its shells have ended.
+pub fn layout_save_not_held() -> bool {
+    planted("layout-save-not-held")
+}
+
 /// Whether the fault `name` is planted.
 pub(crate) fn planted(name: &str) -> bool {
     #[cfg(feature = "control-faults")]

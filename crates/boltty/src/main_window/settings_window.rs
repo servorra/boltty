@@ -166,6 +166,16 @@ impl MainWindow {
         if let Some((before, after)) = self.settings.store(&changes) {
             self.apply_config(&before, &after, cx);
         }
+        // A value of "Commands typed in a pane" chosen here is the window's yes to it: the server applies it also
+        // where it allows more than before (an edit of the file alone would wait for that yes).
+        // A reset removes the key, which chooses the default.
+        // The planted fault `settings-no-confirm` writes the key and sends no yes.
+        if let Some((_, value)) = changes.iter().find(|(key, _)| *key == "pane_commands")
+            && !self.kit.record().faults().is("settings-no-confirm")
+        {
+            let value = value.clone().unwrap_or_else(|| json!(boltty_core::PaneCommands::default().name()));
+            let _ = crate::request_log::exchange(&self.client, 3, "pane_commands_confirm", &json!({"value": value}));
+        }
         if previewed {
             self.apply_theme(cx);
         }
@@ -235,7 +245,8 @@ impl MainWindow {
                     if key.starts_with("ai_")
                         || key.starts_with("notify_")
                         || key == "tools_panel_side"
-                        || key == "session_names" =>
+                        || key == "session_names"
+                        || key == "pane_commands" =>
                 {
                     self.open_model_menu(row, window, cx)
                 }

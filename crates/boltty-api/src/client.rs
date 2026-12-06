@@ -20,6 +20,8 @@ use std::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
+/// A pane door request: the 60 s the window has to answer its question, and room for the reply.
+const PANE_QUESTION_DEADLINE: Duration = Duration::from_secs(65);
 const PIXEL_BUDGET: usize = 64 * 1024 * 1024;
 fn fail(code: &str, message: &str) -> CoreError {
     CoreError {
@@ -399,6 +401,9 @@ impl Client {
                 .filter(|n| *n <= longest)
                 .map(|n| DEADLINE.max(Duration::from_millis(n + 2_000)))
                 .unwrap_or(DEADLINE)
+        } else if version == 4 && op.starts_with("session_") {
+            // A pane door request may wait for the window's answer to its question, which runs out after 60 s.
+            PANE_QUESTION_DEADLINE
         } else {
             DEADLINE
         };

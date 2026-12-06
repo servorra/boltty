@@ -454,7 +454,13 @@ fn dispatch(
     // Auth is the only unauthenticated operation allowed in Post-AI mode.
     // Owners authenticate before hello; eligibility alone never grants authority.
     let question = version == 4 && op == "ask";
-    if !*owner && !(version == 3 && op == "auth") && engine.post_ai() && !(question && engine.questions_in_post_ai()) {
+    // A command typed in a pane (pane_commands) works with AI features off too; the planted fault
+    // `verbs-blocked-ai-off` refuses it as every agent request is refused then.
+    let pane_op = version == 4 && !*owner && boltty_core::PANE_OPS.contains(&op);
+    let pane_door = pane_op && !boltty_core::faults::verbs_blocked_ai_off();
+    if !*owner && !(version == 3 && op == "auth") && engine.post_ai() && !(question && engine.questions_in_post_ai())
+        && !pane_door
+    {
         return error(id, "permission_denied", boltty_core::POST_AI_REASON);
     }
     if op == "hello" {
@@ -508,6 +514,12 @@ fn dispatch(
     if question {
         // A program in a pane asks the person (boltty-cli hook ask); the request waits for a click or a timeout.
         return match engine.ask_question(connection, request) {
+            Ok(result) => json!({"id":id,"ok":true,"result":result}),
+            Err(err) => error(id, &err.code, &err.message),
+        };
+    }
+    if pane_op {
+        return match engine.pane_request(connection, op, request) {
             Ok(result) => json!({"id":id,"ok":true,"result":result}),
             Err(err) => error(id, &err.code, &err.message),
         };

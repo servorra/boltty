@@ -26,9 +26,8 @@ Limits and builds:
       when qemu-aarch64 is not installed, and the gate says so on a line of its own.
 
 Lanes (designs/ssh-lanes.md, the transport's contract): the gate is the near side itself. It runs `ssh -T gate` with
-the plan's remote command, `sh -c 'PATH="$HOME/.local/bin:$PATH" exec boltty-server --stdio --lanes'` (before the
-programs are split, `boltty-gui --server --stdio --lanes`), writes and reads the magic BLTYLNS1, then frames: lane u32,
-kind u8, reserved u8, payload length u16, little endian; OPEN 1, DATA 2, CLOSE 3, CREDIT 4, ERROR 5 (lane 0); 16384
+the plan's remote command, `sh -c 'PATH="$HOME/.local/bin:$PATH" exec boltty-server --stdio --lanes'`, writes and
+reads the magic BLTYLNS1, then frames: lane u32, kind u8, reserved u8, payload length u16, little endian; OPEN 1, DATA 2, CLOSE 3, CREDIT 4, ERROR 5 (lane 0); 16384
 bytes of payload at most; a window of 262144 bytes per lane and direction. The gate credits what it reads at once.
   R1  over lanes: a shell printing C<k> every 100 ms; the client's ssh killed (SIGKILL) mid-output; a new ssh: hello
       names the same server pid, the tab is listed, history plus screen hold every C<k> once and in order, 20 or more
@@ -143,14 +142,7 @@ class Rig:
             folder.mkdir(parents=True, mode=0o700, exist_ok=True)
         if server is not None:
             shutil.copy2(server, self.rbin / "boltty-server")
-            if server.name != "boltty-server":
-                # Before the programs are split the server is the window program started with --server.
-                shutil.copy2(server, self.rbin / server.name)
-        self.remote_command = 'sh -c \'PATH="$HOME/.local/bin:$PATH" exec ' + (
-            "boltty-server --stdio --lanes'"
-            if server is None or server.name == "boltty-server"
-            else f"{server.name} --server --stdio --lanes'"
-        )
+        self.remote_command = "sh -c 'PATH=\"$HOME/.local/bin:$PATH\" exec boltty-server --stdio --lanes'"
         keys = work / "keys"
         for name in ("host", "user", "stranger"):
             keygen(keys / name)

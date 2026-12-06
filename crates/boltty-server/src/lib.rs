@@ -150,6 +150,7 @@ fn run_server_with(
             let _ = std::fs::write(path, br#"{"version":1,"active":0,"groups":[],"terminals":{}}"#);
         }
     });
+    let save_file = layout_file.clone();
     // Nothing is saved before the saved layout has been read back, so an empty start never overwrites it.
     let restored = Arc::new(AtomicBool::new(false));
     let monitor_restored = restored.clone();
@@ -209,6 +210,12 @@ fn run_server_with(
         None => boltty_api::serve_owned_prepared(engine.0.clone(), socket, stop.clone(), token, &lock, restore),
     };
     let result = served.map_err(|e| format!("session server failed: {e}"));
+    // The planted fault `layout-save-not-held` saves once more after the shells have ended.
+    if boltty_core::faults::layout_save_not_held()
+        && let Some(path) = &save_file
+    {
+        let _ = boltty_state::layout_store::save(&engine.0, path);
+    }
     stop.store(true, std::sync::atomic::Ordering::Release);
     monitor.thread().unpark();
     let _ = monitor.join();

@@ -2571,3 +2571,40 @@ mod runtime_directory_tests {
         assert_eq!(shell_quoted("/run/user/1000"), "/run/user/1000");
     }
 }
+
+/// Process `pid`'s start time (one read of `/proc/<pid>/stat`), to tell it later from a process that got its pid;
+/// None once it ended.
+pub fn process_start(pid: u32) -> Option<u64> {
+    process_identity(i32::try_from(pid).ok()?).ok().map(|identity| identity.start)
+}
+
+/// Whether process `pid`, started at `start`, still comes from the terminal whose program is `root`, by the rule a
+/// connection is admitted with: it or a parent is in `root`'s group or session, or is `root`. The first read settles
+/// the usual case, a process in the pane's session; only one that left it walks its parents.
+pub fn still_under(pid: u32, start: u64, root: u32) -> bool {
+    let (Ok(mut pid), Ok(root)) = (i32::try_from(pid), i32::try_from(root)) else { return false };
+    let Ok(first) = process_identity(pid) else { return false };
+    if first.start != start {
+        return false;
+    }
+    let mut current = first;
+    for _ in 0..256 {
+        if current.group == root || current.session == root || current.pid == root {
+            return true;
+        }
+        if current.parent < 1 {
+            return false;
+        }
+        pid = current.parent;
+        match process_identity(pid) {
+            Ok(parent) => current = parent,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// The kernel's name for process `pid` (`/proc/<pid>/comm`), for naming a program in a question; None once it ended.
+pub fn process_name(pid: u32) -> Option<String> {
+    fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|name| name.trim_end().to_owned())
+}

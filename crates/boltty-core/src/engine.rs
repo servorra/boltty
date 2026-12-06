@@ -27,7 +27,10 @@ mod question;
 mod agent_look;
 #[path = "sessions.rs"]
 pub mod sessions;
+#[path = "sessions_pane.rs"]
+mod sessions_pane;
 pub use sessions::set_request_client;
+pub use sessions_pane::PANE_OPS;
 use agent::optional_number;
 #[cfg(test)]
 #[path = "anchor_tests.rs"]
@@ -479,6 +482,8 @@ struct State {
     clients: sessions::Clients,
     /// The sessions' settings from the config file.
     settings: sessions::SessionSettings,
+    /// What commands typed in panes may do, their questions and grants.
+    pane_door: sessions_pane::PaneDoor,
 }
 struct Inner(
     Mutex<State>,
@@ -520,6 +525,7 @@ impl Engine {
                 workspace: Workspace::empty(),
                 clients: sessions::Clients::default(),
                 settings: sessions::SessionSettings::default(),
+                pane_door: sessions_pane::PaneDoor::default(),
             }),
             Arc::new(events::Safety::new()),
             Mutex::new(None),
@@ -803,8 +809,10 @@ impl Engine {
             "tab_rename" => &["tab_id", "name", "handle"],
             "session_new" => &["name", "handle", "title", "cwd", "argv", "rows", "cols"],
             "session_get" => &["name"],
-            "session_list" | "session_handles" => &[],
-            "session_detach_others" | "session_show" => &["tab_id"],
+            "session_list" | "session_handles" | "pane_commands_state" | "session_access_list" => &[],
+            "pane_commands_confirm" => &["value"],
+            "session_access_end" => &["tab_id"],
+            "session_detach_others" | "session_show" | "session_detach" => &["tab_id"],
             "window_changes" => &["after", "timeout_ms", "tab_id"],
             "snapshot" => &["tab_id", "known_generation", "known_images", "known_rows", "known_cols"],
             "history" => &["tab_id", "offset", "limit"],
@@ -833,6 +841,11 @@ impl Engine {
             "session_list" => return Ok(self.session_list(true)),
             "session_handles" => return Ok(self.session_handles()),
             "session_detach_others" => return self.session_detach_others(args),
+            "session_detach" => return self.session_detach(args),
+            "pane_commands_state" => return Ok(self.pane_commands_state()),
+            "pane_commands_confirm" => return self.pane_commands_confirm(args),
+            "session_access_list" => return Ok(self.session_access_list()),
+            "session_access_end" => return self.session_access_end(args),
             "session_show" => return self.session_show(args),
             _ => {}
         }
@@ -1104,8 +1117,9 @@ impl Engine {
                 } else {
                     0
                 };
+                // Up to 4096 lines a page: each request masks the whole history, so a long read takes few pages.
                 let limit = if args.get("limit").is_some() {
-                    number(args, "limit", 1, 64)? as usize
+                    number(args, "limit", 1, 4096)? as usize
                 } else {
                     64
                 };

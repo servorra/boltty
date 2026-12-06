@@ -229,6 +229,8 @@ pub struct PageContext<'a> {
     pub post_ai: bool,
     /// The server keeps Post-AI on until it restarts, so the switch cannot turn it off.
     pub post_ai_locked: bool,
+    /// `pane_commands` as the session server applies it; None before the server said.
+    pub pane_commands_applied: Option<&'a str>,
     /// The themes to choose from, dark and light.
     pub themes: &'a ThemeLists,
     /// The window theme's colour tokens now, the file's overrides included.
@@ -1044,6 +1046,8 @@ pub struct SettingsWindow {
     /// Post-AI mode as the window applies it, and whether the server holds it on (see [`PageContext`]).
     post_ai: bool,
     post_ai_locked: bool,
+    /// `pane_commands` as the session server applies it, which differs from the file's while a looser value waits.
+    pane_commands_applied: Option<String>,
     /// The settings the file sets itself, read again after each change; the rows show this window's defaults for
     /// the rest.
     set_keys: Vec<String>,
@@ -1100,6 +1104,7 @@ impl SettingsWindow {
             problem: None,
             post_ai: false,
             post_ai_locked: false,
+            pane_commands_applied: None,
             set_keys: Vec::new(),
             themes: ThemeLists::default(),
             theme_colors: graphite.colors.clone(),
@@ -1712,6 +1717,11 @@ impl SettingsWindow {
         }
     }
 
+    /// `pane_commands` as the session server applies it (the Sessions page shows it while the file asks for more).
+    pub fn set_pane_commands_applied(&mut self, applied: Option<String>) {
+        self.pane_commands_applied = applied;
+    }
+
     /// Whether the server holds Post-AI on until it restarts.
     pub fn post_ai_locked(&self) -> bool {
         self.post_ai_locked
@@ -1769,6 +1779,7 @@ impl SettingsWindow {
             config: &config,
             post_ai: self.post_ai,
             post_ai_locked: self.post_ai_locked,
+            pane_commands_applied: self.pane_commands_applied.as_deref(),
             themes: &self.themes,
             theme_colors: &self.theme_colors,
             terminal_theme: &self.terminal_theme,
@@ -2846,7 +2857,7 @@ impl SettingsWindow {
                     .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
                     .text_color(paint(colors.foreground, 1.0))
                     .child(row.label.clone())
-                    .child(record.landmark("settings-row-title", place)),
+                    .child(record.landmark_with_text("settings-row-title", place, row.label.to_string())),
             )
             .child(description)
             .children(dot);

@@ -14,10 +14,11 @@ pub mod shell_quote;
 pub mod tab_name;
 mod terminal;
 pub(crate) use engine::{Command, Tab};
-pub use engine::{CoreError, Engine, set_request_client, set_request_connection};
+pub use engine::{CoreError, Engine, PANE_OPS, set_request_client, set_request_connection};
 pub use engine::handover::Handover;
 pub use engine::sessions::{
-    MAX_TERMINALS_CAP, MAX_TERMINALS_FLOOR, SCROLLBACK_CAP, SessionList, SessionNames, SessionSettings, SharedPaneSize,
+    MAX_TERMINALS_CAP, MAX_TERMINALS_FLOOR, PaneCommands, SCROLLBACK_CAP, SessionList, SessionNames, SessionSettings,
+    SharedPaneSize,
     plain_name,
 };
 pub const POST_AI_REASON: &str = "agents are off (AI features are turned off)";

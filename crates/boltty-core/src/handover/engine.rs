@@ -231,9 +231,9 @@ impl Engine {
 
     /// Whether the layout must not be saved now: held for an update, or the server is stopping or has stopped, when
     /// the workspace empties without the user closing anything.
-    /// The planted fault `handover-no-layout-hold` never holds them.
+    /// The planted faults `handover-no-layout-hold` and `layout-save-not-held` never hold them.
     pub fn layout_saves_held(&self) -> bool {
-        if crate::faults::planted("handover-no-layout-hold") {
+        if crate::faults::planted("handover-no-layout-hold") || crate::faults::layout_save_not_held() {
             return false;
         }
         LAYOUT_SAVES_HELD.load(Ordering::Acquire) || self.0.1.stop.load(Ordering::Acquire) || self.0.0.lock().unwrap().shutdown
@@ -291,8 +291,9 @@ impl Engine {
         let mut w = Writer::new();
         write_header(&mut w);
         // The session settings are read again from the config by the new build; the clients' views belong to their
-        // connections and are built again when they connect.
-        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _ } = &*state;
+        // connections and are built again when they connect. Pane grants and questions end with the server that gave
+        // them, as they do at a restart.
+        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _, pane_door: _ } = &*state;
         w.u64(*next_tab);
         w.u64(*next_command);
         save_serde(&mut w, workspace);
@@ -364,6 +365,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
                 workspace,
                 clients,
                 settings: super::sessions::SessionSettings::default(),
+                pane_door: super::sessions_pane::PaneDoor::default(),
             }),
             safety,
             Mutex::new(None),

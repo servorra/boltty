@@ -27,6 +27,13 @@ const QUESTION_GROUP: Group = Group::horizontal("agent-question");
 pub(super) struct AgentLook {
     pub(super) panes: BTreeMap<String, String>,
     pub(super) questions: Vec<Question>,
+    /// The panes holding rights over their own session (`pane_commands`).
+    pub(super) grants: Vec<String>,
+    /// `pane_commands` as the server applies it (empty when it does not say), and a looser value from the config
+    /// file waiting for a yes.
+    pub(super) pane_commands: (String, Option<String>),
+    /// Sessions a pane's command started, by their id: the pane they came from.
+    pub(super) started_from: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +42,8 @@ pub(super) struct Question {
     pub(super) pane: String,
     pub(super) text: String,
     pub(super) options: Vec<String>,
+    /// For a question of a pane's own commands: the parts its card shows (sessions.rs).
+    pub(super) card: Option<Value>,
 }
 
 /// Reads the agent panes and questions from a `look_state` reply; an unreadable part is left empty.
@@ -65,10 +74,28 @@ pub(super) fn read_agent_look(look: &Value) -> AgentLook {
                     .iter()
                     .map(|option| option.as_str().map(str::to_owned))
                     .collect::<Option<_>>()?,
+                card: question.get("card").cloned(),
             })
         })
         .collect();
-    AgentLook { panes, questions }
+    let grants = look["pane_grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pane| pane.as_str().map(str::to_owned))
+        .collect();
+    let pane_commands = (
+        // Empty from a server older than pane commands: nothing is known of it.
+        look["pane_commands"]["effective"].as_str().unwrap_or_default().to_owned(),
+        look["pane_commands"]["pending"].as_str().map(str::to_owned),
+    );
+    let started_from = look["started_from"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, pane)| Some((id.clone(), pane.as_str()?.to_owned())))
+        .collect();
+    AgentLook { panes, questions, grants, pane_commands, started_from }
 }
 
 /// An option as its button reads: the first letter in capitals ("yes" is "Yes").
@@ -89,14 +116,14 @@ impl MainWindow {
     /// The question the bar shows now: the oldest open one asked on a pane of the active tab. None in Post-AI mode
     /// (the planted fault `postai-hook-bar` shows it there too).
     pub(super) fn shown_question(&self) -> Option<&Question> {
-        if self.post_ai && !self.kit.record().faults().postai_hook_bar() {
-            return None;
-        }
+        // A question of a pane's own commands shows with AI features off too: the person's answer counts.
+        let hook_bars = !self.post_ai || self.kit.record().faults().postai_hook_bar();
         let group = self.workspace.groups.get(self.workspace.active)?;
         self.status
             .agent
             .questions
             .iter()
+            .filter(|question| hook_bars || question.card.is_some())
             .find(|question| group.layout.contains(&question.pane))
     }
 
@@ -206,6 +233,9 @@ impl MainWindow {
             .shown_question()
             .filter(|question| question.pane == id)?
             .clone();
+        if let Some(card) = &question.card {
+            return Some(self.pane_question_card(&question, card, window, cx));
+        }
         let record = self.kit.record();
         let types_key = record.faults().bar_types_key();
         let mut bar = div()

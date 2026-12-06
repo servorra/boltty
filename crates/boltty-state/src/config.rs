@@ -1125,6 +1125,12 @@ impl Config {
                         _ => return Err("detached_window must be \"cover\" or \"never\"".into()),
                     };
                 }
+                "pane_commands" => {
+                    config.sessions.pane_commands = value
+                        .as_str()
+                        .and_then(boltty_core::PaneCommands::from_name)
+                        .ok_or("pane_commands must be \"verbs_and_ask\", \"verbs\", \"ask_every_time\" or \"off\"")?;
+                }
                 "session_menu_entries" => {
                     config.session_menu_entries = value.as_bool().ok_or("session_menu_entries must be a boolean")?;
                 }
@@ -1344,6 +1350,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("max_terminals", Whole(128), Range::Whole(8, 256)),
         setting("detached_window", Text("cover"), Choices(&["cover", "never"])),
         setting("session_menu_entries", Bool(true), Free),
+        setting("pane_commands", Text("verbs_and_ask"), Choices(&["verbs_and_ask", "verbs", "ask_every_time", "off"])),
         // Editor
         setting("compose_spell_check", Bool(true), Free),
         setting("compose_dictionary", Text("en_US"), Free),

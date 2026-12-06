@@ -1703,6 +1703,9 @@ impl MainWindow {
                 record.landmark_absent("side-tab-row", row_count);
                 let mut fields = row_fields(row);
                 fields.insert("clients".into(), json!(self.tab_clients(row.tab)));
+                fields.insert("started_from".into(), json!(self.tab_started_from(row.tab)));
+                fields.insert("grant".into(), json!(self.tab_grant(row.tab)));
+                fields.insert("marks".into(), self.session_marks_field(row.tab));
                 record.set_landmark_fields("side-tab-row", row_count, fields);
                 row_count += 1;
             }
@@ -1904,6 +1907,9 @@ impl MainWindow {
         let colors = &self.colors;
         let mut fields = row_fields(row);
         fields.insert("clients".into(), json!(self.tab_clients(row.tab)));
+        fields.insert("started_from".into(), json!(self.tab_started_from(row.tab)));
+        fields.insert("grant".into(), json!(self.tab_grant(row.tab)));
+        fields.insert("marks".into(), self.session_marks_field(row.tab));
         fields.insert("moving".into(), json!(self.side_row_moving(index)));
         let icon = div()
             .relative()
@@ -2037,6 +2043,9 @@ impl MainWindow {
                             }
                         }),
                 );
+            }
+            if !one_line {
+                sub = sub.children(self.session_marks(index));
             }
             if let Some(ink) = row.state.colour(colors) {
                 sub = sub.child(

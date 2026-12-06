@@ -17,6 +17,9 @@ struct Question {
     text: String,
     options: Vec<String>,
     answer: Option<String>,
+    /// For a question of a pane's own commands (`pane_commands`): what the window's card shows, as parts (`kind`,
+    /// `program`, `pid`, `session`, `action`, `name`, ...), so the window builds the card itself.
+    card: Option<Value>,
 }
 
 /// The open questions, numbered from 1, and the signal a waiting request wakes on.
@@ -36,8 +39,12 @@ impl Questions {
                 .iter()
                 .filter(|question| question.answer.is_none())
                 .map(|question| {
-                    json!({"question_id": question.id, "tab_id": question.tab_id, "text": question.text,
-                        "options": question.options})
+                    let mut open = json!({"question_id": question.id, "tab_id": question.tab_id, "text": question.text,
+                        "options": question.options});
+                    if let Some(card) = &question.card {
+                        open["card"] = card.clone();
+                    }
+                    open
                 })
                 .collect(),
         )
@@ -114,6 +121,25 @@ impl Engine {
             .policy
             .text(text, true)
             .unwrap_or_else(|_| "A program asks a question".into());
+        let answer = self.pose_question(&tab, tab_id, &text, &options, timeout, None);
+        Ok(json!({"answer": answer}))
+    }
+
+    /// Shows the question `text` on pane `tab_id` with `options` and waits for the click, at most `timeout` ms; None
+    /// when none came, the pane closed or the server stops. A question of the pane's own commands (`pane_commands`)
+    /// stays open with AI features off (`keep_ai_off`): it is the person's answer that counts.
+    pub(super) fn pose_question(
+        &self,
+        tab: &Tab,
+        tab_id: &str,
+        text: &str,
+        options: &[String],
+        timeout: u64,
+        card: Option<Value>,
+    ) -> Option<String> {
+        // A question of the pane's own commands stays open with AI features off: it is the person's answer that counts.
+        let keep_ai_off = card.is_some();
+        let (text, options) = (text.to_owned(), options.to_vec());
         let questions = &self.0.1.questions;
         let id = {
             let mut state = questions.state.lock().unwrap();
@@ -125,6 +151,7 @@ impl Engine {
                 text: text.clone(),
                 options: options.clone(),
                 answer: None,
+                card,
             });
             id
         };
@@ -142,7 +169,7 @@ impl Engine {
             if let Some(answer) = place.and_then(|i| state.1[i].answer.clone()) {
                 break Some(answer);
             }
-            let withdrawn = (self.post_ai() && !self.questions_in_post_ai())
+            let withdrawn = (self.post_ai() && !self.questions_in_post_ai() && !keep_ai_off)
                 || tab.closed.load(Ordering::Acquire)
                 || self.0.1.stop.load(Ordering::Acquire);
             let now = Instant::now();
@@ -160,7 +187,7 @@ impl Engine {
             self.0.1.agent_event("resolved", tab_id, agent.as_deref(), "", json!({"question_id": id}));
         }
         self.0.1.window_signal.notify();
-        Ok(json!({"answer": answer}))
+        answer
     }
 
     /// Owner `question_answer`: the person clicked `option` on question `question_id`.

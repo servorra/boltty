@@ -64,6 +64,13 @@ impl MainWindow {
                     .map(|(label, value)| ((*label).to_owned(), Some((*value).to_owned())))
                     .collect();
                 (Some(now.to_owned()), choices)
+            } else if key == "pane_commands" {
+                // Settings > Sessions' Commands typed in a pane row.
+                let choices = ["verbs_and_ask", "verbs", "ask_every_time", "off"]
+                    .iter()
+                    .map(|value| (super::sessions::pane_commands_label(value).to_owned(), Some((*value).to_owned())))
+                    .collect();
+                (Some(config.sessions.pane_commands.name().to_owned()), choices)
             } else if key == "session_names" {
                 // Settings > Sessions' Session names row: what a name may be.
                 let choices = settings::pages::sessions::SESSION_NAMES_CHOICES

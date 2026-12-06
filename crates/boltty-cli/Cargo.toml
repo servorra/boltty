@@ -8,6 +8,7 @@ description = "Boltty's commands: the session server, agents, history, colours, 
 
 [dependencies]
 libc = "=0.2.191"
+base64 = "=0.23.1"
 boltty-api = { path = "../boltty-api" }
 boltty-client = { path = "../boltty-client" }
 boltty-core = { path = "../boltty-core" }

@@ -24,8 +24,10 @@ Expected results, fixed before the run:
                    "Restart it to update" in the 5 s after the first frame.
   W1 ctrl-tab      on OLD's server, top tabs: Ctrl+Tab 4 times, 0.5 s apart: after each, workspace_get's "active" is
                    the other tab within 1 s, and the window shows it (its checked tab control) within 1 s.
-  W2 side-click    on OLD's server, side tabs: a click on the other tab's row (list-row in group side-tabs), 4 times:
-                   the same as W1, the window's shown tab read from the checked row.
+  W2 side-click    on OLD's server, side tabs: a click on the other tab's row (the list-row in group side-tabs under
+                   its side-tab-row landmark), 4 times: the same as W1, the window's shown tab read from the checked
+                   row. (Since v2.1.0-dev.3 the project header is a list-row of the same group, and clicking it as
+                   if it were a tab folds the project.)
 
 Planted faults (NEW built with control-faults, BOLTTY_CONTROL_FAULT), each with the checks it must fail:
   workspace-name-null   the window sends "name": null in every workspace group again           W1 W2
@@ -151,9 +153,29 @@ def tabs(win):
     ]
 
 
+def tab_rows(win):
+    """{tab index: the side-tabs list-row control drawn for that tab}. Since the side tabs' project headers became
+    list-rows of the same group, a tab's row is the list-row under the centre of its drawn side-tab-row landmark."""
+    found = {}
+    for tab, line in win.rows_by_tab().items():
+        x, y, w, h = line.get("box") or [0, 0, 0, 0]
+        if w <= 0 or h <= 0:
+            continue
+        cx, cy = x + w / 2, y + h / 2
+        for row in win.rows():
+            rx, ry, rw, rh = row["box"]
+            if rx <= cx < rx + rw and ry <= cy < ry + rh:
+                found[tab] = row
+    return found
+
+
 def shown(win, side):
-    controls = win.rows() if side else tabs(win)
-    return next((place for place, c in enumerate(controls) if c.get("checked")), None)
+    if side:
+        return next(
+            (tab for tab, row in sorted(tab_rows(win).items()) if row.get("checked")),
+            None,
+        )
+    return next((place for place, c in enumerate(tabs(win)) if c.get("checked")), None)
 
 
 def start(work, name, side=False, old=True):
@@ -228,9 +250,11 @@ def switches(number, work, side):
             target = 0 if shown(win, side) == 1 else 1
             since = time.monotonic()
             if side:
-                rows = win.rows()
-                if target >= len(rows):
-                    raise Fail(f"no side-tab row {target} to click ({len(rows)} rows)")
+                rows = tab_rows(win)
+                if target not in rows:
+                    raise Fail(
+                        f"no side-tab row for tab {target} to click (rows for tabs {sorted(rows)})"
+                    )
                 win.click_box(rows[target]["box"])
             else:
                 win.x("key", "ctrl+Tab")

@@ -64,6 +64,47 @@ pub enum SharedPaneSize {
     Largest,
 }
 
+/// What a command typed inside a pane may do (`pane_commands`). No value makes it the owner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaneCommands {
+    /// The five verbs without asking; rights over its own session asked in the window.
+    #[default]
+    VerbsAndAsk,
+    /// The five verbs only.
+    Verbs,
+    /// Each use asked in the window.
+    AskEveryTime,
+    /// Nothing: a pane's command is an agent, as before sessions.
+    Off,
+}
+
+impl PaneCommands {
+    /// The value as the config file and the socket API spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::VerbsAndAsk => "verbs_and_ask",
+            Self::Verbs => "verbs",
+            Self::AskEveryTime => "ask_every_time",
+            Self::Off => "off",
+        }
+    }
+
+    /// The value the config file and the socket API name `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::VerbsAndAsk, Self::Verbs, Self::AskEveryTime, Self::Off].into_iter().find(|v| v.name() == name)
+    }
+
+    /// Whether going from `self` to `to` allows nothing `self` did not: then an edit of the file applies at once.
+    pub fn tightens_to(self, to: Self) -> bool {
+        to == self || to == Self::Off || (self == Self::VerbsAndAsk && matches!(to, Self::Verbs | Self::AskEveryTime))
+    }
+
+    /// Whether a pane may hold rights over its own session.
+    pub fn grants(self) -> bool {
+        matches!(self, Self::VerbsAndAsk | Self::AskEveryTime)
+    }
+}
+
 /// The session server's settings for sessions, as the config file gives them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionSettings {
@@ -76,6 +117,9 @@ pub struct SessionSettings {
     pub scrollback_lines: usize,
     /// Whether "Detach other clients" may detach anyone (`detached_window = "cover"`); false for `"never"`.
     pub detach_others: bool,
+    /// What a command typed in a pane may do, as the file says; the server applies a loosening only with the
+    /// window's yes (see `sessions_pane.rs`).
+    pub pane_commands: PaneCommands,
 }
 
 impl Default for SessionSettings {
@@ -87,6 +131,7 @@ impl Default for SessionSettings {
             max_terminals: 128,
             scrollback_lines: 10_000,
             detach_others: true,
+            pane_commands: PaneCommands::default(),
         }
     }
 }
@@ -233,6 +278,39 @@ impl Clients {
     }
 }
 
+impl State {
+    /// The client owner connection `connection` serves ([`LEGACY`] when it named none).
+    pub(super) fn clients_of_connection(&self, connection: u64) -> String {
+        self.clients.connections.get(&connection).cloned().unwrap_or_default()
+    }
+
+    /// Makes group `index` client `client`'s current tab (the shared one for the legacy view).
+    pub(super) fn set_client_active(&mut self, client: &str, index: usize) {
+        if client == LEGACY || faults::shared_view() {
+            self.workspace.active = index;
+            return;
+        }
+        let group = &self.workspace.groups[index];
+        if let Some(view) = self.clients.views.get_mut(client) {
+            let own = view.focus.iter().find(|pane| group.layout.contains(pane)).cloned();
+            view.detached.retain(|pane| !group.layout.contains(pane));
+            view.active = Some(own.unwrap_or_else(|| group.focus.clone()));
+        }
+    }
+
+    /// Detaches group `index` from client `client`; a window that names no client cannot be covered.
+    pub(super) fn detach_client(&mut self, client: &str, index: usize) -> Result<(), CoreError> {
+        let focus = self.workspace.groups[index].focus.clone();
+        match self.clients.views.get_mut(client).filter(|_| client != LEGACY) {
+            Some(view) => {
+                view.detached.insert(focus);
+                Ok(())
+            }
+            None => Err(invalid("this window cannot be detached; it is older than detached sessions")),
+        }
+    }
+}
+
 /// The text a refused name gets.
 const NAME_RULES: &str =
     "a session name may not hold control or bidirectional characters or spaces at its ends, and has 1 to 64 characters";
@@ -248,6 +326,7 @@ impl Engine {
             let mut s = self.0.0.lock().unwrap();
             let changed = s.settings != settings;
             s.settings = settings;
+            Self::pane_commands_from_file(&mut s, settings.pane_commands);
             changed
         };
         if changed {
@@ -255,6 +334,12 @@ impl Engine {
             self.0.1.workspace_signal.notify();
             self.0.1.window_signal.notify();
         }
+    }
+
+    /// The workspace as it is, also while the server stops: only the planted fault `layout-save-not-held` saves
+    /// from it.
+    pub fn workspace_unchecked(&self) -> Workspace {
+        self.0.0.lock().unwrap().workspace.clone()
     }
 
     /// The sessions' settings in force: the configured ones, or every default under the planted fault
@@ -440,6 +525,7 @@ impl Engine {
     /// A pane closed: it has no sizes or handle left to keep, and its session's handle moves to another of its panes.
     pub(super) fn forget_pane(s: &mut State, pane: &str) {
         s.clients.panes.remove(pane);
+        s.pane_door.started_from.remove(pane);
         if let Some(handle) = s.clients.handles.remove(pane) {
             let other = s
                 .workspace
@@ -465,7 +551,7 @@ impl Engine {
 
     /// The group `name` names exactly: by name (or handle under `title_and_handle`) when exactly one group goes by
     /// it, or by any pane id of it. Never by prefix or pattern.
-    fn find_session(&self, s: &State, name: &str) -> Option<usize> {
+    pub(super) fn find_session(&self, s: &State, name: &str) -> Option<usize> {
         let names = Self::sessions_settings(s).session_names;
         let called = |index: usize| -> Option<String> {
             if names == SessionNames::TitleAndHandle {
@@ -619,9 +705,15 @@ impl Engine {
             (entries, settings)
         };
         let titles = trusted || faults::pane_gets_titles();
+        let started_from = if trusted { self.0.0.lock().unwrap().pane_door.started_from.clone() } else { Default::default() };
         let mut sessions = Vec::new();
         for (id, name, tab) in entries {
+            // For the owner: the pane a session was started from, when a pane's command started it.
+            let from = started_from.get(&id).cloned();
             match name {
+                Some(name) if from.is_some() => {
+                    sessions.push(json!({"tab_id": id, "name": name, "started_from": from}));
+                }
                 Some(name) => sessions.push(json!({"tab_id": id, "name": name})),
                 None if settings.session_list == SessionList::All => {
                     let mut entry = json!({"tab_id": id, "name": null});
@@ -727,6 +819,39 @@ impl Engine {
                 let _ = self.request("close_tab", &json!({"tab_id": pane}), true);
             }
         }
+        self.apply_sizes();
+        self.0.1.workspace_signal.notify();
+        self.0.1.window_signal.notify();
+        Ok(json!({"detached": count}))
+    }
+
+    /// `session_detach` (`boltty-cli detach NAME`): every window showing the session gets it detached, the asking
+    /// client included. Replies with how many it detached.
+    pub(super) fn session_detach(&self, args: &Value) -> Result<Value, CoreError> {
+        fields(args, &["tab_id"])?;
+        let pane = string(args, "tab_id")?;
+        let count = {
+            let mut s = self.0.0.lock().unwrap();
+            if !Self::sessions_settings(&s).detach_others {
+                return Err(invalid("detached_window is \"never\""));
+            }
+            let index = Self::group_of(&s, pane)?;
+            let showing: Vec<String> = s
+                .clients
+                .showing(&s.workspace, index)
+                .into_iter()
+                .filter(|id| *id != LEGACY)
+                .map(str::to_owned)
+                .collect();
+            let focus = s.workspace.groups[index].focus.clone();
+            for id in &showing {
+                if let Some(view) = s.clients.views.get_mut(id) {
+                    view.detached.insert(focus.clone());
+                }
+            }
+            s.workspace.revision += 1;
+            showing.len()
+        };
         self.apply_sizes();
         self.0.1.workspace_signal.notify();
         self.0.1.window_signal.notify();

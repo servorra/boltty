@@ -166,7 +166,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.1.0-dev.8","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.1.0-dev.9","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -268,6 +268,11 @@ Request: `{"v":3,"id":"1","op":"session_new","name":"work","cwd":"/tmp"}` Respon
 Request: `{"v":3,"id":"1","op":"session_get","name":"work"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_list"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_detach_others","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"pane_commands_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"pane_commands_confirm","value":"verbs"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"session_access_list"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"session_access_end","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"session_detach","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_show","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_handles"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -285,12 +290,15 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | session_get | `name`: `{tab_id}` of the session with exactly that name, handle or pane id; else `not_found` "no session named NAME" |
 | session_list | The sessions in tab order, `{sessions: [{tab_id, name}]}`; with `session_list` `all` also unnamed tabs, `name` null and, for the owner only, `title`. Also v1 for programs in panes, never with titles |
 | session_detach_others | `tab_id`: every other client showing the session gets it in its `detached` list; shells and layout stay. Returns `{detached: N}`; with `detached_window` `never`, `invalid_request` |
+| session_detach | `tab_id`: every window showing the session gets it in its `detached` list, the asking client's too (`boltty-cli detach NAME`). Returns `{detached: N}`; with `detached_window` `never`, `invalid_request` |
 | session_show | `tab_id`: takes the session out of this client's `detached` list and makes it its current tab; returns the workspace |
 | session_handles | The sessions' handles by tab id, `{handles}`, as the layout file saves them |
+| pane_commands_state / pane_commands_confirm | The `pane_commands` value in force and a loosening read from the file that waits (`{effective, pending}`); confirm `{value}` is the window's yes to it |
+| session_access_list / session_access_end | The panes holding rights over their own session (`{panes}`); end `{tab_id}` takes a pane's rights back |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |
 | window_changes | Owner-only change revision; after/timeout_ms (0–30,000, default 1,000); optional tab_id waits for that tab's own generation and adds `finished: true` once its window-started shell has finished; no terminal payload |
 | snapshot | Owner-display-masked cells/cursor/images; unconfirmed prefixes remain visible; known_generation/known_images avoid retransfers; known_rows (one `boltty_core::row_hash` per held row) with known_cols, when both match the terminal's size, gets `delta: true` with empty `snapshot.cells` and `changed_rows` as `[row, cells]` pairs; block_anchors accompanies changed snapshots |
-| history | Raw retained history with offset/limit (at most 64), total and next_offset |
+| history | Raw retained history with offset/limit (at most 4096, default 64), total and next_offset |
 | scroll | Signed delta; returns display_offset |
 | input | Base64 bytes, at most 64 KiB per request; returns {} |
 | resize | rows/cols in 1–1000, product at most 250,000: this client's grid for the pane; returns the pane's `{rows, cols}` after `shared_pane_size` |
@@ -346,6 +354,24 @@ Peers that are not owner-eligible (agents, and any program in a pane) share 32 c
 closed as soon as it is accepted. Owner-eligible peers (the window, which keeps two connections per pane for its
 updates) count only against the limit in all, four per terminal `max_terminals` allows plus 64 and never fewer than
 1024, so windows can hold many tabs while agents connect. A refused connection is closed without a reply; a client sees the socket end.
+
+### Commands from inside a pane
+
+A program in a pane is never the owner. With `pane_commands` (see [configuration](config.md)) it may send these v4
+operations, tied to the pane its processes come from (a program that left its pane gets none), also while AI features
+are off:
+
+| Operation | Use |
+| --- | --- |
+| session_list | Names and ids, never titles |
+| session_rename_own | `name`, optional `current` (must name this pane's session): renames this pane's session |
+| session_new | `name`, optional `cwd`, `argv`: a session with agent access off, marked as started from this pane; 8 a minute from all panes, and never the last 8 terminals |
+| session_switch / session_detach_own | `name` / nothing: moves or detaches the window whose keyboard focus is in this pane; any other pane is refused |
+| session_access | Asks the window, on the pane's question bar, for rights over this pane's session; `{granted}` after a click, no after 60 s |
+| session_screen / session_send / session_split / session_close | With those rights, on another pane of the session (`tab_id`): its masked screen lines, base64 input up to 64 KiB, a new pane beside it (`direction` right or down), close it. Never on the asking pane itself |
+
+The rights end when the window takes them back, on Ctrl+Shift+Escape, when the pane closes or leaves the session, on a
+server restart and when `pane_commands` no longer allows them.
 
 ### Version 4: agent control, events and owner safety controls
 

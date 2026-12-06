@@ -72,7 +72,7 @@ mod project_switcher;
 mod reset_confirm;
 mod review;
 mod server_control;
-mod sessions;
+pub(crate) mod sessions;
 mod settings_window;
 mod side_drag;
 mod side_panels;
@@ -406,6 +406,8 @@ pub struct MainWindow {
     side: SideTabs,
     /// Renaming a tab: its field, its menu and the clicks that start it (tab_rename.rs).
     rename: tab_rename::State,
+    /// When the window first drew each pane question, by its id, for the card's countdown.
+    question_seen: std::cell::RefCell<HashMap<u64, Instant>>,
     /// What the last reads of the work trees found (pane_changes.rs).
     changes: pane_changes::Counts,
     /// The open font menu's families, in its order, the setting it writes and the family it shows checked.
@@ -735,6 +737,7 @@ impl MainWindow {
             config_file: setup.config_file,
             side: SideTabs::new(cx.focus_handle()),
             rename: tab_rename::State::new(cx.focus_handle()),
+            question_seen: std::cell::RefCell::new(HashMap::new()),
             changes: pane_changes::Counts::default(),
             font_families: Vec::new(),
             font_menu_key: "font_family",
@@ -1555,7 +1558,10 @@ impl MainWindow {
             Action::OpenFile => self.open_file_prompt(window, cx),
             // Ctrl+Shift+F6: the keyboard goes to the actions of the focused pane's newest block.
             Action::CycleCardFocus => {
-                if let Some(pane) = self
+                // A question from a pane's own command takes the keyboard first, on Don't allow.
+                if self.shown_question().is_some_and(|question| question.card.is_some()) {
+                    self.kit.focus_first(SCREEN, sessions::QUESTION, window, cx);
+                } else if let Some(pane) = self
                     .focused_pane(window, cx)
                     .and_then(|id| self.panes.get(&id))
                     .map(|pane| pane.0.clone())
@@ -1765,7 +1771,7 @@ impl MainWindow {
         if self.shown_question().is_none() {
             self.kit.record().landmark_absent("agent-question", 0);
         }
-        let area = area.relative().child(self.session_client_record());
+        let area = area.relative().flex_col().child(self.session_client_record()).children(self.started_from_line());
         // A session another client detached from this window is covered; its panes are not drawn here.
         if let Some(cover) = self.detached_cover(window, cx) {
             return area.child(cover).into_any_element();
@@ -1843,6 +1849,7 @@ impl MainWindow {
                     .children(self.compose_measure(id, cx))
                     // Over the pane's foot, taking no room: a note that took room would change the grid it reports.
                     .children(self.pane_size_note(id, *index, window, cx))
+                    .children(self.grant_chip(id, *index, window, cx))
                     .children(self.close_question_over_pane(id, window, cx))
                     .child(self.kit.record().landmark_with_fields("pane", *index, self.pane_size_fields(id, cx)));
                 *index += 1;
@@ -2056,6 +2063,7 @@ impl Render for MainWindow {
         self.write_changes_absent(cx);
         self.keep_keyboard(window, cx);
         self.update_window_title(window);
+        self.share_session_state();
         self.rename_field_absent();
         self.record_settings();
         self.ask_frame(window, cx);
@@ -2100,6 +2108,7 @@ impl Render for MainWindow {
             )
             .child(title_bar)
             .child(self.hairline(Axis::Rows, scale))
+            .children(self.loosen_banner(window, cx))
             .children(self.close_notice(window, cx))
             .child(body)
             .children(self.status_line(scale))

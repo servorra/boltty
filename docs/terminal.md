@@ -396,7 +396,9 @@ itself in its own process, so its pid, its shells and the programs in them, thei
 permissions and the recent events all stay. Windows reconnect by themselves. It prints `The session server runs
 VERSION. N shells kept running.` The new build first checks that it can read the old one's state; if it cannot, the
 update is refused, nothing changes, and the reason is printed. An update is refused while a coding agent runs in
-Blocks view (its connection cannot be carried): update between its turns. A server from before 2.1 cannot keep its
+Blocks view (its connection cannot be carried): update between its turns. An update forgets what was granted to
+commands run in panes: rights over a session end, an open question is dropped, and a session started by a pane
+command no longer says which pane started it. A server from before 2.1 cannot keep its
 shells; `--end-shells` then restarts it. With `keep_shells_on_upgrade` off, the command says how many shells would end
 and changes nothing unless `--end-shells` is given; tabs, names and folders come back with new shells when
 `restore_layout` is on. A crash or a reboot still ends every shell, and so do `server restart` and a restart of the
@@ -439,6 +441,42 @@ instead.
 A side tab counts the other windows that show it. Its menu has **Copy attach command** (puts `boltty-cli attach NAME`
 on the clipboard) and **Detach other clients**: the other windows cover that session with "Detached" and a **Show
 here** button, and no longer count for its size. The shells keep running.
+
+From a terminal, as the session server's owner (exit status 0 done, 1 refused or not found, 2 bad use; `--` ends the
+options, so a name may start with `-`):
+
+```text
+boltty-cli new [-d] [-s NAME] [--title TITLE] [-c DIR] [-- COMMAND...]   a new session; prints its id
+boltty-cli has NAME                                 exit 0 when the session exists (never starts a server)
+boltty-cli ls [--json]                              the sessions (never starts a server)
+boltty-cli rename OLD NEW                           rename a session
+boltty-cli kill NAME                                end every pane of a session
+boltty-cli detach NAME                              detach every window showing it
+boltty-cli send NAME [--text TEXT] [--keys KEY...]  type into its focused pane
+boltty-cli capture NAME [--history N] [--json]      its screen as the window shows it, after N lines of history
+boltty-cli wait NAME (--exit | --input) [--timeout S]   until its command ends (prints the exit code) or waits for input
+```
+
+Key names for `send --keys`: Enter, Tab, Escape, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown,
+Insert, Delete, BTab (Shift+Tab), F1 to F12, C-a to C-z, C-Space, C-\, C-] and M- with one character (Alt). `new`
+with no server starts `boltty-server`, never a window. The command checks the socket's folder and the server's user
+before it reads the owner token.
+
+Inside a Boltty pane the same commands are not the owner's: `ls`, `has`, `new -s NAME` (which also switches this
+window to it, unless `-d`), `switch NAME`, `rename OLD NEW` (this pane's session only) and `detach` (this window) work
+without asking; `boltty-cli access` asks the window, on the pane, for rights over this pane's session, and with them
+`send`, `capture` and `close` take the id of another pane of the session. A pane may not kill a session or type into
+itself. **Commands typed in a pane** (`pane_commands`) sets how much of this is allowed.
+
+A question from a pane's command is Boltty's own card under the pane's grid, naming the program and its process as the
+session server sees them, with **Don't allow** first and **Allow** (or **Allow once** for one action), and how many of its 60 seconds are left. Your keys keep going to the pane;
+Ctrl+Shift+F6 gives the card the keyboard (on **Don't allow**; Tab moves, Enter presses, Esc gives it back and leaves the
+question open). Only the window answers, and no answer in 60 s is no. A session started by a pane's command says so
+above its panes and on its side tab, and a side tab counts the other windows that show it. A pane holding rights over its
+session shows "Controls this session" with **Take back** until the rights end. When the settings file asks to let
+commands in panes do more, a line under the title bar asks first: **Keep** writes the old value back into the file,
+**Allow** applies the new one. This guards against what comes from a pane through Boltty; it is not a sandbox against a
+program that can drive your desktop.
 
 The session server saves its tabs, names and folders when **Restore layout** is on, so after a restart they come back
 with new shells, also when no window was open.

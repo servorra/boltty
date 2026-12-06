@@ -5,7 +5,7 @@ Usage: gate_sessions_p1.py [--app WINDOW] [--server SERVER] [--old-window PATH] 
 
 Every run is on private servers, sockets and HOME folders under the run's temporary folder (TMPDIR, which the gate
 environment sets to a short temporary folder), under the window-gate lock; nothing touches the user's own server or tmux. The
-window program (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) and the server program (--server,
+window program (--app, else $BOLTTY_BIN, else target/release/boltty) and the server program (--server,
 else the window program) are copied side by side first. Server-only checks run a headless server (`boltty-server
 --socket`, or `--server --socket` on a window program); window checks run windows on Xvfb through
 window-chrome/pane_gate_kit.py, a second window on the same server where a check needs two clients. A pane's program
@@ -413,7 +413,7 @@ class Headless:
 
 
 def server_arguments(app: Path) -> list[str]:
-    """What starts a server: `boltty-server` is one; a window program (boltty-gui before the split) needs --server."""
+    """What starts a server: `boltty-server` is one; a window program started as a server needs --server."""
     return [] if app.name == "boltty-server" else ["--server"]
 
 
@@ -1723,7 +1723,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument(
         "--app",
-        default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gpui"),
+        default=os.environ.get("BOLTTY_BIN") or str(REPO / "target/release/boltty"),
     )
     parser.add_argument(
         "--server",

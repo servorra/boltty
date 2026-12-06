@@ -8,6 +8,8 @@ pub mod logo;
 pub mod mcp;
 pub mod connect;
 pub mod server_command;
+pub mod sessions;
+mod sessions_pane;
 pub mod update_command;
 pub mod tui;
 

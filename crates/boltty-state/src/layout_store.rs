@@ -42,6 +42,10 @@ impl Owner for Engine {
         .map_err(|e| e.message)
     }
     fn workspace_get(&self) -> Result<Workspace, String> {
+        // The planted fault `layout-save-not-held` reads the workspace even while the server stops.
+        if boltty_core::faults::layout_save_not_held() {
+            return Ok(self.workspace_unchecked());
+        }
         serde_json::from_value(self.call("v3.workspace_get", json!({}))?).map_err(|e| e.to_string())
     }
     fn workspace_set(&self, workspace: &Workspace) -> Result<Workspace, String> {
