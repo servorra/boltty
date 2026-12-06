@@ -118,6 +118,19 @@ EXCEPTIONS: dict[str, tuple[str, list[str], int, str, str]] = {
         r"boltty-server: unknown argument: history\n",
     ),
 }
+# The settings 2.1 adds to `--print-defaults`, by name: P1 checks the 2.0 keys and values and that the other keys are
+# exactly these (each new setting's value is checked by its own feature's gate).
+ADDED_DEFAULTS = (
+    "keep_shells_on_upgrade",
+    "scrollback_lines",
+    "session_list",
+    "session_names",
+    "shared_pane_size",
+    "max_terminals",
+    "detached_window",
+    "session_menu_entries",
+)
+
 # boltty-cli --help names each of these (checked by gate_one_boltty.py).
 HELP_WORDS = (
     "--socket",

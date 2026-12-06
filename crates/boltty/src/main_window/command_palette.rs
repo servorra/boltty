@@ -52,7 +52,8 @@ fn icon_of(command: &Command) -> Icon {
         Command::NewTab => Icon::Plus,
         Command::SplitRight => Icon::SplitRight,
         Command::SplitDown => Icon::SplitDown,
-        Command::ClosePane => Icon::Close,
+        Command::ClosePane | Command::HideEditor => Icon::Close,
+        Command::ShowEditor => Icon::File,
         Command::ToggleToolsPanel | Command::ToggleSideTabs => Icon::Sidebar,
         Command::OpenSettings => Icon::Settings,
         Command::About => Icon::Agent,
@@ -197,6 +198,8 @@ impl MainWindow {
                 .map(|_| PANE_NAME.to_owned()),
             side_tabs: self.vertical(),
             post_ai: self.post_ai,
+            editor_shown: self.editor_shown(),
+            editor_hidden: self.editor_hidden(),
         };
         let mut found = entries(&context, self.palette_state.query.text());
         if self.kit.record().faults().palette_no_run() {
@@ -274,6 +277,8 @@ impl MainWindow {
             Command::ClosePane => self.act(window, cx, |this, window, cx| {
                 this.close_pane(super::close_guard::Route::Palette, window, cx)
             }),
+            Command::HideEditor => self.hide_editors(window, cx),
+            Command::ShowEditor => self.show_hidden_editors(window, cx),
             Command::ToggleToolsPanel => self.toggle_tools(cx),
             Command::ToggleSideTabs => self.toggle_side_tabs(cx),
             Command::OpenSettings => self.open_settings_from_palette(window, cx),

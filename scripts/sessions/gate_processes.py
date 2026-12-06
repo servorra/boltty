@@ -8,6 +8,7 @@ command line, working folder, program path or environment, which is how they are
 from __future__ import annotations
 
 import os
+import pwd
 import signal
 import time
 from pathlib import Path
@@ -15,8 +16,10 @@ from pathlib import Path
 
 def processes_under(folders: list[Path]) -> list[int]:
     """This user's processes (not this program or its parents) whose command line, working folder, program or
-    environment names one of `folders`."""
+    environment names one of `folders`. A process whose HOME is the user's real home is never one of them: a gate's
+    servers, panes and helpers all run with a private HOME, and the user's own session server and shells do not."""
     marks = [str(folder).encode() for folder in folders]
+    own_home = f"HOME={pwd.getpwuid(os.getuid()).pw_dir}\0".encode()
     spared = {os.getpid()}
     pid = os.getppid()
     while pid > 1:
@@ -40,6 +43,9 @@ def processes_under(folders: list[Path]) -> list[int]:
                 seen.append(os.readlink(entry / link).encode())
             except OSError:
                 pass
+        environ = seen[1]
+        if environ.startswith(own_home) or b"\0" + own_home in environ:
+            continue
         if any(mark in text for mark in marks for text in seen):
             found.append(int(entry.name))
     return found

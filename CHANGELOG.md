@@ -21,6 +21,10 @@
 - Ctrl+Shift+PageUp and PageDown move the tab, or the project whose header has the keyboard, one place. While the side
   tabs are on, a program in a pane no longer gets these two keys. The palette has Move tab up and down and Move
   project up and down.
+- Ctrl+Shift+W in an editor pane, the x at the right end of its tab bar and Hide editor in the palette hide the editor
+  pane at once and ask nothing, also with unsaved files: its tabs, unsaved edits, cursors and scroll stay. It comes
+  back as it was when a file opens, from Show editor in the palette and from a title-bar button that shows only while a
+  hidden editor waits. Closing the window or the last terminal still asks about a hidden editor's unsaved files.
 - A project's header in the side tabs takes the keyboard like a tab's row: Up from its first row reaches it, and Enter
   or Space folds it.
 - Sessions, the first part of Boltty's own replacement for tmux. Every tab is a session with a name of its own

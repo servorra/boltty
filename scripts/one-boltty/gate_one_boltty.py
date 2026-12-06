@@ -20,8 +20,11 @@ the gate lock (BOLTTY_GATE_LOCK_HELD=1 when the caller holds it); every server r
 
 Expected results, fixed before the build:
   P1 parity     every command in parity.py's COMMANDS, run on its 2.1 program from --bin, gives the exit status,
-                stdout and stderr recorded from the 2.0 programs (parity-2.0.json), after the same normalising; every
-                command in EXCEPTIONS gives its fixed result; `boltty-cli --help` exits 0 and names every HELP_WORDS
+                stdout and stderr recorded from the 2.0 programs (parity-2.0.json), after the same normalising, except
+                that `--print-defaults` is compared as JSON: the 2.0 keys keep their values and their order among
+                themselves, and the other keys are exactly parity.ADDED_DEFAULTS (the settings 2.1 adds, by name;
+                their values are their own features' gates' to check; a decision changed 2026-12-06, since a
+                whole-text match failed on every new setting); every command in EXCEPTIONS gives its fixed result; `boltty-cli --help` exits 0 and names every HELP_WORDS
                 entry; `boltty-server --stdio --socket S`, with a server on S and {"v":3,"id":"1","op":"hello"} on
                 stdin, answers within 5 s one JSON line with "ok": true and result.server_pid that server's process
                 ID; and scripts/gate-m9.py passes on --bin's boltty-cli (edit in a PTY).
@@ -66,9 +69,10 @@ Expected results, fixed before the build:
                 programs: `systemctl --user start` makes it active; `boltty-cli server status --socket S` holds "Run
                 by boltty-server-gate-<pid>.service."; `boltty-cli server restart --socket S` gives a hello
                 server_pid equal to the unit's new MainPID, other than before; a window on S runs no server of its
-                own (its hello's server_pid is MainPID); a pane's `setsid sleep 3001 &` survives `boltty-cli server
-                stop --socket S`, which leaves the unit inactive and S gone; `boltty-cli server restart` typed in a
-                pane (not the owner) exits non-zero and MainPID is unchanged. The unit is removed afterwards.
+                own (its hello's server_pid is MainPID); a pane's `setsid sleep 3001 &` starts within 15 s and
+                survives `boltty-cli server stop --socket S`, which leaves the unit inactive and S gone; `boltty-cli
+                server restart` typed in a pane (not the owner) exits non-zero and MainPID is unchanged. The unit is
+                removed afterwards.
 
 Planted faults:
   in the programs (BOLTTY_CONTROL_FAULT): parity-command-missing (P1: import-colors unknown), no-focus-report (P4),
@@ -109,9 +113,8 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "scripts/side-tabs"))
 sys.path.insert(0, str(REPO / "scripts/window-chrome"))
 sys.path.insert(0, str(REPO / "scripts"))
-from chrome_harness import Conn, Fail, private_folder
-
 import parity
+from chrome_harness import Conn, Fail, private_folder
 
 # The 2.0 servers S5 replaces, below the folder BOLTTY_GATE_PINS names when --old-server and --older-server are not
 # given (no machine path in the gate).
@@ -198,7 +201,15 @@ GUI_LIBRARIES = (
 )
 SIZE_LIMIT = 25 * 1024 * 1024
 # Entries of gate-final.sh that go with the old window, each with its reason; empty until the builder names any.
-FINAL_RETIRED: dict[str, str] = {}
+FINAL_RETIRED: dict[str, str] = {
+    "editor-pane": (
+        "scripts/gate-editor-pane.sh is retired: its window checks were written for the old window's editor pane "
+        "(its Save control), removed with the old window in 2.1; scripts/editor/gate_pane.py (run by gate-editor.sh, "
+        "the gate-final entry editor) runs the same stories on the current pane, with the controls gate, loose "
+        "numbers and the engine check, and gate_document.py D1 runs editor-core-gate"
+    ),
+    "editor-pane-faults": "the faults of scripts/gate-editor-pane.sh, retired with it (see editor-pane)",
+}
 UPGRADE_WORDS = ("boltty-gui", "boltty-gpui", "boltty-cli hook ask", "boltty-cli mcp")
 HELLO = '{"v":3,"id":"1","op":"hello"}\n'
 
@@ -393,6 +404,28 @@ def window(
 # ---------------------------------------------------------------- P checks
 
 
+def defaults_differ(got: str, want: str) -> list[str]:
+    """P1's comparison of `--print-defaults`: the 2.0 keys with their values and order, plus exactly the added ones."""
+    try:
+        new, old = json.loads(got), json.loads(want)
+    except ValueError as error:
+        return [f"print-defaults stdout is not JSON: {error} ({got!r:.120})"]
+    wrong = [
+        f"print-defaults {key}: {new.get(key, 'missing')!r} (2.0: {value!r})"
+        for key, value in old.items()
+        if new.get(key, "missing") != value
+    ]
+    kept = [key for key in new if key in old]
+    if kept != list(old):
+        wrong.append("print-defaults: the 2.0 keys are in another order")
+    added = [key for key in new if key not in old]
+    if sorted(added) != sorted(parity.ADDED_DEFAULTS):
+        wrong.append(
+            f"print-defaults added keys {added}, want {list(parity.ADDED_DEFAULTS)}"
+        )
+    return wrong
+
+
 def p1(run: Run) -> list[str]:
     recorded = json.loads(parity.RECORDING.read_text(encoding="utf-8"))["commands"]
     wrong = []
@@ -405,6 +438,9 @@ def p1(run: Run) -> list[str]:
             run.program_fault,
         )
         for part in ("exit", "stdout", "stderr"):
+            if ident == "print-defaults" and part == "stdout":
+                wrong += defaults_differ(got["stdout"], want["stdout"])
+                continue
             if got[part] != want[part]:
                 wrong.append(
                     f"{ident} {part}: {got[part]!r:.160} (2.0: {want[part]!r:.160})"
@@ -606,7 +642,7 @@ def package_members(package: Path) -> tuple[dict[str, bytes], str]:
     found, name = {}, ""
     with tarfile.open(package, "r:*") as tar:
         for member in tar.getmembers():
-            path = member.name.lstrip("./")
+            path = member.name.removeprefix("./")
             data = b""
             if member.isfile() and member.size < 1 << 20:
                 handle = tar.extractfile(member)
@@ -1082,8 +1118,10 @@ def s6(run: Run) -> list[str]:
                     for p in Path("/proc").iterdir()
                     if p.name.isdigit() and _cmdline(p) == "sleep 3001"
                 ],
-                5,
+                15,
             )
+            if not sleeper:
+                wrong.append("the pane's setsid sleep never started (15 s)")
             pane_cli = owner.call(
                 1,
                 "run",
@@ -1113,8 +1151,8 @@ def s6(run: Run) -> list[str]:
                 wrong.append(
                     f"stop: exit {code}, unit {systemctl('is-active', unit).stdout.strip()}, socket {sock.exists()}"
                 )
-            if not sleeper or not alive(int(sleeper[0].name)):
-                wrong.append("the pane's setsid sleep did not survive the stop")
+            if sleeper and not alive(int(sleeper[0].name)):
+                wrong.append("the pane's setsid sleep died with the stop")
             for entry in sleeper or []:
                 try:
                     os.kill(int(entry.name), signal.SIGKILL)

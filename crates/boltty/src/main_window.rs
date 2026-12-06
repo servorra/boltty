@@ -1543,7 +1543,7 @@ impl MainWindow {
             // A held key repeating is one press: it must not close pane after pane.
             Action::ClosePane if repeating && !self.kit.record().faults().repeat_closes() => {}
             Action::ClosePane => {
-                if !self.close_focused_editor(window, cx) {
+                if !self.hide_focused_editor(window, cx) {
                     self.act(window, cx, |this, window, cx| {
                         this.close_pane(close_guard::Route::Key, window, cx)
                     });
@@ -1662,6 +1662,7 @@ impl MainWindow {
             return bar
                 .child(div().flex_1())
                 .child(self.search_box(window, cx))
+                .children(self.show_editor_button(window, cx))
                 .children(self.help_button(window, cx))
                 .child(self.settings_button(window, cx))
                 .children(right_toggles)
@@ -1751,6 +1752,7 @@ impl MainWindow {
             .child(self.plus_arrow(worktree_tabs::ARROW_ID, window, cx))
             .child(div().flex_1())
             .child(self.search_box(window, cx))
+            .children(self.show_editor_button(window, cx))
             .children(self.help_button(window, cx))
             .child(self.settings_button(window, cx))
             .children(right_toggles)

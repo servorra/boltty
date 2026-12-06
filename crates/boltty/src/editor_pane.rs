@@ -9,7 +9,8 @@
 //! - the editor bar, 28 high: line and column, indentation, encoding, line endings and the language.
 //!
 //! Only the lines on screen are laid out. Control characters in a file are drawn as visible symbols, never
-//! interpreted. Closing with unsaved changes is refused, as before ("save or undo before closing"); nothing is lost.
+//! interpreted. Ctrl+Shift+W, the tab bar's × and the palette hide the pane and keep every tab and unsaved edit;
+//! nothing is lost.
 
 use std::{
     cell::Cell as Shared,
@@ -60,6 +61,8 @@ const FIND_IDS: u32 = 22_000;
 const GOTO_IDS: u32 = 23_000;
 /// The close question's three buttons, per slot: 10 ids each.
 const ASK_IDS: u32 = 25_000;
+/// The x that hides the pane, per slot: 10 ids each, past the close question's buttons (which use 3 of theirs).
+const HIDE_ID: u32 = ASK_IDS + 5;
 const GOTO_GROUP: crate::controls::Group = crate::controls::Group::vertical("editor-goto");
 const FIND_GROUP: crate::controls::Group = crate::controls::Group::vertical("editor-find");
 /// Matches shaded on screen and marked in the marks column are looked for only in files up to this size.
@@ -75,8 +78,10 @@ const TAB_SIZE: usize = 4;
 
 /// What an editor pane tells the window.
 pub enum EditorEvent {
-    /// The pane may close: it has no unsaved changes (or Close was forced by a planted fault).
+    /// The pane's last tab closed, so the pane goes.
     Closed,
+    /// The x at the right end of the tab strip: the pane hides, keeping every tab and unsaved edit.
+    Hide,
     /// Every hunk of an agent's edit under review is decided; `accepted` when all were accepted.
     ReviewDecided { edit: String, accepted: bool },
     /// Settings should open (a language server's "Settings > Editor").
@@ -470,7 +475,7 @@ pub struct EditorView {
     slot: u32,
     focus: FocusHandle,
     layout: Rc<Shared<Layout>>,
-    /// The last failure (a save that could not write, a refused close), shown in the notice line until the next key.
+    /// The last failure (a save that could not write), shown in the notice line until the next key.
     notice: Option<String>,
     /// Whether the marker has shown since the pane opened; only the `marker-stays` fault reads it.
     marker_shown: bool,
@@ -613,7 +618,12 @@ impl EditorView {
     fn drop_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         self.asking_close = None;
         if self.tabs.len() == 1 {
-            cx.emit(EditorEvent::Closed);
+            // The planted fault `last-tab-hides` hides the pane instead of closing it.
+            cx.emit(if self.faults.last_tab_hides() {
+                EditorEvent::Hide
+            } else {
+                EditorEvent::Closed
+            });
             return;
         }
         self.tabs.remove(index);
@@ -651,6 +661,50 @@ impl EditorView {
         };
         cx.emit(EditorEvent::CloseAnswered(result));
         cx.notify();
+    }
+
+    /// The window is about to hide the pane. False when it must not: the planted fault `hide-asks` asks the old close
+    /// question for the first unsaved file instead, and `hide-drops-dirty` reads every unsaved file from the disk
+    /// again.
+    pub fn hiding(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.faults.hide_asks()
+            && let Some((index, _)) = self.unsaved(false).into_iter().next()
+        {
+            self.ask_close_of(index, cx);
+            return false;
+        }
+        if self.faults.hide_drops_dirty() {
+            let options = boltty_edit::Open {
+                non_utf8: self.lsp_hub.borrow().non_utf8(),
+            };
+            for tab in &mut self.tabs {
+                if tab.editor.dirty() {
+                    let _ = tab.editor.reload(&tab.path, options);
+                }
+            }
+        }
+        true
+    }
+
+    /// The pane was shown again after a hide. Nothing changes: the tabs, their order, the active one, the unsaved
+    /// edits, the cursors and the scroll are as they were (the planted faults `show-loses-active` and
+    /// `show-loses-place` reset the active tab, or every cursor and scroll).
+    pub fn shown_again(&mut self, cx: &mut Context<Self>) {
+        if self.faults.show_loses_active() {
+            self.active = 0;
+        }
+        if self.faults.show_loses_place() {
+            for tab in &mut self.tabs {
+                tab.top = 0;
+                tab.editor.go_to(1, 1);
+            }
+        }
+        cx.notify();
+    }
+
+    /// How many tabs the pane has and how many of them hold unsaved changes, for the title bar's Show editor button.
+    pub fn counts(&self) -> (usize, usize) {
+        (self.tabs.len(), self.unsaved(false).len())
     }
 
     /// The tabs the window must not lose, as (tab index, file name) in tab order: the ones with unsaved changes, or
@@ -775,22 +829,12 @@ impl EditorView {
         }
     }
 
-    /// Closes the pane unless a file in it has unsaved changes, which are kept and named instead.
     /// Makes tab `index` the one shown.
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.tabs.len() && index != self.active {
             self.active = index;
             cx.notify();
         }
-    }
-
-    pub fn request_close(&mut self, cx: &mut Context<Self>) {
-        if self.tabs.iter().any(|tab| tab.editor.dirty()) && !self.faults.close_drops_pending() {
-            self.notice = Some("Unsaved file: save or undo before closing".into());
-            cx.notify();
-            return;
-        }
-        cx.emit(EditorEvent::Closed);
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -1521,7 +1565,7 @@ impl EditorView {
         )
     }
 
-    /// The tab strip: one tab per open file, then nothing at the right in this step.
+    /// The tab strip: one tab per open file, then the x that hides the pane at the right end.
     fn tab_strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let record = self.kit.record();
         let mut strip = div()
@@ -1631,7 +1675,23 @@ impl EditorView {
             record.landmark_absent("editor-tab", self.slot * 100 + index);
         }
         self.tabs_drawn.set(count);
+        let hider = cx.entity();
+        let hide = Control::new(Kind::IconButton, HIDE_ID + self.slot * 10, "Hide editor")
+            .icon(Icon::Close)
+            .tooltip("Hide editor")
+            .on_click(move |_, cx| {
+                hider.update(cx, |this, cx| {
+                    // The planted fault `hide-x-closes` closes the pane and its tabs instead.
+                    cx.emit(if this.faults.hide_x_closes() {
+                        EditorEvent::Closed
+                    } else {
+                        EditorEvent::Hide
+                    });
+                });
+            });
         strip
+            .child(div().flex_1())
+            .child(self.kit.build(SCREEN, hide, window, cx))
             .child(edge(
                 Edge::Bottom,
                 t::hairline(window.scale_factor()),
@@ -1641,7 +1701,7 @@ impl EditorView {
             .into_any_element()
     }
 
-    /// The one-line notice under the tabs: a failed save or a refused close, or the file's state.
+    /// The one-line notice under the tabs: a failed save, or the file's state.
     fn notice_line(&self, window: &Window) -> Option<AnyElement> {
         let record = self.kit.record();
         let Some(text) = self.notice.clone() else {

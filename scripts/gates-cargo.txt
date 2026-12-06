@@ -40,7 +40,6 @@ scripts/gate-t2-terminal.sh # builds boltty unless BOLTTY_BIN is set
 scripts/gate-t2-terminal.py # cargo test -p boltty-render
 scripts/gate-terminal-cwd.sh # builds boltty-cwd-gate
 scripts/gate-rc.sh # builds every workspace binary
-scripts/gate-editor-pane.sh # builds editor-core-gate
 scripts/gate-terminal-pane.sh # builds boltty (release) and boltty-agent-gate
 scripts/gate-window-chrome.sh # builds boltty-agent-gate (release)
 scripts/gate-s1-side-tabs.sh # builds boltty and boltty (release)

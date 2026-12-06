@@ -19,6 +19,10 @@ pub enum Command {
     SplitRight,
     SplitDown,
     ClosePane,
+    /// Hide the editor pane (its tabs and unsaved edits stay).
+    HideEditor,
+    /// Bring back the hidden editor pane, as it was.
+    ShowEditor,
     ToggleToolsPanel,
     /// Switch between top tabs and side tabs, and save the choice (`tab_style`).
     ToggleSideTabs,
@@ -70,6 +74,10 @@ pub struct Context {
     pub side_tabs: bool,
     /// Post-AI mode: the agent commands are not offered, as Settings' Keys page leaves out their shortcuts.
     pub post_ai: bool,
+    /// Whether an editor pane is shown in the active tab: Hide editor is offered only then.
+    pub editor_shown: bool,
+    /// Whether an editor pane of the active tab is hidden: Show editor is offered only then.
+    pub editor_hidden: bool,
 }
 
 /// Every other action that has a shortcut, so the palette offers all of them: its name, as Settings' Keys page
@@ -148,6 +156,18 @@ fn commands(context: &Context) -> Vec<Entry> {
             command: Command::About,
         },
     ];
+    // The editor pane's own pair: Ctrl+Shift+W hides it while it has the keyboard, and the palette brings it back.
+    let mut at = 4;
+    if context.editor_shown {
+        out.insert(at, entry("Hide editor", Action::ClosePane, Command::HideEditor));
+        at += 1;
+    }
+    if context.editor_hidden {
+        out.insert(
+            at,
+            Entry { label: "Show editor".to_owned(), keys: None, command: Command::ShowEditor },
+        );
+    }
     // Starting an agent in a new worktree is an agent command: none with AI features off.
     if !context.post_ai {
         out.insert(
@@ -315,7 +335,33 @@ mod tests {
             pane: Some("boltty \u{b7} pane 1".into()),
             side_tabs: false,
             post_ai: false,
+            ..Context::default()
         }
+    }
+
+    #[test]
+    fn the_editor_commands_are_offered_only_when_they_can_act() {
+        // No pane had the keyboard, so no "Run it in the pane" row follows the matches.
+        let mut context = Context {
+            pane: None,
+            ..two_tabs()
+        };
+        let plain = labels(&context, "editor");
+        assert!(plain.is_empty(), "{plain:?}");
+        context.editor_shown = true;
+        assert_eq!(labels(&context, "editor"), ["Hide editor"]);
+        context.editor_hidden = true;
+        assert_eq!(labels(&context, "editor"), ["Hide editor", "Show editor"]);
+        context.editor_shown = false;
+        assert_eq!(labels(&context, "editor"), ["Show editor"]);
+        // They sit right after Close pane, and Hide editor names the key that hides an editor pane.
+        context.editor_shown = true;
+        let all = entries(&context, "");
+        let place = all.iter().position(|entry| entry.label == "Close pane").unwrap();
+        assert_eq!(all[place + 1].label, "Hide editor");
+        assert_eq!(all[place + 1].keys.as_deref(), Some("Ctrl+Shift+W"));
+        assert_eq!(all[place + 2].label, "Show editor");
+        assert_eq!(all[place + 2].keys, None);
     }
 
     // Every expected list below was worked out by hand from the rule in this file's comment and the command list.

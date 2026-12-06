@@ -95,7 +95,7 @@ FAULTS=(
   "scripts/editor/gate_lsp.py:lsp-tokio:L12"
   "scripts/editor/gate_pane.py:save-not-written:W1"
   "scripts/editor/gate_pane.py:marker-stays:W1"
-  "scripts/editor/gate_pane.py:close-drops-pending:W1"
+  "scripts/editor/gate_pane.py:hide-drops-dirty:W1"
   "scripts/editor/gate_pane.py:gutter-short:W2"
   "scripts/editor/gate_pane.py:editor-full-relayout:W3"
   "scripts/editor/gate_pane.py:escapes-raw:W4"

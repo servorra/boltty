@@ -341,11 +341,22 @@ of the list as it is now (Ctrl+Tab goes by recent use, so moving changes nothing
 and reattaching, and a server restart while Restore layout is on. A new tab joins the end of its project, and a new
 project the end of the list, above Other.
 
+## Hiding the editor
+
+`Ctrl+Shift+W` with an editor pane focused, the x at the right end of the editor's tab bar (tooltip "Hide editor") and
+**Hide editor** in the command palette hide the editor pane at once and ask nothing, also with unsaved files. The
+terminal beside it takes the room and the keyboard. Nothing is lost: the pane keeps its tabs, their order, the active
+tab, every unsaved edit, the cursors and the scroll. It comes back as it was when any file opens beside that
+terminal (the Files tree, Open file, a `path:line` in the terminal, a changed file in the Changes tool), from **Show
+editor** in the palette, and from a **Show editor** button in the title bar that is drawn only while a hidden editor
+waits in the shown tab. `Ctrl+W` still closes one tab, and closing the last tab closes the pane for good. The close
+guard below still counts a hidden editor's unsaved files; its `Show` brings the editor back with its question.
+
 ## Closing
 
 Closing a pane, a tab or the window never loses unsaved work, and asks first when something running would end.
 
-**Unsaved editor files** stop a close of the last terminal or of the window, by every route: `Ctrl+Shift+W`, the
+**Unsaved editor files** (a hidden editor's too) stop a close of the last terminal or of the window, by every route: `Ctrl+Shift+W`, the
 pane's menu, the palette, the x on a tab in the title bar or the side tabs, `exit` or `Ctrl+D`, or the window
 manager's own close. The window stays, a notice under the title bar names the files (`Show` brings the editor's own
 question), and each file's Save / Don't save / Cancel answers it, one at a time; nothing discards them all. When

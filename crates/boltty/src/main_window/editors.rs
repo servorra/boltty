@@ -17,10 +17,12 @@ use gpui::{
     Window, div, px,
 };
 
-use super::MainWindow;
+use super::{MainWindow, SCREEN};
 use crate::{
+    controls::{Control, Kind},
     editor_pane::{EditorEvent, EditorSetup, EditorView, SharedLsp},
     grid_element::colour,
+    icons::Icon,
     palette::Palette,
     window_theme::window_theme,
 };
@@ -35,6 +37,9 @@ struct Attached {
     /// The pane's slot, the index of its landmarks.
     slot: u32,
     view: Entity<EditorView>,
+    /// Hidden by the user: not drawn and without the keyboard, but every tab, unsaved edit, cursor and scroll is
+    /// kept, and the close guard still counts its files. It comes back when a file opens beside its pane or by Show.
+    hidden: bool,
     _closed: Subscription,
 }
 
@@ -55,6 +60,9 @@ pub(super) struct Editors {
     /// editor pane first needs it.
     palette: Option<Palette>,
 }
+
+/// The title bar's Show editor button: it exists only while a hidden editor pane waits in the active tab.
+const SHOW_EDITOR_BUTTON_ID: u32 = 27_120;
 
 /// How a file is opened: as a preview tab, at a place, read-only for being outside the project.
 #[derive(Clone, Copy, Default)]
@@ -270,6 +278,10 @@ impl MainWindow {
             .find(|attached| attached.beside == beside)
             .map(|attached| attached.view.clone());
         if let Some(view) = existing {
+            // The planted fault `open-stays-hidden` adds the tab but leaves the pane hidden.
+            if !self.kit.record().faults().open_stays_hidden() {
+                self.show_view(&view, cx);
+            }
             view.update(cx, |view, cx| {
                 view.add_tab(Path::new(path).to_path_buf(), editor, opening.preview, cx);
                 opening.apply(view, cx);
@@ -301,6 +313,7 @@ impl MainWindow {
         view.update(cx, |view, cx| opening.apply(view, cx));
         let closed = cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
             EditorEvent::Closed => this.drop_editor(view, window, cx),
+            EditorEvent::Hide => this.hide_editor(view, window, cx),
             EditorEvent::ReviewDecided { edit, accepted } => {
                 this.review_decided(edit, *accepted, cx);
                 // Answering the agent may move the keyboard to its pane; the review goes on in the editor.
@@ -316,6 +329,7 @@ impl MainWindow {
             beside,
             slot,
             view,
+            hidden: false,
             _closed: closed,
         });
         self.notice = None;
@@ -374,7 +388,7 @@ impl MainWindow {
             .collect()
     }
 
-    /// Marks absent the landmarks of every editor pane this frame does not draw: closed since the last frame, or
+    /// Marks absent the landmarks of every editor pane this frame does not draw: closed since the last frame, hidden, or
     /// beside a terminal pane outside the active tab (an editor belongs to the pane it sits beside, and with grouping
     /// per project to that pane's tab and project). It runs while the window draws, before the
     /// panes: the record keeps what the frame being drawn writes, and a drawn pane writes its own over it.
@@ -390,7 +404,7 @@ impl MainWindow {
             .map(|group| group.layout.leaves())
             .unwrap_or_default();
         for attached in &self.editors.attached {
-            if !leaves.contains(&attached.beside) {
+            if attached.hidden || !leaves.contains(&attached.beside) {
                 let (slot, tabs) = attached.view.read(cx).slot_and_tabs();
                 crate::editor_pane::forget_landmarks(record, slot, tabs);
             }
@@ -422,24 +436,201 @@ impl MainWindow {
             .any(|attached| attached.view.read(cx).find_focused(window))
     }
 
-    /// Ctrl+Shift+W in an editor pane: it closes, or says why it does not. False when no editor pane has the keyboard.
-    pub(super) fn close_focused_editor(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+    /// Ctrl+Shift+W in an editor pane: the pane hides at once, asking nothing. False when no editor pane has the
+    /// keyboard.
+    pub(super) fn hide_focused_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(view) = self
             .editors
             .attached
             .iter()
+            .filter(|attached| !attached.hidden)
             .map(|attached| attached.view.clone())
             // Focus may sit on one of the pane's own controls (its tab, the find widget), still inside it.
             .find(|view| view.read(cx).focus_handle().contains_focused(window, cx))
         else {
             return false;
         };
-        view.update(cx, EditorView::request_close);
+        self.hide_editor(&view, window, cx);
         true
     }
 
-    /// Shows the tab that draws editor pane `view`, which sits beside a terminal pane of some tab.
-    pub(super) fn reveal_editor(&mut self, view: &Entity<EditorView>) {
+    /// Hide editor from the palette: the editor pane that has the keyboard, else every shown one of the active tab.
+    pub(super) fn hide_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.kit.record().faults().palette_hide_closes() && self.hide_focused_editor(window, cx) {
+            return;
+        }
+        let views: Vec<Entity<EditorView>> = self
+            .editors
+            .attached
+            .iter()
+            .filter(|attached| !attached.hidden && self.in_active_tab(&attached.beside))
+            .map(|attached| attached.view.clone())
+            .collect();
+        for view in views {
+            // The planted fault `palette-hide-closes` closes the pane and its tabs instead.
+            if self.kit.record().faults().palette_hide_closes() {
+                self.drop_editor(&view, window, cx);
+            } else {
+                self.hide_editor(&view, window, cx);
+            }
+        }
+    }
+
+    /// Hides editor pane `view` and gives the keyboard to the terminal pane it sits beside. The pane keeps its tabs,
+    /// their order, the active one, every unsaved edit, the cursors and the scroll.
+    fn hide_editor(&mut self, view: &Entity<EditorView>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(attached) = self
+            .editors
+            .attached
+            .iter_mut()
+            .find(|attached| &attached.view == view)
+        else {
+            return;
+        };
+        if attached.hidden {
+            return;
+        }
+        let beside = attached.beside.clone();
+        if !view.update(cx, |view, cx| view.hiding(cx)) {
+            return;
+        }
+        if let Some(attached) = self
+            .editors
+            .attached
+            .iter_mut()
+            .find(|attached| &attached.view == view)
+        {
+            attached.hidden = true;
+        }
+        if let Some(pane) = self.panes.get(&beside) {
+            window.focus(&pane.0.read(cx).focus_handle().clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether an editor pane is shown beside a pane of the active tab, so Hide editor has something to hide.
+    pub(super) fn editor_shown(&self) -> bool {
+        self.editors
+            .attached
+            .iter()
+            .any(|attached| !attached.hidden && self.in_active_tab(&attached.beside))
+    }
+
+    /// Whether a hidden editor pane sits beside a pane of the active tab, so Show editor has something to show.
+    pub(super) fn editor_hidden(&self) -> bool {
+        self.editors
+            .attached
+            .iter()
+            .any(|attached| attached.hidden && self.in_active_tab(&attached.beside))
+    }
+
+    fn in_active_tab(&self, pane: &str) -> bool {
+        self.workspace
+            .groups
+            .get(self.workspace.active)
+            .is_some_and(|group| group.layout.contains(pane))
+    }
+
+    /// Show editor (the palette, the title bar's button): the hidden editor panes of the active tab come back as they
+    /// were, and the one beside the focused pane (else the first) takes the keyboard.
+    pub(super) fn show_hidden_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.focused_pane(window, cx);
+        let mut keyboard = None;
+        for index in 0..self.editors.attached.len() {
+            let beside = self.editors.attached[index].beside.clone();
+            if !self.editors.attached[index].hidden || !self.in_active_tab(&beside) {
+                continue;
+            }
+            self.editors.attached[index].hidden = false;
+            let view = self.editors.attached[index].view.clone();
+            view.update(cx, |view, cx| view.shown_again(cx));
+            if keyboard.is_none() || focused.as_deref() == Some(beside.as_str()) {
+                keyboard = Some(self.editors.attached[index].view.clone());
+            }
+        }
+        if let Some(view) = keyboard {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// The title bar's button that brings a hidden editor pane back; none while no editor is hidden.
+    pub(super) fn show_editor_button(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let record = self.kit.record();
+        let (files, unsaved) = self.hidden_counts(cx);
+        let hidden = self.editor_hidden();
+        // The planted fault `show-button-always` draws the button with no hidden editor.
+        if !hidden && !record.faults().show_button_always() {
+            record.landmark_absent("editor-hidden", 0);
+            return None;
+        }
+        let this = cx.entity();
+        let button = Control::new(Kind::IconButton, SHOW_EDITOR_BUTTON_ID, "Show editor")
+            .icon(Icon::File)
+            .tooltip("Show editor")
+            .on_click(move |window, cx| {
+                this.update(cx, |this, cx| this.show_hidden_editors(window, cx));
+            });
+        let mut fields = serde_json::Map::new();
+        fields.insert("files".into(), serde_json::json!(files));
+        fields.insert("unsaved".into(), serde_json::json!(unsaved));
+        let mark = if hidden {
+            record.landmark_with_fields("editor-hidden", 0, fields)
+        } else {
+            record.landmark_absent("editor-hidden", 0);
+            div().into_any_element()
+        };
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .child(self.kit.build(SCREEN, button, window, cx))
+                .child(mark)
+                .into_any_element(),
+        )
+    }
+
+    /// How many tabs the hidden editor panes of the active tab hold, and how many of them are unsaved.
+    fn hidden_counts(&self, cx: &gpui::App) -> (usize, usize) {
+        self.editors
+            .attached
+            .iter()
+            .filter(|attached| attached.hidden && self.in_active_tab(&attached.beside))
+            .map(|attached| attached.view.read(cx).counts())
+            .fold((0, 0), |(a, b), (files, unsaved)| (a + files, b + unsaved))
+    }
+
+    /// Whether editor pane `view` is hidden.
+    pub(super) fn is_hidden(&self, view: &Entity<EditorView>) -> bool {
+        self.editors
+            .attached
+            .iter()
+            .any(|attached| &attached.view == view && attached.hidden)
+    }
+
+    /// Makes editor pane `view` shown again, if it was hidden.
+    fn show_view(&mut self, view: &Entity<EditorView>, cx: &mut Context<Self>) {
+        if let Some(attached) = self
+            .editors
+            .attached
+            .iter_mut()
+            .find(|attached| &attached.view == view)
+            && attached.hidden
+        {
+            attached.hidden = false;
+            view.update(cx, |view, cx| view.shown_again(cx));
+        }
+    }
+
+    /// Shows the tab that draws editor pane `view`, which sits beside a terminal pane of some tab, and the pane itself
+    /// when it was hidden.
+    pub(super) fn reveal_editor(&mut self, view: &Entity<EditorView>, cx: &mut Context<Self>) {
+        self.show_view(view, cx);
         let Some(beside) = self
             .editors
             .attached
@@ -496,7 +687,7 @@ impl MainWindow {
             .editors
             .attached
             .iter()
-            .filter(|attached| attached.beside == id)
+            .filter(|attached| attached.beside == id && !attached.hidden)
             .map(|attached| {
                 div()
                     .flex()

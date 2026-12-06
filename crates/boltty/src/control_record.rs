@@ -122,6 +122,16 @@ pub enum Faults {
     MarkerStays,
     SyntaxOffByOne,
     CloseDropsPending,
+    HideAsks,
+    HideXCloses,
+    PaletteHideCloses,
+    ShowLosesActive,
+    HideDropsDirty,
+    ShowLosesPlace,
+    OpenStaysHidden,
+    ShowButtonAlways,
+    GuardSkipsHidden,
+    LastTabHides,
     RunningCloses,
     ShadeCoversAll,
     JobsIgnored,
@@ -754,6 +764,16 @@ impl Faults {
             "marker-stays" => Self::MarkerStays,
             "syntax-off-by-one" => Self::SyntaxOffByOne,
             "close-drops-pending" => Self::CloseDropsPending,
+            "hide-asks" => Self::HideAsks,
+            "hide-x-closes" => Self::HideXCloses,
+            "palette-hide-closes" => Self::PaletteHideCloses,
+            "show-loses-active" => Self::ShowLosesActive,
+            "hide-drops-dirty" => Self::HideDropsDirty,
+            "show-loses-place" => Self::ShowLosesPlace,
+            "open-stays-hidden" => Self::OpenStaysHidden,
+            "show-button-always" => Self::ShowButtonAlways,
+            "guard-skips-hidden" => Self::GuardSkipsHidden,
+            "last-tab-hides" => Self::LastTabHides,
             "running-closes" => Self::RunningCloses,
             "shade-covers-all" => Self::ShadeCoversAll,
             "jobs-ignored" => Self::JobsIgnored,
@@ -1550,6 +1570,56 @@ impl Faults {
 
     pub fn close_drops_pending(self) -> bool {
         self == Self::CloseDropsPending
+    }
+
+    /// The planted fault `hide-asks`: hiding the editor asks the old close question for its first unsaved file and the pane stays.
+    pub fn hide_asks(self) -> bool {
+        self == Self::HideAsks
+    }
+
+    /// The planted fault `hide-x-closes`: the x at the right end of the tab strip closes the pane and its tabs instead of hiding it.
+    pub fn hide_x_closes(self) -> bool {
+        self == Self::HideXCloses
+    }
+
+    /// The planted fault `palette-hide-closes`: the palette's Hide editor closes the pane instead of hiding it.
+    pub fn palette_hide_closes(self) -> bool {
+        self == Self::PaletteHideCloses
+    }
+
+    /// The planted fault `show-loses-active`: showing a hidden editor makes its first tab the active one.
+    pub fn show_loses_active(self) -> bool {
+        self == Self::ShowLosesActive
+    }
+
+    /// The planted fault `hide-drops-dirty`: hiding the editor throws away its unsaved edits.
+    pub fn hide_drops_dirty(self) -> bool {
+        self == Self::HideDropsDirty
+    }
+
+    /// The planted fault `show-loses-place`: showing a hidden editor puts every cursor and scroll back to the start.
+    pub fn show_loses_place(self) -> bool {
+        self == Self::ShowLosesPlace
+    }
+
+    /// The planted fault `open-stays-hidden`: a file opened beside a hidden editor is added to it, and the pane stays hidden.
+    pub fn open_stays_hidden(self) -> bool {
+        self == Self::OpenStaysHidden
+    }
+
+    /// The planted fault `show-button-always`: the title bar's Show editor button is drawn with no hidden editor.
+    pub fn show_button_always(self) -> bool {
+        self == Self::ShowButtonAlways
+    }
+
+    /// The planted fault `guard-skips-hidden`: the close guard ignores the unsaved files of hidden editors.
+    pub fn guard_skips_hidden(self) -> bool {
+        self == Self::GuardSkipsHidden
+    }
+
+    /// The planted fault `last-tab-hides`: closing an editor's last tab hides the pane instead of closing it.
+    pub fn last_tab_hides(self) -> bool {
+        self == Self::LastTabHides
     }
 
     /// A close that never asks, whatever runs in the pane.

@@ -86,8 +86,6 @@ STEPS=(
     "floating-faults|suite|scripts/gate-floating.sh --faults|30"
     "settings|suite|scripts/gate-settings.sh|20"
     "settings-faults|suite|scripts/gate-settings.sh --faults|~15"
-    "editor-pane|suite|scripts/gate-editor-pane.sh|~15"
-    "editor-pane-faults|suite|scripts/gate-editor-pane.sh --faults|~20"
     "terminal-pane|suite|scripts/gate-terminal-pane.sh|~30"
     "terminal-pane-faults|suite|scripts/gate-terminal-pane.sh --faults|~45"
     "q3-syntax|locked|env BOLTTY_BIN=$BOLTTY_BIN scripts/gate-q3-syntax.sh --faults|~40"

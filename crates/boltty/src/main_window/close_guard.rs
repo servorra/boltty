@@ -65,8 +65,11 @@ impl MainWindow {
     /// `saved-still-asks` counts every open file).
     fn unsaved_files(&self, cx: &App) -> Vec<Unsaved> {
         let all = self.kit.record().faults().saved_still_asks();
+        // The planted fault `guard-skips-hidden` leaves a hidden editor's files out.
+        let skip_hidden = self.kit.record().faults().guard_skips_hidden();
         self.editor_views()
             .into_iter()
+            .filter(|view| !(skip_hidden && self.is_hidden(view)))
             .flat_map(|view| {
                 let tabs = view.read(cx).unsaved(all);
                 tabs.into_iter().map(move |(tab, name)| Unsaved {
@@ -191,7 +194,7 @@ impl MainWindow {
         let Some(file) = self.unsaved_files(cx).into_iter().next() else {
             return;
         };
-        self.reveal_editor(&file.view);
+        self.reveal_editor(&file.view, cx);
         file.view
             .update(cx, |view, cx| view.ask_close_of(file.tab, cx));
         let focus = file.view.read(cx).focus_handle().clone();

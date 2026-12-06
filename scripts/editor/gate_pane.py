@@ -28,8 +28,9 @@ Controls: each tab is a control of kind tab labelled with the file's name (group
 is the icon-button "Close <shown path>", an unsaved tab's the 8 px dot instead (no Close control).
 
 Expected results, fixed before the pane was built:
-  W1 Today's   today's check_editor_pane.py stories on the new pane, with the plan's undo grouping (section 6):
-     checks    open:   edit.txt ("alpha\\nbeta\\n") clicked in the Files tree opens an editor beside the terminal pane
+  W1 Today's   the stories of the retired check_editor_pane.py on the new pane, with the plan's undo grouping
+     checks    (section 6):
+               open:   edit.txt ("alpha\\nbeta\\n") clicked in the Files tree opens an editor beside the terminal pane
                        (editor-pane right of `pane`, same top within 1 px), its tab's "Close ~/HIH/edit.txt" recorded
                        and editor-unsaved 0 wide.
                marker: "zq" typed at line 1, column 1: editor-unsaved wider than 0, no Close control, file unchanged.
@@ -38,14 +39,17 @@ Expected results, fixed before the pane was built:
                        cursor is back at [0, 0]. Shift+End selects "alpha" ([0, 0, 0, 5]) and "X" replaces it.
                save:   Ctrl+S writes exactly "X\\nbeta\\n"; editor-unsaved goes to 0 x 0 and "Close ~/HIH/edit.txt"
                        comes back. There is no Save button (the mockup's bar has none).
-               close:  "y" typed, then Ctrl+Shift+W leaves the pane open with the dot shown and the file unchanged;
-                       Ctrl+Z then Ctrl+Shift+W closes it (editor-pane gone).
+               hide:   "y" typed, then Ctrl+Shift+W hides the pane at once (decision changed by Marc's Y240 A,
+                       2026-12-06; it used to refuse): within 2 s editor-pane is gone and editor-hidden says 1 file,
+                       1 unsaved, with no Save / Don't save / Cancel question and the file unchanged; the palette's
+                       "Show editor" brings it back with the dot shown and the file unchanged. Ctrl+Z then Ctrl+W
+                       (its last tab) closes it: editor-pane and editor-hidden gone.
                idle:   0 frames drawn 1 s to 4 s after the last key.
                syntax: cursor_blink.rs drawn in the syntax gate's class colours (today's check and judging,
                        scripts/gate-q3-syntax.py), its grid from editor-text, comments at Y70's #737373.
                Also the controls gate on the main window with an editor open at scales 1 and 1.5, no loose numbers
                in the pane's sources, and boltty-edit and boltty-editor free of gpui-ce.
-               Faults save-not-written, marker-stays, close-drops-pending.
+               Faults save-not-written, marker-stays, hide-drops-dirty.
   W2 Sizes     at scales 1 and 1.5, logical px within 1 device px: tab strip 40 high, tab 28, unsaved dot 8 x 8,
                 breadcrumb 24, line height 19 (the default 13 px), gutter 60 wide (git bar 3, fold 18), marks 12,
                 editor bar 28, find widget 430 with 28 high fields (Ctrl+F). The completion, hover, error card and
@@ -134,7 +138,7 @@ NAMES = {
 FAULTS = {
     "save-not-written": "W1",
     "marker-stays": "W1",
-    "close-drops-pending": "W1",
+    "hide-drops-dirty": "W1",
     "gutter-short": "W2",
     "editor-full-relayout": "W3",
     "escapes-raw": "W4",
@@ -367,8 +371,17 @@ def unsaved_width(win):
 
 
 def close_tab(win):
-    win.key("ctrl+shift+w")
+    """Closes the active editor tab (Ctrl+W); the pane closes with its last tab. (Ctrl+Shift+W hides the editor.)"""
+    win.key("ctrl+w")
     time.sleep(0.6)
+
+
+def show_editor(win):
+    win.key("ctrl+shift+p")
+    win.type("Show editor")
+    time.sleep(0.6)
+    win.key("Return")
+    return wait(lambda: present(win, "editor-pane"), 3)
 
 
 # ---------------------------------------------------------------- W1
@@ -422,10 +435,22 @@ def w1_window():
             raise Fail(f"save: dot width {unsaved_width(win)}, Close back {control(win, close_name) is not None}")
         win.type("y")
         wait(lambda: unsaved_width(win) > 0)
-        close_tab(win)
-        if not (present(win, "editor-pane") and unsaved_width(win) > 0 and path.read_text() == EDIT_SAVED):
+        win.key("ctrl+shift+w")
+        hidden = wait(lambda: present(win, "editor-pane") is None and present(win, "editor-hidden"), 2)
+        asked = any(control(win, label, "button") for label in ("Save", "Don't save", "Cancel"))
+        if (
+            not hidden
+            or (hidden.get("files"), hidden.get("unsaved")) != (1, 1)
+            or asked
+            or path.read_text() != EDIT_SAVED
+        ):
             raise Fail(
-                f"close: with a pending change the pane stays {present(win, 'editor-pane') is not None}, dot "
+                f"hide: editor-hidden {hidden}, pane drawn {present(win, 'editor-pane') is not None}, asked {asked}, "
+                f"file {path.read_text()!r}"
+            )
+        if not show_editor(win) or not wait(lambda: unsaved_width(win) > 0, 2) or path.read_text() != EDIT_SAVED:
+            raise Fail(
+                f"hide: after Show editor the pane {present(win, 'editor-pane') is not None}, dot "
                 f"{unsaved_width(win)}, file {path.read_text()!r}"
             )
         before = win.frame_count()
@@ -437,8 +462,12 @@ def w1_window():
             wrong.append(f"idle: {idle} frames 1-4 s after the last key ({start - before} in the first second)")
         win.key("ctrl+z")
         close_tab(win)
-        if not (wait(lambda: present(win, "editor-pane") is None, 3) and path.read_text() == EDIT_SAVED):
-            raise Fail(f"close: Ctrl+Z then Ctrl+Shift+W leaves the pane {present(win, 'editor-pane') is not None}")
+        closed = wait(lambda: present(win, "editor-pane") is None and present(win, "editor-hidden") is None, 3)
+        if not (closed and path.read_text() == EDIT_SAVED):
+            raise Fail(
+                f"close: Ctrl+Z then Ctrl+W leaves the pane {present(win, 'editor-pane') is not None}, "
+                f"editor-hidden {present(win, 'editor-hidden')}"
+            )
         wrong.extend(syntax_story(win, home))
     except Fail as failure:
         wrong.append(str(failure))

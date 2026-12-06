@@ -41,8 +41,6 @@ scripts/terminal-pane/gate_images.py # I8 0 frames in 5 s with an image shown
 scripts/agent-view/gate_agent_view.py # B8 every frame after the first second at most 50 ms
 scripts/editor/gate_lsp_pane.py # each key's frame-trace latency at most 50 ms
 scripts/editor/gate_pane.py # each key's frame-trace latency at most 50 ms on a 750,000-line file
-scripts/editor-pane/check_editor_pane.py # 0 idle frames and key-to-frame p99 against the baseline
-scripts/gate-editor-pane.sh # runs check_editor_pane.py
 scripts/gate-c1-config.py # I1/I2 0 idle frames
 scripts/gate-c1-config.sh # runs gate-c1-config.py
 scripts/gate-c2-schemes.py # I1/I2 0 idle frames
