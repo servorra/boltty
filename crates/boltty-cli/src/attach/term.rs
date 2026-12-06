@@ -58,6 +58,11 @@ pub(super) fn size() -> (usize, usize) {
     if ok && size.ws_row > 0 && size.ws_col > 0 { (usize::from(size.ws_row), usize::from(size.ws_col)) } else { (24, 80) }
 }
 
+/// Whether the terminal is set up for the client and not yet put back.
+pub(super) fn entered() -> bool {
+    SAVED.lock().unwrap_or_else(|e| e.into_inner()).is_some() && !RESTORED.load(Ordering::Acquire)
+}
+
 /// Puts the terminal in raw mode on the alternate screen, with the cursor hidden, after saving how it was; installs
 /// the signal handlers and the panic hook that put it back. `no_restore` plants `attach-no-restore`.
 pub(super) fn enter(no_restore: bool) -> io::Result<()> {

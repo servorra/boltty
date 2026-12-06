@@ -10,7 +10,7 @@ const USAGE: &str = "usage: boltty-cli COMMAND
   server status [--socket PATH]: the session server's version, pid and pane count
   server stop [--socket PATH]: stop the session server and its shells
   server restart [--socket PATH]: stop it and start a new one
-  connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first); without a display, its version, pid and pane count
+  connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first); without a display, its version, pid and pane count, or SESSION attached in this terminal
   update-server [--end-shells] [--socket PATH]: move the session server to the installed build, keeping its shells
   attach [NAME] [-d] [--socket PATH]: show a session in this terminal (no name: the picker)
   new [-d] [-s NAME] [-c DIR] [-- COMMAND...]: a new session; has, ls, rename, kill, detach, send, capture, wait

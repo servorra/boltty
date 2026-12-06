@@ -10,8 +10,8 @@
 //! With a display (WAYLAND_DISPLAY or DISPLAY set) it opens a window for the host: the `boltty` program found on
 //! PATH, as `boltty --connect HOST`, which signs in with Boltty's own dialogs; boltty-cli itself links no graphics.
 //! Without one it prints the remote server's version, pid and pane count, then disconnects; the shells there keep
-//! running. A session name after the host opens that session in the window; without a display there is no window,
-//! and the command says how to attach on the host instead.
+//! running. A session name after the host opens that session in the window; without a display it is attached in
+//! this terminal instead, as `boltty-cli attach` does it on the host, over the same ssh connection (see `attach`).
 
 use std::{
     process::{Command, ExitCode, Stdio},
@@ -63,11 +63,7 @@ pub fn run(args: &[String]) -> ExitCode {
         };
     }
     if let Some(name) = session {
-        eprintln!(
-            "boltty-cli: there is no display here to open session {name} in. On the host, run it in a terminal: ssh \
-             {host}, then boltty-cli attach {name}"
-        );
-        return ExitCode::FAILURE;
+        return crate::attach::run_remote(host, name);
     }
     match status(host) {
         Ok(line) => {
@@ -119,19 +115,7 @@ fn open_window(host: &str, session: Option<&str>) -> Result<(), String> {
 /// Connects, asks the remote server who it is (on one lane) and how many panes it holds (on another, a fork of
 /// the first client), and disconnects.
 fn status(host: &str) -> Result<String, String> {
-    let reached = |found: Result<_, ConnectError>| match found {
-        Ok((lanes, client)) => Ok((lanes, client)),
-        Err(ConnectError::Setup(message)) => Err(message),
-        Err(ConnectError::Ssh(start)) => {
-            let shown = failure(host, &start);
-            let mut message = format!("{}: {}", shown.title, shown.text.replace('\n', " "));
-            if let Some(line) = shown.line {
-                message.push(' ');
-                message.push_str(&line);
-            }
-            Err(message)
-        },
-    };
+    let reached = |found: Result<_, ConnectError>| found.map_err(|error| failed_text(host, error));
     let (lanes, first) = reached(connect(host, &[]))?;
     // The planted fault `lane-per-channel`: a second ssh for the second connection instead of a second lane.
     let (_second, other) = if Faults::from_environment().is("lane-per-channel") {
@@ -149,4 +133,21 @@ fn status(host: &str) -> Result<String, String> {
     let pid = hello["server_pid"].as_u64().unwrap_or(0);
     let panes = if panes == 1 { "1 pane".to_owned() } else { format!("{panes} panes") };
     Ok(format!("Session server on {host}: version {version}, pid {pid}, {panes}."))
+}
+
+/// A connection to `host` that did not come about, as one line: ssh's failure as the window's dialog words it (title,
+/// ssh's text, Boltty's line), or why Boltty could not start ssh.
+pub(crate) fn failed_text(host: &str, error: ConnectError) -> String {
+    match error {
+        ConnectError::Setup(message) => message,
+        ConnectError::Ssh(start) => {
+            let shown = failure(host, &start);
+            let mut message = format!("{}: {}", shown.title, shown.text.replace('\n', " "));
+            if let Some(line) = shown.line {
+                message.push(' ');
+                message.push_str(&line);
+            }
+            message
+        }
+    }
 }

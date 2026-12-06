@@ -63,11 +63,29 @@ folders inside the run, the wrapper ssh first on PATH), so its ssh control folde
       bytes, and with 50 bytes made of 49 characters (one "é"): exit 1 and exactly one stderr line "boltty-cli: <the
       control folder> is too long for ssh's connection sockets (50 bytes, at most 49); set XDG_RUNTIME_DIR to a shorter
       folder", no ssh call and no control folder created
+`connect HOST SESSION` without a display attaches in this terminal (designs/gates-connect-attach.md); the client runs
+in a pty of 80 x 24 read by the sessions P2b gate's reference terminal:
+  CA1 connect gate alpha: drawn, the status row ends with " gate"; typing reaches alpha's pane on HOST; prefix d: exit
+      0, "[detached from alpha]", the terminal as before; alpha's shell still runs. A private server on the client's
+      own default socket holds its own alpha, so a client that attached locally is seen
+  CA2 connect gate nope, in a terminal and without one: exit 1, exactly "boltty-cli: no session named nope on gate";
+      nothing drawn
+  CA3 connect gate alpha with stdin not a terminal: exit 2, first line attach's "attach needs a terminal" text
+  CA4 a key the sshd refuses: exit 1, the same lines `connect gate-stranger` prints; nothing drawn
+  CA5 the sshd processes serving the link killed while attached: within 2 s exit 1, "[lost the connection to gate]"
+      last, the terminal as before; alpha's shell still runs
+  CA6 an old server (BOLTTY_GATE_HELLO {"client_view":false} in the remote environment sets it up): exit 1, exactly
+      "boltty-cli: gate runs boltty-server VERSION; attaching from a terminal needs 2.1.0 there"; nothing drawn
+  CA7 while attached: one ssh call by the client and one ssh process under it
+  CA8 an unknown host key (StrictHostKeyChecking ask): ssh's question comes before any alternate screen and before the
+      terminal is changed; yes attaches
+  CA9 connect --help, -h, connect gate alpha --help: exit 0 and exactly the two help lines
 
 Faults (BOLTTY_CONTROL_FAULT, control-faults builds; the gate puts it in the forced remote environment and in the
-client's): bridge-ends-server R1, bridge-serial R8, no-size-check R11, lane-per-channel R7c. R4b (the text client)
-waits for sessions P2b; the window checks (R2, R3, R5, R6, R10, R11's window half) follow the approved mockup
-(designs/gates-ssh-transport.md, "Window texts") once the window part is built.
+client's): bridge-ends-server R1, bridge-serial R8, no-size-check R11, lane-per-channel R7c, connect-attach-local CA1
+CA2, connect-attach-second-ssh CA7, connect-attach-raw-first CA8, connect-attach-lost-stays CA5,
+connect-attach-old-server CA6. The window checks (R2, R3, R5, R6, R10, R11's window half) live in the remote window
+gate.
 
 Prints "PASS Xn name", "FAIL Xn name: why" per check, then "gate-ssh-transport: PASS" (exit 0) or
 "gate-ssh-transport: FAIL ..." (exit 1). "HARNESS T0" stops the run.
@@ -88,6 +106,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 from collections.abc import Callable
@@ -100,6 +119,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent / "sessions"))
 from boltty_gate_app import pin_binaries
 from gate_processes import end_processes_under
+from gate_sessions_p2b import RESTORED_MODES, Attached
 from pane_gate_kit import Conn, Expect, Fail, need, take_lock, until, wait
 
 MAGIC = b"BLTYLNS1"
@@ -129,7 +149,9 @@ def keygen(path: Path, passphrase: str = "") -> None:
 class Rig:
     """A private sshd and the client-side files that reach it, all inside `work`."""
 
-    def __init__(self, work: Path, server: Path | None, fault: str | None = None) -> None:
+    def __init__(
+        self, work: Path, server: Path | None, fault: str | None = None, remote_env: dict[str, str] | None = None
+    ) -> None:
         self.work = work
         self.fault = fault
         work.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -166,6 +188,7 @@ class Rig:
         }
         if fault:
             environment["BOLTTY_CONTROL_FAULT"] = fault
+        environment.update(remote_env or {})
         assignments = " ".join(f"'{key}={value}'" for key, value in environment.items())
         forced.write_text(
             "#!/bin/sh\n"
@@ -220,6 +243,14 @@ class Rig:
                     "  IdentitiesOnly yes",
                     f"  UserKnownHostsFile {self.known}",
                     "  StrictHostKeyChecking yes",
+                    "Host gate-ask",
+                    "  HostName 127.0.0.1",
+                    f"  Port {self.port}",
+                    f"  User {user}",
+                    f"  IdentityFile {keys / 'user'}",
+                    "  IdentitiesOnly yes",
+                    f"  UserKnownHostsFile {work / 'client/known_hosts_empty'}",
+                    "  StrictHostKeyChecking ask",
                     "Host gate-stranger",
                     "  HostName 127.0.0.1",
                     f"  Port {self.port}",
@@ -341,9 +372,9 @@ class Suite:
         self.trespass: list[str] = []
         self.count = 0
 
-    def rig(self) -> Rig:
+    def rig(self, remote_env: dict[str, str] | None = None) -> Rig:
         self.count += 1
-        return Rig(self.work / f"rig{self.count}", self.server, self.fault)
+        return Rig(self.work / f"rig{self.count}", self.server, self.fault, remote_env)
 
     def guard(self) -> None:
         """T1's evidence: a process of this run connected to the user's own server."""
@@ -955,6 +986,325 @@ def r9b(suite: Suite, expect: Expect) -> None:
         rig.close()
 
 
+# ---------------------------------------------------------------- connect HOST SESSION in this terminal
+
+
+HELP = [
+    "usage: boltty-cli COMMAND",
+    (
+        "  connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first); without a "
+        "display, its version, pid and pane count, or SESSION attached in this terminal"
+    ),
+]
+
+
+class Remote:
+    """The rig's remote server, started through one `connect gate`, and the gate's owner connection to it."""
+
+    def __init__(self, rig: Rig, cli: Path) -> None:
+        done = rig.cli(cli, "connect", "gate")
+        need(done.returncode == 0, f"connect gate (status): {done.returncode} {done.stderr.strip()[-200:]!r}")
+        token = rig.run / "boltty/server.sock.owner"
+        need(wait(token.exists, 10), "the remote server has no owner token")
+        self.owner = Conn(rig.run / "boltty/server.sock")
+        self.owner.call(3, "auth", token=token.read_text().strip())
+        self.hello = self.owner.call(3, "hello")
+
+    def session(self, name: str) -> str:
+        reply = self.owner.call(3, "session_new", name=name, argv=["bash", "-i"], cwd="/")
+        time.sleep(0.8)
+        return str(reply["tab_id"])
+
+    def rows(self, tab: str) -> list[str]:
+        return [str(line) for line in self.owner.call(4, "screen", tab_id=tab).get("lines", [])]
+
+    def alive(self, tab: str) -> bool:
+        return tab not in (self.owner.call(3, "finished_shells").get("tab_ids") or [])
+
+
+class LocalServer:
+    """A private server on the client's default socket (its own runtime folder), with its own `alpha`: what a client
+    that wrongly attaches locally would reach."""
+
+    def __init__(self, rig: Rig, server: Path) -> None:
+        folder = rig.client_run / "boltty"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        self.sock = folder / "server.sock"
+        self.process = subprocess.Popen(
+            [str(server), "--socket", str(self.sock)],
+            env={**rig.client_env(), "BOLTTY_CONTROL_FAULT": ""},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        token = Path(str(self.sock) + ".owner")
+        need(wait(token.exists, 10), "the local server did not start")
+        self.owner = Conn(self.sock)
+        self.owner.call(3, "auth", token=token.read_text().strip())
+        self.owner.call(3, "session_new", name="alpha", argv=["bash", "-i"], cwd="/")
+
+
+def attach(rig: Rig, cli: Path, host: str, name: str) -> Attached:
+    return Attached(cli, ["connect", host, name], rig.client_env())
+
+
+def terminal_left(a: Attached, expect: Expect, label: str, last: str, code: int, within: float = 8) -> None:
+    """P2b's leaving checks: exit status, termios, main screen, modes off, cursor shown, the last line."""
+    got = a.exited(within)
+    expect.equal(f"{label}: exit", got, code)
+    time.sleep(0.3)
+    vt = a.screen()
+    expect.that(termios.tcgetattr(a.slave) == a.before, f"{label}: terminal settings not restored")
+    expect.that(not vt.alt, f"{label}: still on the alternate screen")
+    expect.equal(f"{label}: modes left on", sorted(vt.modes & RESTORED_MODES), [])
+    expect.that(vt.cursor_shown, f"{label}: cursor hidden")
+    lines = [line for line in vt.lines() if line.strip()]
+    if not expect.equal(f"{label}: last line", lines[-1] if lines else None, last):
+        expect.problems.append(f"{label}: the output's end {a.text()[-160:]!r}")
+
+
+def said(a: Attached) -> list[str]:
+    """The pty's non-empty lines, a row that filled the whole width joined with the next (the terminal wrapped it)."""
+    vt = a.screen()
+    out: list[str] = []
+    carry = ""
+    for row in range(vt.rows):
+        text = vt.text(row)
+        if len(text.rstrip()) >= vt.cols:
+            carry += text
+            continue
+        line = (carry + text).rstrip()
+        carry = ""
+        if line.strip():
+            out.append(line)
+    return out
+
+
+def nothing_drawn(a: Attached) -> bool:
+    return "\x1b[?1049h" not in a.text() and termios.tcgetattr(a.slave) == a.before
+
+
+def ca1(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    rig = suite.rig()
+    try:
+        remote = Remote(rig, cli)
+        tab = remote.session("alpha")
+        local = LocalServer(rig, need(suite.server, "no server (--server)"))
+        a = attach(rig, cli, "gate", "alpha")
+        try:
+            need(a.shows("alpha", 10), f"nothing drawn: {a.text()[-200:]!r}")
+            status = a.screen().text(0)
+            expect.that(status.rstrip().endswith(" gate"), f"status row {status!r}")
+            a.write("echo ca-$((2+2))\r")
+            expect.that(
+                wait(lambda: any(row.strip() == "ca-4" for row in remote.rows(tab)), 5), "ca-4 not in HOST's pane"
+            )
+            a.write("\x00d")
+            terminal_left(a, expect, "prefix d", "[detached from alpha]", 0)
+            expect.that(remote.alive(tab), "alpha's shell on HOST ended")
+        finally:
+            a.close()
+            local.process.kill()
+    finally:
+        rig.close()
+
+
+def ca2(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    rig = suite.rig()
+    try:
+        Remote(rig, cli).session("alpha")
+        local = LocalServer(rig, need(suite.server, "no server (--server)"))
+        try:
+            text = "boltty-cli: no session named nope on gate"
+            a = attach(rig, cli, "gate", "nope")
+            try:
+                expect.equal("in a terminal: exit", a.exited(15), 1)
+                lines = said(a)
+                expect.equal("in a terminal: output", lines, [text])
+                expect.that(nothing_drawn(a), "in a terminal: something was drawn")
+            finally:
+                a.close()
+            done = subprocess.run(
+                [str(cli), "connect", "gate", "nope"],
+                env=rig.client_env(),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            expect.equal("without a terminal", (done.returncode, done.stderr.strip()), (1, text))
+        finally:
+            local.process.kill()
+    finally:
+        rig.close()
+
+
+def ca3(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    rig = suite.rig()
+    try:
+        Remote(rig, cli).session("alpha")
+        done = subprocess.run(
+            [str(cli), "connect", "gate", "alpha"],
+            env=rig.client_env(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        expect.equal(
+            "not a terminal",
+            (done.returncode, done.stderr.splitlines()[:1]),
+            (2, ["boltty-cli: attach needs a terminal for its input and output"]),
+        )
+    finally:
+        rig.close()
+
+
+def ca4(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    rig = suite.rig()
+    try:
+        status = Attached(cli, ["connect", "gate-stranger"], rig.client_env())
+        try:
+            expect.equal("connect gate-stranger: exit", status.exited(30), 1)
+            want = said(status)
+        finally:
+            status.close()
+        need(want, "connect gate-stranger printed nothing")
+        a = attach(rig, cli, "gate-stranger", "alpha")
+        try:
+            expect.equal("exit", a.exited(30), 1)
+            expect.equal("output", said(a), want)
+            expect.that(nothing_drawn(a), "something was drawn")
+        finally:
+            a.close()
+    finally:
+        rig.close()
+
+
+def ca5(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    rig = suite.rig()
+    try:
+        remote = Remote(rig, cli)
+        tab = remote.session("alpha")
+        a = attach(rig, cli, "gate", "alpha")
+        try:
+            need(a.shows("alpha", 10), "nothing drawn")
+            serving = descendants(rig.sshd_pid)
+            need(serving, "no sshd process serves the connection")
+            for pid in serving:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            terminal_left(a, expect, "lost link", "[lost the connection to gate]", 1, within=2)
+        finally:
+            a.close()
+        expect.that(remote.alive(tab), "alpha's shell on HOST ended with the link")
+    finally:
+        rig.close()
+
+
+def ca6(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    rig = suite.rig({"BOLTTY_GATE_HELLO": '{"client_view":false}'})
+    try:
+        remote = Remote(rig, cli)
+        remote.session("alpha")
+        version = (remote.hello.get("build") or {}).get("version") or remote.hello.get("version")
+        need(version, f"the remote hello names no version: {remote.hello}")
+        need(remote.hello.get("client_view") is not True, f"the old server's hello: {remote.hello}")
+        a = attach(rig, cli, "gate", "alpha")
+        try:
+            expect.equal("exit", a.exited(15), 1)
+            want = f"boltty-cli: gate runs boltty-server {version}; attaching from a terminal needs 2.1.0 there"
+            expect.equal("output", said(a), [want])
+            expect.that(nothing_drawn(a), "something was drawn")
+        finally:
+            a.close()
+    finally:
+        rig.close()
+
+
+def descendants(pid: int) -> list[int]:
+    found, queue = [], [pid]
+    while queue:
+        parent = queue.pop()
+        kids = subprocess.run(["pgrep", "-P", str(parent)], capture_output=True, text=True, check=False).stdout.split()
+        for kid in map(int, kids):
+            found.append(kid)
+            queue.append(kid)
+    return found
+
+
+def ca7(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    rig = suite.rig()
+    try:
+        Remote(rig, cli).session("alpha")
+        before = len(rig.ssh_calls())
+        a = attach(rig, cli, "gate", "alpha")
+        try:
+            need(a.shows("alpha", 10), "nothing drawn")
+            time.sleep(1)
+            expect.equal("ssh calls by the client", len(rig.ssh_calls()) - before, 1)
+            ssh = [p for p in descendants(a.process.pid) if Path(f"/proc/{p}/comm").read_text().strip() == "ssh"]
+            expect.equal("ssh processes under the client", len(ssh), 1)
+            a.write("\x00d")
+            a.exited(5)
+        finally:
+            a.close()
+    finally:
+        rig.close()
+
+
+def ca8(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    rig = suite.rig()
+    try:
+        Remote(rig, cli).session("alpha")
+        # The setup's `connect gate` left an ssh master (ControlPersist) that a client with the same runtime folder
+        # would share, and a shared master asks nothing: this client gets a runtime folder of its own.
+        own = rig.client_run
+        rig.client_run = Path(tempfile.mkdtemp(prefix="c", dir=os.environ.get("TMPDIR", "/tmp")))
+        end_processes_under([own])
+        shutil.rmtree(own, ignore_errors=True)
+        a = attach(rig, cli, "gate-ask", "alpha")
+        try:
+            question = "Are you sure you want to continue connecting"
+            need(wait(lambda: question in a.text(), 15), f"no host key question: {a.text()[-300:]!r}")
+            text = a.text()
+            expect.that("\x1b[?1049h" not in text[: text.index(question)], "the alternate screen came before")
+            expect.that(termios.tcgetattr(a.slave) == a.before, "the terminal was set up before the question")
+            a.write("yes\r")
+            expect.that(a.shows("alpha", 15), "answering yes did not attach")
+            a.write("\x00d")
+            a.exited(5)
+        finally:
+            a.close()
+    finally:
+        rig.close()
+
+
+def ca9(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    rig = suite.rig()
+    try:
+        for arguments in (["connect", "--help"], ["connect", "-h"], ["connect", "gate", "alpha", "--help"]):
+            done = rig.cli(cli, *arguments)
+            expect.equal(" ".join(arguments), (done.returncode, done.stdout.splitlines()), (0, HELP))
+        expect.equal("ssh calls", rig.ssh_calls(), [])
+    finally:
+        rig.close()
+
+
 CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "T0": ("private-remote", t0),
     "R1": ("reconnect-same-shells", r1),
@@ -966,7 +1316,30 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "R9": ("bad-hosts", r9),
     "R9b": ("runtime-too-long", r9b),
     "R12": ("static-builds", r12),
+    "CA1": ("connect-attaches", ca1),
+    "CA2": ("connect-no-session", ca2),
+    "CA3": ("connect-no-terminal", ca3),
+    "CA4": ("connect-refused", ca4),
+    "CA5": ("connect-lost-link", ca5),
+    "CA6": ("connect-old-server", ca6),
+    "CA7": ("connect-one-ssh", ca7),
+    "CA8": ("connect-ssh-asks-first", ca8),
+    "CA9": ("connect-help", ca9),
     "T1": ("owner-server-untouched", t1),
+}
+
+
+# Each planted fault (BOLTTY_CONTROL_FAULT) and the checks it must fail; every other check passes under it.
+FAULTS: dict[str, list[str]] = {
+    "bridge-ends-server": ["R1"],
+    "bridge-serial": ["R8"],
+    "no-size-check": ["R11"],
+    "lane-per-channel": ["R7c"],
+    "connect-attach-local": ["CA1", "CA2"],
+    "connect-attach-second-ssh": ["CA7"],
+    "connect-attach-raw-first": ["CA8"],
+    "connect-attach-lost-stays": ["CA5"],
+    "connect-attach-old-server": ["CA6"],
 }
 
 
@@ -975,7 +1348,7 @@ def main() -> int:
     parser.add_argument("--server", help="the boltty-server program the remote side runs")
     parser.add_argument("--static", help="a folder holding the static tarball's files (R12)")
     parser.add_argument("--cli", help="the boltty-cli program (R4, R7c, R9)")
-    parser.add_argument("--fault", choices=("bridge-ends-server", "bridge-serial", "no-size-check", "lane-per-channel"))
+    parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--only", help="comma-separated check numbers (T0 and T1 always run)")
     parser.add_argument("--keep", action="store_true")
     arguments = parser.parse_args()

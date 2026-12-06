@@ -1701,22 +1701,23 @@ CHECKS: dict[str, tuple[str, Callable[[Sessions, Expect], None]]] = {
     "X5": ("request-flood", x5),
     "X8": ("token-nowhere", x8),
 }
-FAULTS = (
-    "name-not-unique",
-    "name-keeps-bidi",
-    "create-cleans-name",
-    "name-prefix-lookup",
-    "shared-view",
-    "size-first-client",
-    "detach-ends-shell",
-    "terminals-fixed-64",
-    "connections-fixed",
-    "scrollback-fixed",
-    "pane-gets-titles",
-    "pane-unbounded",
-    "token-in-log",
-    "session-setting-ignored",
-)
+# Each planted fault (BOLTTY_CONTROL_FAULT) and the checks it must fail; every other check passes under it.
+FAULTS: dict[str, list[str]] = {
+    "name-not-unique": ["N2"],
+    "name-keeps-bidi": ["N3"],
+    "create-cleans-name": ["N3"],
+    "name-prefix-lookup": ["N5"],
+    "shared-view": ["N6"],
+    "size-first-client": ["N7"],
+    "detach-ends-shell": ["N8"],
+    "terminals-fixed-64": ["N10"],
+    "connections-fixed": ["S17"],
+    "scrollback-fixed": ["N11"],
+    "pane-gets-titles": ["S11"],
+    "pane-unbounded": ["X3"],
+    "token-in-log": ["X8"],
+    "session-setting-ignored": ["N10", "N11", "S11", "S13", "S14", "S16", "S17", "S18", "S20", "S21"],
+}
 
 
 def main() -> int:

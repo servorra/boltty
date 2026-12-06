@@ -1694,23 +1694,24 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "W6": ("loosen-line", w6),
     "W7": ("settings-row", w7),
 }
-FAULTS = (
-    "cli-prefix-lookup",
-    "cli-has-starts-server",
-    "cli-token-before-check",
-    "cli-keys-wrong",
-    "cli-wait-no-repeat",
-    "no-focus-check",
-    "grant-own-input",
-    "pane-detached-gets-verbs",
-    "grant-survives-revoke",
-    "loose-from-file",
-    "pane-unbounded-new",
-    "verbs-blocked-ai-off",
-    "card-takes-keys",
-    "keep-not-written",
-    "settings-no-confirm",
-)
+# Each planted fault (BOLTTY_CONTROL_FAULT) and the checks it must fail; every other check passes under it.
+FAULTS: dict[str, list[str]] = {
+    "cli-prefix-lookup": ["B1"],
+    "cli-has-starts-server": ["C4"],
+    "cli-token-before-check": ["X2"],
+    "cli-keys-wrong": ["C2"],
+    "cli-wait-no-repeat": ["C3"],
+    "no-focus-check": ["C6"],
+    "grant-own-input": ["C11"],
+    "pane-detached-gets-verbs": ["C12"],
+    "grant-survives-revoke": ["C13"],
+    "loose-from-file": ["S9"],
+    "pane-unbounded-new": ["X6"],
+    "verbs-blocked-ai-off": ["C8"],
+    "card-takes-keys": ["W2"],
+    "keep-not-written": ["W6"],
+    "settings-no-confirm": ["W7"],
+}
 
 
 def main() -> int:

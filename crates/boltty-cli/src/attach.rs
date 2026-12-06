@@ -9,6 +9,9 @@
 //!
 //! Inside one of the server's panes it does not nest: it switches that pane's window to the session, as
 //! `boltty-cli switch NAME` does there.
+//!
+//! `boltty-cli connect HOST SESSION` without a display runs the same client against HOST's session server, over the
+//! lanes of one ssh connection ([`run_remote`]).
 
 mod draw;
 mod keys;
@@ -23,7 +26,11 @@ use std::{
 };
 
 use boltty_api::Client;
-use boltty_client::faults::Faults;
+use boltty_client::{
+    faults::Faults,
+    lanes::{Lanes, plain},
+    remote,
+};
 use boltty_core::{
     CoreError, MODE_BRACKETED_PASTE, MODE_FOCUS, MODE_MOUSE_CLICK, MODE_MOUSE_DRAG, MODE_MOUSE_MOTION, MODE_MOUSE_REPORT,
     MODE_MOUSE_SGR, MODE_MOUSE_UTF8, TerminalSnapshot, Workspace,
@@ -74,6 +81,19 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
         Some(name) => Some(crate::sessions::find(&client, name)?),
         None => None,
     };
+    start(client, chosen, parsed.flag("-d"), None, faults)
+}
+
+/// The steps after the session is found, the same for this computer's server and for a host's: the terminal
+/// check, this computer's config file (the keys are this terminal's), the client's name, `-d`, the wait lane, and the
+/// client itself. `remote` is HOST's connection, kept open while attached.
+fn start(
+    client: Client,
+    chosen: Option<String>,
+    detach_others: bool,
+    remote: Option<Remote>,
+    faults: Faults,
+) -> Result<ExitCode, Problem> {
     if !term::is_terminal() {
         return Err(usage("attach needs a terminal for its input and output"));
     }
@@ -81,16 +101,80 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
     let id = format!("attach-{}", std::process::id());
     client.name_client(&id).map_err(|e| failed(crate::sessions::said(&e)))?;
     if let Some(chosen) = &chosen
-        && parsed.flag("-d")
+        && detach_others
     {
         client
             .exchange(3, "session_detach_others", &json!({"tab_id": chosen}))
             .map_err(|e| failed(crate::sessions::said(&e)))?;
     }
-    let lane = client.fork_owner().map_err(|e| failed(format!("cannot reach the session server: {e}")))?;
-    let mut app = App::new(client, lane, config.attach, faults);
-    term::enter(faults.is("attach-no-restore")).map_err(|e| failed(format!("cannot set up the terminal: {e}")))?;
+    let mut remote = remote;
+    let lane = match &mut remote {
+        // The planted fault `connect-attach-second-ssh`: the wait lane comes over a second ssh.
+        Some(remote) if faults.is("connect-attach-second-ssh") => {
+            let (lanes, lane) = remote::connect(&remote.host, &[])
+                .map_err(|error| failed(crate::connect::failed_text(&remote.host, error)))?;
+            remote.lanes.push(lanes);
+            lane
+        }
+        _ => client.fork_owner().map_err(|e| failed(format!("cannot reach the session server: {e}")))?,
+    };
+    let mut app = App::new(client, lane, config.attach, faults, remote);
+    if !term::entered() {
+        term::enter(faults.is("attach-no-restore"))
+            .map_err(|e| failed(format!("cannot set up the terminal: {e}")))?;
+    }
     Ok(app.run(chosen))
+}
+
+/// HOST's session server, reached over ssh: the name as typed (the status line and the last line show it) and the
+/// lanes the client's connections run on, which end, with this client's ssh, when it leaves.
+struct Remote {
+    host: String,
+    lanes: Vec<std::sync::Arc<Lanes>>,
+}
+
+/// `boltty-cli connect HOST SESSION` without a display: session `name` on `host`'s session server, in this terminal.
+/// ssh connects before the terminal is touched, so its own questions (a passphrase, a host key) are asked as usual.
+pub fn run_remote(host: &str, name: &str) -> ExitCode {
+    let faults = Faults::from_environment();
+    // The planted fault `connect-attach-local`: this computer's server instead of the host's.
+    if faults.is("connect-attach-local") {
+        return run(&["--".to_owned(), name.to_owned()]);
+    }
+    let code = finish(run_remote_inner(host, name, faults));
+    // A refusal after the planted fault `connect-attach-raw-first` set the terminal up still puts it back.
+    if term::entered() {
+        term::restore_after(Way::Left, "");
+    }
+    code
+}
+
+fn run_remote_inner(host: &str, name: &str, faults: Faults) -> Result<ExitCode, Problem> {
+    // The planted fault `connect-attach-raw-first`: the terminal is set up before ssh asks anything.
+    if faults.is("connect-attach-raw-first") && term::is_terminal() {
+        term::enter(faults.is("attach-no-restore")).map_err(|e| failed(format!("cannot set up the terminal: {e}")))?;
+    }
+    let (lanes, client) =
+        remote::connect(host, &[]).map_err(|error| failed(crate::connect::failed_text(host, error)))?;
+    let hello = client.exchange(3, "hello", &json!({})).map_err(|e| failed(crate::sessions::said(&e)))?;
+    if let remote::Fit::TooNew { title, text } = remote::fit(host, &hello, boltty_client::BUILD_VERSION) {
+        return Err(failed(format!("{title}: {text}")));
+    }
+    // The text client needs a view of its own on the server (2.1.0); the planted fault `connect-attach-old-server`
+    // attaches to an older one anyway.
+    if hello["client_view"] != true && !faults.is("connect-attach-old-server") {
+        let version = plain(hello["build"]["version"].as_str().unwrap_or("unknown").as_bytes());
+        return Err(failed(format!(
+            "{host} runs boltty-server {version}; attaching from a terminal needs 2.1.0 there"
+        )));
+    }
+    let chosen = match client.exchange(3, "session_get", &json!({"name": name})) {
+        Ok(reply) => reply["tab_id"].as_str().map(str::to_owned).ok_or_else(|| failed("the server sent no id"))?,
+        Err(error) if error.code == "not_found" => return Err(failed(format!("no session named {name} on {host}"))),
+        Err(error) => return Err(failed(crate::sessions::said(&error))),
+    };
+    let remote = Remote { host: host.to_owned(), lanes: vec![lanes] };
+    start(client, Some(chosen), false, Some(remote), faults)
 }
 
 /// Inside one of the server's panes: the pane's window switches to the session instead.
@@ -141,6 +225,8 @@ struct App {
     keys: Keys,
     writer: Writer,
     host: String,
+    /// HOST's connection when attached over ssh.
+    remote: Option<Remote>,
     /// The terminal's size, rows and columns.
     size: (usize, usize),
     mode: Mode,
@@ -162,7 +248,7 @@ struct App {
 }
 
 impl App {
-    fn new(client: Client, lane: Client, settings: AttachSettings, faults: Faults) -> Self {
+    fn new(client: Client, lane: Client, settings: AttachSettings, faults: Faults, remote: Option<Remote>) -> Self {
         let mut writer = Writer::default();
         writer.keep_all = faults.is("attach-queues-frames");
         draw::PASS_TEXT.store(faults.is("attach-passes-output"), std::sync::atomic::Ordering::Relaxed);
@@ -173,7 +259,8 @@ impl App {
             faults,
             keys: Keys::new(settings, faults.is("attach-prefix-sends"), faults.is("attach-detach-key-always")),
             writer,
-            host: term::host_name(),
+            host: remote.as_ref().map_or_else(term::host_name, |remote| remote.host.clone()),
+            remote,
             size: term::size(),
             mode: Mode::Pane,
             pane: Arc::new(Mutex::new(None)),
@@ -741,7 +828,19 @@ impl App {
     }
 
     fn lost_line(&self) -> Leave {
-        Leave { way: Way::Failed, line: "[lost the session server]".into(), code: ExitCode::FAILURE }
+        let line = match &self.remote {
+            Some(remote) => {
+                // The planted fault `connect-attach-lost-stays`: a lost link is not acted on; the client waits on.
+                if self.faults.is("connect-attach-lost-stays") {
+                    loop {
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                }
+                format!("[lost the connection to {}]", remote.host)
+            }
+            None => "[lost the session server]".into(),
+        };
+        Leave { way: Way::Failed, line, code: ExitCode::FAILURE }
     }
 
     fn ended(&self) -> Leave {

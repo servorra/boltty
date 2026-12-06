@@ -420,8 +420,8 @@ restart` and a restart of the systemd unit.
 
 `boltty-cli connect HOST [SESSION]` reaches the session server on another machine over the system's `ssh`. With a
 display it opens a window for that host (it starts `boltty --connect HOST`), showing SESSION first when one is named;
-without one it prints the server's version, pid and pane count (a session then has to be attached on the host:
-`ssh HOST`, then `boltty-cli attach NAME`). The far side runs `boltty-server --stdio --lanes` from `~/.local/bin` or PATH, which starts a server
+without one it prints the server's version, pid and pane count, or, with SESSION, attaches that session in this
+terminal (see [Attaching from another terminal](#attaching-from-another-terminal)). The far side runs `boltty-server --stdio --lanes` from `~/.local/bin` or PATH, which starts a server
 there if none runs; one ssh connection carries every connection to it, so sshd's session limit is never reached, and
 a large reply never holds up typing. The host is checked before ssh runs (no leading `-`, no spaces or control
 characters); your ssh config decides user, port, keys and jumps, and Boltty never answers a host-key question or
@@ -531,6 +531,13 @@ computer, as tmux's attach does. It draws one pane at a time with a status line 
 computer's name; at the top, or at the bottom with **Status line**); splits stay in the window. A terminal smaller than
 the pane shows its top left part and the status line says so. An image shows as one line. The attached terminal counts
 as a client for the pane's size, like a window.
+
+`boltty-cli connect HOST SESSION`, run where there is no display, attaches SESSION on HOST in this terminal the same
+way, over one ssh connection (see `connect` above). ssh signs in first, asking its questions as usual, and only then
+does the client take over the terminal. The status line shows HOST, the keys and the prefix come from this computer's
+settings, and whether copies pass to your terminal is HOST's **Pass copies to the outer terminal**. If the connection
+drops, the client puts your terminal back and ends with `[lost the connection to HOST]`; the shells on HOST keep running
+and `connect` attaches again. A server on HOST older than 2.1.0 is refused before anything is drawn.
 
 Keys go to the pane, except the prefix (**Prefix in an attached terminal**, `attach_prefix`, Ctrl+Space by default).
 After the prefix: the prefix again sends it to the program, `d` detaches, `s` opens the picker of sessions and their

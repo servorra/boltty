@@ -271,6 +271,11 @@ class VT:
                 on = final == "h"
                 if value in (1049, 47, 1047):
                     if on != self.alt:
+                        # 1049 saves the cursor on entering the alternate screen and puts it back on leaving.
+                        if on and value == 1049:
+                            self.saved_alt = (self.row, self.col)
+                        elif not on and value == 1049:
+                            self.row, self.col = getattr(self, "saved_alt", (self.row, self.col))
                         self.alt = on
                         if on:
                             self.grids[True] = self.blank()
@@ -1470,22 +1475,22 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "X7": ("slow-reader", x7),
     "W8": ("settings-rows", w8),
 }
-FAULTS = (
-    "attach-no-restore",
-    "attach-crash",
-    "attach-passes-output",
-    "attach-forwards-read",
-    "attach-clipboard-always",
-    "attach-prefix-sends",
-    "attach-detach-key-always",
-    "attach-picker-types",
-    "attach-queues-frames",
-    "attach-nests",
-    "clipboard-one-queue",
-    "clipboard-loose-from-file",
-    "keep-not-written",
-    "settings-no-confirm",
-)
+# Each planted fault (BOLTTY_CONTROL_FAULT) and the checks it must fail; every other check passes under it.
+FAULTS: dict[str, list[str]] = {
+    "attach-no-restore": ["TC3"],
+    "attach-passes-output": ["TC5"],
+    "attach-forwards-read": ["TC5", "S25"],
+    "attach-clipboard-always": ["S25"],
+    "attach-prefix-sends": ["TC4", "S21", "S22"],
+    "attach-detach-key-always": ["S23"],
+    "attach-picker-types": ["S24"],
+    "attach-queues-frames": ["X7"],
+    "attach-nests": ["TC6"],
+    "clipboard-one-queue": ["S26"],
+    "clipboard-loose-from-file": ["S9c"],
+}
+# A trigger, not a proof: it only makes TC3's crash row panic (TC3 runs it for that row itself).
+TRIGGERS = ("attach-crash",)
 
 
 def main() -> int:
@@ -1493,7 +1498,7 @@ def main() -> int:
     parser.add_argument("--app", required=True, help="the window program")
     parser.add_argument("--server", required=True, help="the boltty-server program")
     parser.add_argument("--cli", required=True, help="the boltty-cli program")
-    parser.add_argument("--fault", choices=FAULTS)
+    parser.add_argument("--fault", choices=[*FAULTS, *TRIGGERS])
     parser.add_argument("--only", help="comma-separated check numbers")
     parser.add_argument("--keep", action="store_true")
     arguments = parser.parse_args()

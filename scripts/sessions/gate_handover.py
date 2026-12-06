@@ -1090,19 +1090,21 @@ CHECKS: dict[str, tuple[str, Callable[[Handover, Expect], None]]] = {
     "S3": ("setting-off-request", s3),
     "S3b": ("stop-keeps-layout", s3b),
 }
-FAULTS = (
-    "handover-skip-mode",
-    "handover-drop-parser",
-    "handover-skip-check",
-    "handover-honour-path",
-    "handover-state-file",
-    "handover-leak-fd",
-    "handover-token-in-env",
-    "handover-ignore-acp",
-    "handover-setting-ignored",
-    "layout-save-not-held",
-    "handover-no-layout-hold",
-)
+# Each planted fault (BOLTTY_CONTROL_FAULT) and the checks it must fail; every other check passes under it. With
+# --systemd on microlara, handover-skip-mode fails U8 too.
+FAULTS: dict[str, list[str]] = {
+    "handover-skip-mode": ["U2"],
+    "handover-drop-parser": ["U3"],
+    "handover-skip-check": ["U4"],
+    "handover-honour-path": ["U5"],
+    "handover-state-file": ["U6"],
+    "handover-leak-fd": ["U12"],
+    "handover-token-in-env": ["U13"],
+    "handover-ignore-acp": ["U11"],
+    "handover-setting-ignored": ["S2", "S3"],
+    "layout-save-not-held": ["S3b"],
+    "handover-no-layout-hold": ["S3"],
+}
 
 
 def main() -> int:

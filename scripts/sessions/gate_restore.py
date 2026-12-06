@@ -1130,28 +1130,29 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "V14": ("handover-is-not-restart", v14),
     "V15": ("settings-group", v15),
 }
-FAULTS = (
-    "restored-pane-in-home",
-    "restored-line-missing",
-    "restored-not-dimmed",
-    "unmasked-save",
-    "rows-masked-one-by-one",
-    "world-readable",
-    "files-kept",
-    "any-command-run",
-    "state-line-typed",
-    "resume-guessed",
-    "started-before-client",
-    "written-on-output",
-    "files-left",
-    "raw-bytes-shown",
-    "all-or-nothing",
-    "programs-restarted",
-    "socket-ignored",
-    "handover-as-restart",
-    "restore-row-not-written",
-    "restore-layout-in-general",
-)
+# Each planted fault (BOLTTY_CONTROL_FAULT) and the checks it must fail; every other check passes under it.
+FAULTS: dict[str, list[str]] = {
+    "restored-pane-in-home": ["V1"],
+    "restored-line-missing": ["V2", "V2b"],
+    "restored-not-dimmed": ["V2"],
+    "unmasked-save": ["V3"],
+    "rows-masked-one-by-one": ["V3"],
+    "world-readable": ["V4"],
+    "files-kept": ["V5"],
+    "any-command-run": ["V6"],
+    "state-line-typed": ["V6"],
+    "resume-guessed": ["V7"],
+    "started-before-client": ["V8"],
+    "written-on-output": ["V9"],
+    "files-left": ["V10"],
+    "raw-bytes-shown": ["V11"],
+    "all-or-nothing": ["V11"],
+    "programs-restarted": ["V12"],
+    "socket-ignored": ["V13"],
+    "handover-as-restart": ["V14"],
+    "restore-row-not-written": ["V15"],
+    "restore-layout-in-general": ["V15"],
+}
 
 
 def main() -> int:

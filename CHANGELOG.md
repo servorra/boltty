@@ -15,6 +15,10 @@
 
 ### Added
 
+- `boltty-cli connect HOST SESSION` with no display attaches the session on HOST in this terminal, as
+  `boltty-cli attach` does on the host, over one ssh connection. ssh signs in before the terminal is taken over, a lost
+  connection ends with `[lost the connection to HOST]` and leaves the shells running, and a server older than 2.1.0 is
+  refused. It used to print how to attach on the host instead.
 - `scripts/build-programs.sh --release --static` builds `boltty-server` and `boltty-cli` as static programs for
   x86_64 Linux (musl), with no shared library needed, for a VPS or any distribution; the bundled SQLite replaces the
   system one in that build. `scripts/one-boltty/gate_static.py` checks them: no loader or library asked for, they run

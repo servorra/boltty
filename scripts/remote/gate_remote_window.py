@@ -67,14 +67,16 @@ Expected values, fixed before the build from mockups/remote-attach.html, its Rul
       exactly one line `Session server on gate: version V, pid P, N panes.`, exit 0, and no `boltty` started
   W21 sessions: with a remote session "build", `boltty-cli connect gate build` (a display) opens a window connected to
       gate showing the tab "build" first; `connect gate nope` opens one whose notice says `There is no session named
-      nope on gate.`; with no display, `connect gate build` exits 1 with exactly one stderr line `boltty-cli: there
-      is no display here to open session build in. On the host, run it in a terminal: ssh gate, then boltty-cli
-      attach build` (wording decided 2026-12-06), and a session name that is empty, starts with "-" ("-x", "-")
-      or holds a control character exits 2 with `boltty-cli: a session name cannot be empty, start with “-” or hold
-      control characters` (one text for all, 2026-12-06); `connect gate --help`, `connect gate -h` and `connect gate
-      build --help` (a display) print connect's help exactly, `usage: boltty-cli COMMAND` and `  connect HOST
-      [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first); without a display, its
-      version, pid and pane count`, exit 0, with no ssh call and no window started
+      nope on gate.`; with no display and stdin not a terminal, `connect gate build` finds the session and is refused by
+      attach's terminal check: exit 2, stderr's first line exactly `boltty-cli: attach needs a terminal for its input
+      and output`, the next one starting `usage: boltty-cli` (connect-attach, Q3 A, 2026-12-06: without a display a
+      session attaches in this terminal; the earlier hint to ssh to the host is gone), and a session name that is empty,
+      starts with "-" ("-x", "-") or holds a control character exits 2 with `boltty-cli: a session name cannot be empty,
+      start with “-” or hold control characters` (one text for all, 2026-12-06); `connect gate --help`, `connect gate
+      -h` and `connect gate build --help` (a display) print connect's help exactly, the lines `usage: boltty-cli
+      COMMAND` and `connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first);
+      without a display, its version, pid and pane count, or SESSION attached in this terminal`, exit 0, with no ssh
+      call and no window started
   W22 gate-newer, whose server's hello says oldest_window 9.0.0 and version 9.1.0: remote-dialog `gate-newer runs a
       newer boltty-server` with `It runs 9.1.0 and this Boltty is W; they no longer speak the same protocol. Update
       Boltty on this computer. Your shells on gate-newer keep running.` (W the window's version), its only button
@@ -157,15 +159,12 @@ OLDER_TEXT = (
     "tab the host's other windows show."
 )
 NO_SESSION = "There is no session named nope on gate."
-SESSION_HEADLESS = (
-    "boltty-cli: there is no display here to open session build in. On the host, run it in a terminal: ssh gate, then "
-    "boltty-cli attach build\n"
-)
+ATTACH_NEEDS_TERMINAL = "boltty-cli: attach needs a terminal for its input and output"
 WINDOW_FAILED = "boltty-cli: the window could not start (boltty exited with status 2)"
 SESSION_BAD = "boltty-cli: a session name cannot be empty, start with \u201c-\u201d or hold control characters\n"
 CONNECT_HELP = (
     "usage: boltty-cli COMMAND\n  connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION "
-    "shown first); without a display, its version, pid and pane count\n"
+    "shown first); without a display, its version, pid and pane count, or SESSION attached in this terminal\n"
 )
 GAPS = [(1, 0.75), (2, 0.75), (4, 0.75), (8, 0.75), (30, 1.5), (30, 1.5)]
 
@@ -184,8 +183,12 @@ def gone(pid: int) -> bool:
 class Host(Rig):
     """Rig with the gate's extra hosts, a timed call log and a link that can be cut and restored."""
 
-    def __init__(self, work: Path, server: Path, fault: str | None) -> None:
+    def __init__(self, work: Path, server: Path, fault: str | None, record_lanes: bool = False) -> None:
+        """`record_lanes`: every byte a client sends to the server of `gate` (and of the other hosts served by the
+        plain forced command: gate-locked, gate-slow) is appended to `lanes_in`, which holds the lanes' operations as
+        the JSON text they travel as. The server's replies are not recorded."""
         super().__init__(work, server, fault)
+        self.lanes_in = work / "lanes-in.bin"
         keys = work / "keys"
         keygen(keys / "locked", PASSPHRASE)
         with (keys / "authorized_keys").open("a", encoding="utf-8") as stream:
@@ -203,7 +206,7 @@ class Host(Rig):
             f"empty) exec /usr/bin/env -i 'HOME={self.home}' 'XDG_RUNTIME_DIR={self.run}' 'PATH=/usr/bin:/bin' "
             '/bin/sh -c "${SSH_ORIGINAL_COMMAND:-/bin/sh}" ;;\n'
             "esac\n"
-            f"exec {work / 'forced.sh'}\n",
+            + (f"tee -a {self.lanes_in} | {work / 'forced.sh'}\n" if record_lanes else f"exec {work / 'forced.sh'}\n"),
             encoding="utf-8",
         )
         forced.chmod(0o700)
@@ -460,9 +463,21 @@ class LocalWindow(chrome_harness.RealWindow):
     """Window A: a normal window whose ssh is the gate's wrapper and whose runtime folder is short enough for ssh's
     control sockets (at most 49 bytes for `<runtime>/boltty/ssh`)."""
 
-    def __init__(self, work: Path, app: Path, host: Host, config: dict, fault: str | None, ssh_config: bool = True):
+    def __init__(
+        self,
+        work: Path,
+        app: Path,
+        host: Host,
+        config: dict,
+        fault: str | None,
+        ssh_config: bool = True,
+        extra_env: dict[str, str] | None = None,
+    ):
+        """`extra_env`: variables added to the window's environment (and so to the remote windows it starts), such as
+        a private session bus's address."""
         self.host = host
         self.ssh_config = ssh_config
+        self.extra_env = extra_env or {}
         super().__init__(1, work, app, config, fault)
 
     def _start(self) -> None:
@@ -472,6 +487,7 @@ class LocalWindow(chrome_harness.RealWindow):
             original(env)
             env["PATH"] = self.host.client_path
             env["XDG_RUNTIME_DIR"] = str(self.host.client_run)
+            env.update(self.extra_env)
             if self.ssh_config:
                 ssh = self.work / "home/.ssh"
                 ssh.mkdir(mode=0o700, exist_ok=True)
@@ -611,7 +627,7 @@ class Suite:
             else self.app.with_name("boltty-server")
         )
         self.cli = pin_binaries([args.cli], self.work / "pin-cli")[0] if args.cli else self.app.with_name("boltty-cli")
-        self.host = Host(self.work / "host", self.server, self.fault)
+        self.host = Host(self.work / "host", self.server, self.fault, getattr(args, "record_lanes", False))
         # Every PATH the gate hands out starts with the pin's programs, so nothing it runs can reach a Boltty installed
         # on the machine (the user's own).
         self.pin_bin = self.work / "pin-bin"
@@ -624,10 +640,14 @@ class Suite:
         self.open: list[chrome_harness.RealWindow] = []
         self.displays: list[subprocess.Popen] = []
 
-    def local(self, config: dict | None = None, ssh_config: bool = True) -> LocalWindow:
+    def local(
+        self, config: dict | None = None, ssh_config: bool = True, extra_env: dict[str, str] | None = None
+    ) -> LocalWindow:
         self.count += 1
         settings = {"tab_style": "vertical", "tools_panel": "on", **(config or {})}
-        window = LocalWindow(self.work / f"a{self.count}", self.app, self.host, settings, self.fault, ssh_config)
+        window = LocalWindow(
+            self.work / f"a{self.count}", self.app, self.host, settings, self.fault, ssh_config, extra_env
+        )
         self.open.append(window)
         return window
 
@@ -1298,11 +1318,30 @@ def w21(suite: Suite, expect: Expect) -> None:
         expect.that(said, f"no notice {NO_SESSION!r}")
         b.close()
     cli.kill()
-    # No display, a session: refused with the way to it on the host; bad names refused.
+    # No display, an existing session: it attaches in this terminal (connect-attach, Q3 A, 2026-12-06), so with stdin
+    # not a terminal the session is found and then attach's terminal check refuses.
     env = suite.host.client_env()
     boltty_on_path(env, suite.pin_bin)
+    try:
+        done = subprocess.run(
+            [str(suite.cli), "connect", "gate", "build"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        lines = done.stderr.split("\n")
+        expect.equal(
+            "'build' without a display or a terminal",
+            (done.returncode, done.stdout, lines[0], len(lines) > 1 and lines[1].startswith("usage: boltty-cli")),
+            (2, "", ATTACH_NEEDS_TERMINAL, True),
+        )
+    except subprocess.TimeoutExpired:
+        expect.that(False, "connect gate build without a display still ran after 30 s")
+    # Bad session names are refused before anything connects.
     for arguments, code, stderr in (
-        (["connect", "gate", "build"], 1, SESSION_HEADLESS),
         (["connect", "gate", ""], 2, SESSION_BAD),
         (["connect", "gate", "a\x01b"], 2, SESSION_BAD),
         (["connect", "gate", "-x"], 2, SESSION_BAD),
@@ -1310,7 +1349,13 @@ def w21(suite: Suite, expect: Expect) -> None:
     ):
         try:
             done = subprocess.run(
-                [str(suite.cli), *arguments], env=env, capture_output=True, text=True, timeout=30, check=False
+                [str(suite.cli), *arguments],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
             )
             expect.equal(f"{arguments[2]!r} without a display", (done.returncode, done.stderr), (code, stderr))
         except subprocess.TimeoutExpired:
