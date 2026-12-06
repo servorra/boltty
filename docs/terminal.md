@@ -477,7 +477,8 @@ From a terminal, as the session server's owner (exit status 0 done, 1 refused or
 options, so a name may start with `-`):
 
 ```text
-boltty-cli new [-d] [-s NAME] [--title TITLE] [-c DIR] [-- COMMAND...]   a new session; prints its id
+boltty-cli attach [NAME] [-d]                       show a session in this terminal (no name: the picker; -d detaches the others)
+boltty-cli new [-d] [-s NAME] [--title TITLE] [-c DIR] [-- COMMAND...]   a new session; prints its id, then attaches
 boltty-cli has NAME                                 exit 0 when the session exists (never starts a server)
 boltty-cli ls [--json]                              the sessions (never starts a server)
 boltty-cli rename OLD NEW                           rename a session
@@ -487,6 +488,35 @@ boltty-cli send NAME [--text TEXT] [--keys KEY...]  type into its focused pane
 boltty-cli capture NAME [--history N] [--json]      its screen as the window shows it, after N lines of history
 boltty-cli wait NAME (--exit | --input) [--timeout S]   until its command ends (prints the exit code) or waits for input
 ```
+
+`new` attaches only from a terminal and without `-d`; from a script it prints the id and ends.
+
+### Attaching from another terminal
+
+`boltty-cli attach NAME` shows a session in the terminal it runs in, outside Boltty or in an SSH login on this
+computer, as tmux's attach does. It draws one pane at a time with a status line (the session, `PREFIX`, and the
+computer's name; at the top, or at the bottom with **Status line**); splits stay in the window. A terminal smaller than
+the pane shows its top left part and the status line says so. An image shows as one line. The attached terminal counts
+as a client for the pane's size, like a window.
+
+Keys go to the pane, except the prefix (**Prefix in an attached terminal**, `attach_prefix`, Ctrl+Space by default).
+After the prefix: the prefix again sends it to the program, `d` detaches, `s` opens the picker of sessions and their
+panes, `o` and the arrows go to the session's other panes and `?` shows these keys (the last three only with **Keys
+after the prefix** set to tmux's). Any other key does nothing. With the prefix set to none, only the detach key
+(`attach_detach_key`, Ctrl+\ by default) is Boltty's. A chord is Ctrl with a letter, Space or `\`; Ctrl+I and Ctrl+M are
+refused, since a terminal sends them as Tab and Enter. Nothing typed reaches a pane while the picker is open. With
+**Attaching to splits shows** set to Picker first, a session with splits opens on its picker.
+
+Only Boltty's own drawing reaches your terminal: what a program prints is drawn from the screen as the window sees it
+(masked), never copied through, and control characters and bidirectional overrides show as `�`. A program's copy
+(OSC 52) reaches your terminal's clipboard only with **Pass copies to the outer terminal** on, and a request to read
+your clipboard never does. Turning that on in the settings file waits for a yes in the window, as a looser **Commands
+typed in a pane** does.
+
+Every way out puts your terminal back as it was, with one last line: `[detached from NAME]`,
+`[detached from NAME: another client attached with -d]`, `[session NAME ended]`, `[lost the session server]`, or the
+signal that ended it. Inside a Boltty pane, `attach NAME` does not nest: it switches that pane's window to the session,
+as `boltty-cli switch NAME` does there.
 
 Key names for `send --keys`: Enter, Tab, Escape, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown,
 Insert, Delete, BTab (Shift+Tab), F1 to F12, C-a to C-z, C-Space, C-\, C-] and M- with one character (Alt). `new`

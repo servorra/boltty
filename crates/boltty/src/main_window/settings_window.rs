@@ -176,6 +176,12 @@ impl MainWindow {
             let value = value.clone().unwrap_or_else(|| json!(boltty_core::PaneCommands::default().name()));
             let _ = crate::request_log::exchange(&self.client, 3, "pane_commands_confirm", &json!({"value": value}));
         }
+        // Turning "Pass copies to the outer terminal" on here is the window's yes to it, in the same way.
+        if changes.iter().any(|(key, value)| *key == "attach_forward_clipboard" && *value == Some(json!(true)))
+            && !self.kit.record().faults().is("settings-no-confirm")
+        {
+            let _ = crate::request_log::exchange(&self.client, 3, "pane_commands_confirm", &json!({"forward_clipboard": true}));
+        }
         if previewed {
             self.apply_theme(cx);
         }

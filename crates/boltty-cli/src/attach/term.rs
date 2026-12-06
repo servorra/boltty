@@ -1,0 +1,306 @@
+//! The terminal `boltty-cli attach` runs in: raw mode while attached, and put back as it was on every way out
+//! (leaving, the session ending, a signal, a panic or a lost server); the size it has; and a writer that never lets a
+//! slow terminal hold the client up.
+//!
+//! Frames are written without blocking. What the terminal has not taken yet is replaced by the next frame, so nothing
+//! piles up however slowly the terminal reads, and leaving is never stuck behind a frame.
+
+use std::{
+    collections::VecDeque,
+    io,
+    os::fd::RawFd,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicI32, Ordering},
+    },
+};
+
+const INPUT: RawFd = libc::STDIN_FILENO;
+const OUTPUT: RawFd = libc::STDOUT_FILENO;
+
+/// What leaving writes after the client's own last byte: the alternate screen left, every mode the client may have
+/// turned on turned off again, colours and the cursor's shape reset, the cursor shown. CAN first ends any sequence a
+/// frame left half written.
+const RESTORE: &[u8] = b"\x18\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1004l\x1b[?2004l\
+\x1b[?1l\x1b[0 q\x1b[?25h\x1b[?1049l";
+
+/// The terminal's settings before attaching and its file status flags, kept where the signal and panic paths reach
+/// them.
+static SAVED: Mutex<Option<(libc::termios, i32)>> = Mutex::new(None);
+/// Whether the terminal has been put back already: it is done once, whichever way out comes first.
+static RESTORED: AtomicBool = AtomicBool::new(false);
+/// The last signal that asks the client to end (SIGTERM, SIGHUP, SIGINT, SIGQUIT), 0 for none.
+pub(super) static SIGNALLED: AtomicI32 = AtomicI32::new(0);
+/// Set when the terminal's size changed (SIGWINCH).
+pub(super) static RESIZED: AtomicBool = AtomicBool::new(false);
+/// The planted fault `attach-no-restore`: only a plain leave puts the terminal back.
+static NO_RESTORE: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(signal: libc::c_int) {
+    if signal == libc::SIGWINCH {
+        RESIZED.store(true, Ordering::Release);
+    } else {
+        SIGNALLED.store(signal, Ordering::Release);
+    }
+}
+
+/// Whether standard input and output are both a terminal.
+pub(super) fn is_terminal() -> bool {
+    // SAFETY: isatty only inspects the descriptors.
+    unsafe { libc::isatty(INPUT) == 1 && libc::isatty(OUTPUT) == 1 }
+}
+
+/// The terminal's size in (rows, columns).
+pub(super) fn size() -> (usize, usize) {
+    // SAFETY: TIOCGWINSZ fills the winsize it is given.
+    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+    let ok = unsafe { libc::ioctl(OUTPUT, libc::TIOCGWINSZ, &mut size) } == 0;
+    if ok && size.ws_row > 0 && size.ws_col > 0 { (usize::from(size.ws_row), usize::from(size.ws_col)) } else { (24, 80) }
+}
+
+/// Puts the terminal in raw mode on the alternate screen, with the cursor hidden, after saving how it was; installs
+/// the signal handlers and the panic hook that put it back. `no_restore` plants `attach-no-restore`.
+pub(super) fn enter(no_restore: bool) -> io::Result<()> {
+    NO_RESTORE.store(no_restore, Ordering::Release);
+    // SAFETY: tcgetattr fills the termios it is given; fcntl reads the flags.
+    let mut saved: libc::termios = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(INPUT, &mut saved) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let flags = unsafe { libc::fcntl(OUTPUT, libc::F_GETFL) };
+    *SAVED.lock().unwrap() = Some((saved, flags));
+    for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGWINCH] {
+        // SAFETY: the handler only stores into atomics, which is async-signal-safe.
+        unsafe { libc::signal(signal, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
+    // The hook replaces Rust's own panic output, which would land after the client's last line: where the panic
+    // happened goes on one line of its own, after the terminal is put back, and the client's line stays last.
+    std::panic::set_hook(Box::new(|info| {
+        let place = info.to_string().replace('\n', " ");
+        restore_after(Way::Failed, &format!("boltty-cli {place}\r\n[boltty-cli stopped: an internal error]"));
+    }));
+    let mut raw = saved;
+    // SAFETY: cfmakeraw edits the copy; tcsetattr applies it.
+    unsafe { libc::cfmakeraw(&mut raw) };
+    if unsafe { libc::tcsetattr(INPUT, libc::TCSANOW, &raw) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Frames are written without blocking (see Writer).
+    unsafe { libc::fcntl(OUTPUT, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    write_all_blocking(b"\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J");
+    Ok(())
+}
+
+/// How the client leaves: a plain leave always puts the terminal back; a signal, a panic or a lost server do too,
+/// unless the planted fault `attach-no-restore` is set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Way {
+    Left,
+    Failed,
+}
+
+/// Puts the terminal back as it was and prints `line` under the restored screen. Done once.
+pub(super) fn restore_after(way: Way, line: &str) {
+    if RESTORED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if way == Way::Failed && NO_RESTORE.load(Ordering::Acquire) {
+        return;
+    }
+    let saved = *SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((termios, flags)) = saved else {
+        if !line.is_empty() {
+            write_all(format!("{line}\r\n").as_bytes(), false);
+        }
+        return;
+    };
+    // The writes stay non-blocking until the end: a blocked write to a pseudo-terminal sleeps until its reader has
+    // taken nearly all that is queued, which for a slow reader is far longer than the room the poll finds.
+    // The restore and the last line go as one piece while the terminal is still raw, so `\r\n` is written as it is.
+    // SAFETY: the saved values are the terminal's own from before.
+    unsafe { libc::fcntl(OUTPUT, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    let mut bytes = RESTORE.to_vec();
+    if !line.is_empty() {
+        bytes.extend_from_slice(format!("{line}\r\n").as_bytes());
+    }
+    write_all(&bytes, true);
+    unsafe { libc::tcsetattr(INPUT, libc::TCSANOW, &termios) };
+    unsafe { libc::fcntl(OUTPUT, libc::F_SETFL, flags) };
+}
+
+/// Writes `bytes` whole, waiting for the terminal as long as it takes.
+fn write_all_blocking(bytes: &[u8]) {
+    write_all(bytes, false);
+}
+
+/// Writes `all` whole. With `drop_stale`, the first time the terminal takes no more, the output queued for it is
+/// dropped (frames it has not read yet, made useless by leaving) and `all` is written again from its start, since
+/// the drop may have taken its first part too; CAN at the start of [`RESTORE`] ends a sequence the drop cut. So
+/// leaving does not wait for a slow reader to catch up.
+fn write_all(all: &[u8], mut drop_stale: bool) {
+    let mut bytes = all;
+    while !bytes.is_empty() {
+        // SAFETY: writes from a live slice.
+        let n = unsafe { libc::write(OUTPUT, bytes.as_ptr().cast(), bytes.len()) };
+        if n > 0 {
+            bytes = &bytes[n as usize..];
+            continue;
+        }
+        let error = io::Error::last_os_error();
+        match error.kind() {
+            io::ErrorKind::Interrupted => {}
+            io::ErrorKind::WouldBlock if drop_stale => {
+                drop_stale = false;
+                // SAFETY: discards output queued on the client's own terminal.
+                unsafe { libc::tcflush(OUTPUT, libc::TCOFLUSH) };
+                bytes = all;
+            }
+            io::ErrorKind::WouldBlock => {
+                let mut poll = libc::pollfd { fd: OUTPUT, events: libc::POLLOUT, revents: 0 };
+                // SAFETY: polls one live descriptor.
+                unsafe { libc::poll(&mut poll, 1, 10) };
+            }
+            _ => return,
+        }
+    }
+}
+
+/// One row (or the cursor's place) as the client sends it: whole, or the row is drawn again.
+struct Piece {
+    /// The screen row it draws, or None for the trailing cursor and mode bytes.
+    row: Option<usize>,
+    bytes: Vec<u8>,
+    /// Sent even when a newer frame comes first: a program's copy passed on.
+    keep: bool,
+}
+
+/// Sends frames to the terminal without blocking. It knows the rows the terminal has whole, so a frame sends only
+/// rows that differ; a frame not yet taken is dropped for the next one.
+#[derive(Default)]
+pub(super) struct Writer {
+    /// The bytes of each row the terminal has whole; None for a row it may show only in part.
+    shown: Vec<Option<Vec<u8>>>,
+    queue: VecDeque<Piece>,
+    /// How much of the front piece is written.
+    written: usize,
+    /// The planted fault `attach-queues-frames`: every frame is queued in full and nothing is dropped.
+    pub(super) keep_all: bool,
+}
+
+impl Writer {
+    /// Makes `rows` (each one row's bytes, starting with its cursor move) and then `tail` the next thing to send.
+    pub(super) fn frame(&mut self, rows: Vec<Vec<u8>>, tail: Vec<u8>) {
+        if self.shown.len() != rows.len() {
+            self.shown = vec![None; rows.len()];
+        }
+        if !self.keep_all {
+            // A piece begun is finished first (CAN would end its sequence, but its row would then be unknown).
+            let begun = (self.written > 0).then(|| self.queue.pop_front()).flatten();
+            let kept: Vec<Piece> = self.queue.drain(..).filter(|piece| piece.keep).collect();
+            self.queue.extend(begun);
+            self.queue.extend(kept);
+        }
+        for (row, bytes) in rows.into_iter().enumerate() {
+            if self.keep_all || self.shown[row].as_ref() != Some(&bytes) {
+                self.queue.push_back(Piece { row: Some(row), bytes, keep: false });
+            }
+        }
+        self.queue.push_back(Piece { row: None, bytes: tail, keep: false });
+    }
+
+    /// Queues the client's own sequence that no newer frame may drop (a program's copy passed on).
+    pub(super) fn keep(&mut self, bytes: Vec<u8>) {
+        self.queue.push_back(Piece { row: None, bytes, keep: true });
+    }
+
+    /// Forgets what the terminal shows, so the next frame draws every row (after the terminal was cleared).
+    pub(super) fn forget(&mut self) {
+        self.shown.iter_mut().for_each(|row| *row = None);
+    }
+
+    /// Whether anything waits to be sent.
+    pub(super) fn busy(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
+    /// Writes what the terminal takes now. Err when the terminal is gone.
+    pub(super) fn flush(&mut self) -> io::Result<()> {
+        while let Some(piece) = self.queue.front() {
+            let rest = &piece.bytes[self.written..];
+            if rest.is_empty() {
+                if let Some(row) = piece.row {
+                    let bytes = self.queue.front().map(|p| p.bytes.clone());
+                    if let Some(slot) = self.shown.get_mut(row) {
+                        *slot = bytes;
+                    }
+                }
+                self.queue.pop_front();
+                self.written = 0;
+                continue;
+            }
+            if let Some(row) = piece.row
+                && self.written == 0
+                && let Some(slot) = self.shown.get_mut(row)
+            {
+                *slot = None;
+            }
+            // SAFETY: writes from a live slice.
+            let n = unsafe { libc::write(OUTPUT, rest.as_ptr().cast(), rest.len()) };
+            if n > 0 {
+                self.written += n as usize;
+                continue;
+            }
+            let error = io::Error::last_os_error();
+            return match error.kind() {
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Ok(()),
+                _ => Err(error),
+            };
+        }
+        Ok(())
+    }
+
+    /// Before leaving: sends everything still queued, as the planted fault `attach-queues-frames` does, or nothing.
+    pub(super) fn finish(&mut self) {
+        if self.keep_all {
+            for piece in self.queue.drain(..) {
+                write_all_blocking(&piece.bytes[self.written..]);
+                self.written = 0;
+            }
+        }
+    }
+}
+
+/// Reads what the terminal sends, waiting at most `timeout_ms`; empty when nothing came, Err at end of input.
+pub(super) fn read_input(timeout_ms: i32) -> io::Result<Vec<u8>> {
+    let mut poll = libc::pollfd { fd: INPUT, events: libc::POLLIN, revents: 0 };
+    // SAFETY: polls one live descriptor.
+    let ready = unsafe { libc::poll(&mut poll, 1, timeout_ms) };
+    if ready <= 0 {
+        return Ok(Vec::new());
+    }
+    let mut buffer = vec![0u8; 4096];
+    // SAFETY: reads into a live buffer of its length.
+    let n = unsafe { libc::read(INPUT, buffer.as_mut_ptr().cast(), buffer.len()) };
+    match n {
+        0 => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+        n if n < 0 => {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted { Ok(Vec::new()) } else { Err(error) }
+        }
+        n => {
+            buffer.truncate(n as usize);
+            Ok(buffer)
+        }
+    }
+}
+
+/// The computer's name, for the status line.
+pub(super) fn host_name() -> String {
+    let mut buffer = [0u8; 256];
+    // SAFETY: gethostname writes at most the buffer's length.
+    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
+        return String::new();
+    }
+    let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+    String::from_utf8_lossy(&buffer[..end]).into_owned()
+}

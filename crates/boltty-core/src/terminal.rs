@@ -42,9 +42,18 @@ enum ClipboardRequest {
 struct ClipboardState {
     command: String,
     next: u64,
+    /// Requests to read the clipboard, each answered once, by the window.
     queue: VecDeque<(u64, String, ClipboardRequest)>,
     pending: BTreeMap<u64, (String, ClipboardFormatter)>,
+    /// The last copies programs made (id, command, text): every client gets each of them, from its own cursor.
+    writes: VecDeque<(u64, String, String)>,
+    /// The newest copy each client has been given, by client id.
+    seen: BTreeMap<String, u64>,
 }
+
+/// Copies kept for clients that have not fetched them yet, and the most clients a pane keeps a cursor for.
+const CLIPBOARD_WRITES_KEPT: usize = 8;
+const CLIPBOARD_CLIENTS_KEPT: usize = 64;
 /// The grid's events: replies to the program, clipboard requests, the bells it rang (a count) and the window title
 /// it set (OSC 0 or 2), which the side tabs show for a pane.
 #[derive(Clone)]
@@ -73,7 +82,16 @@ impl EventListener for Listener {
             _ => return,
         };
         let mut state = self.1.lock().unwrap();
-        if state.queue.len() >= 8 || state.command.is_empty() { return; }
+        if state.command.is_empty() { return; }
+        if let ClipboardRequest::Write(data) = request {
+            let Some(id) = state.next.checked_add(1) else { return; };
+            state.next = id;
+            if state.writes.len() >= CLIPBOARD_WRITES_KEPT { state.writes.pop_front(); }
+            let command = state.command.clone();
+            state.writes.push_back((id, command, data));
+            return;
+        }
+        if state.queue.len() >= 8 { return; }
         let Some(id) = state.next.checked_add(1) else { return; };
         state.next = id;
         let command = state.command.clone();
@@ -500,28 +518,48 @@ impl Terminal {
     pub(crate) fn alternate_screen(&self) -> bool {
         self.term.mode().contains(TermMode::ALT_SCREEN)
     }
-    pub fn clipboard_events(&mut self, current: Option<&str>, write: bool, read: bool,
+    /// The next clipboard event for client `client`: a copy a program made since this client's last one (every
+    /// client gets each copy), else a request to read the clipboard (each answered once). A client that has never
+    /// asked starts from the copies made after it first asks. The planted fault `clipboard-one-queue` gives every
+    /// client one shared cursor, so a copy one client took is gone for the others.
+    pub fn clipboard_events(&mut self, current: Option<&str>, write: bool, read: bool, client: &str,
         mask: &dyn Fn(&str) -> Result<String, String>) -> Result<serde_json::Value, String> {
         use base64::Engine as _;
         let mut state = self.clipboard.lock().unwrap();
         state.pending.retain(|_, (origin, _)| Some(origin.as_str()) == current);
-        while let Some((id, origin, request)) = state.queue.pop_front() {
-            if Some(origin.as_str()) != current { continue; }
-            let event = match request {
-                ClipboardRequest::Write(data) if write => serde_json::json!({"id":id,"kind":"write","data":base64::engine::general_purpose::STANDARD.encode(mask(&data)?.as_bytes())}),
-                ClipboardRequest::Read(formatter) if read => {
-                    // A missing desktop helper must not permanently fill the queue.
-                    if state.pending.len() >= 8
-                        && let Some(oldest) = state.pending.keys().next().copied()
-                    {
-                        state.pending.remove(&oldest);
-                    }
-                    state.pending.insert(id, (origin, formatter));
-                    serde_json::json!({"id":id,"kind":"read"})
+        if write {
+            let key = if crate::faults::planted("clipboard-one-queue") { "" } else { client };
+            let newest = state.writes.back().map_or(0, |(id, _, _)| *id);
+            if !state.seen.contains_key(key) && state.seen.len() >= CLIPBOARD_CLIENTS_KEPT {
+                state.seen.clear();
+            }
+            let cursor = *state.seen.entry(key.to_owned()).or_insert(newest);
+            let next = state.writes.iter().find(|(id, origin, _)| *id > cursor && Some(origin.as_str()) == current)
+                .map(|(id, _, data)| (*id, data.clone()));
+            let last = state.writes.back().map_or(cursor, |(id, _, _)| *id);
+            match next {
+                Some((id, data)) => {
+                    state.seen.insert(key.to_owned(), id);
+                    let data = mask(&data)?;
+                    return Ok(serde_json::json!({"events":[{"id":id,"kind":"write",
+                        "data":base64::engine::general_purpose::STANDARD.encode(data.as_bytes())}]}));
                 }
-                _ => continue,
-            };
-            return Ok(serde_json::json!({"events":[event]}));
+                None => { state.seen.insert(key.to_owned(), last.max(cursor)); }
+            }
+        }
+        if read {
+            while let Some((id, origin, request)) = state.queue.pop_front() {
+                if Some(origin.as_str()) != current { continue; }
+                let ClipboardRequest::Read(formatter) = request else { continue };
+                // A missing desktop helper must not permanently fill the queue.
+                if state.pending.len() >= 8
+                    && let Some(oldest) = state.pending.keys().next().copied()
+                {
+                    state.pending.remove(&oldest);
+                }
+                state.pending.insert(id, (origin, formatter));
+                return Ok(serde_json::json!({"events":[{"id":id,"kind":"read"}]}));
+            }
         }
         Ok(serde_json::json!({"events":[]}))
     }

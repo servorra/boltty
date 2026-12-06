@@ -190,7 +190,7 @@ pub(crate) fn words_and_rest(parsed: &mut Arguments) {
 }
 
 /// The owner's connection to the server at `socket`; None when no server runs there and `start` is false.
-fn connect(socket: &Path, start_one: bool) -> Result<Option<Client>, Problem> {
+pub(crate) fn connect(socket: &Path, start_one: bool) -> Result<Option<Client>, Problem> {
     // The socket's folder, the socket and the server's user are checked first, and say what is wrong; nothing is
     // read from the token or sent before. The planted `cli-token-before-check` reads the token first.
     if faults().is("cli-token-before-check") {
@@ -232,7 +232,7 @@ pub(crate) fn said(error: &CoreError) -> String {
 }
 
 /// The id of the session `name` names exactly.
-fn find(client: &Client, name: &str) -> Result<String, Problem> {
+pub(crate) fn find(client: &Client, name: &str) -> Result<String, Problem> {
     if faults().is("cli-prefix-lookup") {
         let listed = client.exchange(3, "session_list", &json!({})).map_err(|e| failed(said(&e)))?;
         if let Some(found) = listed["sessions"].as_array().and_then(|sessions| {
@@ -426,8 +426,14 @@ fn new(args: &[String]) -> Result<ExitCode, Problem> {
         }
     };
     println!("{id}");
-    if !parsed.flag("-d") {
-        eprintln!("{PREFIX}: attaching from a terminal comes with the text client; use boltty-cli attach later");
+    // As tmux's `new`: without -d, a terminal attaches to the new session; without a terminal there is nothing to
+    // attach, and the id printed is the answer.
+    // SAFETY: isatty only inspects the descriptors.
+    let terminal = unsafe { libc::isatty(libc::STDIN_FILENO) == 1 && libc::isatty(libc::STDOUT_FILENO) == 1 };
+    if !parsed.flag("-d") && terminal {
+        let socket = parsed.socket()?;
+        let args = ["--socket".to_owned(), socket.to_string_lossy().into_owned(), "--".to_owned(), id];
+        return Ok(crate::attach::run(&args));
     }
     Ok(ExitCode::SUCCESS)
 }

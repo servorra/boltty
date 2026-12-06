@@ -283,7 +283,8 @@ impl Terminal {
         observer.save(w);
         w.u64(*generation);
         let clipboard = clipboard.lock().unwrap();
-        let ClipboardState { command, next, queue: _, pending: _ } = &*clipboard;
+        // Copies not yet fetched and the clients' cursors are dropped with the connections they belong to.
+        let ClipboardState { command, next, queue: _, pending: _, writes: _, seen: _ } = &*clipboard;
         w.str(command);
         w.u64(*next);
         w.u64(bells.load(Ordering::Acquire));

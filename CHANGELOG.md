@@ -39,6 +39,14 @@
   Show here. The new Settings > Sessions page holds the choices; the limit of 64 terminals becomes the setting
   max_terminals (128 by default) and a terminal's history length the setting scrollback_lines (10,000). The session
   server saves and restores its own layout, with names, when Restore layout is on.
+- `boltty-cli attach NAME` shows a session in any terminal, as `tmux attach` does: one pane at a time, with a status
+  line (top or bottom), the prefix Ctrl+Space (`attach_prefix`) and tmux's keys after it, a detach key, a picker of
+  sessions when no name is given and of panes in a split, and `-d` to detach the session's other clients. Only
+  attach writes to the terminal, every way out puts the terminal back, and a slow terminal skips frames instead of
+  making the server queue them. Inside a Boltty pane it switches the window instead of nesting. A program's copy
+  reaches the outer terminal's clipboard only with `attach_forward_clipboard` on, and a file edit that turns it on
+  waits for a yes in the window. `boltty-cli new` attaches to the new session when run in a terminal. Settings >
+  Sessions has the "Attached terminals" group.
 - Session commands, as in tmux: `boltty-cli new`, `has`, `ls`, `rename`, `kill`, `detach`, `send`, `capture` and
   `wait`. Inside a Boltty pane the same commands are not the owner's: listing, starting, switching, renaming the
   pane's own session and detaching its window work without asking, and anything more asks on a card under the pane

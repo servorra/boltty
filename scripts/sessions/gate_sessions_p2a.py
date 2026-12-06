@@ -33,7 +33,8 @@ Normal use:
   C3b wait --input on a program that sleeps 2 s then reads: returns after 2 s and within 5 s, exit 0
   C4  no server: has x exit 1 and ls exit 0 with no output, and no server starts (no socket, no process); new -d -s x
       starts the sibling boltty-server (its pid's executable is the pinned boltty-server) and no window process
-  C14 attach work, attach -t work, attach nosuch: exit 1 "boltty-cli: attaching is not in this version"; a fake ssh
+  C14 attach is local: attach work with no terminal: exit 2, "boltty-cli: attach needs a terminal for its input and
+      output" first; attach -t work: exit 2; attach nosuch: exit 1 "boltty-cli: no session named nosuch"; a fake ssh
       first on PATH never runs
   C15 with only HOME, PATH and XDG_RUNTIME_DIR: new -d, has, ls and capture work; boltty-cli lss: exit 2
       "boltty-cli: unknown argument: lss"; no window process at any point
@@ -163,7 +164,7 @@ from gate_sessions_p1 import (
 from pane_gate_kit import Expect, Fail, need, take_lock, until, wait
 
 GATE = "gate-sessions-p2a"
-NOT_IN_VERSION = "boltty-cli: attaching is not in this version"
+NEEDS_TERMINAL = "boltty-cli: attach needs a terminal for its input and output"
 # Key names and the bytes they send (the contract's table, as tmux names them).
 KEYS: dict[str, str] = {
     "Enter": "0d",
@@ -474,9 +475,14 @@ def c14(suite: Suite, expect: Expect) -> None:
         (fake / "ssh").write_text(f'#!/bin/sh\necho "$@" >> {calls}\nexit 255\n', encoding="utf-8")
         (fake / "ssh").chmod(0o755)
         env = dict(h.env, PATH=f"{fake}:{h.env.get('PATH', '/usr/bin:/bin')}")
-        for arguments in (["attach", "work"], ["attach", "-t", "work"], ["attach", "nosuch"]):
-            done = suite.cli(h, *arguments, env=env)
-            expect.equal(" ".join(arguments), errline(done), (1, [NOT_IN_VERSION]))
+        # Attach is local and needs a terminal (here stdin is none): a name it finds is bad use without one, a name
+        # it does not find is refused first; never an ssh.
+        done = suite.cli(h, "attach", "work", env=env)
+        expect.equal("attach work", (done.returncode, done.stderr.splitlines()[:1]), (2, [NEEDS_TERMINAL]))
+        done = suite.cli(h, "attach", "-t", "work", env=env)
+        expect.equal("attach -t work", done.returncode, 2)
+        done = suite.cli(h, "attach", "nosuch", env=env)
+        expect.equal("attach nosuch", errline(done), (1, ["boltty-cli: no session named nosuch"]))
         expect.that(not calls.exists(), f"ssh ran: {calls.read_text() if calls.exists() else ''}")
 
 

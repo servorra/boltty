@@ -814,7 +814,7 @@ impl Engine {
             "session_new" => &["name", "handle", "title", "cwd", "argv", "rows", "cols"],
             "session_get" => &["name"],
             "session_list" | "session_handles" | "pane_commands_state" | "session_access_list" => &[],
-            "pane_commands_confirm" => &["value"],
+            "pane_commands_confirm" => &["value", "forward_clipboard"],
             "session_access_end" => &["tab_id"],
             "session_detach_others" | "session_show" | "session_detach" => &["tab_id"],
             "window_changes" => &["after", "timeout_ms", "tab_id"],
@@ -1009,7 +1009,8 @@ impl Engine {
                 let _guard = tab.lifecycle.lock().unwrap();
                 let commands = tab.commands.lock().unwrap();
                 let current = commands.current.as_deref();
-                tab.terminal.lock().unwrap().clipboard_events(current, write, read,
+                let client = sessions::request_client();
+                tab.terminal.lock().unwrap().clipboard_events(current, write, read, &client,
                     &|text| self.0.1.policy.text(text, true).map_err(|_| "Clipboard masking unavailable".into()))
                     .map_err(|_| error("masking_unavailable", "Clipboard masking unavailable"))
             }

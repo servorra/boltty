@@ -7,6 +7,7 @@ pub mod agent_picker;
 pub mod agent_review;
 pub mod ai_config;
 pub mod ai_help_view;
+pub mod attach;
 pub mod agent_view;
 pub mod blocks;
 pub mod change_counts;

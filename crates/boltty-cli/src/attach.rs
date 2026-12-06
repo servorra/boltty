@@ -1,0 +1,755 @@
+//! `boltty-cli attach [NAME] [-d]`: a session in the terminal this runs in, outside Boltty or over SSH, as tmux's
+//! attach does it. It is a client of the session server like a window, with an id of its own, so the server keeps its
+//! own current session and counts it for the pane's size.
+//!
+//! It draws one pane at a time, from the masked snapshot a window gets, with a status line; splits stay in the window
+//! and are reached through the picker or the prefix's keys. Keys go to the pane as typed, except the prefix (or the
+//! detach key when the prefix is `none`). Only the client's own drawing reaches the terminal (see `draw`). Every way
+//! out puts the terminal back as it was and says why in one last line (see `term`).
+//!
+//! Inside one of the server's panes it does not nest: it switches that pane's window to the session, as
+//! `boltty-cli switch NAME` does there.
+
+mod draw;
+mod keys;
+mod term;
+
+use std::{
+    path::Path,
+    process::ExitCode,
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+use boltty_api::Client;
+use boltty_client::faults::Faults;
+use boltty_core::{
+    CoreError, MODE_BRACKETED_PASTE, MODE_FOCUS, MODE_MOUSE_CLICK, MODE_MOUSE_DRAG, MODE_MOUSE_MOTION, MODE_MOUSE_REPORT,
+    MODE_MOUSE_SGR, MODE_MOUSE_UTF8, TerminalSnapshot, Workspace,
+};
+use boltty_state::{
+    attach::{AttachSettings, PrefixKeys, SplitPane, StatusLine},
+    config::Config,
+};
+use serde_json::json;
+
+use crate::sessions::{Arguments, Problem, failed, finish, usage, words_and_rest};
+use draw::Look;
+use keys::{Action, Choice, Keys};
+use term::{Way, Writer};
+
+/// How often the client looks at the workspace (detached, ended, renamed) and for copies to pass on.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// The longest one wait for a pane's change lasts.
+const WAIT_MS: u64 = 500;
+
+/// Runs `boltty-cli attach` with the arguments after it.
+pub fn run(args: &[String]) -> ExitCode {
+    finish(run_inner(args))
+}
+
+fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
+    let mut parsed = Arguments::parse(args, &["-d"], &[], None)?;
+    words_and_rest(&mut parsed);
+    if parsed.words.len() > 1 {
+        return Err(usage("attach takes one session name"));
+    }
+    let name = parsed.words.first().cloned();
+    let socket = parsed.socket()?;
+    let faults = Faults::from_environment();
+    let client = match crate::sessions::connect(&socket, false) {
+        Err(Problem::InPane(socket)) => return in_pane(name, &socket, faults),
+        Err(problem) => return Err(problem),
+        Ok(None) => {
+            return Err(failed(match &name {
+                Some(name) => format!("no session named {name}"),
+                None => "no sessions: no session server runs".into(),
+            }));
+        }
+        Ok(Some(client)) => client,
+    };
+    // The session is looked up before anything about this terminal is asked: a wrong name is the answer first.
+    let chosen = match &name {
+        Some(name) => Some(crate::sessions::find(&client, name)?),
+        None => None,
+    };
+    if !term::is_terminal() {
+        return Err(usage("attach needs a terminal for its input and output"));
+    }
+    let config = Config::load_strict(None).map_err(|error| failed(format!("the config file: {error}")))?;
+    let id = format!("attach-{}", std::process::id());
+    client.name_client(&id).map_err(|e| failed(crate::sessions::said(&e)))?;
+    if let Some(chosen) = &chosen
+        && parsed.flag("-d")
+    {
+        client
+            .exchange(3, "session_detach_others", &json!({"tab_id": chosen}))
+            .map_err(|e| failed(crate::sessions::said(&e)))?;
+    }
+    let lane = client.fork_owner().map_err(|e| failed(format!("cannot reach the session server: {e}")))?;
+    let mut app = App::new(client, lane, config.attach, faults);
+    term::enter(faults.is("attach-no-restore")).map_err(|e| failed(format!("cannot set up the terminal: {e}")))?;
+    Ok(app.run(chosen))
+}
+
+/// Inside one of the server's panes: the pane's window switches to the session instead.
+fn in_pane(name: Option<String>, socket: &Path, faults: Faults) -> Result<ExitCode, Problem> {
+    // The planted fault `attach-nests` tries to start a client here, which the server refuses.
+    if faults.is("attach-nests") {
+        return Err(failed("cannot attach: the session server refuses owner rights inside its own panes"));
+    }
+    let name = name.ok_or_else(|| usage("from inside a pane, attach needs a session name: it switches this pane's window"))?;
+    crate::sessions_pane::run("switch", &["--".to_owned(), name], socket)
+}
+
+/// What the area under the status line shows.
+enum Mode {
+    Pane,
+    /// The picker: every session (`only` None) or one session's panes; `first` when it opened before any pane
+    /// showed, so closing it leaves.
+    Picker { only: Option<usize>, pick: usize, first: bool },
+    Keys,
+}
+
+/// One row of the picker: a session (by a pane of it) or one of its panes.
+struct PickRow {
+    session: String,
+    pane: Option<String>,
+    text: String,
+}
+
+/// Something the wait lane saw.
+enum Wake {
+    Changed,
+    Lost,
+}
+
+/// Why the client leaves.
+struct Leave {
+    way: Way,
+    line: String,
+    code: ExitCode,
+}
+
+struct App {
+    client: Client,
+    /// The second connection, which the wait lane takes.
+    lane: Option<Client>,
+    settings: AttachSettings,
+    faults: Faults,
+    keys: Keys,
+    writer: Writer,
+    host: String,
+    /// The terminal's size, rows and columns.
+    size: (usize, usize),
+    mode: Mode,
+    /// The pane shown, shared with the wait lane.
+    pane: Arc<Mutex<Option<String>>>,
+    /// The session's panes as last seen, so a closed pane's session is still found.
+    members: Vec<String>,
+    session_name: String,
+    snapshot: Option<TerminalSnapshot>,
+    /// The pane changed since the last snapshot.
+    dirty: bool,
+    /// Something only the client draws changed (the prefix, a mode).
+    redraw: bool,
+    fetched: Instant,
+    looked: Instant,
+    drew_once: bool,
+    /// What the wait lane saw.
+    wake: Option<mpsc::Receiver<Wake>>,
+}
+
+impl App {
+    fn new(client: Client, lane: Client, settings: AttachSettings, faults: Faults) -> Self {
+        let mut writer = Writer::default();
+        writer.keep_all = faults.is("attach-queues-frames");
+        draw::PASS_TEXT.store(faults.is("attach-passes-output"), std::sync::atomic::Ordering::Relaxed);
+        Self {
+            client,
+            lane: Some(lane),
+            settings,
+            faults,
+            keys: Keys::new(settings, faults.is("attach-prefix-sends"), faults.is("attach-detach-key-always")),
+            writer,
+            host: term::host_name(),
+            size: term::size(),
+            mode: Mode::Pane,
+            pane: Arc::new(Mutex::new(None)),
+            members: Vec::new(),
+            session_name: String::new(),
+            snapshot: None,
+            dirty: true,
+            redraw: true,
+            fetched: Instant::now(),
+            looked: Instant::now(),
+            drew_once: false,
+            wake: None,
+        }
+    }
+
+    /// The rows the pane area has, and how many rows down it starts.
+    fn area(&self) -> (usize, usize) {
+        let rows = self.size.0.saturating_sub(1).max(1);
+        let offset = if self.settings.status_line == StatusLine::Top { 1 } else { 0 };
+        (rows, offset)
+    }
+
+    fn shown_pane(&self) -> Option<String> {
+        self.pane.lock().unwrap().clone()
+    }
+
+    fn run(&mut self, chosen: Option<String>) -> ExitCode {
+        let leave = self.attach(chosen).err().unwrap_or_else(|| self.serve());
+        self.writer.finish();
+        term::restore_after(leave.way, &leave.line);
+        self.client.disconnect();
+        leave.code
+    }
+
+    /// Starts on session `chosen` (or the picker of every session when none was named).
+    fn attach(&mut self, chosen: Option<String>) -> Result<(), Leave> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.start_waiting(tx);
+        self.wake = Some(rx);
+        match chosen {
+            Some(session) => {
+                let workspace = self.show_session(&session)?;
+                let index = group_of(&workspace, &session).ok_or_else(|| self.ended())?;
+                let panes = workspace.groups[index].layout.leaves();
+                if self.settings.split_pane == SplitPane::Picker && panes.len() > 1 {
+                    self.mode = Mode::Picker { only: Some(index), pick: 0, first: true };
+                    *self.pane.lock().unwrap() = None;
+                }
+            }
+            None => self.mode = Mode::Picker { only: None, pick: 0, first: true },
+        }
+        Ok(())
+    }
+
+    /// Makes session `session` (a pane of it) this client's current one and shows its focused pane.
+    fn show_session(&mut self, session: &str) -> Result<Workspace, Leave> {
+        let value = self.client.exchange(3, "session_show", &json!({"tab_id": session})).map_err(|e| self.lost(&e))?;
+        let workspace = self.client.workspace_from(value).map_err(|e| self.lost(&e))?;
+        let index = group_of(&workspace, session).ok_or_else(|| self.ended())?;
+        let group = &workspace.groups[index];
+        self.members = group.layout.leaves();
+        self.session_name = group.name.clone().unwrap_or_else(|| format!("({session})"));
+        self.show_pane(group.focus.clone())?;
+        Ok(workspace)
+    }
+
+    /// Shows pane `pane` at this terminal's size.
+    fn show_pane(&mut self, pane: String) -> Result<(), Leave> {
+        *self.pane.lock().unwrap() = Some(pane.clone());
+        self.mode = Mode::Pane;
+        self.snapshot = None;
+        self.dirty = true;
+        self.redraw = true;
+        self.writer.forget();
+        self.send_size()
+    }
+
+    fn send_size(&mut self) -> Result<(), Leave> {
+        let Some(pane) = self.shown_pane() else { return Ok(()) };
+        let (rows, _) = self.area();
+        match self.client.resize(&pane, rows.min(1000), self.size.1.clamp(1, 1000)) {
+            Err(error) if error.code == "transport_error" => Err(self.lost(&error)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The wait lane: waits for the shown pane's changes and tells the loop; reports a lost server.
+    fn start_waiting(&mut self, tx: mpsc::SyncSender<Wake>) {
+        let Some(lane) = self.lane.take() else { return };
+        let pane = self.pane.clone();
+        thread::spawn(move || {
+            let mut seen: Option<(String, u64)> = None;
+            loop {
+                let Some(current) = pane.lock().unwrap().clone() else {
+                    thread::sleep(Duration::from_millis(50));
+                    continue;
+                };
+                let after = seen.as_ref().filter(|(p, _)| *p == current).map_or(0, |(_, g)| *g);
+                match lane.exchange(3, "window_changes", &json!({"after": after, "timeout_ms": WAIT_MS, "tab_id": current})) {
+                    Ok(reply) => {
+                        seen = Some((current, reply["revision"].as_u64().unwrap_or(0)));
+                        if reply["changed"] == true && tx.try_send(Wake::Changed).is_err() {
+                            // A wake is already waiting: the loop fetches the newest state anyway.
+                        }
+                    }
+                    Err(error) if error.code == "transport_error" => {
+                        let _ = tx.send(Wake::Lost);
+                        return;
+                    }
+                    Err(_) => thread::sleep(Duration::from_millis(100)),
+                }
+            }
+        });
+    }
+
+    fn serve(&mut self) -> Leave {
+        loop {
+            if let Err(leave) = self.turn() {
+                return leave;
+            }
+        }
+    }
+
+    /// One turn of the loop: signals, the terminal's size, keys, the pane's changes, the workspace, the writer.
+    fn turn(&mut self) -> Result<(), Leave> {
+        let signal = term::SIGNALLED.load(std::sync::atomic::Ordering::Acquire);
+        if signal != 0 {
+            let name = match signal {
+                libc::SIGHUP => "SIGHUP",
+                libc::SIGINT => "SIGINT",
+                libc::SIGQUIT => "SIGQUIT",
+                _ => "SIGTERM",
+            };
+            return Err(Leave {
+                way: Way::Failed,
+                line: format!("[detached from {}: {name}]", self.session_label()),
+                code: ExitCode::SUCCESS,
+            });
+        }
+        if term::RESIZED.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            self.size = term::size();
+            self.writer.forget();
+            self.redraw = true;
+            self.send_size()?;
+        }
+        let wait = if self.writer.busy() { 10 } else { 50 };
+        match term::read_input(wait) {
+            Ok(bytes) if !bytes.is_empty() => self.typed(&bytes)?,
+            Ok(_) => {}
+            Err(_) => {
+                return Err(Leave { way: Way::Failed, line: String::new(), code: ExitCode::FAILURE });
+            }
+        }
+        while let Some(wake) = self.wake.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            match wake {
+                Wake::Changed => self.dirty = true,
+                Wake::Lost => return Err(self.lost_line()),
+            }
+        }
+        if self.looked.elapsed() >= LOOK_EVERY {
+            self.looked = Instant::now();
+            self.look()?;
+        }
+        let may_fetch = !self.writer.busy() || self.writer.keep_all || self.fetched.elapsed() >= LOOK_EVERY;
+        if self.dirty && may_fetch && matches!(self.mode, Mode::Pane) {
+            self.fetch()?;
+        }
+        if self.redraw {
+            self.redraw = false;
+            self.draw()?;
+        }
+        if self.writer.flush().is_err() {
+            return Err(Leave { way: Way::Failed, line: String::new(), code: ExitCode::FAILURE });
+        }
+        if self.drew_once && !self.writer.busy() && self.faults.is("attach-crash") {
+            panic!("planted fault attach-crash");
+        }
+        Ok(())
+    }
+
+    fn fetch(&mut self) -> Result<(), Leave> {
+        let Some(pane) = self.shown_pane() else { return Ok(()) };
+        self.dirty = false;
+        self.fetched = Instant::now();
+        match self.client.snapshot(&pane) {
+            Ok(snapshot) => {
+                self.snapshot = Some(snapshot);
+                self.redraw = true;
+                Ok(())
+            }
+            Err(error) if error.code == "transport_error" => Err(self.lost(&error)),
+            // The pane closed: the next look finds the session's other pane, or its end.
+            Err(_) => {
+                self.look()?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Looks at the workspace: the session ended, was detached from this client, lost the shown pane or was
+    /// renamed; and passes copies on.
+    fn look(&mut self) -> Result<(), Leave> {
+        // No session chosen yet (the picker of every session).
+        if self.members.is_empty() {
+            return Ok(());
+        }
+        let workspace = self.client.workspace_get().map_err(|e| self.lost(&e))?;
+        let index = self.members.iter().find_map(|pane| group_of(&workspace, pane)).ok_or_else(|| self.ended())?;
+        let group = &workspace.groups[index];
+        if let Some(view) = self.client.session_view()
+            && view.detached.iter().any(|pane| group.layout.contains(pane))
+        {
+            return Err(Leave {
+                way: Way::Left,
+                line: format!("[detached from {}: another client attached with -d]", self.session_label()),
+                code: ExitCode::SUCCESS,
+            });
+        }
+        let name = group.name.clone().unwrap_or_else(|| format!("({})", group.focus));
+        if name != self.session_name {
+            self.session_name = name;
+            self.redraw = true;
+        }
+        self.members = group.layout.leaves();
+        let focus = group.focus.clone();
+        if let Some(pane) = self.shown_pane()
+            && !self.members.contains(&pane)
+        {
+            self.show_pane(focus)?;
+        }
+        self.pass_copies()
+    }
+
+    /// Passes a program's copies on to the terminal when the server says to (`attach_forward_clipboard`); never a
+    /// request to read the clipboard.
+    fn pass_copies(&mut self) -> Result<(), Leave> {
+        let Some(pane) = self.shown_pane() else { return Ok(()) };
+        let on = self
+            .client
+            .exchange(3, "pane_commands_state", &json!({}))
+            .map_err(|e| self.lost(&e))?["forward_clipboard"]
+            == true;
+        let write = on || self.faults.is("attach-clipboard-always");
+        let read = self.faults.is("attach-forwards-read");
+        if !write && !read {
+            return Ok(());
+        }
+        for _ in 0..8 {
+            let reply = match self.client.exchange(3, "clipboard_events", &json!({"tab_id": pane, "write": write, "read": read})) {
+                Ok(reply) => reply,
+                Err(error) if error.code == "transport_error" => return Err(self.lost(&error)),
+                Err(_) => return Ok(()),
+            };
+            let Some(event) = reply["events"].as_array().and_then(|events| events.first()).cloned() else {
+                return Ok(());
+            };
+            match event["kind"].as_str() {
+                Some("write") => {
+                    // The data is base64 already; anything else in it would not be base64, so it is refused.
+                    let data = event["data"].as_str().unwrap_or_default();
+                    if data.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) {
+                        self.writer.keep(format!("\x1b]52;c;{data}\x07").into_bytes());
+                    }
+                }
+                Some("read") => self.writer.keep(b"\x1b]52;c;?\x07".to_vec()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Keys typed into the terminal.
+    fn typed(&mut self, bytes: &[u8]) -> Result<(), Leave> {
+        match self.mode {
+            Mode::Keys => {
+                self.mode = Mode::Pane;
+                self.writer.forget();
+                self.redraw = true;
+                Ok(())
+            }
+            Mode::Picker { .. } => {
+                if self.faults.is("attach-picker-types")
+                    && let Some(pane) = self.shown_pane()
+                {
+                    let _ = self.client.input(&pane, bytes);
+                }
+                for choice in keys::choices(bytes) {
+                    self.picked(choice)?;
+                    if !matches!(self.mode, Mode::Picker { .. }) {
+                        break;
+                    }
+                }
+                Ok(())
+            }
+            Mode::Pane => {
+                for action in self.keys.feed(bytes) {
+                    self.act(action)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn act(&mut self, action: Action) -> Result<(), Leave> {
+        match action {
+            Action::Send(bytes) => {
+                let Some(pane) = self.shown_pane() else { return Ok(()) };
+                let modes = self.snapshot.as_ref().map_or(0, |s| s.modes);
+                let bytes = if modes & MODE_MOUSE_REPORT != 0 {
+                    let (rows, offset) = self.area();
+                    keys::mouse_to_pane(&bytes, offset, rows)
+                } else {
+                    bytes
+                };
+                for chunk in bytes.chunks(60_000) {
+                    if let Err(error) = self.client.input(&pane, chunk)
+                        && error.code == "transport_error"
+                    {
+                        return Err(self.lost(&error));
+                    }
+                }
+                Ok(())
+            }
+            Action::Prefixed | Action::Nothing => {
+                self.redraw = true;
+                Ok(())
+            }
+            Action::Detach => Err(Leave {
+                way: Way::Left,
+                line: format!("[detached from {}]", self.session_label()),
+                code: ExitCode::SUCCESS,
+            }),
+            Action::Picker => {
+                self.mode = Mode::Picker { only: None, pick: 0, first: false };
+                self.writer.forget();
+                self.redraw = true;
+                Ok(())
+            }
+            Action::NextPane | Action::PreviousPane => {
+                let Some(pane) = self.shown_pane() else { return Ok(()) };
+                let count = self.members.len();
+                let at = self.members.iter().position(|p| *p == pane).unwrap_or(0);
+                if count > 1 {
+                    let next = if action == Action::NextPane { (at + 1) % count } else { (at + count - 1) % count };
+                    let next = self.members[next].clone();
+                    self.show_pane(next)?;
+                } else {
+                    self.redraw = true;
+                }
+                Ok(())
+            }
+            Action::Keys => {
+                self.mode = Mode::Keys;
+                self.writer.forget();
+                self.redraw = true;
+                Ok(())
+            }
+        }
+    }
+
+    /// A key in the picker.
+    fn picked(&mut self, choice: Choice) -> Result<(), Leave> {
+        let Mode::Picker { only, pick, first } = self.mode else { return Ok(()) };
+        let rows = self.pick_rows(only)?;
+        match choice {
+            Choice::Up => self.mode = Mode::Picker { only, pick: pick.saturating_sub(1), first },
+            Choice::Down => self.mode = Mode::Picker { only, pick: (pick + 1).min(rows.len().saturating_sub(1)), first },
+            Choice::Enter => {
+                let Some(row) = rows.get(pick) else { return Ok(()) };
+                let pane = row.pane.clone();
+                self.show_session(&row.session.clone())?;
+                if let Some(pane) = pane {
+                    self.show_pane(pane)?;
+                }
+            }
+            Choice::Close if first => {
+                let line = if self.members.is_empty() { String::new() } else { format!("[detached from {}]", self.session_label()) };
+                return Err(Leave { way: Way::Left, line, code: ExitCode::SUCCESS });
+            }
+            Choice::Close => {
+                self.mode = Mode::Pane;
+                self.writer.forget();
+            }
+            Choice::Other => {}
+        }
+        self.redraw = true;
+        Ok(())
+    }
+
+    /// The picker's rows: each session the server lists, with its panes when it has several; or one session's panes.
+    fn pick_rows(&self, only: Option<usize>) -> Result<Vec<PickRow>, Leave> {
+        let listed = self.client.exchange(3, "session_list", &json!({})).map_err(|e| self.lost(&e))?;
+        let workspace = self.client.workspace_get().map_err(|e| self.lost(&e))?;
+        let view = self.client.session_view();
+        let mut rows = Vec::new();
+        for session in listed["sessions"].as_array().into_iter().flatten() {
+            let id = session["tab_id"].as_str().unwrap_or_default().to_owned();
+            let Some(index) = group_of(&workspace, &id) else { continue };
+            if only.is_some_and(|only| only != index) {
+                continue;
+            }
+            let panes = workspace.groups[index].layout.leaves();
+            let label = match session["name"].as_str() {
+                Some(name) => name.to_owned(),
+                None => format!("({id}) {}", session["title"].as_str().unwrap_or_default()),
+            };
+            let count = if panes.len() == 1 { "1 pane ".to_owned() } else { format!("{} panes", panes.len()) };
+            let others = view.as_ref().and_then(|v| v.clients.get(index)).copied().unwrap_or(0);
+            let note = if others > 0 { "shown elsewhere" } else { "" };
+            let (label, used) = draw::text(&label, 17);
+            let text = format!("{label}{}{count}   {note}", " ".repeat(18 - used)).trim_end().to_owned();
+            rows.push(PickRow { session: id.clone(), pane: None, text });
+            if panes.len() > 1 {
+                for (n, pane) in panes.iter().enumerate() {
+                    let info = self.client.exchange(3, "terminal_info", &json!({"tab_id": pane})).unwrap_or_default();
+                    let program = info["program"].as_str().unwrap_or_default();
+                    let cwd = info["cwd"].as_str().unwrap_or_default();
+                    let cwd = std::env::var("HOME")
+                        .ok()
+                        .filter(|home| !home.is_empty() && cwd.starts_with(home.as_str()))
+                        .map_or_else(|| cwd.to_owned(), |home| format!("~{}", &cwd[home.len()..]));
+                    let text = format!("   {}  {program}  {cwd}", n + 1).trim_end().to_owned();
+                    rows.push(PickRow { session: id.clone(), pane: Some(pane.clone()), text });
+                }
+            }
+        }
+        Ok(rows)
+    }
+
+    fn session_label(&self) -> String {
+        draw::text(&self.session_name, 200).0
+    }
+
+    /// Draws the whole screen as it should be; the writer sends only rows that differ.
+    fn draw(&mut self) -> Result<(), Leave> {
+        let (area_rows, offset) = self.area();
+        let width = self.size.1;
+        let pass = self.faults.is("attach-passes-output");
+        let mut flags = Vec::new();
+        if self.keys.prefixed() {
+            flags.push("PREFIX");
+        }
+        let (area, middle): (Vec<Vec<u8>>, String) = match self.mode {
+            Mode::Pane => {
+                let middle = self.pane_middle(area_rows, width);
+                match &self.snapshot {
+                    Some(snapshot) => (draw::pane(snapshot, area_rows, width, pass), middle),
+                    None => (draw::lines(&[], area_rows, width), middle),
+                }
+            }
+            Mode::Picker { only, pick, first } => {
+                let rows = self.pick_rows(only)?;
+                let title = match only {
+                    Some(_) => format!("{}: choose a pane", self.session_label()),
+                    None => "Sessions and panes".to_owned(),
+                };
+                let mut lines = vec![(Look::Dim, title), (Look::Plain, String::new())];
+                for (i, row) in rows.iter().enumerate() {
+                    lines.push((if i == pick { Look::Chosen } else { Look::Plain }, row.text.clone()));
+                }
+                lines.push((Look::Plain, String::new()));
+                let leave = if first && only.is_some() { "detach" } else { "close" };
+                lines.push((Look::Dim, format!("↑ ↓ or j k move · Enter attach · q or Esc {leave}")));
+                let middle = match only {
+                    Some(index) if first => {
+                        let count = self.client.workspace_get().ok().and_then(|w| w.groups.get(index).map(|g| g.layout.leaves().len()));
+                        format!("{} panes: choose one", count.unwrap_or(0))
+                    }
+                    _ => "choose with ↑ ↓".to_owned(),
+                };
+                (draw::lines(&lines, area_rows, width), middle)
+            }
+            Mode::Keys => (draw::lines(&self.keys_screen(), area_rows, width), String::new()),
+        };
+        let status = draw::status(&self.session_name, &flags, &middle, &self.host, width);
+        let mut rows = vec![Vec::new(); area_rows + 1];
+        let status_row = if offset == 1 { 0 } else { area_rows };
+        rows[status_row] = status;
+        for (i, row) in area.into_iter().enumerate() {
+            rows[i + offset] = row;
+        }
+        let rows: Vec<Vec<u8>> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| [format!("\x1b[{};1H", i + 1).into_bytes(), row].concat())
+            .collect();
+        let tail = self.tail(area_rows, offset);
+        self.writer.frame(rows, tail);
+        self.drew_once = true;
+        Ok(())
+    }
+
+    /// The status line's middle while a pane shows.
+    fn pane_middle(&self, area_rows: usize, width: usize) -> String {
+        if self.keys.prefixed() {
+            return match self.settings.prefix_keys {
+                PrefixKeys::Tmux => "d detach · s sessions · ? keys".to_owned(),
+                PrefixKeys::Minimal => "d detach · s sessions".to_owned(),
+            };
+        }
+        if let Some(snapshot) = &self.snapshot
+            && (snapshot.cols > width || snapshot.rows > area_rows)
+        {
+            return format!("pane {} × {}, set by the window: top left shown", snapshot.cols, snapshot.rows);
+        }
+        let pane = self.shown_pane();
+        if self.members.len() > 1 {
+            let at = self.members.iter().position(|p| Some(p) == pane.as_ref()).map_or(0, |i| i + 1);
+            return format!("pane {at} of {}", self.members.len());
+        }
+        String::new()
+    }
+
+    /// The keys screen (the prefix, then `?`).
+    fn keys_screen(&self) -> Vec<(Look, String)> {
+        let prefix = self.settings.prefix.map_or_else(|| "none".to_owned(), |chord| chord.label());
+        let line = |keys: &str, what: &str| (Look::Plain, format!("  {keys:<13}{what}"));
+        vec![
+            (Look::Dim, format!("After {prefix}")),
+            (Look::Plain, String::new()),
+            line(&prefix, &format!("send {prefix} to the program")),
+            line("d", "detach"),
+            line("s", "sessions and panes"),
+            line("o  ← → ↑ ↓", "the session's other panes"),
+            line("?", "these keys"),
+            (Look::Plain, String::new()),
+            (Look::Dim, "Any key closes this.".to_owned()),
+        ]
+    }
+
+    /// After a frame's rows: the terminal's modes as the pane asks for them, and the cursor.
+    fn tail(&self, area_rows: usize, offset: usize) -> Vec<u8> {
+        let pane_shows = matches!(self.mode, Mode::Pane);
+        let snapshot = self.snapshot.as_ref().filter(|_| pane_shows);
+        let modes = snapshot.map_or(0, |s| s.modes);
+        let set = |on: bool, mode: u32| format!("\x1b[?{mode}{}", if on { 'h' } else { 'l' });
+        let mut out = String::new();
+        out.push_str(&set(snapshot.is_some_and(|s| s.app_cursor), 1));
+        out.push_str(&set(modes & MODE_BRACKETED_PASTE != 0, 2004));
+        out.push_str(&set(modes & MODE_MOUSE_CLICK != 0, 1000));
+        out.push_str(&set(modes & MODE_MOUSE_DRAG != 0, 1002));
+        out.push_str(&set(modes & MODE_MOUSE_MOTION != 0, 1003));
+        out.push_str(&set(modes & MODE_MOUSE_SGR != 0, 1006));
+        out.push_str(&set(modes & MODE_MOUSE_UTF8 != 0, 1005));
+        out.push_str(&set(modes & MODE_FOCUS != 0, 1004));
+        match snapshot.and_then(|s| s.cursor.map(|c| (c, s.cursor_shape))) {
+            Some(((row, col), shape)) if row < area_rows && col < self.size.1 => {
+                let shape = match shape {
+                    boltty_core::CURSOR_UNDERLINE => 4,
+                    boltty_core::CURSOR_BAR => 6,
+                    _ => 2,
+                };
+                out.push_str(&format!("\x1b[{shape} q\x1b[{};{}H\x1b[?25h", row + offset + 1, col + 1));
+            }
+            _ => out.push_str("\x1b[?25l"),
+        }
+        out.into_bytes()
+    }
+
+    fn lost(&self, error: &CoreError) -> Leave {
+        if error.code == "transport_error" {
+            return self.lost_line();
+        }
+        Leave { way: Way::Failed, line: format!("[{}]", crate::sessions::said(error)), code: ExitCode::FAILURE }
+    }
+
+    fn lost_line(&self) -> Leave {
+        Leave { way: Way::Failed, line: "[lost the session server]".into(), code: ExitCode::FAILURE }
+    }
+
+    fn ended(&self) -> Leave {
+        Leave { way: Way::Left, line: format!("[session {} ended]", self.session_label()), code: ExitCode::SUCCESS }
+    }
+}
+
+/// The index of the workspace group holding pane `pane`.
+fn group_of(workspace: &Workspace, pane: &str) -> Option<usize> {
+    workspace.groups.iter().position(|group| group.layout.contains(pane))
+}

@@ -109,7 +109,12 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   (`detached_window`), **Commands typed in a pane** a menu of Basic actions; ask for more | Basic actions only | Ask every
   time | Nothing (`pane_commands`; a value chosen here applies at once, while a looser value written into the file waits
   for a yes in the window) and **Session entries in a tab's menu** (`session_menu_entries`: Copy attach command and
-  Detach other clients). See [sessions](terminal.md#sessions).
+  Detach other clients); under Attached terminals **Prefix in an attached terminal** (`attach_prefix`), **Detach key
+  without a prefix** (`attach_detach_key`, used only while the prefix is none, greyed out otherwise), **Attaching to
+  splits shows** Last focused pane | Picker first (`attach_split_pane`), **Status line** Top | Bottom
+  (`attach_status_line`), **Keys after the prefix** tmux's | Fewer (`attach_prefix_keys`) and **Pass copies to the
+  outer terminal** (`attach_forward_clipboard`; turning it on in the file waits for a yes in the window); under Session
+  server **Keep shells across a server upgrade** (`keep_shells_on_upgrade`). See [sessions](terminal.md#sessions).
   Then the group **After a restart**: **Restore layout** (`restore_layout`, moved here from General), **Saved lines
   per pane** (`restore_scrollback_lines`, 0 to 10,000, default 2,000; 0 saves no output), **Save every**
   (`restore_save_seconds`, 5 to 600 seconds, default 30), **Programs to start again** (`restore_programs`: one row

@@ -210,6 +210,12 @@ settings plus the change. A file you may not read is treated the same way: Boltt
 | `detached_window` | string | `cover` | `cover`: Detach other clients covers the session in the other windows with "Detached" and Show here; `never`: nobody is detached and the menu entry is greyed out. Settings > Sessions, "Detached windows" |
 | `pane_commands` | string | `verbs_and_ask` | What a session command typed inside a pane may do; it is never the owner. `verbs_and_ask`: list, rename its own session, start a session, switch or detach the window whose focus is in the pane, and ask the window for rights over its own session; `verbs`: the same without asking; `ask_every_time`: each of them asked in the window first; `off`: none (the pane's program is an agent, as before). An edit in the file that allows more than before waits for a yes in the window; one that allows less applies at once |
 | `session_menu_entries` | boolean | true | A side tab's menu has Copy attach command (`boltty-cli attach NAME`, quoted for your shell) and Detach other clients. Settings > Sessions |
+| `attach_prefix` | string | `ctrl+space` | The prefix in a terminal attached with `boltty-cli attach`: Ctrl with a letter, `space` or `\` (`ctrl+b`, `ctrl+\`), or `none`. `ctrl+i` and `ctrl+m` are refused (a terminal sends them as Tab and Enter). From the next attach |
+| `attach_detach_key` | string | `ctrl+\` | The key that detaches an attached terminal while `attach_prefix` is `none`; a Ctrl chord as above. With a prefix set it does nothing |
+| `attach_split_pane` | string | `focused` | What attaching to a session with splits shows: `focused` its last focused pane, `picker` the picker of its panes first |
+| `attach_status_line` | string | `top` | Where an attached terminal's status line goes: `top` or `bottom` |
+| `attach_prefix_keys` | string | `tmux` | The keys after the prefix: `tmux` the prefix again, `d`, `s`, `o`, the arrows and `?`; `minimal` the prefix again, `d` and `s` |
+| `attach_forward_clipboard` | boolean | false | A program's copy (OSC 52) in an attached terminal reaches that terminal's clipboard. A request to read the clipboard is never passed on. Turning it on in the file waits for a yes in the window; off applies at once |
 | `notify_corner` | string | `bottom-right` | `bottom-right` or `top-right`: where the cards stack, at most three, newest nearest the corner, then "+N more" |
 
 Settings load at startup and apply live when the file changes (checked every

@@ -1,6 +1,7 @@
 //! Boltty's commands. Each takes the arguments after its name and prints what the user or an agent reads.
 
 pub mod agent_cli;
+pub mod attach;
 pub mod colours;
 pub mod history_cli;
 pub mod hook;

@@ -65,7 +65,8 @@ Attacks:
 Limits:
   L1  (--limits) 64 terminals with 10,000 lines of 200 columns: hello within 15 s; each last history line unchanged;
       RSS after at most 1.25 x before + 16 MiB
-  U8  (--systemd, microlara only; MANUAL elsewhere, never a pass) under a user systemd unit: MainPID unchanged, active
+  U8  (--systemd, microlara only; MANUAL elsewhere, never a pass) under a user systemd unit: MainPID unchanged, active,
+      a pane's application cursor and bracketed paste modes unchanged; afterwards the unit is gone
 Setting keep_shells_on_upgrade:
   S1  written as true: an update keeps three shells (same pids, server their parent)
   S2  false, window, three shells, one running sleep 60: the palette's "Update the session server" shows "This update
@@ -853,7 +854,11 @@ def u8(suite: Handover, expect: Expect) -> None:
     work.mkdir(mode=0o700)
     sock = work / "s"
     unit = f"boltty-gate-handover-{secrets.token_hex(4)}"
-    start = ["systemd-run", "--user", f"--unit={unit}", "-p", "KillMode=process", "--", str(exe)]
+    start = ["systemd-run", "--user", f"--unit={unit}", "-p", "KillMode=process"]
+    if suite.fault:
+        # A unit does not inherit the gate's environment: the planted fault goes to it explicitly.
+        start.append(f"--setenv=BOLTTY_CONTROL_FAULT={suite.fault}")
+    start += ["--", str(exe)]
     start += ([] if exe.name == "boltty-server" else ["--server"]) + ["--socket", str(sock)]
     subprocess.run(start, check=True, capture_output=True)
     try:
@@ -871,16 +876,32 @@ def u8(suite: Handover, expect: Expect) -> None:
         token = Path(str(sock) + ".owner").read_text().strip()
         conn = Conn(sock)
         conn.call(3, "auth", token=token)
+        # A pane whose program turned on application cursor keys and bracketed paste: the handover under the unit
+        # keeps the program and its terminal as they were.
+        tab = conn.call(1, "open_tab", rows=24, cols=80, allow_agent=False)["tab_id"]
+        conn.call(1, "run", tab_id=tab, argv=["sh", "-c", "printf '\\033[?1h\\033[?2004h'; exec sleep 600"], cwd="/")
+
+        def modes(c: Conn) -> tuple[Any, Any]:
+            snap = c.call(3, "snapshot", tab_id=tab)["snapshot"]
+            return snap.get("app_cursor"), snap.get("modes")
+
+        until(lambda: modes(conn)[0] is True, "the pane's program set its modes", 10)
+        before = modes(conn)
         staged = exe.with_name(".staged")
         shutil.copy2(suite.server_app, staged)
         os.replace(staged, exe)
         reply = raw_call(conn, 3, "update_server")
         need(reply.get("ok") is True, f"update: {reply}")
-        reconnect(sock, token, main, 5.0)
+        conn = reconnect(sock, token, main, 5.0)
         expect.equal("MainPID", int(show("MainPID")), main)
+        expect.equal("the pane's modes after the update", modes(conn), before)
         expect.equal("ActiveState", show("ActiveState"), "active")
     finally:
         subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True, check=False)
+        subprocess.run(["systemctl", "--user", "reset-failed", unit], capture_output=True, check=False)
+    # The transient unit is gone after the check: systemd no longer knows it (status exit 4: no such unit).
+    gone = subprocess.run(["systemctl", "--user", "status", unit], capture_output=True, check=False)
+    expect.equal("the unit after the check (systemctl status exit)", gone.returncode, 4)
 
 
 # ---------------------------------------------------------------- the setting

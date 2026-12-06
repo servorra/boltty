@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use boltty_core::{SessionList, SessionNames, SharedPaneSize};
+use boltty_state::attach::{Chord, PrefixKeys, SplitPane, StatusLine};
 use boltty_state::config::{Config, RESTORE_PROGRAM_BYTES, RESTORE_PROGRAMS_MOST, RestoreWhen};
 use serde_json::{Value, json};
 
@@ -206,10 +207,37 @@ fn pane_commands_row(applied: Option<&str>, file: &str) -> Row {
     Row::menu("pane_commands", "Commands typed in a pane", description, label(waiting.unwrap_or(file)))
 }
 
+/// A Ctrl chord typed into a field, as the file stores it (`ctrl+space`), or why it is refused; `none` too when
+/// `allow_none`.
+fn chord(text: &str, allow_none: bool) -> Result<Value, String> {
+    let lower = text.trim().to_ascii_lowercase();
+    if allow_none && lower == "none" {
+        return Ok(json!("none"));
+    }
+    if lower == "ctrl+i" || lower == "ctrl+m" {
+        let sent = if lower == "ctrl+i" { "Tab" } else { "Enter" };
+        return Err(format!("A terminal sends {} as {sent}. Choose another.", text.trim()));
+    }
+    match Chord::parse(&lower) {
+        Some(_) => Ok(json!(lower)),
+        None if allow_none => Err("Takes Ctrl with a letter, Space or \\, or none.".to_owned()),
+        None => Err("Takes Ctrl with a letter, Space or \\.".to_owned()),
+    }
+}
+
+fn prefix_chord(text: &str) -> Result<Value, String> {
+    chord(text, true)
+}
+
+fn detach_chord(text: &str) -> Result<Value, String> {
+    chord(text, false)
+}
+
 /// The Sessions page's rows.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
     let sessions = &config.sessions;
+    let attach = &config.attach;
     let names = session_names_value(sessions.session_names);
     let names_text = SESSION_NAMES_CHOICES
         .iter()
@@ -273,6 +301,67 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             "Copy attach command and Detach other clients.",
             config.session_menu_entries,
         ),
+        Row::field(
+            "attach_prefix",
+            "Prefix in an attached terminal",
+            "A Ctrl chord, or none. From the next attach.",
+            attach.prefix.map_or_else(|| "none".to_owned(), Chord::label),
+            prefix_chord,
+        )
+        .in_group("Attached terminals"),
+        {
+            let row = Row::field(
+                "attach_detach_key",
+                "Detach key without a prefix",
+                "Used only when the prefix is none.",
+                attach.detach_key.label(),
+                detach_chord,
+            );
+            if attach.prefix.is_some() { row.locked() } else { row }
+        },
+        Row::segments(
+            "attach_split_pane",
+            "Attaching to splits shows",
+            "An attached terminal draws one pane at a time.",
+            &[("Last focused pane", json!("focused")), ("Picker first", json!("picker"))],
+            &json!(match attach.split_pane {
+                SplitPane::Focused => "focused",
+                SplitPane::Picker => "picker",
+            }),
+        ),
+        Row::segments(
+            "attach_status_line",
+            "Status line",
+            "Where an attached terminal shows the session, its flags and the computer's name.",
+            &[("Top", json!("top")), ("Bottom", json!("bottom"))],
+            &json!(match attach.status_line {
+                StatusLine::Top => "top",
+                StatusLine::Bottom => "bottom",
+            }),
+        ),
+        Row::segments(
+            "attach_prefix_keys",
+            "Keys after the prefix",
+            "tmux's adds o and the arrows for the session's other panes, and ? for the keys.",
+            &[("tmux's", json!("tmux")), ("Fewer", json!("minimal"))],
+            &json!(match attach.prefix_keys {
+                PrefixKeys::Tmux => "tmux",
+                PrefixKeys::Minimal => "minimal",
+            }),
+        ),
+        Row::switch(
+            "attach_forward_clipboard",
+            "Pass copies to the outer terminal",
+            "Lets a program's copy reach the clipboard of the terminal you attached from. Reading it is never passed on.",
+            sessions.forward_clipboard,
+        ),
+        Row::switch(
+            "keep_shells_on_upgrade",
+            "Keep shells across a server upgrade",
+            "Off: an update ends every shell, after a warning.",
+            config.keep_shells_on_upgrade,
+        )
+        .in_group("Session server"),
     ]
     .into_iter()
     .chain(restore_rows(config, context.faults))

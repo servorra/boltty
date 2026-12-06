@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-use boltty_cli::{agent_cli, colours, history_cli, hook, logo, mcp, server_command, sessions, tui, update_command};
+use boltty_cli::{agent_cli, attach, colours, history_cli, hook, logo, mcp, server_command, sessions, tui, update_command};
 use boltty_client::faults::Faults;
 use boltty_state::config::{self, Config, StartupOverrides};
 
@@ -12,6 +12,7 @@ const USAGE: &str = "usage: boltty-cli COMMAND
   server restart [--socket PATH]: stop it and start a new one
   connect HOST: the session server on HOST, over ssh: its version, pid and pane count
   update-server [--end-shells] [--socket PATH]: move the session server to the installed build, keeping its shells
+  attach [NAME] [-d] [--socket PATH]: show a session in this terminal (no name: the picker)
   new [-d] [-s NAME] [-c DIR] [-- COMMAND...]: a new session; has, ls, rename, kill, detach, send, capture, wait
   history [path|list|search|show|export|delete|clear]: saved command history
   agent [--tab] NAME [DIR]: start an agent tool in a new pane (--list shows them)
@@ -51,9 +52,12 @@ fn main() -> ExitCode {
     };
     // A session command may come after `--socket PATH`, as tmux takes `-S PATH` first.
     if first == "--socket"
-        && let Some(command) = args.get(2).filter(|command| sessions::handles(command))
+        && let Some(command) = args.get(2).filter(|command| sessions::handles(command) || *command == "attach")
     {
         let rest: Vec<String> = args[..2].iter().chain(&args[3..]).cloned().collect();
+        if command == "attach" {
+            return attach::run(&rest);
+        }
         return sessions::run(command, &rest);
     }
     // The planted fault of a gate build: one of the commands is left out.
@@ -62,7 +66,7 @@ fn main() -> ExitCode {
     }
     match first.as_str() {
         "agent" => status(agent_cli::main(rest)),
-        "attach" => failed("attaching is not in this version"),
+        "attach" => attach::run(rest),
         "connect" => boltty_cli::connect::run(rest),
         "edit" => tui::run(rest).map_or_else(|message| failed(&message), |()| ExitCode::SUCCESS),
         "history" => status(history_cli::main(rest)),
@@ -91,9 +95,6 @@ fn help_text(args: &[OsString]) -> Option<String> {
     let mut text = String::from("usage: boltty-cli COMMAND\n");
     match command {
         "agent" | "history" | "mcp" => return None,
-        "attach" => text.push_str(
-            "  attach: not in this version; see new, has, ls, rename, kill, detach, send, capture and wait, and connect HOST",
-        ),
         _ if sessions::handles(command) => return Some(sessions::USAGE.to_owned()),
         _ => {
             let lines: Vec<&str> = USAGE

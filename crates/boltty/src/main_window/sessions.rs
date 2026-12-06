@@ -40,6 +40,9 @@ const GRANT_IDS: u32 = 9930;
 /// The banner's Keep and Allow.
 const LOOSEN: Group = Group::horizontal("pane-commands-loosen");
 const LOOSEN_IDS: u32 = 9960;
+/// The clipboard banner's Keep it off and Allow.
+const CLIPBOARD_LOOSEN: Group = Group::horizontal("clipboard-loosen");
+const CLIPBOARD_LOOSEN_IDS: u32 = 9964;
 
 /// `pane_commands`' values as Settings names them.
 pub(crate) fn pane_commands_label(value: &str) -> &'static str {
@@ -505,6 +508,70 @@ impl MainWindow {
                 .child(self.kit.build(SCREEN, keep, window, cx))
                 .child(self.kit.build(SCREEN, allow, window, cx))
                 .child(record.landmark_with_fields("pane-commands-loosen", 0, fields))
+                .into_any_element(),
+        )
+    }
+
+    /// The line under the title bar while the config file asks to pass programs' copies on to the terminals attached
+    /// with `boltty-cli attach`: Keep it off writes off back into the file, Allow confirms it. No pane can answer it.
+    pub(super) fn clipboard_banner(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let record = self.kit.record();
+        if !self.status.agent.clipboard_pending {
+            record.landmark_absent("clipboard-loosen", 0);
+            return None;
+        }
+        let title = "The settings file asks to pass copies to your outer terminal";
+        let text = "A program in a pane could then put text on the clipboard of the terminal you attach from. It stays \
+                    off until you answer.";
+        let colors = &self.colors;
+        let keeper = cx.entity();
+        let keep = Control::new(Kind::Button, CLIPBOARD_LOOSEN_IDS, "Keep it off")
+            .group(CLIPBOARD_LOOSEN)
+            .primary()
+            .on_click(move |_, cx| {
+                keeper.update(cx, |this, cx| {
+                    // The planted fault `keep-not-written` leaves the file as it is.
+                    if !this.kit.record().faults().is("keep-not-written") {
+                        this.store_settings(&vec![("attach_forward_clipboard", Some(json!(false)))], cx);
+                    }
+                });
+            });
+        let client = self.client.clone();
+        let allow = Control::new(Kind::Button, CLIPBOARD_LOOSEN_IDS + 1, "Allow").group(CLIPBOARD_LOOSEN).on_click(
+            move |_, _| {
+                let _ = client.exchange(3, "pane_commands_confirm", &json!({"forward_clipboard": true}));
+            },
+        );
+        let mut fields = Map::new();
+        fields.insert("title".into(), json!(title));
+        fields.insert("text".into(), json!(text));
+        Some(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(t::SPACE_8))
+                .px(px(t::SPACE_12))
+                .py(px(t::SPACE_4))
+                .bg(paint(colors.card, 1.0))
+                .border_b_1()
+                .border_color(paint(colors.border, 1.0))
+                .font_family(interface_font())
+                .text_size(px(t::TEXT_UI))
+                .text_color(paint(colors.foreground, 1.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM))).child(title))
+                        .child(div().text_color(paint(colors.muted_foreground, 1.0)).child(text)),
+                )
+                .child(self.kit.build(SCREEN, keep, window, cx))
+                .child(self.kit.build(SCREEN, allow, window, cx))
+                .child(record.landmark_with_fields("clipboard-loosen", 0, fields))
                 .into_any_element(),
         )
     }

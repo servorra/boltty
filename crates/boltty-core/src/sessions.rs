@@ -120,6 +120,9 @@ pub struct SessionSettings {
     /// What a command typed in a pane may do, as the file says; the server applies a loosening only with the
     /// window's yes (see `sessions_pane.rs`).
     pub pane_commands: PaneCommands,
+    /// Whether an attached terminal passes a program's copy (OSC 52) on to the terminal it runs in, as the file says;
+    /// turning it on from the file waits for the window's yes, as a looser `pane_commands` does.
+    pub forward_clipboard: bool,
 }
 
 impl Default for SessionSettings {
@@ -132,6 +135,7 @@ impl Default for SessionSettings {
             scrollback_lines: 10_000,
             detach_others: true,
             pane_commands: PaneCommands::default(),
+            forward_clipboard: false,
         }
     }
 }
@@ -153,7 +157,7 @@ pub fn set_request_client(client: Option<&str>) {
     REQUEST_CLIENT.with(|c| *c.borrow_mut() = client.map(str::to_owned));
 }
 
-fn request_client() -> String {
+pub(super) fn request_client() -> String {
     REQUEST_CLIENT.with(|c| c.borrow().clone()).unwrap_or_default()
 }
 
@@ -331,6 +335,7 @@ impl Engine {
             let changed = s.settings != settings;
             s.settings = settings;
             Self::pane_commands_from_file(&mut s, settings.pane_commands);
+            Self::forward_clipboard_from_file(&mut s, settings.forward_clipboard);
             changed
         };
         if changed {

@@ -64,6 +64,10 @@ pub(super) struct PaneDoor {
     created: VecDeque<Instant>,
     /// Sessions a pane created, by their id: the pane they were started from.
     pub(super) started_from: BTreeMap<String, String>,
+    /// `attach_forward_clipboard` in force, and a turning on read from the file that waits for the window's yes.
+    clipboard: Option<bool>,
+    clipboard_pending: bool,
+    clipboard_confirmed: bool,
 }
 
 impl PaneDoor {
@@ -102,16 +106,54 @@ impl Engine {
         }
     }
 
-    /// Owner `pane_commands_state`: the value in force and a loosening that waits for the window.
+    /// The file says `attach_forward_clipboard` is `on`: at the first read, or confirmed in the window first, it
+    /// applies; otherwise it waits for the window's yes. Off applies at once. The planted fault
+    /// `clipboard-loose-from-file` applies on at once.
+    pub(super) fn forward_clipboard_from_file(s: &mut State, on: bool) {
+        let door = &mut s.pane_door;
+        let loosens = on && door.clipboard == Some(false);
+        if loosens && !door.clipboard_confirmed && !faults::planted("clipboard-loose-from-file") {
+            door.clipboard_pending = true;
+            return;
+        }
+        door.clipboard = Some(on);
+        door.clipboard_pending = false;
+        door.clipboard_confirmed = false;
+    }
+
+    /// Whether an attached terminal passes a program's copy on now.
+    pub fn forward_clipboard(&self) -> bool {
+        self.0.0.lock().unwrap().pane_door.clipboard == Some(true)
+    }
+
+    /// Owner `pane_commands_state`: the values in force and the loosenings that wait for the window.
     pub(super) fn pane_commands_state(&self) -> Value {
         let s = self.0.0.lock().unwrap();
-        json!({"effective": s.pane_door.effective().name(), "pending": s.pane_door.pending.map(PaneCommands::name)})
+        let door = &s.pane_door;
+        json!({"effective": door.effective().name(), "pending": door.pending.map(PaneCommands::name),
+            "forward_clipboard": door.clipboard == Some(true), "forward_clipboard_pending": door.clipboard_pending})
     }
 
     /// Owner `pane_commands_confirm {value}`: the window's yes to `value`, which applies now if the file already
     /// says it, or as soon as it does.
+    /// `{forward_clipboard: true}` is the window's yes to passing copies on, in the same way.
     pub(super) fn pane_commands_confirm(&self, args: &Value) -> Result<Value, CoreError> {
-        fields(args, &["value"])?;
+        fields(args, &["value", "forward_clipboard"])?;
+        if let Some(on) = args.get("forward_clipboard") {
+            let on = on.as_bool().ok_or_else(|| invalid("forward_clipboard must be a boolean"))?;
+            let mut s = self.0.0.lock().unwrap();
+            let door = &mut s.pane_door;
+            if on && door.clipboard_pending {
+                door.clipboard = Some(true);
+                door.clipboard_pending = false;
+                door.clipboard_confirmed = false;
+            } else if on {
+                door.clipboard_confirmed = true;
+            }
+            drop(s);
+            self.0.1.window_signal.notify();
+            return Ok(self.pane_commands_state());
+        }
         let value = PaneCommands::from_name(string(args, "value")?)
             .ok_or_else(|| invalid("value must be \"verbs_and_ask\", \"verbs\", \"ask_every_time\" or \"off\""))?;
         let mut s = self.0.0.lock().unwrap();

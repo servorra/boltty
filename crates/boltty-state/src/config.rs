@@ -130,6 +130,8 @@ pub struct Config {
     pub sessions: boltty_core::SessionSettings,
     /// A side tab's menu offers "Copy attach command" and "Detach other clients".
     pub session_menu_entries: bool,
+    /// A terminal attached with `boltty-cli attach`: its prefix, detach key, splits, status line and prefix keys.
+    pub attach: crate::attach::AttachSettings,
     /// The window corner the agent cards stack in.
     pub notify_corner: NotifyCorner,
     /// AI help's models and settings (docs/config.md, "AI help").
@@ -518,6 +520,7 @@ impl Default for Config {
             notify_card_seconds: 8,
             sessions: boltty_core::SessionSettings::default(),
             session_menu_entries: true,
+            attach: crate::attach::AttachSettings::default(),
             notify_corner: NotifyCorner::BottomRight,
             new_window_panes: 1,
             ai: crate::ai_config::AiConfig::default(),
@@ -691,6 +694,16 @@ impl Config {
     /// Boltty: the defaults are used, the error goes to stderr, and Settings shows it. A file that
     /// holds a setting Boltty removed loses it here ([`crate::retired`]).
     pub fn load(explicit: Option<&Path>) -> Result<Self, String> {
+        Self::load_from(explicit, false)
+    }
+
+    /// As [`Config::load`], except that a bad value in the file is an error instead of a notice and the defaults: for
+    /// a command that cannot show a notice and would otherwise run on settings the user did not write.
+    pub fn load_strict(explicit: Option<&Path>) -> Result<Self, String> {
+        Self::load_from(explicit, true)
+    }
+
+    fn load_from(explicit: Option<&Path>, strict: bool) -> Result<Self, String> {
         let default_path;
         let path = match explicit {
             Some(path) => path,
@@ -714,6 +727,9 @@ impl Config {
                 match Self::from_file(path, &text) {
                     Ok(config) => config,
                     Err(error) => {
+                        if strict && !crate::faults::planted("bad-value-ignored") {
+                            return Err(format!("{}: {error}", path.display()));
+                        }
                         // The planted fault `bad-value-ignored` treats every error like an unknown key's.
                         if !crate::faults::planted("bad-value-ignored") {
                             eprintln!("boltty: config {}: {error}; using the default settings", path.display());
@@ -1193,6 +1209,13 @@ impl Config {
                 "session_menu_entries" => {
                     config.session_menu_entries = value.as_bool().ok_or("session_menu_entries must be a boolean")?;
                 }
+                "attach_forward_clipboard" => {
+                    config.sessions.forward_clipboard =
+                        value.as_bool().ok_or("attach_forward_clipboard must be a boolean")?;
+                }
+                "attach_prefix" | "attach_detach_key" | "attach_split_pane" | "attach_status_line" | "attach_prefix_keys" => {
+                    config.attach.read(key.as_str(), value)?;
+                }
                 "notify_card_seconds" => {
                     config.notify_card_seconds = value
                         .as_u64()
@@ -1357,7 +1380,6 @@ pub const DEFAULTS: &[SettingDefault] = {
         // General
         setting("new_window_panes", Whole(1), Range::Whole(1, 2)),
         setting("restore_layout", Bool(true), Free),
-        setting("keep_shells_on_upgrade", Bool(true), Free),
         setting("post_ai", Bool(false), Free),
         setting("animations", Bool(true), Free),
         setting("first_start_logo", Bool(true), Free),
@@ -1403,6 +1425,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("terminal_colors", Unset, Free),
         setting("scrollback_lines", Whole(10_000), Range::Whole(0, 100_000)),
         // Sessions
+        setting("keep_shells_on_upgrade", Bool(true), Free),
         setting("session_list", Text("named"), Choices(&["named", "all"])),
         setting("session_names", Text("title"), Choices(&["title", "plain", "title_and_handle"])),
         setting("shared_pane_size", Text("latest"), Choices(&["latest", "smallest", "largest"])),
@@ -1410,6 +1433,12 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("detached_window", Text("cover"), Choices(&["cover", "never"])),
         setting("session_menu_entries", Bool(true), Free),
         setting("pane_commands", Text("verbs_and_ask"), Choices(&["verbs_and_ask", "verbs", "ask_every_time", "off"])),
+        setting("attach_prefix", Text("ctrl+space"), Free),
+        setting("attach_detach_key", Text("ctrl+\\"), Free),
+        setting("attach_split_pane", Text("focused"), Choices(&["focused", "picker"])),
+        setting("attach_status_line", Text("top"), Choices(&["top", "bottom"])),
+        setting("attach_prefix_keys", Text("tmux"), Choices(&["tmux", "minimal"])),
+        setting("attach_forward_clipboard", Bool(false), Free),
         setting("restore_scrollback_lines", Whole(2_000), Range::Whole(0, 10_000)),
         setting("restore_save_seconds", Whole(30), Range::Whole(5, 600)),
         setting("restore_programs", List(&[]), Free),

@@ -7,7 +7,7 @@ use serde_json::{Map, Number, Value};
 use std::{fs, io::Write, path::Path};
 
 /// Settings whose element text is true or false.
-const BOOL: [&str; 17] = ["change_counts", "session_menu_entries", "first_start_logo", "post_ai", "ai_features_asked", "compose_spell_check", "compose_send_enter",
+const BOOL: [&str; 18] = ["change_counts", "session_menu_entries", "attach_forward_clipboard", "first_start_logo", "post_ai", "ai_features_asked", "compose_spell_check", "compose_send_enter",
     "osc52_write", "osc52_read", "restore_layout", "animations", "rails", "history", "ai_send_shell_folder", "font_ligatures",
     "ask_before_closing", "keep_shells_on_upgrade"];
 /// Settings written as whole numbers.

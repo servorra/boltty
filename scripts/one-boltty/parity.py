@@ -80,12 +80,15 @@ EXCEPTIONS: dict[str, tuple[str, list[str], int, str, str]] = {
     ),
     "cli-none": ("boltty-cli", [], 2, "", r"(?s).+"),
     # `connect HOST` (remote hosts, part 3) is the ssh gate's: its behaviour and refusals are fixed there, not here.
+    # `attach NAME` (sessions P2b, the text client) exists since 2.1, so the earlier "attaching is not in this version"
+    # no longer holds (a decision change, 2026-12-06, Y217 and the sessions plan). In this scratch run no session
+    # server runs, so a name gets P2b's no-server refusal (designs/gates-sessions-p2b.md, TC7).
     "cli-attach": (
         "boltty-cli",
         ["attach", "host"],
         1,
         "",
-        r"boltty-cli: attaching is not in this version\n",
+        r"boltty-cli: no session named host\n",
     ),
     "window-version": ("boltty", ["--version"], 0, r"boltty \S+\n", ""),
     "window-unknown": (

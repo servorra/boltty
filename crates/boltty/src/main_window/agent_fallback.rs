@@ -32,6 +32,8 @@ pub(super) struct AgentLook {
     /// `pane_commands` as the server applies it (empty when it does not say), and a looser value from the config
     /// file waiting for a yes.
     pub(super) pane_commands: (String, Option<String>),
+    /// The config file turned `attach_forward_clipboard` on, and that waits for a yes.
+    pub(super) clipboard_pending: bool,
     /// Sessions a pane's command started, by their id: the pane they came from.
     pub(super) started_from: BTreeMap<String, String>,
 }
@@ -95,7 +97,8 @@ pub(super) fn read_agent_look(look: &Value) -> AgentLook {
         .flatten()
         .filter_map(|(id, pane)| Some((id.clone(), pane.as_str()?.to_owned())))
         .collect();
-    AgentLook { panes, questions, grants, pane_commands, started_from }
+    let clipboard_pending = look["pane_commands"]["forward_clipboard_pending"] == true;
+    AgentLook { panes, questions, grants, pane_commands, clipboard_pending, started_from }
 }
 
 /// An option as its button reads: the first letter in capitals ("yes" is "Yes").

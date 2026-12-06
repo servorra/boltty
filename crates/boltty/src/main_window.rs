@@ -2087,6 +2087,7 @@ impl Render for MainWindow {
             .child(title_bar)
             .child(self.hairline(Axis::Rows, scale))
             .children(self.loosen_banner(window, cx))
+            .children(self.clipboard_banner(window, cx))
             .children(self.close_notice(window, cx))
             .child(body)
             .children(self.status_line(scale))
