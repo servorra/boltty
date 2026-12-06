@@ -91,6 +91,8 @@
 - The Arch packages ship a systemd user unit, `boltty-server.service`, switched off, and a man page for each program.
 - The window warns that its session server is another build when that server is not the `boltty-server` installed
   beside it (before, when it was not the window's own file).
+- `cargo clippy --workspace --all-targets -- -D warnings` is clean: the test modules of `boltty-git` and `boltty-core`'s
+  Linux platform file moved to the end of their files, with no change to any code or test.
 
 ### Fixed
 

@@ -525,38 +525,6 @@ fn common_lines(old: &[&[u8]], new: &[&[u8]]) -> Vec<(usize, usize)> {
     pairs
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn marks_for_a_change_an_insert_and_a_removal() {
-        let head = "a\nb\nc\nd\ne\n";
-        assert_eq!(line_changes(head.as_bytes(), head), vec![]);
-        assert_eq!(
-            line_changes(head.as_bytes(), "a\nB\nc\nnew\nd\n"),
-            vec![
-                LineChange {
-                    kind: ChangeKind::Changed,
-                    start: 1,
-                    count: 1
-                },
-                LineChange {
-                    kind: ChangeKind::Added,
-                    start: 3,
-                    count: 1
-                },
-                LineChange {
-                    kind: ChangeKind::Deleted,
-                    start: 5,
-                    count: 0
-                },
-            ]
-        );
-        assert_eq!(line_changes(b"one\r\ntwo\r\n", "one\r\ntwo\r\n"), vec![]);
-    }
-}
-
 /// Folds the ignored entries of `listed` into their folders as `git status --ignored` does: a folder that holds no
 /// tracked file and nothing but ignored entries becomes one `Ignored` entry, the outermost such folder.
 fn collapse_ignored(
@@ -587,4 +555,36 @@ fn collapse_ignored(
 /// `files-hold-the-look`, which brings back the whole look as it was before.
 fn walks_ignored() -> bool {
     planted("status-walks-ignored") || planted("files-hold-the-look")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_for_a_change_an_insert_and_a_removal() {
+        let head = "a\nb\nc\nd\ne\n";
+        assert_eq!(line_changes(head.as_bytes(), head), vec![]);
+        assert_eq!(
+            line_changes(head.as_bytes(), "a\nB\nc\nnew\nd\n"),
+            vec![
+                LineChange {
+                    kind: ChangeKind::Changed,
+                    start: 1,
+                    count: 1
+                },
+                LineChange {
+                    kind: ChangeKind::Added,
+                    start: 3,
+                    count: 1
+                },
+                LineChange {
+                    kind: ChangeKind::Deleted,
+                    start: 5,
+                    count: 0
+                },
+            ]
+        );
+        assert_eq!(line_changes(b"one\r\ntwo\r\n", "one\r\ntwo\r\n"), vec![]);
+    }
 }
