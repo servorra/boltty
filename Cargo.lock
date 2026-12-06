@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "async-channel",
  "boltty-api",
@@ -761,7 +761,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-acp"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "agent-client-protocol",
  "boltty-transcript",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-cli"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "boltty-api",
  "boltty-client",
@@ -798,7 +798,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-client"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "boltty-api",
  "boltty-core",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "base64 0.23.1",
  "boltty-acp",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "libc",
  "ropey",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-editor"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "boltty-edit",
  "boltty-syntax",
@@ -845,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-git"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "gix",
  "libc",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-lsp"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "libc",
  "lsp-types",
@@ -863,11 +863,11 @@ dependencies = [
 
 [[package]]
 name = "boltty-mask"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 
 [[package]]
 name = "boltty-model"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "httparse",
  "rustls",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-server"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "boltty-api",
  "boltty-client",
@@ -888,7 +888,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-state"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -903,7 +903,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-syntax"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "boltty-edit",
  "tree-sitter",
@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-transcript"
-version = "2.1.0-dev.7"
+version = "2.1.0-dev.8"
 dependencies = [
  "serde",
  "serde_json",

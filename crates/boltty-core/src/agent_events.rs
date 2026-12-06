@@ -175,11 +175,13 @@ impl Engine {
                 .cloned()
                 .collect();
             let now = Instant::now();
-            if !found.is_empty() || now >= deadline {
+            // A stopping server answers at once, so the client thread it joins ends within one look.
+            if !found.is_empty() || now >= deadline || self.0.1.stopping() {
                 let next = found.last().and_then(|event| event["id"].as_u64()).unwrap_or(after);
                 return Ok(json!({"events": found, "next": next}));
             }
-            state = events.added.wait_timeout(state, deadline - now).unwrap().0;
+            let left = (deadline - now).min(Duration::from_millis(100));
+            state = events.added.wait_timeout(state, left).unwrap().0;
         }
     }
 }

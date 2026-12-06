@@ -50,6 +50,8 @@
 
 ### Fixed
 
+- Stopping the session server while a window was connected could take up to 30 seconds: a window's waits for
+  changes and events missed the stop. The server now ends within a fraction of a second.
 - The window tells the session server which pane has the keyboard, and that it has none while another window is in
   front, so a finished command notifies only for a pane you are not looking at.
 - A config file that still held a setting Boltty had removed itself (the start-up greeting's switch and its paint

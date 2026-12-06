@@ -869,7 +869,15 @@ impl Engine {
                 if finished{reply["finished"]=json!(true);}
                 return Ok(reply);
             }
-            let revision=self.0.1.window_signal.wait(after,Duration::from_millis(timeout));
+            // Shutdown's notify wakes a wait that already sleeps, but not one that starts after it (a request read
+            // just as the server stops): each sleep is short and the wait ends once the server stops, so the client
+            // thread the server joins ends within one look rather than at the wait's deadline.
+            let deadline=Instant::now()+Duration::from_millis(timeout);
+            let revision=loop{
+                let left=deadline.saturating_duration_since(Instant::now());
+                let revision=self.0.1.window_signal.wait(after,left.min(Duration::from_millis(100)));
+                if revision!=after || left.is_zero() || self.0.1.stopping(){break revision;}
+            };
             return Ok(json!({"revision":revision,"changed":revision!=after}));
         }
         if op == "look_state" {

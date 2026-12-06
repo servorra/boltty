@@ -360,19 +360,22 @@ impl Engine {
             }
             passed = passed.max(cursor);
             let left = deadline.saturating_duration_since(Instant::now());
+            // Each sleep is short: shutdown's wake can land between the `stopping` look above and the sleep, and is
+            // then not seen by it, so the next look catches the stop instead of the wait's deadline.
+            let slice = left.min(Duration::from_millis(100));
             if let Some(signal) = &signal {
                 // The revision is read while the ring is held, so an event published after this pass ends the
                 // wait at once.
                 let seen = signal.current();
                 drop(ring);
-                let woke = signal.wait(seen, left) != seen;
+                let woke = signal.wait(seen, slice) != seen;
                 if !woke && Instant::now() >= deadline { observe(); }
                 ring = safety.events.lock().unwrap();
                 continue;
             }
-            let (next, timed) = safety.changed.wait_timeout(ring,left).unwrap();
+            let (next, _) = safety.changed.wait_timeout(ring, slice).unwrap();
             ring = next;
-            if timed.timed_out(){drop(ring);observe();ring=safety.events.lock().unwrap();}
+            if Instant::now() >= deadline {drop(ring);observe();ring=safety.events.lock().unwrap();}
         }
     }
     pub fn record_agent(
