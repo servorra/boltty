@@ -510,14 +510,18 @@ impl MainWindow {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let stopped = match lifecycle::running(&socket)? {
-                        Some(server) => lifecycle::stop(server, &socket).map(|()| true)?,
-                        None => false,
-                    };
+                    let running = lifecycle::running(&socket)?;
+                    let stopped = running.is_some();
                     if !restart {
+                        if let Some(server) = running {
+                            lifecycle::stop(server, &socket)?;
+                        }
                         return Ok((stopped, None));
                     }
-                    let started = lifecycle::start(&socket, config.as_deref(), overrides)?;
+                    let started = match running {
+                        Some(server) => lifecycle::restart(server, &socket, config.as_deref(), overrides)?,
+                        None => lifecycle::start(&socket, config.as_deref(), overrides)?,
+                    };
                     Ok::<_, String>((stopped, Some(started)))
                 })
                 .await;

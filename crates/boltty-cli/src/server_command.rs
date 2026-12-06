@@ -3,9 +3,12 @@
 //! - `stop` asks the running server to stop (the socket API's owner-only `server_stop`, the same stop as SIGTERM:
 //!   every pane ends at once) and waits until its socket is gone and its process has ended, at most
 //!   [`boltty_client::lifecycle::STOP_WAIT`]. Without a server it says so and succeeds.
-//! - `restart` stops it as above and starts a new one from this program, the way a window starts one. Open windows
-//!   find the new server by themselves and open a new tab on it.
-//! - `status` prints the running server's version, pid and pane count, or exits [`EXIT_NONE`] when none runs.
+//! - `restart` stops it as above and starts a new one from the installed `boltty-server`, the way a window starts
+//!   one, or through systemd when the unit is enabled. Open windows find the new server by themselves and open a new
+//!   tab on it.
+//! - `status` prints the running server's version, pid and pane count, or exits [`EXIT_NONE`] when none runs. A
+//!   server that runs as a systemd user unit adds a line `Run by UNIT.`; `stop` and `restart` then go through
+//!   `systemctl --user`, once the owner check has passed.
 //!
 //! The server is the one at --socket, else the one of the pane the command runs in (BOLTTY_SOCKET), else the
 //! default one.
@@ -21,7 +24,7 @@ use std::{
 
 use boltty_client::{
     faults::Faults,
-    lifecycle::{NONE_RUNNING, hello_version, running, start, stop},
+    lifecycle::{NONE_RUNNING, hello_version, restart, running, start, stop},
 };
 use boltty_core::platform;
 use boltty_state::config;
@@ -110,6 +113,9 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
                     server.pid,
                     panes(count)
                 );
+                if let Some(unit) = &server.unit {
+                    println!("Run by {unit}.");
+                }
                 Ok(ExitCode::SUCCESS)
             }
         },
@@ -125,13 +131,14 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
             }
         },
         "restart" => {
-            if let Some(server) = running(&socket).map_err(failed)?
-                && !faults().is("restart-keeps-server")
-            {
-                stop(server, &socket).map_err(Problem::Failed)?;
+            let overrides = config::StartupOverrides::default();
+            let (client, hello) = match running(&socket).map_err(failed)? {
+                Some(server) if !faults().is("restart-keeps-server") => {
+                    restart(server, &socket, None, overrides)
+                }
+                _ => start(&socket, None, overrides),
             }
-            let (client, hello) = start(&socket, None, config::StartupOverrides::default())
-                .map_err(Problem::Failed)?;
+            .map_err(Problem::Failed)?;
             client.disconnect();
             println!(
                 "Session server restarted (version {}).",

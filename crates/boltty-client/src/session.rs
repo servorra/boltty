@@ -33,6 +33,13 @@ pub fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path
             }
         }
     }
+    // An enabled user unit starts the server, unless the caller asks for settings only a server of its own takes.
+    if config.is_none() && !post_ai
+        && let Some(started) = crate::lifecycle::start_unit(socket)
+    {
+        started.map_err(io::Error::other)?;
+        return wait_for_unit_server(socket, owner);
+    }
     let exe = crate::programs::server()?;
     // The server's stderr goes to a file only this launcher can read (unlinked as soon as the server has it), so a
     // server that fails before its socket appears can say why instead of the launcher reporting a timeout.
@@ -76,6 +83,28 @@ pub fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path
                         Some(reason) => io::Error::other(reason),
                         None => io::Error::new(io::ErrorKind::TimedOut, "server startup timed out"),
                     });
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Waits for the socket of the server `systemctl start` brought up. It is a new server for this caller (restore the
+/// layout), whoever asked systemd for it.
+fn wait_for_unit_server(socket: &Path, owner: bool) -> io::Result<(Client, bool)> {
+    let connect: fn(&Path) -> io::Result<Client> = if owner { Client::connect_owner } else { Client::connect_agent };
+    let deadline = Instant::now() + crate::lifecycle::UNIT_WAIT;
+    loop {
+        match connect(socket) {
+            Ok(client) => return Ok((client, true)),
+            Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!("{} did not open the session socket", crate::lifecycle::configured_unit()),
+                    ));
                 }
                 thread::sleep(Duration::from_millis(20));
             }

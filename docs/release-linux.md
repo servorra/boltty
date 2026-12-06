@@ -60,7 +60,8 @@ makepkg --printsrcinfo > .SRCINFO
 It builds three packages: `boltty`, the window, which the application launcher opens; `boltty-cli`, the commands
 (`boltty-cli history`, `boltty-cli mcp`); and `boltty-server`, the session server. `boltty` needs the other two. A
 machine without a desktop installs `boltty-server` and `boltty-cli`. `boltty-server` also holds the systemd user
-unit `boltty-server.service`, switched off. `packaging/arch-git` does the same from a git checkout.
+unit `boltty-server.service`, switched off (`systemctl --user enable --now boltty-server` turns it on; see
+[the session server](terminal.md#the-session-server)). `packaging/arch-git` does the same from a git checkout.
 
 Commit `PKGBUILD` and `.SRCINFO` together. Publishing to the AUR is done by hand.
 `scripts/gate-p1-packages.sh` checks both packages in clean Debian, Ubuntu and Arch containers

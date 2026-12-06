@@ -12,14 +12,13 @@
   <launchable type="desktop-id">boltty.desktop</launchable>
   <provides>
     <binary>boltty</binary>
-    <binary>boltty</binary>
   </provides>
   <developer id="com.servorra">
     <name>Servorra LLC</name>
   </developer>
   <url type="homepage">https://github.com/servorra/boltty</url>
   <releases>
-    <release version="2.1.0~dev.10" date="2026-12-06" type="development"/>
+    <release version="2.1.0~dev.11" date="2026-12-06" type="development"/>
     <release version="2.0.3" date="2026-12-05" type="stable"/>
     <release version="2.0.2" date="2026-12-05" type="stable"/>
     <release version="2.0.1" date="2026-12-05" type="stable"/>

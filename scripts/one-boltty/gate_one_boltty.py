@@ -1140,6 +1140,19 @@ def s6(run: Run) -> list[str]:
                 wrong.append(
                     f"a pane's restart changed MainPID to {main_pid(unit)} ({pane_cli})"
                 )
+            # What the sleeper is, right before the stop: its process group and session against the pane shell's.
+            # A sleeper still in the pane's session would end with the pane, which is no fault of the stop.
+            shell_ids = next(
+                (
+                    ids
+                    for p in Path("/proc").iterdir()
+                    if p.name.isdigit()
+                    and _cmdline(p).startswith("sh -c setsid sleep 3001")
+                    and (ids := stat_ids(int(p.name)))
+                ),
+                None,
+            )
+            sleeper_ids = stat_ids(int(sleeper[0].name)) if sleeper else None
             code, said = cli(run, env, "server", "stop", "--socket", str(sock))
             if not wait(
                 lambda: (
@@ -1152,7 +1165,10 @@ def s6(run: Run) -> list[str]:
                     f"stop: exit {code}, unit {systemctl('is-active', unit).stdout.strip()}, socket {sock.exists()}"
                 )
             if sleeper and not alive(int(sleeper[0].name)):
-                wrong.append("the pane's setsid sleep died with the stop")
+                wrong.append(
+                    "the pane's setsid sleep died with the stop "
+                    f"(before the stop: sleeper pgid/sid {sleeper_ids}, pane shell pgid/sid {shell_ids})"
+                )
             for entry in sleeper or []:
                 try:
                     os.kill(int(entry.name), signal.SIGKILL)
@@ -1163,6 +1179,17 @@ def s6(run: Run) -> list[str]:
             (folder / unit).unlink(missing_ok=True)
             systemctl("daemon-reload")
     return wrong
+
+
+def stat_ids(pid: int) -> tuple[int, int] | None:
+    """(process group, session) of `pid` from /proc/PID/stat, or None when it is gone."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    # The command name sits in parentheses and may hold spaces; the fields after it start with the state.
+    fields = stat[stat.rindex(")") + 2 :].split()
+    return int(fields[2]), int(fields[3])
 
 
 def _cmdline(entry: Path) -> str:

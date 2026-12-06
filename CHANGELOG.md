@@ -49,6 +49,9 @@
 - `boltty-cli connect HOST` reaches the session server on another machine over the system's `ssh` and prints its
   version, pid and pane count. One ssh connection carries every connection to that server, and your ssh config
   decides user, port, keys and jumps.
+- The session server can run as the systemd user unit `boltty-server.service` (switched off in the packages). While
+  the unit is enabled, a window or `boltty-cli server restart` that finds no server starts the unit; a server run by
+  it is stopped and restarted through systemctl, and `boltty-cli server status` says `Run by boltty-server.service.`
 
 ### Changed
 

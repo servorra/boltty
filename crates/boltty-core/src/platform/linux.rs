@@ -2020,6 +2020,48 @@ pub fn process_running(pid: u32) -> bool {
         .is_some_and(|state| state != "Z" && state != "X")
 }
 
+/// The systemd user unit this process is the main process of, if it is: the unit name from the process's cgroup, taken
+/// only when systemd says it executed this very process (`SYSTEMD_EXEC_PID`), so a server a window started from
+/// inside the window's own service never claims that service's name. Read once.
+pub fn own_unit() -> Option<String> {
+    static UNIT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    UNIT.get_or_init(|| {
+        let executed = std::env::var("SYSTEMD_EXEC_PID").ok()?.parse::<u32>().ok()?;
+        if executed != std::process::id() {
+            return None;
+        }
+        unit_from_cgroup(&fs::read_to_string("/proc/self/cgroup").ok()?)
+    })
+    .clone()
+}
+
+/// The service unit named by the last folder of the cgroup v2 line (`0::/user.slice/.../name.service`).
+fn unit_from_cgroup(text: &str) -> Option<String> {
+    let path = text.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let name = path.rsplit('/').next()?;
+    valid_unit_name(name).then(|| name.to_owned())
+}
+
+/// Whether `name` is a plain service unit name, safe to hand to systemctl as an argument: letters, digits and
+/// `: _ . @ -` ending in `.service`, and not starting with `-`.
+pub fn valid_unit_name(name: &str) -> bool {
+    name.len() <= 256
+        && name.ends_with(".service")
+        && !name.starts_with(['-', '.'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '@' | '-'))
+}
+
+/// Runs `systemctl --user ARGS` and gives its output.
+pub fn systemctl_user(args: &[&str]) -> io::Result<std::process::Output> {
+    std::process::Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+}
+
 /// Sends SIGTERM to process `pid`: how an older session server without `server_stop` is asked to stop, the same
 /// stop its signal handler runs.
 pub fn terminate(pid: u32) -> io::Result<()> {
@@ -2540,6 +2582,27 @@ mod runtime_directory_tests {
         assert_eq!(socket, base.join("boltty/server.sock"));
         assert_eq!(fs::metadata(base.join("boltty")).unwrap().mode() & 0o777, 0o700);
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_unit_is_the_last_folder_of_the_cgroup() {
+        let line = "0::/user.slice/user-1000.slice/app.slice/boltty-server.service\n";
+        assert_eq!(unit_from_cgroup(line).as_deref(), Some("boltty-server.service"));
+        // A scope (a terminal's or a session's) is no unit of ours, and cgroup v1 lines say nothing.
+        assert_eq!(unit_from_cgroup("0::/user.slice/user-1000.slice/session-3.scope\n"), None);
+        assert_eq!(unit_from_cgroup("12:cpu:/user.slice\n"), None);
+        assert_eq!(unit_from_cgroup("0::/\n"), None);
+    }
+
+    #[test]
+    fn a_unit_name_is_plain() {
+        assert!(valid_unit_name("boltty-server.service"));
+        assert!(valid_unit_name("boltty-server-gate-1234.service"));
+        // A template instance carries an at sign.
+        assert!(valid_unit_name(&format!("app-boltty{}autostart.service", '@')));
+        for bad in ["boltty-server", "--now.service", ".hidden.service", "a b.service", "a/b.service", "a;b.service", ""] {
+            assert!(!valid_unit_name(bad), "{bad:?}");
+        }
     }
 
     #[test]

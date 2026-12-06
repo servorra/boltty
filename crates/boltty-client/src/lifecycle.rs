@@ -4,6 +4,10 @@
 //! Only the server's owner may stop it: the same check as every owner request, which a program inside one of the
 //! server's own panes does not pass. An older server without `server_stop` is sent SIGTERM instead, once its owner
 //! check has passed.
+//!
+//! A server that runs as a systemd user unit (its hello names the unit) is stopped and restarted through systemctl,
+//! after the owner check, so systemd keeps its own idea of the server true. A window or command that finds no server
+//! starts the unit instead of a program of its own when the unit is enabled and the socket is the default one.
 
 use std::{
     io,
@@ -25,6 +29,20 @@ const NOT_OWNER: &str = "only the session server's owner may do this, and a prog
                          the owner: run it from another terminal, or use Restart session server or Stop session \
                          server in Boltty's command palette";
 
+/// The unit the packages ship, and the one `BOLTTY_UNIT` replaces (the gates use a private one).
+pub const DEFAULT_UNIT: &str = "boltty-server.service";
+/// How long a unit's restart or start may take until its server answers.
+pub const UNIT_WAIT: Duration = Duration::from_secs(10);
+
+/// The unit that serves the default socket when enabled: `BOLTTY_UNIT` if it names a plain service unit, else
+/// [`DEFAULT_UNIT`].
+pub fn configured_unit() -> String {
+    std::env::var("BOLTTY_UNIT")
+        .ok()
+        .filter(|name| platform::valid_unit_name(name))
+        .unwrap_or_else(|| DEFAULT_UNIT.to_owned())
+}
+
 /// The planted faults this command reads (BOLTTY_CONTROL_FAULT, in builds with control-faults).
 fn faults() -> crate::faults::Faults {
     crate::faults::Faults::from_environment()
@@ -41,6 +59,8 @@ pub struct Running {
     pub takes_update: bool,
     /// Its process image's id (`hello.image`): it changes when an update replaces the server in its own process.
     pub image: Value,
+    /// The systemd user unit it is the main process of, if it runs as one.
+    pub unit: Option<String>,
 }
 
 /// The owner's connection to the server at `socket`, or None when no server runs there (nothing at the path, or a
@@ -82,12 +102,18 @@ pub fn running(socket: &Path) -> Result<Option<Running>, String> {
         takes_stop: hello["server_stop"] == true,
         takes_update: hello["capabilities"].as_array().is_some_and(|all| all.iter().any(|c| c == "handover")),
         image: hello["image"].clone(),
+        unit: hello["unit"]
+            .as_str()
+            .filter(|name| platform::valid_unit_name(name))
+            .map(str::to_owned),
     }))
 }
 
 /// Asks `server` to stop and waits until its socket is gone and its process has ended, at most [`STOP_WAIT`].
 pub fn stop(server: Running, socket: &Path) -> Result<(), String> {
-    if server.takes_stop {
+    if let Some(unit) = &server.unit {
+        systemctl("stop", unit)?;
+    } else if server.takes_stop {
         server
             .client
             .exchange(3, "server_stop", &json!({}))
@@ -123,6 +149,73 @@ pub fn stop(server: Running, socket: &Path) -> Result<(), String> {
             ));
         }
         thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Runs `systemctl --user VERB UNIT` and says why when it fails.
+fn systemctl(verb: &str, unit: &str) -> Result<(), String> {
+    let output = platform::systemctl_user(&[verb, unit])
+        .map_err(|e| format!("running systemctl --user {verb} {unit}: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    Err(format!("systemctl --user {verb} {unit} failed: {}", said.trim()))
+}
+
+/// Starts the user unit `unit` and waits for the server's socket, for a window or command that finds no server.
+/// None when the unit is not the way to start one here (the socket is not the default one, or the unit is not
+/// enabled), so the caller starts the sibling program itself.
+pub fn start_unit(socket: &Path) -> Option<Result<(), String>> {
+    if platform::default_socket().ok().as_deref() != Some(socket) {
+        return None;
+    }
+    let unit = configured_unit();
+    let enabled = platform::systemctl_user(&["is-enabled", &unit]).ok()?;
+    if !enabled.status.success() || String::from_utf8_lossy(&enabled.stdout).trim() != "enabled" {
+        return None;
+    }
+    Some(systemctl("start", &unit))
+}
+
+/// Restarts `server` and gives the new one's connection and hello. A server that runs as a unit is restarted by
+/// systemctl, and the new one is the unit's new main process; any other is stopped and replaced by one started from
+/// this program, or by the unit when it is enabled.
+pub fn restart(
+    mut server: Running,
+    socket: &Path,
+    config: Option<&Path>,
+    overrides: crate::config::StartupOverrides,
+) -> Result<(Client, Value), String> {
+    // The planted fault ignores the unit: the old server is stopped and a program of our own starts beside it.
+    if faults().is("restart-beside-unit") {
+        server.unit = None;
+    }
+    let Some(unit) = server.unit.clone() else {
+        stop(server, socket)?;
+        return start(socket, config, overrides);
+    };
+    let old = server.pid;
+    server.client.disconnect();
+    systemctl("restart", &unit)?;
+    let deadline = Instant::now() + UNIT_WAIT;
+    loop {
+        if let Some(next) = running(socket)?
+            && next.pid != old
+        {
+            let hello = next
+                .client
+                .exchange(3, "hello", &json!({}))
+                .map_err(|e| format!("asking the new session server who it is: {}", e.message))?;
+            return Ok((next.client, hello));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "{unit} did not bring up a new session server within {} s",
+                UNIT_WAIT.as_secs()
+            ));
+        }
+        thread::sleep(Duration::from_millis(50));
     }
 }
 

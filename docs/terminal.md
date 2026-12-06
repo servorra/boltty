@@ -423,10 +423,27 @@ spaces or control characters); your ssh config decides user, port, keys and jump
 host-key question or edits known_hosts. ssh's shared connections live in `$XDG_RUNTIME_DIR/boltty/ssh`, which must
 be private to you (mode 0700).
 
+A server that runs as the systemd user unit (below) adds a line to `status`: `Run by boltty-server.service.`
+
 Without `--socket` the commands take the server of the pane they run in (`BOLTTY_SOCKET`), else the default one.
 Only the server's owner may stop it: a program inside one of its own panes is not the owner, so `server stop` and
 `server restart` from a Boltty pane are refused; run them from another terminal, or use the palette. An older server
 without the stop operation is sent SIGTERM, which stops it the same way.
+
+### Running the server as a systemd unit
+
+The `boltty-server` package installs the user unit `boltty-server.service`, switched off. Switch it on with
+`systemctl --user enable --now boltty-server`: the server then starts at login and a package upgrade never restarts
+it. While the unit is enabled and a window, or `boltty-cli server restart`, finds no server on the default socket, it
+starts the unit instead of a server of its own (given `--config` or `--post-ai` it starts its own, since the unit
+takes neither). Stopping and restarting a server that runs as the unit go through `systemctl --user stop` and
+`restart`, after the same owner check as above; a program in one of its panes still cannot do either. The unit stops
+only the server: its panes end, and a program that detached from its pane (`setsid`) keeps running. `BOLTTY_UNIT`
+names another user unit for these commands (default `boltty-server.service`).
+
+The panes of a server run by the unit get the user manager's environment, not your login shell's: `DISPLAY`,
+`WAYLAND_DISPLAY`, `SSH_AUTH_SOCK` and `PATH` reach them only as far as your session imports them into the manager
+(`systemctl --user import-environment DISPLAY WAYLAND_DISPLAY SSH_AUTH_SOCK`).
 
 In the window: "Restart session server" and "Stop session server", in the command palette and the app menu (the
 Boltty icon in the title bar). Both ask first, in the close question's card: "This ends N shells and agents.", with
