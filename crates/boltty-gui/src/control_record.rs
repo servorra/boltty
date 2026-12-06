@@ -222,7 +222,6 @@ pub enum Faults {
     SettingsButtonDead,
     PostAiIgnored,
     StatusLineNotLive,
-    ResizeJunk,
     FirstKeyToShell,
     ScrollKeysDead,
     BlockHeaderOverText,
@@ -325,7 +324,6 @@ pub enum Faults {
     ComposeFindTypesText,
     ComposeFindLeaks,
     ComposeEscClosesFirst,
-    ShellCleanupIgnoresUse,
     NavDropsPage,
     CloseButtonDead,
     RowsNoDividers,
@@ -379,7 +377,6 @@ pub enum Faults {
     NoEnterRecheck,
     SharedHistory,
     StripOnShell,
-    HookDefaultAllow,
     BarTypesKey,
     PostaiHookBar,
     AgentStrip39,
@@ -716,9 +713,6 @@ pub enum Faults {
     OmarchyRowResetEverywhere,
     OmarchyRowResetDropsCards,
     OmarchyRowResetShownFollowing,
-    StopSkipsWait,
-    StatusNoneExit0,
-    RestartKeepsServer,
     WindowNoReconnect,
     PaletteNoAsk,
 }
@@ -879,7 +873,6 @@ impl Faults {
             "settings-button-dead" => Self::SettingsButtonDead,
             "post-ai-ignored" => Self::PostAiIgnored,
             "status-line-not-live" => Self::StatusLineNotLive,
-            "resize-junk" => Self::ResizeJunk,
             "first-key-to-shell" => Self::FirstKeyToShell,
             "scroll-keys-dead" => Self::ScrollKeysDead,
             "block-header-over-text" => Self::BlockHeaderOverText,
@@ -983,7 +976,6 @@ impl Faults {
             "compose-find-types-text" => Self::ComposeFindTypesText,
             "compose-find-leaks" => Self::ComposeFindLeaks,
             "compose-esc-closes-first" => Self::ComposeEscClosesFirst,
-            "shell-cleanup-ignores-use" => Self::ShellCleanupIgnoresUse,
             "nav-drops-page" => Self::NavDropsPage,
             "close-button-dead" => Self::CloseButtonDead,
             "rows-no-dividers" => Self::RowsNoDividers,
@@ -1037,7 +1029,6 @@ impl Faults {
             "no-enter-recheck" => Self::NoEnterRecheck,
             "shared-history" => Self::SharedHistory,
             "strip-on-shell" => Self::StripOnShell,
-            "hook-default-allow" => Self::HookDefaultAllow,
             "bar-types-key" => Self::BarTypesKey,
             "postai-hook-bar" => Self::PostaiHookBar,
             "agent-strip-39" => Self::AgentStrip39,
@@ -1337,9 +1328,6 @@ impl Faults {
             "omarchy-row-reset-everywhere" => Self::OmarchyRowResetEverywhere,
             "omarchy-row-reset-drops-cards" => Self::OmarchyRowResetDropsCards,
             "omarchy-row-reset-shown-following" => Self::OmarchyRowResetShownFollowing,
-            "stop-skips-wait" => Self::StopSkipsWait,
-            "status-none-exit-0" => Self::StatusNoneExit0,
-            "restart-keeps-server" => Self::RestartKeepsServer,
             "window-no-reconnect" => Self::WindowNoReconnect,
             "palette-no-ask" => Self::PaletteNoAsk,
             _ => Self::None,
@@ -1355,21 +1343,6 @@ impl Faults {
     #[cfg(not(feature = "control-faults"))]
     pub(crate) fn from_environment() -> Self {
         Self::default()
-    }
-
-    /// `boltty-gui server stop` says the server stopped without waiting for it to be gone.
-    pub fn stop_skips_wait(self) -> bool {
-        self == Self::StopSkipsWait
-    }
-
-    /// `boltty-gui server status` with no server running exits 0, as if one were.
-    pub fn status_none_exit_0(self) -> bool {
-        self == Self::StatusNoneExit0
-    }
-
-    /// `boltty-gui server restart` says it restarted the server but leaves the old one running.
-    pub fn restart_keeps_server(self) -> bool {
-        self == Self::RestartKeepsServer
     }
 
     /// A window whose session server went away never connects to the next one.
@@ -1969,12 +1942,6 @@ impl Faults {
         self == Self::StatusLineNotLive
     }
 
-    /// A pane's width change handled as it was before prompts were kept clean: the shell's prompt is reflowed and
-    /// then drawn again by the shell, so a copy or a fragment of it is left in the scrollback.
-    pub fn resize_junk(self) -> bool {
-        self == Self::ResizeJunk
-    }
-
     /// The first key typed after a pane gets the keyboard (a click in its output area, a new split) goes to the
     /// shell instead of the pane's command input, which gets the keys after it.
     pub fn first_key_to_shell(self) -> bool {
@@ -2223,11 +2190,6 @@ impl Faults {
     /// Esc closes the compose box at once, whatever spelling list, find field or carets are open.
     pub fn compose_esc_closes_first(self) -> bool {
         self == Self::ComposeEscClosesFirst
-    }
-
-    /// A starting session server that removes old shell-integration folders even while a server or a shell uses them.
-    pub fn shell_cleanup_ignores_use(self) -> bool {
-        self == Self::ShellCleanupIgnoresUse
     }
 
     /// Settings' section list without its History item.
@@ -2493,11 +2455,6 @@ impl Faults {
     /// An agent strip over every pane, a plain shell's too.
     pub fn strip_on_shell(self) -> bool {
         self == Self::StripOnShell
-    }
-
-    /// A hook that answers allow when its question times out.
-    pub fn hook_default_allow(self) -> bool {
-        self == Self::HookDefaultAllow
     }
 
     /// A question bar that also types the clicked option's first letter into the pane.

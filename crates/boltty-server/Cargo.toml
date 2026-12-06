@@ -1,0 +1,17 @@
+[package]
+name = "boltty-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Boltty's session server: it owns the shells; windows and commands are its clients"
+
+[dependencies]
+boltty-api = { path = "../boltty-api" }
+boltty-client = { path = "../boltty-client" }
+boltty-core = { path = "../boltty-core" }
+boltty-state = { path = "../boltty-state" }
+
+[features]
+# The gates plant faults through BOLTTY_CONTROL_FAULT; release builds leave this off.
+control-faults = ["boltty-client/control-faults", "boltty-core/control-faults"]

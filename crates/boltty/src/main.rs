@@ -6,7 +6,6 @@ mod window_events;
 mod panels;
 mod editor_workspace;
 use editor_workspace::{EditorWorkspace, TERMINALS};
-mod tui;
 mod input_bar;
 
 use boltty::{
@@ -48,17 +47,10 @@ fn main() {
         std::process::exit(boltty::history_cli::main(&args[1..]));
     }
     if args.first().is_some_and(|arg| arg == "import-colors") {
-        std::process::exit(import_colors(&args[1..]));
+        std::process::exit(boltty_cli::colours::import_colors(&args[1..]));
     }
     if args.first().is_some_and(|arg| arg == "terminal-colors") {
-        std::process::exit(match args.get(1..).unwrap_or_default() {
-            [import, path] if import == "import" => match std::fs::read_to_string(path).map_err(|e| e.to_string())
-                .and_then(|text| boltty::config::import_ptyxis_palette(&text)) {
-                Ok(colors) => { println!("{}", serde_json::to_string_pretty(&colors).unwrap_or_default()); 0 }
-                Err(error) => { eprintln!("boltty terminal-colors: {path}: {error}"); 1 }
-            },
-            _ => { eprintln!("boltty terminal-colors import FILE.palette: print a Ptyxis palette's [Dark] colours as \"terminal_colors\" JSON"); 2 }
-        });
+        std::process::exit(boltty_cli::colours::terminal_colors(&args[1..]));
     }
     if args.first().is_some_and(|arg| arg == "agent") {
         std::process::exit(boltty::agent_cli::main(&args[1..]));
@@ -73,36 +65,10 @@ fn main() {
     }
 }
 
-/// `boltty import-colors [--config PATH] FILE`: another terminal's colour file becomes terminal_colors
-/// in the config file; a running window picks it up as it does hand edits.
-fn import_colors(args: &[String]) -> i32 {
-    const USAGE: &str = "boltty import-colors [--config PATH] FILE: use another terminal's colours (iTerm2, Windows Terminal, Alacritty, Kitty, Ghostty, WezTerm, Konsole, Xresources, Ptyxis)";
-    let (config, file) = match args {
-        [flag, path, file] if flag == "--config" => (Some(PathBuf::from(path)), file),
-        [file] if !file.starts_with('-') => (None, file),
-        _ => { eprintln!("{USAGE}"); return 2; }
-    };
-    let Some(config) = config.or_else(boltty::platform::settings_path) else { eprintln!("boltty import-colors: no config file path (set HOME or pass --config)"); return 1; };
-    let source = std::path::Path::new(file);
-    let result = boltty::terminal_schemes::import_file(source)
-        .and_then(|colors| boltty::settings::Settings::open(&config)?.set("terminal_colors", colors.clone()).map(|_| colors));
-    match result {
-        Ok(colors) => {
-            // Kept next to the config file too, so Settings lists it with the built-in schemes.
-            match boltty::terminal_schemes::keep_imported(&config, source, &colors) {
-                Ok(name) => println!("{name}: terminal colours saved in {}; Settings > Terminal lists it", config.display()),
-                Err(error) => println!("{file}: terminal colours saved in {} (not kept in the scheme list: {error})", config.display()),
-            }
-            0
-        }
-        Err(error) => { eprintln!("boltty import-colors: {error}"); 1 }
-    }
-}
-
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "edit") {
-        return tui::run(&args[1..]);
+        return boltty_cli::tui::run(&args[1..]);
     }
     if args.first().is_some_and(|arg| arg == "--polish-offscreen-window") {
         if std::env::var_os("BOLTTY_GATE_OFFSCREEN").as_deref() != Some(std::ffi::OsStr::new("1")) || args.len() != 3 {
@@ -163,7 +129,7 @@ fn run() -> Result<(), String> {
         None => platform::default_socket().map_err(|e| e.to_string())?,
     };
     if headless {
-        return boltty::session::run_server_configured(&socket, config_path.as_deref(), startup_flags);
+        return boltty_server::run_server_configured(&socket, config_path.as_deref(), startup_flags);
     }
     if stdio {
         return boltty::session::stdio_configured(&socket, config_path.as_deref(), startup_flags);

@@ -1,6 +1,6 @@
 //! Desktop lookups stay behind this boundary; config and state code is platform-neutral. The window toolkit's own
 //! lookups (the system's light or dark preference) live with each window.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Ask the desktop's file association to open a settings file without a shell.
 pub fn open_settings_file(path: &std::path::Path) -> Result<(), String> {
@@ -79,11 +79,10 @@ pub fn is_executable(path: &std::path::Path) -> bool {
     #[cfg(not(unix))] { path.is_file() }
 }
 
-/// Start a detached copy of this executable (a window for `boltty agent`), with its
-/// own process group so the caller's terminal signals do not reach it.
-pub fn spawn_detached(args: &[std::ffi::OsString]) -> std::io::Result<()> {
-    let exe = std::env::current_exe()?;
-    let mut command = std::process::Command::new(exe);
+/// Start `program` detached (a window for `boltty agent`), with its own process group so
+/// the caller's terminal signals do not reach it.
+pub fn spawn_detached(program: &Path, args: &[std::ffi::OsString]) -> std::io::Result<()> {
+    let mut command = std::process::Command::new(program);
     command.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
     let mut child = command.spawn()?;

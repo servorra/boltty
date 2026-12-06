@@ -13,6 +13,9 @@ path = "src/main.rs"
 [dependencies]
 libc = "=0.2.191"
 boltty = { path = "../boltty" }
+boltty-cli = { path = "../boltty-cli" }
+boltty-client = { path = "../boltty-client" }
+boltty-server = { path = "../boltty-server" }
 boltty-state = { path = "../boltty-state" }
 boltty-api = { path = "../boltty-api" }
 boltty-core = { path = "../boltty-core" }
@@ -39,6 +42,6 @@ winit = "=0.30.13"
 
 [features]
 # The gates plant faults through BOLTTY_CONTROL_FAULT (see control_record.rs); release builds leave this off.
-control-faults = ["boltty-core/control-faults", "boltty-edit/faults", "boltty-state/faults", "boltty-git/faults"]
+control-faults = ["boltty-cli/control-faults", "boltty-client/control-faults", "boltty-server/control-faults", "boltty-core/control-faults", "boltty-edit/faults", "boltty-state/faults", "boltty-git/faults"]
 # A small popover the floating-screen gates open with Ctrl+Shift+F11 and F12; release builds leave this off.
 test-popover = []

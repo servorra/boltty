@@ -14,6 +14,7 @@
 use std::{path::PathBuf, time::Duration};
 
 use boltty_api::Client;
+use boltty_client::lifecycle;
 use boltty_state::keys::{Chord, Key, Mods};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, ParentElement, Styled, Task,
@@ -29,7 +30,7 @@ use crate::control_record::RoundedSurface;
 use crate::{
     control_look::paint,
     controls::{Control, Kind, interface_font},
-    server_command, tokens as t,
+    tokens as t,
 };
 
 /// How often the window checks that its server still answers, and looks for a new one while it has none.
@@ -183,7 +184,7 @@ impl MainWindow {
         self.held_access = None;
         self.finished = None;
         let opened = self.first_tab_on_new_server(window, cx);
-        let version = server_command::hello_version(hello);
+        let version = lifecycle::hello_version(hello);
         self.notice = Some(match opened {
             Ok(()) => format!(
                 "Session server restarted (version {version}): the old server's shells and agents have ended."
@@ -280,14 +281,14 @@ impl MainWindow {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let stopped = match server_command::running(&socket)? {
-                        Some(server) => server_command::stop(server, &socket).map(|()| true)?,
+                    let stopped = match lifecycle::running(&socket)? {
+                        Some(server) => lifecycle::stop(server, &socket).map(|()| true)?,
                         None => false,
                     };
                     if !restart {
                         return Ok((stopped, None));
                     }
-                    let started = server_command::start(&socket, config.as_deref(), overrides)?;
+                    let started = lifecycle::start(&socket, config.as_deref(), overrides)?;
                     Ok::<_, String>((stopped, Some(started)))
                 })
                 .await;
@@ -301,7 +302,7 @@ impl MainWindow {
                             if stopped {
                                 STOPPED_TEXT
                             } else {
-                                server_command::NONE_RUNNING
+                                lifecycle::NONE_RUNNING
                             }
                             .to_owned(),
                         );

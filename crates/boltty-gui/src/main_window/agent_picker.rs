@@ -144,7 +144,7 @@ impl MainWindow {
             .map(|tool| AgentChoice {
                 name: tool.name.clone(),
                 command: tool.command.clone(),
-                installed: boltty::agent_launch::installed(&tool.command, path.as_deref()),
+                installed: boltty_client::agent_launch::installed(&tool.command, path.as_deref()),
             })
             .collect();
         self.agent_tools.picker = AgentPicker::new(choices);
@@ -333,13 +333,13 @@ impl MainWindow {
             } else {
                 self.reading_program(pane)
             };
-            let task_faults = boltty::agent_launch::TaskFaults {
+            let task_faults = boltty_client::agent_launch::TaskFaults {
                 posix_only: faults.task_quote_posix_only(),
                 unknown_as_posix: faults.task_quote_unknown_as_posix(),
                 dash_typed: faults.task_dash_typed(),
                 controls_typed: faults.task_controls_typed(),
             };
-            match boltty::agent_launch::task_line(&tool.command, &text, &shell, task_faults) {
+            match boltty_client::agent_launch::task_line(&tool.command, &text, &shell, task_faults) {
                 Ok(line) => tool.command = line,
                 Err(reason) => {
                     entity.update(cx, |pane, cx| pane.refuse_task(&text, reason, cx));
@@ -458,7 +458,7 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let typed = cx
                 .background_executor()
-                .spawn(async move { boltty::agent_launch::type_line(&client, &id, &tool.command, early) })
+                .spawn(async move { boltty_client::agent_launch::type_line(&client, &id, &tool.command, early) })
                 .await;
             if let Err(message) = typed {
                 // A window closed meanwhile has no status line to show the failure in.
@@ -481,12 +481,12 @@ impl MainWindow {
     ) -> Result<String, String> {
         // The pane is told the window's appearance, on a server that takes it.
         // The planted fault `logo-every-tab` asks for the first-start logo in every new pane.
-        let extras = boltty::window_tools::RunExtras {
+        let extras = boltty_client::window_tools::RunExtras {
             appearance: self.run_extras.then_some(self.appearance.as_str()),
             logo_first: self.run_extras && self.kit.record().faults().is("logo-every-tab"),
         };
         if let Some(cwd) = self.worktrees.spawn_cwd.clone() {
-            return boltty::window_tools::new_terminal_extra(
+            return boltty_client::window_tools::new_terminal_extra(
                 &self.client,
                 focused,
                 Some(&cwd),
@@ -497,7 +497,7 @@ impl MainWindow {
             );
         }
         let Some(tool) = &self.agent_tools.pending else {
-            return boltty::window_tools::new_terminal_extra(
+            return boltty_client::window_tools::new_terminal_extra(
                 &self.client,
                 focused,
                 None,
@@ -507,7 +507,7 @@ impl MainWindow {
                 extras,
             );
         };
-        let id = boltty::agent_launch::open(
+        let id = boltty_client::agent_launch::open(
             &self.client,
             tool,
             focused,
@@ -684,13 +684,13 @@ impl MainWindow {
 fn check_installed(tool: &AgentTool) -> Result<(), String> {
     let command = tool.acp_command.as_deref().unwrap_or(&tool.command);
     let path = std::env::var_os("PATH");
-    if boltty::agent_launch::installed(command, path.as_deref()) {
+    if boltty_client::agent_launch::installed(command, path.as_deref()) {
         return Ok(());
     }
     Err(format!(
         "{} is not installed: {} is not on PATH",
         tool.name,
-        boltty::agent_launch::program(command)
+        boltty_client::agent_launch::program(command)
     ))
 }
 

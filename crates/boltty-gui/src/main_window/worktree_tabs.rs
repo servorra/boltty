@@ -188,7 +188,7 @@ impl MainWindow {
 
     /// Whether git is on the window's PATH.
     fn git_found() -> bool {
-        boltty::agent_launch::installed("git", std::env::var_os("PATH").as_deref())
+        boltty_client::agent_launch::installed("git", std::env::var_os("PATH").as_deref())
     }
 
     /// The repository of the focused pane, with why the worktree entries are disabled when there is none.
@@ -600,13 +600,13 @@ impl MainWindow {
             if task.is_empty() {
                 line.push_str(&format!("{join}{tool}"));
             } else {
-                let task_faults = boltty::agent_launch::TaskFaults {
+                let task_faults = boltty_client::agent_launch::TaskFaults {
                     posix_only: faults.posix_quoting_in_fish(),
                     unknown_as_posix: true,
                     dash_typed: faults.dash_task_accepted(),
                     controls_typed: faults.task_controls_kept(),
                 };
-                match boltty::agent_launch::task_line(&tool, task, &shell, task_faults) {
+                match boltty_client::agent_launch::task_line(&tool, task, &shell, task_faults) {
                     Ok(agent) => line.push_str(&format!("{join}{agent}")),
                     Err(why) => task_help = why,
                 }
@@ -879,7 +879,7 @@ impl MainWindow {
             let client = self.client.clone();
             cx.background_executor()
                 .spawn(async move {
-                    let _ = boltty::agent_launch::type_line(&client, &id, &line, false);
+                    let _ = boltty_client::agent_launch::type_line(&client, &id, &line, false);
                 })
                 .detach();
         }

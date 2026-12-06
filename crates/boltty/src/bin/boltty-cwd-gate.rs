@@ -131,7 +131,7 @@ fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--server") {
         require(args.len() == 3 && args[1] == "--socket", "server arguments")?;
-        return boltty::session::run_server(Path::new(&args[2])).map_err(Into::into);
+        return boltty_server::run_server(Path::new(&args[2])).map_err(Into::into);
     }
     require(args.len() == 1, "expected private fixture directory")?;
     let root = PathBuf::from(&args[0]).canonicalize()?;

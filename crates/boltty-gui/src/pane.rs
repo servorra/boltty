@@ -926,9 +926,9 @@ impl TerminalPane {
             return MenuContext::default();
         };
         let (_, row, col) = self.pos_at(at.x, at.y);
-        let link = boltty::window_tools::url_at(snapshot, row, col)
+        let link = boltty_client::window_tools::url_at(snapshot, row, col)
             .map(|hit| hit.url)
-            .filter(|url| boltty::window_tools::valid_url(url));
+            .filter(|url| boltty_client::window_tools::valid_url(url));
         let block = boltty_state::blocks::matched_blocks(snapshot, &self.blocks)
             .into_iter()
             .find(|card| !card.running && card.first_row <= row && row <= card.last_row)

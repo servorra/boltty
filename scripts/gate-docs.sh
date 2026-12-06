@@ -181,7 +181,7 @@ for prefix,path,method in [
     elif prefix == 'Search' and 'mods.shift_key()' in code:
         shortcuts.add(prefix+':Shift+Enter')
 # The text-mode editor has its own input vocabulary, not winit's NamedKey.
-tui = function(read('crates/boltty/src/tui.rs'),'key')
+tui = function(read('crates/boltty-cli/src/tui.rs'),'key')
 shortcuts.update('TUI:F'+n for n in re.findall(r'KeyCode::F\((\d+)\)',tui))
 for name in set(re.findall(r'KeyCode::(\w+)',tui))-{'Char','F'}:
     shortcuts.add('TUI:'+{'Esc':'Escape','BackTab':'Shift+Tab'}.get(name,name))
@@ -223,7 +223,7 @@ for m in re.finditer(r'if op == "([a-z_]+)"',transport):
 for version in ops:
     for block in blocks(transport,r'if version == '+str(version)+r'\s*\{'):
         ops[version].update(re.findall(r'if op == "([a-z_]+)"',block))
-mcp_source=read('crates/boltty/src/mcp.rs')
+mcp_source=read('crates/boltty-cli/src/mcp.rs')
 mcp_tools=set(re.findall(r'\btool\(\s*"([a-z_]+)"',function(mcp_source,'tools')))
 require(bool(mcp_tools) and all(ops.values()),'empty source operation inventory')
 api=read('docs/agent-api.md')

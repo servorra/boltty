@@ -94,7 +94,9 @@ fn connect(socket: &Path, explicit: bool, config: Option<&Path>) -> Result<Clien
         None => {
             let mut args: Vec<OsString> = Vec::new();
             if let Some(config) = config { args.extend(["--config".into(), config.as_os_str().to_owned()]); }
-            crate::platform::spawn_detached(&args).map_err(|e| Error(format!("cannot start Boltty: {e}")))?;
+            boltty_client::programs::window()
+                .and_then(|window| crate::platform::spawn_detached(&window, &args))
+                .map_err(|e| Error(format!("cannot start Boltty: {e}")))?;
             let deadline = Instant::now() + Duration::from_secs(15);
             loop {
                 if let Some(result) = probe(socket) { result?; break; }

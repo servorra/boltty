@@ -1,12 +1,11 @@
-//! Server lifetime and bounded stdio bridging; windows own only clients.
+//! Connecting to the session server, starting one when none runs, and the stdio bridge.
 use boltty_api::Client;
-use boltty_core::{Engine, platform};
+use boltty_core::platform;
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     io::{self, BufRead, BufReader, Write},
     path::Path,
-    sync::{Arc, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
@@ -34,7 +33,7 @@ fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path>, p
             }
         }
     }
-    let exe = std::env::current_exe()?;
+    let exe = crate::programs::server()?;
     // The server's stderr goes to a file only this launcher can read (unlinked as soon as the server has it), so a
     // server that fails before its socket appears can say why instead of the launcher reporting a timeout.
     let (mut reasons, stderr) = platform::startup_reasons()?;
@@ -158,84 +157,8 @@ pub fn server_build_notice(client: &Client) -> Option<String> {
     ))
 }
 
-pub fn run_server(socket: &Path) -> Result<(), String> {
-    run_server_configured(socket, None, crate::config::StartupOverrides::default())
-}
-pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: crate::config::StartupOverrides) -> Result<(), String> {
-    // Before anything is created or bound: a /proc of another pid namespace makes every owner check read the wrong
-    // processes, so such a server does not start.
-    platform::check_proc_namespace()?;
-    let mut config = crate::config::Config::load(config_path)?;
-    flags.apply(&mut config);
-    let settings_path = config_path.map(Path::to_owned).or_else(crate::platform::settings_path);
-    let mut settings = settings_path.map(crate::settings::Settings::open).transpose()?;
-    if let Some(settings) = &settings {
-        config.post_ai = settings.config().post_ai;
-        flags.apply(&mut config);
-    }
-    let lock = platform::ServerLock::acquire(socket).map_err(|e| {
-        if e.kind() == io::ErrorKind::WouldBlock {
-            format!(
-                "cannot lock session server for {}: another session server for it is starting or running \
-                 ({}.lock is held)",
-                socket.display(),
-                socket.display()
-            )
-        } else {
-            format!("cannot lock session server for {}: {e}", socket.display())
-        }
-    })?;
-    let token = platform::owner_token(socket, true)
-        .map_err(|_| "cannot load owner capability".to_string())?;
-    // Programs that leave their panes stay the server's descendants, so they never pass as the owner.
-    platform::adopt_orphans().map_err(|e| format!("cannot adopt the panes' orphans: {e}"))?;
-    platform::install_shutdown_signals()
-        .map_err(|e| format!("cannot install shutdown signals: {e}"))?;
-    struct Shutdown(Engine);
-    impl Drop for Shutdown {
-        fn drop(&mut self) {
-            self.0.shutdown();
-        }
-    }
-    let engine = Shutdown(Engine::new());
-    engine.0.configure_post_ai(config.post_ai, flags.post_ai);
-    let editor = move |config: &crate::config::Config| flags.editor_mode(config);
-    boltty_core::shell::set_editor(settings.as_ref().map_or_else(|| editor(&config), |s| editor(s.config())));
-    let history_settings = settings.as_ref().map_or_else(|| config.history_settings(), |s| s.config().history_settings());
-    let notices = engine.0.clone();
-    engine.0.set_history(boltty_core::history::History::start(platform::history_path(), history_settings,
-        Box::new(move |message| notices.notice(&message))));
-    let stop = Arc::new(AtomicBool::new(false));
-    let monitor_stop = stop.clone();
-    let monitor_engine = engine.0.clone();
-    let monitor = thread::spawn(move || {
-        while !monitor_stop.load(std::sync::atomic::Ordering::Acquire) {
-            if let Some(settings) = &mut settings {
-                match settings.reload() {
-                    Ok(true) => {
-                        monitor_engine.set_post_ai(settings.config().post_ai);
-                        boltty_core::shell::set_editor(editor(settings.config()));
-                        if let Some(history) = monitor_engine.history() { history.configure(settings.config().history_settings()); }
-                    }
-                    Err(error) => eprintln!("boltty: {error}"),
-                    _ => (),
-                }
-            }
-            thread::park_timeout(Duration::from_millis(250));
-        }
-    });
-    let result = boltty_api::serve_owned_locked(engine.0.clone(), socket, stop.clone(), token, &lock)
-        .map_err(|e| format!("session server failed: {e}"));
-    stop.store(true, std::sync::atomic::Ordering::Release);
-    monitor.thread().unpark();
-    let _ = monitor.join();
-    // Running commands are saved as interrupted before the shells stop.
-    engine.0.finish_history();
-    result
-}
-
 pub fn connect_pipe(socket: &Path) -> Result<Client, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::programs::server().map_err(|e| e.to_string())?;
     let args = [
         OsString::from("--stdio"),
         OsString::from("--socket"),

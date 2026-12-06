@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 use serde_json::json;
 
-use crate::control_record::Faults;
+use crate::faults::Faults;
 
 /// How long a question waits when `--timeout` is not given, and the longest it may wait.
 const DEFAULT_TIMEOUT_SECONDS: u64 = 60;
@@ -105,7 +105,7 @@ fn answer(ask: &Ask) -> &'static str {
             Some("no" | "deny") => "deny",
             Some(_) => "ask",
             // No click before the timeout. The planted fault `hook-default-allow` allows instead.
-            None if Faults::from_environment().hook_default_allow() => "allow",
+            None if Faults::from_environment().is("hook-default-allow") => "allow",
             None => "ask",
         },
         Err(error) => {

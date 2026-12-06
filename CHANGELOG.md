@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0 - Unreleased
+
+### Changed
+
+- Boltty is being split into three programs: `boltty` (the window), `boltty-cli` (every command) and `boltty-server`
+  (the session server). The commands and the server now live in their own crates and build without any window or
+  graphics code; the installed programs behave as before until the packages change.
+
 ## 2.0.3 - 2026-12-05
 
 ### Changed

@@ -31,7 +31,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::control_record::Faults;
+use crate::faults::Faults;
 
 /// The two drawings, every line as wide as its name says.
 const ART_40: &str = include_str!("../../../assets/brand/ascii-logo-40.txt");

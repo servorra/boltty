@@ -7,6 +7,9 @@ authors.workspace = true
 
 [dependencies]
 libc = "=0.2.191"
+boltty-cli = { path = "../boltty-cli" }
+boltty-client = { path = "../boltty-client" }
+boltty-server = { path = "../boltty-server" }
 base64 = "=0.23.1"
 boltty-core = { path = "../boltty-core" }
 boltty-state = { path = "../boltty-state" }

@@ -37,13 +37,11 @@ mod font_fallback;
 mod fonts;
 mod glyphs;
 mod grid_element;
-mod hook;
 #[allow(dead_code)]
 mod icons;
 mod images;
 mod keys;
 mod link;
-mod logo;
 mod main_window;
 mod palette;
 mod pane;
@@ -51,7 +49,6 @@ mod pane;
 #[allow(dead_code)]
 mod popover;
 mod request_log;
-mod server_command;
 mod settings;
 mod theme_card;
 // The controls and the window chrome use the rest of the table.
@@ -68,8 +65,9 @@ use std::{
 };
 
 use boltty::config::{Config, StartupOverrides};
-use boltty::window_tools::RunExtras;
 use boltty_api::Client;
+use boltty_client::window_tools::RunExtras;
+use boltty_cli::{hook, logo, server_command};
 use boltty_state::cursor_blink::Blink;
 use gpui::{
     App, AppContext, Bounds, SharedString, TextRenderingMode, TitlebarOptions, WindowBounds,
@@ -214,7 +212,7 @@ fn open_tab(
                     logo_first: logo(),
                     ..extras
                 };
-                boltty::window_tools::new_terminal_extra(
+                boltty_client::window_tools::new_terminal_extra(
                     client, None, None, false, rows, cols, extras,
                 )
                 .map(|tab| (tab, true))
@@ -485,7 +483,7 @@ pub(crate) fn ensure_config_fonts(config: &Config, is_set: &dyn Fn(&str) -> bool
 }
 
 /// What the window says when it cannot reach its session server: the server's own reason, which the launcher reads
-/// from what a failed server wrote (`boltty::session`). The `startup-error-hidden` fault puts back the bare timeout.
+/// from what a failed server wrote (`boltty_client::session`). The `startup-error-hidden` fault puts back the bare timeout.
 fn startup_message(message: String) -> String {
     if control_record::Faults::from_environment().startup_error_hidden() {
         "cannot connect to session server: server startup timed out".to_owned()
@@ -527,7 +525,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     let config = Config::load(args.config.as_deref())?;
     // With restore_layout on, a fresh session reopens the saved tabs and splits, and the window keeps the file current.
     let layout_file = boltty::layout_store::default_path().filter(|_| config.restore_layout);
-    let client = boltty::session::prepare_window_configured(
+    let client = boltty_client::session::prepare_window_configured(
         &socket,
         layout_file.as_deref(),
         args.config.as_deref(),
@@ -623,7 +621,7 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     // A session server that runs another executable (an older build its shells kept alive after an update) keeps that
     // build's behaviour: the notice says to restart it. The planted fault `build-notice-off` leaves it out.
     if !faults.build_notice_off()
-        && let Some(message) = boltty::session::server_build_notice(&client)
+        && let Some(message) = boltty_client::session::server_build_notice(&client)
     {
         eprintln!("boltty: {message}");
         start_notice.push(message);
@@ -762,31 +760,7 @@ fn main() -> ExitCode {
             eprintln!("{TITLE}: --server needs --socket PATH");
             return ExitCode::from(2);
         };
-        // The planted resize fault: the shells this server starts repaint their prompt after a resize, on top of
-        // the grid's own reflow, as fish did before `fish_handle_reflow=0` was passed to it.
-        // The server's own planted faults (images, notifications read in boltty-core) come from the same variable.
-        #[cfg(feature = "control-faults")]
-        if let Ok(name) = std::env::var("BOLTTY_CONTROL_FAULT") {
-            boltty_core::faults::plant(&name);
-        }
-        // This program draws Boltty's logo (`+logo`), so the server can start a first-start tab with it.
-        if let Ok(program) = std::env::current_exe() {
-            boltty_core::shell::set_logo_program(program);
-        }
-        if control_record::Faults::from_environment().resize_junk() {
-            // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other
-            // thread reads the environment while it changes.
-            unsafe { std::env::set_var("fish_handle_reflow", "1") };
-        }
-        if control_record::Faults::from_environment().shell_cleanup_ignores_use() {
-            boltty_core::shell::plant_cleanup_ignores_use();
-        }
-        // Programs in the panes find this server through BOLTTY_SOCKET (`boltty-gui hook ask` does), also when it
-        // runs on a socket other than the default one.
-        // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other thread
-        // reads the environment while it changes.
-        unsafe { std::env::set_var("BOLTTY_SOCKET", socket) };
-        return match boltty::session::run_server_configured(
+        return match boltty_server::serve(
             socket,
             args.config.as_deref(),
             args.overrides,
