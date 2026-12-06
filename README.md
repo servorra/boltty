@@ -40,15 +40,15 @@ cd boltty/packaging/arch-git
 makepkg -si
 ```
 
-Then open **Boltty** from your app menu, or run `boltty-gui`. To build it yourself with Rust and Cargo, from the top
+Then open **Boltty** from your app menu, or run `boltty`. To build it yourself with Rust and Cargo, from the top
 of the clone:
 
 ```sh
-cargo build --release -p boltty --bin boltty -p boltty-gui --bin boltty-gui
-./target/release/boltty-gui
+scripts/build-programs.sh --release
+./target/release/boltty
 ```
 
-The window needs a graphical display. `boltty edit FILE[:LINE[:COL]]` also works in a plain terminal.
+The window needs a graphical display. `boltty-cli edit FILE[:LINE[:COL]]` also works in a plain terminal.
 
 ## Agents in panes
 
@@ -60,7 +60,7 @@ Any other agent keeps its own screen under a strip that names it. [More](docs/ag
 A coding agent only sees and types in the panes you open to it. Flip **Agent access** under a pane, or press
 **Ctrl+Shift+A**; an agent you start from Boltty gets its own pane and no other. **Ctrl+Shift+Escape** takes access
 away from every agent at once, even in the middle of a wait. The tools panel shows what agents ran and which panes
-they can reach. Agents connect through a local socket API or `boltty mcp`, described in
+they can reach. Agents connect through a local socket API or `boltty-cli mcp`, described in
 [the agent API](docs/agent-api.md).
 
 When an agent in another tab needs you, is done or has stopped, a card shows in the window's corner with its answers
@@ -141,7 +141,7 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
   scrollback.
 - **Images.** Programs can draw pictures with the Kitty graphics protocol or iTerm2's inline images.
 - **Saved history.** Every command, who ran it and its masked output are kept in one SQLite file you can search,
-  export and edit: `boltty history`. [More](docs/history.md).
+  export and edit: `boltty-cli history`. [More](docs/history.md).
 
 ## Learn more
 

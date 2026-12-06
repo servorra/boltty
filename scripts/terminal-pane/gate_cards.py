@@ -3,7 +3,7 @@
 
 Usage: gate_cards.py [--app PATH] [--fault NAME] [--keep] [--only K1|K2|...]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 (device px =
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 (device px =
 logical px) in the side tabs harness, one fresh window per check: bash, Editor input, one pane, tools panel off,
 cursor blink and animations off, PATH=/usr/bin:/bin. Commands are sent to the shell through the owner API; blocks,
 their exit codes and durations come from the server (list_blocks), boxes from the control record.
@@ -48,7 +48,7 @@ Expected results, fixed before the run:
                    "Cards", left to right, in group row:block_style, the one checked matching config.xml (cards).
 
 Prints one "PASS Kn name" or "FAIL Kn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gui built with the control-faults feature, see control_record.rs), each failing its check: cards-hidden
+(a boltty built with the control-faults feature, see control_record.rs), each failing its check: cards-hidden
 K1, cards-breath-on K2, card-controls-over-text K3, block-style-not-live K4, blocks-row-missing K5.
 """
 
@@ -78,7 +78,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

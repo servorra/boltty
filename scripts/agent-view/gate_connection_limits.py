@@ -21,7 +21,7 @@ Expected results, fixed before the run:
   C2 agents     a fresh server: the helper opens 33 connections: the first 32 are "ok", the 33rd "refused"; with
                 those 32 held, a new owner connection's auth and hello are still answered.
 
-Planted fault (BOLTTY_CONTROL_FAULT, a boltty-gui built with control-faults): owners-count-as-agents (every
+Planted fault (BOLTTY_CONTROL_FAULT, a boltty built with control-faults): owners-count-as-agents (every
 connection counts against the agents' 32, as before the fix) must fail C1. It fails C2 too, and must: the gate's own
 owner connection then takes one of the agents' 32, so the agent gets only 31.
 
@@ -172,7 +172,7 @@ def main():
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
         return 1
     if not kit.APP.is_file():
-        print(f"FAIL: no boltty-gui at {kit.APP}")
+        print(f"FAIL: no boltty at {kit.APP}")
         return 1
     # Both checks run under a fault too, so a run shows the fault fails its own check and no other.
     c1()

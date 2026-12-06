@@ -4,7 +4,7 @@
 
 Usage: gate_side_panels.py [--app PATH] [--fault NAME] [--only SP1|...|SP5] [--keep]
 
-Each window is boltty-gui (built with control-faults) in the side tabs harness (side_window.SideWindow: scratch HOME
+Each window is boltty (built with control-faults) in the side tabs harness (side_window.SideWindow: scratch HOME
 and XDG folders) at scale 1, so device px are logical px, with font_family "JetBrains Mono" at font_size 16 (cell
 9.6 px, gate_font_fallback.py's JETBRAINS_CELL) and the tools panel on.
 
@@ -79,7 +79,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
@@ -367,7 +367,7 @@ def main():
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
         return 1
     if not APP.is_file():
-        print(f"FAIL: no boltty-gui at {APP}")
+        print(f"FAIL: no boltty at {APP}")
         return 1
     chosen = [ONLY] if ONLY else ([FAULTS[FAULT]] if FAULT else list(CHECKS))
     for number in chosen:

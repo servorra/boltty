@@ -4,7 +4,7 @@ colors.toml, following `omarchy theme set` live, and files that are missing, fau
 
 Usage: gate_omarchy_theme.py [--app PATH] [--fault NAME] [--keep] [--only O1,O2,...]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb in the side tabs harness
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb in the side tabs harness
 (scripts/side-tabs/side_window.py), side tabs, Classic input, one pane. Every window has a HOME of its own, and the
 Omarchy folder in it (~/.local/state/omarchy/current) is written by the gate; the real one is never read or written and
 `omarchy` is never run. The fixture themes and every expected colour are in omarchy_fixtures.py.
@@ -96,7 +96,7 @@ A theme that is not there within its time also gets a line saying whether it cam
 slow window from one that never takes it. The check fails either way.
 
 Prints one "PASS On name" or "FAIL On name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gui built with the control-faults feature; the run ends with "fault run: failed checks [...]"):
+(a boltty built with the control-faults feature; the run ends with "fault run: failed checks [...]"):
   omarchy-card-always            O1     omarchy-default-off            O2
   omarchy-default-without-file   O3     omarchy-overrides-choice       O4
   omarchy-surface-is-background  O5     omarchy-ansi-swapped           O5   (green and yellow)

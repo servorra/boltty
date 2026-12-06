@@ -11,12 +11,12 @@
 scripts/check-one-pane.sh # builds boltty-agent-gate unless BOLTTY_AGENT_GATE or BOLTTY_GATE_BINARIES_READY is set
 scripts/check-settings-clicks.sh # builds boltty and boltty-agent-gate
 scripts/gate-a1-agent-pane.sh # builds boltty
-scripts/gate-a1-agent-pane.py # A9 cargo test -p boltty --lib recent_credits_agent
+scripts/gate-a1-agent-pane.py # A9 cargo test -p boltty --bin boltty recent_credits_agent
 scripts/gate-c1-config.sh # builds boltty
 scripts/gate-c2-schemes.sh # builds boltty unless BOLTTY_BIN is set
 scripts/gate-c3-sizes.sh # builds boltty
 scripts/gate-c5-panes.sh # builds boltty
-scripts/gate-exit.sh # builds boltty unless BOLTTY_BIN is set
+scripts/gate-exit.sh # builds the three programs unless BOLTTY_BIN is set
 scripts/gate-h1-history.sh # builds boltty
 scripts/gate-menu.sh # builds boltty unless BOLTTY_BIN is set
 scripts/gate-mouse.sh # builds boltty unless BOLTTY_BIN is set
@@ -27,7 +27,7 @@ scripts/gate-m8-compose.sh # builds every workspace binary
 scripts/gate-m9.sh # builds boltty
 scripts/gate-m11-look.sh # builds boltty and boltty-look-gate
 scripts/gate-m12-calm.sh # builds boltty and runs cargo test themes::tests::builtin_documents
-scripts/gate-m12-postai.sh # builds boltty and boltty-postai-gate
+scripts/gate-m12-postai.sh # builds boltty-server, boltty-cli and boltty-postai-gate
 scripts/gate-m12-themes.sh # builds boltty-theme-gate
 scripts/gate-polish-session.sh # builds boltty and polish-session-gate
 scripts/gate-polish-window.sh # builds every workspace binary
@@ -40,11 +40,11 @@ scripts/gate-t2-terminal.sh # builds boltty unless BOLTTY_BIN is set
 scripts/gate-t2-terminal.py # cargo test -p boltty-render
 scripts/gate-terminal-cwd.sh # builds boltty-cwd-gate
 scripts/gate-rc.sh # builds every workspace binary
-scripts/gate-editor-pane.sh # builds boltty, boltty-panel-gate and editor-core-gate
-scripts/gate-terminal-pane.sh # builds boltty-gui (release) and boltty-agent-gate
+scripts/gate-editor-pane.sh # builds editor-core-gate
+scripts/gate-terminal-pane.sh # builds boltty (release) and boltty-agent-gate
 scripts/gate-window-chrome.sh # builds boltty-agent-gate (release)
-scripts/gate-s1-side-tabs.sh # builds boltty-gui and boltty (release)
-scripts/side-tabs/gate_side_tabs.py # part 1 runs cargo clippy on boltty-gui (and cargo fmt --check)
+scripts/gate-s1-side-tabs.sh # builds boltty and boltty (release)
+scripts/side-tabs/gate_side_tabs.py # part 1 runs cargo clippy on boltty (and cargo fmt --check)
 scripts/side-tabs/gate_projects.py # cargo test -p boltty-state --test project_gate
 scripts/gate-rename.py # cargo clean and cargo build of the workspace crates
 scripts/gate-greeting-removed.py # cargo test -p boltty-state themes

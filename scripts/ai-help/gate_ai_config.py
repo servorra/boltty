@@ -20,7 +20,7 @@ The config probe (--probe, else $BOLTTY_AI_CONFIG_PROBE, else target/release/exa
   defaults. It exits 0 (2 for bad arguments; a panic is 101). Faults reach it as $BOLTTY_STATE_FAULT (a `faults`
   build); --fault NAME sets it.
 
-The K checks run the real window (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) through
+The K checks run the real window (--app, else $BOLTTY_BIN, else target/release/boltty) through
 gate_ai_help.AiWindow, with its session bus on a gate_ai_help.PrivateKeyring. They use the owner ops of section 3 at
 socket version 4: ai_key_status {model} -> {stored, keyring}; ai_ask {tab_id, feature, text, attach, branch, model}
 -> {turn}; ai_conversation {tab_id} -> {turns: [{role, feature, text, sent, model, state, error}, ...]}. The key is
@@ -83,7 +83,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 PROBE = Path(
     arg("--probe", os.environ.get("BOLTTY_AI_CONFIG_PROBE", REPO / "target/release/examples/ai_config_probe"))
 ).resolve()

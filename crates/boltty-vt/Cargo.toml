@@ -20,7 +20,6 @@ autotests = false
 autobenches = false
 description = "Library for writing terminal emulators"
 license = "Apache-2.0"
-resolver = "2"
 
 [features]
 default = ["serde"]

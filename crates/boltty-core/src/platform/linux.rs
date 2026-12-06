@@ -1374,13 +1374,17 @@ pub fn user_display_name() -> Option<String> {
     (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_owned())
 }
 
-/// Device and inode of this process's own executable. A rebuilt or reinstalled
-/// binary has a new inode, so two processes compare equal only when they run
-/// the very same file.
-pub fn executable_identity() -> Option<String> {
+/// Device and inode of the file at `path`. A rebuilt or reinstalled binary has a
+/// new inode, so two paths compare equal only when they name the very same file.
+pub fn file_identity(path: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
-    let metadata = fs::metadata("/proc/self/exe").ok()?;
+    let metadata = fs::metadata(path).ok()?;
     Some(format!("{}:{}", metadata.dev(), metadata.ino()))
+}
+
+/// [`file_identity`] of the file this process runs, even after it was replaced.
+pub fn executable_identity() -> Option<String> {
+    file_identity(Path::new("/proc/self/exe"))
 }
 
 fn process_identity(pid: i32) -> io::Result<ProcessIdentity> {

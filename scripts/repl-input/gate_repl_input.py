@@ -4,7 +4,7 @@ in the project's designs folder).
 
 Usage: gate_repl_input.py [--app PATH] [--fault NAME] [--keep] [--only R1|R2|...]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 in the side
 tabs harness, one fresh window per check, each with its own folder and an isolated HOME: Editor input, one pane,
 PATH=/usr/bin:/bin, no fzf options. bash runs with Boltty's own integration; fish with no greeting and the prompt
 "t> ". The fixtures (fixtures/) are copied to ~/bin: a stand-in sudo, an inline agent TUI run by node, and a program
@@ -71,7 +71,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                      input has ghost "nt(1)", and Ctrl+C then `pr` and Up make its text "print(1)".
 
 Prints one "PASS Rn name" or "FAIL Rn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gui built with the control-faults feature, see control_record.rs), each failing its check:
+(a boltty built with the control-faults feature, see control_record.rs), each failing its check:
 repl-reader-unchecked R5, echo-off-taken R4, node-any-argv R6, no-enter-recheck R9, shared-history R10,
 nested-depth-off R8.
 """
@@ -102,7 +102,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

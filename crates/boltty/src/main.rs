@@ -1,1298 +1,871 @@
-mod studio;
-mod settings_window;
-mod terminal_mouse;
-mod terminal_menu;
-mod window_events;
-mod panels;
-mod editor_workspace;
-use editor_workspace::{EditorWorkspace, TERMINALS};
-mod input_bar;
+//! Boltty's window, drawn with gpui-ce, as a client of the session server.
+//!
+//! ```text
+//!   boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec "CMD"]
+//!   boltty --version
+//! ```
+//!
+//! The commands are `boltty-cli`'s. When no session server runs, the window starts `boltty-server`, the program
+//! beside its own. --size is the window's size in logical pixels; --exec runs CMD with bash -c instead of the
+//! user's shell, and the pane stays open after it ends.
 
-use boltty::{
-    config::{Config, Metrics, Zoom},
-    compose::{Compose, ComposeEvent},
-    clipboard::ClipboardBridge,
-    scrollback_search::Search,
-    window_tools,
-    input::{InputState, key_bytes},
-    layout_store,
-    notifications::NotificationTracker,
-};
-use boltty_api::Client;
-use boltty_core::{
-    Cell, TerminalSnapshot, Workspace, WorkspaceGroup as Group,
-    layout::{Axis, Rect},
-    platform,
-};
-use boltty_render::{Renderer, Underline, block_on};
-use serde_json::{Value, json};
+// Pixel arithmetic converts between float positions and cell counts all through this crate. The values are
+// bounded (window sides at most 16384 px, grids at most 1000 x 1000 cells), so no cast here can wrap or lose
+// a whole pixel.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_wrap
+)]
+
+mod agent_link;
+mod blocks_view;
+mod cards_view;
+mod cells;
+mod clipboard_bridge;
+// Item by item, the window chrome uses the rest of the control set and the icons.
+#[allow(dead_code)]
+mod control_look;
+mod control_record;
+#[allow(dead_code)]
+mod controls;
+mod editor_pane;
+mod font_fallback;
+mod fonts;
+mod frame_trace;
+mod glyphs;
+mod grid_element;
+#[allow(dead_code)]
+mod icons;
+mod images;
+mod keys;
+mod link;
+mod main_window;
+mod palette;
+mod pane;
+// The floating screens use the rest of the popover; until each is in, the test popover uses some of it.
+#[allow(dead_code)]
+mod popover;
+mod recent;
+mod request_log;
+mod settings;
+mod spelling;
+mod theme_card;
+// The controls and the window chrome use the rest of the table.
+mod omarchy_follow;
+#[allow(dead_code)]
+mod tokens;
+mod tree_lines;
+mod window_theme;
+
 use std::{
-    collections::BTreeMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    process::ExitCode,
     sync::Arc,
-    time::{Duration, Instant},
-};
-use winit::{
-    application::ApplicationHandler,
-    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{Key, ModifiersState, NamedKey},
-    window::{Window, WindowId},
 };
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|arg| arg == "history") {
-        std::process::exit(boltty::history_cli::main(&args[1..]));
-    }
-    if args.first().is_some_and(|arg| arg == "import-colors") {
-        std::process::exit(boltty_cli::colours::import_colors(&args[1..]));
-    }
-    if args.first().is_some_and(|arg| arg == "terminal-colors") {
-        std::process::exit(boltty_cli::colours::terminal_colors(&args[1..]));
-    }
-    if args.first().is_some_and(|arg| arg == "agent") {
-        std::process::exit(boltty::agent_cli::main(&args[1..]));
-    }
-    if let Err(error) = run() {
-        if error == boltty_core::POST_AI_REASON {
-            eprintln!("{error}");
-            std::process::exit(2);
-        }
-        eprintln!("boltty: {error}");
-        std::process::exit(1);
-    }
+use boltty_state::config::{Config, StartupOverrides};
+use boltty_api::Client;
+use boltty_client::window_tools::RunExtras;
+use boltty_state::cursor_blink::Blink;
+use gpui::{
+    App, AppContext, Bounds, SharedString, TextRenderingMode, TitlebarOptions, WindowBounds,
+    WindowOptions, point, px, size,
+};
+use serde_json::{Value, json};
+
+use crate::{
+    control_record::ControlRecord,
+    controls::Kit,
+    grid_element::{PANE_PADDING, TextSettings},
+    main_window::{LiveSettings, MainWindow, WindowSetup, shared_trace},
+    palette::Palette,
+};
+
+/// The window's title.
+const TITLE: &str = "Boltty";
+const USAGE: &str = "usage: boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec \"CMD\"]
+       boltty --version
+Commands are in boltty-cli (boltty-cli --help).";
+/// The window's application id: xdg_toplevel app_id on Wayland, WM_CLASS on X11. It matches the desktop file's
+/// StartupWMClass and the icon name, so a panel or taskbar finds the entry and the icon for the window.
+const APP_ID: &str = "boltty";
+const DEFAULT_SIZE: (f32, f32) = (1240.0, 760.0);
+
+struct Arguments {
+    socket: Option<PathBuf>,
+    config: Option<PathBuf>,
+    size: (f32, f32),
+    exec: Option<String>,
+    overrides: StartupOverrides,
 }
 
-fn run() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|arg| arg == "edit") {
-        return boltty_cli::tui::run(&args[1..]);
-    }
-    if args.first().is_some_and(|arg| arg == "--polish-offscreen-window") {
-        if std::env::var_os("BOLTTY_GATE_OFFSCREEN").as_deref() != Some(std::ffi::OsStr::new("1")) || args.len() != 3 {
-            return Err("invalid offscreen gate invocation".into());
-        }
-        let client = boltty::session::prepare_window(std::path::Path::new(&args[1]), Some(std::path::Path::new(&args[2])))?;
-        println!("READY");
-        let mut line = String::new();
-        std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
-        drop(client);
-        return Ok(());
-    }
-    let (mut headless, mut socket, mut config_path) = (false, None, None);
-    let mut stdio = false;
-    let mut mcp = false;
-    let mut host = None;
-    let mut startup_flags = boltty::config::StartupOverrides::default();
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--headless" | "--server" => headless = true,
-            "--stdio" => stdio = true,
-            "mcp" => mcp = true,
-            "attach" => host = Some(args.next().ok_or("attach needs a host")?),
-            "--socket" => socket = Some(PathBuf::from(args.next().ok_or("--socket needs a path")?)),
-            "--config" => {
-                config_path = Some(PathBuf::from(args.next().ok_or("--config needs a path")?))
-            }
+fn parse_size(text: &str) -> Result<(f32, f32), String> {
+    let (w, h) = text
+        .split_once('x')
+        .ok_or_else(|| format!("--size {text}: expected WIDTHxHEIGHT, such as 1240x760"))?;
+    let number = |part: &str| {
+        part.parse::<u32>()
+            .ok()
+            .filter(|n| (200..=16384).contains(n))
+            .ok_or_else(|| {
+                format!("--size {text}: each side must be a whole number from 200 to 16384")
+            })
+    };
+    Ok((number(w)? as f32, number(h)? as f32))
+}
+
+/// Why the command line is refused.
+enum Refused {
+    /// An argument the window does not take: a command, most often, which is `boltty-cli`'s.
+    Unknown(String),
+    /// An argument whose value is missing or wrong.
+    Value(String),
+}
+
+fn parse_arguments() -> Result<Arguments, Refused> {
+    let mut args = Arguments {
+        socket: None,
+        config: None,
+        size: DEFAULT_SIZE,
+        exec: None,
+        overrides: StartupOverrides::default(),
+    };
+    let mut items = std::env::args().skip(1);
+    while let Some(item) = items.next() {
+        let mut value = |name: &str| {
+            items
+                .next()
+                .ok_or_else(|| Refused::Value(format!("{name} needs a value")))
+        };
+        match item.as_str() {
+            "--socket" => args.socket = Some(PathBuf::from(value("--socket")?)),
+            "--config" => args.config = Some(PathBuf::from(value("--config")?)),
+            "--size" => args.size = parse_size(&value("--size")?).map_err(Refused::Value)?,
+            "--exec" => args.exec = Some(value("--exec")?),
             "--version" | "-V" => {
-                println!("boltty {}", env!("BOLTTY_BUILD_VERSION"));
-                return Ok(());
+                println!("boltty {}", boltty_client::BUILD_VERSION);
+                std::process::exit(0);
             }
             "--help" | "-h" => {
-                println!(
-                    "boltty [--server|--headless|--stdio] [--socket PATH] [--config PATH] [--post-ai]\nboltty --version: the version and commit of this build\nboltty history [path|list|search|show|export|delete|clear]: saved command history\nboltty agent [--tab] NAME [DIR]: start an agent tool in a new pane (--list shows them)\nboltty terminal-colors import FILE.palette: print a Ptyxis palette as terminal_colors JSON\nboltty import-colors [--config PATH] FILE: use another terminal's colour file (iTerm2, Windows Terminal, Alacritty, Kitty, Ghostty, WezTerm, Konsole, Xresources, Ptyxis)\nboltty attach HOST [--config PATH]\nboltty edit FILE[:LINE[:COL]] [--review FILE]\nCtrl+Shift+T: new tab; Ctrl+Shift+D/E: split right/below\nCtrl+Shift+W: close pane; Ctrl+Tab: next tab; click: focus pane\nCtrl+=/-/0: zoom/reset; Ctrl+Shift+A: toggle focused pane agent access; Ctrl+Shift+G: start an agent\nCtrl+Shift+P: palette (Open file / Load changes / Compose); Ctrl+Shift+B: sidebar\nCtrl+Shift+O: open file; click path:line: open beside terminal\nEditor: Ctrl+S save; Ctrl+Z/Shift+Z undo/redo; Ctrl+F find\nEditor: Ctrl+Alt+A/R accept/reject (Shift: all); dirty close refuses\nCompose: Ctrl+Shift+Enter opens focused terminal; Enter newline; Ctrl+Enter sends\nCompose: Escape retains draft; F7 suggestions; Ctrl+Alt+A add word\nCompose drafts are memory-only for this window; closing it can lose them\nCtrl+Shift+Escape: revoke agents (works everywhere)\nboltty mcp [--socket PATH]: agent-only MCP"
-                );
-                return Ok(());
+                println!("{USAGE}");
+                std::process::exit(0);
             }
-            _ if startup_flags.parse_flag(&arg) => (),
-            _ => return Err(format!("unknown argument: {arg}")),
+            flag if args.overrides.parse_flag(flag) => {}
+            _ => return Err(Refused::Unknown(item)),
         }
     }
-    let mut config = Config::load(config_path.as_deref())?;
-    startup_flags.apply(&mut config);
-    if mcp && config.post_ai { return Err(boltty_core::POST_AI_REASON.into()); }
-    if host.is_some() && (socket.is_some() || headless || stdio || mcp) {
-        return Err("attach cannot use --socket, --server, --headless, --stdio or mcp".into());
-    }
-    if u8::from(headless) + u8::from(stdio) + u8::from(mcp) > 1 {
-        return Err("choose server, stdio or MCP mode".into());
-    }
-    if let Some(host) = host {
-        let client = Client::connect_ssh(&host).map_err(|e| e.to_string())?;
-        return run_window(client, config, false, None, config_path.or_else(boltty::platform::settings_path), startup_flags);
-    }
-    let socket = match socket {
-        Some(path) => path,
-        None => platform::default_socket().map_err(|e| e.to_string())?,
-    };
-    if headless {
-        return boltty_server::run_server_configured(&socket, config_path.as_deref(), startup_flags);
-    }
-    if stdio {
-        return boltty::session::stdio_configured(&socket, config_path.as_deref(), startup_flags);
-    }
-    if mcp {
-        return boltty::mcp::serve(&socket);
-    }
-    let persistence = layout_store::default_path().map(|path| (path, socket.clone()));
-    let client = boltty::session::prepare_window_configured(&socket, persistence.as_ref().filter(|_|config.restore_layout).map(|(path, _)| path.as_path()), config_path.as_deref(), startup_flags)?;
-    run_window(client, config, true, persistence, config_path.or_else(boltty::platform::settings_path), startup_flags)
+    Ok(args)
 }
 
-struct App {
-    engine: Client,
-    revision: u64,
-    stop: bool,
-    config: Config,
-    zoom: Zoom,
-    scale: f64,
-    window: Option<Arc<Window>>,
-    renderer: Option<Renderer>,
-    groups: Vec<Group>,
-    active: usize,
-    sizes: BTreeMap<String, (usize, usize)>,
-    minimum_window: Option<[u32;2]>,
-    modifiers: ModifiersState,
-    mouse: (f64, f64),
-    pointer_pressed: bool,
-    term_mouse: terminal_mouse::TermMouse,
-    wheel_releases: u8,
-    input: InputState,
-    occluded: bool,
-    error: Option<String>,
-    status: Option<String>,
-    frame_clock: boltty::frame_clock::FrameClock,
-    window_events: Option<window_events::WindowEvents>,
-    fallback_poll: bool,
-    terminal_dirty: bool,
-    persist_dirty: bool,
-    sent_input: bool,
-    file_stamps: BTreeMap<PathBuf,(Option<std::time::SystemTime>,u64)>,
-    frame_trace: boltty::frame_trace::FrameTrace,
-    panels: panels::Panels,
-    files: EditorWorkspace,
-    local_files: bool,
-    palette_editor: Option<String>,
-    // Drafts live only in this window; closing it can lose retained drafts.
-    compose: Compose,
-    compose_dragging: bool,
-    compose_enter_held: bool,
-    search: Search,
-    url_opener: platform::UrlOpener,
-    clipboard_bridge: ClipboardBridge,
-    notifications: NotificationTracker,
-    window_focused: bool,
-    published_focus: Option<Option<String>>,
-    next_polish: Instant,
-    persistence: Option<(PathBuf, PathBuf)>,
-    studio: studio::Studio,
-    /// Each terminal pane's command input, and the history it recalls.
-    bars: input_bar::Inputs,
-    settings: Option<boltty::calm::settings_panel::SettingsPanel>,
-    palette: boltty::calm::palette::Palette,
-    agent_picker: boltty::calm::agent_picker::AgentPicker,
-    context_menu: boltty::calm::context_menu::ContextMenu,
-    /// The terminal font's [advance, ascent, descent] in em, once the renderer has loaded it.
-    terminal_face: Option<[f32; 3]>,
-    /// Cursor blinking: resolved settings, GNOME's values, the last restart, and the state last drawn.
-    blink: boltty::cursor_blink::Blink,
-    gnome_blink: Option<(bool, u32, u32)>,
-    blink_start: Instant,
-    blink_shown: bool,
-    /// The agent tool the next new terminal starts (set only while start_agent runs).
-    pending_agent: Option<boltty::config::AgentTool>,
-    settings_error: Option<String>,
-    next_settings: Instant,
-    startup_flags: boltty::config::StartupOverrides,
-    applied_post_ai: bool,
-    theme_runtime: Option<boltty::theme_runtime::ThemeRuntime>,
+/// The pane's tab: with --exec a new tab running `bash -c CMD`; otherwise the server's first tab when it already
+/// has one (as today's window shows the session it joins), or a new tab running the server's default shell. The
+/// flag says the window opened that shell tab itself (a fresh session, no --exec): such a window is a new window,
+/// which `new_window_panes` may split.
+/// Whether the session server takes what a window may send with `run` besides the command (the appearance and the
+/// first-start logo): its hello says `logo_first`. An older server refuses arguments it does not know.
+fn server_takes_extras(client: &Client) -> bool {
+    client
+        .exchange(3, "hello", &json!({}))
+        .is_ok_and(|hello| hello["logo_first"] == true)
 }
 
-fn run_window(engine: Client, mut config: Config, local_files: bool, persistence: Option<(PathBuf, PathBuf)>, settings_path: Option<PathBuf>, startup_flags: boltty::config::StartupOverrides) -> Result<(), String> {
-    startup_flags.apply(&mut config);
-    let policy = engine.exchange(4, "post_ai", &json!({"enabled":config.post_ai,"force":startup_flags.post_ai})).map_err(|e| e.message)?;
-    config.post_ai = policy["post_ai"].as_bool().ok_or("invalid Post-AI reply")?;
-    let applied_post_ai = config.post_ai;
-    let (theme_runtime, theme_error) = match boltty::theme_runtime::ThemeRuntime::open() {
-        Ok(runtime) => (Some(runtime), None), Err(error) => (None, Some(error)),
+/// The file in Boltty's state folder that records that the first-start logo was shown, so it shows once.
+const LOGO_MARKER: &str = "first-start-logo";
+
+/// Whether the first tab opened by this window draws Boltty's logo before its shell: only the first time Boltty runs
+/// (no marker yet), with the "Logo at first start" setting on, on a server that takes it, and where the state folder
+/// can hold the marker, which is written now. The planted faults `logo-every-start`, `logo-setting-ignored` and
+/// `logo-first-sent-to-old-server` each drop one of these conditions.
+fn first_start_logo(config: &Config, takes: bool, faults: control_record::Faults) -> bool {
+    if !config.first_start_logo && !faults.is("logo-setting-ignored") {
+        return false;
+    }
+    if !takes && !faults.is("logo-first-sent-to-old-server") {
+        return false;
+    }
+    let Some(folder) = boltty_state::platform::state_folder() else {
+        return false;
     };
-    let (settings,settings_error)=match settings_path.map(boltty::settings::Settings::open) {
-        Some(Ok(store))=>(Some(boltty::calm::settings_panel::SettingsPanel::new(store)),None),
-        Some(Err(error))=>(None,Some(error)),
-        None=>(None,Some("No settings path is available".into())),
-    };
-    let workspace = engine.workspace_get().map_err(|e| e.message)?;
-    // Only a local server can run the same executable as this window.
-    let build_notice = if local_files { boltty::session::server_build_notice(&engine) } else { None };
-    let event_loop = EventLoop::<window_events::WindowNotice>::with_user_event().build().map_err(|e| e.to_string())?;
-    let (window_events,feed_error)=match window_events::WindowEvents::start(&engine,event_loop.create_proxy()) {
-        Ok(events)=>(Some(events),None),Err(error)=>(None,Some(error)),
-    };let fallback_poll=feed_error.is_some();
-    let clipboard_bridge = ClipboardBridge::new(engine.clone(), config.osc52_write, config.osc52_read);
-    clipboard_bridge.set_tabs(workspace.groups.iter().flat_map(|g| g.layout.leaves()).collect());
-    let rails = config.tools_panel;
-    let gnome_blink = boltty::platform::gnome_cursor_blink();
-    let blink = boltty::cursor_blink::Blink::from_config(&config, gnome_blink);
-    let mut app = App {
-        engine,
-        search: Search::default(),
-        url_opener: platform::UrlOpener::default(),
-        clipboard_bridge,
-        stop: false,
-        revision: workspace.revision,
-        zoom: Zoom::new(config.font_size_pt),
-        compose: Compose::new(&config.compose_dictionary_dir, &config.compose_dictionary,
-            config.compose_words.clone(), config.compose_send_enter),
-        compose_dragging: false,
-        compose_enter_held: false,
-        config,
-        scale: 1.0,
-        window: None,
-        renderer: None,
-        groups: workspace.groups,
-        active: workspace.active,
-        sizes: BTreeMap::new(),
-        minimum_window: None,
-        modifiers: ModifiersState::empty(),
-        mouse: (0.0, 0.0),
-        pointer_pressed: false,
-        term_mouse: Default::default(),
-        wheel_releases: 0,
-        input: InputState::default(),
-        occluded: false,
-        error: None,
-        status: feed_error.or(theme_error).or(build_notice),
-        frame_clock: boltty::frame_clock::FrameClock::new(false),
-        window_events,fallback_poll,terminal_dirty:true,persist_dirty:true,sent_input:false,file_stamps:BTreeMap::new(),
-        frame_trace: boltty::frame_trace::FrameTrace::from_env()?,
-        panels: panels::Panels::new(rails),
-        files: EditorWorkspace::default(),
-        local_files,
-        palette_editor: None,
-        notifications: NotificationTracker::new(),
-        window_focused: false,
-        published_focus: None,
-        next_polish: Instant::now(),
-        persistence,
-        studio: studio::Studio::default(),
-        bars: { let mut bars = input_bar::Inputs::default(); if local_files { bars.load_saved(); } bars },
-        settings,settings_error,next_settings:Instant::now(),palette:Default::default(),agent_picker:Default::default(),context_menu:Default::default(),terminal_face:None,blink,gnome_blink,blink_start:Instant::now(),blink_shown:true,pending_agent:None,
-        startup_flags, applied_post_ai, theme_runtime,
-    };
-    event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
-    app.error.map_or(Ok(()), Err)
+    let marker = folder.join(LOGO_MARKER);
+    if marker.exists() && !faults.is("logo-every-start") {
+        return false;
+    }
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&marker, b"shown\n"))
+        .is_ok()
 }
 
-impl App {
-    fn sync_post_ai(&mut self) {
-        self.startup_flags.apply(&mut self.config);
-        if self.config.post_ai != self.applied_post_ai {
-            let requested=self.config.post_ai;
-            match self.engine.exchange(4, "post_ai", &json!({"enabled":self.config.post_ai})) {
-                Ok(reply) => {
-                    self.applied_post_ai = reply["post_ai"].as_bool().unwrap_or(true);
-                    self.config.post_ai = self.applied_post_ai;
-                    if !requested && self.applied_post_ai&& let Some(panel)=&mut self.settings{panel.error=Some("The server keeps Post-AI on until restarted.".into());}
-                    self.studio.drag=None;
-                    if let Err(error)=self.resize_panes(){self.status=Some(error);}
-                }
-                Err(error) => { self.config.post_ai=self.applied_post_ai;self.status = Some(error.message); }
+fn open_tab(
+    client: &Client,
+    exec: Option<&str>,
+    rows: usize,
+    cols: usize,
+    extras: RunExtras,
+    logo: impl FnOnce() -> bool,
+) -> Result<(String, bool), String> {
+    let Some(command) = exec else {
+        let existing = client
+            .tab_ids()
+            .map_err(|e| format!("listing the session's tabs: {}", e.message))?;
+        return match existing.into_iter().next() {
+            Some(tab) => Ok((tab, false)),
+            None => {
+                // Only a tab opened here can show the first-start logo; one the session already has never does.
+                let extras = RunExtras {
+                    logo_first: logo(),
+                    ..extras
+                };
+                boltty_client::window_tools::new_terminal_extra(
+                    client, None, None, false, rows, cols, extras,
+                )
+                .map(|tab| (tab, true))
             }
-            self.frame_clock.invalidate();
-        }
+        };
+    };
+    let defaults = client
+        .exchange(3, "shell_defaults", &json!({}))
+        .map_err(|e| format!("asking for the shell defaults: {}", e.message))?;
+    let home = defaults
+        .get("home")
+        .and_then(Value::as_str)
+        .ok_or("the server reported no home directory")?
+        .to_owned();
+    let tab = client
+        .request(
+            "open_tab",
+            &json!({"rows": rows, "cols": cols, "allow_agent": false}),
+            true,
+        )
+        .map_err(|e| format!("opening the pane: {}", e.message))?;
+    let id = tab["tab_id"]
+        .as_str()
+        .ok_or("the server sent no tab id")?
+        .to_owned();
+    client
+        .request(
+            "run",
+            &json!({"tab_id": id, "argv": ["bash", "-c", command], "cwd": home}),
+            true,
+        )
+        .map_err(|e| format!("running --exec: {}", e.message))?;
+    // The window shows the session's active tab: the command's own tab is the one asked for.
+    let mut workspace = client
+        .workspace_get()
+        .map_err(|e| format!("reading the workspace: {}", e.message))?;
+    if let Some(index) = workspace
+        .groups
+        .iter()
+        .position(|group| group.layout.leaves().contains(&id))
+    {
+        workspace.active = index;
+        client
+            .workspace_set(&workspace)
+            .map_err(|e| format!("showing the --exec tab: {}", e.message))?;
     }
-    fn call(&self, op: &str, args: Value) -> Result<Value, String> {
-        self.engine.request(op, &args, true).map_err(|e| e.message)
+    Ok((id, false))
+}
+
+/// The settings the settings file sets itself, by name, so a value it leaves out takes the window's own default
+/// rather than the old window's. An unreadable or broken file sets nothing: `Config::load` has already reported it
+/// and used the defaults. A bad value of a setting that falls back on its own (`tab_groups`, `new_window_panes`)
+/// leaves the others set, as `Config::load` does.
+/// Whether the settings file reads as settings: true when there is none, false when it is there but does not parse
+/// (the first-start card then never asks, since its answer would overwrite the file).
+fn settings_file_reads(explicit: Option<&Path>) -> bool {
+    let Some(path) = explicit
+        .map(Path::to_owned)
+        .or_else(boltty_state::platform::settings_path)
+    else {
+        return true;
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Config::from_file(&path, &text).is_ok(),
+        Err(_) => true,
     }
-    /// Whether the focused pane's cursor shows now (always, when unfocused or not blinking).
-    fn cursor_visible(&self) -> bool {
-        !self.window_focused || self.blink.visible(self.blink_start.elapsed())
-    }
-    fn metrics(&self) -> Result<Metrics, String> {
-        boltty::calm::font_metrics(&self.zoom,self.scale,self.terminal_face,[self.config.cell_width_scale,self.config.cell_height_scale])
-    }
-    fn full_rect(&self) -> Result<Rect, String> {
-        let m = self.metrics()?;
-        let size = self.window.as_ref().ok_or("window not ready")?.inner_size();
-        let cols = ((size.width / m.cell_width) as usize).clamp(1, 1000);
-        let rows = ((size.height / m.cell_height).saturating_sub(1) as usize)
-            .clamp(1, (250000 / cols - 1).min(1000));
-        Ok(Rect {
-            col: 0,
-            row: 1,
-            cols,
-            rows,
+}
+
+fn settings_names(explicit: Option<&Path>) -> Vec<String> {
+    let Some(path) = explicit
+        .map(Path::to_owned)
+        .or_else(boltty_state::platform::settings_path)
+    else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let document = if boltty_state::config::is_json_path(&path) {
+        serde_json::from_str::<serde_json::Value>(&text).ok()
+    } else {
+        boltty_state::config_xml::load_soft(&text)
+            .ok()
+            .map(|(_, document, _)| document)
+    };
+    document
+        .and_then(|document| {
+            document
+                .as_object()
+                .map(|object| object.keys().cloned().collect())
         })
-    }
-    fn rect(&self) -> Result<Rect, String> {
-        self.full_rect()
-    }
-    fn terminal_rect(&self) -> Result<Rect, String> {
-        Ok(self.files.terminal_rect(self.rect()?))
-    }
-    fn cwd(&self, tab: Option<&str>) -> Result<Option<PathBuf>, String> {
-        if !self.local_files || self.engine.is_closed() { return Ok(None); }
-        let Some(tab) = tab else { return Ok(None); };
-        let result = self.engine.exchange(3, "terminal_cwd", &json!({"tab_id":tab})).map_err(|e| e.message)?;
-        Ok(result["cwd"].as_str().map(PathBuf::from).filter(|p| p.is_absolute()))
-    }
-    fn open_prompt(&mut self, axis: Axis, import: bool, tab: Option<String>, target: String) -> Result<(), String> {
-        // Capture cwd and destination now, never when Enter later confirms.
-        let cwd = self.cwd(tab.as_deref()).unwrap_or(None);
-        self.files.prompt(target, cwd, axis, import, !self.local_files)?;
-        self.reset_ime();
-        Ok(())
-    }
-    fn local_request(&mut self) -> Result<(), String> {
-        if let Some(request) = self.panels.local.take() {
-            let target = self.palette_editor.take().unwrap_or_else(|| self.files.focus.clone());
-            let tab = (!request.tab.is_empty()).then_some(request.tab);
-            if request.action == "Compose" {
-                if target != TERMINALS { return Err("Focus a terminal to open Compose; a file editor is focused".into()); }
-                return self.open_compose(tab.as_deref());
-            }
-            self.open_prompt(Axis::Columns, request.action == "Load changes", tab, target)?;
-        }
-        Ok(())
-    }
-    fn open_compose(&mut self, target: Option<&str>) -> Result<(), String> {
-        if self.files.focus != TERMINALS { return Err("Focus a terminal to open Compose; a file editor is focused".into()); }
-        let target = target.ok_or("No focused terminal for Compose")?;
-        let layout = self.pixel_layout()?;
-        let pane = layout.pane(target).ok_or("Compose target is not visible")?;
-        if pane.rows < 3 || pane.cols < 8 || pane.grid_clip.h < layout.metrics.compose_min_height as f32 + 3.0*layout.cell_px[1] as f32 { return Err("Compose needs room for its dock and at least 3 terminal rows".into()); }
-        self.compose.open(target)?;
-        self.compose_dragging = false;
-        self.reset_ime();
-        self.resize_panes()
-    }
-    fn has_local_work(&self) -> bool {
-        !self.files.panes.is_empty() || self.compose.active_target().is_some()
-            || self.compose.has_drafts()
-    }
-    fn focused(&self) -> Option<&str> {
-        self.groups.get(self.active).map(|g| g.focus.as_str())
-    }
-    fn reset_ime(&mut self) {
-        self.reset_ime_position();
-        self.input.focus_lost();
-        self.compose.preedit("");
-        if let Some(w) = &self.window {
-            w.set_ime_allowed(false);
-            w.set_ime_allowed(true);
-        }
-    }
-    fn load_workspace(&mut self, workspace: Workspace) {
-        self.frame_clock.invalidate();self.terminal_dirty=true;self.persist_dirty=true;
-        let previous = self.focused().map(str::to_owned);
-        if self.revision != workspace.revision { self.studio.drag = None; }
-        self.revision = workspace.revision;
-        self.groups = workspace.groups;
-        self.active = workspace.active;
-        let ids: Vec<_> = self.groups.iter().flat_map(|g| g.layout.leaves()).collect();
-        self.sizes.retain(|id, _| ids.contains(id));
-        self.clipboard_bridge.set_tabs(ids);
-        if previous.as_deref() != self.focused() {
-            self.reset_ime();
-        }
-    }
-    fn sync_groups(&mut self) -> Result<(), String> {
-        if self.engine.is_closed() { return Ok(()); }
-        let workspace = self.engine.workspace_get().map_err(|e| e.message)?;
-        if workspace.revision != self.revision {
-            self.load_workspace(workspace);
-        }
-        Ok(())
-    }
-    fn save_workspace(&mut self) -> Result<(), String> {
-        let workspace = Workspace {
-            revision: self.revision,
-            groups: self.groups.clone(),
-            active: self.active,
-        };
-        match self.engine.workspace_set(&workspace) {
-            Ok(workspace) => {
-                self.load_workspace(workspace);
-                Ok(())
-            }
-            Err(error) => {
-                // Never retry a stale layout over another window's changes.
-                if let Ok(workspace) = self.engine.workspace_get() {
-                    self.load_workspace(workspace);
-                }
-                Err(error.message)
-            }
-        }
-    }
-    fn persist_layout(&self) -> Result<(), String> {
-        if !self.config.restore_layout {return Ok(());}
-        if let Some((path, socket)) = &self.persistence {
-            let _guard = platform::StartupLock::acquire(socket).map_err(|e| e.to_string())?;
-            layout_store::save(&self.engine, path)?;
-        }
-        Ok(())
-    }
-    fn publish_focus(&mut self) -> Result<(), String> {
-        let focus = if self.window_focused { self.focused().map(str::to_owned) } else { None };
-        if self.published_focus.as_ref() != Some(&focus) {
-            self.call("v3.focus_set", json!({"tab_id":focus}))?;
-            self.published_focus = Some(focus);
-        }
-        Ok(())
-    }
-    /// A pane closes when the shell the window started in it exits, as in Ptyxis.
-    fn close_finished_shells(&mut self) -> Result<(), String> {
-        if self.engine.is_closed() { return Ok(()); }
-        let finished = self.engine.exchange(3, "finished_shells", &json!({})).map_err(|e| e.message)?;
-        for id in finished["tab_ids"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            if self.stop { break; }
-            self.sync_groups()?;
-            if !self.groups.iter().any(|g| g.layout.leaves().iter().any(|leaf| leaf == id)) { continue; }
-            if self.context_menu.pane == id { self.context_menu.close(); }
-            self.close_terminal(Some(id.to_owned()))?;
-            self.frame_clock.invalidate();
-        }
-        Ok(())
-    }
-    fn poll_session(&mut self) -> Result<(), String> {
-        self.sync_groups()?;
-        self.close_finished_shells()?;
-        if self.stop { return Ok(()); }
-        self.publish_focus()?;
-        let ids: Vec<_> = self.groups.iter().flat_map(|g| g.layout.leaves()).collect();
-        let focused = self.focused().map(str::to_owned);
-        self.notifications.poll_client(&self.engine, &ids, self.config.notify_after_seconds, self.window_focused, focused.as_deref())?;
-        if self.persist_dirty {self.persist_layout()?;self.persist_dirty=false;}
-        Ok(())
-    }
-    fn is_suspended(&self) -> bool {
-        self.occluded
-            || self.window.as_ref().is_none_or(|window| {
-                let size = window.inner_size();
-                size.width == 0 || size.height == 0
-            })
-    }
-    fn resize_panes(&mut self) -> Result<(), String> {
-        if self.is_suspended() || self.engine.is_closed() { return Ok(()); }
-        self.sync_groups()?;
-        let layout = self.pixel_layout()?;
-        self.files.viewport = Some(layout.clone());
-        if self.minimum_window!=Some(layout.minimum_window_px)
-            && let Some(window)=&self.window {
-                window.set_min_inner_size(Some(PhysicalSize::new(layout.minimum_window_px[0],layout.minimum_window_px[1])));
-                self.minimum_window=Some(layout.minimum_window_px);
-            }
-        let layouts=self.groups.iter().map(|g|self.pixel_layout_for(&g.layout)).collect::<Result<Vec<_>,_>>()?;
-        for layout in layouts {
-            for pane in &layout.panes {
-                if self.files.panes.contains_key(&pane.id) { continue; }
-                if pane.rows == 0 || pane.cols == 0 || self.sizes.get(&pane.id) == Some(&(pane.rows, pane.cols)) { continue; }
-                match self.engine.resize(&pane.id, pane.rows, pane.cols) {
-                    Ok(()) => { self.sizes.insert(pane.id.clone(), (pane.rows, pane.cols)); }
-                    Err(e) if e.code == "not_found" => {}
-                    Err(e) => return Err(e.message),
-                }
-            }
-        }
-        Ok(())
-    }
-    fn metrics_changed(&mut self) -> Result<(), String> {
-        let m = self.metrics()?;
-        if let Some(renderer) = &mut self.renderer {
-            renderer.set_metrics(m.font_px, m.cell_width, m.cell_height)?;
-        }
-        self.sizes.clear();
-        self.resize_panes()
-    }
-    fn spawn_terminal(&self, focused: Option<&str>, rows: usize, cols: usize) -> Result<String, String> {
-        match &self.pending_agent {
-            Some(tool) => boltty::agent_launch::start(&self.engine, tool, focused, None, self.config.agent_pane_access, rows, cols),
-            None => window_tools::new_terminal(&self.engine, focused, rows, cols),
-        }
-    }
-    /// Start a configured agent tool in a split to the right of the focused pane, or a new tab.
-    fn start_agent(&mut self, index: usize, tab: bool) -> Result<(), String> {
-        if self.applied_post_ai { return Ok(()); }
-        let tool = self.config.agents.get(index).cloned().ok_or("That agent is no longer configured")?;
-        if !boltty::agent_launch::installed(&tool.command, std::env::var_os("PATH").as_deref()) {
-            return Err(format!("{} is not installed: {} is not on PATH", tool.name, boltty::agent_launch::program(&tool.command)));
-        }
-        self.pending_agent = Some(tool);
-        let result = if tab || self.files.focus != TERMINALS { self.new_tab() } else { self.split(Axis::Columns) };
-        self.pending_agent = None;
-        result
-    }
-    fn agent_context(&self) -> boltty::calm::agent_picker::Context {
-        let path = std::env::var_os("PATH");
-        let tools = self.config.agents.iter().map(|tool| boltty::calm::agent_picker::Choice {
-            name: tool.name.clone(), command: tool.command.clone(),
-            found: boltty::agent_launch::installed(&tool.command, path.as_deref()) }).collect();
-        let folder = self.focused().and_then(|id| self.studio.terminal_info.get(id)).and_then(|info| info["cwd"].as_str())
-            .map(|cwd| match boltty_core::platform::home_dir().and_then(|home| std::path::Path::new(cwd).strip_prefix(home).ok().map(|rest| rest.to_owned())) {
-                Some(rest) if rest.as_os_str().is_empty() => "~".into(),
-                Some(rest) => format!("~/{}", rest.display()),
-                None => cwd.to_owned(),
-            }).unwrap_or_else(|| "the focused pane's folder".into());
-        boltty::calm::agent_picker::Context { tools, folder, access: self.config.agent_pane_access }
-    }
-    fn open_agent_picker(&mut self) {
-        if self.applied_post_ai { return; }
-        if self.settings_open() { let _ = self.toggle_settings(); }
-        self.palette.close();
-        let context = self.agent_context();
-        self.agent_picker.show(&context);
-        self.reset_ime();
-    }
-    fn agent_picker_effect(&mut self, effect: boltty::calm::agent_picker::Effect) -> Result<(), String> {
-        match effect {
-            boltty::calm::agent_picker::Effect::Start { index, tab } => { self.reset_ime(); self.start_agent(index, tab) }
-            boltty::calm::agent_picker::Effect::Close => { self.reset_ime(); Ok(()) }
-            boltty::calm::agent_picker::Effect::None => Ok(()),
-        }
-    }
-    fn new_tab(&mut self) -> Result<(), String> {
-        let layout=self.layout_with(&boltty_core::layout::Layout::leaf("__new__"))?;
-        let r=layout.pane("__new__").ok_or("No room for a terminal pane")?;
-        if r.rows<3 || r.cols<8 { return Err("New terminal needs at least 3 rows and 8 columns".into()); }
-        // Capture the displayed source before open_tab changes workspace focus.
-        let source = if self.files.focus == TERMINALS { self.focused() } else { None };
-        let id = self.spawn_terminal(source, r.rows.max(1), r.cols.max(1))?;
-        self.sync_groups()?;
-        self.active = self
-            .groups
-            .iter()
-            .position(|g| g.layout.contains(&id))
-            .ok_or("new terminal missing from workspace")?;
-        self.save_workspace()?;
-        self.files.focus_on(TERMINALS.into());
-        self.reset_ime();
-        self.resize_panes()
-    }
-    fn split(&mut self, axis: Axis) -> Result<(), String> {
-        if self.files.focus != TERMINALS {
-            return self.open_prompt(axis, false, self.focused().map(str::to_owned), self.files.focus.clone());
-        }
-        let Some(target) = self.focused().map(str::to_owned) else {
-            return self.new_tab();
-        };
-        self.sync_groups()?;
-        let group = self
-            .groups
-            .iter()
-            .find(|g| g.layout.contains(&target))
-            .ok_or("split target was closed")?;
-        let root = self.terminal_rect()?;
-        let mut candidate = group.layout.clone();
-        candidate.split(&target, "__new__".into(), axis, root.clone())?;
-        let proposed = self.layout_with(&candidate)?;
-        if !proposed.fits_minimum || proposed.panes.iter().any(|p| p.rows < 3 || p.cols < 8) {
-            return Err("Split needs at least 3 rows and 8 columns in every pane".into());
-        }
-        let r = proposed.pane("__new__").ok_or("new pane is not visible")?;
-        let id = self.spawn_terminal(Some(&target), r.rows, r.cols)?;
-        // open_tab already added an independent group. Work against its fresh
-        // revision; on conflict that terminal must remain open independently.
-        self.sync_groups()?;
-        let target_group = self
-            .groups
-            .iter()
-            .position(|g| g.layout.contains(&target))
-            .ok_or("split target was closed; new terminal remains independent")?;
-        if !self
-            .groups
-            .iter()
-            .any(|g| g.layout.leaves() == vec![id.clone()])
-        {
-            return Err("new terminal layout changed in another window; split cancelled".into());
-        }
-        let mut layout = self.groups[target_group].layout.clone();
-        layout.split(&target, id.clone(), axis, root)?;
-        let proposed=self.layout_with(&layout)?;
-        if !proposed.fits_minimum || proposed.panes.iter().any(|p|p.rows<3 || p.cols<8) {
-            return Err("Workspace changed: split no longer fits; new terminal remains independent".into());
-        }
-        self.groups.retain(|g| !g.layout.contains(&id));
-        let target_group = self
-            .groups
-            .iter()
-            .position(|g| g.layout.contains(&target))
-            .ok_or("split target missing")?;
-        self.groups[target_group].layout = layout;
-        self.groups[target_group].focus = id;
-        self.active = target_group;
-        self.save_workspace()?;
-        self.reset_ime();
-        self.resize_panes()
-    }
-    fn close_pane(&mut self) -> Result<(), String> {
-        if self.files.focus != TERMINALS { self.files.close()?; self.reset_ime(); return self.resize_panes(); }
-        // Use the displayed target, even if another window just changed focus.
-        let target = self.focused().map(str::to_owned);
-        self.sync_groups()?;
-        self.close_terminal(target)
-    }
-    /// Close one terminal pane, its tab when it was the tab's last pane, and after the last
-    /// pane the window and its server.
-    fn close_terminal(&mut self, target: Option<String>) -> Result<(), String> {
-        if let Some(id) = target {
-            let last = self
-                .groups
-                .iter()
-                .map(|g| g.layout.leaves().len())
-                .sum::<usize>()
-                == 1;
-            self.call("close_tab", json!({"tab_id":id}))?;
-            if last {
-                // The final reply is followed by server exit; do not query it.
-                if let Err(e) = self.persist_layout() { self.status = Some(e); }
-                self.groups.clear();
-                self.sizes.clear();
-                self.clipboard_bridge.set_tabs(Vec::new());
-                self.stop = !self.has_local_work();
-                return Ok(());
-            }
-        }
-        self.sync_groups()?;
-        self.reset_ime();
-        self.resize_panes()
-    }
-    fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
-        if self.search.active_target().is_some() || self.compose.active_target().is_some() || self.files.focus != TERMINALS || self.files.modal() || self.panels.open { return Ok(()); }
-        if !bytes.is_empty()
-            && let Some(id) = self.focused().map(str::to_owned) {
-                self.engine.input(&id, bytes).map_err(|e| e.message)?;
-                self.sent_input=true;
-                self.follow_input(&id);
-            }
-        Ok(())
-    }
-    fn key(&mut self, key: &Key, text: Option<&str>) -> Result<(), String> {
+        .unwrap_or_default()
+}
 
-        // The stop key comes first: no panel, prompt or draft may swallow it.
-        if self.modifiers.control_key() && self.modifiers.shift_key()
-            && *key == Key::Named(NamedKey::Escape)
-        {
-            self.call("v4.revoke_all", json!({}))?;
-            self.status = Some("Agent access revoked; pending waits cancelled".into());
-            return Ok(());
-        }
-        // An open menu takes every key: Up, Down, Enter, Escape; the rest do nothing.
-        if self.context_menu.open {
-            let effect = self.context_menu.key(key);
-            return self.menu_effect(effect);
-        }
-        if self.modifiers.control_key() && matches!(key,Key::Character(ch) if ch==",") {return self.toggle_settings();}
-        if self.settings_open() {
-            if self.modifiers.control_key() {
-                if matches!(key,Key::Character(ch) if ch.eq_ignore_ascii_case("a")) {self.settings.as_mut().unwrap().select_all();return Ok(());}
-                if matches!(key,Key::Character(ch) if ch.eq_ignore_ascii_case("v")) {
-                    match platform::clipboard_read() {
-                        Ok(bytes)=>{if let Ok(text)=std::str::from_utf8(&bytes){self.settings.as_mut().unwrap().insert(text);}},
-                        Err(error)=>self.settings.as_mut().unwrap().error=Some(error.to_string()),
-                    }
-                    return Ok(());
-                }
-            }
-            let composing=self.input.composing();
-            let effect=self.settings.as_mut().unwrap().key(key,text,composing);
-            return self.settings_effect(effect);
-        }
-        if self.modifiers.control_key() && self.modifiers.shift_key() && matches!(key,Key::Character(ch) if ch.eq_ignore_ascii_case("p")) {
-            if self.palette.open {self.palette.close();} else {self.open_palette();}
-            self.reset_ime();return Ok(());
-        }
-        if self.palette.open {
-            let context=self.palette_context();
-            let effect=self.palette.key(key,text,self.input.composing(),&context);
-            return self.palette_effect(effect);
-        }
-        if self.modifiers.control_key() && self.modifiers.shift_key() && matches!(key,Key::Character(ch) if ch.eq_ignore_ascii_case("g")) {
-            if self.agent_picker.open {self.agent_picker.close();self.reset_ime();} else {self.open_agent_picker();}
-            return Ok(());
-        }
-        if self.agent_picker.open {
-            let context=self.agent_context();
-            let effect=self.agent_picker.key(key,&context);
-            return self.agent_picker_effect(effect);
-        }
-        if self.modifiers.control_key() && self.modifiers.shift_key() && *key == Key::Named(NamedKey::F6) {
-            self.cycle_card_focus();
-            return Ok(());
-        }
-        if self.card_key(key)? { return Ok(()); }
-        if self.modifiers.control_key() && self.modifiers.shift_key()
-            && matches!(key, Key::Character(ch) if ch.eq_ignore_ascii_case("b"))
-        {
-            self.panels.visible = !self.panels.visible;
-            self.studio.drag = None;
-            return self.resize_panes();
-        }
-        if self.compose.active_target().is_some() {
-            // The opening chord is never an editing/send chord, even while open.
-            if self.modifiers.control_key() && self.modifiers.shift_key()
-                && *key == Key::Named(NamedKey::Enter) { return Ok(()); }
-            let event = self.compose.key(key, text, self.modifiers, self.input.composing())?;
-            let result = if event == ComposeEvent::Send {
-                let groups = &self.groups;
-                let engine = &self.engine;
-                self.compose.send_with(|target, bytes| {
-                    if !groups.iter().any(|g| g.layout.contains(target)) {
-                        return Err("Compose target was closed; draft retained".into());
-                    }
-                    boltty::compose::send_chunked(bytes, boltty::compose::INPUT_CHUNK, |piece| {
-                        engine.input(target, piece).map_err(|e| e.message)
-                    })
-                })
-            } else { Ok(()) };
-            if self.compose.active_target().is_none() {
-                self.compose_dragging = false;
-                self.reset_ime();
-                self.resize_panes()?;
-            }
-            return result;
-        }
-        if !self.files.modal() && !self.panels.open && self.search.active_target().is_some() {
-            let result = self.search.key(&self.engine, key, text, self.modifiers, self.input.composing());
-            if self.search.active_target().is_none() { self.reset_ime(); }
-            return result;
-        }
-        if !self.files.modal() && !self.panels.open && self.files.focus == TERMINALS
-            && self.modifiers.control_key() && self.modifiers.shift_key()
-            && matches!(key, Key::Character(ch) if ch.eq_ignore_ascii_case("f"))
-        {
-            if let Some(target) = self.focused().map(str::to_owned) {
-                self.search.open(&self.engine, &target)?;
-                self.reset_ime();
-            }
-            return Ok(());
-        }
-        if !self.files.modal() && !self.panels.open
-            && self.modifiers.control_key() && self.modifiers.shift_key()
-            && *key == Key::Named(NamedKey::Enter)
-        {
-            let target = self.focused().map(str::to_owned);
-            return self.open_compose(target.as_deref());
-        }
-        if self.files.modal() {
-            let root = self.rect()?;
-            let was_open = self.files.modal();
-            self.files.prompt_key(key, text, self.input.composing(), root)?;
-            if was_open && !self.files.modal() { self.reset_ime(); }
-            return Ok(());
-        }
-        let ctrl = self.modifiers.control_key();
-        if ctrl
-            && self.modifiers.shift_key()
-            && matches!(key, Key::Character(ch) if ch.eq_ignore_ascii_case("p"))
-        {
-            if !self.panels.open {
-                self.palette_editor = Some(self.files.focus.clone());
-                let focused = self.focused().map(str::to_owned);
-                self.panels.refresh(&self.engine, focused.as_deref());
-            }
-            self.panels.toggle();
-            self.reset_ime();
-            return Ok(());
-        }
-        if self.panels.open {
-            self.panels
-                .key(&self.engine, key, text, self.input.composing());
-            if !self.panels.open {
-                self.reset_ime();
-            }
-            return self.local_request();
-        }
-        if ctrl && self.modifiers.shift_key() && matches!(key, Key::Character(ch) if ch.eq_ignore_ascii_case("o")) {
-            return self.open_prompt(Axis::Columns, false, self.focused().map(str::to_owned), self.files.focus.clone());
-        }
-        if ctrl {
-            if let Key::Character(ch) = key {
-                let lower = ch.to_lowercase();
-                if self.modifiers.shift_key() {
-                    match lower.as_str() {
-                        "t" => return self.new_tab(),
-                        "d" => return self.split(Axis::Columns),
-                        "e" => return self.split(Axis::Rows),
-                        "w" => return self.close_pane(),
-                        "c" if self.files.focus == TERMINALS => return self.copy_selection(),
-                        "v" if self.files.focus == TERMINALS => {
-                            let Some(id) = self.focused().map(str::to_owned) else { return Ok(()); };
-                            return self.paste_selection(&id, false);
-                        }
-                        "a" if self.files.focus == TERMINALS && !self.applied_post_ai => {
-                            if let Some(id) = self.focused() {
-                                let old =
-                                    self.engine.agent_permission(id).map_err(|e| e.message)?;
-                                self.engine
-                                    .set_agent_permission(id, !old)
-                                    .map_err(|e| e.message)?;
-                            }
-                            return Ok(());
-                        }
-                        _ => {}
-                    }
-                }
-                match lower.as_str() {
-                    "=" | "+" => {
-                        self.zoom.adjust(1.0);
-                        return self.metrics_changed();
-                    }
-                    "-" => {
-                        self.zoom.adjust(-1.0);
-                        return self.metrics_changed();
-                    }
-                    "0" => {
-                        self.zoom.reset();
-                        return self.metrics_changed();
-                    }
-                    _ => {}
-                }
-            }
-            if *key == Key::Named(NamedKey::Tab) {
-                if !self.groups.is_empty() {
-                    self.active = (self.active + 1) % self.groups.len();
-                    self.files.focus_on(TERMINALS.into());
-                    self.save_workspace()?;
-                    self.reset_ime();
-                }
-                return Ok(());
-            }
-        }
-        if self.command_key(key, text)? { return Ok(()); }
-        let modifiers = self.modifiers;
-        let composing = self.input.composing();
-        if let Some(pane) = self.files.editor() {
-            pane.key(key, text, modifiers, composing)?;
-            return Ok(());
-        }
-        // Cursor keys read DECCKM from the terminal now: the last drawn frame can predate a
-        // program's ESC[?1h by a few milliseconds, and its first Up would go out as ESC[A.
-        // These keys go to the program like any other key; only their encoding depends on DECCKM.
-        let cursor_key = boltty::input::reads_app_cursor(key);
-        let app_cursor = self.focused().is_some_and(|id| {
-            if cursor_key && let Ok(fresh) = self.engine.snapshot(id) { return fresh.app_cursor; }
-            self.app_cursor(id)
-        });
-        self.send(&key_bytes(
-            key,
-            text,
-            self.modifiers,
-            self.input.composing(),
-            app_cursor,
-        ))
+/// The sentence naming the keys in the settings file that Boltty ignores.
+fn unknown_keys_notice(explicit: Option<&Path>) -> Option<String> {
+    let path = explicit
+        .map(Path::to_owned)
+        .or_else(boltty_state::platform::settings_path)?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    boltty_state::unknown_keys::file_notice(&path, &text)
+}
+
+/// The config as this window uses it: the file's settings where it sets them, else this window's own defaults
+/// where they differ from the old window's. The terminal's text follows the design rulebook (`JetBrains Mono` 16,
+/// line height 1.2) and the interface font is Inter, bundled with the window (the old window's Geist is not).
+/// The window draws with it, and Settings shows it, so a setting the file leaves out shows the value in use. The
+/// old window keeps `Config`'s own defaults.
+fn with_window_defaults(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Config {
+    let mut config = config.clone();
+    if !is_set("font_family") {
+        config.font_family = tokens::TERMINAL_FONT_FAMILY.to_owned();
     }
-    fn click(&mut self) -> Result<(), String> {
-        // A click outside the menu only closes it.
-        if self.context_menu.open {
-            let effect = self.context_menu.click(self.mouse.0, self.mouse.1);
-            return self.menu_effect(effect);
-        }
-        if self.agent_picker.open {
-            let context=self.agent_context();
-            let effect=self.agent_picker.click(self.mouse.0,self.mouse.1,&context);
-            return self.agent_picker_effect(effect);
-        }
-        if self.palette.open {
-            let context=self.palette_context();
-            let effect=self.palette.click(self.mouse.0,self.mouse.1,&context);
-            return self.palette_effect(effect);
-        }
-        if self.settings_open() && self.settings_button_hit(){return self.toggle_settings();}
-        if self.settings_open() {let effect=self.settings.as_mut().unwrap().click(self.mouse.0,self.mouse.1);self.settings_effect(effect)} else {self.click_studio()}
+    if !is_set("font_size") && !is_set("font_size_pt") {
+        config.font_size = tokens::TERMINAL_FONT_SIZE;
+        config.font_size_pt = tokens::TERMINAL_FONT_SIZE * 3.0 / 4.0;
     }
-    fn drag(&mut self) -> Result<(), String> {
-        if self.settings_open() {let effect=self.settings.as_mut().unwrap().drag(self.mouse.0);self.settings_effect(effect)} else {self.drag_studio()}
+    if !is_set("cell_height_scale") || config.cell_height_scale <= 0.0 {
+        config.cell_height_scale = tokens::TERMINAL_LINE_HEIGHT;
     }
-    fn scroll(&mut self, delta: MouseScrollDelta) -> Result<(), String> {
-        if self.palette.open {
-            let lines=match delta {MouseScrollDelta::LineDelta(_,y)=>y.round() as i32,MouseScrollDelta::PixelDelta(p)=>(p.y/32.0).round() as i32};
-            self.palette.wheel(lines);return Ok(());
-        }
-        if self.settings_open() {
-            let lines=match delta {MouseScrollDelta::LineDelta(_,y)=>y.round() as i32,MouseScrollDelta::PixelDelta(p)=>(p.y/20.0).round() as i32};
-            self.settings.as_mut().unwrap().wheel(lines);Ok(())
-        } else {self.scroll_studio(delta)}
+    if config.cell_width_scale <= 0.0 {
+        config.cell_width_scale = 1.0;
     }
-    fn draw(&mut self) -> Result<(), String> { self.draw_studio() }
-    fn fail(&mut self, event_loop: &ActiveEventLoop, error: String) {
-        if self.has_local_work() { self.status = Some(error); return; }
-        self.error = Some(error);
-        event_loop.exit();
+    if !is_set("ui_font_family") || config.ui_font_family.trim().is_empty() {
+        config.ui_font_family = controls::DEFAULT_INTERFACE_FONT.to_owned();
+    }
+    // Graphite is the new window's theme where the file names none.
+    if !is_set("theme_dark") {
+        config.theme_dark =
+            boltty_state::themes::default_id(boltty_state::themes::Appearance::Dark).to_owned();
+    }
+    if !is_set("theme_light") {
+        config.theme_light =
+            boltty_state::themes::default_id(boltty_state::themes::Appearance::Light).to_owned();
+    }
+    config
+}
+
+/// The terminal's text, from the config with this window's defaults ([`with_window_defaults`]).
+/// The family is the one the file names, or empty for "the system's monospace", which [`usable_text`] resolves.
+fn text_settings(config: &Config, is_set: &dyn Fn(&str) -> bool) -> TextSettings {
+    let named = is_set("font_family");
+    let config = with_window_defaults(config, is_set);
+    TextSettings {
+        family: if named {
+            config.font_family.into()
+        } else {
+            SharedString::default()
+        },
+        fallbacks: Arc::default(),
+        glyph_fallback: true,
+        ligatures: config.font_ligatures,
+        size: config.font_size,
+        line_height: config.cell_height_scale,
+        width_scale: config.cell_width_scale,
     }
 }
 
-impl ApplicationHandler<window_events::WindowNotice> for App {
-    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _device: winit::event::DeviceId, event: winit::event::DeviceEvent) {
-        if let winit::event::DeviceEvent::Button { button: 4..=7, state: ElementState::Released } = event {
-            self.wheel_releases = self.wheel_releases.saturating_add(1).min(8);
+/// The terminal's text with a family that is there to draw it, and the faces for what it lacks.
+///
+/// With no `font_family` the family is fontconfig's monospace when that is an installed monospace face, else the
+/// bundled JetBrains Mono, and nothing is said. A `font_family` that names no installed (or bundled) family would
+/// fall back to whatever face the system picks, often a proportional one, and then the grid's cells and the command
+/// input's spaces take that face's widths: it is replaced by the bundled terminal font, and the message says so and
+/// how to fix it. The fallback faces are the system monospace and the symbol faces of
+/// [`font_fallback::FIXED_FALLBACKS`] that are installed. `installed` is the text system's family names.
+pub(crate) fn usable_text(
+    mut text: TextSettings,
+    installed: &[String],
+) -> (TextSettings, Option<String>) {
+    let faults = control_record::Faults::from_environment();
+    let have = |name: &str| {
+        installed
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(name))
+    };
+    // The system's monospace is neither the default nor a fallback (Marc, 2026-11-28): a Nerd Font build of a
+    // family can draw digits and letters differently from the font it is named after. The planted
+    // `default-uses-fontconfig` brings back the old default, fontconfig's monospace.
+    let system = faults
+        .default_uses_fontconfig()
+        .then(font_fallback::system_monospace)
+        .flatten()
+        .filter(|family| have(family));
+    let mut message = None;
+    if text.family.is_empty() {
+        text.family = system
+            .clone()
+            .unwrap_or_else(|| tokens::TERMINAL_FONT_FAMILY.to_owned())
+            .into();
+    } else if !have(&text.family) && !faults.missing_font_kept() {
+        let asked = std::mem::replace(&mut text.family, tokens::TERMINAL_FONT_FAMILY.into());
+        message = Some(format!(
+            "font_family \"{asked}\" is not installed, so the terminal uses {}; install that font, or choose an \
+             installed one in Settings > Appearance",
+            tokens::TERMINAL_FONT_FAMILY
+        ));
+        if faults.missing_font_no_fallback() {
+            text.glyph_fallback = false;
         }
     }
-    fn user_event(&mut self,_event_loop:&ActiveEventLoop,event:window_events::WindowNotice){
-        match event {
-            window_events::WindowNotice::Changed=>{
-                if let Some(events)=&self.window_events{events.received();}
-                let revision=self.revision;
-                if let Err(error)=self.sync_groups(){self.status=Some(error);}
-                if revision!=self.revision&& let Err(error)=self.resize_panes(){self.status=Some(error);}
-                self.terminal_dirty=true;self.persist_dirty=true;self.frame_clock.invalidate();
-            },
-            window_events::WindowNotice::Unavailable(error)=>{
-                self.fallback_poll=true;
-                self.status=Some(format!("Update/restart server for immediate output notifications: {error}"));
-                self.frame_clock.invalidate();
-            },
+    // fontconfig is asked per character unless the planted fault `no-glyph-fallback` says not to; the faces of the
+    // list are still tried.
+    let no_lookup = faults.no_glyph_fallback();
+    let mut fallbacks: Vec<String> = Vec::new();
+    // The bundled symbols come right after the terminal font.
+    let bundled =
+        (!faults.bundled_symbols_dropped()).then(|| font_fallback::BUNDLED_SYMBOLS.to_owned());
+    let fixed = font_fallback::FIXED_FALLBACKS
+        .iter()
+        .map(|f| (*f).to_owned());
+    for family in system.into_iter().chain(bundled).chain(fixed) {
+        if have(&family)
+            && !family.eq_ignore_ascii_case(&text.family)
+            && !fallbacks
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&family))
+        {
+            fallbacks.push(family);
         }
     }
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
+    if text.glyph_fallback {
+        text.fallbacks = Arc::new(fallbacks);
+    }
+    if no_lookup {
+        text.glyph_fallback = false;
+    }
+    // The planted fault `fallback-as-primary`: the first fallback face (the bundled symbols) draws everything.
+    if faults.fallback_as_primary()
+        && let Some(family) = text.fallbacks.first().cloned()
+    {
+        text.family = family.into();
+    }
+    (text, message)
+}
+
+/// The interface font, from the config with this window's defaults ([`with_window_defaults`]).
+fn interface_font_family(config: &Config, is_set: &dyn Fn(&str) -> bool) -> SharedString {
+    with_window_defaults(config, is_set).ui_font_family.into()
+}
+
+/// The font families the config uses: the interface font, the terminal font when `font_family` is set, and the
+/// editor's when `editor_font_family` names one. Bundled or not; [`fonts`] loads only the bundled ones.
+fn config_font_families(config: &Config, is_set: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut families = vec![interface_font_family(config, is_set).to_string()];
+    if is_set("font_family") {
+        families.push(config.font_family.clone());
+    }
+    families.extend(config.editor.font_family.clone());
+    families
+}
+
+/// Gives the text system, at start, the bundled fonts the config uses and the ones every window needs.
+fn load_config_fonts(
+    config: &Config,
+    is_set: &dyn Fn(&str) -> bool,
+    cx: &App,
+) -> Result<(), String> {
+    let families = config_font_families(config, is_set);
+    fonts::load_start(families.iter().map(String::as_str), cx)
+}
+
+/// Loads the bundled fonts a changed config uses that are not loaded yet (a family chosen in Settings).
+pub(crate) fn ensure_config_fonts(config: &Config, is_set: &dyn Fn(&str) -> bool, cx: &App) {
+    for family in config_font_families(config, is_set) {
+        fonts::ensure(&family, cx);
+    }
+}
+
+/// What the window says when it cannot reach its session server: the server's own reason, which the launcher reads
+/// from what a failed server wrote (`boltty_client::session`). The `startup-error-hidden` fault puts back the bare timeout.
+fn startup_message(message: String) -> String {
+    if control_record::Faults::from_environment().startup_error_hidden() {
+        "cannot connect to session server: server startup timed out".to_owned()
+    } else {
+        without_fix(message)
+    }
+}
+
+/// A refused folder's message as the window gives it. The `config-error-no-fix` fault cuts off the part that says
+/// how to fix it (from "; fix it with" or "; it must be"), as the messages read before they named their fix.
+fn without_fix(message: String) -> String {
+    if !control_record::Faults::from_environment().config_error_no_fix() {
+        return message;
+    }
+    let cut = ["; fix it with", "; it must be"]
+        .iter()
+        .filter_map(|marker| message.find(marker))
+        .min();
+    match cut {
+        Some(at) => message[..at].to_owned(),
+        None => message,
+    }
+}
+
+fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
+    // The session faults the window's own process reads: with `stale-socket-refused` a stale socket starts no server,
+    // and with `workspace-name-null` the workspace the window sends names unnamed tabs as null.
+    #[cfg(feature = "control-faults")]
+    if let Ok(name @ ("stale-socket-refused" | "workspace-name-null")) =
+        std::env::var("BOLTTY_CONTROL_FAULT").as_deref()
+    {
+        boltty_core::faults::plant(name);
+    }
+    let socket = match args.socket {
+        Some(path) => path,
+        None => boltty_core::platform::default_socket()
+            .map_err(|e| without_fix(format!("finding the session socket: {e}")))?,
+    };
+    let config = Config::load(args.config.as_deref())?;
+    // With restore_layout on, a fresh session reopens the saved tabs and splits, and the window keeps the file current.
+    let layout_file = boltty_state::layout_store::default_path().filter(|_| config.restore_layout);
+    let client = boltty_client::session::prepare_window_configured(
+        &socket,
+        layout_file.as_deref(),
+        args.config.as_deref(),
+        args.overrides,
+    )
+    .map_err(startup_message)?;
+    let named = settings_names(args.config.as_deref());
+    let faults = crate::control_record::Faults::from_environment();
+    // AI features are on unless the file turns them off (Marc, 2026-11-29): a file without post_ai is on the default,
+    // and one with neither post_ai nor ai_features_asked shows the first-start card. --post-ai keeps them off, and the
+    // session server has the last word, as behind today's window: a server already holding them off keeps every
+    // window it serves that way.
+    let is_set = |name: &str| named.iter().any(|set| set == name);
+    let ai_off = main_window::first_start::file_ai_off(&config, &is_set, faults);
+    let ask_ai = main_window::first_start::asks(
+        &is_set,
+        settings_file_reads(args.config.as_deref()),
+        args.overrides.post_ai,
+        faults,
+    );
+    let policy = client
+        .exchange(
+            4,
+            "post_ai",
+            &json!({"enabled": ai_off || args.overrides.post_ai, "force": args.overrides.post_ai}),
+        )
+        .map_err(|e| {
+            format!(
+                "asking the session server whether AI features are on: {}",
+                e.message
+            )
+        })?;
+    let post_ai = policy["post_ai"]
+        .as_bool()
+        .ok_or("the session server's reply on AI features has no post_ai flag")?;
+    // AI help's models and settings go to the session server, which asks the models; keys stay in the keyring.
+    // The planted fault `postai-calls-model` sends them in Post-AI mode too, so a model can be asked there.
+    let calls_anyway = faults.postai_calls_model();
+    if (!post_ai || calls_anyway)
+        && let Err(error) = client.exchange(4, "ai_models_set", &config.ai.to_json())
+    {
+        eprintln!("boltty: AI help settings: {}", error.message);
+    }
+    // Grayscale anti-aliasing, as today's window draws text: sub-pixel colour fringes would tint every glyph edge.
+    cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
+    // Only the bundled fonts this config uses are loaded; another one is loaded when it is chosen (fonts::ensure).
+    load_config_fonts(&config, &|name| named.iter().any(|set| set == name), cx)?;
+    let text = text_settings(&config, &|name| named.iter().any(|set| set == name));
+    let (text, font_notice) = usable_text(text, &cx.text_system().all_font_names());
+    if let Some(message) = &font_notice {
+        eprintln!("boltty: {message}");
+    }
+    // `Config::load` has already written the ignored keys' sentence to the error output.
+    let ignored_keys = unknown_keys_notice(args.config.as_deref());
+    let mut start_notice: Vec<String> = font_notice.into_iter().chain(ignored_keys).collect();
+    controls::set_interface_font(interface_font_family(&config, &|name| {
+        named.iter().any(|set| set == name)
+    }));
+    let line_height = text.line_height;
+    // A first guess at the grid in logical pixels; the pane sends the exact size once the window is laid out.
+    let cols = (((args.size.0 - 2.0 * PANE_PADDING) / (text.size * 0.6)) as usize).clamp(2, 1000);
+    let rows =
+        (((args.size.1 - 2.0 * PANE_PADDING) / (text.size * line_height)) as usize).clamp(1, 1000);
+    let trace = crate::frame_trace::FrameTrace::from_env()
+        .map_err(|e| format!("opening BOLTTY_FRAME_TRACE: {e}"))?;
+    let record = ControlRecord::from_environment().map_err(|e| e.to_string())?;
+    // The planted fault `marker-written` writes the old first-start marker into the state folder.
+    if control_record::Faults::from_environment().marker_written()
+        && let Some(folder) = boltty_state::platform::state_folder()
+    {
+        let _ = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join("first-meeting"), b"1\n"));
+    }
+    let config_file = args
+        .config
+        .clone()
+        .or_else(boltty_state::platform::settings_path);
+    let themes = window_theme::open_store(config_file.as_deref())
+        .map_err(|e| format!("opening the themes folder: {e}"))?;
+    let omarchy = omarchy_follow::Follow::start(faults);
+    let omarchy_theme = omarchy
+        .in_use(&config, &|name| named.iter().any(|set| set == name), faults)
+        .then(|| omarchy.theme());
+    // A session server that runs another executable (an older build its shells kept alive after an update) keeps that
+    // build's behaviour: the notice says to restart it. The planted fault `build-notice-off` leaves it out.
+    if !faults.build_notice_off()
+        && let Some(message) = boltty_client::session::server_build_notice(&client)
+    {
+        eprintln!("boltty: {message}");
+        start_notice.push(message);
+    }
+    let start_notice = (!start_notice.is_empty()).then(|| start_notice.join(". "));
+    let theme = window_theme::window_theme(
+        &config,
+        &|name| named.iter().any(|set| set == name),
+        &themes,
+        None,
+        omarchy_theme.as_ref(),
+    )?;
+    // The workspace needs a tab to show: the session's own when it has one, else a new one, which on a server that
+    // takes it is told the window's appearance and, the first time Boltty runs, draws the logo before its shell.
+    let takes_extras = server_takes_extras(&client);
+    let extras = RunExtras {
+        appearance: takes_extras.then_some(theme.appearance.as_str()),
+        logo_first: false,
+    };
+    let (tab, opened) = open_tab(&client, args.exec.as_deref(), rows, cols, extras, || {
+        first_start_logo(&config, takes_extras, faults)
+    })?;
+    let colors = theme.colors.clone();
+    let gnome_blink = boltty_state::platform::gnome_cursor_blink();
+    let live = LiveSettings::from_config(&config);
+    let setup = WindowSetup {
+        client,
+        palette: Palette::from_config(&config, &theme),
+        text,
+        trace: shared_trace(trace),
+        blink: Blink::from_config(&config, gnome_blink),
+        kit: Kit::new(record, colors.clone(), config.animations),
+        colors,
+        post_ai,
+        ask_ai,
+        file_ai_off: ai_off,
+        overrides: args.overrides,
+        gnome_blink,
+        live,
+        themes,
+        omarchy,
+        // A pane started with --exec stays open after its command ends; a shell's pane closes when its shell exits.
+        exec_tab: args.exec.is_some().then_some(tab),
+        tools_open: config.tools_panel,
+        tools: config.tools.clone(),
+        agent_programs: config.agents.clone(),
+        agent_pane_access: config.agent_pane_access,
+        command_input: args.overrides.editor_mode(&config),
+        line_input_programs: config.line_input_programs.clone(),
+        history_ctrl_r: config.history_ctrl_r,
+        compose: pane::compose_settings(&config),
+        close_without_asking: config.close_without_asking.clone(),
+        worktree_folder: config.worktree_folder.clone(),
+        start_notice,
+        run_extras: takes_extras,
+        appearance: theme.appearance,
+        // A new window opens with the panes the config asks for (one by default); a restored layout keeps its own.
+        // The `two-panes-at-start` fault opens two when the file does not say, as the default did before.
+        opens_with: if !opened {
+            1
+        } else if control_record::Faults::from_environment().two_panes_at_start()
+            && !named.iter().any(|set| set == "new_window_panes")
+        {
+            2
+        } else {
+            config.new_window_panes
+        },
+        layout_file: layout_file.map(|file| (file, socket.clone())),
+        syntax: editor_pane::syntax_colors(&theme),
+        tree_lines: tree_lines::Looks {
+            side_tabs: config.side_tab_lines,
+            files_tree: config.files_tree_lines,
+            colours: tree_lines::Colours::of(&theme),
+        },
+        editor_settings: config.editor.clone(),
+        language_servers: config.language_servers.clone(),
+        lsp_restarts: config.lsp.restarts,
+        tab_style: config.tab_style,
+        tab_groups: config.tab_groups,
+        side_tabs_side: config.side_tabs_side,
+        tools_panel_side: config.tools_panel_side,
+        side_panel_order: config.side_panel_order,
+        config_file,
+        socket: socket.clone(),
+    };
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(0.0), px(0.0)),
+            size(px(args.size.0), px(args.size.1)),
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(TITLE.into()),
+            ..TitlebarOptions::default()
+        }),
+        app_id: Some(APP_ID.into()),
+        ..WindowOptions::default()
+    };
+    cx.open_window(options, |window, cx| {
+        cx.new(|cx| MainWindow::new(setup, window, cx))
+    })
+    .map(|_| ())
+    .map_err(|e| format!("opening the window: {e}"))
+}
+
+fn main() -> ExitCode {
+    // The editor's file reading takes its planted fault from boltty-edit's own variable.
+    #[cfg(feature = "control-faults")]
+    if std::env::var("BOLTTY_CONTROL_FAULT").as_deref() == Ok("binary-opened") {
+        // SAFETY: nothing else runs yet in this process, so no other thread reads the environment while it changes.
+        unsafe { std::env::set_var("BOLTTY_EDIT_FAULT", "binary-opened") };
+    }
+    let args = match parse_arguments() {
+        Ok(args) => args,
+        Err(Refused::Unknown(argument)) => {
+            eprintln!("boltty: unknown argument: {argument}\nCommands are in boltty-cli (boltty-cli --help).");
+            return ExitCode::from(2);
         }
-        let result = (|| {
-            let base = boltty::calm::font_metrics(&self.zoom,1.0,None,[self.config.cell_width_scale,self.config.cell_height_scale])?;
-            let window = Arc::new(
-                event_loop
-                    .create_window(
-                        Window::default_attributes()
-                            .with_title("Boltty")
-                            .with_transparent(true)
-                            .with_inner_size(LogicalSize::new(
-                                (self.config.columns as f64 * base.cell_width as f64 + 592.0).max(1240.0),
-                                (self.config.rows as f64 * base.cell_height as f64 + 228.0).max(760.0),
-                            )),
-                    )
-                    .map_err(|e| e.to_string())?,
+        Err(Refused::Value(message)) => {
+            eprintln!("boltty: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    gpui_platform::application().run(move |cx| {
+        if let Err(message) = start_window(args, cx) {
+            eprintln!("boltty: {message}");
+            // No window was opened, and quitting from inside the start callback does not end gpui-ce's event loop
+            // on X11 (the process stayed with no window), so it ends here.
+            std::process::exit(1);
+        }
+    });
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_defaults_table_holds_this_windows_own_defaults() {
+        // The settings the window gives defaults of its own (with_window_defaults) are in config::DEFAULTS with
+        // those values, so Settings and Reset show what the window uses for a key the file leaves out.
+        let used = with_window_defaults(&Config::window_defaults(), &|_| false);
+        let table = |key: &str| {
+            let setting =
+                boltty_state::config::default_of(key).unwrap_or_else(|| panic!("{key} has no default"));
+            assert!(
+                setting.window,
+                "{key} is not marked as the window's own default"
             );
-            self.scale = window.scale_factor();
-            self.studio.theme = self.config.resolved_theme(boltty::platform::system_light(&window));
-            window.set_ime_allowed(true);
-            let mut renderer = block_on(Renderer::new(window.clone()))?;
-            if self.frame_trace.enabled() { eprintln!("boltty: frame trace on {} ({})", renderer.adapter_summary, renderer.surface_summary); }
-            renderer.set_font_families(&self.config.font_family, &self.config.ui_font_family)
-                .map_err(|error| format!("Configuration: {error}"))?;
-            self.terminal_face = renderer.terminal_face();
-            if let Some(panel) = &mut self.settings { panel.mono_fonts = renderer.monospace_families(); }
-            if !renderer.supports_transparency() {
-                self.status = Some("Compositor transparency unavailable; using opaque background".into());
-            }
-            self.renderer = Some(renderer);
-            self.window = Some(window);
-            self.metrics_changed()?;
-            if self.groups.is_empty() {
-                // A new window's panes (new_window_panes); a restored layout has groups already.
-                self.new_tab()?;
-                if self.config.new_window_panes >= 2 { self.split(Axis::Rows)?; }
-            }
-            Ok(())
-        })();
-        if let Err(e) = result {
-            self.fail(event_loop, e);
-        }
-    }
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        let visual_event=match &event {
-            WindowEvent::RedrawRequested=>false,
-            WindowEvent::KeyboardInput{event,..} if event.state==ElementState::Released=>false,
-            _=>true,
+            setting.default.json()
         };
-        if matches!(event,WindowEvent::Resized(_)|WindowEvent::ScaleFactorChanged{..}){self.terminal_dirty=true;}
-        self.sent_input=false;
-        let result = match event {
-            WindowEvent::ThemeChanged(theme) => {
-                self.studio.theme = self.config.resolved_theme(boltty::platform::preference_is_light(Some(theme)));
-                self.frame_clock.invalidate();
-                Ok(())
-            }
-            WindowEvent::CloseRequested => {
-                if self.files.dirty() {
-                    self.status = Some("Unsaved files: save or undo before closing the window".into());
-                } else { event_loop.exit(); }
-                Ok(())
-            }
-            WindowEvent::ModifiersChanged(m) => {
-                self.modifiers = m.state();
-                Ok(())
-            }
-            WindowEvent::CursorLeft { .. } => { self.pointer_pressed=false; self.mouse=(-1.0,-1.0); if let Some(panel)=&mut self.settings{panel.release();} self.scrollbar_pointer(); Ok(()) }
-            WindowEvent::CursorMoved { position, .. } => {
-                self.mouse = (position.x, position.y);
-                if self.palette.open { self.palette.pointer(position.x, position.y); }
-                if self.agent_picker.open { let context=self.agent_context(); self.agent_picker.pointer(position.x, position.y, &context); }
-                if self.context_menu.open { self.context_menu.pointer(position.x, position.y); self.frame_clock.invalidate(); }
-                if let Err(e) = self.drag() { self.status = Some(e); }
-                if let Err(e) = self.terminal_motion() { self.status = Some(e); }
-                self.scrollbar_pointer();
-                Ok(())
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                self.pointer_pressed=true;
-                if let Err(e) = self.click() {
-                    self.status = Some(e);
-                }
-                Ok(())
-            }
-            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
-                self.pointer_pressed=false;
-                if let Some(panel)=&mut self.settings {panel.release();}
-                self.files.dragging = None;
-                self.bars.dragging = None;
-                self.compose_dragging = false;
-                self.studio.drag = None;
-                if let Err(e) = self.terminal_release(1) { self.status = Some(e); }
-                Ok(())
-            }
-            WindowEvent::MouseInput { state, button: button @ (MouseButton::Middle | MouseButton::Right), .. } => {
-                let button = if button == MouseButton::Middle { 2 } else { 3 };
-                let result = if state == ElementState::Pressed && self.context_menu.open {
-                    // Another right-click moves the menu; a middle click only closes it.
-                    self.context_menu.close();
-                    self.frame_clock.invalidate();
-                    if button == 3 { self.secondary_press() } else { Ok(()) }
-                } else if state == ElementState::Pressed && button == 3 { self.secondary_press() }
-                else if state == ElementState::Pressed { self.terminal_press(button) } else { self.terminal_release(button) };
-                if let Err(e) = result { self.status = Some(e); }
-                Ok(())
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                // winit 0.30 on X11 reports a wheel button's release as a second notch when the
-                // button is not emulated (XTEST, mice without scroll valuators); its raw release
-                // arrived as a device event, so drop one wheel event for it.
-                if self.wheel_releases > 0 && matches!(delta, MouseScrollDelta::LineDelta(..)) {
-                    self.wheel_releases -= 1;
-                } else if self.context_menu.open {
-                    self.context_menu.close();
-                    self.frame_clock.invalidate();
-                } else if let Err(e) = self.scroll(delta) { self.status = Some(e); }
-                Ok(())
-            }
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Released && event.logical_key == Key::Named(NamedKey::Enter) => {
-                self.compose_enter_held = false;
-                Ok(())
-            }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.frame_trace.key_event();
-                self.blink_start = Instant::now();
-                if event.repeat && self.card_focused() { return; }
-                // Hold the consumed chord until release: releasing Ctrl first must
-                // not turn an auto-repeat after Send into ordinary PTY Enter.
-                if event.repeat && self.compose_enter_held { return; }
-                if event.logical_key == Key::Named(NamedKey::Enter) && self.modifiers.control_key()
-                    && (self.compose.active_target().is_some() || self.modifiers.shift_key()) {
-                    self.compose_enter_held = true;
-                }
-                if event.repeat
-                    && (self.panels.open || self.files.modal())
-                    && event.logical_key == Key::Named(NamedKey::Enter)
-                {
-                    return;
-                }
-                self.status = None;
-                if let Err(e) = self.key(&event.logical_key, event.text.as_deref()) {
-                    self.status = Some(e);
-                }
-                Ok(())
-            }
-            WindowEvent::Ime(event) => {
-                if self.palette.open {
-                    match &event {
-                        Ime::Commit(text)=>self.palette.insert(text),
-                        Ime::Preedit(text,_)=>self.palette.preedit(text),
-                        Ime::Disabled=>self.palette.preedit(""),
-                        _=>(),
-                    }
-                    let _=self.input.on_ime(&event);
-                    self.frame_clock.invalidate();
-                    return;
-                }
-                if self.settings_open() {
-                    match &event {
-                        Ime::Commit(text)=>self.settings.as_mut().unwrap().insert(text),
-                        Ime::Preedit(text,_)=>self.settings.as_mut().unwrap().preedit(text),
-                        _=>(),
-                    }
-                    let _=self.input.on_ime(&event);
-                    self.frame_clock.invalidate();
-                    return;
-                }
-                if self.card_focused() { return; }
-                if self.compose.active_target().is_some() {
-                    match &event {
-                        Ime::Commit(text) => {
-                            if let Err(error) = self.compose.insert_text(text) { self.status = Some(error); }
-                            self.compose.preedit("");
-                        }
-                        Ime::Preedit(text, _) => self.compose.preedit(text),
-                        Ime::Disabled => self.compose.preedit(""),
-                        _ => {}
-                    }
-                    self.input.on_ime(&event);
-                    Ok(())
-                } else if self.panels.open {
-                    match &event {
-                        Ime::Commit(text) => {
-                            self.panels.text(text);
-                            self.panels.preedit("");
-                        }
-                        Ime::Preedit(text, _) => self.panels.preedit(text),
-                        _ => {}
-                    }
-                    self.input.on_ime(&event);
-                    Ok(())
-                } else if !self.files.modal() && self.search.active_target().is_some() {
-                    if let Ime::Commit(text) = &event
-                        && let Err(error) = self.search.text(&self.engine, text) { self.status = Some(error); }
-                    self.input.on_ime(&event);
-                    Ok(())
-                } else if self.files.modal() || self.files.focus != TERMINALS {
-                    match &event {
-                        Ime::Commit(text) => {
-                            if let Err(error) = self.files.text(text) { self.status = Some(error); }
-                            self.files.preedit("");
-                        }
-                        Ime::Preedit(text, _) => self.files.preedit(text),
-                        _ => {}
-                    }
-                    self.input.on_ime(&event);
-                    Ok(())
-                } else if matches!(&event, Ime::Commit(text) if self.command_text(text)) {
-                    self.input.on_ime(&event);
-                    Ok(())
-                } else if let Some(bytes) = self.input.on_ime(&event) {
-                    if let Err(e) = self.send(&bytes) {
-                        self.status = Some(e);
-                    }
-                    Ok(())
-                } else {
-                    Ok(())
-                }
-            }
-            WindowEvent::Focused(focused) => {
-                if !focused{self.pointer_pressed=false;}
-                if focused != self.window_focused && let Err(e) = self.terminal_focus(focused) { self.status = Some(e); }
-                self.window_focused = focused;
-                self.blink_start = Instant::now();
-                if focused {
-                    if let Some(pane) = self.files.editor() { let _ = pane.command("refresh", &json!({})); }
-                } else {
-                    self.input.focus_lost();
-                    self.compose.preedit("");
-                    self.compose_dragging = false;
-                    self.compose_enter_held = false;
-                    self.files.dragging = None;
-                    self.studio.drag = None;
-                    self.modifiers = ModifiersState::empty();
-                }
-                Ok(())
-            }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.scale = scale_factor;
-                self.metrics_changed()
-            }
-            WindowEvent::Resized(size) => {
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.resize(size.width, size.height);
-                }
-                if size.width > 0 && size.height > 0 {
-                    self.resize_panes()
-                } else {
-                    Ok(())
-                }
-            }
-            WindowEvent::Occluded(hidden) => {
-                self.occluded = hidden;
-                if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
-                    let size = window.inner_size();
-                    renderer.resize(
-                        if hidden { 0 } else { size.width },
-                        if hidden { 0 } else { size.height },
-                    );
-                }
-                Ok(())
-            }
-            WindowEvent::RedrawRequested => {self.frame_clock.begin_frame();self.draw()},
-            _ => Ok(()),
-        };
-        // Settings controls may have applied config during this input event.
-        self.sync_post_ai();
-        if visual_event && (!self.sent_input || self.fallback_poll){
-            if self.sent_input{self.terminal_dirty=true;}
-            self.frame_clock.invalidate();
-        }
-        if let Err(e) = result {
-            self.frame_clock.invalidate();
-            self.fail(event_loop, e);
-        } else if let Err(e) = self.publish_focus() {
-            self.status = Some(e);
-        }
+        assert_eq!(table("font_family"), json!(used.font_family));
+        assert_eq!(table("ui_font_family"), json!(used.ui_font_family));
+        assert_eq!(table("font_size").as_f64(), Some(f64::from(used.font_size)));
+        assert_eq!(
+            table("cell_height_scale").as_f64().map(|n| n as f32),
+            Some(used.cell_height_scale)
+        );
+        assert_eq!(table("theme_dark"), json!(used.theme_dark));
+        assert_eq!(table("theme_light"), json!(used.theme_light));
+        let own: Vec<&str> = boltty_state::config::DEFAULTS
+            .iter()
+            .filter(|s| s.window)
+            .map(|s| s.key)
+            .collect();
+        assert_eq!(
+            own,
+            [
+                "font_size",
+                "font_family",
+                "ui_font_family",
+                "cell_height_scale",
+                "theme_dark",
+                "theme_light"
+            ]
+        );
     }
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.engine.is_closed() && self.has_local_work() {
-            self.groups.clear();
-            self.sizes.clear();
-            self.clipboard_bridge.set_tabs(Vec::new());
-            if self.status.is_none() { self.status = Some("Session connection closed; local editors and compose drafts retained".into()); }
-        }
-        if self.stop || (self.engine.is_closed() && !self.has_local_work()) {
-            if !self.stop && self.error.is_none() {
-                self.error =
-                    Some("Session connection closed; sessions may still be running".into());
-            }
-            event_loop.exit();
-            return;
-        }
-        if Instant::now() >= self.next_settings {
-            self.poll_settings();
-            self.sync_post_ai();
-            let system_light = self.window.as_ref().is_some_and(|w| boltty::platform::system_light(w));
-            if let Some(runtime) = &mut self.theme_runtime
-                && runtime.poll(&self.config, system_light) {
-                    if let Some(error) = runtime.error() { self.status = Some(error.to_owned()); }
-                    self.frame_clock.invalidate();
-                }
-            self.next_settings=Instant::now()+Duration::from_millis(500);
-        }
-        if Instant::now() >= self.next_polish {
-            let old_status=self.status.clone();
-            if let Err(e) = self.poll_session() { self.status = Some(e); }
-            if self.refresh_studio(){self.frame_clock.invalidate();}
-            let stamps=self.files.panes.values().filter_map(|pane|std::fs::metadata(pane.path()).ok()
-                .map(|metadata|(pane.path().to_owned(),(metadata.modified().ok(),metadata.len())))).collect::<BTreeMap<_,_>>();
-            if stamps!=self.file_stamps{self.file_stamps=stamps;self.frame_clock.invalidate();}
-            if self.fallback_poll {
-                let ids=self.groups.get(self.active).map(|g|g.layout.leaves()).unwrap_or_default();
-                for id in ids {
-                    let old=self.engine.cached_generation(&id);
-                    if self.engine.snapshot_with_blocks(&id).is_ok() && old!=self.engine.cached_generation(&id){self.frame_clock.invalidate();}
-                }
-            }
-            if self.url_opener.poll().is_err(){self.status=Some("URL opener failed".into());}
-            while let Some(error)=self.clipboard_bridge.take_error(){self.status=Some(error);}
-            if old_status!=self.status{self.frame_clock.invalidate();}
-            self.next_polish = Instant::now() + Duration::from_secs(1);
-        }
-        let now=Instant::now();
-        let mut wake=self.next_settings.min(self.next_polish);
-        if let Some(at)=self.studio.tick {
-            if Instant::now()>=at { self.studio.tick=None; self.frame_clock.invalidate(); } else { wake=wake.min(at); }
-        }
-        if let Some(at)=self.studio.scrollbar_wake {
-            if Instant::now()>=at { self.studio.scrollbar_wake=None; self.frame_clock.invalidate(); } else { wake=wake.min(at); }
-        }
-        if !self.is_suspended(){
-            // A blink phase change is a frame; once blinking rests there are none.
-            if self.cursor_visible() != self.blink_shown { self.frame_clock.invalidate(); }
-            if self.window_focused
-                && let Some(at) = self.blink.next_change(self.blink_start, Instant::now()) { wake = wake.min(at); }
-            if self.frame_clock.request_due(now)&& let Some(window)=&self.window{window.request_redraw();}
-            if let Some(deadline)=self.frame_clock.deadline(now){wake=wake.min(deadline);}
-        }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
+
+    #[test]
+    fn the_terminal_text_defaults_to_the_rulebooks_font() {
+        // The old window's defaults (Geist Mono 11 pt, 1.25) do not apply to a file that sets nothing.
+        let config = Config::window_from_json("{}").expect("an empty config is valid");
+        // An unset font_family is left empty here and becomes the bundled JetBrains Mono in usable_text.
+        let installed = vec!["JetBrains Mono".to_owned(), "DejaVu Sans Mono".to_owned()];
+        let (unset, _) = usable_text(text_settings(&config, &|_| false), &installed);
+        assert_eq!(
+            (unset.family.as_ref(), unset.size, unset.line_height),
+            ("JetBrains Mono", 16.0, 1.2)
+        );
+        let set = Config::window_from_json(
+            r#"{"font_family":"IBM Plex Mono","font_size_pt":12,"cell_height_scale":1.3}"#,
+        )
+        .expect("the config is valid");
+        let all = text_settings(&set, &|_| true);
+        assert_eq!(
+            (all.family.as_ref(), all.size, all.line_height),
+            ("IBM Plex Mono", 16.0, 1.3)
+        );
+    }
+
+    #[test]
+    fn a_font_family_that_is_not_installed_gives_way_to_the_bundled_one() {
+        let config = Config::window_from_json(r#"{"font_family":"IBM Plex Mono"}"#)
+            .expect("the config is valid");
+        let installed = ["Inter".to_owned(), "JetBrains Mono".to_owned()];
+        let (text, message) = usable_text(text_settings(&config, &|_| true), &installed);
+        assert_eq!(text.family.as_ref(), "JetBrains Mono");
+        assert_eq!(
+            message.as_deref(),
+            Some(
+                "font_family \"IBM Plex Mono\" is not installed, so the terminal uses JetBrains Mono; install that \
+                 font, or choose an installed one in Settings > Appearance"
+            )
+        );
+        let config = Config::window_from_json(r#"{"font_family":"jetbrains mono"}"#)
+            .expect("the config is valid");
+        let (text, message) = usable_text(text_settings(&config, &|_| true), &installed);
+        assert_eq!((text.family.as_ref(), message), ("jetbrains mono", None));
+    }
+
+    #[test]
+    fn settings_show_the_window_defaults_for_what_the_file_leaves_out() {
+        // Config's own defaults are the old window's: Geist Mono 14.67 px, 1.25, Geist.
+        let config = Config::window_from_json("{}").expect("an empty config is valid");
+        let shown = with_window_defaults(&config, &|_| false);
+        assert_eq!(
+            (
+                shown.font_family.as_str(),
+                shown.font_size,
+                shown.font_size_pt,
+                shown.cell_height_scale,
+                shown.ui_font_family.as_str(),
+            ),
+            ("JetBrains Mono", 16.0, 12.0, 1.2, "Inter")
+        );
+        let set = Config::window_from_json(
+            r#"{"font_size":20,"ui_font_family":"Liberation Serif","cell_height_scale":1.5}"#,
+        )
+        .expect("the config is valid");
+        let kept = with_window_defaults(&set, &|name| {
+            ["font_size", "ui_font_family", "cell_height_scale"].contains(&name)
+        });
+        assert_eq!(
+            (
+                kept.font_size,
+                kept.cell_height_scale,
+                kept.ui_font_family.as_str()
+            ),
+            (20.0, 1.5, "Liberation Serif")
+        );
     }
 }

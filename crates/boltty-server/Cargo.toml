@@ -11,6 +11,8 @@ boltty-api = { path = "../boltty-api" }
 boltty-client = { path = "../boltty-client" }
 boltty-core = { path = "../boltty-core" }
 boltty-state = { path = "../boltty-state" }
+# The helper programs the gates run (src/bin).
+serde_json = "=1.0.154"
 
 [features]
 # The gates plant faults through BOLTTY_CONTROL_FAULT; release builds leave this off.

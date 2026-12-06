@@ -1,15 +1,15 @@
-//! `boltty history`: read and edit the saved history file directly; no server needed.
+//! `boltty-cli history`: read and edit the saved history file directly; no server needed.
 use boltty_core::{history::{ROW_KEYS, Store}, platform};
 use serde_json::Value;
 use std::{io::Write, path::PathBuf};
 
-const USAGE: &str = "boltty history path
-boltty history [list] [--limit N] [--json]
-boltty history search TEXT [--limit N] [--json]
-boltty history show ID
-boltty history export [--format json|csv|markdown] [--output FILE]
-boltty history delete ID...
-boltty history clear [--before YYYY-MM-DD]";
+const USAGE: &str = "boltty-cli history path
+boltty-cli history [list] [--limit N] [--json]
+boltty-cli history search TEXT [--limit N] [--json]
+boltty-cli history show ID
+boltty-cli history export [--format json|csv|markdown] [--output FILE]
+boltty-cli history delete ID...
+boltty-cli history clear [--before YYYY-MM-DD]";
 
 enum Failure {
     /// Exit code 2.
@@ -19,16 +19,16 @@ enum Failure {
 }
 use Failure::{Error, Usage};
 
-/// Runs `boltty history ARGS` and returns the process exit code: 0 done, 1 error, 2 bad arguments.
+/// Runs `boltty-cli history ARGS` and returns the process exit code: 0 done, 1 error, 2 bad arguments.
 pub fn main(args: &[String]) -> i32 {
     match run(args) {
         Ok(()) => 0,
         Err(Usage(message)) => {
-            eprintln!("boltty history: {message}\n{USAGE}");
+            eprintln!("boltty-cli history: {message}\n{USAGE}");
             2
         }
         Err(Error(message)) => {
-            eprintln!("boltty history: {message}");
+            eprintln!("boltty-cli history: {message}");
             1
         }
     }

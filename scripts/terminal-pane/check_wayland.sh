@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Terminal pane gate, checks 9 and 10: boltty-gui started the way a user starts it, on Wayland.
+# Terminal pane gate, checks 9 and 10: boltty started the way a user starts it, on Wayland.
 # Check 9: under a headless sway (own runtime folder, XWayland off, never the user's session), the default config
 #   with no --exec opens a native Wayland window within WINDOW_SECONDS, the prompt row has ink before typing, and after
 #   typing `echo g1-ok` and Enter the text g1-ok shows twice (the typed line and its output).
@@ -16,7 +16,7 @@
 # --faults needs no binary and no sway: it shows the screenshot reader accepting a window drawn as it should look and
 #   rejecting one whose prompt row shows only the cursor (a prompt row with no prompt drawn, as the editor input would
 #   show), and the default window's reader accepting each stage and rejecting typed text that never reached the shell.
-# BOLTTY_GPUI_BIN=PATH names the binary (default target/release/boltty-gui under CARGO_TARGET_DIR).
+# BOLTTY_BIN=PATH names the binary (default target/release/boltty under CARGO_TARGET_DIR).
 # Tools: sway, swaymsg, wtype (types through the virtual keyboard protocol), grim (screenshots), python3 with Pillow.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -26,7 +26,7 @@ source scripts/private-display.sh
 
 CHECK_DIR=scripts/terminal-pane
 CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
-binary=${BOLTTY_GPUI_BIN:-$CARGO_TARGET_DIR/release/boltty-gui}
+binary=${BOLTTY_BIN:-$CARGO_TARGET_DIR/release/boltty}
 WINDOW_SECONDS=2      # check 9: the window must be mapped this soon after the start
 # The deadlines are long because a busy machine can take many seconds to draw the window's layout; each wait ends as
 # soon as its condition holds. Typing starts only after the window has shown that it is ready (the prompt row's ink, or
@@ -143,7 +143,7 @@ fi
 for tool in sway swaymsg wtype grim; do
   command -v "$tool" >/dev/null || { echo "FAIL: wayland needs $tool, which is not installed"; exit 1; }
 done
-[[ -x $binary ]] || { echo "FAIL: wayland binary $binary not found (set BOLTTY_GPUI_BIN)"; exit 1; }
+[[ -x $binary ]] || { echo "FAIL: wayland binary $binary not found (set BOLTTY_BIN)"; exit 1; }
 
 # private_folder PATH MODE: makes PATH and checks that its mode is exactly MODE (the setgid bit is inherited on some
 # disks, and the session server wants a runtime folder of exactly 0700).
@@ -199,7 +199,7 @@ classic_config='{"font_family": "JetBrains Mono", "font_size": 16, "cell_height_
 # The window as a user gets it, but for the terminal font and size (the reader's cell geometry depends on them; the
 # default font is a moving target): the command input, two panes and the tools panel are the defaults.
 default_config='{"font_family": "JetBrains Mono", "font_size": 16, "cell_height_scale": 1.2}'
-# launch RUNTIME SOCKET_NAME [CONFIG_JSON]: starts boltty-gui as a user would (default config file, no --exec, no --socket) with
+# launch RUNTIME SOCKET_NAME [CONFIG_JSON]: starts boltty as a user would (default config file, no --exec, no --socket) with
 # XDG_RUNTIME_DIR=RUNTIME and WAYLAND_DISPLAY=SOCKET_NAME; sets app_pid and app_start (seconds).
 launch() {
   fresh_state
@@ -323,7 +323,7 @@ check_9() {
 # The same start with the defaults: the command input and two panes, as a user gets them (the check Marc's own first
 # run needs). The input line has ink before typing; the typed line shows in the input line; after Enter g1-ok shows
 # twice in the focused pane, the lower one: the command in its block's command row and the output. The expected count
-# is read off the block layout in a screenshot of boltty-gui: a block is a meta row, the command row, then the output.
+# is read off the block layout in a screenshot of boltty: a block is a meta row, the command row, then the output.
 check_9_default() {
   local line keys_at
   launch "$sway_runtime" "$(basename "$wayland_socket")" "$default_config"

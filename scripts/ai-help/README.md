@@ -148,7 +148,7 @@ JSON lines, appended, flushed per line. Every line has `t`, the Unix time in sec
 - **`default_models(url)`:** the mockup's `local-fast` (local, lmstudio, `qwen3-coder-30b-a3b`) and `cloud-large`
   (cloud, openrouter, `openai/gpt-oss-120b`), both OpenAI-style at `url`.
 - **`AiWindow(app, scenario=…, down=False, keyring=None, post_ai=False, models=None, settings=None, …)`:** a real
-  boltty-gui window (side_window.SideWindow) with that config, the agent view's two fake ACP tools (agent_kit), the
+  boltty window (side_window.SideWindow) with that config, the agent view's two fake ACP tools (agent_kit), the
   output secret in its environment and the keyring's bus when given. The window gets `fake`, `model_url`, `model_log`,
   `acp_log` and `ai_work` (the scratch folder: the window's own folder, `scale-1`, and the fake's, `fake`).
 - **Fixtures:** `FIXTURE_KEY` is the key a cloud model gets in the K gates. `OUTPUT_SECRET` is in the panes'

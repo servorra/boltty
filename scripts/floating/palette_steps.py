@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The command palette's behaviour on boltty-gui, read from the control record: today's q1 T3 and q2 K3 palette
+"""The command palette's behaviour on boltty, read from the control record: today's q1 T3 and q2 K3 palette
 steps, retargeted from OCR and fixed coordinates to the record, plus the rest of what today's palette does.
 
 Usage: palette_steps.py [--app PATH] [--fault NAME]
@@ -39,7 +39,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 )
 FAULT = arg("--fault")
 CONFIG = dict(

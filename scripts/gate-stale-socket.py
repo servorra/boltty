@@ -4,14 +4,14 @@ at the socket's path is ever removed.
 
 Usage: gate-stale-socket.py [--app PATH] [--fault NAME] [--keep]
 
-The binary is boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with the
+The binary is boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with the
 control-faults feature), copied first into a folder of its own under the gates' temp folder. The gate takes the
 window-gate lock, <tmp>/boltty-gate.lock (BOLTTY_GATE_LOCK, else in BOLTTY_GATE_TMP or TMPDIR), unless
 BOLTTY_GATE_LOCK_HELD=1 says the caller holds it. Run it through a short TMPDIR: the sockets are made in its work
 folder. Every socket it touches is in that folder, and it only ever stops processes it started or session servers
 whose command line names one of those sockets. R8 needs `unshare --map-auto` (a subordinate user id).
 
-"Window" below is `boltty-gui --socket P` on a private Xvfb, "server" is `boltty-gui --server --socket P`. "Opens"
+"Window" below is `boltty --socket P` on a private Xvfb, "server" is `boltty-server --server --socket P`. "Opens"
 means that within 15 s the window has drawn its main window (the control record), a new owner connection's `hello`
 names a process that is the only `--server` process for P, that server lists at least one tab, and P is a new socket
 of mode 0600. A stale socket is a socket file that was bound and closed, so nothing listens on it.
@@ -214,8 +214,10 @@ class Case:
         """The usual private folder for the socket."""
         self.socket_folder.mkdir(mode=0o700)
 
-    def start(self, arguments: list[str]) -> tuple[subprocess.Popen[bytes], Path, Path]:
-        """Starts the binary with `arguments`; returns it, its error output's file and its control record's file."""
+    def start(
+        self, arguments: list[str], program: Path | None = None
+    ) -> tuple[subprocess.Popen[bytes], Path, Path]:
+        """Starts `program` (the window unless given) with `arguments`; returns it, its error output's file and its control record's file."""
         self.started += 1
         errors = self.folder / f"{self.started}.err"
         record = self.folder / f"{self.started}.controls.jsonl"
@@ -232,7 +234,7 @@ class Case:
         )
         with errors.open("wb") as log:
             process = subprocess.Popen(
-                [str(self.suite.app), *arguments],
+                [str(program or self.suite.app), *arguments],
                 env=environment,
                 cwd=self.folder / "home",
                 stdin=subprocess.DEVNULL,
@@ -248,7 +250,8 @@ class Case:
 
     def server(self) -> tuple[subprocess.Popen[bytes], Path, Path]:
         """A session server on this case's socket."""
-        return self.start(["--server", "--socket", str(self.sock)])
+        program = Path(self.suite.app).with_name("boltty-server")
+        return self.start(["--server", "--socket", str(self.sock)], program)
 
     def servers(self) -> list[int]:
         """Every session server running for this case's socket."""
@@ -776,7 +779,7 @@ def run_checks(app: Path, fault: str | None, keep: bool) -> None:
 def main() -> int:
     """Takes the gate lock, pins the binary, runs the checks and prints the verdict."""
     parser = argparse.ArgumentParser(description="A stale socket is replaced; nothing else is ever removed.")
-    default = os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gui")
+    default = os.environ.get("BOLTTY_BIN") or str(REPO / "target/release/boltty")
     parser.add_argument("--app", type=Path, default=Path(default))
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--keep", action="store_true")
@@ -788,8 +791,8 @@ def main() -> int:
         os.execvpe("flock", ["flock", lock, sys.executable, "-B", SCRIPT, *sys.argv[1:]], environment)
     if not options.app.is_file():
         print(
-            f"FAIL no window binary at {options.app} (cargo build --release -j 8 -p boltty-gui "
-            "--features control-faults)"
+            f"FAIL no window binary at {options.app} (scripts/build-programs.sh "
+            "--faults --release)"
         )
         return 1
     pinned = Path(tempfile.mkdtemp(prefix="ss-pin-", dir=os.environ.get("BOLTTY_GATE_TMP") or None))

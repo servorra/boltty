@@ -68,7 +68,7 @@ FONTS = cf.FONTS
 START_SET = ["Inter", "JetBrains Mono", "Symbols Nerd Font Mono"]
 EDITOR_SET = ["Inter", "Iosevka", "JetBrains Mono", "Symbols Nerd Font Mono"]
 # Z5's baseline: the median VmRSS in KiB of three --measure runs of the pinned v2.0.0-dev.19 build
-# (/tmp/boltty-pin.ygYpOw/boltty-gui, 2026-11-28: 371020, 371604 and 368864 at load 6 to 8), which loads every
+# (/tmp/boltty-pin.ygYpOw/boltty, 2026-11-28: 371020, 371604 and 368864 at load 6 to 8), which loads every
 # bundled font at start. With UNUSED_KB 40830 (2026-11-28's assets) the limit is 340398 KiB.
 BASELINE_KB = 371020
 # The bundled fonts' files by family; the ones outside START_SET make UNUSED_KB.
@@ -270,7 +270,7 @@ def main():
     wanted = chosen()
     if not cf.APP.is_file():
         for number in wanted:
-            check(number, False, f"no boltty-gui at {cf.APP}")
+            check(number, False, f"no boltty at {cf.APP}")
     else:
         if "Z1" in wanted or "Z3" in wanted:
             guarded([n for n in ("Z1", "Z3") if n in wanted], lambda: cf.window({}, z1_and_z3))

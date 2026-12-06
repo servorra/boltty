@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Gate for the agent view's Blocks view in boltty-gui (plan S4; Marc, Y41 C, Y45 A, Y48 A): the strip, the rows,
+"""Gate for the agent view's Blocks view in boltty (plan S4; Marc, Y41 C, Y45 A, Y48 A): the strip, the rows,
 the cards, the prompt box and the Blocks/Terminal switch, drawn by the window from an ACP agent's transcript.
 
 Usage: gate_agent_view.py [--app PATH] [--fault NAME] [--only B1|B2|...] [--keep]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb in the window chrome
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb in the window chrome
 harness (chrome_harness.RealWindow, with the controls gate's config: one pane, the dark theme, no animation), one
 fresh window per check. The agent is the fake ACP agent (README.md here), started on the window's first pane through
 the owner API exactly as S2's gate fixes it, so this gate needs neither S5's Agent mode nor a picker:
@@ -128,14 +128,14 @@ Expected results, fixed before the run (d is the scale: device px = logical px x
                     "ghp_" or a character below 0x20.
 
 Prints one "PASS Bn name" or "FAIL Bn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). The planted
-faults go in BOLTTY_CONTROL_FAULT (a boltty-gui built with the control-faults feature), one per check:
+faults go in BOLTTY_CONTROL_FAULT (a boltty built with the control-faults feature), one per check:
   agent-strip-39 B1, agent-card-out-of-tab-order B2, approval-on-focus B3, card-steals-focus B4,
   queued-prompt-sent-at-once B4, always-allow-prefix-match B5, postai-shows-agent-strip B6, terminal-side-empty B7,
   agent-redraw-all-rows B8, crash-keeps-card B9, shift-enter-sends B10, tab-dot-shifts B11 (a tab takes the dot's
   room only while its dot shows), terminal-copy-wrong B12 (the selection's copy and Copy all leave out their last
   line), tool-output-raw B13 (an opened tool row draws its output as sent: unmasked, control bytes kept, uncut).
 The design gate (scripts/window-chrome/gate-design-tokens.py) runs unchanged beside this one: its check 1 reads every
-file in crates/boltty-gui/src, the agent view's included, for sizes and colours not taken from the tokens.
+file in crates/boltty/src, the agent view's included, for sizes and colours not taken from the tokens.
 """
 
 import base64
@@ -166,7 +166,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS

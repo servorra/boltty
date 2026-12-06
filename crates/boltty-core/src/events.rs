@@ -56,7 +56,7 @@ pub(super) struct Safety {
     pub history: std::sync::OnceLock<crate::history::History>,
     /// Programs' notifications (OSC 9 and 777), masked, numbered from 1, the newest 64 kept for the window.
     notices: Mutex<(u64, std::collections::VecDeque<Value>)>,
-    /// Questions programs ask through `boltty-gui hook ask`, open until a click, a timeout or Post-AI mode.
+    /// Questions programs ask through `boltty-cli hook ask`, open until a click, a timeout or Post-AI mode.
     pub questions: super::question::Questions,
     /// AI help's models and settings, as the window last sent them.
     pub ai: Mutex<super::ai_help::Settings>,

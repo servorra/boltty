@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate for Boltty's ASCII logo: `boltty-gui +logo`, the logo at a new install's first start, and its Settings row
+"""Gate for Boltty's ASCII logo: `boltty-cli +logo`, the logo at a new install's first start, and its Settings row
 (Marc, 2026-12-05: Y181 A as drawn, Y182 A the theme's yellows, Y183 A once at the very first run, Y178 B a row to turn
 it off).
 
@@ -76,7 +76,7 @@ Expected results, fixed before the build:
                    "Reset to default"), then its "Reset to default": no first_start_logo in the file, the switch
                    checked.
 
-Planted faults (a boltty-gui built with control-faults, BOLTTY_CONTROL_FAULT), each with the checks it must fail:
+Planted faults (a boltty built with control-faults, BOLTTY_CONTROL_FAULT), each with the checks it must fail:
   logo-every-start                the marker is ignored                                         F2
   logo-setting-ignored            first_start_logo off still shows it                           F4
   logo-reads-key                  the key that ends the logo is read and lost                   P9 F5
@@ -126,7 +126,9 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", REPO / "target/release/boltty-gui")).resolve()
+APP = Path(arg("--app", REPO / "target/release/boltty")).resolve()
+# +logo is a command: it runs from the commands' program beside the window.
+CLI = APP.with_name("boltty-cli")
 OLD_SERVER = arg("--old-server")
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -543,7 +545,7 @@ def bolt_cells(size, row):
 
 
 def p_runs(work):
-    logo = [str(APP), "+logo"]
+    logo = [str(CLI), "+logo"]
     plain = lambda w: home_env(w, {"NO_COLOR": "1"})
 
     if want("P1") or want("P4"):
@@ -611,7 +613,7 @@ def p_runs(work):
             "no row between 8 and 10 drawn as the text colour front",
         )
     if want("P9"):
-        script = f'"{APP}" +logo; IFS= read -r line; printf "got[%s]\\n" "$line"'
+        script = f'"{CLI}" +logo; IFS= read -r line; printf "got[%s]\\n" "$line"'
         run = Run(
             ["bash", "--norc", "-c", script],
             80,

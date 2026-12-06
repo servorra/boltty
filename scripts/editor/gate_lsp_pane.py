@@ -4,7 +4,7 @@ with the fake language server (fake_lsp_server.py) set as Rust's server through 
 
 Usage: gate_lsp_pane.py [--app PATH] [--fault NAME] [--only K1|...|K11] [--keep]
 
-Runs boltty-gui (built with the control-faults feature) on a private Xvfb, 2000 x 1000 logical px, one terminal pane,
+Runs boltty (built with the control-faults feature) on a private Xvfb, 2000 x 1000 logical px, one terminal pane,
 cursor blink off, with the window chrome gates' harness (chrome_harness.RealWindow: scratch HOME and XDG folders). The
 corpus's proj/ (make_corpora.py) is copied to ~/HIH/proj; the pane's shell is sent `cd proj/src` and the file is
 clicked in the Files tree, which follows the pane's folder. Each check starts its own window, with the fake on the
@@ -117,7 +117,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
@@ -713,7 +713,7 @@ def main():
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
         return 1
     if not APP.is_file():
-        print(f"FAIL: no boltty-gui at {APP}")
+        print(f"FAIL: no boltty at {APP}")
         return 1
     chosen = [ONLY] if ONLY else ([FAULTS[FAULT]] if FAULT else list(CHECKS))
     WORK.mkdir(mode=0o700, parents=True, exist_ok=True)

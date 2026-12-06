@@ -99,7 +99,7 @@ NAMES = {"V1": "rows", "V2": "big-diff", "V3": "ansi", "V4": "post-ai", "V5": "e
 # ---------------------------------------------------------------- the entries
 
 CWD = "/work/boltty"
-STATUS_RS = f"{CWD}/crates/boltty-gui/src/main_window/status.rs"
+STATUS_RS = f"{CWD}/crates/boltty/src/main_window/status.rs"
 # The edit of the mockup's turn as unified diff lines: one context line each side, 1 removed, 6 added.
 TURN_DIFF = [
     "@@ -88,3 +88,8 @@",
@@ -127,14 +127,14 @@ TURN = [
         "tool": "search",
         "title": "status-count",
         "status": "completed",
-        "output": "crates/boltty-gui/src/main_window/status.rs\ncrates/boltty-gui/src/main_window/tabs.rs\n"
+        "output": "crates/boltty/src/main_window/status.rs\ncrates/boltty/src/main_window/tabs.rs\n"
         "crates/boltty-state/src/status.rs\n",
     },
     {
         "kind": "tool",
         "id": "t2",
         "tool": "read",
-        "title": "crates/boltty-gui/src/main_window/status.rs",
+        "title": "crates/boltty/src/main_window/status.rs",
         "status": "completed",
         "output": "lines 1 to 140",
     },

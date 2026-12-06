@@ -1,6 +1,6 @@
 # The control record
 
-`boltty-gui` writes this record when it starts with the environment variable `BOLTTY_CONTROL_RECORD=<path>`: one JSON
+`boltty` writes this record when it starts with the environment variable `BOLTTY_CONTROL_RECORD=<path>`: one JSON
 object per line, appended, written only when something changed. `gate-controls.py` and `gate-design-tokens.py` read
 it; the G2 window code is built to this file. Without the variable nothing is written.
 
@@ -264,7 +264,7 @@ Every setting has Boltty's default, and a row that differs from it can go back (
 - **`settings-row` fields**: `key` (the row's config key, `""` for a row without one), `value` (what the row shows as
   text: `on` or `off` for a switch, the number, the chosen option's or the menu's words; `""` for a secret),
   `changed` (true while the row differs from its default) and `default` (the key's entry in the one table of
-  defaults, `config::DEFAULTS` in boltty-state, as the settings file stores it: the value `boltty-gui
+  defaults, `config::DEFAULTS` in boltty-state, as the settings file stores it: the value `boltty
   --print-defaults` prints for the key; null for a key the table does not list, and for `terminal_colors`, whose
   default is to be left out of the file). Rows of the user's own data (agent tools, AI help's models and model
   choices, a model's key, colour tokens) have no default. The theme lists' keys are `theme_dark` and `theme_light`,

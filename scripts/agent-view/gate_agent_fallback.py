@@ -4,7 +4,7 @@
 
 Usage: gate_agent_fallback.py [--app PATH] [--hook "PROGRAM WORDS"] [--fault NAME] [--keep]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 in the side
 tabs harness (scripts/side-tabs/side_window.py), one window, with a config.xml the gate writes: post_ai false and one
 agent tool, "Probe agent", whose command is ~/bin/probe-agent, a copy of fallback_probe_agent.py and no
 `acp_command`. The probe agent logs every byte it reads from its terminal (raw mode) and runs the permission hook the
@@ -55,7 +55,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                   +-1 would let a 39 px strip pass at scale 1.
 
 Prints one "PASS Fn name" or "FAIL Fn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). The planted
-faults go in BOLTTY_CONTROL_FAULT (a boltty-gui built with the control-faults feature):
+faults go in BOLTTY_CONTROL_FAULT (a boltty built with the control-faults feature):
   strip-on-shell     the shell pane shows a strip too        -> F1 fails
   hook-default-allow the hook answers "allow" at its timeout -> F2 fails
   bar-types-key      the bar types the option's key into the pane's terminal when clicked -> F3 fails
@@ -89,8 +89,8 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
-HOOK = shlex.split(arg("--hook", "")) or [str(APP), "hook"]
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
+HOOK = shlex.split(arg("--hook", "")) or [str(Path(APP).with_name("boltty-cli")), "hook"]
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
 FAULTS = ("strip-on-shell", "hook-default-allow", "bar-types-key", "postai-hook-bar", "fallback-strip-39")

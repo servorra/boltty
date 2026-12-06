@@ -14,7 +14,8 @@ config_xml = _config_xml_util.module_from_spec(_config_xml_spec)
 _config_xml_spec.loader.exec_module(config_xml)  # config.xml writer and reader shared by the gate harnesses
 
 TARGET = Path(os.environ['CARGO_TARGET_DIR'])
-APP = TARGET / 'debug/boltty'
+APP = TARGET / 'debug/boltty-server'
+CLI = TARGET / 'debug/boltty-cli'
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 KEYS = ['id', 'session_id', 'started_at', 'cwd', 'actor', 'command', 'exit_code', 'duration_ms',
         'complete', 'output', 'output_truncated']
@@ -126,7 +127,7 @@ def setup(root, name, **cfg):
 
 
 def cli(env, *args, code=0):
-    r = subprocess.run([APP, 'history', *map(str, args)], env=env, capture_output=True, timeout=30)
+    r = subprocess.run([CLI, 'history', *map(str, args)], env=env, capture_output=True, timeout=30)
     require(r.returncode == code, 'history ' + str(args[0]) + ' exit code')
     return r.stdout
 

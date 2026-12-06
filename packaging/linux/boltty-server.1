@@ -1,0 +1,42 @@
+.TH BOLTTY-SERVER 1
+.SH NAME
+boltty-server \- Boltty's session server
+.SH SYNOPSIS
+.B boltty-server
+.RB [ --socket " PATH" ]
+.RB [ --config " PATH" ]
+.RB [ --post-ai ]
+.br
+.B boltty-server --stdio
+.RB [ --socket " PATH" ]
+.br
+.B boltty-server
+.BR --version " | " --help
+.SH DESCRIPTION
+The server owns the shells and agents that Boltty's windows show; closing a
+window leaves them running. A window starts it when none is running, and it
+needs no display.
+.SH OPTIONS
+.TP
+.BI --socket " PATH"
+Listen at PATH. Its parent directory must be private and owned by the current
+user.
+.TP
+.BI --config " PATH"
+Read configuration from PATH.
+.TP
+.B --post-ai
+Start with AI features off.
+.TP
+.B --stdio
+Join this program's input and output to the server at the socket, starting one
+when none is running.
+.SH SYSTEMD
+The user unit
+.B boltty-server.service
+is installed switched off.
+.B systemctl --user enable --now boltty-server
+turns it on.
+.SH SEE ALSO
+.BR boltty (1),
+.BR boltty-cli (1)

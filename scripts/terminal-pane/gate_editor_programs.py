@@ -3,7 +3,7 @@
 
 Usage: gate_editor_programs.py [--app PATH] [--fault NAME] [--keep] [--only M4|M7]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 in the side
 tabs harness, one fresh window per check: fish in Editor input (the default), one pane, PATH=/usr/bin:/bin so the
 commands on it are the same on every machine, and a fixed fish prompt ("m4> " or "m7> "). Everything is typed into
 the window with xdotool as a person types; what happened is read from the session server (pane rows, the shell's
@@ -43,7 +43,7 @@ The rules, from docs/terminal.md ("Command input") and docs/shortcuts.md, fixed 
                   "echm4-ok": not found, exit 127.)
 
 Prints one "PASS name" or "FAIL name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults (a
-boltty-gui built with the control-faults feature, see control_record.rs):
+boltty built with the control-faults feature, see control_record.rs):
   --fault tab-completes-nothing  Tab in the command input completes nothing; M4 must fail.
   --fault program-keys-held      keys typed while a command runs stay in the command input; M7a to M7c must fail.
 """
@@ -72,7 +72,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

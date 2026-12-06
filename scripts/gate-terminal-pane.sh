@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Terminal pane gate: one terminal pane on gpui-ce. Prints one "ok: ..." or "FAIL: ..." line per step, then "PASS: terminal pane"
-# only if every step printed ok. --faults needs no boltty-gui binary: it runs the screenshot checks against drawn
+# only if every step printed ok. --faults needs no boltty binary: it runs the screenshot checks against drawn
 # reference images with five planted faults at both scales, and the engine check with its planted fault, and passes
 # only if each fault is caught by the check aimed at it.
-# BOLTTY_GPUI_BIN=PATH skips the build and uses that binary (for trying the script against a stand-in).
-# The speed step compares boltty-gui with today's boltty's numbers in scripts/terminal-pane/baseline.json.
+# BOLTTY_BIN=PATH skips the build and uses that binary (for trying the script against a stand-in).
+# The speed step compares boltty with today's boltty's numbers in scripts/terminal-pane/baseline.json.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,7 +24,7 @@ WINDOW_SIZE=2000x900        # logical pixels, the launch contract's --size
 DISPLAY_SIZE=3200x1400x24   # fits the larger window at scale 1.5 (3000x1350)
 WAIT_SECONDS=20             # the window and row 10's ink must appear within this long
 FIXTURE_COMMAND="clear; bash $PWD/$CHECK_DIR/fixture.sh"
-SPEED_RUNS=3                # runs of boltty-gui; the medians are compared with the baseline's
+SPEED_RUNS=3                # runs of boltty; the medians are compared with the baseline's
 SPEED_LIMIT_TIME=1.1        # check 6: cat of 100 MB at most this multiple of today's
 SPEED_LIMIT_KEY_MS=2        # key to screen p50 and p99 at most today's plus this
 SPEED_LIMIT_START=1.2       # start to first frame at most this multiple of today's
@@ -145,21 +145,21 @@ if [[ ${1:-} == --faults ]]; then
 fi
 
 # ----------------------------------------------------------------------------------------------- step 1
-if [[ -n ${BOLTTY_GPUI_BIN:-} ]]; then
-  binary=$BOLTTY_GPUI_BIN
-  ok "build boltty-gui skipped, using BOLTTY_GPUI_BIN=$binary"
+if [[ -n ${BOLTTY_BIN:-} ]]; then
+  binary=$BOLTTY_BIN
+  ok "build boltty skipped, using BOLTTY_BIN=$binary"
 else
-  if [[ ! -f crates/boltty-gui/Cargo.toml ]]; then
-    echo "FAIL: build boltty-gui crate missing"
+  if [[ ! -f crates/boltty/Cargo.toml ]]; then
+    echo "FAIL: build boltty crate missing"
     exit 1
   fi
-  if flock "$BUILD_LOCK" cargo build --release -j 8 -p boltty-gui; then
-    ok "build boltty-gui"
+  if BOLTTY_BUILD_LOCK=$BUILD_LOCK scripts/build-programs.sh --release; then
+    ok "build boltty"
   else
-    echo "FAIL: build boltty-gui did not build"
+    echo "FAIL: build boltty did not build"
     exit 1
   fi
-  binary=$CARGO_TARGET_DIR/release/boltty-gui
+  binary=$CARGO_TARGET_DIR/release/boltty
 fi
 
 # ----------------------------------------------------------------------------------------------- helpers
@@ -190,7 +190,7 @@ json.dump(config, open(sys.argv[1], "w"))
 PY
 }
 
-# launch SCALE COMMAND: starts boltty-gui on $display_number and sets app_pid and window_id.
+# launch SCALE COMMAND: starts boltty on $display_number and sets app_pid and window_id.
 launch() {
   local scale=$1 command=$2 waited=0 folder
   for folder in runtime config state data cache; do mkdir -p "$scratch/xdg/$folder"; done
@@ -219,7 +219,7 @@ launch() {
   pids+=("$app_pid")
   window_id=
   while [[ -z $window_id ]]; do
-    window_id=$(DISPLAY=:$display_number xdotool search --name '^boltty-gui$' 2>/dev/null | head -n 1 || true)
+    window_id=$(DISPLAY=:$display_number xdotool search --name '^boltty$' 2>/dev/null | head -n 1 || true)
     sleep 0.25
     waited=$((waited + 1))
     if ((waited > WAIT_SECONDS * 4)); then
@@ -291,12 +291,12 @@ screen_checks() {
   start_display || { fail "display for scale $scale"; return; }
 
   if ! launch "$scale" "$FIXTURE_COMMAND"; then
-    fail "window boltty-gui did not appear within ${WAIT_SECONDS}s at scale $scale"
+    fail "window boltty did not appear within ${WAIT_SECONDS}s at scale $scale"
     return
   fi
   if screenshot "$scale" "$scratch/grid-$scale.png"; then
     run_checks "grid fixture" "$scratch/grid-$scale.png" "$scale"
-    [[ -z $SHOTS_DIR ]] || { mkdir -p "$SHOTS_DIR"; cp "$scratch/grid-$scale.png" "$SHOTS_DIR/boltty-gui-grid-scale-$scale.png"; }
+    [[ -z $SHOTS_DIR ]] || { mkdir -p "$SHOTS_DIR"; cp "$scratch/grid-$scale.png" "$SHOTS_DIR/boltty-grid-scale-$scale.png"; }
   else
     fail "row 10 did not show within ${WAIT_SECONDS}s at scale $scale"
   fi
@@ -317,7 +317,7 @@ PY
   sleep 0.5
   DISPLAY=:$display_number import -window "$window_id" "$scratch/selection-$scale.png" 2>/dev/null || true
   run_checks "selection" "$scratch/selection-$scale.png" "$scale" --selection "0,10,30,$selection_colour"
-  [[ -z $SHOTS_DIR ]] || { mkdir -p "$SHOTS_DIR"; cp "$scratch/selection-$scale.png" "$SHOTS_DIR/boltty-gui-selection-scale-$scale.png"; }
+  [[ -z $SHOTS_DIR ]] || { mkdir -p "$SHOTS_DIR"; cp "$scratch/selection-$scale.png" "$SHOTS_DIR/boltty-selection-scale-$scale.png"; }
   stop_app
 
   # Cursor: one window per shape; the fixture leaves the cursor at row 11, column 0.
@@ -374,7 +374,7 @@ fi
 ok "gate lock free after the screen steps"
 
 # ----------------------------------------------------------------------------------------------- step 5
-# boltty-gui's six numbers (speed.sh, SPEED_RUNS runs) against today's boltty's, measured once with the same harness
+# boltty's six numbers (speed.sh, SPEED_RUNS runs) against today's boltty's, measured once with the same harness
 # and kept in baseline.json (Marc, 2026-11-17: no more runs of the old binary).
 # BOLTTY_GATE_SPEED_PENDING=1 leaves this step out (the machine too busy to measure); the gate then ends in
 # "PASS: terminal pane, speed pending", never a plain PASS, and the step must be run once the machine is quiet.
@@ -417,7 +417,7 @@ fi
 
 # ----------------------------------------------------------------------------------------------- step 6
 # The owner test client the old gates drive the session with, built once.
-if flock "$BUILD_LOCK" cargo build -q --offline -j 8 -p boltty --bin boltty-agent-gate; then
+if flock "$BUILD_LOCK" cargo build -q --offline -j 8 -p boltty-server --bin boltty-agent-gate; then
   export BOLTTY_AGENT_GATE=$CARGO_TARGET_DIR/debug/boltty-agent-gate
 else
   fail "build boltty-agent-gate"
@@ -448,7 +448,7 @@ done
 if output=$(bash "$CHECK_DIR/check_engine_free.sh" 2>&1); then ok "$output"; else fail "$output"; fi
 
 # ----------------------------------------------------------------------------------------------- steps 8 and 9
-if output=$(BOLTTY_GPUI_BIN="$binary" bash "$CHECK_DIR/check_wayland.sh" 2>&1); then ok "$output"; else fail "$output"; fi
+if output=$(BOLTTY_BIN="$binary" bash "$CHECK_DIR/check_wayland.sh" 2>&1); then ok "$output"; else fail "$output"; fi
 
 if ((failed)); then
   echo "FAIL: terminal pane"

@@ -633,7 +633,7 @@ def import_button(win, box, path, want):
 
 
 def cli(win, *args):
-    return subprocess.run([str(q2.APP), 'import-colors', '--config', str(win.config), *map(str, args)], env=win.env,
+    return subprocess.run([str(Path(q2.APP).with_name('boltty-cli')), 'import-colors', '--config', str(win.config), *map(str, args)], env=win.env,
                           capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
 
 

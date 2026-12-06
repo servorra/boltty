@@ -10,7 +10,7 @@ This file is the contract the gates are written against.
 | `scenarios/*.json` | What it does on each prompt. |
 | `acp_client.py` | A minimal ACP client in Python, used only to check the fake itself. |
 | `check_fake_agent.py` | G0's own check: every scenario does what this file says (C1 to C13), each check proven on a planted fault in the fake. |
-| `agent_kit.py` | The kit for window gates: a real boltty-gui window whose agent tools start the fake, and a reader for its log. |
+| `agent_kit.py` | The kit for window gates: a real boltty window whose agent tools start the fake, and a reader for its log. |
 | `gate_acp_client.py` | S1's gate (A1 to A8) for `crates/boltty-acp`, through its `acp_probe` example. |
 | `check_licences.py` | A8's licence check over `cargo tree`. |
 | `gate_agent_model.py` | S3's gate (V1 to V5) for `boltty-state`'s `agent_view`, with no window. |
@@ -49,11 +49,11 @@ It sends `session/update` notifications and `session/request_permission` request
 
 ## Scenarios
 
-`CMD` below is `cargo test -j 8 -p boltty-gui status_line`.
+`CMD` below is `cargo test -j 8 -p boltty status_line`.
 
 | Scenario | On a prompt, in order |
 |---|---|
-| `turn` | 1. Text `I'll find where the status line counts the tabs.`<br>2. Tool `t1`, kind `search`, title `status-count`, `in_progress`; then `completed` with output listing 3 files.<br>3. Tool `t2`, kind `read`, title `crates/boltty-gui/src/main_window/status.rs`, location that file; then `completed`, output `lines 1 to 140`.<br>4. Edit `t3`, title `main_window/status.rs`, path `{cwd}/crates/boltty-gui/src/main_window/status.rs`, status `pending`, diff +6 −1 (the mockup's, adding `    let waiting = self.panes_needing_you(cx);`).<br>5. A permission for `t3` (title `Edit main_window/status.rs`, kind `edit`), options `allow_once` "Accept", `allow_always` "Always accept edits", `reject_once` "Reject". It waits for the answer.<br>6. `t3` goes `completed` if allowed, `failed` if rejected or cancelled.<br>7. `end_turn`. |
+| `turn` | 1. Text `I'll find where the status line counts the tabs.`<br>2. Tool `t1`, kind `search`, title `status-count`, `in_progress`; then `completed` with output listing 3 files.<br>3. Tool `t2`, kind `read`, title `crates/boltty/src/main_window/status.rs`, location that file; then `completed`, output `lines 1 to 140`.<br>4. Edit `t3`, title `main_window/status.rs`, path `{cwd}/crates/boltty/src/main_window/status.rs`, status `pending`, diff +6 −1 (the mockup's, adding `    let waiting = self.panes_needing_you(cx);`).<br>5. A permission for `t3` (title `Edit main_window/status.rs`, kind `edit`), options `allow_once` "Accept", `allow_always` "Always accept edits", `reject_once` "Reject". It waits for the answer.<br>6. `t3` goes `completed` if allowed, `failed` if rejected or cancelled.<br>7. `end_turn`. |
 | `ask-run` | 1. Text `I'll run the new test.`<br>2. Tool `r1`, kind `execute`, title CMD, `pending`, rawInput `{"command": CMD}`.<br>3. A permission for `r1`, options `allow_once` "Allow once", `allow_always` "Always allow cargo test", `reject_once` "Deny". It waits for the answer.<br>4. If allowed: `in_progress`, then after 200 ms `completed` with cargo's output, holding `counts_panes_that_need_you ... ok`. Otherwise `failed`.<br>5. `end_turn`. |
 | `ask-scope` | Tool `r1` with CMD and its permission (as `ask-run`), then tool `r2` with `cargo test; rm -rf ~` and its permission. Each waits for its answer. For B5: Always allow on the first must not answer the second. |
 | `slow` | 1. Tool `s0`, kind `execute`, title `make check`, and a permission for it (options as `ask-run`), left open.<br>2. 200 text chunks `chunk 1 ` … `chunk 200 `, 20 ms apart.<br>3. It waits for the permission's answer, then `end_turn`. |
@@ -109,7 +109,7 @@ JSON lines, appended, flushed per line. Every line has `t`, the Unix time in sec
 
 ## Window gates
 
-`agent_kit.AgentWindow(app, scenario=..., fault=..., post_ai=...)` starts boltty-gui (absolute path) in the side-tabs
+`agent_kit.AgentWindow(app, scenario=..., fault=..., post_ai=...)` starts boltty (absolute path) in the side-tabs
 harness, with a scratch folder, `FAKE_ACP_LOG` set, and two agent tools:
 
 - `Fake ACP`, with `acp_command` (Blocks);

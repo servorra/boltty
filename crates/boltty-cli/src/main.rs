@@ -3,7 +3,7 @@
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
 use boltty_cli::{agent_cli, colours, history_cli, hook, logo, mcp, server_command, tui};
-use boltty_client::{faults::Faults, programs};
+use boltty_client::faults::Faults;
 use boltty_state::config::{self, Config, StartupOverrides};
 
 const USAGE: &str = "usage: boltty-cli COMMAND
@@ -22,7 +22,6 @@ const USAGE: &str = "usage: boltty-cli COMMAND
   --version: the version and commit of this build";
 
 fn main() -> ExitCode {
-    programs::separate();
     // The logo comes first and takes its arguments as they are: `--then` passes a program's command line on, which
     // need not be UTF-8.
     let os_args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -106,7 +105,15 @@ fn options(args: &[String]) -> ExitCode {
         Ok(socket) => socket,
         Err(error) => return failed(&error.to_string()),
     };
-    mcp::serve(&socket).map_or_else(|message| failed(&message), |()| ExitCode::SUCCESS)
+    match mcp::serve(&socket) {
+        Ok(()) => ExitCode::SUCCESS,
+        // The server's own refusal, with the same words and status as the local one above.
+        Err(message) if message == boltty_core::POST_AI_REASON => {
+            eprintln!("{message}");
+            ExitCode::from(2)
+        }
+        Err(message) => failed(&message),
+    }
 }
 
 fn unknown(argument: &str) -> ExitCode {

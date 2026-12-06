@@ -16,6 +16,8 @@ Licensed under Apache-2.0 (LICENSE-APACHE). Upstream's CHANGELOG.md is kept as i
 - `src/tty/unix.rs`: `ShellUser::from_env` allows `clippy::question_mark`; the suggested `?` would move the passwd
   entry that the later fields still read. Behaviour is unchanged.
 - `FORK.md`: record these local modifications and retain the fork notice.
+- `Cargo.toml`: removed the `resolver` key. A workspace member's is ignored (the workspace sets it), and Cargo
+  warned about it on every build.
 
 - `src/grid/mod.rs`: added non-serialized history-eviction and anchor-revision counters.
   History growth/eviction, history clearing and limit reduction update the eviction count;

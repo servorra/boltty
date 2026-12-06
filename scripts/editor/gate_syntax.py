@@ -146,11 +146,11 @@ def s1(env):
             "bash",
             "-c",
             (
-                'flock "$1" cargo build -q --offline --locked -j 8 -p boltty --bin boltty '
-                "&& exec python3 scripts/gate-q3-syntax.py --fault edit"
+                "if [[ -z ${BOLTTY_BIN:-} ]]; then "
+                "scripts/build-programs.sh --faults -q --release --offline --locked || exit 1; "
+                'export BOLTTY_BIN="${CARGO_TARGET_DIR:-$PWD/target}/release/boltty"; fi; '
+                "exec python3 scripts/gate-q3-syntax.py --fault edit"
             ),
-            "bash",
-            LOCK,
         ]
     else:
         command = ["scripts/gate-q3-syntax.sh"]

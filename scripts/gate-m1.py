@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""M1 acceptance on real processes and pixels; expectations live here."""
+"""M1 acceptance on real processes; expectations live here."""
 import base64
 import json
 import os
@@ -95,30 +95,12 @@ def output(client, tab, command, expected, deadline):
     require(result.get('total_bytes') == len(expected), 'raw total_bytes mismatch')
 
 
-def pixels(binary):
-    rendered = subprocess.run([str(binary), '--case', 'text'], capture_output=True,
-                              text=True, timeout=30, check=False)
-    require(rendered.returncode == 0, 'text renderer failed (adapter/render/readback): ' + rendered.stderr[-2000:])
-    samples = json.loads(rendered.stdout)
-    for name, expected in [('red', (255, 0, 0)), ('black', (0, 0, 0))]:
-        observed = samples.get(name)
-        require(isinstance(observed, list) and len(observed) == 4,
-                name + ': expected RGBA sample')
-        require(all(type(v) is int and 0 <= v <= 255 for v in observed),
-                name + ': invalid RGBA channel')
-        require(observed[3] == 255, name + ': expected alpha 255 / observed ' + repr(observed[3]))
-        require(all(abs(observed[i] - expected[i]) <= 8 for i in range(3)),
-                name + ': expected RGB %r +/-8 / observed %r' % (expected, observed[:3]))
-
-
 def gate():
     fault = os.environ.get('BOLTTY_GATE_FAULT', '')
     require(fault in ('', 'exitcode'), 'unknown BOLTTY_GATE_FAULT: ' + fault)
     target = Path(os.environ.get('CARGO_TARGET_DIR') or Path(__file__).resolve().parents[1] / 'target').resolve()
-    app = target / 'debug' / 'boltty'
-    renderer = target / 'debug' / 'boltty-text-gate'
-    for binary in (app, renderer):
-        require(binary.is_file() and os.access(binary, os.X_OK), 'missing executable: ' + str(binary))
+    app = target / 'debug' / 'boltty-server'
+    require(app.is_file() and os.access(app, os.X_OK), 'missing executable: ' + str(app))
     with tempfile.TemporaryDirectory(prefix='boltty-m1-') as directory:
         root = Path(directory)
         os.chmod(root, 0o700)
@@ -131,7 +113,7 @@ def gate():
                                            stdout=log, stderr=log)
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
-                    require(process.poll() is None, 'headless app exited before readiness')
+                    require(process.poll() is None, 'headless server exited before readiness')
                     try:
                         candidate = Client(path, min(0.25, max(0.001, deadline - time.monotonic())))
                     except (FileNotFoundError, ConnectionRefusedError, socket.timeout):
@@ -187,9 +169,6 @@ def gate():
                     require(block.get('command_id') == command, 'OSC block belongs to wrong command')
                 print('2 OSC blocks PASS', flush=True)
 
-                pixels(renderer)
-                print('3 text pixels PASS', flush=True)
-
                 first, second = open_tab(client), open_tab(client)
                 require(first != second, 'tabs must have distinct IDs')
                 deadline = time.monotonic() + 10
@@ -202,7 +181,7 @@ def gate():
                 tabs = client.call("list_tabs", deadline=deadline)["tabs"]
                 ids = {entry['tab_id'] for entry in tabs}
                 require({first, second} <= ids, 'list_tabs must contain both independent tabs')
-                print('4 independent tabs PASS', flush=True)
+                print('3 independent tabs PASS', flush=True)
             finally:
                 if client is not None:
                     client.close()

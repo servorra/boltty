@@ -17,17 +17,17 @@
     "tool_update": {
      "id": "t1",
      "status": "completed",
-     "output": "crates/boltty-gui/src/main_window/status.rs\ncrates/boltty-gui/src/main_window/tabs.rs\ncrates/boltty-state/src/status.rs\n"
+     "output": "crates/boltty/src/main_window/status.rs\ncrates/boltty/src/main_window/tabs.rs\ncrates/boltty-state/src/status.rs\n"
     }
    },
    {
     "tool": {
      "id": "t2",
      "kind": "read",
-     "title": "crates/boltty-gui/src/main_window/status.rs",
+     "title": "crates/boltty/src/main_window/status.rs",
      "status": "in_progress",
      "locations": [
-      "{cwd}/crates/boltty-gui/src/main_window/status.rs"
+      "{cwd}/crates/boltty/src/main_window/status.rs"
      ]
     }
    },
@@ -42,7 +42,7 @@
     "diff": {
      "id": "t3",
      "title": "main_window/status.rs",
-     "path": "{cwd}/crates/boltty-gui/src/main_window/status.rs",
+     "path": "{cwd}/crates/boltty/src/main_window/status.rs",
      "old": [
       "    let tabs = self.tabs.len();",
       "    let count = format!(\"{tabs}\");",

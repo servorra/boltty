@@ -9,7 +9,7 @@ the switcher now. The line model and the pixel checks are scripts/side-tabs/tree
 
 Usage: gate_hierarchy_side.py [--app PATH] [--only H1,H2,...] [--fault NAME] [--keep]
 
-Windows (1600 x 800 logical): boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
+Windows (1600 x 800 logical): boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) in the
 side tabs harness (side_window.py), config {tab_style vertical, tab_groups project, tools_panel off, command_input
 classic, theme dark (light for the light window), restore_layout false, new_window_panes 1,
 animations false, cursor_blink off}. In ~/HIH the gate makes three git repositories: boltty (branch gpui-g3), lotus
@@ -110,7 +110,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                       both tabs' side-tab-rows are drawn.
 
 Prints one "PASS Hn name" or "FAIL Hn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(BOLTTY_CONTROL_FAULT, a boltty-gui built with control-faults); each must make its check fail:
+(BOLTTY_CONTROL_FAULT, a boltty built with control-faults); each must make its check fail:
   folded-project-hidden H1   header-switches-project H2   refold-on-switch H3   folded-hides-waiting H4
   pane-row-click-dead H5     pane-rows-single H6          filter-current-project H7   numbers-skip-folded H8
   l-in-terminal H9           picker-no-write H10          switcher-in-list-order H11  switch-before-release H11
@@ -150,7 +150,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = set(arg("--only", "").split(",")) - {""}

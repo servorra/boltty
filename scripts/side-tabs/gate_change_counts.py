@@ -3,7 +3,7 @@
 
 Usage: gate_change_counts.py [--app PATH] [--only D1,D2,...] [--fault NAME] [--keep]
 
-Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
+Windows: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) in the
 side tabs harness (side_window.py) at scale 1, 1800 logical px wide, side tabs grouped per project, tools panel on,
 BOLTTY_CHANGES_LOG set. The fixtures are git repositories under ~/HIH, made by the gate with no user or system git
 configuration; the gate's own git commands run with hooks and fsmonitor off.
@@ -133,7 +133,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = set((arg("--only") or "").split(",")) - {""}

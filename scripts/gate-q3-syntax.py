@@ -108,9 +108,9 @@ Expected results, fixed before the work:
      e. Ctrl+S: the file on disk equals the fixture with exactly those edits (computed here in Python).
      f. with the caret parked at line 1 column 1, the colour of every judged cell equals that of a brand-new
         editor pane opened on the saved file (a fresh full parse is the reference for the incremental one).
-  I1 0 frames (BOLTTY_FRAME_TRACE "phases" lines, boltty-gui's "frame" lines) in 3 s of quiet that start at least
+  I1 0 frames (BOLTTY_FRAME_TRACE "phases" lines, boltty's "frame" lines) in 3 s of quiet that start at least
      1 s after the last key of step d (the design's "0 idle frames"; cursor blink off). Until 2026-11-29 the window
-     was fixed at 1-4 s after the last key, which the checks between often outlast on boltty-gui.
+     was fixed at 1-4 s after the last key, which the checks between often outlast on boltty.
   P1 keystroke cost: 40 keys typed at 150 ms intervals at the end of line 40 of a 72 KB Rust file (studio.rs as of
      commit 3bfb857, blob 1f6734ca) and of the same bytes saved as .txt: the median of the frame trace's key-to-present latency is
      at most 5 ms higher for .rs (under a third of a 60 Hz frame; the design notes measured 0.43 ms re-parse plus
@@ -374,9 +374,9 @@ def shot(win, name):
 
 
 def frames(win):
-    """Wall-clock times of drawn frames: today's window writes one "phases,TIME,..." line per frame, boltty-gui one
+    """Wall-clock times of drawn frames: today's window writes one "phases,TIME,..." line per frame, boltty one
     "frame,0,TIME" line (its trace's event lines), read as gate-t2-terminal.py's frames() reads them. Reading only
-    "phases," lines left I1 with no frames to count on boltty-gui, so its idle fault could not fail (2026-11-29)."""
+    "phases," lines left I1 with no frames to count on boltty, so its idle fault could not fail (2026-11-29)."""
     f = win.w / 'frames.csv'
     lines = f.read_text().splitlines() if f.exists() else []
     clock = next((int(l.split(',')[1]) for l in lines if l.startswith('clock,')), 0)
@@ -428,7 +428,7 @@ def geometry(im):
     """Cell grid from the marker blocks (line 1 cols 7-8, line 3 cols 27-28; the two blocks of a pair may be drawn
     apart or as one rectangle). Returns (x0, y0, cw, ch), the pixel box of line 1 column 1, or None.
 
-    Sizes are compared within 1 px: with a fractional cell (boltty-gui's JetBrains Mono at 9.6 px) the two cells of a
+    Sizes are compared within 1 px: with a fractional cell (boltty's JetBrains Mono at 9.6 px) the two cells of a
     pair draw 9 and 8 px wide with a seam between them, and the pairs on lines 1 and 3 fall on different pixel
     phases. This only finds the grid; every judged colour below is unchanged."""
     rects = solid_blocks(im)
@@ -681,7 +681,7 @@ def edit_story(win, palette):
             check_tokens(im, geo, f'edit-d (mockup line {ln} now at {ln + 1})', model, {ln + 1: RUST[ln]},
                          palette, 'stone-dark')
     # I1: nothing redraws once nothing changes. The quiet window is 3 s from at least 1 s after the last key: the
-    # checks above take seconds on boltty-gui, so a window fixed at 1-4 s after the last key was often already over
+    # checks above take seconds on boltty, so a window fixed at 1-4 s after the last key was often already over
     # here, and the idle fault's key (planted relative to it) fell outside it and could never fail I1 (2026-11-29).
     quiet = max(time.time(), last_key + 1)
     if FAULT == 'idle':

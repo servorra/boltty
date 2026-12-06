@@ -4,7 +4,7 @@ Marc's Y135 A for the shell after exit).
 
 Usage: gate_close_unsaved.py [--app PATH] [--only U1,U2,...] [--fault NAME] [--keep]
 
-Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
+Windows: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) in the
 side tabs harness (side_window.py) at scale 1, 2000 x 1000, tools panel on, one fresh window per check. ~/HIH/edit.txt
 holds "alpha\\nbeta\\n"; it is opened from the Files tree beside the only terminal and "kept-me-7391 " is typed at the
 start of line 1, so its tab is unsaved and the disk unchanged. The shell's `exit` and Ctrl+D reach it through the
@@ -109,7 +109,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = set((arg("--only") or "").split(",")) - {""}

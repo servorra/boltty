@@ -1,68 +1,107 @@
 # Maintainer: Marc Mironescu
-pkgname=boltty
-pkgver=2.1.0dev.4
+pkgbase=boltty
+pkgname=('boltty' 'boltty-cli' 'boltty-server')
+pkgver=2.1.0dev.5
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
 url='https://github.com/servorra/boltty'
-# Boltty is MIT OR Apache-2.0. Its bundled fonts are OFL-1.1 and, for DejaVu, Bitstream-Vera. The Nerd Fonts
-# symbols are MIT, with glyph sets under CC-BY-4.0, Apache-2.0, OFL-1.1, MIT and the Unlicense (see NOTICE).
+# Boltty is MIT OR Apache-2.0. The window's bundled fonts are OFL-1.1 and, for DejaVu, Bitstream-Vera. The Nerd
+# Fonts symbols are MIT, with glyph sets under CC-BY-4.0, Apache-2.0, OFL-1.1, MIT and the Unlicense (see NOTICE).
 license=('MIT OR Apache-2.0' 'OFL-1.1' 'Bitstream-Vera' 'MIT' 'Apache-2.0' 'CC-BY-4.0' 'Unlicense')
-# The windows open libxkbcommon, Vulkan or EGL, and Wayland or X11 at run time.
-depends=('glibc' 'libgcc' 'sqlite' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader' 'wayland'
-         'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11' 'hunspell-en_us')
-makedepends=('cargo')
-optdepends=('libx11: X11 sessions'
-            'libxcursor: mouse cursors on X11'
-            'libglvnd: EGL when Vulkan is not available')
+# What building the three programs needs; each package names what its own program needs to run.
+makedepends=('cargo' 'sqlite' 'libxkbcommon' 'wayland'
+             'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11')
 # Release builds carry no debug information, so there is nothing for a split debug package. makepkg's LTO
 # turns the C code the crates build (tree-sitter, wayland glue) into GCC bitcode Rust's linker cannot read.
 options=('!debug' '!lto')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
-    cd "$pkgname-$pkgver"
+    cd "$pkgbase-$pkgver"
     export RUSTUP_TOOLCHAIN=stable
     cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
 }
 
 build() {
-    cd "$pkgname-$pkgver"
+    cd "$pkgbase-$pkgver"
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR=target
-    cargo build --frozen --release -j 8 -p boltty --bin boltty -p boltty-gui --bin boltty-gui
+    # The server and the commands are built in a run of their own: built with the window they would link its
+    # graphics libraries.
+    cargo build --frozen --release -j 8 -p boltty --bin boltty
+    cargo build --frozen --release -j 8 -p boltty-cli --bin boltty-cli -p boltty-server --bin boltty-server
 }
 
 check() {
-    cd "$pkgname-$pkgver"
-    target/release/boltty --help > /dev/null
+    cd "$pkgbase-$pkgver"
+    for program in boltty boltty-cli boltty-server; do
+        "target/release/$program" --help > /dev/null
+    done
 }
 
-package() {
-    cd "$pkgname-$pkgver"
-    install -Dm755 target/release/boltty "$pkgdir/usr/bin/boltty"
-    install -Dm755 target/release/boltty-gui "$pkgdir/usr/bin/boltty-gui"
-    # The window's old name stays a link for a while, so hooks and launchers that name it keep working.
-    ln -s boltty-gui "$pkgdir/usr/bin/boltty-gpui"
-    # The launcher opens the gpui-ce window.
-    install -Dm644 packaging/linux/boltty.desktop "$pkgdir/usr/share/applications/boltty.desktop"
-    sed -i 's/^Exec=boltty$/Exec=boltty-gui/' "$pkgdir/usr/share/applications/boltty.desktop"
-    install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml \
-        "$pkgdir/usr/share/metainfo/com.servorra.Boltty.metainfo.xml"
-    # The icon cache is refreshed by pacman's own gtk-update-icon-cache hook, so no install script is needed.
-    (cd assets/icons/hicolor && find . -type f -exec install -Dm644 {} "$pkgdir/usr/share/icons/hicolor/{}" \;)
-    install -Dm644 packaging/linux/boltty.1 "$pkgdir/usr/share/man/man1/boltty.1"
-    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE NOTICE \
-        assets/fonts/OFL-Geist.txt assets/fonts/OFL-JetBrainsMono.txt assets/fonts/OFL-Inter.txt \
-        assets/fonts/OFL-FiraCode.txt assets/fonts/OFL-CascadiaCode.txt assets/fonts/OFL-Monaspace.txt \
-        assets/fonts/OFL-MapleMono.txt assets/fonts/OFL-IBMPlexMono.txt assets/fonts/OFL-Iosevka.txt \
-        assets/fonts/LICENSE-DejaVu.txt assets/fonts/LICENSE-NerdFonts.txt assets/themes/upstream/LICENSE-Catppuccin
-    # The forked terminal crates keep their own licence files (NOTICE), under names that say whose they are.
+# What every program carries: the project's licences, the forked terminal crates' own, and those of the built-in
+# themes and terminal colour schemes (NOTICE).
+_licences() {
     local licences="$pkgdir/usr/share/licenses/$pkgname"
+    install -Dm644 -t "$licences" LICENSE-MIT LICENSE-APACHE NOTICE assets/themes/upstream/LICENSE-Catppuccin
+    # The forked crates' files get names that say whose they are.
     install -Dm644 crates/boltty-vt/LICENSE-APACHE "$licences/LICENSE-APACHE-boltty-vt"
     install -Dm644 crates/boltty-vte/LICENSE-APACHE "$licences/LICENSE-APACHE-boltty-vte"
     install -Dm644 crates/boltty-vte/LICENSE-MIT "$licences/LICENSE-MIT-boltty-vte"
-    # Where each built-in terminal colour scheme comes from and under which licence (NOTICE).
     install -Dm644 assets/terminal-schemes/SOURCES.md "$licences/SOURCES-terminal-schemes.md"
+}
+
+package_boltty() {
+    pkgdesc='GPU-rendered terminal for coding agents'
+    # The window opens libxkbcommon, Vulkan or EGL, and Wayland or X11 at run time.
+    depends=('glibc' 'libgcc' 'sqlite' 'hicolor-icon-theme' 'libxkbcommon' 'vulkan-icd-loader' 'wayland'
+             'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon-x11' 'hunspell-en_us'
+             "boltty-cli=$pkgver-$pkgrel" "boltty-server=$pkgver-$pkgrel")
+    optdepends=('libx11: X11 sessions'
+                'libxcursor: mouse cursors on X11'
+                'libglvnd: EGL when Vulkan is not available')
+    install=boltty.install
+    cd "$pkgbase-$pkgver"
+    local out=target/release
+    install -Dm755 "$out/boltty" "$pkgdir/usr/bin/boltty"
+    install -Dm644 packaging/linux/boltty.desktop "$pkgdir/usr/share/applications/boltty.desktop"
+    install -Dm644 packaging/linux/com.servorra.Boltty.metainfo.xml \
+        "$pkgdir/usr/share/metainfo/com.servorra.Boltty.metainfo.xml"
+    # The icon cache is refreshed by pacman's own gtk-update-icon-cache hook.
+    (cd assets/icons/hicolor && find . -type f -exec install -Dm644 {} "$pkgdir/usr/share/icons/hicolor/{}" \;)
+    install -Dm644 packaging/linux/boltty.1 "$pkgdir/usr/share/man/man1/boltty.1"
+    _licences
+    # The bundled fonts' own licences.
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" \
+        assets/fonts/OFL-Geist.txt assets/fonts/OFL-JetBrainsMono.txt assets/fonts/OFL-Inter.txt \
+        assets/fonts/OFL-FiraCode.txt assets/fonts/OFL-CascadiaCode.txt assets/fonts/OFL-Monaspace.txt \
+        assets/fonts/OFL-MapleMono.txt assets/fonts/OFL-IBMPlexMono.txt assets/fonts/OFL-Iosevka.txt \
+        assets/fonts/LICENSE-DejaVu.txt assets/fonts/LICENSE-NerdFonts.txt
+}
+
+package_boltty-cli() {
+    pkgdesc='Boltty commands: server control, history, agents, MCP, the terminal editor'
+    license=('MIT OR Apache-2.0' 'MIT')
+    depends=('glibc' 'libgcc' 'sqlite')
+    optdepends=('boltty-server: the session server these commands talk to')
+    cd "$pkgbase-$pkgver"
+    local out=target/release
+    install -Dm755 "$out/boltty-cli" "$pkgdir/usr/bin/boltty-cli"
+    install -Dm644 packaging/linux/boltty-cli.1 "$pkgdir/usr/share/man/man1/boltty-cli.1"
+    _licences
+}
+
+package_boltty-server() {
+    pkgdesc='Boltty session server: it owns the shells and agents that windows show'
+    license=('MIT OR Apache-2.0' 'MIT')
+    depends=('glibc' 'libgcc' 'sqlite')
+    cd "$pkgbase-$pkgver"
+    local out=target/release
+    install -Dm755 "$out/boltty-server" "$pkgdir/usr/bin/boltty-server"
+    # Shipped off: `systemctl --user enable --now boltty-server` turns it on.
+    install -Dm644 packaging/linux/boltty-server.service "$pkgdir/usr/lib/systemd/user/boltty-server.service"
+    install -Dm644 packaging/linux/boltty-server.1 "$pkgdir/usr/share/man/man1/boltty-server.1"
+    _licences
 }

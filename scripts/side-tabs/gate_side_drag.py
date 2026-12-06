@@ -178,7 +178,7 @@ def arg(name: str, default: str | None = None) -> str | None:
 APP = Path(
     arg(
         "--app",
-        os.environ.get("BOLTTY_GPUI_BIN", str(REPO / "target/release/boltty-gui")),
+        os.environ.get("BOLTTY_BIN", str(REPO / "target/release/boltty")),
     )
 ).resolve()
 FAULT = arg("--fault")

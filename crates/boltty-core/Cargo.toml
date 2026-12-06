@@ -26,7 +26,7 @@ base64 = "=0.23.1"
 
 # Linux links the system libsqlite3 (Fedora rule); other platforms bundle it.
 [features]
-# Planted faults for the gates (see boltty-gui's control_record.rs); release builds leave this off.
+# Planted faults for the gates (see the window's control_record.rs); release builds leave this off.
 control-faults = []
 
 [target.'cfg(target_os = "linux")'.dependencies]

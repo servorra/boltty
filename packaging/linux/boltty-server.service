@@ -1,0 +1,12 @@
+[Unit]
+Description=Boltty session server
+Documentation=man:boltty-server(1)
+
+[Service]
+ExecStart=/usr/bin/boltty-server
+Restart=on-failure
+# Stopping the unit ends the server alone: its panes end with it, and programs detached from their pane live on.
+KillMode=process
+
+[Install]
+WantedBy=default.target

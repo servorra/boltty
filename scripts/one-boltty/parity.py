@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""The command list of the one-boltty parity check (P1), and a recorder that runs it on the 2.0 programs.
+
+Usage: parity.py record --old-boltty PATH --old-gui PATH [--out FILE]
+
+2.1 has three programs (Y216 A): `boltty` (the window only), `boltty-cli` (every command) and `boltty-server`.
+Every command the 2.0 programs `boltty` and `boltty-gui` took is now `boltty-cli`'s.
+
+Each command runs in a scratch folder with nothing but HOME, the XDG folders, LANG, TERM and a PATH of one private
+folder holding only `true` in its environment (so what the machine has installed changes no answer, e.g. agent --list)
+(no DISPLAY, no WAYLAND_DISPLAY, no BOLTTY_SOCKET), stdin as listed, 10 s at most. What is recorded for each: the exit
+status, stdout and stderr after normalising: the scratch folder's path becomes <WORK>, and the 2.0 program's name
+where it names the program (`boltty` or `boltty-gui` followed by a space or a colon, not inside a path) becomes
+`boltty-cli`, since 2.1's usage and error texts name `boltty-cli`. The recording is the expected value of P1 for
+`boltty-cli`: gate_one_boltty.py runs the same list with it and compares, except for the commands in EXCEPTIONS,
+whose 2.1 results are fixed there instead.
+
+The 2.0 programs recorded: the v2.0.2 package's /usr/bin/boltty and /usr/bin/boltty-gui. v2.0.2 to v2.0.3 changed
+nothing under crates/, so they are the last 2.0 behaviour.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RECORDING = HERE / "parity-2.0.json"
+SECONDS = 10
+
+# id: (which 2.0 program ran it, its arguments, stdin). "<WORK>" in an argument is the scratch folder.
+COMMANDS: dict[str, tuple[str, list[str], str]] = {
+    "history": ("boltty", ["history"], ""),
+    "history-path": ("boltty", ["history", "path"], ""),
+    "history-list": ("boltty", ["history", "list"], ""),
+    "history-search": ("boltty", ["history", "search", "nothing-here"], ""),
+    "history-bogus": ("boltty", ["history", "bogus"], ""),
+    "agent": ("boltty", ["agent"], ""),
+    "agent-list": ("boltty", ["agent", "--list"], ""),
+    "terminal-colors": ("boltty", ["terminal-colors"], ""),
+    "terminal-colors-missing": (
+        "boltty",
+        ["terminal-colors", "import", "<WORK>/none.palette"],
+        "",
+    ),
+    "import-colors": ("boltty", ["import-colors"], ""),
+    "import-colors-missing": ("boltty", ["import-colors", "<WORK>/none.conf"], ""),
+    "mcp-post-ai": ("boltty", ["mcp", "--post-ai"], ""),
+    "edit": ("boltty", ["edit"], ""),
+    "server-status": ("gui", ["server", "status", "--socket", "<WORK>/none.sock"], ""),
+    "server-stop": ("gui", ["server", "stop", "--socket", "<WORK>/none.sock"], ""),
+    "server-usage": ("gui", ["server"], ""),
+    "hook-ask": ("gui", ["hook", "ask", "--pane", "x", "--text", "q"], ""),
+    "size": ("gui", ["--size", "10x10"], ""),
+    "logo": ("gui", ["+logo", "--then", "true"], ""),
+    "print-defaults": ("gui", ["--print-defaults"], ""),
+}
+
+# The 2.1 program that takes a command, where it is not boltty-cli: only the window takes --size.
+NEW_PROGRAM = {"size": "boltty"}
+
+# Commands whose 2.1 result is fixed here rather than recorded (the contract's written list): id -> (program,
+# arguments, the exit status, a regular expression stdout must match in full, one stderr must match in full).
+EXCEPTIONS: dict[str, tuple[str, list[str], int, str, str]] = {
+    "cli-version": ("boltty-cli", ["--version"], 0, r"boltty-cli \S+\n", ""),
+    "cli-version-short": ("boltty-cli", ["-V"], 0, r"boltty-cli \S+\n", ""),
+    "cli-unknown": (
+        "boltty-cli",
+        ["--bogus"],
+        2,
+        "",
+        r"boltty-cli: unknown argument: --bogus\n",
+    ),
+    "cli-none": ("boltty-cli", [], 2, "", r"(?s).+"),
+    "cli-attach": (
+        "boltty-cli",
+        ["attach", "host"],
+        1,
+        "",
+        r"boltty-cli: attaching is not in this version\n",
+    ),
+    "cli-connect": (
+        "boltty-cli",
+        ["connect", "host"],
+        1,
+        "",
+        r"boltty-cli: attaching is not in this version\n",
+    ),
+    "window-version": ("boltty", ["--version"], 0, r"boltty \S+\n", ""),
+    "window-unknown": (
+        "boltty",
+        ["--bogus"],
+        2,
+        "",
+        r"boltty: unknown argument: --bogus\nCommands are in boltty-cli \(boltty-cli --help\)\.\n",
+    ),
+    "window-server": (
+        "boltty",
+        ["--server"],
+        2,
+        "",
+        r"boltty: unknown argument: --server\nCommands are in boltty-cli \(boltty-cli --help\)\.\n",
+    ),
+    "window-command": (
+        "boltty",
+        ["history"],
+        2,
+        "",
+        r"boltty: unknown argument: history\nCommands are in boltty-cli \(boltty-cli --help\)\.\n",
+    ),
+    "server-version": ("boltty-server", ["--version"], 0, r"boltty-server \S+\n", ""),
+    "server-command": (
+        "boltty-server",
+        ["history"],
+        2,
+        "",
+        r"boltty-server: unknown argument: history\n",
+    ),
+}
+# boltty-cli --help names each of these (checked by gate_one_boltty.py).
+HELP_WORDS = (
+    "--socket",
+    "--config",
+    "--post-ai",
+    "--version",
+    "history",
+    "agent",
+    "terminal-colors",
+    "import-colors",
+    "edit",
+    "mcp",
+    "hook ask",
+    "server stop",
+    "server restart",
+    "server status",
+    "+logo",
+    "--print-defaults",
+)
+
+
+def scratch_env(work: Path) -> dict[str, str]:
+    for name in ("home", "config", "data", "state", "cache", "runtime", "bin"):
+        (work / name).mkdir(parents=True, exist_ok=True)
+    os.chmod(work / "runtime", 0o700)
+    (work / "bin/true").symlink_to(shutil.which("true") or "/usr/bin/true")
+    return {
+        "HOME": str(work / "home"),
+        "XDG_CONFIG_HOME": str(work / "config"),
+        "XDG_DATA_HOME": str(work / "data"),
+        "XDG_STATE_HOME": str(work / "state"),
+        "XDG_CACHE_HOME": str(work / "cache"),
+        "XDG_RUNTIME_DIR": str(work / "runtime"),
+        "PATH": str(work / "bin"),
+        "LANG": "C.UTF-8",
+        "TERM": "dumb",
+    }
+
+
+def normalise(text: str, work: Path, rename_to: str | None) -> str:
+    """The scratch path as <WORK>; with rename_to, the 2.0 program's name (boltty or boltty-gui followed by a space
+    or a colon, not inside a path) as the 2.1 program that now takes the command."""
+    text = text.replace(str(work), "<WORK>")
+    if rename_to:
+        text = re.sub(r"(?<![\w/.-])boltty(?:-gui)?(?=[ :])", rename_to, text)
+    return text
+
+
+def run_one(
+    binary: Path,
+    argv: list[str],
+    stdin: str,
+    rename_to: str | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> dict:
+    """Runs one command in a fresh scratch folder; returns {"exit", "stdout", "stderr"}, normalised."""
+    work = Path(tempfile.mkdtemp(prefix="boltty-parity-"))
+    try:
+        env = {**scratch_env(work), **(extra_env or {})}
+        args = [a.replace("<WORK>", str(work)) for a in argv]
+        try:
+            done = subprocess.run(
+                [str(binary), *args],
+                input=stdin,
+                env=env,
+                cwd=work / "home",
+                capture_output=True,
+                text=True,
+                timeout=SECONDS,
+                check=False,
+            )
+            code, out, err = done.returncode, done.stdout, done.stderr
+        except subprocess.TimeoutExpired as late:
+            code = "timeout"
+            out = (
+                (late.stdout or b"").decode()
+                if isinstance(late.stdout, bytes)
+                else (late.stdout or "")
+            )
+            err = (
+                (late.stderr or b"").decode()
+                if isinstance(late.stderr, bytes)
+                else (late.stderr or "")
+            )
+        return {
+            "exit": code,
+            "stdout": normalise(out, work, rename_to),
+            "stderr": normalise(err, work, rename_to),
+        }
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def record(old_boltty: Path, old_gui: Path, out: Path) -> None:
+    results = {}
+    for ident, (which, argv, stdin) in COMMANDS.items():
+        binary = old_boltty if which == "boltty" else old_gui
+        program = NEW_PROGRAM.get(ident, "boltty-cli")
+        results[ident] = {
+            "program": program,
+            "argv": argv,
+            "stdin": stdin,
+            **run_one(binary, argv, stdin, program),
+        }
+    data = {
+        "recorded_from": {"boltty": old_boltty.name, "boltty-gui": old_gui.name},
+        "commands": results,
+    }
+    out.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Record the P1 parity list on the 2.0 programs."
+    )
+    sub = parser.add_subparsers(dest="what", required=True)
+    rec = sub.add_parser("record")
+    rec.add_argument("--old-boltty", type=Path, required=True)
+    rec.add_argument("--old-gui", type=Path, required=True)
+    rec.add_argument("--out", type=Path, default=RECORDING)
+    args = parser.parse_args()
+    record(args.old_boltty.resolve(), args.old_gui.resolve(), args.out)
+    print(f"recorded {len(COMMANDS)} commands into {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

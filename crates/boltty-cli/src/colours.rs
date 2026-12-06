@@ -1,11 +1,11 @@
-//! `boltty import-colors` and `boltty terminal-colors`: another terminal's colour file as Boltty's terminal colours.
+//! `boltty-cli import-colors` and `boltty-cli terminal-colors`: another terminal's colour file as Boltty's terminal colours.
 
 use std::path::{Path, PathBuf};
 
-/// `boltty import-colors [--config PATH] FILE`: another terminal's colour file becomes terminal_colors
+/// `boltty-cli import-colors [--config PATH] FILE`: another terminal's colour file becomes terminal_colors
 /// in the config file; a running window picks it up as it does hand edits. Returns the exit status.
 pub fn import_colors(args: &[String]) -> i32 {
-    const USAGE: &str = "boltty import-colors [--config PATH] FILE: use another terminal's colours (iTerm2, Windows Terminal, Alacritty, Kitty, Ghostty, WezTerm, Konsole, Xresources, Ptyxis)";
+    const USAGE: &str = "boltty-cli import-colors [--config PATH] FILE: use another terminal's colours (iTerm2, Windows Terminal, Alacritty, Kitty, Ghostty, WezTerm, Konsole, Xresources, Ptyxis)";
     let (config, file) = match args {
         [flag, path, file] if flag == "--config" => (Some(PathBuf::from(path)), file),
         [file] if !file.starts_with('-') => (None, file),
@@ -15,7 +15,7 @@ pub fn import_colors(args: &[String]) -> i32 {
         }
     };
     let Some(config) = config.or_else(crate::platform::settings_path) else {
-        eprintln!("boltty import-colors: no config file path (set HOME or pass --config)");
+        eprintln!("boltty-cli import-colors: no config file path (set HOME or pass --config)");
         return 1;
     };
     let source = Path::new(file);
@@ -40,13 +40,13 @@ pub fn import_colors(args: &[String]) -> i32 {
             0
         }
         Err(error) => {
-            eprintln!("boltty import-colors: {error}");
+            eprintln!("boltty-cli import-colors: {error}");
             1
         }
     }
 }
 
-/// `boltty terminal-colors import FILE.palette`: print a Ptyxis palette's colours as config JSON. Returns the exit
+/// `boltty-cli terminal-colors import FILE.palette`: print a Ptyxis palette's colours as config JSON. Returns the exit
 /// status.
 pub fn terminal_colors(args: &[String]) -> i32 {
     match args {
@@ -62,13 +62,13 @@ pub fn terminal_colors(args: &[String]) -> i32 {
                 0
             }
             Err(error) => {
-                eprintln!("boltty terminal-colors: {path}: {error}");
+                eprintln!("boltty-cli terminal-colors: {path}: {error}");
                 1
             }
         },
         _ => {
             eprintln!(
-                "boltty terminal-colors import FILE.palette: print a Ptyxis palette's [Dark] colours as \"terminal_colors\" JSON"
+                "boltty-cli terminal-colors import FILE.palette: print a Ptyxis palette's [Dark] colours as \"terminal_colors\" JSON"
             );
             2
         }

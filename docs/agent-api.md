@@ -2,7 +2,7 @@
 
 Use UTF-8 JSON lines over Boltty's private Unix socket, normally
 `$XDG_RUNTIME_DIR/boltty/server.sock` (existing private `/run/user/<uid>` fallback).
-`boltty --server --socket PATH` selects another private socket. Send one JSON
+`boltty-server --socket PATH` selects another private socket. Send one JSON
 object plus newline per request. Versions 1–4 share the `id`, `ok`, `result`/`error`
 envelope. Requests are at most 1 MiB. Agent IDs are unique nonempty strings of at
 most 256 bytes; authenticated owner IDs increase as canonical decimal u64 values.
@@ -155,12 +155,12 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.1.0-dev.4","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.1.0-dev.5","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
 In the v3 hello result, `build.executable` is the device and inode of the server's
-running executable (null if unreadable); a window running a different file warns
+running executable (null if unreadable); a window whose installed boltty-server is a different file warns
 that its server is another build. `row_delta: true` says the server accepts
 known_rows/known_cols on snapshot. `pane_changes: true` says it accepts `tab_id` on
 window_changes, and `pane_finished: true` that such a wait reports the tab's finished shell. `status: true`,
@@ -258,7 +258,7 @@ Request: `{"v":3,"id":"1","op":"server_stop"}` Response: `{"id":"1","ok":false,"
 | --- | --- |
 | workspace_get / workspace_set | Layout, focus, active group and revision; stale update revisions conflict |
 | workspace_wait | `after` (a workspace revision) and optional timeout_ms 0–30,000 (default 30,000); returns the workspace, as workspace_get, once its revision differs from `after` (another owner switched, opened or closed a tab), or as it is when the timeout ends. Windows wait on a connection of their own |
-| server_stop | No arguments. Answers `{"stopping": true, "server_pid": PID, "panes": N}` and then stops the server as SIGTERM does: every pane (shell or agent) ends at once and the socket goes. While it stops, workspace_get and workspace_wait answer `server_stopping`. The reply comes before the stop, so it is not a long wait; `boltty-gui server stop` watches the socket and the process itself. A server's hello says `"server_stop": true` when it takes the operation |
+| server_stop | No arguments. Answers `{"stopping": true, "server_pid": PID, "panes": N}` and then stops the server as SIGTERM does: every pane (shell or agent) ends at once and the socket goes. While it stops, workspace_get and workspace_wait answer `server_stopping`. The reply comes before the stop, so it is not a long wait; `boltty-cli server stop` watches the socket and the process itself. A server's hello says `"server_stop": true` when it takes the operation |
 | status | `tab_ids` (at most 1,024); one look for a window's status tick: `look` (look_state), `agent_look`, `workspace_revision` and `panes`, by tab id, each `{info, input, allow_agent}` (its terminal_info, input_state and agent access) or `{error}` for a tab that is gone; an `info` the terminal cannot give is `{error}` too |
 | tab_rename | `tab_id` (any pane of the tab) and `name` (a string, or null); names the window tab that holds the pane, or clears its name; returns `{"name": saved or null}`. See below for what is kept of a name |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |
@@ -352,7 +352,7 @@ Request: `{"v":4,"id":"1","op":"post_ai","enabled":true}` Response: `{"id":"1","
 | revoke_all | Revoke current agent grants, cancel waits and latch agent tab creation; returns revoked count and epoch |
 | resume_agents | Clear creation latch only; returns resumed:true; refused while AI features are off |
 | post_ai | Required boolean enabled; optional boolean force (default false); returns effective post_ai boolean |
-| ask | tab_id, text (1–500 characters, no control characters), options (1–4 names of lower-case letters, digits, `-` and `_`), timeout_ms 1–600,000. Shows the question on that pane and waits; returns `{"answer": OPTION}` for the option the person clicked, or `{"answer": null}` on timeout, AI features turned off, the pane closing or the server stopping. Only a program running in that pane may ask (the connection's process descends from the pane's); refused with AI features off. Nothing answers by itself. `boltty-gui hook ask` is its command-line form |
+| ask | tab_id, text (1–500 characters, no control characters), options (1–4 names of lower-case letters, digits, `-` and `_`), timeout_ms 1–600,000. Shows the question on that pane and waits; returns `{"answer": OPTION}` for the option the person clicked, or `{"answer": null}` on timeout, AI features turned off, the pane closing or the server stopping. Only a program running in that pane may ask (the connection's process descends from the pane's); refused with AI features off. Nothing answers by itself. `boltty-cli hook ask` is its command-line form |
 
 `post_ai` set means AI features are off. An authenticated owner setting `enabled:true` receives
 `{"post_ai":true}`. Turning AI features off revokes agent grants, cancels waits and disconnects agent sockets;
@@ -463,7 +463,7 @@ individual terminals. These APIs are not authentication for a separate OS user.
 
 ## Agent-only MCP
 
-Start `boltty mcp [--socket PATH]` as an MCP stdio server. It uses newline-delimited
+Start `boltty-cli mcp [--socket PATH]` as an MCP stdio server. It uses newline-delimited
 JSON-RPC, protocol 2024-11-05, initialize/ping/tools/list/tools/call and initialization
 notifications. Frames are bounded to 1 MiB. Initialize before listing/calling tools.
 Each tool opens a fresh agent connection; it never loads an owner capability.

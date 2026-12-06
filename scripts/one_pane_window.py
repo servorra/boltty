@@ -1,4 +1,4 @@
-"""The one-pane check of a new window (BOLTTY_BIN, such as boltty-gui), run by check-one-pane.sh: a private
+"""The one-pane check of a new window (BOLTTY_BIN, such as boltty), run by check-one-pane.sh: a private
 server, home and state; real X11 input; the window's own frame log.
 
   first frame   the window logs a drawn frame within 15 s of being started
@@ -12,7 +12,7 @@ server, home and state; real X11 input; the window's own frame log.
                 name) changes, so nothing on screen changes: 0 frames in the 3 s after the rename, and the window
                 reads the repository again within those 3 s (reads come at most every 2 s; with none, the check
                 cannot judge and fails as such). The planted fault redraw-unseen-change (BOLTTY_CONTROL_FAULT, a
-                boltty-gui built with control-faults) draws for any new outcome, so it gives at least 1 frame. The
+                boltty built with control-faults) draws for any new outcome, so it gives at least 1 frame. The
                 window reads its faults only while its control record is on, so this part names one
                 (BOLTTY_CONTROL_RECORD). The frame trace, control record, logs and settings live outside the
                 repository, so writing them changes no count.

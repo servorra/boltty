@@ -8,7 +8,7 @@ Usage: gate_config.py [--app PATH] [--only C1|C2] [--fault NAME] [--keep]
       defaults, every key changed in JSON, the same in the XML form written and loaded again, and the exact errors),
       each test in a process of its own, `cargo test --release -j 8` into the repository's target/ under the build
       lock. C1 passes when all four tests pass.
-  C2  a real window: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with
+  C2  a real window: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with
       control-faults) in the side tabs harness at scale 1, PATH ~/bin:/usr/bin:/bin, with ~/bin/rust-analyzer a
       stand-in (a shell script that writes a marker file if anything runs it) and no pyright-langserver anywhere on
       that PATH. Settings opens with Ctrl+, and its Editor page with a click on the section list's "Editor".
@@ -56,7 +56,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS

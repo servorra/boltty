@@ -39,7 +39,7 @@ Checks:
   A4 about-palette  light: Ctrl+Shift+P, "about" typed: the first palette-row (group palette-rows, top first) is
                     "About Boltty"; Return: the "about" landmark within 2 s.
   A5 content        dark: the landmark texts "about-name" "Boltty", "about-version" "Version V" and "about-licence"
-                    "MIT OR Apache-2.0", where V is the last word of `boltty-gui --version` of the binary under test,
+                    "MIT OR Apache-2.0", where V is the last word of `boltty --version` of the binary under test,
                     which must also be the workspace version in Cargo.toml.
   A6 logo           dark and big: the landmark "about-logo" is 64s x 64s, its centre within 1 px of the dialog's
                     centre across, and its pixels match the 64x64 PNG (128x128 at scale 2) over the theme's card.
@@ -70,7 +70,7 @@ Checks:
                     most 16s below it, and no other text landmark of the dialog starts between the two.
 
 Prints one "PASS An name" or "FAIL An name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gui built with control-faults, BOLTTY_CONTROL_FAULT), each failing its check:
+(a boltty built with control-faults, BOLTTY_CONTROL_FAULT), each failing its check:
   title-icon-missing A1 ("nothing drawn"), icon-from-master A1 ("nearer the full drawing": the master's full drawing
   shown at 16 px instead of the small-size drawing; drawn from a render of the master, since the 1024 px scalable
   file with its filters takes seconds to rasterise and would still be blank when the gate looks),
@@ -115,7 +115,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

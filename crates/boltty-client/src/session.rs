@@ -142,17 +142,22 @@ pub fn prepare_window_configured(socket: &Path, layout: Option<&Path>, config: O
     Ok(client)
 }
 
-/// A window attached to a session server that runs another executable (an older
-/// build kept alive by its shells) gets that server's fixes and bugs, not its own.
-/// Returns a status line for the window, or None when both run the same file.
+/// A window attached to a session server that runs another file than the installed `boltty-server` (an older
+/// build kept alive by its shells) gets that server's fixes and bugs, not the installed ones.
+/// Returns a status line for the window, or None when the server runs the installed file.
 pub fn server_build_notice(client: &Client) -> Option<String> {
     let hello = client.exchange(3, "hello", &json!({})).ok()?;
-    let ours = platform::executable_identity()?;
+    // The planted fault compares with this program's own file, which no server runs.
+    let ours = if crate::faults::Faults::from_environment().is("notice-own-file") {
+        platform::executable_identity()?
+    } else {
+        platform::file_identity(&crate::programs::server().ok()?)?
+    };
     let build = &hello["build"];
     if build["executable"].as_str() == Some(ours.as_str()) { return None; }
     let version = build["version"].as_str().map_or_else(|| "an older build".to_owned(), |v| format!("another v{v} build"));
     Some(format!(
-        "Session server is {version}. Restart it to update (boltty-gui server restart or the palette); that closes \
+        "Session server is {version}. Restart it to update (boltty-cli server restart or the palette); that closes \
          its shells."
     ))
 }

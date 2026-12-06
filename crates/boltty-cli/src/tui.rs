@@ -71,7 +71,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn open(args: &[String]) -> Result<Editor, String> {
-    let usage = "usage: boltty edit FILE[:LINE[:COL]] [--review FILE]";
+    let usage = "usage: boltty-cli edit FILE[:LINE[:COL]] [--review FILE]";
     let target = args.first().ok_or(usage)?;
     let review = match &args[1..] {
         [] => None,

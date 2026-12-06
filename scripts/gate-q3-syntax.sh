@@ -4,7 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+if [[ -z ${BOLTTY_BIN:-} ]]; then
+    scripts/build-programs.sh --faults -q --release --offline --locked
+    export BOLTTY_BIN=$CARGO_TARGET_DIR/release/boltty
+fi
 if [[ ${1:-} == --faults ]]; then
     caught=0
     for fault in table theme edit italic idle language oldmap; do

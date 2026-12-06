@@ -10,7 +10,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 mkdir -p "$CARGO_TARGET_DIR"
 export CARGO_TARGET_DIR=$(realpath "$CARGO_TARGET_DIR")
 flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" \
-    cargo build --offline --locked -j 8 -p boltty --bin boltty-theme-gate
+    cargo build --offline --locked -j 8 -p boltty-server --bin boltty-theme-gate
 status=0
 if [[ $mode != --storage-only ]]; then
     "$CARGO_TARGET_DIR/debug/boltty-theme-gate" --palettes | python3 scripts/gate-m12-theme-contrast.py || status=1

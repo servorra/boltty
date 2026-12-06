@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Menu gate: prints "PASS: menu" or fails. --faults plants five faults and passes only if all are caught.
-# With BOLTTY_BIN (boltty-gui built with the control-faults feature) it drives that window instead, and --faults
+# With BOLTTY_BIN (boltty built with the control-faults feature) it drives that window instead, and --faults
 # plants a sixth: the window drawing its menu over the pointer that opened it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
 export CARGO_TARGET_DIR
-# With BOLTTY_BIN the window under test is already built; today's boltty is not.
-[[ -n ${BOLTTY_BIN:-} ]] || flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+# With BOLTTY_BIN the window under test is already built.
+if [[ -z ${BOLTTY_BIN:-} ]]; then
+    scripts/build-programs.sh --faults -q --release --offline --locked
+    export BOLTTY_BIN=$CARGO_TARGET_DIR/release/boltty
+fi
 faults=(copy shift link reset postai)
 [[ -z ${BOLTTY_BIN:-} ]] || faults+=(over)
 if [[ ${1:-} == --faults ]]; then

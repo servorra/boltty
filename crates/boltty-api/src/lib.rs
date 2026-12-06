@@ -436,7 +436,7 @@ fn dispatch(
         return error(id, "unknown_operation", "Use an explicit protocol version");
     }
     if question {
-        // A program in a pane asks the person (boltty-gui hook ask); the request waits for a click or a timeout.
+        // A program in a pane asks the person (boltty-cli hook ask); the request waits for a click or a timeout.
         return match engine.ask_question(connection, request) {
             Ok(result) => json!({"id":id,"ok":true,"result":result}),
             Err(err) => error(id, &err.code, &err.message),

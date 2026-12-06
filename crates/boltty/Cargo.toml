@@ -4,24 +4,41 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+description = "Boltty's window, drawn with gpui-ce, a client of the session server"
+
+[[bin]]
+name = "boltty"
+path = "src/main.rs"
 
 [dependencies]
 libc = "=0.2.191"
-boltty-cli = { path = "../boltty-cli" }
 boltty-client = { path = "../boltty-client" }
-boltty-server = { path = "../boltty-server" }
-base64 = "=0.23.1"
-boltty-core = { path = "../boltty-core" }
 boltty-state = { path = "../boltty-state" }
-boltty-edit = { path = "../boltty-edit" }
-boltty-syntax = { path = "../boltty-syntax" }
-boltty-render = { path = "../boltty-render" }
 boltty-api = { path = "../boltty-api" }
-crossterm = "=0.28.1"
-ratatui = { version = "=0.29.0", default-features = false, features = ["crossterm"] }
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
-roxmltree = "=0.20.0"
+boltty-core = { path = "../boltty-core" }
+boltty-edit = { path = "../boltty-edit" }
+boltty-editor = { path = "../boltty-editor" }
+boltty-git = { path = "../boltty-git" }
+boltty-syntax = { path = "../boltty-syntax" }
+boltty-lsp = { path = "../boltty-lsp" }
+# Our copy of gpui-ce, pinned; never github.com (the copy exists so Boltty builds if upstream goes away).
+gpui = { package = "gpui-ce", git = "https://git.servorra.com/servorra/gpui-ce", rev = "b327731fe9b8afa857d67bd68a24e4127ef45d29" }
+gpui_platform = { package = "gpui_ce_platform", git = "https://git.servorra.com/servorra/gpui-ce", rev = "b327731fe9b8afa857d67bd68a24e4127ef45d29", features = ["x11", "wayland"] }
+# The same channel gpui-ce itself uses: the session thread hands snapshots to the window's async task.
+async-channel = "=2.5.0"
+serde_json = "=1.0.154"
+# gpui-ce's own image types (RenderImage frames), at the version gpui-ce resolves to. MIT OR Apache-2.0.
+image = { version = "=0.25.10", default-features = false }
+# The same width table boltty-vt uses to decide which characters take two cells.
+unicode-width = "=0.2.0"
+# fontconfig, for the system's monospace and per-character fallback faces: the copy gpui-ce's text stack already
+# links (fontique), so no new crate. MIT.
+yeslogic-fontconfig-sys = "=6.0.1"
+# Spell checking in the compose box. MPL-2.0.
 spellbook = { version = "=0.4.2", default-features = false }
-winit = "=0.30.13"
-tree-sitter = "=0.27.2"
-tree-sitter-bash = "=0.25.1"
+
+[features]
+# The gates plant faults through BOLTTY_CONTROL_FAULT (see control_record.rs); release builds leave this off.
+control-faults = ["boltty-client/control-faults", "boltty-core/control-faults", "boltty-edit/faults", "boltty-state/faults", "boltty-git/faults"]
+# A small popover the floating-screen gates open with Ctrl+Shift+F11 and F12; release builds leave this off.
+test-popover = []

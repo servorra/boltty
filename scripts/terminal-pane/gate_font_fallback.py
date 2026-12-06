@@ -5,7 +5,7 @@ installed font has it.
 
 Usage: gate_font_fallback.py [--app PATH] [--only F1|F2|...] [--fault NAME] [--keep]
 
-Each window is boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults)
+Each window is boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults)
 in the side tabs harness (scripts/side-tabs/side_window.py) at scale 1, with fonts the gate controls: a private
 FONTCONFIG_FILE (written in the work folder) whose only font folder is a fixture folder made at run time from the
 repository's assets/fonts: JetBrains Mono (four faces), DejaVu Sans Mono and Inter Regular (F6's window: DejaVu Sans
@@ -136,7 +136,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS

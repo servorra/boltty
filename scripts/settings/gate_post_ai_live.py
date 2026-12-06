@@ -13,7 +13,7 @@ no reset; "Reset to default: on" after turning off) is that gate's C4.
 
 Usage: gate_post_ai_live.py [--app PATH] [--fault NAME] [--keep]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 in the side
 tabs harness, with a config.xml the gate writes (tools_panel on, post_ai false, or true for A4), and reads the control
 record of the main window and the file. The agent controls are three, matched in the main-window screen line:
 
@@ -58,7 +58,7 @@ Expected results, fixed before the run:
                       %changelog section (packaging/fedora/boltty.spec keeps its 1.0.0 entries as written; the maintainer,
                       2026-11-29) and a debian/changelog.
   A9 program-words    no Rust string literal (text between double quotes on one line) in the src folders of
-                      boltty-core, boltty-gui, boltty-state and boltty-api matches Post[- ]AI; files named *tests.rs
+                      boltty-core, boltty, boltty-state and boltty-api matches Post[- ]AI; files named *tests.rs
                       and tests/ folders are left out. These hold every message the programs send: the window's
                       notices and start errors, and the session server's refusals ("agents are off ...", "ai help is
                       off ..."), which `boltty mcp` prints and docs/agent-api.md quotes. The legacy window
@@ -83,7 +83,7 @@ Planted faults; each must make the gate FAIL:
   stale-look-followed   (window, control-faults) an agent_look reply sent before a change is followed anyway (the
                         old behaviour): A10 fails.
   docs-post-ai          (the gate's input) A8 reads docs/settings.md with the line "Post-AI mode" added.
-  source-post-ai        (the gate's input) A9 reads boltty-gui's general.rs with the line `"Post-AI mode",` added.
+  source-post-ai        (the gate's input) A9 reads boltty's general.rs with the line `"Post-AI mode",` added.
 """
 
 import os
@@ -110,7 +110,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 )
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -134,7 +134,7 @@ DESCRIPTION = (
     "Agents, Ask and the help panel. Off gives a plain terminal with tabs and splits."
 )
 LOCKED_DESCRIPTION = (
-    "Restart the server without --post-ai to turn AI features on: run boltty-gui server restart."
+    "Restart the server without --post-ai to turn AI features on: run boltty-cli server restart."
 )
 OLD_WORDS = re.compile(r"Post[- ]AI")
 # The agent controls: name -> (kind, label, group); group None matches any.
@@ -487,14 +487,14 @@ LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"')
 
 def program_words():
     paths = []
-    for crate in ("boltty-core", "boltty-gui", "boltty-state", "boltty-api"):
+    for crate in ("boltty-core", "boltty", "boltty-state", "boltty-api"):
         paths += sorted(
             p
             for p in (REPO / "crates" / crate / "src").rglob("*.rs")
             if not p.name.endswith("tests.rs")
             and "tests" not in p.relative_to(REPO).parts
         )
-    general = REPO / "crates/boltty-gui/src/settings/pages/general.rs"
+    general = REPO / "crates/boltty/src/settings/pages/general.rs"
     extra = {general: '"Post-AI mode",'} if FAULT == "source-post-ai" else {}
     found = []
     for path in paths:

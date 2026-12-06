@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controls gate: every control of boltty-gui's main window and pane menu is drawn and works without a flaw, as the design
+"""Controls gate: every control of boltty's main window and pane menu is drawn and works without a flaw, as the design
 rulebook's section "Controls: drawn and working without a flaw" and its 2026-11-17 amendments ask.
 
 Usage: gate-controls.py [--screens NAME,NAME...] [--scales 1,1.5] [--theme graphite-dark] [--app PATH]
@@ -75,14 +75,14 @@ Planted faults (--simulate --fault NAME; each must fail the check named):
   press-fires a control fires on press, not on release           -> release
   tab-skip    the third control in reading order skips Tab       -> tab-order
   border-2px  the focus border drawn two device pixels wide      -> border-width
-Window faults for the pointer's shape (--fault NAME on a boltty-gui built with control-faults):
+Window faults for the pointer's shape (--fault NAME on a boltty built with control-faults):
   cursor-arrow-on-controls  the kinds that take the hand show the arrow       -> cursor
   field-pointer             a field shows the hand, not the I-beam            -> cursor
   disabled-keeps-cursor     a disabled control keeps its kind's shape         -> cursor
-AI help's window faults (--fault NAME on a boltty-gui built with control-faults):
+AI help's window faults (--fault NAME on a boltty built with control-faults):
   ask-chip-out-of-tab-order  the Ask chip is skipped by Tab (--screens ask-input)          -> tab-order
   help-card-out-of-tab-order a help card's buttons are skipped by Tab (--screens help-panel) -> tab-order
-The dialog screens' window faults (--fault NAME on a boltty-gui built with control-faults, each on its screen):
+The dialog screens' window faults (--fault NAME on a boltty built with control-faults, each on its screen):
   space-not-a-chord          Space on "Keep it" is swallowed (close-question)                -> activate-keys
   dialog-opens-unfocused     Branch does not hold the keyboard on open (worktree-dialog)     -> tab-order
   dialog-wrapper-outline     a second 1 px outline round the focused field, taking 2 px of layout
@@ -134,7 +134,7 @@ FAULTS = {
     "setting-not-written": "config-roundtrip",
     "switch-hit-larger": "hit-box",
     "page-control-out-of-tab-order": "tab-order",
-    # A window fault (a boltty-gui built with control-faults, real window only): a press that moves 2 px out of a
+    # A window fault (a boltty built with control-faults, real window only): a press that moves 2 px out of a
     # tab reorders the tabs, the dragged tab's own middle counted as a slot (the B2 misfire of 2026-11-26).
     "tab-slot-own-middle": "release",
     # Window faults for the pointer's shape (real window only): the kinds that take the hand show the arrow; a field
@@ -179,7 +179,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 FONTS = REPO / "assets/fonts"
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 )
 # The run's work folder: BOLTTY_CONTROLS_WORK, emptied at the start, or else a new folder of its own in the gates'
 # temp folder (made in main), so two runs at once, by two people or two agents, never delete each other's window.
@@ -543,7 +543,7 @@ FLOATING_SCREENS = {
         filter=True,
         filter_keeps=("New git worktree",),  # the switch under the list is no row of it and stays
     ),
-    # Tab after `ls scripts/gate-m` is the real key (today's input, kept by boltty-gui); the files are the harness's.
+    # Tab after `ls scripts/gate-m` is the real key (today's input, kept by boltty); the files are the harness's.
     "completion-list": dict(
         open=open_completion,
         close=close_with_escape,
@@ -691,7 +691,7 @@ POPOVER_MAX_GAP_LOGICAL_PX = (
     16  # "next to what opened it" (G3 definition): at most this far from the opener
 )
 
-# The test popover of a boltty-gui built with the test-popover feature (--test-popover): what every floating screen
+# The test popover of a boltty built with the test-popover feature (--test-popover): what every floating screen
 # shares, checked before the screens exist. Ctrl+Shift+F11 opens it beside the focused control (else the tools panel
 # button), Ctrl+Shift+F12 from a point near the bottom-right corner, where it must go up and left.
 TEST_POPOVER_SCREENS = {

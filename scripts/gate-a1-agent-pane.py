@@ -3,37 +3,37 @@
 
 Usage: gate-a1-agent-pane.py [--fault missing|access|post-ai|network|picker|window-post-ai]
 A fault tampers with the run on purpose; the gate must then FAIL. picker and window-post-ai run only A8, on
-boltty-gui: picker lists the window's agents in reverse order, window-post-ai starts the Post-AI window without
+boltty: picker lists the window's agents in reverse order, window-post-ai starts the Post-AI window without
 Post-AI.
 
 Interface fixed by this gate (the work must provide it):
-  boltty agent [--socket PATH] [--config PATH] [--tab] NAME [DIR]
+  boltty-cli agent [--socket PATH] [--config PATH] [--tab] NAME [DIR]
       NAME matches an `agents` entry by name, case-insensitive, or by command. DIR defaults to the current
       directory. Opens a new terminal in the running Boltty on --socket, starts a shell there in DIR and runs the
       tool's command in it. Exit 0 on success; 1 with "not installed" on stderr when the command is not on PATH
       (no terminal opens); 2 in Post-AI mode or for bad arguments (no terminal opens).
-  boltty agent [--config PATH] --list
+  boltty-cli agent [--config PATH] --list
       One line per configured agent: "<name>\t<command>\t<found|not installed>", in config order.
   config "agents": [{"name": ..., "command": ...}, ...]; when absent, the defaults are Claude Code/claude,
       Codex/codex, Pi/pi. config "agent_pane_access": "read+run" (default) or "off".
   In the window: Ctrl+Shift+G opens the picker; Enter starts the highlighted (first found) agent.
 
 Expected results, fixed before the work:
-  A1 `boltty agent fake DIR` -> exit 0; exactly one new terminal; it has allow_agent true and the terminal that
+  A1 `boltty-cli agent fake DIR` -> exit 0; exactly one new terminal; it has allow_agent true and the terminal that
      existed before keeps allow_agent false; its screen shows "FAKE-AGENT cwd=DIR args=" within 10 s.
   A2 after the tool exits, the same terminal still runs a shell: typed "echo SHELL-$((40+2))" shows "SHELL-42".
-  A3 `boltty agent missing` -> exit 1, "not installed" on stderr, terminal count unchanged.
+  A3 `boltty-cli agent missing` -> exit 1, "not installed" on stderr, terminal count unchanged.
   A4 `--list` with the gate config prints exactly the two lines below; with no "agents" key and only a `claude`
      stub on PATH it prints the three default lines below.
   A5 "agent_pane_access": "off" -> the new terminal has allow_agent false.
-  A6 Post-AI server -> `boltty agent fake` exits 2 and no terminal opens.
+  A6 Post-AI server -> `boltty-cli agent fake` exits 2 and no terminal opens.
   A7 strace of the server and the CLI during A1 shows no AF_INET or AF_INET6 connect().
   A8 window (private Xvfb): Ctrl+Shift+G then Enter opens one new terminal with allow_agent true showing
      "FAKE-AGENT"; in a Post-AI window Ctrl+Shift+G opens nothing within 3 s.
-  A9 `cargo test -p boltty --lib recent_credits_agent` runs at least 1 test and passes: a command block run by
+  A9 `cargo test -p boltty --bin boltty recent_credits_agent` runs at least 1 test and passes: a command block run by
      the agent "rusty" is shown in Recent as rusty's, not the pane's.
-On boltty-gui (BOLTTY_BIN): the servers and the windows are BOLTTY_BIN (`--server --socket PATH` for the servers);
-the `boltty agent` command line stays today's boltty, as it is not part of the window. A8 also reads the window's
+On boltty (BOLTTY_BIN): the servers and the windows are BOLTTY_BIN (`--server --socket PATH` for the servers);
+the `boltty-cli agent` command line stays today's boltty, as it is not part of the window. A8 also reads the window's
 control record (scripts/window-chrome/RECORD.md) after Ctrl+Shift+G: the screen "agent-picker" holds exactly the rows
 "Fake" (enabled, checked: the first found tool is the highlighted one) and "Missing" (disabled: not installed), in
 the config's order, and a popover object. In the Post-AI window no "agent-picker" screen line with controls is
@@ -53,7 +53,9 @@ _gate_app_spec.loader.exec_module(gate_app)  # which window binary the gate driv
 TARGET = Path(os.environ['CARGO_TARGET_DIR'])
 APP = TARGET / 'debug/boltty'
 GPUI = gate_app.override()
-WINDOW_APP = GPUI or APP  # the servers and windows; the `boltty agent` command line is always today's boltty
+WINDOW_APP = GPUI or APP  # the windows
+SERVER = gate_app.server_binary(WINDOW_APP)
+CLI = gate_app.cli_binary(WINDOW_APP)  # `boltty-cli agent`
 PICKER_ROWS = [('Fake', True, True), ('Missing', False, False)]  # A8: (label, enabled, checked) in config order
 FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 # The run's work folder: $BOLTTY_A1_WORK, else a new one of its own (gate_work.py), never a fixed one two runs share.
@@ -148,7 +150,7 @@ def setup(name, stubs=('fake-agent',), **cfg):
 
 def server(w, env, config, trace=None):
     sock = w / 'server.sock'
-    cmd = [str(WINDOW_APP), '--server', '--socket', str(sock), '--config', str(config)]
+    cmd = [str(SERVER), '--server', '--socket', str(sock), '--config', str(config)]
     if trace:
         cmd = ['strace', '-f', '-qq', '-e', 'trace=connect', '-o', str(trace)] + cmd
     p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -160,7 +162,7 @@ def server(w, env, config, trace=None):
 
 
 def agent(env, config, sock, *args, trace=None):
-    cmd = [str(APP), 'agent', '--socket', str(sock), '--config', str(config), *map(str, args)]
+    cmd = [str(CLI), 'agent', '--socket', str(sock), '--config', str(config), *map(str, args)]
     if trace and FAULT == 'network':
         # Planted: an outbound IPv4 connect inside the traced CLI process tree.
         probe = "import socket\ns=socket.socket()\ns.settimeout(.2)\ntry: s.connect(('127.0.0.1',9))\nexcept OSError: pass"
@@ -196,7 +198,7 @@ def main_story():
     require(r.returncode == 1 and 'not installed' in r.stderr, 'A3 missing tool: exit 1, "not installed"')
     time.sleep(1)
     require(len(tabs(o)) == 2, 'A3 no terminal opened for a missing tool')
-    r = subprocess.run([str(APP), 'agent', '--config', str(config), '--list'], env=env, capture_output=True,
+    r = subprocess.run([str(CLI), 'agent', '--config', str(config), '--list'], env=env, capture_output=True,
                        text=True, timeout=30)
     require(r.returncode == 0 and r.stdout == LIST_GATE, 'A4 --list with the gate config')
     for name in ('server.strace', 'cli.strace'):
@@ -207,7 +209,7 @@ def main_story():
 
 def defaults():
     w, env, config = setup('defaults', stubs=('claude',))
-    r = subprocess.run([str(APP), 'agent', '--config', str(config), '--list'], env=env, capture_output=True,
+    r = subprocess.run([str(CLI), 'agent', '--config', str(config), '--list'], env=env, capture_output=True,
                        text=True, timeout=30)
     require(r.returncode == 0 and r.stdout == LIST_DEFAULT, 'A4 --list defaults')
 
@@ -246,7 +248,7 @@ def window(post):
                          cwd=str(w / 'project'), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     PROCS.append(p)
     until(lambda: sock.exists() or require(p.poll() is None, 'A8 window startup'), 'A8 socket', 30)
-    # Only a mapped window takes the focus: boltty-gui also owns an unmapped one, which xdotool lists first.
+    # Only a mapped window takes the focus: boltty also owns an unmapped one, which xdotool lists first.
     wid = until(lambda: (subprocess.run(['xdotool', 'search', '--onlyvisible', '--pid', str(p.pid)], env=env, capture_output=True,
                                         text=True).stdout.split() or [None])[0], 'A8 window', 30)
     subprocess.run(['xdotool', 'windowfocus', '--sync', wid], env=env, check=True)
@@ -289,7 +291,7 @@ def picker_screen(record):
 def recent_test():
     # A build in the shared target folder: one at a time, under the build lock.
     lock = os.environ.get('BOLTTY_BUILD_LOCK') or str(Path(os.environ.get('BOLTTY_GATE_TMP') or tempfile.gettempdir()) / 'boltty-build.lock')
-    r = subprocess.run(['flock', lock, 'cargo', 'test', '-q', '--offline', '-j', '8', '-p', 'boltty', '--lib', 'recent_credits_agent'],
+    r = subprocess.run(['flock', lock, 'cargo', 'test', '-q', '--offline', '-j', '8', '-p', 'boltty', '--bin', 'boltty', 'recent_credits_agent'],
                        capture_output=True, text=True, timeout=1800)
     m = re.search(r'test result: ok\. (\d+) passed', r.stdout)
     require(r.returncode == 0 and m and int(m.group(1)) >= 1, 'A9 recent_credits_agent test exists and passes')

@@ -11,7 +11,7 @@ Two parts:
           values), each test in a process of its own, built with `cargo test --release -j 8` into the repository's
           target/ under the build lock. While the crate does not exist or does not compile against the tests, the
           checks that need it fail with cargo's first error.
-  window  boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) on
+  window  boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) on
           a private Xvfb at scale 1, 2000 x 1000 logical px, with the window chrome gates' harness. The corpus's
           proj/ (make_corpora.py) is copied to ~/HIH/proj; the pane's shell is sent `cd proj/src` and the file is
           clicked in the Files tree, which follows the pane's folder.
@@ -54,7 +54,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                  marks, and 2 s later the marker does not exist.
 
 Planted faults (--fault NAME; each must fail exactly its check). The window's and the crate's faults go in
-BOLTTY_CONTROL_FAULT (boltty-git reads it when built with its feature `faults`, which boltty-gui's control-faults
+BOLTTY_CONTROL_FAULT (boltty-git reads it when built with its feature `faults`, which boltty's control-faults
 turns on); gix-network is the crate feature `fault-gix-network`, which turns on a gix network feature.
   diff-off-by-one        line_changes puts every mark one line late                      -> G1
   revert-whole-file      Ctrl+K Ctrl+R puts back HEAD's whole file                       -> G2
@@ -92,7 +92,7 @@ def arg(name, default=None):
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR") or REPO / "target")
 TMP = os.environ.get("BOLTTY_GATE_TMP") or os.environ.get("TMPDIR") or "/tmp"
 LOCK = os.environ.get("BOLTTY_BUILD_LOCK") or f"{TMP}/boltty-build.lock"
@@ -239,7 +239,7 @@ def window(corpora):
     if not wanted:
         return {}
     if not APP.is_file():
-        return {n: (False, f"window: no boltty-gui at {APP}") for n in wanted}
+        return {n: (False, f"window: no boltty at {APP}") for n in wanted}
     import chrome_harness  # noqa: E402  (imports numpy and PIL; only the window part needs them)
 
     out = {}

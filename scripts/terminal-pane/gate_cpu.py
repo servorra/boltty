@@ -5,7 +5,7 @@ and the server's CPU under a fixed load.
 
 Usage: gate_cpu.py [--app PATH] [--only CHECK[,CHECK...]] [--fault NAME] [--keep]
 
-The binary is boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with the
+The binary is boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with the
 control-faults feature), copied first into a folder of its own under the gates' temp folder so a build of target/
 during the run cannot change what is tested. The gate takes the window-gate lock, <tmp>/boltty-gate.lock
 (BOLTTY_GATE_LOCK, else in BOLTTY_GATE_TMP or TMPDIR), unless BOLTTY_GATE_LOCK_HELD=1 says the caller holds it. Run it
@@ -148,8 +148,8 @@ def arg(name: str, default: str | None = None) -> str | None:
 
 APP = Path(
     arg("--app")
-    or os.environ.get("BOLTTY_GPUI_BIN")
-    or str(REPO / "target/release/boltty-gui")
+    or os.environ.get("BOLTTY_BIN")
+    or str(REPO / "target/release/boltty")
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -462,7 +462,7 @@ class Headless:
         self.env = env
         self.errors = (self.work / "server.err").open("wb")
         self.process = subprocess.Popen(
-            [str(app), "--server", "--socket", str(self.sock)],
+            [str(Path(app).with_name("boltty-server")), "--server", "--socket", str(self.sock)],
             env=env,
             cwd=self.home,
             stdin=subprocess.DEVNULL,
@@ -1554,7 +1554,7 @@ def main() -> int:
         signal.signal(number, lambda received, _frame: sys.exit(128 + received))
     if not APP.exists():
         print(
-            f"FAIL no window binary at {APP} (cargo build --release -j 8 -p boltty-gui --features control-faults)"
+            f"FAIL no window binary at {APP} (scripts/build-programs.sh --faults --release)"
         )
         return 1
     pinned = Path(tempfile.mkdtemp(prefix="cpu-pin-", dir=TMP))

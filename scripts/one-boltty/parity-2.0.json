@@ -1,0 +1,232 @@
+{
+  "recorded_from": {
+    "boltty": "boltty",
+    "boltty-gui": "boltty-gui"
+  },
+  "commands": {
+    "history": {
+      "program": "boltty-cli",
+      "argv": [
+        "history"
+      ],
+      "stdin": "",
+      "exit": 0,
+      "stdout": "No saved commands.\n",
+      "stderr": ""
+    },
+    "history-path": {
+      "program": "boltty-cli",
+      "argv": [
+        "history",
+        "path"
+      ],
+      "stdin": "",
+      "exit": 0,
+      "stdout": "<WORK>/data/boltty/history.sqlite3\n",
+      "stderr": ""
+    },
+    "history-list": {
+      "program": "boltty-cli",
+      "argv": [
+        "history",
+        "list"
+      ],
+      "stdin": "",
+      "exit": 0,
+      "stdout": "No saved commands.\n",
+      "stderr": ""
+    },
+    "history-search": {
+      "program": "boltty-cli",
+      "argv": [
+        "history",
+        "search",
+        "nothing-here"
+      ],
+      "stdin": "",
+      "exit": 0,
+      "stdout": "No saved commands.\n",
+      "stderr": ""
+    },
+    "history-bogus": {
+      "program": "boltty-cli",
+      "argv": [
+        "history",
+        "bogus"
+      ],
+      "stdin": "",
+      "exit": 2,
+      "stdout": "",
+      "stderr": "boltty-cli history: unknown command: bogus\nboltty-cli history path\nboltty-cli history [list] [--limit N] [--json]\nboltty-cli history search TEXT [--limit N] [--json]\nboltty-cli history show ID\nboltty-cli history export [--format json|csv|markdown] [--output FILE]\nboltty-cli history delete ID...\nboltty-cli history clear [--before YYYY-MM-DD]\n"
+    },
+    "agent": {
+      "program": "boltty-cli",
+      "argv": [
+        "agent"
+      ],
+      "stdin": "",
+      "exit": 2,
+      "stdout": "",
+      "stderr": "boltty-cli agent: name one agent, and optionally a folder\nboltty-cli agent [--socket PATH] [--config PATH] [--tab] NAME [DIR]\nboltty-cli agent [--config PATH] --list\n"
+    },
+    "agent-list": {
+      "program": "boltty-cli",
+      "argv": [
+        "agent",
+        "--list"
+      ],
+      "stdin": "",
+      "exit": 0,
+      "stdout": "Claude Code\tclaude\tnot installed\nCodex\tcodex\tnot installed\nPi\tpi\tnot installed\n",
+      "stderr": ""
+    },
+    "terminal-colors": {
+      "program": "boltty-cli",
+      "argv": [
+        "terminal-colors"
+      ],
+      "stdin": "",
+      "exit": 2,
+      "stdout": "",
+      "stderr": "boltty-cli terminal-colors import FILE.palette: print a Ptyxis palette's [Dark] colours as \"terminal_colors\" JSON\n"
+    },
+    "terminal-colors-missing": {
+      "program": "boltty-cli",
+      "argv": [
+        "terminal-colors",
+        "import",
+        "<WORK>/none.palette"
+      ],
+      "stdin": "",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "boltty-cli terminal-colors: <WORK>/none.palette: No such file or directory (os error 2)\n"
+    },
+    "import-colors": {
+      "program": "boltty-cli",
+      "argv": [
+        "import-colors"
+      ],
+      "stdin": "",
+      "exit": 2,
+      "stdout": "",
+      "stderr": "boltty-cli import-colors [--config PATH] FILE: use another terminal's colours (iTerm2, Windows Terminal, Alacritty, Kitty, Ghostty, WezTerm, Konsole, Xresources, Ptyxis)\n"
+    },
+    "import-colors-missing": {
+      "program": "boltty-cli",
+      "argv": [
+        "import-colors",
+        "<WORK>/none.conf"
+      ],
+      "stdin": "",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "boltty-cli import-colors: There is no file named none.conf in <WORK>.\n"
+    },
+    "mcp-post-ai": {
+      "program": "boltty-cli",
+      "argv": [
+        "mcp",
+        "--post-ai"
+      ],
+      "stdin": "",
+      "exit": 2,
+      "stdout": "",
+      "stderr": "agents are off (AI features are turned off)\n"
+    },
+    "edit": {
+      "program": "boltty-cli",
+      "argv": [
+        "edit"
+      ],
+      "stdin": "",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "boltty-cli: usage: boltty-cli edit FILE[:LINE[:COL]] [--review FILE]\n"
+    },
+    "server-status": {
+      "program": "boltty-cli",
+      "argv": [
+        "server",
+        "status",
+        "--socket",
+        "<WORK>/none.sock"
+      ],
+      "stdin": "",
+      "exit": 3,
+      "stdout": "No session server is running.\n",
+      "stderr": ""
+    },
+    "server-stop": {
+      "program": "boltty-cli",
+      "argv": [
+        "server",
+        "stop",
+        "--socket",
+        "<WORK>/none.sock"
+      ],
+      "stdin": "",
+      "exit": 0,
+      "stdout": "No session server is running.\n",
+      "stderr": ""
+    },
+    "server-usage": {
+      "program": "boltty-cli",
+      "argv": [
+        "server"
+      ],
+      "stdin": "",
+      "exit": 2,
+      "stdout": "",
+      "stderr": "boltty-cli server: say what to do\nusage: boltty-cli server stop|restart|status [--socket PATH]\n"
+    },
+    "hook-ask": {
+      "program": "boltty-cli",
+      "argv": [
+        "hook",
+        "ask",
+        "--pane",
+        "x",
+        "--text",
+        "q"
+      ],
+      "stdin": "",
+      "exit": 0,
+      "stdout": "ask\n",
+      "stderr": "boltty-cli hook: no session server: No such file or directory (os error 2)\n"
+    },
+    "size": {
+      "program": "boltty",
+      "argv": [
+        "--size",
+        "10x10"
+      ],
+      "stdin": "",
+      "exit": 2,
+      "stdout": "",
+      "stderr": "boltty: --size 10x10: each side must be a whole number from 200 to 16384\n"
+    },
+    "logo": {
+      "program": "boltty-cli",
+      "argv": [
+        "+logo",
+        "--then",
+        "true"
+      ],
+      "stdin": "",
+      "exit": 0,
+      "stdout": "\n╭──────────────────────────────────────╮\n│                                      │\n│              ▗▄▄▄▄▄▄▄▄▄▖             │\n│             ▗█████████▛              │\n│            ▗█████████▛               │\n│           ▗█████████▛                │\n│          ▗█████████▛                 │\n│         ▗██████████▄▄▄▄▄▄▖           │\n│        ▗███████████████▛▘            │\n│       ▗██████████████▛▘              │\n│              ▟█████▛▘                │\n│             ▐████▛▘                  │\n│            ▗███▛▘                    │\n│            ██▛▘      ▄▄▄▄▄▄▄▄▄       │\n│           ▟▛▘        ▀▀▀▀▀▀▀▀▀       │\n│           ▘                          │\n│                                      │\n╰──────────────────────────────────────╯\n\n",
+      "stderr": ""
+    },
+    "print-defaults": {
+      "program": "boltty-cli",
+      "argv": [
+        "--print-defaults"
+      ],
+      "stdin": "",
+      "exit": 0,
+      "stdout": "{\"new_window_panes\":1,\"restore_layout\":true,\"post_ai\":false,\"animations\":true,\"first_start_logo\":true,\"notify_after_seconds\":10,\"columns\":80,\"rows\":24,\"tab_style\":\"horizontal\",\"side_tabs_side\":\"left\",\"tools_panel_side\":\"auto\",\"side_panel_order\":\"tabs-outside\",\"tab_groups\":\"project\",\"change_counts\":true,\"tools_panel\":\"on\",\"command_input\":\"editor\",\"block_style\":\"quiet\",\"status_line\":\"show\",\"side_tab_lines\":\"graph\",\"files_tree_lines\":\"graph\",\"corner_roundness\":\"default\",\"font_size\":16,\"font_family\":\"JetBrains Mono\",\"font_ligatures\":false,\"ui_font_family\":\"Inter\",\"cell_width_scale\":1.0,\"cell_height_scale\":1.2,\"opacity\":1.0,\"theme\":\"system\",\"theme_dark\":\"graphite-dark\",\"theme_light\":\"graphite-light\",\"cursor_blink\":\"system\",\"cursor_blink_time_ms\":1200,\"cursor_blink_timeout_s\":10,\"osc52_write\":true,\"osc52_read\":false,\"ask_before_closing\":true,\"history_ctrl_r\":\"panel_unless_bound\",\"line_input_programs\":\"\",\"close_without_asking\":[\"less\",\"man\",\"more\",\"top\",\"htop\",\"btop\"],\"worktree_folder\":\"{repository}.worktrees/{branch}\",\"terminal_colors\":null,\"compose_spell_check\":true,\"compose_dictionary\":\"en_US\",\"compose_dictionary_dir\":\"/usr/share/hunspell\",\"compose_send_enter\":false,\"editor_font_family\":null,\"editor_font_size\":null,\"editor_soft_wrap\":false,\"editor_line_numbers\":\"on\",\"editor_tab_size\":4,\"editor_insert_spaces\":true,\"editor_detect_indentation\":true,\"editor_auto_close\":true,\"editor_undo_group_ms\":1000,\"editor_format_on_save\":true,\"editor_format_timeout_ms\":2000,\"editor_trim_trailing_spaces\":true,\"editor_final_newline\":true,\"editor_non_utf8\":\"read-only\",\"editor_syntax_limit_mib\":8,\"editor_long_line_bytes\":20000,\"editor_git_marks\":true,\"lsp_restarts\":5,\"lsp_restart_minutes\":3,\"lsp_completion_delay_ms\":50,\"lsp_hover_delay_ms\":500,\"lsp_idle_stop_s\":60,\"agent_pane_access\":\"read+run\",\"notify_needs_you\":\"card-and-desktop\",\"notify_done\":\"card-and-desktop\",\"notify_stopped\":\"card-and-desktop\",\"notify_card_seconds\":8,\"notify_corner\":\"bottom-right\",\"ai_send_shell_folder\":true,\"ai_context_lines\":50,\"ai_block_lines\":400,\"ai_history_turns\":20,\"ai_history_kib\":64,\"ai_connect_timeout_s\":5,\"ai_first_word_timeout_s\":60,\"ai_idle_timeout_s\":30,\"ai_answer_timeout_s\":300,\"ai_answer_kib\":64,\"ai_max_tokens\":4096,\"history\":true,\"history_days\":90,\"history_output_kib\":256}\n",
+      "stderr": ""
+    }
+  }
+}

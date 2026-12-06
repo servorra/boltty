@@ -1,4 +1,4 @@
-//! `boltty-gui server stop|restart|status [--socket PATH]`: the session server from the command line.
+//! `boltty-cli server stop|restart|status [--socket PATH]`: the session server from the command line.
 //!
 //! - `stop` asks the running server to stop (the socket API's owner-only `server_stop`, the same stop as SIGTERM:
 //!   every pane ends at once) and waits until its socket is gone and its process has ended, at most
@@ -28,7 +28,7 @@ use boltty_state::config;
 
 /// `status`'s exit code when no server runs.
 const EXIT_NONE: u8 = 3;
-const USAGE: &str = "usage: boltty-gui server stop|restart|status [--socket PATH]";
+const USAGE: &str = "usage: boltty-cli server stop|restart|status [--socket PATH]";
 
 /// The planted faults this command reads (BOLTTY_CONTROL_FAULT, in builds with control-faults).
 fn faults() -> Faults {
@@ -40,16 +40,16 @@ fn panes(count: usize) -> String {
     format!("{count} pane{}", if count == 1 { "" } else { "s" })
 }
 
-/// Runs `boltty-gui server ...`, given the arguments after `server`.
+/// Runs `boltty-cli server ...`, given the arguments after `server`.
 pub fn run(args: &[String]) -> ExitCode {
     match run_inner(args) {
         Ok(code) => code,
         Err(Problem::Usage(message)) => {
-            eprintln!("boltty-gui server: {message}\n{USAGE}");
+            eprintln!("boltty-cli server: {message}\n{USAGE}");
             ExitCode::from(2)
         }
         Err(Problem::Failed(message)) => {
-            eprintln!("boltty-gui server: {message}");
+            eprintln!("boltty-cli server: {message}");
             ExitCode::FAILURE
         }
     }
@@ -78,7 +78,7 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
         }
     }
     // Without --socket: the server of the pane this runs in (BOLTTY_SOCKET, which the server sets in its panes, as
-    // `boltty-gui hook` reads it), else the default one.
+    // `boltty-cli hook` reads it), else the default one.
     let socket = match socket.or_else(|| {
         std::env::var_os("BOLTTY_SOCKET")
             .filter(|path| !path.is_empty())

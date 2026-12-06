@@ -3,7 +3,7 @@
 
 Usage: gate_shell_tab.py [--app PATH] [--fault NAME] [--keep] [--only T1|T2|...]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 in the side
 tabs harness, one fresh window per check: Editor input, one pane, PATH=/usr/bin:/bin. fish runs with the prompt
 "t> " and no greeting; bash's ~/.bashrc loads bash-completion (/usr/share/bash-completion/bash_completion), as a
 user who wants it does (Boltty starts bash with --init-file, which skips /etc/bash.bashrc). Everything is typed with
@@ -30,7 +30,7 @@ one new finished block with the expected command, output and exit code, within 5
   T5 bash-own        the same three in bash.
 
 Prints one "PASS Tn name" or "FAIL Tn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gui built with the control-faults feature, see control_record.rs):
+(a boltty built with the control-faults feature, see control_record.rs):
   --fault shell-completion-off   Tab uses only Boltty's own completer: T1, T2 and T3 must fail.
   --fault tab-completes-nothing  Tab completes nothing: T4 and T5 must fail.
 """
@@ -59,7 +59,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

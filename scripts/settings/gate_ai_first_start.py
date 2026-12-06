@@ -14,7 +14,7 @@ AI stays on (the default); the next start shows the card again.
 
 Usage: gate_ai_first_start.py [--app PATH] [--only C1,C2,...] [--fault NAME] [--keep]
 
-Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
+Windows: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) in the
 side tabs harness at scale 1 (side_window.py with ask_ai true, so the harness adds no choice), tools_panel on and
 command_input classic, so typed keys that reach the shell show in the pane. Settings files are config.xml, written by
 the gate.
@@ -64,7 +64,7 @@ BODY = "AI features are on: Ask, the help panel and coding agents in panes. Noth
 one." (one line, the words joined by one space)
 
 Prints one "PASS Cn name" or "FAIL Cn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(BOLTTY_CONTROL_FAULT, a boltty-gui built with control-faults); each must make its check fail (turned around with
+(BOLTTY_CONTROL_FAULT, a boltty built with control-faults); each must make its check fail (turned around with
 the default on 2026-11-29: the faults now push towards off):
   card-skipped C1   card-auto-choice C1 (chooses "Turn off" by itself after 1 s)   card-not-modal C1
   card-not-saved C2   esc-turns-off C2   no-answer-turns-off C3   reset-keeps-off C4   card-raw-colours C5
@@ -97,7 +97,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = set(arg("--only", "").split(",")) - {""}

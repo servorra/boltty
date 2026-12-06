@@ -8,8 +8,9 @@
 #   (never rebuilt or re-copied), and the summary is written again from the states.
 #
 # Before starting: the tree is the commit under test (git status clean; the older gates build `boltty` from it with
-# cargo, so the source must not change during the run), target/release holds boltty-gui, boltty and
-# boltty-agent-gate built from that commit with --features control-faults, and nothing else on the machine runs gates
+# cargo, so the source must not change during the run), target/release holds the three programs and
+# boltty-agent-gate built from that commit (scripts/build-programs.sh --faults --release, then cargo build --release
+# -p boltty-server --bin boltty-agent-gate), and nothing else on the machine runs gates
 # or builds (the speed checks wait for a quiet machine). The run takes the whole machine for most of a day.
 #
 # Steps run in the order of STEPS below. Kinds:
@@ -47,14 +48,14 @@ pin() {
         cp "$CARGO_TARGET_DIR/release/$name" "$RUN_DIR/bin/$name"
     fi
 }
-for binary in boltty-gui boltty boltty-agent-gate; do pin "$binary"; done
-export BOLTTY_GPUI_BIN=$RUN_DIR/bin/boltty-gui
+for binary in boltty boltty-server boltty-cli boltty-agent-gate; do pin "$binary"; done
+export BOLTTY_BIN=$RUN_DIR/bin/boltty
 export BOLTTY_AGENT_GATE=$RUN_DIR/bin/boltty-agent-gate
 if [[ ! -f $RUN_DIR/start.txt ]]; then
     {
         echo "start $(date '+%F %T')"
         echo "HEAD $(git rev-parse HEAD)"
-        for binary in boltty-gui boltty boltty-agent-gate; do
+        for binary in boltty boltty-server boltty-cli boltty-agent-gate; do
             echo "$binary $(sha256sum "$RUN_DIR/bin/$binary" | cut -d' ' -f1)"
         done
         echo "git status:"
@@ -73,9 +74,9 @@ STEPS=(
     "exit|suite|scripts/gate-exit.sh --faults|~10"
     "terminal-cwd|suite|scripts/gate-terminal-cwd.sh|~5"
     "h1-history|suite|scripts/gate-h1-history.sh|~10"
-    # Packaging for Arch/Omarchy only (Marc, 2026-11-29): packaging/arch ships the new window.
+    # Packaging for Arch/Omarchy only (Marc, 2026-11-29): packaging/arch ships boltty, boltty-cli and boltty-server.
     # Fedora and Debian are not built. p1 builds the package from `git archive HEAD` in a clean container, once per
-    # fault (arch-version, arch-old-window, arch-no-gpui, arch-debug, arch-lto).
+    # fault (arch-version, arch-no-window, arch-no-cli, arch-debug, arch-lto).
     "linux-packaging|suite|scripts/gate-linux-packaging.sh --arch|~5"
     "p1-arch|suite|scripts/gate-p1-packages.sh --arch|~25"
     "p1-arch-faults|suite|scripts/gate-p1-packages.sh --arch --faults|~125"
@@ -89,11 +90,11 @@ STEPS=(
     "editor-pane-faults|suite|scripts/gate-editor-pane.sh --faults|~20"
     "terminal-pane|suite|scripts/gate-terminal-pane.sh|~30"
     "terminal-pane-faults|suite|scripts/gate-terminal-pane.sh --faults|~45"
-    "q3-syntax|locked|env BOLTTY_BIN=$BOLTTY_GPUI_BIN scripts/gate-q3-syntax.sh --faults|~40"
-    "ai-features|prove|scripts/settings/gate_post_ai_live.py --app $BOLTTY_GPUI_BIN|~35"
-    "ai-first-start|prove|scripts/settings/gate_ai_first_start.py --app $BOLTTY_GPUI_BIN|~12"
-    "hierarchy-side|prove|scripts/side-tabs/gate_hierarchy_side.py --app $BOLTTY_GPUI_BIN|~75"
-    "hierarchy-files|prove|scripts/side-tabs/gate_hierarchy_files.py --app $BOLTTY_GPUI_BIN|~40"
+    "q3-syntax|locked|env BOLTTY_BIN=$BOLTTY_BIN scripts/gate-q3-syntax.sh --faults|~40"
+    "ai-features|prove|scripts/settings/gate_post_ai_live.py --app $BOLTTY_BIN|~35"
+    "ai-first-start|prove|scripts/settings/gate_ai_first_start.py --app $BOLTTY_BIN|~12"
+    "hierarchy-side|prove|scripts/side-tabs/gate_hierarchy_side.py --app $BOLTTY_BIN|~75"
+    "hierarchy-files|prove|scripts/side-tabs/gate_hierarchy_files.py --app $BOLTTY_BIN|~40"
     "editor|suite|scripts/gate-editor.sh --faults|~250"
     "agent-view|suite|scripts/gate-agent-view.sh --faults|~285"
     "ai-help|suite|scripts/gate-ai-help.sh --faults|~180"

@@ -11,7 +11,7 @@
 #   NO_ONLY  paths of gates without --only (a fault runs the whole gate; the named check must still fail)
 #   OLDER    older gate scripts that must still pass (not run with --faults)
 #
-# Binaries are pinned: BOLTTY_GPUI_BIN (else target/release/boltty-gui) and every probe are copied into a private
+# Binaries are pinned: BOLTTY_BIN (else target/release/boltty) and every probe are copied into a private
 # folder first, so a build by someone else during the run changes nothing. Nothing is built here; a missing binary is a
 # FAIL naming the command that builds it. A gate that starts a window or a server runs under the gate lock
 # (BOLTTY_GATE_LOCK, else boltty-gate.lock in BOLTTY_GATE_TMP or TMPDIR), with no display or session bus of the
@@ -94,7 +94,7 @@ run_gate() {
   read -r -a paths <<<"$(paths_for "$binary")"
   status=0
   # BOLTTY_GATE_LOCK_HELD is set for this gate alone: the older gates run later without the lock and take it themselves.
-  output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS BOLTTY_GPUI_BIN="$APP" \
+  output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS BOLTTY_BIN="$APP" \
     BOLTTY_GATE_LOCK_HELD=1 flock "$GATE_LOCK" python3 "$path" "${paths[@]}" "$@" 2>&1) || status=$?
 }
 
@@ -110,8 +110,14 @@ binary_of() {
 full_gate_main() {
   PIN_DIR=$(mktemp -d "$GATE_TMP/boltty-full-gate-pin.XXXXXX")
   trap 'rm -rf "$PIN_DIR"' EXIT
-  pin APP "${BOLTTY_GPUI_BIN:-target/release/boltty-gui}" \
-    "cargo build -j 8 --release -p boltty-gui --features control-faults"
+  pin APP "${BOLTTY_BIN:-target/release/boltty}" \
+    "scripts/build-programs.sh --faults --release"
+  # The window starts the server beside it, and gates call the commands there.
+  local sibling pinned_sibling
+  for sibling in boltty-server boltty-cli; do
+    pin pinned_sibling "$(dirname "$(realpath -m "${BOLTTY_BIN:-target/release/boltty}")")/$sibling" \
+      "scripts/build-programs.sh --faults --release"
+  done
   declare -gA PROBES=()
   local entry step path binary speed spec env default
   for entry in "${GATES[@]}"; do
@@ -163,7 +169,7 @@ full_gate_main() {
   local gate
   for gate in "${OLDER[@]}"; do
     status=0
-    output=$(BOLTTY_GPUI_BIN=$APP bash "$gate" 2>&1) || status=$?
+    output=$(BOLTTY_BIN=$APP bash "$gate" 2>&1) || status=$?
     if ((status == 0)); then ok "$gate: $(tail -n 1 <<<"$output")"; else fail "$gate (exit $status): $(summary "$output")"; fi
   done
 

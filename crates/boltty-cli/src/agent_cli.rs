@@ -1,10 +1,10 @@
-//! `boltty agent`: start an agent's own tool in a new pane of the running Boltty.
+//! `boltty-cli agent`: start an agent's own tool in a new pane of the running Boltty.
 use crate::{agent_launch, config::Config};
 use boltty_api::Client;
 use std::{ffi::OsString, path::{Path, PathBuf}, time::{Duration, Instant}};
 
-const USAGE: &str = "boltty agent [--socket PATH] [--config PATH] [--tab] NAME [DIR]
-boltty agent [--config PATH] --list";
+const USAGE: &str = "boltty-cli agent [--socket PATH] [--config PATH] [--tab] NAME [DIR]
+boltty-cli agent [--config PATH] --list";
 
 enum Failure {
     /// Exit code 1.
@@ -15,12 +15,12 @@ enum Failure {
 }
 use Failure::{Error, PostAi, Usage};
 
-/// Runs `boltty agent ARGS` and returns the process exit code.
+/// Runs `boltty-cli agent ARGS` and returns the process exit code.
 pub fn main(args: &[String]) -> i32 {
     match run(args) {
         Ok(()) => 0,
-        Err(Error(message)) => { eprintln!("boltty agent: {message}"); 1 }
-        Err(Usage(message)) => { eprintln!("boltty agent: {message}\n{USAGE}"); 2 }
+        Err(Error(message)) => { eprintln!("boltty-cli agent: {message}"); 1 }
+        Err(Usage(message)) => { eprintln!("boltty-cli agent: {message}\n{USAGE}"); 2 }
         Err(PostAi) => { eprintln!("{}", boltty_core::POST_AI_REASON); 2 }
     }
 }
@@ -54,7 +54,7 @@ fn run(args: &[String]) -> Result<(), Failure> {
         _ => return Err(Usage("name one agent, and optionally a folder".into())),
     };
     let tool = agent_launch::find(&config.agents, name)
-        .ok_or_else(|| Usage(format!("no agent named {name:?} in the config (boltty agent --list shows them)")))?;
+        .ok_or_else(|| Usage(format!("no agent named {name:?} in the config (boltty-cli agent --list shows them)")))?;
     let dir = match dir { Some(dir) => PathBuf::from(dir), None => std::env::current_dir().map_err(|e| Error(e.to_string()))? };
     let dir = std::fs::canonicalize(&dir).ok().filter(|d| d.is_dir())
         .ok_or_else(|| Usage(format!("{} is not a folder", dir.display())))?;
@@ -106,5 +106,5 @@ fn connect(socket: &Path, explicit: bool, config: Option<&Path>) -> Result<Clien
         }
     }
     Client::connect_owner(socket).map_err(|e| Error(format!(
-        "{e} (run boltty agent from outside Boltty's panes, or press Ctrl+Shift+G in the window)")))
+        "{e} (run boltty-cli agent from outside Boltty's panes, or press Ctrl+Shift+G in the window)")))
 }

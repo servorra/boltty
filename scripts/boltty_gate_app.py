@@ -1,8 +1,8 @@
 """Which Boltty the gate harnesses drive, and the environment every one of them must use.
 
-BOLTTY_BIN names another window binary (boltty-gui) to drive instead of today's boltty from the build folder. That
-binary is also its own session server (`--server --socket PATH`), as today's boltty is. A gate that leaves a check
-out for it says so in its output.
+BOLTTY_BIN names the window binary to drive instead of the one in the build folder. The session server
+(boltty-server) and the commands (boltty-cli) are the programs beside it, as an installed Boltty finds them. A gate
+that leaves a check out for the window says so in its output.
 
 isolated_env() is the environment for any window or server a gate starts: no variable that reaches the user's
 desktop session (a Wayland display, the D-Bus session bus) and nothing that looks like a credential.
@@ -31,7 +31,8 @@ def pin_binaries(paths, folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     copies = []
-    for source in map(Path, paths):
+    sources = [Path(source) for source in paths]
+    for source in sources:
         built = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(source.stat().st_mtime))
         copy = (folder / source.name).resolve()
         if copy.exists():
@@ -39,11 +40,16 @@ def pin_binaries(paths, folder):
         shutil.copy2(source, copy)
         print(f'pinned: {source} built {built} -> {copy}', file=sys.stderr, flush=True)
         copies.append(copy)
+        # A window finds its server and the commands beside itself, so they are copied with it.
+        for name in ('boltty-server', 'boltty-cli'):
+            sibling = source.with_name(name)
+            if source.name == 'boltty' and sibling.is_file() and not (folder / name).exists():
+                shutil.copy2(sibling, folder / name)
     return copies
 
 
 def override():
-    """The window binary from BOLTTY_BIN, or None for today's boltty."""
+    """The window binary from BOLTTY_BIN, or None for the one in the build folder."""
     value = os.environ.get('BOLTTY_BIN')
     if not value:
         return None
@@ -275,8 +281,18 @@ def window_binary(bins):
     return override() or Path(bins) / 'boltty'
 
 
+def server_binary(app):
+    """The session server beside the window `app`."""
+    return Path(app).with_name('boltty-server')
+
+
+def cli_binary(app):
+    """The commands' program beside the window `app`."""
+    return Path(app).with_name('boltty-cli')
+
+
 def server_argv(bins, socket):
-    return [str(window_binary(bins)), '--server', '--socket', str(socket)]
+    return [str(server_binary(window_binary(bins))), '--server', '--socket', str(socket)]
 
 
 def agent_gate(bins):
@@ -293,8 +309,8 @@ def isolated_env(base=None):
 
 
 def gpui_cell(family, size_pt, height_scale, scale=1.0):
-    """boltty-gui's terminal cell in device px for a config's font, worked out from the font file (fc-match), never
-    from the binary: the width is the advance of 'm', not rounded (boltty-gui places columns at its multiples), and
+    """boltty's terminal cell in device px for a config's font, worked out from the font file (fc-match), never
+    from the binary: the width is the advance of 'm', not rounded (boltty places columns at its multiples), and
     the height is the line height round(size x height_scale x scale), the size being points x 4/3 (the config's
     font_size_pt rule)."""
     import subprocess

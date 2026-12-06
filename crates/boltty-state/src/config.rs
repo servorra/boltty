@@ -1221,7 +1221,7 @@ const ON_OFF: Range = Range::Choices(&["on", "off"]);
 const NOTIFY_WAYS: &[&str] = &["card-and-desktop", "card", "desktop", "nothing"];
 
 /// Boltty's default for every setting Settings shows, in the order of its pages. Settings' rows, Reset and
-/// `boltty-gui --print-defaults` read this one table; a unit check holds it equal to what the parser gives for a
+/// `boltty-cli --print-defaults` read this one table; a unit check holds it equal to what the parser gives for a
 /// key the file leaves out. The user's own data (agent tools, AI help's models and choices, colour overrides, the
 /// compose word list) has no default and is not here.
 pub const DEFAULTS: &[SettingDefault] = {
@@ -1332,7 +1332,7 @@ pub fn default_of(key: &str) -> Option<&'static SettingDefault> {
     DEFAULTS.iter().find(|setting| setting.key == key)
 }
 
-/// Every default as one JSON object {key: default}, which `boltty-gui --print-defaults` prints.
+/// Every default as one JSON object {key: default}, which `boltty-cli --print-defaults` prints.
 pub fn defaults_json() -> serde_json::Map<String, serde_json::Value> {
     DEFAULTS.iter().map(|setting| (setting.key.to_owned(), setting.default.json())).collect()
 }

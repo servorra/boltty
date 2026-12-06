@@ -1,4 +1,4 @@
-"""A simulated boltty-gui with the Settings window, for G4's gates without the real one.
+"""A simulated boltty with the Settings window, for G4's gates without the real one.
 
 It extends the floating simulation (so the main window and the popovers still work) with a Settings window opened by
 Ctrl+, in the layout of Y26 (draw_settings.py): a section list of seven pages, a title bar with Close, rows that

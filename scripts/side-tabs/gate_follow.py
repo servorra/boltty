@@ -5,7 +5,7 @@ ahead of it, must not send a split to a tab the window has not caught up with, a
 
 Usage: gate_follow.py [--app PATH] [--only A,A2,B,B2,C] [--fault NAME] [--keep]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 in the side
 tabs harness (side_window.SideWindow), one window per check, with top tabs, the tools panel off, animations and the
 cursor blink off, and ask_before_closing off. Each window gets a second tab (Ctrl+Shift+T) before its check. Outside
 switches are the owner API's workspace_set with the revision workspace_get gave just before it. What the window
@@ -28,13 +28,13 @@ Expected results, fixed before the run:
                         reply, in each of the 5 rounds.
   B2 split-when-ahead   5 rounds as A2, then at once Ctrl+Shift+D: 2 s later the server's workspace holds 1 pane in
                         tab 0, 2 panes in tab 1, and active 1, in each of the 5 rounds.
-  C lane-survives-error the window started with BOLTTY_LANE_FAIL_ONCE=1: in a boltty-gui built with control-faults
+  C lane-survives-error the window started with BOLTTY_LANE_FAIL_ONCE=1: in a boltty built with control-faults
                         that makes the lane's first workspace_wait reply fail as if the server had refused it, and
                         the window writes the line "workspace lane: injected failure" to stderr. That line is there
                         within 10 s of the first frame (without it the check cannot judge and fails as such); then 5
                         outside switches 1.5 s apart, alternating between the tabs, are each shown within 300 ms.
 
-Planted faults (a boltty-gui built with control-faults, BOLTTY_CONTROL_FAULT), each with the check it must fail:
+Planted faults (a boltty built with control-faults, BOLTTY_CONTROL_FAULT), each with the check it must fail:
   follow-sleeps-when-ahead  the follow loop waits a status interval (1 s) whenever its revision differs from the
                             reply's, the window ahead included, as before the fix (a split still          A2
                             catches up first, so B2 holds)
@@ -71,7 +71,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", REPO / "target/release/boltty-gui")).resolve()
+APP = Path(arg("--app", REPO / "target/release/boltty")).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
 ONLY = [n.strip() for n in arg("--only", "A,A2,B,B2,C").split(",") if n.strip()]

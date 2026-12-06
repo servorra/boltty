@@ -104,22 +104,22 @@ Expected results:
   C1 classic: a window with command_input "classic" (bash, PS1 '$ '), K1..K3 typed at bash's own prompt: the three
      output cells' tops are exactly 50 and 100 px below the first (+-1, rows 2, 4, 6 of 25 px), the grid origin
      (first top - 25) in 42..70; and the three OSC 133 blocks exist (list_blocks, K2 exit 3).
-     On boltty-gui C1 expects the space between blocks instead: since 2026-11-25 (2042177, CHANGELOG "Classic input
+     On boltty C1 expects the space between blocks instead: since 2026-11-25 (2042177, CHANGELOG "Classic input
      gives every block header a row of its own, so long commands are no longer drawn under it"; guarded by
      gate_layout_focus.py M3 H2) Classic input spaces its blocks as Editor input does, so for K1 -> K2 and K2 -> K3
      cmd(Kn+1) - bottom(Kn) is in 39..46 (G2a's arithmetic), and the three OSC 133 blocks exist as above.
   N1 without OSC 133: a window whose shell is the Q2 gate's minish (no OSC 133), editor mode: the same three
      commands give output cells 50 and 100 px apart (+-1), origin in 42..70; list_blocks has no block.
-On boltty-gui (BOLTTY_BIN, G2): the same checks and arithmetic on its cell (8.8 x 18 px, from the font file) and its
+On boltty (BOLTTY_BIN, G2): the same checks and arithmetic on its cell (8.8 x 18 px, from the font file) and its
 colours: background #141414, dividers foreground 8 % (38,38,38) and err 50 % (126,73,73) over it, err #e97e7e (the
 Graphite dark theme file and the rulebook's "block" tokens). Its meta text is the rulebook's text_meta, 10 px (Marc
 kept 10 px, 2026-11-16), in an 18 px meta row; its space between blocks is 12 + 1 + 8 + 18 + 2 = 41 px, inside 39..46.
-Nothing here checks a shadow under the sticky line; boltty-gui draws none (the rulebook gives shadows to floating
+Nothing here checks a shadow under the sticky line; boltty draws none (the rulebook gives shadows to floating
 things only).
 Planted faults: fail (K2 exits 0, so no red hairline), select (the drag ends in column 6, "kiwi"), alt (the
 alternate-screen program is not started, so the blocks' own cells are measured), naive (R1 clicks at the y a grid
 without gaps would have: cmd(K1) + (row - 1) x 25 + 12), idle (a running "sleep 20" during I1), classic (C1's window
-is started with command_input "editor"; on boltty-gui it keeps "classic" and runs with the planted control fault
+is started with command_input "editor"; on boltty it keeps "classic" and runs with the planted control fault
 block-header-over-text, which puts the headers back on the command rows without the space between blocks), osc (N1's window runs bash with Boltty's OSC 133 instead of minish), nodot
 (K3's meta band is read from a copy of the screenshot with its point painted out, as a build drawing "23 s" would
 show it: every column right of x 818 whose ink lies only in the band's bottom 2 ink rows takes the background).
@@ -151,7 +151,7 @@ CW, CH = 9, 25
 TOP = 38
 GPUI = t2.gate_app.override() is not None
 if GPUI:
-    # boltty-gui's cell for the same config (JetBrains Mono 11 pt, cell_height_scale 1.25), from the bundled font file:
+    # boltty's cell for the same config (JetBrains Mono 11 pt, cell_height_scale 1.25), from the bundled font file:
     # 8.8 x 18 px (its line height is the font size x the scale; today's window scales the font's natural height).
     CW, CH = t2.gate_app.gpui_cell('JetBrains Mono', 11, 1.25)
     # Its colours: the Graphite dark theme it draws with (the terminal takes the theme's background) and the
@@ -709,7 +709,7 @@ def plain_rows(win, label):
 
 
 def spaced_rows(win, label):
-    """C1 on boltty-gui: Classic input spaces its blocks as Editor input does (2026-11-25, 2042177)."""
+    """C1 on boltty: Classic input spaces its blocks as Editor input does (2026-11-25, 2042177)."""
     im = win.shot(label)
     cells = marker_cells(im, (MAG, CYAN, YEL))
     found = sorted(cells[MAG] + cells[CYAN] + cells[YEL], key=lambda b: b[1])

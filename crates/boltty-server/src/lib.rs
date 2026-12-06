@@ -21,6 +21,13 @@ pub fn serve(
     flags: config::StartupOverrides,
 ) -> Result<(), String> {
     let faults = Faults::from_environment();
+    // The planted fault makes the server need a display, which a server of a machine without one never has.
+    if faults.is("server-needs-display")
+        && std::env::var_os("DISPLAY").is_none()
+        && std::env::var_os("WAYLAND_DISPLAY").is_none()
+    {
+        return Err("cannot open a display".to_owned());
+    }
     // The server's own planted faults (images, notifications read in boltty-core) come from the same variable.
     #[cfg(feature = "control-faults")]
     if let Ok(name) = std::env::var("BOLTTY_CONTROL_FAULT") {

@@ -14,11 +14,11 @@ OLD's process; otherwise the check fails as "setup". W1 and W2 open a second tab
 
 Expected results, fixed before the run:
   N1 notice-old    on OLD's server, within 5 s of the window's first frame, the landmark window-notice's "text" is
-                   exactly "Session server is another vV build. Restart it to update (boltty-gui server restart or
+                   exactly "Session server is another vV build. Restart it to update (boltty-cli server restart or
                    the palette); that closes its shells.", V the "version" of the "build" in the server's v3 hello;
                    when the hello has no build version, "Session server is an older build. Restart it to update
-                   (boltty-gui server restart or the palette); that closes its shells." (the text of
-                   boltty::session::server_build_notice, which names the restart command since the server
+                   (boltty-cli server restart or the palette); that closes its shells." (the text of
+                   boltty_client::session::server_build_notice, which names the restart command since the server
                    commands came in).
   N2 notice-own    on the server the window starts itself (its own build): no window-notice text holding
                    "Restart it to update" in the 5 s after the first frame.
@@ -57,7 +57,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", REPO / "target/release/boltty-gui")).resolve()
+APP = Path(arg("--app", REPO / "target/release/boltty")).resolve()
 OLD = arg("--server")
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -68,7 +68,7 @@ NAMES = {"N1": "notice-old", "N2": "notice-own", "W1": "ctrl-tab", "W2": "side-c
 SHOWN_LIMIT = 1.0
 NOTICE_LIMIT = 5.0
 RESTART_WORDS = "Restart it to update"
-TAIL = ". Restart it to update (boltty-gui server restart or the palette); that closes its shells."
+TAIL = ". Restart it to update (boltty-cli server restart or the palette); that closes its shells."
 SWITCHES = 4
 LOOK_EVERY = 0.02
 CONFIG = {

@@ -19,10 +19,10 @@ with JSON-RPC error -32601):
                   tool_call_update t2 completed; tool_call t3 (edit) with one diff; session/request_permission for
                   t3 with option ids allow_once, allow_always, reject_once; tool_call_update t3 completed; then the
                   prompt's result {"stopReason": "end_turn"}.
-  C3 diff         that diff's path is <cwd>/crates/boltty-gui/src/main_window/status.rs and a line diff of its
+  C3 diff         that diff's path is <cwd>/crates/boltty/src/main_window/status.rs and a line diff of its
                   oldText and newText counts +6 -1, with "+    let waiting = self.panes_needing_you(cx);" added.
   C4 ask-run      `ask-run`, answered allow_once: the permission's toolCall has rawInput.command exactly
-                  "cargo test -j 8 -p boltty-gui status_line", options allow_once "Allow once", allow_always "Always
+                  "cargo test -j 8 -p boltty status_line", options allow_once "Allow once", allow_always "Always
                   allow cargo test", reject_once "Deny"; r1 then ends completed with output holding
                   "counts_panes_that_need_you ... ok"; stopReason end_turn.
   C5 slow         `slow`, its permission answered reject_once 4.5 s after it arrives: 200 agent_message_chunks
@@ -70,7 +70,7 @@ def arg(name, default=None):
 
 FAULT = arg("--fault")
 ONLY = arg("--only")
-CMD = "cargo test -j 8 -p boltty-gui status_line"
+CMD = "cargo test -j 8 -p boltty status_line"
 KEY_TEXT = "FAKE-KEY-c12-not-a-real-key"
 
 NAMES = {
@@ -224,7 +224,7 @@ def c1_c2_c3(work):
     removed = [
         line for line in lines if line.startswith("-") and not line.startswith("---")
     ]
-    path = f"{work}/crates/boltty-gui/src/main_window/status.rs"
+    path = f"{work}/crates/boltty/src/main_window/status.rs"
     ok = (
         diff["path"] == path
         and len(added) == 6

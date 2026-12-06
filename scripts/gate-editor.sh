@@ -25,7 +25,7 @@
 # then gate-window-chrome.sh, gate-floating.sh, gate-settings.sh and gate-agent-view.sh.
 #
 # --faults runs the gates good first, then every planted fault below on the check it is aimed at (hours; the older
-# gates are not run, each has its own --faults). The binary is BOLTTY_GPUI_BIN (else target/release/boltty-gui, built
+# gates are not run, each has its own --faults). The binary is BOLTTY_BIN (else target/release/boltty, built
 # with control-faults), pinned for the run; the cargo-test gates build their own tests. Speed gates wait for a quiet
 # machine first (BOLTTY_QUIET_LOAD per CPU, at most BOLTTY_QUIET_WAIT_S). scripts/full-gate-lib.sh does the running.
 set -euo pipefail
@@ -53,7 +53,7 @@ GATES=(
   "CL:scripts/agent-view/gate_connection_limits.py:app:-"
 )
 FAULTS=(
-  "scripts/editor/gate_document.py:editor-save:D1"
+  "scripts/editor/gate_document.py:core-accepted:D1"
   "scripts/editor/gate_document.py:doc-reflatten:D2"
   "scripts/editor/gate_document.py:disk-keeps-copy:D3"
   "scripts/editor/gate_document.py:point-counts-cr:D4"

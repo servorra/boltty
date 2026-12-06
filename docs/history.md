@@ -8,7 +8,7 @@ The design and its fixed decisions are in [design-h1-history.md](design-h1-histo
 
 `$XDG_DATA_HOME/boltty/history.sqlite3`, or `$HOME/.local/share/boltty/history.sqlite3`
 when XDG_DATA_HOME is unset or empty. The file is owner-only (0600) in an owner-only
-directory (0700). `boltty history path` prints it.
+directory (0700). `boltty-cli history path` prints it.
 
 The session server is the only writer. It saves a command when its block ends (the
 shell's end marker, a new prompt, or the shell exiting). When the server stops, running
@@ -43,13 +43,13 @@ The commands read the file directly; no server is needed.
 
 | Command | Effect |
 | --- | --- |
-| `boltty history path` | Prints the file path |
-| `boltty history [list] [--limit N] [--json]` | Newest N (default 50) commands, oldest first |
-| `boltty history search TEXT [--limit N] [--json]` | Commands whose command line or output contains TEXT as a phrase |
-| `boltty history show ID` | One command with its whole stored output |
-| `boltty history export [--format json\|csv\|markdown] [--output FILE]` | Every command; an output file is owner-only |
-| `boltty history delete ID...` | Deletes commands; their text is overwritten in the file |
-| `boltty history clear [--before YYYY-MM-DD]` | Deletes everything, or what started before that UTC date |
+| `boltty-cli history path` | Prints the file path |
+| `boltty-cli history [list] [--limit N] [--json]` | Newest N (default 50) commands, oldest first |
+| `boltty-cli history search TEXT [--limit N] [--json]` | Commands whose command line or output contains TEXT as a phrase |
+| `boltty-cli history show ID` | One command with its whole stored output |
+| `boltty-cli history export [--format json\|csv\|markdown] [--output FILE]` | Every command; an output file is owner-only |
+| `boltty-cli history delete ID...` | Deletes commands; their text is overwritten in the file |
+| `boltty-cli history clear [--before YYYY-MM-DD]` | Deletes everything, or what started before that UTC date |
 
 Exit codes: 0 done, 1 error, 2 bad arguments.
 
@@ -63,6 +63,6 @@ SQLite's `secure_delete` on, so deleted text is left neither in the database nor
 
 ## Other tools
 
-Any SQLite tool can read the file: `sqlite3 "$(boltty history path)"`. The tables are
+Any SQLite tool can read the file: `sqlite3 "$(boltty-cli history path)"`. The tables are
 `sessions`, `commands` and `agent_events`; `commands_fts` is an FTS5 index kept in step
 by triggers. `PRAGMA user_version` is the schema version (1).

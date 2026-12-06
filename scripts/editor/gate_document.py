@@ -5,8 +5,7 @@ Usage: gate_document.py [--only D1|D2|...] [--fault NAME] [--faults]
 
 Prints "PASS Dn name" or "FAIL Dn name: why" per check, then PASS (exit 0) or FAIL (exit 1).
 
-  D1 today      editor-core-gate prints "PASS: M7 editor core" and boltty-panel-gate prints its PASS line (gate-m7-panel.sh's
-                seven items, item 1's saved bytes alpha\\r\\nBETA\\nlast\\n), both unchanged.
+  D1 today      editor-core-gate prints "PASS: M7 editor core", unchanged.
   D2 speed      crates/boltty-edit/tests/document_gate.rs d2_speed (its expected values are in that file). Run only
                 while the load average is under 8; at 8 or more the gate waits up to 10 minutes and then fails D2 as
                 not run.
@@ -20,7 +19,7 @@ Each test runs in a process of its own (`--exact`), built with `cargo test --rel
 target/ under the build lock (BOLTTY_BUILD_LOCK, else <tmp>/boltty-build.lock). The corpora come from make_corpora.py.
 
 Planted faults (--fault NAME; each must fail the check named and no other):
-  editor-save      (today's, boltty-panel-gate's BOLTTY_GATE_FAULT)           -> D1
+  core-accepted    (today's, editor-core-gate's BOLTTY_GATE_FAULT=accepted)   -> D1
   doc-reflatten    each edit copies the rope into a String and back           -> D2
   disk-keeps-copy  Disk keeps the file's bytes, as today                      -> D3
   point-counts-cr  a CR counts as a line end                                  -> D4
@@ -53,7 +52,7 @@ def arg(name, default=None):
 FAULT = arg("--fault")
 ONLY = arg("--only")
 FAULTS = {
-    "editor-save": "D1",
+    "core-accepted": "D1",
     "doc-reflatten": "D2",
     "disk-keeps-copy": "D3",
     "point-counts-cr": "D4",
@@ -126,48 +125,20 @@ def d1():
             "D1", False, f"editor-core-gate does not build: {first_error(built.stderr)}"
         )
         return
+    core_env = env()
+    if FAULT == "core-accepted":
+        core_env["BOLTTY_GATE_FAULT"] = "accepted"
     core = subprocess.run(
         [str(TARGET / "release/editor-core-gate")],
-        env=env(),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    built = cargo("build", "--release", "-p", "boltty", "--bin", "boltty-panel-gate")
-    if built.returncode:
-        check(
-            "D1",
-            False,
-            f"boltty-panel-gate does not build: {first_error(built.stderr)}",
-        )
-        return
-    # The Vulkan driver is gate-render-env.sh's choice (BOLTTY_LAVAPIPE_ICD, else the default drivers), as for
-    # gate-m7-panel.sh; its "render:" line goes to the panel gate's stderr, shown when D1 fails.
-    panel_env = env()
-    if FAULT == "editor-save":
-        panel_env["BOLTTY_GATE_FAULT"] = "editor-save"
-    panel = subprocess.run(
-        [
-            "sh",
-            "-c",
-            '. "$1/scripts/gate-render-env.sh" && exec "$2"',
-            "sh",
-            str(REPO),
-            str(TARGET / "release/boltty-panel-gate"),
-        ],
-        env=panel_env,
+        env=core_env,
         capture_output=True,
         text=True,
         check=False,
     )
     check(
         "D1",
-        core.returncode == 0
-        and "PASS: M7 editor core" in core.stdout
-        and panel.returncode == 0
-        and panel.stdout.startswith("PASS: M7 panel"),
-        f"editor-core-gate exit {core.returncode} {(core.stdout + core.stderr).strip()[-200:]!r}; "
-        f"boltty-panel-gate exit {panel.returncode} {(panel.stdout + panel.stderr).strip()[-200:]!r}",
+        core.returncode == 0 and "PASS: M7 editor core" in core.stdout,
+        f"editor-core-gate exit {core.returncode} {(core.stdout + core.stderr).strip()[-200:]!r}",
     )
 
 
@@ -189,7 +160,7 @@ def run_test(number, corpora):
             )
             return
     features, extra = [], {"BOLTTY_EDITOR_CORPORA": str(corpora)}
-    if FAULT and FAULT != "editor-save":
+    if FAULT and FAULT != "core-accepted":
         features = ["--features", "faults"]
         extra["BOLTTY_EDIT_FAULT"] = FAULT
     built = cargo(

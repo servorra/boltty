@@ -3,29 +3,45 @@
 boltty \- GPU-rendered terminal for coding agents
 .SH SYNOPSIS
 .B boltty
-.RB [ --headless ]
+.RB [ --config " FILE" ]
 .RB [ --socket " PATH" ]
-.RB [ --config " PATH" ]
+.RB [ --post-ai ]
+.RB [ --size " WxH" ]
+.RB [ --exec " COMMAND" ]
 .br
 .B boltty
-.RB [ --help | -h ]
+.BR --version " | " --help
 .SH DESCRIPTION
-Boltty is a Linux terminal with tabs, split panes, and a local agent socket.
-Agent access to a graphical terminal is disabled by default.
+Boltty is a Linux terminal with tabs, split panes and a view for coding agents.
+This program is its window; the shells belong to
+.BR boltty-server (1),
+which the window starts when none is running, and the commands are in
+.BR boltty-cli (1).
+Agent access to a pane is off by default.
 .SH OPTIONS
 .TP
-.B --headless
-Run without a graphical window.
+.BI --config " FILE"
+Read configuration from FILE.
 .TP
 .BI --socket " PATH"
-Use PATH for the agent socket. Its parent directory must be private and owned
-by the current user. An existing socket is not removed.
+Use the session server at PATH. Its parent directory must be private and owned
+by the current user.
 .TP
-.BI --config " PATH"
-Read configuration from PATH.
+.B --post-ai
+Start with AI features off.
+.TP
+.BI --size " WxH"
+The window's size, such as 1240x760.
+.TP
+.BI --exec " COMMAND"
+Open a new tab running
+.IR "bash -c COMMAND" .
+.TP
+.BR --version , " -V"
+Print the version.
 .TP
 .BR --help , " -h"
-Print usage and keyboard shortcuts.
+Print usage.
 .SH FILES
 .TP
 .I $XDG_CONFIG_HOME/boltty/config.xml
@@ -41,6 +57,8 @@ Ctrl+Shift+W closes a pane; Ctrl+Tab switches tabs. Ctrl+Shift+A toggles
 agent access to the focused pane. Ctrl+Shift+P opens the palette and
 Ctrl+Shift+B toggles the tools panel. Ctrl+= and Ctrl+- zoom; Ctrl+0 resets zoom.
 .SH SEE ALSO
+.BR boltty-cli (1),
+.BR boltty-server (1),
 .UR https://github.com/servorra/boltty
 Boltty project
 .UE

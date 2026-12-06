@@ -2,11 +2,15 @@
 
 ## 2.1.0 - Unreleased
 
-### Changed
+### Breaking changes
 
-- Boltty is being split into three programs: `boltty` (the window), `boltty-cli` (every command) and `boltty-server`
-  (the session server). The commands and the server now live in their own crates and build without any window or
-  graphics code; the installed programs behave as before until the packages change.
+- Boltty is now three programs with a package each: `boltty` (the window), `boltty-cli` (every command) and
+  `boltty-server` (the session server). `boltty-gui` and `boltty-gpui` are gone.
+- Commands moved to `boltty-cli`: `history`, `mcp`, `hook ask`, `agent`, `edit`, `server status|stop|restart`,
+  `import-colors`, `terminal-colors`, `--print-defaults` and `+logo`. `boltty --server` and `--headless` are now
+  `boltty-server`. Change agent hooks, agent configs, launchers and scripts that name the old commands, for example
+  `boltty-gui hook ask` to `boltty-cli hook ask` and `boltty-gui mcp` to `boltty-cli mcp`.
+- The old window is removed, and with it `boltty attach HOST`: attaching to another machine is not in this version.
 
 ### Added
 
@@ -20,8 +24,18 @@
 - A project's header in the side tabs takes the keyboard like a tab's row: Up from its first row reaches it, and Enter
   or Space folds it.
 
+### Changed
+
+- `boltty-cli` and `boltty-server` need no graphics libraries, so a machine without a desktop can install them alone.
+- A window starts the `boltty-server` installed beside it.
+- The Arch packages ship a systemd user unit, `boltty-server.service`, switched off, and a man page for each program.
+- The window warns that its session server is another build when that server is not the `boltty-server` installed
+  beside it (before, when it was not the window's own file).
+
 ### Fixed
 
+- The window tells the session server which pane has the keyboard, and that it has none while another window is in
+  front, so a finished command notifies only for a pane you are not looking at.
 - A config file that still held a setting Boltty had removed itself (the start-up greeting's switch and its paint
   colour) showed a red "Unknown setting" notice asking you to take it out. Boltty now says nothing and takes it out of
   the file itself, leaving every other byte as it was. Your own theme files are cleaned of the removed colour the same

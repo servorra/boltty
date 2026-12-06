@@ -1,5 +1,5 @@
 {
- "about": "A permission request to run `cargo test -j 8 -p boltty-gui status_line`; allowed, it runs and prints cargo's output.",
+ "about": "A permission request to run `cargo test -j 8 -p boltty status_line`; allowed, it runs and prints cargo's output.",
  "turns": [
   [
    {
@@ -9,20 +9,20 @@
     "tool": {
      "id": "r1",
      "kind": "execute",
-     "title": "cargo test -j 8 -p boltty-gui status_line",
+     "title": "cargo test -j 8 -p boltty status_line",
      "status": "pending",
      "rawInput": {
-      "command": "cargo test -j 8 -p boltty-gui status_line"
+      "command": "cargo test -j 8 -p boltty status_line"
      }
     }
    },
    {
     "ask": {
      "tool": "r1",
-     "title": "cargo test -j 8 -p boltty-gui status_line",
+     "title": "cargo test -j 8 -p boltty status_line",
      "kind": "execute",
      "rawInput": {
-      "command": "cargo test -j 8 -p boltty-gui status_line"
+      "command": "cargo test -j 8 -p boltty status_line"
      },
      "options": [
       {
@@ -55,7 +55,7 @@
        "tool_update": {
         "id": "r1",
         "status": "completed",
-        "output": "   Compiling boltty-gui v1.8.0-dev.24\n    Finished `release` profile target(s) in 38.4s\n     Running unittests src/main.rs\ntest main_window::status::tests::counts_panes_that_need_you ... ok\ntest main_window::status::tests::no_count_when_none_wait ... ok\n"
+        "output": "   Compiling boltty v1.8.0-dev.24\n    Finished `release` profile target(s) in 38.4s\n     Running unittests src/main.rs\ntest main_window::status::tests::counts_panes_that_need_you ... ok\ntest main_window::status::tests::no_count_when_none_wait ... ok\n"
        }
       }
      ],

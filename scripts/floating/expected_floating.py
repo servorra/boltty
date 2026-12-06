@@ -72,7 +72,7 @@ PALETTE_SHORTCUT_COMMANDS = (
     # No shortcut: it follows Stop agents, the command it undoes.
     ("Resume agents", True),
 )
-# The most rows the palette shows at once (crates/boltty-gui/src/tokens.rs, PALETTE_VISIBLE_ROWS).
+# The most rows the palette shows at once (crates/boltty/src/tokens.rs, PALETTE_VISIBLE_ROWS).
 PALETTE_VISIBLE_ROWS = 10
 
 

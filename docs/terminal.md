@@ -77,8 +77,8 @@ each scheme's colours come from, with its licence, is in
 the path); from a shell:
 
 ```sh
-boltty import-colors ~/Downloads/Nord.itermcolors
-boltty import-colors --config ~/.config/boltty/config.xml kitty-theme.conf
+boltty-cli import-colors ~/Downloads/Nord.itermcolors
+boltty-cli import-colors --config ~/.config/boltty/config.xml kitty-theme.conf
 ```
 
 It reads iTerm2 `.itermcolors`, Windows Terminal JSON schemes (a `settings.json` gives its first
@@ -93,7 +93,7 @@ Each import is also kept as `terminal-schemes/<file name>.json` next to the conf
 shows it after **Follow the window theme**, named after the file, and it can be picked again later.
 Delete that file to take it off the list.
 
-`boltty terminal-colors import FILE.palette` still prints a Ptyxis palette's `[Dark]` section as
+`boltty-cli terminal-colors import FILE.palette` still prints a Ptyxis palette's `[Dark]` section as
 `terminal_colors` JSON.
 
 ## Images
@@ -384,9 +384,9 @@ and agents.
 From a terminal:
 
 ```text
-boltty-gui server status [--socket PATH]    version, pid and pane count; exit 3 when no server runs
-boltty-gui server stop [--socket PATH]      stops it (every pane ends at once) and waits until it is gone, at most 5 s
-boltty-gui server restart [--socket PATH]   stops it and starts a new one from the installed boltty-gui
+boltty-cli server status [--socket PATH]    version, pid and pane count; exit 3 when no server runs
+boltty-cli server stop [--socket PATH]      stops it (every pane ends at once) and waits until it is gone, at most 5 s
+boltty-cli server restart [--socket PATH]   stops it and starts a new one from the installed boltty-server
 ```
 
 Without `--socket` the commands take the server of the pane they run in (`BOLTTY_SOCKET`), else the default one.
@@ -451,7 +451,7 @@ Dictionary (`compose_dictionary`), Dictionary folder (`compose_dictionary_dir`) 
 
 ## Changes
 
-In the new window, a folder inside a git repository shows how far its work tree is from the last commit, untracked
+A folder inside a git repository shows how far its work tree is from the last commit, untracked
 files counted and ignored ones not. A side tab shows the lines added and removed ("+11 −8") after its branch, and a
 tab whose panes are in different work trees shows each count on its pane's row instead. The command input shows the
 file count beside them ("8 files +11 −8"), and the status line shows the count when the pane shows no input. Counts

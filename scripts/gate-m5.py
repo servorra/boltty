@@ -214,7 +214,7 @@ def owner_copy_search(o, tab_id, block_id, secret):
 
 def suite(bins, d, env, fault):
     socket = d / 'server.sock'
-    server = spawn([bins / 'boltty', '--server', '--socket', socket], env=env)
+    server = spawn([bins / 'boltty-server', '--server', '--socket', socket], env=env)
     until(lambda: socket.exists() or (server.poll() is not None and require(False, 'server startup')), 'socket startup')
     helper = bins / 'boltty-agent-gate'
     o = Pipe([helper, 'owner', socket], env=env)
@@ -340,7 +340,7 @@ def suite(bins, d, env, fault):
         done(o, ot, oc)
         require(events(a, 0)['gap'] is True, 'explicit ring gap')
 
-        mcp = Pipe([bins / 'boltty', 'mcp', '--socket', socket], env=env)
+        mcp = Pipe([bins / 'boltty-cli', 'mcp', '--socket', socket], env=env)
         init = mcp.rpc('initialize', dict(protocolVersion='2024-11-05', capabilities={}, clientInfo=dict(name='fixed-gate', version='1')))
         require(init['protocolVersion'] == '2024-11-05', 'MCP version')
         mcp.send(dict(jsonrpc='2.0', method='notifications/initialized'))

@@ -16,7 +16,7 @@ if [[ ${BOLTTY_GATE_BINARIES_READY:-0} != 1 && -z ${BOLTTY_AGENT_GATE:-} ]]; the
   # Only the owner test client is built; the window is BOLTTY_BIN's.
   exec 9>"${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}"
   flock 9
-  cargo build --offline -p boltty --bin boltty-agent-gate -j8
+  cargo build --offline -p boltty-server --bin boltty-agent-gate -j8
   exec 9>&-
 fi
 work=$(mktemp -d "$CARGO_TARGET_DIR/one-pane.XXXXXX")

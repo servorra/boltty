@@ -1,4 +1,4 @@
-"""The agent view gates' kit: a real boltty-gui window (side_window.SideWindow) whose agent tools start the fake ACP
+"""The agent view gates' kit: a real boltty window (side_window.SideWindow) whose agent tools start the fake ACP
 agent, and readers for the fake's log. Gates import it; README.md describes the fake agent itself.
 
     from agent_kit import AgentWindow, fake_log

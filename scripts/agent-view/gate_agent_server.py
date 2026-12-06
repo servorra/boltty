@@ -6,7 +6,7 @@ masks what reaches an agent.
 Usage: gate_agent_server.py [--app PATH] [--fault NAME] [--only P1|P2|...] [--keep]
 
 No window. Each check starts its own session server, `<app> --server --socket <work>/s.sock` (--app, else
-$BOLTTY_GPUI_BIN, else target/release/boltty-gui; P1 adds --post-ai), with HOME and the XDG folders in a scratch
+$BOLTTY_BIN, else target/release/boltty; P1 adds --post-ai), with HOME and the XDG folders in a scratch
 folder and PATH=/usr/bin:/bin. The gate talks to it as the owner (v3 auth with the token in s.sock.owner, as the
 window does) and, where a check says so, as an agent: a plain connection that never authenticates. The agent is
 scripts/agent-view/fake_acp_agent.py (README.md there), started by the server with
@@ -74,7 +74,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                        transcript's text entries, joined, are "You said: hello".
 
 Prints one "PASS Pn name" or "FAIL Pn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). The planted
-faults go to the server in BOLTTY_CONTROL_FAULT (a boltty-gui built with the control-faults feature):
+faults go to the server in BOLTTY_CONTROL_FAULT (a boltty built with the control-faults feature):
   postai-start-agent  P1    answer-any-client  P2    approval-auto-allow  P3    acp-context-unmasked  P4
   transcript-unmasked-for-agents  P5    stopall-skips-acp  P6    agent-dies-with-window  P7
   postai-live-keeps-agent  P8    no-agent-update-event  P9 (the server publishes no agent_update events)
@@ -99,7 +99,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
@@ -238,7 +238,7 @@ class Server:
             env["BOLTTY_CONTROL_FAULT"] = FAULT
         self.errors = (self.work / "server.err").open("wb")
         self.process = subprocess.Popen(
-            [str(APP), "--server", "--socket", str(self.sock), *(["--post-ai"] if post_ai else [])],
+            [str(Path(APP).with_name("boltty-server")), "--server", "--socket", str(self.sock), *(["--post-ai"] if post_ai else [])],
             env=env,
             cwd=self.home,
             stdin=subprocess.DEVNULL,

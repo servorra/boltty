@@ -3,7 +3,7 @@
 
 Usage: gate_history_panel.py [--app PATH] [--fault NAME] [--only HP1,HK2] [--keep]
 
-Each check opens its own boltty-gui window (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, copied
+Each check opens its own boltty window (--app, else $BOLTTY_BIN, else target/release/boltty, copied
 first) in pane_gate_kit.PaneWindow: a private Xvfb, scratch HOME and XDG folders, xdotool and stand-in programs.
 The user's history, config and session server are never touched. The gate runs under the window-gate lock and
 installs nothing.
@@ -136,7 +136,7 @@ Which Ctrl+R ("stand-in": a shell's own Ctrl+R that saves the line it was given)
   HY3 "shell" with the default binding: bash's reverse-i-search; no panel
   HY4 Reset to default from "panel": the key leaves the config file; Ctrl+R reaches the stand-in again
 
-Planted faults (a boltty-gui built with control-faults, BOLTTY_CONTROL_FAULT), each with every check that must
+Planted faults (a boltty built with control-faults, BOLTTY_CONTROL_FAULT), each with every check that must
 FAIL; all others must PASS on a finished build:
   history-enter-runs           Enter also runs                               HP8 HC1 HC3
   history-ignores-binding      the panel opens whatever the shell binds      HK2 HK3 HK4 HK5 HK6 HK7 HK9 HK10 HK17
@@ -1587,7 +1587,7 @@ FAULTS = (
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
-    parser.add_argument("--app", default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gui"))
+    parser.add_argument("--app", default=os.environ.get("BOLTTY_BIN") or str(REPO / "target/release/boltty"))
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--only", help="comma-separated check numbers")
     parser.add_argument("--keep", action="store_true")

@@ -4,9 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-# With BOLTTY_BIN (boltty-gui) the gate drives that binary and today's boltty is not built.
+# With BOLTTY_BIN the gate drives that window; without it the three programs are built.
 if [[ -z ${BOLTTY_BIN:-} ]]; then
-    flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+    scripts/build-programs.sh --faults -q --release --offline --locked
+    export BOLTTY_BIN=$CARGO_TARGET_DIR/release/boltty
 fi
 if [[ ${1:-} == --faults ]]; then
     caught=0

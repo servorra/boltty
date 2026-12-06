@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""M2 acceptance: fixed design inputs, real PTYs/parser/GPU, Python comparisons."""
-import base64
+"""M2 acceptance: fixed design inputs, real PTYs/parser, Python comparisons."""
 import json
 import os
 from pathlib import Path
@@ -9,38 +8,15 @@ _config_xml_spec = _config_xml_util.spec_from_file_location('boltty_config_xml',
 config_xml = _config_xml_util.module_from_spec(_config_xml_spec)
 _config_xml_spec.loader.exec_module(config_xml)  # config.xml writer and reader shared by the gate harnesses
 import signal
-import struct
 import subprocess
 import sys
 import tempfile
-import zlib
 
 
 CONFIG = {"font_size_pt": 12, "columns": 80, "rows": 24}
-COLOURS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255))
-NAMES = ("red", "green", "blue", "white")
-
-
 def require(condition, message):
     if not condition:
         raise AssertionError(message)
-
-
-def png_chunk(kind, data):
-    return (struct.pack('>I', len(data)) + kind + data
-            + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff))
-
-
-def image_input():
-    # PNG scanlines are independently specified RGBA, filter type zero.
-    scanlines = (b'\0\xff\0\0\xff\0\xff\0\xff'
-                 b'\0\0\0\xff\xff\xff\xff\xff\xff')
-    png = (b'\x89PNG\r\n\x1a\n'
-           + png_chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 2, 8, 6, 0, 0, 0))
-           + png_chunk(b'IDAT', zlib.compress(scanlines))
-           + png_chunk(b'IEND', b''))
-    return (b'\x1b[3;3H\x1b_Ga=T,f=100,t=d,i=1,c=2,r=2,q=2;'
-            + base64.b64encode(png) + b'\x1b\\')
 
 
 def private_write(path, content):
@@ -65,25 +41,6 @@ def observe(binary, option, path):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.communicate(timeout=5)
-
-
-def compare_images(observed, fault):
-    if fault == 'image':
-        # Alter only an observation, never the fixture or expected colours.
-        observed['whole'][0] = [0, 0, 0, 255]
-    for mode in ('whole', 'chunked'):
-        samples = observed.get(mode)
-        require(isinstance(samples, list) and len(samples) == 4,
-                mode + ': expected four RGBA samples')
-        for name, expected, sample in zip(NAMES, COLOURS, samples):
-            label = mode + ' ' + name + ' quadrant'
-            require(isinstance(sample, list) and len(sample) == 4,
-                    label + ': expected RGBA sample')
-            require(all(type(v) is int and 0 <= v <= 255 for v in sample),
-                    label + ': invalid RGBA channel')
-            require(sample[3] == 255, label + ': expected alpha 255 / observed ' + repr(sample[3]))
-            require(all(abs(sample[i] - expected[i]) <= 8 for i in range(3)),
-                    label + ': expected RGB %r +/-8 / observed %r' % (expected, sample[:3]))
 
 
 def compare_state(state):
@@ -144,29 +101,27 @@ def compare_state(state):
 def gate():
     require(len(sys.argv) == 1, 'usage: scripts/gate-m2.sh')
     fault = os.environ.get('BOLTTY_GATE_FAULT', '')
-    require(fault in ('', 'image'), 'unknown BOLTTY_GATE_FAULT: ' + fault)
+    require(fault in ('', 'status'), 'unknown BOLTTY_GATE_FAULT: ' + fault)
     target = Path(os.environ.get('CARGO_TARGET_DIR', str(Path(__file__).resolve().parents[1] / 'target'))).resolve()
-    renderer = target / 'debug' / 'boltty-image-gate'
     state_binary = target / 'debug' / 'boltty-state-gate'
-    for binary in (renderer, state_binary):
-        require(binary.is_file() and os.access(binary, os.X_OK), 'missing executable: ' + str(binary))
+    require(state_binary.is_file() and os.access(state_binary, os.X_OK), 'missing executable: ' + str(state_binary))
     with tempfile.TemporaryDirectory(prefix='boltty-m2-', dir=target) as directory:
         root = Path(directory)
         os.chmod(root, 0o700)
-        image = root / 'image.apc'
         config = root / 'config.xml'
-        private_write(image, image_input())
         private_write(config, config_xml.dump(CONFIG).encode('utf-8'))
-        compare_images(observe(renderer, '--input', image), fault)
-        print('1 APC/image pixels whole and two-byte PASS', flush=True)
-        compare_state(observe(state_binary, '--config', config))
-        print('2 split PTYs/config/DPI/zoom PASS', flush=True)
+        state = observe(state_binary, '--config', config)
+        if fault == 'status':
+            # Alter only an observation, never the fixture or the expected values.
+            state['exit_codes'] = [0, 1, 0]
+        compare_state(state)
+        print('1 split PTYs/config/DPI/zoom PASS', flush=True)
     env = os.environ.copy()
     env.pop('BOLTTY_GATE_FAULT', None)
     m1 = Path(__file__).resolve().with_name('gate-m1.sh')
     result = subprocess.run([str(m1)], env=env, check=False)
     require(result.returncode == 0, 'M1 regression failed')
-    print('3 M1 regression PASS', flush=True)
+    print('2 M1 regression PASS', flush=True)
 
 
 def interrupted(signum, frame):

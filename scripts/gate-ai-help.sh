@@ -15,7 +15,7 @@
 # then gate-window-chrome.sh, gate-floating.sh, gate-settings.sh and gate-agent-view.sh.
 #
 # --faults runs the gates good first, then every planted fault below on the check it is aimed at (hours; the older
-# gates are not run, each has its own --faults). Binaries: BOLTTY_GPUI_BIN (else target/release/boltty-gui, built with
+# gates are not run, each has its own --faults). Binaries: BOLTTY_BIN (else target/release/boltty, built with
 # control-faults), BOLTTY_MODEL_PROBE, BOLTTY_AI_VIEW_PROBE and BOLTTY_AI_CONFIG_PROBE (else target/release/examples/...);
 # all are pinned for the run. scripts/full-gate-lib.sh does the running.
 set -euo pipefail

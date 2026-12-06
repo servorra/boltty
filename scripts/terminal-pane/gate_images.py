@@ -3,7 +3,7 @@
 
 Usage: gate_images.py [--app PATH] [--fault NAME] [--keep] [--only I1|I2|...]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 (device px =
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 (device px =
 logical px) in the side tabs harness, one fresh window per check: bash, Editor input, one pane, PATH=/usr/bin:/bin,
 cursor blink, animations and the startup animation off (nothing moves but what a check makes move).
 Each check writes the exact bytes a program would print to a file in HOME, and the pane runs `cat FILE; sleep 600`
@@ -70,7 +70,7 @@ Expected results, fixed before the run:
                          and the screen shows after-jpeg on a row of its own.
 
 Prints one "PASS In name" or "FAIL In name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(I14; a boltty-gui built with the control-faults feature, see control_record.rs), each failing its check:
+(I14; a boltty built with the control-faults feature, see control_record.rs), each failing its check:
   kitty-image-hidden I1, image-offset-by-one I2, image-stays-on-scroll I3, image-delete-ignored I4,
   image-pixels-per-placement I5, image-channels-swapped I6, image-limits-off I7, image-idle-redraw I8,
   pi-protocol-overwritten I9, iterm2-cursor-stays I10, iterm2-height-ignored I11, iterm2-download-drawn I12,
@@ -106,7 +106,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

@@ -8,14 +8,13 @@
 
 use std::{path::PathBuf, process::ExitCode};
 
-use boltty_client::{BUILD_VERSION, programs, session};
+use boltty_client::{BUILD_VERSION, session};
 use boltty_state::config::StartupOverrides;
 
 const USAGE: &str = "boltty-server [--server|--stdio] [--socket PATH] [--config PATH] [--post-ai]
 boltty-server --version";
 
 fn main() -> ExitCode {
-    programs::separate();
     let (mut stdio, mut socket, mut config) = (false, None, None);
     let mut overrides = StartupOverrides::default();
     let mut args = std::env::args().skip(1);

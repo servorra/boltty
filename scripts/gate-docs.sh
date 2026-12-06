@@ -54,8 +54,6 @@ def table(source, name):
     names = set(re.findall(r'\(\s*"([a-z0-9_]+)"', match.group(1))) if match else set()
     require(bool(names), 'source key table missing: ' + name)
     return names
-def named(text):
-    return set(re.findall(r'NamedKey::(\w+)',text))
 def binding_labels(source, planted):
     # Every chord of the BINDINGS table. An entry this cannot read fails the gate instead of going unchecked.
     match = re.search(r'\bconst\s+BINDINGS\b[^=]*=\s*&\[(.*?)\n\];', source, re.S)
@@ -80,11 +78,11 @@ def binding_labels(source, planted):
         labels.add('+'.join(held+[name]))
     return labels
 def window_keys(side_source, tree_source):
-    # Keys the new window handles outside BINDINGS: the tab switcher, the tab numbers and the line style letters.
+    # Keys the window handles outside BINDINGS: the tab switcher, the tab numbers and the line style letters.
     # Each is read from the condition that guards it; a handler written another way fails the gate.
     def one(pattern, code, what):
         found = list(re.finditer(pattern, code, re.S))
-        require(len(found) == 1, 'a new window key handler the gate cannot read: ' + what)
+        require(len(found) == 1, 'a window key handler the gate cannot read: ' + what)
         return found[0]
     side = function(side_source,'side_filter_key')
     # What follows this guard is the filter field's own typing.
@@ -131,56 +129,8 @@ doc_keys = set(re.findall(r'^\| `([a-z0-9_]+)` \|',read('docs/config.md'),re.M))
 if fault == 'docs': doc_keys.add('made_up_config_key')
 check('config keys',keys,doc_keys)
 
-main = function(read('crates/boltty/src/main.rs'),'key')
-letter_matches = blocks(main,r'match lower\.as_str\(\)\s*\{')
-shortcuts = {'Ctrl+Shift+'+x.upper() for x in arms(letter_matches[0])}
-settings_blocks = blocks(main, r'if\s+self\.settings_open\(\)\s*\{')
-require(len(settings_blocks) == 1, 'expected one settings modal key block')
-terminal_keys = main.replace(settings_blocks[0], '', 1)
-shortcuts.update('Ctrl+Shift+'+x.upper() for x in re.findall(r'eq_ignore_ascii_case\("([a-z])"\)',terminal_keys))
-shortcuts.update('Ctrl+'+x for x in arms(letter_matches[1]))
-shortcuts.update(('Ctrl+' if x=='Tab' else 'Ctrl+Shift+')+x for x in named(main))
-# Modal and card handlers have their own contexts, not terminal chords.
-shortcuts.update('Ctrl+'+x for x in re.findall(r'control_key\(\)[^\n]*?ch\s*==\s*"([^"]+)"', terminal_keys))
-shortcuts.update('Settings:Ctrl+'+x.upper() for x in re.findall(r'eq_ignore_ascii_case\("([a-z])"\)', settings_blocks[0]))
-shortcuts.update('Settings:'+x for x in named(function(read('crates/boltty/src/settings_panel.rs'),'key')))
-card = function(read('crates/boltty/src/studio.rs'),'card_key')
-card_match = blocks(card, r'\bmatch\s+key\s*\{')
-require(len(card_match) == 1, 'expected one card key match')
-shortcuts.update(named(card[:card.index('match key')]))
-shortcuts.update('Card:'+x for x in named(card_match[0]))
-stop = main.index('"v4.revoke_all"')
-require(all(x in main[:stop] for x in ('control_key()','shift_key()','NamedKey::Escape'))
-        and stop < main.index('self.compose.active_target()')
-        and stop < main.index('self.panels.open'), 'revoke shortcut must precede modal routing')
-for prefix,path,method in [
-    ('Palette','crates/boltty/src/panels.rs','key'),
-    ('File prompt','crates/boltty/src/editor_workspace.rs','prompt_key'),
-    ('Editor','crates/boltty/src/editor.rs','key'),
-    ('Compose','crates/boltty/src/compose.rs','handle_key'),
-    ('Search','crates/boltty/src/scrollback_search.rs','key')]:
-    code = function(read(path),method)
-    shortcuts.update(prefix+':'+x for x in named(code))
-    if prefix == 'Editor':
-        for movement in blocks(code,r'match key\s*\{'):
-            if 'Some("left")' in movement:
-                shortcuts.update(prefix+':Shift+'+x for x in named(movement))
-        for names,guard,action in arm_details(blocks(code,r'match lower\.as_str\(\)\s*\{')[0]):
-            alt = 'modifiers.alt_key()' in guard and '!modifiers.alt_key()' not in guard
-            base = 'Ctrl+' + ('Alt+' if alt else '')
-            for name in names:
-                shortcuts.add(prefix+':'+base+name.upper())
-                if 'if extend' in action:
-                    shortcuts.add(prefix+':'+base+'Shift+'+name.upper())
-    elif prefix == 'Compose':
-        for m in re.finditer(r'eq_ignore_ascii_case\("([a-z])"\)([^\n{]*)\{',code):
-            modifiers = 'Ctrl+Alt+' if 'alt_key()' in m.group(2) else 'Ctrl+'
-            shortcuts.add(prefix+':'+modifiers+m.group(1).upper())
-        if 'NamedKey::Enter' in code and re.search(r'modifiers\.control_key\(\)\s*&&\s*!modifiers\.shift_key\(\)',code):
-            shortcuts.add(prefix+':Ctrl+Enter')
-    elif prefix == 'Search' and 'mods.shift_key()' in code:
-        shortcuts.add(prefix+':Shift+Enter')
-# The text-mode editor has its own input vocabulary, not winit's NamedKey.
+shortcuts = set()
+# The text-mode editor reads its terminal's keys.
 tui = function(read('crates/boltty-cli/src/tui.rs'),'key')
 shortcuts.update('TUI:F'+n for n in re.findall(r'KeyCode::F\((\d+)\)',tui))
 for name in set(re.findall(r'KeyCode::(\w+)',tui))-{'Char','F'}:
@@ -193,10 +143,10 @@ for block in blocks(tui,r'if ctrl\s*\{'):
     shortcuts.update('TUI:Ctrl+'+c.upper() for c in re.findall(r"KeyCode::Char\('([a-z])'\)",block))
 for movement in re.findall(r'((?:KeyCode::\w+\s*(?:\|\s*)?)+)=>\s*self\.move_cursor\(',tui):
     shortcuts.update('TUI:Shift+'+x for x in re.findall(r'KeyCode::(\w+)',movement))
-# The new window's shortcuts are a table of data. Each entry is written out as Chord::label writes it.
+# The window's shortcuts are a table of data. Each entry is written out as Chord::label writes it.
 shortcuts.update(binding_labels(read('crates/boltty-state/src/keys.rs'), planted=fault == 'keys'))
-side_tabs = read('crates/boltty-gui/src/main_window/side_tabs.rs')
-files_tree = read('crates/boltty-gui/src/main_window/tools.rs')
+side_tabs = read('crates/boltty/src/main_window/side_tabs.rs')
+files_tree = read('crates/boltty/src/main_window/tools.rs')
 if fault == 'window-keys':
     # In memory, the Files tree answers another letter than the one the docs name.
     require('keystroke.key != "l"' in files_tree, 'the window-keys fault found nothing to change')

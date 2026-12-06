@@ -1,4 +1,4 @@
-"""The side tabs gate's window: the chrome harness's real boltty-gui window, with the fixtures the side column needs.
+"""The side tabs gate's window: the chrome harness's real boltty window, with the fixtures the side column needs.
 
 The window is chrome_harness.RealWindow (a private Xvfb, an isolated HOME and XDG folders, the control record, the
 frame trace, xdotool input), started without the harness's second tab and with extra environment variables such as
@@ -108,7 +108,7 @@ def make_fixtures(home):
 
 
 class SideWindow(RealWindow):
-    """One boltty-gui window at scale 1 with the fixtures; `extra_env` is added to the window's environment."""
+    """One boltty window at scale 1 with the fixtures; `extra_env` is added to the window's environment."""
 
     def __init__(
         self,

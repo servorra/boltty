@@ -4,13 +4,13 @@ window's "Restart session server" and "Stop session server" entries (Marc, Y192)
 
 Usage: gate_server_commands.py [--app PATH] [--only C1,C2,...] [--fault NAME] [--keep]
 
-boltty-gui is --app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults. Run it under
+boltty is --app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults. Run it under
 gate-env and the gate lock. Every server runs on a private socket in a scratch folder (never the user's own
 $XDG_RUNTIME_DIR/boltty/server.sock), every command is given that socket with --socket and the scratch folders as its
 XDG folders, and every process the gate stops is one it started, by process ID.
 
 "Gone" means the server process has exited (no /proc entry, or a zombie) and its socket file does not exist. The
-version is the last word of `boltty-gui --version`. A server's panes are counted from the owner API's list_tabs.
+version is the last word of `boltty --version`. A server's panes are counted from the owner API's list_tabs.
 
 Expected results, fixed before the run:
   C1 stop-0       a server with no tab: `server stop --socket S` prints exactly "Session server stopped." and exits 0
@@ -32,7 +32,7 @@ Expected results, fixed before the run:
                   server_pid other than the old one, whose /proc exe is the same file as the command's; the new
                   server holds none of the old tabs; `server status` then names the new process ID and V.
   C7 refused      a server with 1 tab running the shell: from inside that pane (the program the pane runs, which the
-                  server counts as an agent, not the owner) both `boltty-gui server stop` (BOLTTY_SOCKET from the
+                  server counts as an agent, not the owner) both `boltty-cli server stop` (BOLTTY_SOCKET from the
                   pane's environment) and a raw v3 `server_stop` request on BOLTTY_SOCKET are refused: the command
                   exits non-zero and the request's reply has "ok": false. 2 s later the server is the same process
                   and its socket answers.
@@ -85,7 +85,7 @@ sys.path.insert(0, str(REPO / "scripts/side-tabs"))
 sys.path.insert(0, str(REPO / "scripts/window-chrome"))
 sys.path.insert(0, str(REPO / "scripts"))
 from boltty_config_xml import mark_logo_shown
-from boltty_gate_app import render_env
+from boltty_gate_app import render_env, server_binary
 from chrome_harness import Conn, Fail, private_folder, until
 from side_window import SideWindow
 
@@ -99,7 +99,7 @@ def arg(name: str, default: str | None = None) -> str | None:
 APP = Path(
     arg(
         "--app",
-        os.environ.get("BOLTTY_GPUI_BIN", str(REPO / "target/release/boltty-gui")),
+        os.environ.get("BOLTTY_BIN", str(REPO / "target/release/boltty")),
     )
 ).resolve()
 FAULT = arg("--fault")
@@ -233,7 +233,7 @@ class Server:
     def __init__(self, work: Path) -> None:
         self.work, self.env, self.sock = work, scratch_env(work), work / "server.sock"
         self.process = subprocess.Popen(
-            [str(APP), "--server", "--socket", str(self.sock)],
+            [str(Path(APP).with_name("boltty-server")), "--server", "--socket", str(self.sock)],
             env=self.env,
             cwd=str(work / "home"),
             stdin=subprocess.DEVNULL,
@@ -302,10 +302,10 @@ def tab_ids(sock: Path) -> list[str]:
 def command(
     env: dict[str, str], *words: str, timeout: float = 15.0
 ) -> tuple[int, str, float]:
-    """`boltty-gui server WORDS...`: (exit code, stdout and stderr, seconds taken)."""
+    """`boltty-cli server WORDS...`: (exit code, stdout and stderr, seconds taken)."""
     began = time.monotonic()
     done = subprocess.run(
-        [str(APP), "server", *words],
+        [str(Path(APP).with_name("boltty-cli")), "server", *words],
         env=env,
         capture_output=True,
         text=True,
@@ -426,12 +426,12 @@ def check_restart(work: Path) -> None:
             )
         else:
             try:
-                same = os.path.samefile(f"/proc/{new_pid}/exe", APP)
+                same = os.path.samefile(f"/proc/{new_pid}/exe", server_binary(APP))
             except OSError:
                 same = False
             if not same:
                 wrong.append(
-                    f"the new server {new_pid} runs another program than {APP}"
+                    f"the new server {new_pid} runs another program than {server_binary(APP)}"
                 )
             kept = [t for t in tab_ids(server.sock) if t in old_tabs]
             if kept:

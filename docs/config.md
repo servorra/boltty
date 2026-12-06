@@ -135,17 +135,17 @@ settings plus the change. A file you may not read is treated the same way: Boltt
 | --- | --- | --- | --- |
 | `font_size` | number | 14.67 (11 pt) | Finite, 8–32 logical pixels inclusive |
 | `font_size_pt` | number | 11 | Legacy: finite, 6–48 points inclusive; font_size wins when both exist |
-| `theme` | string | `system` | `dark`, `light`, `system` or `omarchy`; system follows desktop changes live, falling back to dark; omarchy follows Omarchy's current theme (new window; elsewhere it counts as system). Without any of `theme`, `theme_dark`, `theme_light`, `terminal_colors` and `colors`, the new window follows Omarchy while its `colors.toml` exists ([Omarchy](themes.md#omarchy)) |
-| `theme_dark` | string | `graphite-dark` (old window: `stone-dark`) | Dark built-in ID or safe `user:<slug>` ID |
-| `theme_light` | string | `graphite-light` (old window: `stone-light`) | Light built-in ID or safe `user:<slug>` ID |
-| `post_ai` | boolean | not set | true turns AI features off (Settings > General > "AI features" shows its opposite): a plain terminal, agents refused, `boltty mcp` exits 2. Not set means false: AI features are on, and the window shows the first-start card once. See [AI features](ai-features.md) |
+| `theme` | string | `system` | `dark`, `light`, `system` or `omarchy`; system follows desktop changes live, falling back to dark; omarchy follows Omarchy's current theme. Without any of `theme`, `theme_dark`, `theme_light`, `terminal_colors` and `colors`, the window follows Omarchy while its `colors.toml` exists ([Omarchy](themes.md#omarchy)) |
+| `theme_dark` | string | `graphite-dark` | Dark built-in ID or safe `user:<slug>` ID |
+| `theme_light` | string | `graphite-light` | Light built-in ID or safe `user:<slug>` ID |
+| `post_ai` | boolean | not set | true turns AI features off (Settings > General > "AI features" shows its opposite): a plain terminal, agents refused, `boltty-cli mcp` exits 2. Not set means false: AI features are on, and the window shows the first-start card once. See [AI features](ai-features.md) |
 | `ai_features_asked` | boolean | false | true once the first-start card has been answered, so it does not ask again; the card writes it, with `post_ai` |
 | `colors` | object | none | Overrides the active theme's named tokens (below) with `#rrggbb` or `#rrggbbaa` strings, one element per token |
 | `columns` | integer | 80 | 1–1000 inclusive |
 | `rows` | integer | 24 | 1–1000 inclusive; columns × rows must not exceed 250,000 |
 | `compose_dictionary` | string | `en_US` | 1–64 ASCII letters, digits, `_` or `-`; Hunspell dictionary basename |
 | `compose_dictionary_dir` | string | `/usr/share/hunspell` | Absolute directory containing the language's `.aff` and `.dic` files |
-| `compose_spell_check` | boolean | true | Mark misspelled words in the new window's compose box (never over a shell's prompt). Settings > Editor, "Check spelling" |
+| `compose_spell_check` | boolean | true | Mark misspelled words in the compose box (never over a shell's prompt). Settings > Editor, "Check spelling" |
 | `compose_send_enter` | boolean | false | After a compose send, press Enter: one CR after the paste to a program, or run the text from the input over a shell. Never in an agent's own screen. Settings > Editor, "Enter after sending" |
 | `osc52_write` | boolean | true | Allow programs to write up to 1 MiB of UTF-8 clipboard text |
 | `osc52_read` | boolean | false | Explicitly allow clipboard reads, capped at 64 KiB |
@@ -186,8 +186,8 @@ settings plus the change. A file you may not read is treated the same way: Boltt
 | `cursor_blink` | string | `system` | `system` follows GNOME's cursor-blink, cursor-blink-time and cursor-blink-timeout (on, 1200, 10 when unreadable); `on` or `off` |
 | `cursor_blink_time_ms` | integer | 1200 | 100–10000; one full on-and-off cycle, for `on` (and `system` without GNOME) |
 | `cursor_blink_timeout_s` | integer | 10 | Seconds after the last key that blinking stops, with the cursor shown |
-| `terminal_colors` | object | `{}` | `background`, `foreground`, `cursor`, `selection` (`#rrggbb`) and `ansi` (16 colours); the terminal's colours only, unset ones follow the theme; a colour scheme or `boltty import-colors` writes all 20; see [the terminal](terminal.md#colour-schemes) |
-| `agents` | list | Claude Code `claude`, Codex `codex`, Pi `pi` | Up to 32 `<agent>` elements, each with a `<name>` and a `<command>`: nonempty text of at most 256 bytes; the tools the [agent picker](agent-pane.md), the input's Agent mode and `boltty agent` can start. An `<agent>` may also have an `<acp_command>` (at most 4096 bytes): the command that starts the tool over the Agent Client Protocol, usually through an adapter you install; with it the tool starts in Blocks, run by the session server, and the command is split into words as a shell splits them (quotes and backslashes, nothing expanded). Boltty never installs or downloads an adapter |
+| `terminal_colors` | object | `{}` | `background`, `foreground`, `cursor`, `selection` (`#rrggbb`) and `ansi` (16 colours); the terminal's colours only, unset ones follow the theme; a colour scheme or `boltty-cli import-colors` writes all 20; see [the terminal](terminal.md#colour-schemes) |
+| `agents` | list | Claude Code `claude`, Codex `codex`, Pi `pi` | Up to 32 `<agent>` elements, each with a `<name>` and a `<command>`: nonempty text of at most 256 bytes; the tools the [agent picker](agent-pane.md), the input's Agent mode and `boltty-cli agent` can start. An `<agent>` may also have an `<acp_command>` (at most 4096 bytes): the command that starts the tool over the Agent Client Protocol, usually through an adapter you install; with it the tool starts in Blocks, run by the session server, and the command is split into words as a shell splits them (quotes and backslashes, nothing expanded). Boltty never installs or downloads an adapter |
 | `agent_pane_access` | string | `read+run` | `read+run` or `off`: agent access of a pane started for an agent |
 | `notify_needs_you` | string | `card-and-desktop` | How the window tells of an agent that needs you (a permission request, a hook question): `card-and-desktop`, `card`, `desktop` or `nothing`. A card shows in the window's corner with the request's own answers, Open and Dismiss (and Restart on a stopped agent that can start again); a desktop notification goes out through `notify-send` only while the window is not focused, without actions, at most one per pane and kind every 10 seconds. With AI features off, neither shows |
 | `notify_done` | string | `card-and-desktop` | The same for an agent that is done (its turn ended, or it exited with status 0), with the values of `notify_needs_you` |

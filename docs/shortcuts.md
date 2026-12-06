@@ -21,12 +21,12 @@ until the window's plain-terminal view is connected.
 | `Ctrl+Shift+D` | Split right; with editor focus, prompt for another file |
 | `Ctrl+Shift+E` | Split below; with editor focus, prompt for another file |
 | `Ctrl+Shift+W` | Close focused pane. Asks first when a command, job, agent, compose draft or unsent agent prompt would be lost (a second, separate press closes); unsaved editor files stop the last terminal's close until each is saved or discarded; the last terminal closes its server. See [Closing](terminal.md#closing) |
-| `Ctrl+Shift+R` | Rename the active tab: a field takes the title's place, Enter saves, Esc cancels; an empty name goes back to the automatic title (new window). With a side tab row focused, F2 renames that tab (in a pane F2 goes to the program). With the side tabs folded to icons nothing opens and the status line says they are too narrow |
-| `Ctrl+Alt+Left` | Move the focus to the split to the left of the focused one; nothing moves at the tab's edge (new window) |
-| `Ctrl+Alt+Right` | Move the focus to the split to the right; nothing moves at the tab's edge (new window) |
-| `Ctrl+Alt+Up` | Move the focus to the split above; nothing moves at the tab's edge (new window) |
-| `Ctrl+Alt+Down` | Move the focus to the split below; nothing moves at the tab's edge (new window) |
-| `Ctrl+F6` | Move the keyboard from the pane into the window's controls, at the first in reading order (new window; plain F6 goes to the program) |
+| `Ctrl+Shift+R` | Rename the active tab: a field takes the title's place, Enter saves, Esc cancels; an empty name goes back to the automatic title. With a side tab row focused, F2 renames that tab (in a pane F2 goes to the program). With the side tabs folded to icons nothing opens and the status line says they are too narrow |
+| `Ctrl+Alt+Left` | Move the focus to the split to the left of the focused one; nothing moves at the tab's edge |
+| `Ctrl+Alt+Right` | Move the focus to the split to the right; nothing moves at the tab's edge |
+| `Ctrl+Alt+Up` | Move the focus to the split above; nothing moves at the tab's edge |
+| `Ctrl+Alt+Down` | Move the focus to the split below; nothing moves at the tab's edge |
+| `Ctrl+F6` | Move the keyboard from the pane into the window's controls, at the first in reading order (plain F6 goes to the program) |
 | `Ctrl+Shift+A` | Toggle agent access to the focused terminal |
 | `Ctrl+Shift+G` | Open the [agent picker](agent-pane.md); Enter starts the highlighted tool |
 | `Ctrl+Shift+K` | The focused pane's input to Ask and back ([AI help](terminal.md)) |
@@ -53,11 +53,6 @@ until the window's plain-terminal view is connected.
 | `Shift+PageUp` / `Shift+PageDown` | Scroll a terminal's history a page up or down (on the alternate screen the keys go to the program) |
 | `Shift+Home` / `Shift+End` | Scroll a terminal's history to the oldest or the newest row; in a command input that holds text they select instead |
 | `Ctrl+Shift+F6` | Focus/cycle visible command cards; reveal block actions (plain F6 goes to the program) |
-| `Card:ArrowLeft` | Choose the previous card action |
-| `Card:ArrowRight` | Choose the next card action |
-| `Card:Tab` | Choose the next card action |
-| `Card:Enter` | Activate the chosen block action |
-| `Card:Escape` | Return keyboard input to the pane |
 
 The top-bar New tab, Split, Agent and search controls are mouse alternatives to these shortcuts.
 In the agent picker, Up and Down choose a tool, Tab or Left/Right switch between a split and a new tab, and Escape closes it.
@@ -124,105 +119,7 @@ Keys a program in a pane receives follow xterm (`TERM=xterm-256color`): cursor k
 `ESC O x` after the program turns on application cursor keys (`ESC [?1h`, as mc and vim do); modified
 keys use xterm's forms (Shift+Up `ESC [1;2A`, Ctrl+Right `ESC [1;5C`, Ctrl+F5 `ESC [15;5~`);
 Shift+Tab sends `ESC [Z`; Alt prefixes `ESC`. F1–F12 all reach the program.
-## Settings
-
-| Key | Action |
-| --- | --- |
-| `Settings:Enter` | Apply the edited value or chosen import/export path |
-| `Settings:Escape` | Cancel the current editor/picker, or close Settings |
-| `Settings:Backspace` | Delete the final character, or selected field text |
-| `Settings:Ctrl+A` | Select the whole field |
-| `Settings:Ctrl+V` | Paste clipboard text into the field |
-| `Settings:ArrowUp` | Scroll the section up when not editing |
-| `Settings:ArrowDown` | Scroll the section down when not editing |
-
-## Palette and file prompts
-
-| Key | Action |
-| --- | --- |
-| `Palette:Escape` | Close palette/prompt |
-| `Palette:ArrowUp` | Previous action |
-| `Palette:ArrowDown` | Next action |
-| `Palette:Enter` | Run action or confirm prompt |
-| `Palette:Backspace` | Erase last prompt character |
-| `File prompt:Escape` | Cancel Open file / Load changes |
-| `File prompt:Enter` | Confirm pinned target/path |
-| `File prompt:Backspace` | Erase last path character |
-
-## Graphical editor
-
-| Key | Action |
-| --- | --- |
-| `Editor:Ctrl+S` | Save atomically; refuse external-file conflict |
-| `Editor:Ctrl+Z` | Undo |
-| `Editor:Ctrl+Shift+Z` | Redo |
-| `Editor:Ctrl+F` | Open local find prompt |
-| `Editor:Ctrl+Alt+A` | Accept selected hunk in memory |
-| `Editor:Ctrl+Alt+R` | Reject selected pending hunk |
-| `Editor:Ctrl+Alt+Shift+A` | Accept all pending applicable hunks |
-| `Editor:Ctrl+Alt+Shift+R` | Reject all pending hunks |
-| `Editor:ArrowLeft` | Move to previous Unicode character |
-| `Editor:ArrowRight` | Move to next Unicode character |
-| `Editor:ArrowUp` | Move to line above |
-| `Editor:ArrowDown` | Move to line below |
-| `Editor:Home` | Move to line start |
-| `Editor:End` | Move to line end |
-| `Editor:PageUp` | Move to page above |
-| `Editor:PageDown` | Move to page below |
-| `Editor:Shift+ArrowLeft` | Extend selection to previous Unicode character |
-| `Editor:Shift+ArrowRight` | Extend selection to next Unicode character |
-| `Editor:Shift+ArrowUp` | Extend selection to line above |
-| `Editor:Shift+ArrowDown` | Extend selection to line below |
-| `Editor:Shift+Home` | Extend selection to line start |
-| `Editor:Shift+End` | Extend selection to line end |
-| `Editor:Shift+PageUp` | Extend selection to page above |
-| `Editor:Shift+PageDown` | Extend selection to page below |
-| `Editor:Enter` | Insert newline; in find prompt, find next with wrap |
-| `Editor:Escape` | Close find prompt |
-| `Editor:Backspace` | Delete selection/previous character; erase in find prompt |
-| `Editor:Delete` | Delete selection/next character |
-| `Editor:Tab` | Insert tab |
-| `Editor:Space` | Insert space |
-
-Typing replaces the selection. Click/drag selects; Shift+click extends. Wheel
-scrolls text or the review preview under the pointer. Review buttons include
-accept/reject/all and previous/next; stale hunks cannot be applied.
-
-## Compose
-
-| Key | Action |
-| --- | --- |
-| `Compose:Ctrl+Enter` | Send one bracketed paste to the captured terminal (no extra Enter by default) |
-| `Compose:Escape` | Close suggestions/find first, otherwise close and retain draft |
-| `Compose:F7` | Request suggestions at/after caret, wrapping to the first misspelling |
-| `Compose:ArrowUp` | Previous suggestion; otherwise move caret up |
-| `Compose:ArrowDown` | Next suggestion; otherwise move caret down |
-| `Compose:Enter` | Apply selected suggestion; otherwise newline (or next find result) |
-| `Compose:Ctrl+Alt+A` | Add current misspelling to personal dictionary |
-| `Compose:Ctrl+S` | No file save: draft remains memory-only |
-| `Compose:Tab` | Insert tab |
-| `Compose:Space` | Insert space |
-
-Compose also uses editor navigation, Shift selection, find and undo/redo. It
-does not import review hunks. Drafts are at most 256 KiB UTF-8 and retained per
-terminal after Escape or send; closing the window can lose them.
-
-## Scrollback search
-
-| Key | Action |
-| --- | --- |
-| `Search:Enter` | Next match |
-| `Search:Shift+Enter` | Previous match |
-| `Search:Escape` | Close search |
-| `Search:Backspace` | Erase last query character |
-| `Search:Space` | Insert query space |
-
-Typing/IME changes the literal, case-sensitive query (up to 256 bytes). The
-matched view stays fixed until a query/navigation action. Plain URL clicks are
-inert; **Ctrl+click** opens only HTTP/HTTPS URLs. Ordinary path:line clicks open
-the editor. Hover underlines a complete URL visible in one physical row.
-
-## Text-mode editor: boltty edit
+## Text-mode editor: boltty-cli edit
 
 | Key | Action |
 | --- | --- |

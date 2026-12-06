@@ -9,15 +9,15 @@ name. The line model and the pixel checks are scripts/side-tabs/tree_lines.py.
 
 Usage: gate_hierarchy_files.py [--app PATH] [--only F1,F2,...] [--fault NAME] [--keep]
 
-Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
+Windows: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) in the
 side tabs harness (side_window.py), config {theme dark (light for the light window), tab_style vertical, tab_groups
 project, tools_panel on, command_input classic, restore_layout false, new_window_panes 1,
 animations false, cursor_blink off}. ~/HIH/boltty is a git repository holding the mockup's tree:
-  assets/boltty.svg; crates/boltty-core/Cargo.toml; crates/boltty-gui/{Cargo.toml, src/{main.rs, tokens.rs,
+  assets/boltty.svg; crates/boltty-core/Cargo.toml; crates/boltty/{Cargo.toml, src/{main.rs, tokens.rs,
   main_window/{agent_tabs.rs, side_tabs.rs, status.rs, status_tests.rs, parts/a.rs}}}; scripts/{gate-menu.sh,
   side-tabs/side_window.py}; CHANGELOG.md; Cargo.toml; README.md
 committed, then status.rs changed (M) and status_tests.rs untracked (U). parts/ adds a fifth level so the colours
-come round again. Tab 0 is cd'd into ~/HIH/boltty; Files shows that project. The gate opens crates, boltty-gui, src,
+come round again. Tab 0 is cd'd into ~/HIH/boltty; Files shows that project. The gate opens crates, boltty, src,
 main_window and parts by clicking their rows (top to bottom) and selects status.rs by clicking it.
 
 Record contract (to go into scripts/window-chrome/RECORD.md, "Hierarchy lines"):
@@ -37,13 +37,13 @@ Expected results, fixed before the run (seconds are the longest wait):
                       stays graph and side_tab_lines is not in the file; L, L, L: trace, off, graph (never cards);
                       Shift+L: off; L: graph. A click on tab 0's side row, then L: side_tab_lines "quiet" and
                       files-tree-lines still graph; Shift+L puts the side tabs back to graph.
-  F2 indent           the open folders crates, boltty-gui, src, main_window and parts (levels 0-4): each one's anchor
+  F2 indent           the open folders crates, boltty, src, main_window and parts (levels 0-4): each one's anchor
                       x is exactly 18 px right of its parent's (36 device px in a scale 2 window).
   F3 line-ends        Git graph: the leg into each file of main_window ends at its name - 5: on the leg's row mid, the
                       last column right of the turn with at least .3 of the leg's ink is name x - 6 (±1). Quiet: the
                       leg into each folder (parts, the child of main_window) ends at its chevron - 2: the last inked
                       column is chevron x - 3 (±1).
-  F4 level-colours    Git graph, dark: the guides under crates, boltty-gui, src, main_window and parts (levels
+  F4 level-colours    Git graph, dark: the guides under crates, boltty, src, main_window and parts (levels
                       0, 1, 2, 3, 4) in ANSI 4 #5e9cf0, 5 #c586e8, 6 #3fc4c0, 3 #e2b64f and 4 #5e9cf0 again, at .78.
   F5 trace            Trace: the route runs to status.rs (its end dot at status.rs's row); after a click on src's row
                       (src closed) the route ends at src: its end dot at src's row and no route pixel below src's row
@@ -70,7 +70,7 @@ Expected results, fixed before the run (seconds are the longest wait):
                       in the file, the side tabs' style graph (or none drawn), and the screen gone.
 
 Prints one "PASS Fn name" or "FAIL Fn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(BOLTTY_CONTROL_FAULT, a boltty-gui built with control-faults); each must make its check fail:
+(BOLTTY_CONTROL_FAULT, a boltty built with control-faults); each must make its check fail:
   files-follow-side F1   indent-12 F2   line-under-name F3   colour-by-depth-off F4   trace-through-closed F5
   files-lines-full-opacity F6   reset-keeps-key F7   files-row-offers-cards F7   bad-lines-value-silent F8
   files-picker-writes-side F9
@@ -104,7 +104,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = set(arg("--only", "").split(",")) - {""}
@@ -112,27 +112,27 @@ KEEP = "--keep" in ARGS
 FILES = [
     "assets/boltty.svg",
     "crates/boltty-core/Cargo.toml",
-    "crates/boltty-gui/Cargo.toml",
-    "crates/boltty-gui/src/main.rs",
-    "crates/boltty-gui/src/tokens.rs",
-    "crates/boltty-gui/src/main_window/agent_tabs.rs",
-    "crates/boltty-gui/src/main_window/side_tabs.rs",
-    "crates/boltty-gui/src/main_window/status.rs",
-    "crates/boltty-gui/src/main_window/parts/a.rs",
+    "crates/boltty/Cargo.toml",
+    "crates/boltty/src/main.rs",
+    "crates/boltty/src/tokens.rs",
+    "crates/boltty/src/main_window/agent_tabs.rs",
+    "crates/boltty/src/main_window/side_tabs.rs",
+    "crates/boltty/src/main_window/status.rs",
+    "crates/boltty/src/main_window/parts/a.rs",
     "scripts/gate-menu.sh",
     "scripts/side-tabs/side_window.py",
     "CHANGELOG.md",
     "Cargo.toml",
     "README.md",
 ]
-UNTRACKED = "crates/boltty-gui/src/main_window/status_tests.rs"
-CHANGED = "crates/boltty-gui/src/main_window/status.rs"
+UNTRACKED = "crates/boltty/src/main_window/status_tests.rs"
+CHANGED = "crates/boltty/src/main_window/status.rs"
 OPEN_CHAIN = [
     "crates",
-    "crates/boltty-gui",
-    "crates/boltty-gui/src",
-    "crates/boltty-gui/src/main_window",
-    "crates/boltty-gui/src/main_window/parts",
+    "crates/boltty",
+    "crates/boltty/src",
+    "crates/boltty/src/main_window",
+    "crates/boltty/src/main_window/parts",
 ]
 SIDE_DESCRIPTION = "How the side tabs draw projects, tabs and panes. L steps through them while the side tabs have the keyboard."
 FILES_DESCRIPTION = "How the tools panel's Files tree draws its folders. L steps through them while the tree has the keyboard."
@@ -452,7 +452,7 @@ def last_inked(image, y, x_from, x_to, bg, full, threshold=0.3):
 
 def f3(win, theme):
     wrong = []
-    folder = "crates/boltty-gui/src/main_window"
+    folder = "crates/boltty/src/main_window"
     for name, cut, kinds in (("graph", 5, (False,)), ("quiet", 2, (True,))):
         set_style(win, name)
         found = nodes(win)
@@ -527,7 +527,7 @@ def f5(win, theme):
     problems += tree_lines.draw(
         image, guides, legs, found, theme, "trace", target.id if target else None
     )
-    src = "crates/boltty-gui/src"
+    src = "crates/boltty/src"
     click_node(win, src)
     wait(lambda: (node_line(win, src) or {}).get("open") is False, 2)
     time.sleep(0.6)

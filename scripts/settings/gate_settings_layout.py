@@ -5,7 +5,7 @@ behind (Y31), and scaled down in narrow windows.
 
 Usage: gate_settings_layout.py [--app PATH] [--fault NAME] [--keep] [--only L1|L2|...]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 (device px =
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 (device px =
 logical px) in the side tabs harness, window 1200 x 800, one pane, top tabs. Boxes come from the control record
 (scripts/window-chrome/RECORD.md); pixels from a screenshot.
 
@@ -94,7 +94,7 @@ Expected results, fixed before the run (W x H the window's size):
      the difference at most 4 grey levels or 35% of the fill's difference.
 
 Prints one "PASS Ln name" or "FAIL Ln name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gui built with the control-faults feature, see control_record.rs), each failing its check:
+(a boltty built with the control-faults feature, see control_record.rs), each failing its check:
   settings-moves L1, nav-drops-page L2, close-button-dead L3, rows-no-dividers L4, open-settings-file-dead L5,
   scrim-click-ignored and scrim-faint L6, descriptions-cut L7, settings-fixed-size L8, segment-flat L9,
   font-menu-drops-family L10, font-stepper-unbounded L11, settings-corners-square L12 (the section list, title bar
@@ -128,7 +128,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -711,7 +711,7 @@ def segment_contrast(win):
     )
 
 
-# Shipped with Boltty, not installed for fontconfig (crates/boltty-gui/src/fonts.rs, BUNDLED): Geist Mono and
+# Shipped with Boltty, not installed for fontconfig (crates/boltty/src/fonts.rs, BUNDLED): Geist Mono and
 # JetBrains Mono, and the six coding fonts of the bundled-fonts rule (Marc, 2026-11-27, Y84 B).
 BUNDLED_FAMILIES = (
     "Geist Mono",

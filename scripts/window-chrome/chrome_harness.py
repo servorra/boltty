@@ -1,4 +1,4 @@
-"""The real-window harness for the window chrome gates: a private Xvfb, an isolated boltty-gui, xdotool and the record.
+"""The real-window harness for the window chrome gates: a private Xvfb, an isolated boltty, xdotool and the record.
 
 Isolation is G1's: nothing reaches the user's desktop session (no Wayland socket, no session bus), the runtime folder
 is exactly mode 0700, every folder is scratch, and the session server lives in the scratch folder. Windows and the
@@ -80,7 +80,7 @@ class Conn:
 
 
 class RealWindow:
-    """One boltty-gui window at one scale, on its own Xvfb."""
+    """One boltty window at one scale, on its own Xvfb."""
 
     kind = "real"
 

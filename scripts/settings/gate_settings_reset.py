@@ -19,7 +19,7 @@ Record contract (screen "settings"), shared with scripts/ai-help/gate_ai_setting
   - Editor > Tab size is a stepper ("−"/"+", step 1) in group row:editor_tab_size; Soft wrap a segmented control (Off,
     On); Format on save a switch; Colours up to a field; Files that are not UTF-8 a segmented control
     ("Open read-only", "Don't open"); Restart a crashed server a field for the count.
-  - `boltty-gui --print-defaults` prints config::DEFAULTS as one JSON object {key: default}.
+  - `boltty-cli --print-defaults` prints config::DEFAULTS as one JSON object {key: default}.
   - The editor pane (Ctrl+Shift+O, a path, Enter): landmark editor-bar (field text: the bar's message), editor-notice
     (field text: a notice instead of a pane; a refused file's at index 1,000,000, so the lowest drawn index is read), editor-spans (field count: colour spans on the drawn lines) and
     editor-lsp (field state: the language server's state as the bar shows it).
@@ -92,7 +92,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
@@ -263,7 +263,7 @@ def save_with_tab(win):
 def defaults():
     run = subprocess.run([str(APP), "--print-defaults"], capture_output=True, text=True, timeout=20, check=False)
     if run.returncode != 0:
-        raise Fail(f"boltty-gui --print-defaults exited {run.returncode}: {run.stderr.strip()[-200:]}")
+        raise Fail(f"boltty-cli --print-defaults exited {run.returncode}: {run.stderr.strip()[-200:]}")
     return json.loads(run.stdout)
 
 

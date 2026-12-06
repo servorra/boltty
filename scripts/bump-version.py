@@ -99,6 +99,9 @@ def main():
         srcinfo.read_text()
         .replace(f"/v{old}/", f"/v{new}/")
         .replace(f"boltty-{arch_old}", f"boltty-{arch_new}")
+        # The packages depend on each other at exactly this version.
+        .replace(f"={arch_old}-", f"={arch_new}-")
+        .replace(f"/v{arch_old}.tar.gz", f"/v{arch_new}.tar.gz")
     )
     srcinfo.write_text(
         re.sub(

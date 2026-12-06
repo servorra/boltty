@@ -4,7 +4,7 @@ marks column shows errors, git changes and find matches, Y67).
 
 Usage: gate_git_ticks.py [--app PATH] [--fault NAME] [--keep]
 
-One boltty-gui window (built with control-faults) in the window chrome harness at scale 1, 2000 x 1000 logical px,
+One boltty window (built with control-faults) in the window chrome harness at scale 1, 2000 x 1000 logical px,
 tab_groups "none" (the Files tree follows the pane's folder). The corpus's proj/ (make_corpora.py) is copied to
 ~/HIH/proj, src/main.rs written as gate_git.py's MAIN_RS_EDITED (one changed line, one added, one removed against
 HEAD), the shell sent `cd proj/src`, and main.rs clicked in the Files tree.
@@ -43,7 +43,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
 FAULTS = {"git-ticks-missing": "G7"}
@@ -131,7 +131,7 @@ def main():
         print(f"FAIL: unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
         return 1
     if not APP.is_file():
-        print(f"FAIL: no boltty-gui at {APP}")
+        print(f"FAIL: no boltty at {APP}")
         return 1
     work = Path(tempfile.mkdtemp(prefix="boltty-git-ticks."))
     win = None

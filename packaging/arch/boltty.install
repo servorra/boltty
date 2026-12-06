@@ -1,0 +1,17 @@
+# shellcheck shell=bash
+post_upgrade() {
+    # Said once, when coming from a version before the three programs.
+    case $2 in
+        1.* | 2.0.*) ;;
+        *) return 0 ;;
+    esac
+    cat <<'TEXT'
+Boltty is now three programs: boltty (the window), boltty-cli (the commands) and boltty-server (the session server).
+The names boltty-gui and boltty-gpui are gone, and commands moved from boltty to boltty-cli. Change agent hooks,
+agent configs, launchers and scripts that use them, for example:
+    boltty-gui hook ask  ->  boltty-cli hook ask
+    boltty-gui mcp       ->  boltty-cli mcp
+A session server started before this upgrade keeps running. "boltty-cli server restart" replaces it and ends every
+pane.
+TEXT
+}

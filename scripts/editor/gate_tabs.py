@@ -3,7 +3,7 @@
 
 Usage: gate_tabs.py [--app PATH] [--only T1|...|T5] [--fault NAME] [--keep]
 
-Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
+Windows: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) in the
 side tabs harness (scripts/side-tabs/side_window.py) at scale 1, with the tools panel on. The corpus's proj/ and
 outside/ (make_corpora.py) are copied into ~/HIH. Text is typed into the pane through the owner API; a printed
 `path:line` is found on the screen (owner API v4 screen) and clicked at the middle of its first cell, the cell found
@@ -66,7 +66,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS

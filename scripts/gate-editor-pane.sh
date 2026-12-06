@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Editor pane gate: today's editor pane drawn by boltty-gui. Prints one "ok:", "CAUGHT:", "pending:" or "FAIL:" line
+# Editor pane gate: today's editor pane drawn by boltty. Prints one "ok:", "CAUGHT:", "pending:" or "FAIL:" line
 # per check, then PASS or FAIL.
 #
-# Usage: BOLTTY_GPUI_BIN=PATH scripts/gate-editor-pane.sh [--faults]
-#   PATH is a boltty-gui built with `--features control-faults` (planted faults need it; without a fault it behaves as
+# Usage: BOLTTY_BIN=PATH scripts/gate-editor-pane.sh [--faults]
+#   PATH is a boltty built with `--features control-faults` (planted faults need it; without a fault it behaves as
 #   a release build).
 #
 # Without --faults:
-#   1. today's editor gates, unchanged: editor-core-gate (boltty-edit) and boltty-panel-gate (the editor controller);
+#   1. today's editor gate, unchanged: editor-core-gate (boltty-edit);
 #   2. the window checks (editor-pane/check_editor_pane.py): open from the Files tree beside the focused pane, typing,
 #      the pending-change marker, undo, Ctrl+S, the refused close with pending changes, no idle frames, syntax colours;
 #   3. the controls gate on the main window with an editor pane open (its bar's Save and Close), at scales 1 and 1.5;
@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 
 GATE_LOCK=${BOLTTY_GATE_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock}
 BUILD_LOCK=${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}
-binary=${BOLTTY_GPUI_BIN:-target/release/boltty-gui}
+binary=${BOLTTY_BIN:-target/release/boltty}
 WINDOW=scripts/editor-pane/check_editor_pane.py
 ENGINE_CHECK=scripts/terminal-pane/check_engine_free.sh
 LOAD_LIMIT=8
@@ -71,23 +71,20 @@ if [[ ${1:-} == --faults ]]; then
   exit 1
 fi
 
-# 1. Today's editor gates, built in debug as gate-m7-panel.sh builds them; the panel gate starts its own server from
-# the boltty binary beside it, in a scratch folder under the target.
+# 1. Today's editor gate, built in debug, in a scratch folder under the target.
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 scratch=$(mktemp -d "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/editor-pane-gate.XXXXXX")
 trap 'rm -rf -- "${scratch:?}"' EXIT
 mkdir -p "$scratch"/{home,config,data,state,cache,runtime}
 chmod g-s,u=rwx,go= "$scratch"/runtime
-if flock "$BUILD_LOCK" cargo build -q --offline --locked -j 8 -p boltty --bin boltty --bin boltty-panel-gate -p boltty-edit --bin editor-core-gate 2>"$scratch/build.log"; then
-  for gate in editor-core-gate boltty-panel-gate; do
-    status=0
-    output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" \
-      XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" XDG_CACHE_HOME="$scratch/cache" XDG_RUNTIME_DIR="$scratch/runtime" \
-      "$CARGO_TARGET_DIR/debug/$gate" 2>&1) || status=$?
-    if ((status == 0)); then ok "$gate: $(tail -n 1 <<<"$output")"; else fail "$gate: $(tail -n 2 <<<"$output" | tr '\n' ' ')"; fi
-  done
+if flock "$BUILD_LOCK" cargo build -q --offline --locked -j 8 -p boltty-edit --bin editor-core-gate 2>"$scratch/build.log"; then
+  status=0
+  output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" \
+    XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" XDG_CACHE_HOME="$scratch/cache" XDG_RUNTIME_DIR="$scratch/runtime" \
+    "$CARGO_TARGET_DIR/debug/editor-core-gate" 2>&1) || status=$?
+  if ((status == 0)); then ok "editor-core-gate: $(tail -n 1 <<<"$output")"; else fail "editor-core-gate: $(tail -n 2 <<<"$output" | tr '\n' ' ')"; fi
 else
-  fail "building today's editor gates: $(tail -n 3 "$scratch/build.log" | tr '\n' ' ')"
+  fail "building today's editor gate: $(tail -n 3 "$scratch/build.log" | tr '\n' ' ')"
 fi
 
 # 2. The window checks.
@@ -104,7 +101,7 @@ grep -E '^FAIL:' <<<"$output" || true
 if ((status == 0)) && [[ $output == *"PASS: controls"* ]]; then ok "controls gate: $(grep -c '^ok:' <<<"$output") checks pass with the editor's bar"; else fail "controls gate with the editor's bar"; fi
 
 # 4. No loose numbers in the pane's sources.
-for source in crates/boltty-gui/src/editor_pane.rs crates/boltty-gui/src/main_window/editors.rs; do
+for source in crates/boltty/src/editor_pane.rs crates/boltty/src/main_window/editors.rs; do
   status=0
   output=$(python3 scripts/editor-pane/check_loose_numbers.py "$source" 2>&1) || status=$?
   if ((status == 0)); then ok "$output"; else fail "$output"; fi

@@ -20,8 +20,9 @@ Checks, expected results fixed before the build:
                   palette: no "robot" in any string of the control record or in OCR of what is drawn; General's rows
                   are exactly GENERAL_KEYS in that order; Animations reads "Motion in the window."; the colour rows
                   are exactly COLOR_TOKENS (18)
-  G5  commands    `boltty-gui --print-defaults` holds neither retired name; `boltty --help` holds neither "robot"
-                  nor "hello"; `boltty +hello` fails with "unknown argument: +hello"
+  G5  commands    `boltty-cli --print-defaults` holds neither retired name; `boltty-cli --help` holds neither "robot"
+                  nor "hello"; `boltty-cli +hello` fails with "unknown argument: +hello" (boltty-cli is the program
+                  beside --app; 2.1 moved every command there and deleted the old window)
   G6  old-config  config.xml with startup_animation on line 2, theme light on line 3 and a colors element on lines 4
                   to 7 (robot_paint #112233 on line 5, background #010203): window and session server start, nothing
                   says "using the default settings", the window is light with that background; 5 s after the first
@@ -57,26 +58,25 @@ Checks, expected results fixed before the build:
   G8  configs     no assets/themes/*.json holds robot_paint; startup_animation appears in scripts/ only in this file
   G9  state       side-folds.json at today's place is honoured and written there; an existing first-meeting file
                   stays byte for byte; a fresh state folder never gets one
-  G10 old-window  the old window on a fresh home, default config, cursor blink off: 0 frames in the 2 s that start
-                  1 s after its first frame, and no first-meeting file
+  G10 old-window  retired in 2.1: the old window it measured was deleted (2.1 part 1); listed so its number stays
   G11 one-pane    scripts/check-one-pane.sh (BOLTTY_BIN) prints the one-pane PASS line with 2 or more colours;
                   gate-terminal-pane.sh runs it in place of the two retired checks; no script names them;
                   BOLTTY_GATE_FAULT=robot gate-m12-calm.sh says "FAIL: unknown M12 fault"
   G12 existing    only with --only G12 (long, and each takes the locks itself): the gates in EXISTING pass
 
 Planted faults. The gate plants these itself in a copy of the tree: sweep-line and sweep-path (G1), file-back (G2),
-old-picture (G3), gate-config-key (G8). These go to a boltty-gui built with control-faults:
+old-picture (G3), gate-config-key (G8). These go to a boltty built with control-faults:
   greeting-row-kept, paint-row-kept (G4; build the word with concat! so the sweep stays clean),
   old-colour-fails, retired-key-named (G6), retired-key-kept-in-file (G6b, G7, G7b: it acts on theme files too),
   typo-silenced, unknown-key-fails (G6d), file-reformatted (G6d, G7), any-colour-accepted (G6c),
   old-theme-rejected (G7), any-theme-colour-accepted (G7b),
   folds-moved, marker-written (G9).
-G5 and G10 are proven by the build from before the change, which must fail them. G11 and G12 move existing gates.
+G5 is proven by the build from before the change, which must fail it. G11 and G12 move existing gates.
 Retired with Y215 A, since what they planted is now the expected behaviour: old-colour-silent (the retired names not
 named), old-element-dropped (a save dropping the retired elements), old-theme-silent (the theme's retired colour
 not named) and unused-theme-named (an unused theme's colour named): no notice names a theme's colour any more.
 
-Usage: gate-greeting-removed.py [--app boltty-gui] [--old boltty] [--root DIR] [--only G1,G4] [--fault NAME] [--keep]
+Usage: gate-greeting-removed.py [--app boltty] [--root DIR] [--only G1,G4] [--fault NAME] [--keep]
 Without --only, G1 to G11 run. The window checks hold the gate lock (<TMPDIR>/boltty-gate.lock) while they run.
 """
 
@@ -172,9 +172,9 @@ WINDOW_FAULTS = {
 NAMES = {
     "G1": "sweep", "G2": "files", "G3": "pictures", "G4": "window", "G5": "commands", "G6": "old-config",
     "G6b": "old-values", "G6c": "misspelt", "G6d": "mixed", "G6e": "locked", "G7": "old-theme", "G7b": "theme-limits", "G8": "configs",
-    "G9": "state", "G10": "old-window", "G11": "one-pane", "G12": "existing",
+    "G9": "state", "G11": "one-pane", "G12": "existing",
 }
-LOCKED = {"G4", "G6", "G6b", "G6c", "G6d", "G6e", "G7", "G7b", "G9", "G10"}
+LOCKED = {"G4", "G6", "G6b", "G6c", "G6d", "G6e", "G7", "G7b", "G9"}
 
 
 class Run:
@@ -182,7 +182,7 @@ class Run:
 
     def __init__(self, args: argparse.Namespace) -> None:
         self.app: Path = args.app.resolve()
-        self.old: Path = args.old.resolve()
+        self.cli: Path = self.app.parent / "boltty-cli"
         self.root: Path = args.root.resolve()
         self.fault: str | None = args.fault
         self.keep: bool = args.keep
@@ -652,17 +652,17 @@ def g5(run: Run, problems: Problems) -> None:
         return done.returncode, done.stdout + done.stderr
 
     try:
-        code, text = say(run.app, "--print-defaults")
+        code, text = say(run.cli, "--print-defaults")
         problems.that(code == 0 and "columns" in text, f"--print-defaults exits {code}")
         for name in ("startup_animation", "robot_paint"):
             problems.that(name not in text, f"--print-defaults holds {name}")
-        code, text = say(run.old, "--help")
-        problems.that(code == 0 and "boltty" in text, f"boltty --help exits {code}")
+        code, text = say(run.cli, "--help")
+        problems.that(code == 0 and "boltty" in text, f"boltty-cli --help exits {code}")
         found = [word for word in ("robot", "hello") if word in text.lower()]
-        problems.that(not found, f"boltty --help holds {found}")
-        code, text = say(run.old, "+hello")
-        problems.that(code not in (0, None), f"boltty +hello exits {code}")
-        problems.that("unknown argument: +hello" in text, f"boltty +hello says {text.strip()[-120:]!r}")
+        problems.that(not found, f"boltty-cli --help holds {found}")
+        code, text = say(run.cli, "+hello")
+        problems.that(code not in (0, None), f"boltty-cli +hello exits {code}")
+        problems.that("unknown argument: +hello" in text, f"boltty-cli +hello says {text.strip()[-120:]!r}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -888,75 +888,6 @@ def g9(run: Run, problems: Problems) -> None:
         problems.that(not (win.work / "state/boltty/first-meeting").exists(), "a fresh state got first-meeting")
 
 
-def g10(run: Run, problems: Problems) -> None:
-    import boltty_config_xml
-    from boltty_gate_app import isolated_env
-    from chrome_harness import render_env, start_xvfb
-
-    work = Path(tempfile.mkdtemp(prefix="boltty-greet-"))
-    env = isolated_env()
-    env.pop("BOLTTY_FRAME_TRACE", None)
-    for name in ("home", "config", "state", "runtime", "data", "cache"):
-        (work / name).mkdir(mode=0o700)
-    mark_logo_shown(str(work / "state"))
-    env.update(
-        HOME=str(work / "home"), XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "state"),
-        XDG_RUNTIME_DIR=str(work / "runtime"), XDG_DATA_HOME=str(work / "data"),
-        XDG_CACHE_HOME=str(work / "cache"), SHELL="/bin/sh", WINIT_UNIX_BACKEND="x11",
-    )
-    render_env(env)
-    settings = {"restore_layout": False, "cursor_blink": "off", "osc52_write": False, "osc52_read": False}
-    (work / "config/boltty").mkdir()
-    boltty_config_xml.write(work / "config/boltty/config.xml", settings)
-    boltty_config_xml.write(work / "config.xml", settings)
-    trace = work / "frames.csv"
-    processes: list[subprocess.Popen] = []
-
-    def frames() -> int:
-        if not trace.exists():
-            return 0
-        return sum(line.startswith("frame,") for line in trace.read_text().splitlines())
-
-    def launch(argv: list[object], child: dict[str, str], log: str) -> subprocess.Popen:
-        with (work / log).open("wb") as errors:
-            process = subprocess.Popen(
-                [str(a) for a in argv], env=child, cwd=work, stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=errors,
-            )
-        processes.append(process)
-        return process
-
-    try:
-        xvfb, env["DISPLAY"] = start_xvfb("1600x1000x24")
-        processes.append(xvfb)
-        socket = work / "s.sock"
-        launch([run.old, "--server", "--socket", socket, "--config", work / "config.xml"], env, "server.log")
-        if not problems.that(wait(socket.exists, 15), "the server does not start"):
-            return
-        old = launch(
-            [run.old, "--socket", socket, "--config", work / "config.xml"],
-            dict(env, BOLTTY_FRAME_TRACE=str(trace)), "window.log",
-        )
-        if not problems.that(wait(lambda: frames() > 0, 15), "no first frame in 15 s"):
-            return
-        time.sleep(1.0)
-        before = frames()
-        time.sleep(2.0)
-        problems.equal("frames in the 2 quiet seconds", frames() - before, 0)
-        problems.that(old.poll() is None, "the window ended")
-        problems.that(not (work / "state/boltty/first-meeting").exists(), "the old window wrote first-meeting")
-    finally:
-        for process in reversed(processes):
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        if not run.keep:
-            shutil.rmtree(work, ignore_errors=True)
-
-
 @contextmanager
 def gate_lock() -> Iterator[None]:
     """The window-gate lock, unless the caller holds it. Held only around this gate's own windows, so that the gates
@@ -1005,7 +936,7 @@ def g11(run: Run, problems: Problems) -> None:
 
 
 def g12(run: Run, problems: Problems) -> None:
-    env = dict(os.environ, BOLTTY_BIN=str(run.app), BOLTTY_GPUI_BIN=str(run.app))
+    env = dict(os.environ, BOLTTY_BIN=str(run.app))
     for command in EXISTING:
         done = subprocess.run(command, cwd=REPO, env=env, capture_output=True, text=True, check=False)
         last = (done.stdout.strip().splitlines() or done.stderr.strip().splitlines() or [""])[-1]
@@ -1019,15 +950,14 @@ CHECKS: dict[str, Callable[[Run, Problems], None]] = {
     "G3": lambda run, problems: pictures(run.root, problems),
     "G4": g4, "G5": g5, "G6": g6, "G6b": g6b, "G6c": g6c, "G6d": g6d, "G6e": g6e, "G7": g7, "G7b": g7b,
     "G8": lambda run, problems: configs(run.root, problems),
-    "G9": g9, "G10": g10, "G11": g11, "G12": g12,
+    "G9": g9, "G11": g11, "G12": g12,
 }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Greeting removal gate.")
     release = REPO / "target/release"
-    parser.add_argument("--app", type=Path, default=release / "boltty-gui")
-    parser.add_argument("--old", type=Path, default=release / "boltty")
+    parser.add_argument("--app", type=Path, default=release / "boltty")
     parser.add_argument("--root", type=Path, default=REPO)
     parser.add_argument("--only")
     parser.add_argument("--fault", choices=sorted({**STATIC_FAULTS, **WINDOW_FAULTS}))

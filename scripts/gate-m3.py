@@ -223,7 +223,7 @@ def gate():
     fault = os.environ.get('BOLTTY_GATE_FAULT', '')
     require(fault in ('', 'copy'), 'unknown BOLTTY_GATE_FAULT')
     target = Path(os.environ.get('CARGO_TARGET_DIR', str(Path(__file__).resolve().parents[1] / 'target'))).resolve()
-    app, helper = (target / 'debug' / name for name in ('boltty', 'boltty-actions-gate'))
+    app, helper = (target / 'debug' / name for name in ('boltty-server', 'boltty-actions-gate'))
     for binary in (app, helper):
         require(binary.is_file() and os.access(binary, os.X_OK), 'missing executable: ' + str(binary))
     with tempfile.TemporaryDirectory(prefix='boltty-m3-', dir=target) as directory:

@@ -773,7 +773,7 @@ def tabs_story(win):
     time.sleep(6)
     im = win.shot('dots-done')
     require(not blobs(im, OK, (0, 0, 1090, 37)), 'T2 no green dot after the block ends')
-    r = subprocess.run([str(APP), 'agent', '--socket', str(win.sock), '--config', str(win.config), '--tab', 'Fake',
+    r = subprocess.run([str(Path(APP).with_name('boltty-cli')), 'agent', '--socket', str(win.sock), '--config', str(win.config), '--tab', 'Fake',
                         str(win.home / 'charlie')], env=win.env, capture_output=True, text=True, timeout=30)
     require(r.returncode == 0, f'setup: boltty agent --tab Fake starts ({r.stderr.strip()[:200]})')
     time.sleep(2)

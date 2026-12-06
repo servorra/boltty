@@ -167,9 +167,9 @@ def fixture(target):
         debug.mkdir(mode=0o700)
         # Snapshot every required executable under the single shared build lock.
         # No compiler or gate is launched by this capture.
-        names = ['boltty', 'boltty-session-gate']
+        names = ['boltty-server', 'boltty-session-gate']
         if not fault:
-            names += ['boltty-actions-gate', 'boltty-state-gate', 'boltty-image-gate', 'boltty-text-gate']
+            names += ['boltty-actions-gate', 'boltty-state-gate']
         lock_path = Path(os.environ.get('BOLTTY_BUILD_LOCK', str(target / '.build.lock')))
         with open(lock_path, 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -248,8 +248,14 @@ def fixture(target):
             # printing readiness. Never inspect or kill by process-name pattern.
             if server_pid is None and (root / 'server.json').exists():
                 server_pid = json.loads((root / 'server.json').read_text()).get('server_pid')
-            if server_pid is None and (root / 'launcher.json').exists():
-                server_pid = json.loads((root / 'launcher.json').read_text()).get('server_pid')
+            if server_pid is None:
+                # A server the seed started but never named: only one running this run's private copy.
+                for entry in Path('/proc').glob('[0-9]*'):
+                    try:
+                        if os.readlink(entry / 'exe') == str(root / 'debug' / 'boltty-server'):
+                            server_pid = int(entry.name)
+                    except OSError:
+                        continue
             if b_pid is None and (root / 'b.pid').exists():
                 b_pid = int((root / 'b.pid').read_text())
             stop_pid(server_pid)

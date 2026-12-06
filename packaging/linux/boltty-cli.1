@@ -1,0 +1,50 @@
+.TH BOLTTY-CLI 1
+.SH NAME
+boltty-cli \- Boltty's commands
+.SH SYNOPSIS
+.B boltty-cli
+.I COMMAND
+.RI [ ARGUMENT ...]
+.SH DESCRIPTION
+Commands that work with a Boltty session server, its history and its settings.
+They need no display.
+.SH COMMANDS
+.TP
+.BR "server status" | stop | restart " [" --socket " PATH]"
+The session server's version, process ID and pane count; stop it and its shells;
+or stop it and start a new one.
+.TP
+.BR history " [" path | list | search | show | export | delete | clear ]
+Saved command history.
+.TP
+.BR agent " [" --tab "] \fINAME\fR [\fIDIR\fR]"
+Start an agent tool in a new pane;
+.B agent --list
+shows them.
+.TP
+.BR mcp " [" --socket " PATH] [" --config " PATH] [" --post-ai ]
+The agent-only MCP server.
+.TP
+.BI "hook ask --pane " "TAB_ID" " --text " QUESTION
+An agent's permission hook.
+.TP
+.BR edit " \fIFILE\fR[:\fILINE\fR[:\fICOL\fR]] [" --review " FILE]"
+Edit a file in this terminal.
+.TP
+.BR import-colors " [" --config " PATH] \fIFILE\fR"
+Use another terminal's colour file.
+.TP
+.BI "terminal-colors import " FILE.palette
+Print a Ptyxis palette's colours as JSON.
+.TP
+.B --print-defaults
+Every setting's default as JSON.
+.TP
+.B +logo
+Boltty's logo.
+.TP
+.B --version
+The version and commit of this build.
+.SH SEE ALSO
+.BR boltty (1),
+.BR boltty-server (1)

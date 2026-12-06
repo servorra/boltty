@@ -3,7 +3,7 @@
 
 Usage: gate_tab_names.py [--app PATH] [--only N1,N2,...] [--fault NAME] [--keep]
 
-Windows: boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with control-faults) in the
+Windows: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) in the
 side tabs harness (side_window.py) at scale 1, side tabs grouped per project, tools panel off. ~/HIH/repo and
 ~/HIH/other are git repositories on branch main. Tab 0 is cd'd to ~/HIH/repo, tab 1 to ~/HIH/other. Each shell keeps
 only Boltty's own prompt hooks in PROMPT_COMMAND, so a title the gate sets with OSC 0 stays until the next one.
@@ -113,7 +113,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 ONLY = set((arg("--only") or "").split(",")) - {""}

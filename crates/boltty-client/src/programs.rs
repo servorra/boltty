@@ -1,19 +1,7 @@
 //! Where Boltty's programs are: next to the one that is running, never looked up through PATH, so a program starts
 //! the others of its own build.
 
-use std::{
-    io,
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
-};
-
-static SEPARATE: AtomicBool = AtomicBool::new(false);
-
-/// Says that the running program holds one part of Boltty only, so the others are the programs beside it. A program
-/// that still holds every part does not call this and starts its own executable.
-pub fn separate() {
-    SEPARATE.store(true, Ordering::Relaxed);
-}
+use std::{io, path::PathBuf};
 
 /// The session server.
 pub fn server() -> io::Result<PathBuf> {
@@ -31,10 +19,17 @@ pub fn cli() -> io::Result<PathBuf> {
 }
 
 fn find(name: &str) -> io::Result<PathBuf> {
-    let own = std::env::current_exe()?;
-    if !SEPARATE.load(Ordering::Relaxed) {
-        return Ok(own);
+    // The planted fault looks the program up through PATH, as a shell would.
+    if crate::faults::Faults::from_environment().is("server-from-path")
+        && let Some(found) = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|folder| folder.join(name))
+                .find(|candidate| candidate.is_file())
+        })
+    {
+        return Ok(found);
     }
+    let own = std::env::current_exe()?;
     // After an upgrade the own path reads "... (deleted)", but its folder still holds the programs.
     let program = own.with_file_name(name);
     if !program.is_file() {

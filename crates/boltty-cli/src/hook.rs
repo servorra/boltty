@@ -1,8 +1,8 @@
-//! `boltty-gui hook ask`: the permission hook for agents that have no Agent Client Protocol (Marc, Y47 A). An agent
+//! `boltty-cli hook ask`: the permission hook for agents that have no Agent Client Protocol (Marc, Y47 A). An agent
 //! runs it from its own permission hook; it shows the question as a bar on the agent's pane and prints the answer.
 //!
 //! ```text
-//! boltty-gui hook ask --pane TAB_ID --text QUESTION [--options yes,no] [--timeout SECONDS]
+//! boltty-cli hook ask --pane TAB_ID --text QUESTION [--options yes,no] [--timeout SECONDS]
 //! ```
 //!
 //! It prints one word and a newline, and exits 0: `allow` after a click on "yes" (or "allow"), `deny` after a click
@@ -33,7 +33,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let word = match parse(args) {
         Ok(ask) => answer(&ask),
         Err(message) => {
-            eprintln!("boltty-gui hook: {message}");
+            eprintln!("boltty-cli hook: {message}");
             "ask"
         }
     };
@@ -44,7 +44,7 @@ pub fn run(args: &[String]) -> ExitCode {
 fn parse(args: &[String]) -> Result<Ask, String> {
     let mut args = args.iter();
     if args.next().map(String::as_str) != Some("ask") {
-        return Err("usage: boltty-gui hook ask --pane TAB_ID --text QUESTION [--options yes,no] [--timeout SECONDS]".into());
+        return Err("usage: boltty-cli hook ask --pane TAB_ID --text QUESTION [--options yes,no] [--timeout SECONDS]".into());
     }
     let (mut pane, mut text, mut options, mut timeout) =
         (None, None, "yes,no".to_owned(), DEFAULT_TIMEOUT_SECONDS);
@@ -86,14 +86,14 @@ fn answer(ask: &Ask) -> &'static str {
     let socket = match socket {
         Ok(socket) => socket,
         Err(error) => {
-            eprintln!("boltty-gui hook: no session server: {error}");
+            eprintln!("boltty-cli hook: no session server: {error}");
             return "ask";
         }
     };
     let client = match boltty_api::Client::connect_agent(&socket) {
         Ok(client) => client,
         Err(error) => {
-            eprintln!("boltty-gui hook: no session server: {error}");
+            eprintln!("boltty-cli hook: no session server: {error}");
             return "ask";
         }
     };
@@ -109,7 +109,7 @@ fn answer(ask: &Ask) -> &'static str {
             None => "ask",
         },
         Err(error) => {
-            eprintln!("boltty-gui hook: {}", error.message);
+            eprintln!("boltty-cli hook: {}", error.message);
             "ask"
         }
     }

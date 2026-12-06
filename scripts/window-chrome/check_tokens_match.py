@@ -3,7 +3,7 @@
 
 Usage: python3 scripts/window-chrome/check_tokens_match.py [--branch HEAD]
 
-Reads crates/boltty-gui/src/tokens.rs and assets/themes/graphite-{dark,light}.json from the branch (or any commit)
+Reads crates/boltty/src/tokens.rs and assets/themes/graphite-{dark,light}.json from the branch (or any commit)
 with `git show`, HEAD unless --branch names another; the old window's module, which it was written for, is gone.
 Lines are "DIFFERENT", "ONLY IN TOKENS" (the token module has a value the rulebook table does not) or "ONLY IN
 RULEBOOK". Exit status is always 0: this is information for the maintainer.
@@ -17,7 +17,7 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
-TOKENS_PATH = "crates/boltty-gui/src/tokens.rs"
+TOKENS_PATH = "crates/boltty/src/tokens.rs"
 THEME_PATHS = {
     "graphite-dark": "assets/themes/graphite-dark.json",
     "graphite-light": "assets/themes/graphite-light.json",

@@ -3,7 +3,7 @@
 
 Usage: gate-owner-escape.py [--app PATH] [--fault NAME] [--keep]
 
-The binary is boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui, built with the
+The binary is boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with the
 control-faults feature), copied first into a folder of its own under the gates' temp folder. The gate takes the
 window-gate lock, <tmp>/boltty-gate.lock (BOLTTY_GATE_LOCK, else in BOLTTY_GATE_TMP or TMPDIR), unless
 BOLTTY_GATE_LOCK_HELD=1 says the caller holds it. Run it through a short TMPDIR: the sockets are made in its work
@@ -322,7 +322,7 @@ class Server:
         self.sleeper: tuple[int, str] | None = None
         with window_log(work / "server.err") as log:
             self.process = subprocess.Popen(
-                [str(app), "--server", "--socket", self.path],
+                [str(Path(app).with_name("boltty-server")), "--server", "--socket", self.path],
                 env=self.environment,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
@@ -589,7 +589,7 @@ def run_checks(app: Path, fault: str | None, keep: bool) -> None:
 def gate(arguments: list[str]) -> int:
     """Takes the gate lock, pins the binary, runs the checks and prints the verdict."""
     parser = argparse.ArgumentParser(description="Only a client outside every pane gets owner rights.")
-    default = os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gui")
+    default = os.environ.get("BOLTTY_BIN") or str(REPO / "target/release/boltty")
     parser.add_argument("--app", type=Path, default=Path(default))
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--keep", action="store_true")
@@ -601,8 +601,8 @@ def gate(arguments: list[str]) -> int:
         os.execvpe("flock", ["flock", lock, sys.executable, "-B", SCRIPT, *arguments], environment)
     if not options.app.is_file():
         print(
-            f"FAIL no window binary at {options.app} (cargo build --release -j 8 -p boltty-gui "
-            "--features control-faults)"
+            f"FAIL no window binary at {options.app} (scripts/build-programs.sh "
+            "--faults --release)"
         )
         return 1
     pinned = Path(tempfile.mkdtemp(prefix="oe-pin-", dir=os.environ.get("BOLTTY_GATE_TMP") or None))

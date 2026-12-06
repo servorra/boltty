@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # C5 gate ("New windows open with" One pane | Two panes): prints "PASS: C5 new windows open with one or two panes"
-# or fails. --faults plants five faults (four on boltty-gui) and passes only if each is caught by the check it targets.
+# or fails. --faults plants five faults (four on boltty) and passes only if each is caught by the check it targets.
 # Run under the gate lock: flock "${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-gate.lock" scripts/gate-c5-panes.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$PWD/target}")
-# With BOLTTY_BIN (boltty-gui) the gate drives that binary and today's boltty is not needed.
+# With BOLTTY_BIN the gate drives that window; without it the three programs are built.
 if [[ -z ${BOLTTY_BIN:-} ]]; then
-    flock "${BOLTTY_BUILD_LOCK:-${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}/boltty-build.lock}" cargo build -q --offline --locked -j 8 -p boltty --bin boltty
+    scripts/build-programs.sh --faults -q --release --offline --locked
+    export BOLTTY_BIN=$CARGO_TARGET_DIR/release/boltty
 fi
 if [[ ${1:-} == --faults ]]; then
     declare -A want=([nokey]=P2 [noclick]=S1 [badvalue]=E1 [norestore]=R1 [idle]=I1)
     faults=(nokey noclick badvalue norestore idle)
-    # boltty-gui runs P1, P2, E1's pane count, R1 and the idle checks; the Settings ones come in G4.
+    # boltty runs P1, P2, E1's pane count, R1 and the idle checks; the Settings ones come in G4.
     [[ -n ${BOLTTY_BIN:-} ]] && faults=(nokey badvalue norestore idle)
     caught=0
     for fault in "${faults[@]}"; do

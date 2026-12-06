@@ -16,7 +16,7 @@ trap 'status=$?; rm -rf -- "$scratch"; if (( status != 0 )); then echo "FAIL: te
 # replace the binary between the parent and its self-child server launch.
 (
     flock 9
-    cargo build --offline --locked -p boltty --bin boltty-cwd-gate -j 8
+    cargo build --offline --locked -p boltty-server --bin boltty-cwd-gate -j 8
     cp -- "$CARGO_TARGET_DIR/debug/boltty-cwd-gate" "$scratch/boltty-cwd-gate"
 ) 9>"$BOLTTY_BUILD_LOCK"
 "$scratch/boltty-cwd-gate" "$scratch"

@@ -26,13 +26,13 @@ The server applies config changes live. An authenticated owner can also use the
 - New agent connections and requests are refused, including requests that skip hello.
 - Existing agents are disconnected and pending waits are cancelled.
 - Agent hello reports `agents are off (AI features are turned off)`.
-- `boltty mcp` exits with status 2 and that message, even if its own config says false
+- `boltty-cli mcp` exits with status 2 and that message, even if its own config says false
   but the target server has AI features turned off.
 - Existing shells and owner connections stay alive.
 
 **`--post-ai` keeps AI features off at the target server until it restarts**, including when attaching to an
 existing server. Config edits and owner RPC cannot turn them back on then; the switch shows "Restart the server
-without --post-ai to turn AI features on: run boltty-gui server restart." (the command starts the new server
+without --post-ai to turn AI features on: run boltty-cli server restart." (the command starts the new server
 without --post-ai; Restart session server in a window started with --post-ai keeps it, see
 [the session server](terminal.md#the-session-server))
 

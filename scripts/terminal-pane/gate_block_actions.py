@@ -4,7 +4,7 @@ Copy output, Copy command, Run again, Ask agent and Ask about this.
 
 Usage: gate_block_actions.py [--app PATH] [--fault NAME] [--keep] [--only A1|A2|...]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 in the side
 tabs harness, one fresh window per check: bash, Editor input, one pane, tools panel off, cursor blink and animations
 off, PATH=/usr/bin:/bin. Commands go to the shell through the owner API; blocks, tasks and pane text come from the
 server; boxes and focus from the control record.
@@ -74,7 +74,7 @@ Expected results, fixed before the run:
                    "echo a7-keys" on the clipboard; Escape hides the actions [S].
 
 Prints one "PASS An name" or "FAIL An name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gui built with the control-faults feature, see control_record.rs), each failing its check: actions-stay A1,
+(a boltty built with the control-faults feature, see control_record.rs), each failing its check: actions-stay A1,
 actions-over-text A2, copy-unmasked A3, run-again-dead A4, ask-agent-in-post-ai A5, ask-agent-not-sent A6,
 card-keys-dead A7.
 """
@@ -106,7 +106,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS

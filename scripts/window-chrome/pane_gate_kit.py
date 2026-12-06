@@ -109,7 +109,7 @@ try:
                 app = open(os.path.expanduser("~/app-path"), encoding="utf-8").read().strip()
                 answer = open(f"{log_path}.ask{len(questions)}", "w")
                 questions.append(subprocess.Popen(
-                    [app, "hook", "ask", "--pane", argument, "--text", "Run cargo test?",
+                    [os.path.join(os.path.dirname(app), "boltty-cli"), "hook", "ask", "--pane", argument, "--text", "Run cargo test?",
                      "--options", "yes,no", "--timeout", "120"],
                     stdin=subprocess.DEVNULL, stdout=answer, stderr=answer))
                 say("did ask")

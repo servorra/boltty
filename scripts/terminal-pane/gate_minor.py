@@ -3,7 +3,7 @@
 
 Usage: gate_minor.py [--app PATH] [--fault NAME] [--keep] [--only N1|N2|...]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb at scale 1 in the side
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb at scale 1 in the side
 tabs harness, one fresh window per check: bash, Editor input, one pane, tools panel on, PATH=/usr/bin:/bin. Boxes
 are device pixels from the control record (scripts/window-chrome/RECORD.md); pane text and blocks come from the
 session server (pane_api.py). Expected results, fixed before the run:
@@ -118,7 +118,7 @@ The input's chips when they do not fit (the design rulebook: a fact chip is neve
      96 px, the order above) and the controls stay inside their pane.
 
 Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
-(a boltty-gui built with the control-faults feature, see control_record.rs), each failing its check:
+(a boltty built with the control-faults feature, see control_record.rs), each failing its check:
   chips-overflow N1, sticky-wrong-block N2, meta-overflow N3, settings-moves N4, middle-click-dead N5,
   startup-error-hidden N6, two-panes-at-start N7, idle-needs-you N8, config-error-no-fix N9, palette-drops-find N10,
   shell-cleanup-ignores-use N11, program-notice-ignored N12, missing-font-kept N13 (no sentence, and the system's
@@ -155,7 +155,7 @@ def arg(name, default=None):
 
 
 APP = Path(
-    arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))
+    arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))
 ).resolve()
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -1418,7 +1418,7 @@ class ShellServer:
         if FAULT:
             env["BOLTTY_CONTROL_FAULT"] = FAULT
         self.process = subprocess.Popen(
-            [str(APP), "--server", "--socket", str(self.sock)],
+            [str(Path(APP).with_name("boltty-server")), "--server", "--socket", str(self.sock)],
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=(work / "server.err").open("wb"),

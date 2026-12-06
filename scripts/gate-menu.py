@@ -9,7 +9,7 @@ control-faults feature: it plants the window's own fault that draws the menu ove
 The windows use JetBrains Mono 11 pt (JetBrains Mono, which Boltty bundles, replaced IBM Plex Mono on 2026-11-26: Plex
 is not installed on the build machine, so the windows fell back to another face and the cell checks measured that one.)
 
-With BOLTTY_BIN the same stories run against that window (boltty-gui), which also writes its control record
+With BOLTTY_BIN the same stories run against that window (boltty), which also writes its control record
 (scripts/window-chrome/RECORD.md): K1 and K19 then read the menu's box and its opener from the record's
 "context-menu" screen line instead of a screenshot difference, and K1 and K20 check the menu's rows by label. That
 window has no "has the mouse" chip yet, so K10 is skipped there, and it has one pane, so K19 uses that pane's
@@ -79,7 +79,7 @@ FAULT = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '--fault' else None
 # The harness gives the window none of the BOLTTY_ variables, so a wrapper sets the control record (in the window's
 # own folder, its working directory) and, for the `over` fault, the window's planted fault.
 WINDOW_BIN = os.environ.get('BOLTTY_BIN')
-WRAPPER = ROOT.with_name(ROOT.name + '-bin') / 'boltty-gui'
+WRAPPER = ROOT.with_name(ROOT.name + '-bin') / 'boltty'
 if WINDOW_BIN:
     WRAPPER.parent.mkdir(parents=True, exist_ok=True)
     planted = 'BOLTTY_CONTROL_FAULT=popover-over-opener ' if FAULT == 'over' else ''
@@ -343,7 +343,7 @@ def block_story(win, p):
 
 
 def reset_story(win, p):
-    # Entered with the Return key, as a person does: after K13's shell marks boltty-gui's command input takes the keys,
+    # Entered with the Return key, as a person does: after K13's shell marks boltty's command input takes the keys,
     # and a newline inside `xdotool type` does not send its line.
     win.type("clear; printf 'reset%s\\n\\033[?1000;1006h' word")
     win.key('Return')

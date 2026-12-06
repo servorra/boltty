@@ -5,9 +5,9 @@ pixels, what must not change, Default as it was, live change, reset, an unknown 
 Usage: gate_corner_roundness.py [--app PATH] [--old PATH] [--fault NAME] [--keep] [--only K1,K2,...]
                                 [--scene NAME,...]
 
-Runs boltty-gui (--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gui) under Xvfb in the side tabs harness
+Runs boltty (--app, else $BOLTTY_BIN, else target/release/boltty) under Xvfb in the side tabs harness
 (scripts/side-tabs/side_window.py), with the agent view's fake agent, the AI help gates' fake model server and the
-editor gates' fake language server where a check needs their screens. --old is a boltty-gui built without the
+editor gates' fake language server where a check needs their screens. --old is a boltty built without the
 setting, for K4. --scene limits K2 and K9 to the named scenes, for finding a failure; a run with it never prints PASS.
 
 The table (logical px; `base` is the radius the element has today):
@@ -78,7 +78,7 @@ Checks (each prints "PASS Kn name" or "FAIL Kn name: why"):
   K11 switches     at each step the switch and the slider record half their height, and the switch's track measures
                    as a pill.
 
-Planted faults (a boltty-gui built with the control-faults feature; the run ends with "fault run: failed checks
+Planted faults (a boltty built with the control-faults feature; the run ends with "fault run: failed checks
 [...]"; the check named must be among them):
 
   corner-default-not-checked      K1    no segment is checked while the key is absent
@@ -139,7 +139,7 @@ def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
 
-APP_ARGUMENT = Path(arg("--app", os.environ.get("BOLTTY_GPUI_BIN", REPO / "target/release/boltty-gui"))).resolve()
+APP_ARGUMENT = Path(arg("--app", os.environ.get("BOLTTY_BIN", REPO / "target/release/boltty"))).resolve()
 OLD_ARGUMENT = arg("--old")
 FAULT = arg("--fault")
 KEEP = "--keep" in ARGS
@@ -1259,7 +1259,7 @@ def differs(a, b):
 
 def k4(run):
     if run.old is None:
-        return ["needs --old, a boltty-gui built without the setting"]
+        return ["needs --old, a boltty built without the setting"]
     wrong = []
     for scale in (1, 1.5):
         before, missing = pictures(run, run.old, None, scale)

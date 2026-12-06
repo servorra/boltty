@@ -54,7 +54,7 @@ its terminal screen. A strip over the pane names the tool, the pane's branch or 
 An agent that runs a hook before it acts (a permission hook) can ask through Boltty instead of its own menu:
 
 ```sh
-boltty-gui hook ask --pane "$TAB_ID" --text "Run cargo test?" --options yes,no --timeout 60
+boltty-cli hook ask --pane "$TAB_ID" --text "Run cargo test?" --options yes,no --timeout 60
 ```
 
 The question shows as a bar on that pane, with one button per option. The hook prints one word and exits 0:
@@ -67,13 +67,13 @@ there. `--pane` is the pane's tab id as the socket API names it.
 ## From the command line
 
 ```sh
-boltty agent claude              # split right of the focused pane, in the current folder
-boltty agent codex ~/git/weather # in a given folder
-boltty agent pi --tab            # in a new tab
-boltty agent --list              # "name<TAB>command<TAB>found|not installed", in config order
+boltty-cli agent claude              # split right of the focused pane, in the current folder
+boltty-cli agent codex ~/git/weather # in a given folder
+boltty-cli agent pi --tab            # in a new tab
+boltty-cli agent --list              # "name<TAB>command<TAB>found|not installed", in config order
 ```
 
-`NAME` matches a tool's name (case ignored) or its command. `boltty agent` asks the
+`NAME` matches a tool's name (case ignored) or its command. `boltty-cli agent` asks the
 running Boltty (`--socket PATH`, default the usual socket) to open the pane; with no
 Boltty on the default socket it starts one first. It exits 0 when the pane opened,
 1 when the tool is not installed (no pane opens) or another error, and 2 for bad

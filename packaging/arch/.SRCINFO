@@ -1,13 +1,32 @@
 pkgbase = boltty
 	pkgdesc = GPU-rendered terminal for coding agents
-	pkgver = 2.1.0dev.4
+	pkgver = 2.1.0dev.3
 	pkgrel = 1
 	url = https://github.com/servorra/boltty
 	arch = x86_64
 	license = MIT OR Apache-2.0
 	license = OFL-1.1
 	license = Bitstream-Vera
+	license = MIT
+	license = Apache-2.0
+	license = CC-BY-4.0
+	license = Unlicense
 	makedepends = cargo
+	makedepends = sqlite
+	makedepends = libxkbcommon
+	makedepends = wayland
+	makedepends = fontconfig
+	makedepends = freetype2
+	makedepends = libxcb
+	makedepends = libxkbcommon-x11
+	options = !debug
+	options = !lto
+	source = boltty-2.1.0dev.3.tar.gz::https://github.com/servorra/boltty/archive/v2.1.0dev.3.tar.gz
+	sha256sums = SKIP
+
+pkgname = boltty
+	pkgdesc = GPU-rendered terminal for coding agents
+	install = boltty.install
 	depends = glibc
 	depends = libgcc
 	depends = sqlite
@@ -19,12 +38,26 @@ pkgbase = boltty
 	depends = freetype2
 	depends = libxcb
 	depends = libxkbcommon-x11
+	depends = hunspell-en_us
+	depends = boltty-cli=2.1.0dev.3-1
+	depends = boltty-server=2.1.0dev.3-1
 	optdepends = libx11: X11 sessions
 	optdepends = libxcursor: mouse cursors on X11
 	optdepends = libglvnd: EGL when Vulkan is not available
-	options = !debug
-	options = !lto
-	source = boltty-2.1.0dev.4.tar.gz::https://github.com/servorra/boltty/archive/v2.0.0.tar.gz
-	sha256sums = SKIP
 
-pkgname = boltty
+pkgname = boltty-cli
+	pkgdesc = Boltty commands: server control, history, agents, MCP, the terminal editor
+	license = MIT OR Apache-2.0
+	license = MIT
+	depends = glibc
+	depends = libgcc
+	depends = sqlite
+	optdepends = boltty-server: the session server these commands talk to
+
+pkgname = boltty-server
+	pkgdesc = Boltty session server: it owns the shells and agents that windows show
+	license = MIT OR Apache-2.0
+	license = MIT
+	depends = glibc
+	depends = libgcc
+	depends = sqlite

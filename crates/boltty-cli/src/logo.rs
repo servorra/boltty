@@ -1,4 +1,4 @@
-//! `boltty-gui +logo [--config PATH] [--then PROGRAM [ARGUMENT...]]`: Boltty's logo drawn with block characters in
+//! `boltty-cli +logo [--config PATH] [--then PROGRAM [ARGUMENT...]]`: Boltty's logo drawn with block characters in
 //! the terminal. No window opens.
 //!
 //! The 40 column logo shows when the terminal has at least 40 columns and 20 rows, else the 20 column one when it has
@@ -415,7 +415,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
     let options = match options(args) {
         Ok(options) => options,
         Err(message) => {
-            eprintln!("boltty-gui +logo: {message}");
+            eprintln!("boltty-cli +logo: {message}");
             return ExitCode::from(2);
         }
     };
@@ -423,7 +423,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
     SWAPPED.store(faults.is("logo-colours-swapped"), Ordering::Relaxed);
     WRONG_ART.store(faults.is("logo-wrong-art"), Ordering::Relaxed);
     if let Err(error) = draw(&options, faults) {
-        eprintln!("boltty-gui +logo: {error}");
+        eprintln!("boltty-cli +logo: {error}");
     }
     let Some((program, rest)) = options.then.split_first() else {
         return ExitCode::SUCCESS;
@@ -433,7 +433,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
     }
     let error = Command::new(program).args(rest).exec();
     eprintln!(
-        "boltty-gui +logo: starting {}: {error}",
+        "boltty-cli +logo: starting {}: {error}",
         program.to_string_lossy()
     );
     ExitCode::from(127)

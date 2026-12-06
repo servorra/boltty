@@ -57,11 +57,10 @@ makepkg -si
 makepkg --printsrcinfo > .SRCINFO
 ```
 
-It builds and installs both programs: `boltty-gui`, the window, which the application launcher
-opens, and `boltty`, the command line (`boltty history`, `boltty mcp`). `packaging/arch-git`
-does the same from a git checkout.
-`boltty-gpui`, the window's old name, is installed as a link to `boltty-gui`, so hooks and launchers
-that name it keep working.
+It builds three packages: `boltty`, the window, which the application launcher opens; `boltty-cli`, the commands
+(`boltty-cli history`, `boltty-cli mcp`); and `boltty-server`, the session server. `boltty` needs the other two. A
+machine without a desktop installs `boltty-server` and `boltty-cli`. `boltty-server` also holds the systemd user
+unit `boltty-server.service`, switched off. `packaging/arch-git` does the same from a git checkout.
 
 Commit `PKGBUILD` and `.SRCINFO` together. Publishing to the AUR is done by hand.
 `scripts/gate-p1-packages.sh` checks both packages in clean Debian, Ubuntu and Arch containers
