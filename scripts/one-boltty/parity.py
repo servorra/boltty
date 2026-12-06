@@ -129,6 +129,12 @@ ADDED_DEFAULTS = (
     "max_terminals",
     "detached_window",
     "session_menu_entries",
+    # Restore after a reboot (the Sessions page's "After a restart" group and the pane command list).
+    "pane_commands",
+    "restore_scrollback_lines",
+    "restore_save_seconds",
+    "restore_programs",
+    "restore_when",
 )
 
 # boltty-cli --help names each of these (checked by gate_one_boltty.py).

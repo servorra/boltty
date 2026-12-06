@@ -3,7 +3,7 @@ use crate::{agent_launch, config::Config};
 use boltty_api::Client;
 use std::{ffi::OsString, path::{Path, PathBuf}, time::{Duration, Instant}};
 
-const USAGE: &str = "usage: boltty-cli agent [--socket PATH] [--config PATH] [--tab] NAME [DIR]
+const USAGE: &str = "boltty-cli agent [--socket PATH] [--config PATH] [--tab] NAME [DIR]
 boltty-cli agent [--config PATH] --list";
 
 enum Failure {
@@ -35,7 +35,7 @@ fn run(args: &[String]) -> Result<(), Failure> {
             "--config" => config_path = Some(PathBuf::from(items.next().ok_or_else(|| Usage("--config needs a path".into()))?)),
             "--tab" => tab = true,
             "--list" => list = true,
-            "--help" | "-h" => { println!("{USAGE}"); return Ok(()); }
+            "--help" | "-h" => { println!("usage: {USAGE}"); return Ok(()); }
             _ if arg.starts_with("--") => return Err(Usage(format!("unknown option {arg}"))),
             _ => words.push(arg.clone()),
         }

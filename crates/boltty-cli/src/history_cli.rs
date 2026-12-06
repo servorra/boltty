@@ -3,7 +3,7 @@ use boltty_core::{history::{ROW_KEYS, Store}, platform};
 use serde_json::Value;
 use std::{io::Write, path::PathBuf};
 
-const USAGE: &str = "usage: boltty-cli history path
+const USAGE: &str = "boltty-cli history path
 boltty-cli history [list] [--limit N] [--json]
 boltty-cli history search TEXT [--limit N] [--json]
 boltty-cli history show ID
@@ -118,7 +118,7 @@ fn run(args: &[String]) -> Result<(), Failure> {
             eprintln!("Deleted {removed} commands.");
             Ok(())
         }
-        "--help" | "-h" | "help" => { println!("{USAGE}"); Ok(()) }
+        "--help" | "-h" | "help" => { println!("usage: {USAGE}"); Ok(()) }
         other => Err(Usage(format!("unknown command: {other}"))),
     }
 }
