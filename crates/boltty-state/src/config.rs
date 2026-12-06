@@ -42,6 +42,9 @@ pub struct Config {
     pub close_without_asking: Vec<String>,
     pub notify_after_seconds: u64,
     pub restore_layout: bool,
+    /// A server update keeps the shells running (the new build takes them over); off, an update ends them unless
+    /// it is asked to anyway.
+    pub keep_shells_on_upgrade: bool,
     pub opacity: f32,
     pub animations: bool,
     /// Boltty's logo above the first prompt in the first tab, once, the first time Boltty runs.
@@ -444,6 +447,7 @@ impl Default for Config {
             close_without_asking: CLOSE_WITHOUT_ASKING.iter().map(|name| (*name).to_owned()).collect(),
             notify_after_seconds: 10,
             restore_layout: true,
+            keep_shells_on_upgrade: true,
             opacity: 0.94,
             animations: true,
             first_start_logo: true,
@@ -841,6 +845,10 @@ impl Config {
                 }
                 "restore_layout" => {
                     config.restore_layout = value.as_bool().ok_or("restore_layout must be a boolean")?;
+                }
+                "keep_shells_on_upgrade" => {
+                    config.keep_shells_on_upgrade =
+                        value.as_bool().ok_or("keep_shells_on_upgrade must be a boolean")?;
                 }
                 "opacity" => {
                     let opacity = value.as_f64().ok_or("opacity must be a number")?;
@@ -1284,6 +1292,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         // General
         setting("new_window_panes", Whole(1), Range::Whole(1, 2)),
         setting("restore_layout", Bool(true), Free),
+        setting("keep_shells_on_upgrade", Bool(true), Free),
         setting("post_ai", Bool(false), Free),
         setting("animations", Bool(true), Free),
         setting("first_start_logo", Bool(true), Free),

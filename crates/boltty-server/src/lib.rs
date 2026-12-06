@@ -1,6 +1,8 @@
 //! The session server: the process that owns the shells, their screens and history. Windows and commands are its
 //! clients over a local socket.
 
+pub mod lanes;
+
 use std::{
     io,
     path::Path,
@@ -19,6 +21,7 @@ pub fn serve(
     socket: &Path,
     config_path: Option<&Path>,
     flags: config::StartupOverrides,
+    take_over: Option<std::os::fd::RawFd>,
 ) -> Result<(), String> {
     let faults = Faults::from_environment();
     // The planted fault makes the server need a display, which a server of a machine without one never has.
@@ -52,13 +55,30 @@ pub fn serve(
     // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other thread
     // reads the environment while it changes.
     unsafe { std::env::set_var("BOLTTY_SOCKET", socket) };
+    if let Some(fd) = take_over {
+        // Read before any thread starts: the state and every kept fd are this process's own from the exec on.
+        let taken = boltty_core::handover::update::take_over(fd)
+            .map_err(|error| format!("cannot take over from the previous server: {error}"))?;
+        return run_server_with(socket, config_path, flags, Some(taken));
+    }
     run_server_configured(socket, config_path, flags)
 }
 
 pub fn run_server(socket: &Path) -> Result<(), String> {
     run_server_configured(socket, None, config::StartupOverrides::default())
 }
+
 pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: config::StartupOverrides) -> Result<(), String> {
+    run_server_with(socket, config_path, flags, None)
+}
+/// Runs the server: a new one, or with `taken` the one an earlier build of this process handed over (same engine,
+/// shells, socket and lock).
+fn run_server_with(
+    socket: &Path,
+    config_path: Option<&Path>,
+    flags: config::StartupOverrides,
+    taken: Option<boltty_core::handover::update::TakeOver>,
+) -> Result<(), String> {
     // Before anything is created or bound: a /proc of another pid namespace makes every owner check read the wrong
     // processes, so such a server does not start.
     platform::check_proc_namespace()?;
@@ -70,7 +90,13 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
         config.post_ai = settings.config().post_ai;
         flags.apply(&mut config);
     }
-    let lock = platform::ServerLock::acquire(socket).map_err(|e| {
+    let (taken_engine, taken_listener, taken_lock) = match taken {
+        Some(taken) => (Some(taken.engine), taken.listener, taken.lock),
+        None => (None, None, None),
+    };
+    let lock = match taken_lock {
+        Some(fd) => platform::ServerLock::take_over(fd).map_err(|e| format!("cannot keep the session server's lock: {e}")),
+        None => platform::ServerLock::acquire(socket).map_err(|e| {
         if e.kind() == io::ErrorKind::WouldBlock {
             format!(
                 "cannot lock session server for {}: another session server for it is starting or running \
@@ -81,7 +107,9 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
         } else {
             format!("cannot lock session server for {}: {e}", socket.display())
         }
-    })?;
+    }),
+    }?;
+    boltty_core::handover::update::keep_lock(lock.raw_fd());
     let token = platform::owner_token(socket, true)
         .map_err(|_| "cannot load owner capability".to_string())?;
     // Programs that leave their panes stay the server's descendants, so they never pass as the owner.
@@ -94,8 +122,14 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
             self.0.shutdown();
         }
     }
-    let engine = Shutdown(Engine::new());
-    engine.0.configure_post_ai(config.post_ai, flags.post_ai);
+    let took_over = taken_engine.is_some();
+    let engine = Shutdown(taken_engine.unwrap_or_else(Engine::new));
+    // A server that took over keeps the AI features switch and its latch as they were.
+    if !took_over {
+        engine.0.configure_post_ai(config.post_ai, flags.post_ai);
+    }
+    let keep_shells = |config: &config::Config| boltty_core::handover::update::set_keep_shells(config.keep_shells_on_upgrade);
+    keep_shells(settings.as_ref().map_or(&config, |s| s.config()));
     let editor = move |config: &config::Config| flags.editor_mode(config);
     boltty_core::shell::set_editor(settings.as_ref().map_or_else(|| editor(&config), |s| editor(s.config())));
     let history_settings = settings.as_ref().map_or_else(|| config.history_settings(), |s| s.config().history_settings());
@@ -108,6 +142,14 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
     // window that starts it then finds the tabs already there and restores nothing again.
     let layout_file = boltty_state::layout_store::default_path().filter(|_| current(&settings).restore_layout);
     let restore_file = layout_file.clone();
+    // Only the planted fault `handover-no-layout-hold` saves through this, once the shells of an update ended: it
+    // writes what an unheld save writes after the end-shells path has closed every pane, a layout without tabs.
+    let fault_file = layout_file.clone();
+    boltty_core::handover::update::set_layout_saver(move |_| {
+        if let Some(path) = &fault_file {
+            let _ = std::fs::write(path, br#"{"version":1,"active":0,"groups":[],"terminals":{}}"#);
+        }
+    });
     // Nothing is saved before the saved layout has been read back, so an empty start never overwrites it.
     let restored = Arc::new(AtomicBool::new(false));
     let monitor_restored = restored.clone();
@@ -122,6 +164,7 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
                     Ok(true) => {
                         monitor_engine.configure_sessions(settings.config().sessions);
                         monitor_engine.set_post_ai(settings.config().post_ai);
+                        boltty_core::handover::update::set_keep_shells(settings.config().keep_shells_on_upgrade);
                         boltty_core::shell::set_editor(editor(settings.config()));
                         if let Some(history) = monitor_engine.history() { history.configure(settings.config().history_settings()); }
                     }
@@ -132,7 +175,10 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
             // The layout is saved when the workspace changed, and every 10 s for folders the shells moved to.
             let restore = settings.as_ref().is_none_or(|s| s.config().restore_layout);
             let ready = monitor_restored.load(std::sync::atomic::Ordering::Acquire);
-            if let Some(path) = layout_file.as_ref().filter(|_| restore && ready) {
+            // Held while an update ends the shells and while the server stops: the workspace empties then without the
+            // user closing anything, and the file must keep the tabs to bring back.
+            let held = monitor_engine.layout_saves_held();
+            if let Some(path) = layout_file.as_ref().filter(|_| restore && ready && !held) {
                 let revision = Owner::workspace_get(&monitor_engine).ok().map(|w| w.revision);
                 if revision.is_some()
                     && (revision != saved.0 || saved.1.elapsed() >= Duration::from_secs(10))
@@ -144,6 +190,7 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
             thread::park_timeout(Duration::from_millis(250));
         }
     });
+    let restore_done = restored.clone();
     let restore = move |engine: &Engine| {
         if let Some(path) = &restore_file
             && let Err(error) = boltty_state::layout_store::restore(engine, path, true)
@@ -152,8 +199,16 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
         }
         restored.store(true, std::sync::atomic::Ordering::Release);
     };
-    let result = boltty_api::serve_owned_prepared(engine.0.clone(), socket, stop.clone(), token, &lock, restore)
-        .map_err(|e| format!("session server failed: {e}"));
+    let served = match taken_listener {
+        // A server that took over from an earlier build keeps its tabs: nothing is restored, and its layout saves go on.
+        Some(fd) => {
+            restore_done.store(true, std::sync::atomic::Ordering::Release);
+            platform::LocalListener::take_over(fd, socket)
+                .and_then(|listener| boltty_api::serve_owned_taken(engine.0.clone(), listener, stop.clone(), token))
+        }
+        None => boltty_api::serve_owned_prepared(engine.0.clone(), socket, stop.clone(), token, &lock, restore),
+    };
+    let result = served.map_err(|e| format!("session server failed: {e}"));
     stop.store(true, std::sync::atomic::Ordering::Release);
     monitor.thread().unpark();
     let _ = monitor.join();

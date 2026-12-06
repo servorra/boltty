@@ -35,6 +35,7 @@ impl Drop for ConnectionGuard {
 }
 pub mod agent;
 mod client;
+pub mod lanes;
 pub use client::{Client, SessionView};
 #[cfg(test)]
 mod status_tests;
@@ -42,7 +43,7 @@ mod status_tests;
 /// Serve v1 terminal operations and additive v2 actions until `stop` is set.
 /// Platform owns socket security/cleanup.
 pub fn serve(engine: Engine, path: &Path, stop: Arc<AtomicBool>) -> io::Result<()> {
-    serve_inner(engine, path, stop, None, None)
+    serve_inner(engine, path, stop, None, None, None)
 }
 
 /// As `serve_owned`, for a server that holds the instance lock `lock` of `path`: a stale socket left there by an ended
@@ -71,7 +72,21 @@ pub fn serve_owned_prepared(
         .add_mask_literal("BOLTTY_OWNER_TOKEN", &owner_token)
         .map_err(|_| io::Error::other("Mask policy initialization failed"))?;
     prepare(&engine);
-    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), Some(lock))
+    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), Some(lock), None)
+}
+
+/// As `serve_owned_locked`, for a server that took over from an earlier build of itself in the same process: it
+/// serves on the listening socket that build kept open, so no client ever finds the socket missing. Nothing is
+/// prepared: the panes and the saved layout's tabs came over with the state.
+pub fn serve_owned_taken(
+    engine: Engine,
+    listener: LocalListener,
+    stop: Arc<AtomicBool>,
+    owner_token: String,
+) -> io::Result<()> {
+    // The owner token is already among the masking literals the earlier build handed over with its panes.
+    let path = listener.path().to_owned();
+    serve_inner(engine, &path, stop, Some(Arc::new(owner_token)), None, Some(listener))
 }
 
 pub fn serve_owned(
@@ -83,7 +98,7 @@ pub fn serve_owned(
     engine
         .add_mask_literal("BOLTTY_OWNER_TOKEN", &owner_token)
         .map_err(|_| io::Error::other("Mask policy initialization failed"))?;
-    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), None)
+    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), None, None)
 }
 
 fn serve_inner(
@@ -92,11 +107,15 @@ fn serve_inner(
     stop: Arc<AtomicBool>,
     token: Option<Arc<String>>,
     lock: Option<&platform::ServerLock>,
+    taken: Option<LocalListener>,
 ) -> io::Result<()> {
-    let listener = match lock {
-        Some(lock) => LocalListener::bind_locked(path, lock)?,
-        None => LocalListener::bind(path)?,
+    let listener = match (taken, lock) {
+        (Some(listener), _) => listener,
+        (None, Some(lock)) => LocalListener::bind_locked(path, lock)?,
+        (None, None) => LocalListener::bind(path)?,
     };
+    // An update hands this socket to the next build, so a client never finds it missing.
+    boltty_core::handover::update::keep_listener(listener.raw_fd());
     let started = Instant::now();
     let mut empty_since = None;
     // Each client's control stream, its thread, and whether it counts against the agents' limit.
@@ -283,8 +302,10 @@ fn client(
                 Err(_) => return,
             }
         }
-        // An owner's server_stop is answered first; the server stops after the reply is on its way.
+        // An owner's server_stop is answered first; the server stops after the reply is on its way. An update
+        // likewise replaces the process only once its answer is sent.
         let mut stopping = false;
+        let mut updating = false;
         let response = match serde_json::from_slice::<Value>(&line) {
             Ok(request) => {
                 let was_owner = owner;
@@ -306,6 +327,7 @@ fn client(
                 if was_owner != owner {
                     engine.agent_connection_role(connection, &peer, owner);
                 }
+                updating = owner && response["ok"] == true && request["v"] == 3 && request["op"] == "update_server";
                 if owner {
                     engine.client_attach(connection, named.as_deref().unwrap_or(""));
                 }
@@ -359,6 +381,10 @@ fn client(
         // (Engine::shutdown) and removes the socket.
         if stopping {
             stop.store(true, Ordering::Release);
+        }
+        if updating {
+            // Returns only when the exec failed; the terminals are then back with their threads.
+            boltty_core::handover::update::exec_pending();
         }
         if sent.is_err() {
             return;
@@ -465,7 +491,8 @@ fn dispatch(
             return json!({"id":id,"ok":true,"result":{"version":4,"capabilities":["agent_control","events","masked_reads","audit","revoke"]}});
         }
         if version == 3 {
-            return json!({"id":id,"ok":true,"result":{"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner"],
+            return json!({"id":id,"ok":true,"result":{"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner","handover"],"state_format":boltty_core::handover::VERSION,
+                "image":boltty_core::handover::update::image_id(),
                 "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"pane_changes":true,
                 "pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,
                 "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true,"client_view":true}});
@@ -541,6 +568,12 @@ fn dispatch(
             }
             return json!({"id":id,"ok":true,"result":{"stopping":true,"server_pid":std::process::id(),
                 "panes":engine.tab_ids().len()}});
+        }
+        if op == "update_server" {
+            return match boltty_core::handover::update::request_update(engine, request) {
+                Ok(result) => json!({"id":id,"ok":true,"result":result}),
+                Err(err) => error(id, &err.code, &err.message),
+            };
         }
         if op == "focus_set" {
             if obj.keys().any(|k| !matches!(k.as_str(), "v" | "id" | "op" | "tab_id")) {

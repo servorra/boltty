@@ -6,7 +6,9 @@ pub mod history_cli;
 pub mod hook;
 pub mod logo;
 pub mod mcp;
+pub mod connect;
 pub mod server_command;
+pub mod update_command;
 pub mod tui;
 
 use boltty_client::{agent_launch, faults, session};

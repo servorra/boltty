@@ -46,6 +46,8 @@ struct Call {
 }
 struct Control {
     socket: Option<LocalStream>,
+    /// The lane to a remote server the client runs over, when it runs over one.
+    lane: Option<crate::lanes::Lane>,
     child: Mutex<Option<Child>>,
     closed: AtomicBool,
 }
@@ -54,6 +56,9 @@ impl Control {
         self.closed.store(true, Ordering::Release);
         if let Some(s) = &self.socket {
             let _ = s.shutdown();
+        }
+        if let Some(lane) = &self.lane {
+            lane.shutdown();
         }
         if let Some(mut child) = self.child.lock().unwrap().take() {
             let _ = child.kill();
@@ -72,7 +77,7 @@ struct Cache {
     pixels_received: u64,
 }
 #[derive(Clone)]
-enum OwnerEndpoint { Local(std::path::PathBuf), Ssh(String) }
+enum OwnerEndpoint { Local(std::path::PathBuf), Ssh(String), Lanes(Arc<crate::lanes::Lanes>) }
 
 /// What the server says of this client's own view beside the shared workspace (a server with client views only).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -137,10 +142,30 @@ impl Client {
         let writer = stream.try_clone()?;
         let control = Arc::new(Control {
             socket: Some(stream.try_clone()?),
+            lane: None,
             child: Mutex::new(None),
             closed: AtomicBool::new(false),
         });
         Self::start(Box::new(stream), Box::new(writer), control)
+    }
+    /// A client of a remote session server, over a new lane of `lanes` (one ssh connection carrying them all). The
+    /// far side authenticated the lane as the owner when it could, so the client starts as one; hello must answer
+    /// as a version 3 server. Forks of it open further lanes of the same connection.
+    pub fn connect_lanes(lanes: &Arc<crate::lanes::Lanes>) -> io::Result<Self> {
+        let lane = lanes.open()?;
+        let control = Arc::new(Control {
+            socket: None,
+            lane: Some(lane.clone()),
+            child: Mutex::new(None),
+            closed: AtomicBool::new(false),
+        });
+        let client = Self::start(Box::new(lane.clone()), Box::new(lane), control)?;
+        let hello = client.exchange(3, "hello", &json!({})).map_err(io_error)?;
+        if hello["version"] != 3 {
+            return Err(io::Error::other("Incompatible server"));
+        }
+        *client.0.endpoint.lock().unwrap() = Some(OwnerEndpoint::Lanes(lanes.clone()));
+        Ok(client)
     }
     pub fn connect_owner(path: &Path) -> io::Result<Self> {
         let client = Self::connect_agent(path)?;
@@ -170,6 +195,7 @@ impl Client {
         };
         let control = Arc::new(Control {
             socket: None,
+            lane: None,
             child: Mutex::new(Some(child)),
             closed: AtomicBool::new(false),
         });
@@ -191,6 +217,7 @@ impl Client {
         let lane = match endpoint {
             Some(OwnerEndpoint::Local(path))=>Self::connect_owner(&path),
             Some(OwnerEndpoint::Ssh(host))=>Self::connect_ssh(&host),
+            Some(OwnerEndpoint::Lanes(lanes))=>Self::connect_lanes(&lanes),
             None=>Err(io::Error::new(io::ErrorKind::PermissionDenied,"No owner endpoint")),
         }?;
         let id = self.0.client_id.lock().unwrap().clone();
@@ -254,6 +281,9 @@ impl Client {
                             socket.set_read_timeout(Some(call.deadline)).map_err(|_| {
                                 fail("transport_error", "Cannot set reply deadline")
                             })?;
+                        }
+                        if let Some(lane) = &worker_control.lane {
+                            lane.set_read_timeout(Some(call.deadline));
                         }
                         sequence = sequence
                             .checked_add(1)

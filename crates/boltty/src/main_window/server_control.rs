@@ -5,13 +5,22 @@
 //! Restart stops the server as `boltty-cli server stop` does, starts a new one from this program as a window does,
 //! and comes back on it with one new tab. Stop leaves the window without a server; its editor tabs stay.
 //!
+//! Update the session server moves the server to the installed build in its own process and keeps every shell; the
+//! window waits for the same server to answer again and says which version runs. With `keep_shells_on_upgrade` off
+//! the server refuses with the count of shells that would end, and the window asks first in the same card (the
+//! approved sessions mockup's warning): Keep running has the keyboard, Enter and Escape keep; End shells and update
+//! ends them, and the tabs come back with new shells when `restore_layout` is on.
+//!
 //! The window also follows its server by itself: when the server goes away (stopped from the command line, or by
 //! another window), the window says so and looks for the next server at the same socket every [`WATCH_EVERY`],
 //! without starting one. Once a new server answers, the window connects to it, opens one new tab there (unless
 //! another window already did) and says so; the old server's panes are gone. A connection that broke while its server
 //! still runs (a request that timed out) is replaced quietly.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use boltty_api::Client;
 use boltty_client::lifecycle;
@@ -66,11 +75,30 @@ impl ServerLink {
     pub(super) fn lost(&self) -> bool {
         self.lost
     }
+
+    /// Whether a restart, stop or update asked in this window is under way.
+    pub(super) fn busy(&self) -> bool {
+        self.busy
+    }
 }
 
-/// The open question before a restart or a stop.
+/// How long the window waits for its server to answer again after an update.
+const UPDATE_WAIT: Duration = Duration::from_secs(20);
+/// What comes back after an update that ends the shells, by `restore_layout` (the approved sessions mockup's texts).
+const BACK_ON: &str = "Tabs, names and folders come back with new shells. Running programs and the text on screen do not.";
+const BACK_OFF: &str = "Nothing comes back: \u{201c}Restore layout\u{201d} is off, so tabs and names are not restored either.";
+
+/// What the question asks about.
+enum AskKind {
+    Restart,
+    Stop,
+    /// An update that would end the shells: the server's count, as the card's title, and one row per shell.
+    Update { title: String, rows: Vec<String> },
+}
+
+/// The open question before a restart, a stop or an update that ends the shells.
 pub(super) struct ServerAsk {
-    restart: bool,
+    kind: AskKind,
     /// The panes (shells and agents) the server holds, which end.
     panes: usize,
     /// Keep it takes the keyboard after the card's first frame.
@@ -84,6 +112,74 @@ fn ends_text(panes: usize) -> String {
     } else {
         format!("This ends {panes} shells and agents.")
     }
+}
+
+/// What an update came to, for the window to show.
+enum Updated {
+    /// The server took the update: the same server answering again, its hello and its pane count, or why it did not.
+    Kept(Result<(Client, Value, usize), String>),
+    /// It would end shells: the card's title and its rows.
+    Ask(String, Vec<String>),
+    Failed(String),
+}
+
+/// Waits for the server at `socket` to answer again after an update: the same pid, since it replaced itself in its
+/// own process, but a new process image (hello's `image`), since the old one answers under that pid until its
+/// `exec`. Gives the new connection, its hello and its pane count.
+fn wait_back(socket: &std::path::Path, pid: Option<u32>, image: &Value) -> Result<(Client, Value, usize), String> {
+    let deadline = Instant::now() + UPDATE_WAIT;
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Ok(client) = Client::connect_owner(socket)
+            && let Ok(hello) = client.exchange(3, "hello", &json!({}))
+            && (pid.is_none() || hello_pid(&hello) == pid)
+            && (image.is_null() || hello["image"] != *image)
+        {
+            let panes = client.tab_ids().map_or(0, |tabs| tabs.len());
+            return Ok((client, hello, panes));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "The session server did not answer within {} s of its update.",
+                UPDATE_WAIT.as_secs()
+            ));
+        }
+    }
+}
+
+/// One row per shell the server holds, as the warning lists them: the program in front, then whether it runs a
+/// command or waits at its prompt.
+fn shell_rows(client: &Client) -> Vec<String> {
+    let tabs = client.tab_ids().unwrap_or_default();
+    tabs.iter()
+        .filter_map(|tab| {
+            let info = client.exchange(3, "close_info", &json!({"tab_id": tab})).ok()?;
+            let members = info["members"].as_array()?;
+            let front: Vec<&Value> = members.iter().filter(|member| member["foreground"] == true).collect();
+            let shell = members.first()?;
+            let name = |member: &Value| clean(member["name"].as_str().unwrap_or("program"));
+            Some(match front.last() {
+                Some(program) if front.len() > 1 || program["pid"] != shell["pid"] => format!(
+                    "{} \u{b7} running for {}",
+                    name(program),
+                    super::close_question::duration(program["seconds"].as_u64().unwrap_or(0))
+                ),
+                _ => format!("{} \u{b7} at its prompt", name(shell)),
+            })
+        })
+        .collect()
+}
+
+/// A program's name as a row shows it: control and bidirectional characters replaced, at most 40 characters.
+fn clean(text: &str) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|c| {
+            let bidi = matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            if c.is_control() || bidi { '\u{fffd}' } else { c }
+        })
+        .collect();
+    cleaned.chars().take(40).collect()
 }
 
 /// The process ID a server's hello names.
@@ -145,6 +241,7 @@ impl MainWindow {
                                 && hello_pid(&hello) == this.server.pid =>
                         {
                             this.use_client(client, cx);
+                            this.relink_panes(window, cx);
                         }
                         Some((client, hello)) => this.adopt_server(client, &hello, window, cx),
                         None if !this.server.lost => {
@@ -166,6 +263,22 @@ impl MainWindow {
     fn use_client(&mut self, client: Client, cx: &mut Context<Self>) {
         self.client = client;
         self.restart_clipboard(cx);
+    }
+
+    /// Gives every pane new connections to the same server, which kept its shells (an update in place, or a broken
+    /// connection to a server that still runs): each pane's input, screen updates and agent link go through them.
+    fn relink_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.panes.keys().cloned().collect();
+        for id in ids {
+            let watch_exit = self.exec_tab.as_deref() != Some(id.as_str());
+            let Ok((link, updates)) = crate::link::Link::start(&self.client, id.clone(), watch_exit) else {
+                continue;
+            };
+            let client = self.client.clone();
+            if let Some((pane, _)) = self.panes.get(&id) {
+                pane.update(cx, |pane, cx| pane.reconnect(client, link, updates, window, cx));
+            }
+        }
     }
 
     /// Moves the window onto a new server: its panes of the old one go, one new tab opens there (unless another
@@ -235,7 +348,7 @@ impl MainWindow {
         }
         let panes = self.client.tab_ids().map_or(0, |tabs| tabs.len());
         self.server_ask = Some(ServerAsk {
-            restart,
+            kind: if restart { AskKind::Restart } else { AskKind::Stop },
             panes,
             focus_wanted: true,
         });
@@ -259,7 +372,123 @@ impl MainWindow {
             return;
         };
         self.block_panes(false, cx);
-        self.server_action(ask.restart, window, cx);
+        match ask.kind {
+            AskKind::Restart => self.server_action(true, window, cx),
+            AskKind::Stop => self.server_action(false, window, cx),
+            AskKind::Update { .. } => self.end_shells_and_update(window, cx),
+        }
+    }
+
+    /// Update the session server, from the palette or the app menu: the server moves to the installed build and keeps
+    /// its shells, or says why not; with `keep_shells_on_upgrade` off it says how many would end, and the window asks.
+    pub(super) fn update_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asking() || self.server.busy {
+            return;
+        }
+        if self.server.lost || self.client.is_closed() {
+            self.notice = Some(lifecycle::NONE_RUNNING.to_owned());
+            cx.notify();
+            return;
+        }
+        self.server.busy = true;
+        self.notice = Some("Checking that the installed Boltty can take over your shells\u{2026}".to_owned());
+        cx.notify();
+        let (client, socket, pid) = (self.client.clone(), self.server.socket.clone(), self.server.pid);
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let image = client.exchange(3, "hello", &json!({})).map(|hello| hello["image"].clone()).unwrap_or_default();
+                    match client.exchange(3, "update_server", &json!({})) {
+                        Ok(_) => Updated::Kept(wait_back(&socket, pid, &image)),
+                        Err(error) if error.code == "update_refused" && error.message.starts_with("This update ends ") => {
+                            Updated::Ask(error.message.trim_end_matches('.').to_owned(), shell_rows(&client))
+                        }
+                        Err(error) => Updated::Failed(error.message),
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.server.busy = false;
+                match outcome {
+                    Updated::Kept(Ok((client, hello, panes))) => {
+                        this.use_client(client, cx);
+                        this.relink_panes(window, cx);
+                        this.server.pid = hello_pid(&hello);
+                        let shells = if panes == 1 { "1 shell".to_owned() } else { format!("{panes} shells") };
+                        this.notice = Some(format!(
+                            "The session server runs {}. {shells} kept running.",
+                            lifecycle::hello_version(&hello)
+                        ));
+                    }
+                    Updated::Kept(Err(why)) | Updated::Failed(why) => this.notice = Some(why),
+                    Updated::Ask(title, rows) => {
+                        this.notice = None;
+                        this.server_ask = Some(ServerAsk {
+                            kind: AskKind::Update { title, rows },
+                            panes: 0,
+                            focus_wanted: true,
+                        });
+                        this.block_panes(true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The warning's End shells and update: the server ends every pane and starts the installed build afresh in its
+    /// own process; the window comes back on it, with the saved layout when `restore_layout` is on.
+    fn end_shells_and_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.server.busy = true;
+        self.notice = Some("Updating the session server\u{2026}".to_owned());
+        cx.notify();
+        let (client, socket, pid) = (self.client.clone(), self.server.socket.clone(), self.server.pid);
+        let layout = self.layout_file.as_ref().map(|(file, _)| file.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let image = client.exchange(3, "hello", &json!({})).map(|hello| hello["image"].clone()).unwrap_or_default();
+                    client
+                        .exchange(3, "update_server", &json!({"end_shells": true}))
+                        .map_err(|error| error.message)?;
+                    let (client, hello, _) = wait_back(&socket, pid, &image)?;
+                    let restored = match &layout {
+                        Some(file) => boltty_state::layout_store::restore(&client, file, true)?,
+                        None => false,
+                    };
+                    Ok::<_, String>((client, hello, restored))
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.server.busy = false;
+                match outcome {
+                    Ok((client, hello, restored)) => {
+                        this.use_client(client, cx);
+                        this.server.pid = hello_pid(&hello);
+                        this.server.lost = false;
+                        this.agents_stopped = false;
+                        this.held_access = None;
+                        this.finished = None;
+                        let version = lifecycle::hello_version(&hello);
+                        let tabs = this.client.tab_ids().map_or(0, |tabs| tabs.len());
+                        this.notice = Some(if restored && tabs > 0 {
+                            let came = if tabs == 1 { "1 tab came".to_owned() } else { format!("{tabs} tabs came") };
+                            format!("The session server runs {version}. {came} back with new shells.")
+                        } else {
+                            let _ = this.first_tab_on_new_server(window, cx);
+                            format!("The session server runs {version}. Its shells were ended.")
+                        });
+                        this.after_change(window, cx);
+                    }
+                    Err(why) => this.notice = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Stops the server (when one runs) and, for a restart, starts a new one and moves the window onto it.
@@ -387,15 +616,18 @@ impl MainWindow {
         let ask = self.server_ask.as_ref()?;
         let record = self.kit.record();
         let colors = &self.colors;
-        let title = if ask.restart {
-            "Restart the session server?"
-        } else {
-            "Stop the session server?"
+        let (title, text, rows): (String, String, Vec<String>) = match &ask.kind {
+            AskKind::Restart => ("Restart the session server?".to_owned(), ends_text(ask.panes), Vec::new()),
+            AskKind::Stop => ("Stop the session server?".to_owned(), ends_text(ask.panes), Vec::new()),
+            AskKind::Update { title, rows } => {
+                let back = if self.layout_file.is_some() { BACK_ON } else { BACK_OFF };
+                (title.clone(), back.to_owned(), rows.clone())
+            }
         };
-        let text = ends_text(ask.panes);
+        let update = matches!(ask.kind, AskKind::Update { .. });
         let keep = {
             let entity = cx.entity();
-            Control::new(Kind::Button, ASK_IDS, "Keep it")
+            Control::new(Kind::Button, ASK_IDS, if update { "Keep running" } else { "Keep it" })
                 .group(GROUP)
                 .primary()
                 .on_click(move |window, cx| {
@@ -404,10 +636,10 @@ impl MainWindow {
         };
         let confirm = {
             let entity = cx.entity();
-            let label = if ask.restart {
-                "Restart server"
-            } else {
-                "Stop server"
+            let label = match ask.kind {
+                AskKind::Restart => "Restart server",
+                AskKind::Stop => "Stop server",
+                AskKind::Update { .. } => "End shells and update",
             };
             Control::new(Kind::Button, ASK_IDS + 1, label)
                 .group(GROUP)
@@ -434,8 +666,9 @@ impl MainWindow {
                 div()
                     .font_weight(FontWeight(f32::from(t::WEIGHT_DIALOG_TITLE)))
                     .text_size(px(t::TEXT_TITLE))
-                    .child(title),
+                    .child(title.clone()),
             )
+            .children(rows.iter().map(|row| div().child(row.clone())))
             .child(
                 div()
                     .text_color(paint(colors.muted_foreground, 1.0))
@@ -454,7 +687,7 @@ impl MainWindow {
                 record.landmark_with_fields(
                     "close-question",
                     0,
-                    json!({"title": title, "text": text, "rows": []})
+                    json!({"title": title, "text": text, "rows": rows})
                         .as_object()
                         .cloned()
                         .unwrap_or_default(),

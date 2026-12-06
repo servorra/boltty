@@ -176,7 +176,7 @@ fn short(text: &str, limit: usize) -> String {
 }
 
 /// A time as the rows say it: "12 s", "3 min 4 s", "2 h 5 min".
-fn duration(seconds: u64) -> String {
+pub(super) fn duration(seconds: u64) -> String {
     match seconds {
         0..=59 => format!("{seconds} s"),
         60..=3599 => format!("{} min {} s", seconds / 60, seconds % 60),

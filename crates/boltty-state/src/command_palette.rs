@@ -42,6 +42,8 @@ pub enum Command {
     Worktrees,
     /// Stop the session server, which ends every shell and agent, and start a new one (asks first).
     RestartServer,
+    /// Move the session server to the installed build, keeping its shells (asks first when that ends them).
+    UpdateServer,
     /// Stop the session server, which ends every shell and agent (asks first).
     StopServer,
     /// Move the shown tab's project one place up (true) or down in the side tabs.
@@ -185,6 +187,11 @@ fn commands(context: &Context) -> Vec<Entry> {
         label: "Restart session server".to_owned(),
         keys: None,
         command: Command::RestartServer,
+    });
+    out.push(Entry {
+        label: "Update the session server".to_owned(),
+        keys: None,
+        command: Command::UpdateServer,
     });
     out.push(Entry {
         label: "Stop session server".to_owned(),
@@ -358,6 +365,7 @@ mod tests {
                 "Move project up",
                 "Move project down",
                 "Restart session server",
+                "Update the session server",
                 "Stop session server",
                 "Go to lotus"
             ]
@@ -392,7 +400,7 @@ mod tests {
     #[test]
     fn word_starts_come_before_letters_inside_and_ties_keep_the_list_order() {
         // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "tab" (New worktree tab), "tab" (Rename tab),
-        // "to"/"the", "text" and "to" start words;
+        // "to"/"the", "text", "the" (Update the session server) and "to" start words;
         // "split", "settings", "history", "start", "worktrees", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent",
         // "stop", "restart" and "stop" (Stop session server) only hold one.
         assert_eq!(
@@ -409,6 +417,7 @@ mod tests {
                 "Pane to the right",
                 "Larger text",
                 "Smaller text",
+                "Update the session server",
                 "Go to lotus",
                 "Split right",
                 "Split down",
@@ -579,7 +588,9 @@ mod tests {
                 Some("Ctrl+Shift+H"),
                 Some("Ctrl+Shift+A"),
                 Some("Ctrl+Shift+Escape"),
-                // Resume agents, Move project up and down, Restart session server, Stop session server, Go to lotus.
+                // Resume agents, Move project up and down, Restart session server, Update the session server, Stop
+                // session server, Go to lotus.
+                None,
                 None,
                 None,
                 None,

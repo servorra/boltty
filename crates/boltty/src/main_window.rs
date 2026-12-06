@@ -1238,6 +1238,11 @@ impl MainWindow {
         let Some((file, socket)) = &self.layout_file else {
             return Ok(());
         };
+        // While a restart, stop or update runs, the panes end or move and the workspace passes through states that
+        // are not the user's: the saved layout keeps the last real one, which an update that ends the shells restores.
+        if self.server.busy() {
+            return Ok(());
+        }
         let _guard = boltty_core::platform::StartupLock::acquire(socket)
             .map_err(|e| format!("locking the session to save the layout: {e}"))?;
         boltty_state::layout_store::save(&self.client, file)

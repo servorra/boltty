@@ -1,4 +1,6 @@
 //! One policy captured by the server; every output stream has its own matcher.
+#[path = "handover/masking.rs"]
+mod handover;
 use super::*;
 use boltty_mask::Masker;
 

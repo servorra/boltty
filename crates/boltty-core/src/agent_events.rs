@@ -3,6 +3,8 @@
 //! tool's command ended (done), or an agent stopped. Events come from every pane, are numbered in the order they
 //! happened, masked as an agent connection reads text, and kept 256 deep. Only the owner reads them, and Post-AI mode
 //! publishes none.
+#[path = "handover/agent_events.rs"]
+mod handover;
 use super::*;
 use std::collections::{BTreeSet, VecDeque};
 

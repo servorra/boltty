@@ -3,6 +3,7 @@ mod engine;
 pub mod faults;
 mod mask_count;
 mod iterm;
+pub mod handover;
 pub mod history;
 mod kitty;
 pub mod layout;
@@ -14,6 +15,7 @@ pub mod tab_name;
 mod terminal;
 pub(crate) use engine::{Command, Tab};
 pub use engine::{CoreError, Engine, set_request_client, set_request_connection};
+pub use engine::handover::Handover;
 pub use engine::sessions::{
     MAX_TERMINALS_CAP, MAX_TERMINALS_FLOOR, SCROLLBACK_CAP, SessionList, SessionNames, SessionSettings, SharedPaneSize,
     plain_name,

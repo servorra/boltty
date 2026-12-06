@@ -8,7 +8,7 @@ use std::{
     io::{self, Read, Seek, Write},
     net::Shutdown,
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
+        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::{
             ffi::OsStrExt,
             fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -21,7 +21,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::{self, SyncSender},
+        mpsc::{self, Receiver, SyncSender},
     },
     thread,
     time::{Duration, Instant},
@@ -380,6 +380,27 @@ impl LocalListener {
         }
         Self::bind(path).map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
     }
+    /// The path the socket is bound to.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    /// The listening socket's fd, for a server update to keep open across its `exec`.
+    pub fn raw_fd(&self) -> RawFd {
+        self.inner.as_raw_fd()
+    }
+    /// Takes over the listening socket an earlier build of this process kept open across an update. It must be a
+    /// listening Unix socket bound to `path`, as the socket file there still is.
+    pub fn take_over(fd: RawFd, path: &Path) -> io::Result<Self> {
+        // SAFETY: the fd was handed over for this listener alone and is owned by it from here on.
+        let inner = unsafe { UnixListener::from_raw_fd(fd) };
+        let bound = inner.local_addr()?;
+        if bound.as_pathname() != Some(path) {
+            return Err(io::Error::other(format!("the kept socket is not bound to {}", path.display())));
+        }
+        let meta = fs::symlink_metadata(path)?;
+        inner.set_nonblocking(true)?;
+        Ok(Self { inner, path: path.into(), dev: meta.dev(), ino: meta.ino() })
+    }
     pub fn accept(&self) -> io::Result<LocalStream> {
         let (stream, _) = self.inner.accept()?;
         let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -495,6 +516,8 @@ impl Write for LocalStream {
 pub(crate) enum Control {
     Input(Vec<u8>),
     Resize(usize, usize),
+    /// Hand the terminal back for a server update ([`Process::release`]).
+    Release(SyncSender<Released>),
 }
 pub(crate) struct Process {
     pub tx: SyncSender<Control>,
@@ -831,6 +854,31 @@ impl Process {
         self.wake_control();
         Ok(())
     }
+    /// Asks the pane's thread to hand its terminal back for a server update and waits for it. None when the thread
+    /// had already finished (the program ended and its output was read to the end): there is nothing to carry.
+    pub(crate) fn release(self) -> Option<Released> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        let mut request = Control::Release(reply);
+        // Input queued before the update goes first; the thread drains the queue on every turn.
+        loop {
+            match self.tx.try_send(request) {
+                Ok(()) => break,
+                Err(mpsc::TrySendError::Full(back)) => {
+                    request = back;
+                    self.wake_control();
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => return None,
+            }
+        }
+        self.wake_control();
+        let released = answer.recv().ok();
+        if let Some(join) = self.join.lock().unwrap().take() {
+            let _ = join.join();
+        }
+        released
+    }
+
     pub fn wake_control(&self) {
         loop {
             match (&self.wake).write(&[1]) {
@@ -912,6 +960,202 @@ fn image_protocol_env() -> Option<(String, String)> {
         .then(|| ("PI_IMAGE_PROTOCOL".into(), "kitty".into()))
 }
 
+/// Where an adopted pane's thread starts: how far the pane's previous thread had got.
+#[derive(Default)]
+pub(crate) struct Resume {
+    /// The terminal's output had ended.
+    pub eof: bool,
+    /// The program's exit status was read (it is reaped; there is nothing left to wait for).
+    pub status: bool,
+    /// Typed input not yet written to the terminal.
+    pub pending: Vec<u8>,
+}
+
+/// A terminal handed back by its pane's thread for a server update ([`Process::release`]).
+pub(crate) struct Released {
+    pub master: OwnedFd,
+    pub pid: u32,
+    pub pending: Vec<u8>,
+    pub eof: bool,
+    pub status: bool,
+}
+
+/// A pane's thread: writes typed input, reads output into the command and the tab, notices the program's end and
+/// stops it when asked. It owns the PTY until the pane is done or, for a server update, hands it back.
+#[allow(clippy::too_many_arguments)]
+fn run_pane(
+    mut pty: tty::Pty,
+    pid: i32,
+    child_event: Option<OwnedFd>,
+    mut wake_reader: UnixStream,
+    rx: Receiver<Control>,
+    stopping: Arc<AtomicBool>,
+    pending_count: Arc<AtomicUsize>,
+    command: Arc<super::super::Command>,
+    tab: Arc<super::super::Tab>,
+    resume: Resume,
+) {
+    let Resume { mut eof, mut status, pending } = resume;
+    let mut pending = std::collections::VecDeque::<u8>::from(pending);
+    let mut deadline = None;
+    let mut killed = false;
+    let mut foreground = None;
+    let mut buffer = [0u8; 16384];
+    loop {
+        if stopping.load(Ordering::Acquire) && deadline.is_none() {
+            let pgid = unsafe { libc::tcgetpgrp(pty.file().as_raw_fd()) };
+            if pgid > 1 && pgid != unsafe { libc::getpgrp() } {
+                foreground = Some(pgid);
+            }
+            if let Some(fg) = foreground {
+                group_signal(fg, libc::SIGHUP);
+            }
+            group_signal(pid, libc::SIGHUP);
+            deadline = Some(Instant::now() + Duration::from_millis(200));
+        }
+        if let Some(d) = deadline
+            && Instant::now() >= d
+            && !killed
+        {
+            if let Some(fg) = foreground {
+                group_signal(fg, libc::SIGKILL);
+            }
+            group_signal(pid, libc::SIGKILL);
+            killed = true;
+        }
+        for _ in 0..64 {
+            match rx.try_recv() {
+                Ok(Control::Input(bytes)) => {
+                    pending.extend(bytes);
+                }
+                Ok(Control::Resize(r, c)) => pty.on_resize(size(r, c)),
+                Ok(Control::Release(reply)) => {
+                    // A server update: hand the terminal back as it stands, without a signal or a wait, and end
+                    // this thread without finishing the command (the new build goes on with it).
+                    let (master, pid) = pty.release();
+                    let _ = reply.send(Released { master, pid, pending: pending.into(), eof, status });
+                    return;
+                }
+                Err(_) => break,
+            }
+        }
+        if !pending.is_empty() {
+            let (a, _) = pending.as_slices();
+            match pty.writer().write(a) {
+                Ok(n) => {
+                    pending.drain(..n);
+                    pending_count.fetch_sub(n, Ordering::AcqRel);
+                }
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        || e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => {
+                    pending_count.fetch_sub(pending.len(), Ordering::AcqRel);
+                    pending.clear();
+                }
+            }
+        }
+        if !eof {
+            for _ in 0..16 {
+                match pty.reader().read(&mut buffer) {
+                    Ok(0) => {
+                        eof = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        command.append(&buffer[..n]);
+                        tab.feed(&command.id, &buffer[..n]);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) if e.raw_os_error() == Some(libc::EIO) => {
+                        eof = true;
+                        break;
+                    }
+                    Err(e) => {
+                        command.failed(format!("PTY read failed: {e}"));
+                        eof = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !status {
+            if let Some(ChildEvent::Exited(Some(s))) = pty.next_child_event() {
+                command.exited(s.code(), s.signal());
+                status = true;
+            }
+            // Exited(None) is also emitted for an unrelated child's SIGCHLD.
+            // Poll as a fallback: a consumed/missed notification must not lose status.
+            if !status {
+                let mut raw = 0;
+                let got = unsafe { libc::waitpid(pid, &mut raw, libc::WNOHANG) };
+                if got == pid {
+                    let s = std::process::ExitStatus::from_raw(raw);
+                    command.exited(s.code(), s.signal());
+                    status = true;
+                } else if got < 0
+                    && io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD)
+                {
+                    command.failed("child status unavailable".into());
+                    command.exited(None, None);
+                    status = true;
+                }
+            }
+        }
+        if eof && status && (deadline.is_none() || killed) {
+            break;
+        }
+        // Being stopped, a pane whose program has ended, whose terminal nothing holds any more and whose groups
+        // have no member left is done before the SIGKILL step: closing a tab with an idle shell is immediate. A
+        // group with a member left still gets its SIGKILL. The planted fault `close-waits-deadline` always waits.
+        if eof
+            && status
+            && deadline.is_some()
+            && !killed
+            && !group_alive(pid)
+            && !foreground.is_some_and(group_alive)
+            && !crate::faults::close_waits_deadline()
+        {
+            break;
+        }
+        // During forced shutdown never wait indefinitely for an unrelated slave holder.
+        if killed
+            && deadline.is_some_and(|d| Instant::now() > d + Duration::from_millis(500))
+            && status
+        {
+            if !eof {
+                command.failed("PTY forcibly closed before EOF".into());
+            }
+            break;
+        }
+        let now=Instant::now();
+        let stop_deadline=deadline.map(|d|if killed{d+Duration::from_millis(500)}else{d}).filter(|d|*d>now);
+        let child_deadline=(child_event.is_none() && !status).then_some(now+Duration::from_secs(1));
+        let timeout=stop_deadline.into_iter().chain(child_deadline).min()
+            .map(|d|d.saturating_duration_since(now).as_millis().saturating_add(1).min(i32::MAX as u128) as i32).unwrap_or(-1);
+        let mut fds=[
+            libc::pollfd{fd:if eof{-1}else{pty.file().as_raw_fd()},events:libc::POLLIN|if pending.is_empty(){0}else{libc::POLLOUT},revents:0},
+            libc::pollfd{fd:wake_reader.as_raw_fd(),events:libc::POLLIN,revents:0},
+            libc::pollfd{fd:if status{-1}else{child_event.as_ref().map_or(-1,AsRawFd::as_raw_fd)},events:libc::POLLIN,revents:0},
+        ];
+        let ready=unsafe{libc::poll(fds.as_mut_ptr(),fds.len() as libc::nfds_t,timeout)};
+        if ready<0 && io::Error::last_os_error().kind()!=io::ErrorKind::Interrupted {
+            command.failed("PTY event wait failed".into());stopping.store(true,Ordering::Release);
+            thread::sleep(Duration::from_millis(1));
+        }
+        if fds[1].revents!=0 {
+            let mut bytes=[0;64];
+            while matches!(wake_reader.read(&mut bytes),Ok(n) if n>0){}
+        }
+    }
+    tab.eof(&command.id);
+    command.drained();
+    // Retain Pty until its child has been reaped by next_child_event. Its Drop
+    // calls Child::wait; dropping it earlier would block and discard status.
+    drop(pty);
+}
+
 pub(crate) fn spawn(
     argv: &[String],
     cwd: &Path,
@@ -943,9 +1187,9 @@ pub(crate) fn spawn(
     if roots.len() >= MAX_PTY_ROOTS {
         return Err(io::Error::other("PTY ancestry registry full"));
     }
-    let (mut wake_reader,wake)=UnixStream::pair()?;
+    let (wake_reader,wake)=UnixStream::pair()?;
     wake_reader.set_nonblocking(true)?;wake.set_nonblocking(true)?;
-    let mut pty = tty::new(&options, size(rows, cols), 0)?;
+    let pty = tty::new(&options, size(rows, cols), 0)?;
     let pid = pty.pid() as i32;
     // pidfd wakes on child exit even when a descendant still holds the slave.
     // Older kernels retain a one-second child-status deadline, not a busy loop.
@@ -975,159 +1219,7 @@ pub(crate) fn spawn(
     let queued = Arc::new(AtomicUsize::new(0));
     let pending_count = queued.clone();
     let join = thread::spawn(move || {
-        let mut eof = false;
-        let mut status = false;
-        let mut deadline = None;
-        let mut killed = false;
-        let mut foreground = None;
-        let mut pending = std::collections::VecDeque::<u8>::new();
-        let mut buffer = [0u8; 16384];
-        loop {
-            if stopping.load(Ordering::Acquire) && deadline.is_none() {
-                let pgid = unsafe { libc::tcgetpgrp(pty.file().as_raw_fd()) };
-                if pgid > 1 && pgid != unsafe { libc::getpgrp() } {
-                    foreground = Some(pgid);
-                }
-                if let Some(fg) = foreground {
-                    group_signal(fg, libc::SIGHUP);
-                }
-                group_signal(pid, libc::SIGHUP);
-                deadline = Some(Instant::now() + Duration::from_millis(200));
-            }
-            if let Some(d) = deadline
-                && Instant::now() >= d
-                && !killed
-            {
-                if let Some(fg) = foreground {
-                    group_signal(fg, libc::SIGKILL);
-                }
-                group_signal(pid, libc::SIGKILL);
-                killed = true;
-            }
-            for _ in 0..64 {
-                match rx.try_recv() {
-                    Ok(Control::Input(bytes)) => {
-                        pending.extend(bytes);
-                    }
-                    Ok(Control::Resize(r, c)) => pty.on_resize(size(r, c)),
-                    Err(_) => break,
-                }
-            }
-            if !pending.is_empty() {
-                let (a, _) = pending.as_slices();
-                match pty.writer().write(a) {
-                    Ok(n) => {
-                        pending.drain(..n);
-                        pending_count.fetch_sub(n, Ordering::AcqRel);
-                    }
-                    Err(e)
-                        if e.kind() == io::ErrorKind::WouldBlock
-                            || e.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => {
-                        pending_count.fetch_sub(pending.len(), Ordering::AcqRel);
-                        pending.clear();
-                    }
-                }
-            }
-            if !eof {
-                for _ in 0..16 {
-                    match pty.reader().read(&mut buffer) {
-                        Ok(0) => {
-                            eof = true;
-                            break;
-                        }
-                        Ok(n) => {
-                            command.append(&buffer[..n]);
-                            tab.feed(&command.id, &buffer[..n]);
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(e) if e.raw_os_error() == Some(libc::EIO) => {
-                            eof = true;
-                            break;
-                        }
-                        Err(e) => {
-                            command.failed(format!("PTY read failed: {e}"));
-                            eof = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if !status {
-                if let Some(ChildEvent::Exited(Some(s))) = pty.next_child_event() {
-                    command.exited(s.code(), s.signal());
-                    status = true;
-                }
-                // Exited(None) is also emitted for an unrelated child's SIGCHLD.
-                // Poll as a fallback: a consumed/missed notification must not lose status.
-                if !status {
-                    let mut raw = 0;
-                    let got = unsafe { libc::waitpid(pid, &mut raw, libc::WNOHANG) };
-                    if got == pid {
-                        let s = std::process::ExitStatus::from_raw(raw);
-                        command.exited(s.code(), s.signal());
-                        status = true;
-                    } else if got < 0
-                        && io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD)
-                    {
-                        command.failed("child status unavailable".into());
-                        command.exited(None, None);
-                        status = true;
-                    }
-                }
-            }
-            if eof && status && (deadline.is_none() || killed) {
-                break;
-            }
-            // Being stopped, a pane whose program has ended, whose terminal nothing holds any more and whose groups
-            // have no member left is done before the SIGKILL step: closing a tab with an idle shell is immediate. A
-            // group with a member left still gets its SIGKILL. The planted fault `close-waits-deadline` always waits.
-            if eof
-                && status
-                && deadline.is_some()
-                && !killed
-                && !group_alive(pid)
-                && !foreground.is_some_and(group_alive)
-                && !crate::faults::close_waits_deadline()
-            {
-                break;
-            }
-            // During forced shutdown never wait indefinitely for an unrelated slave holder.
-            if killed
-                && deadline.is_some_and(|d| Instant::now() > d + Duration::from_millis(500))
-                && status
-            {
-                if !eof {
-                    command.failed("PTY forcibly closed before EOF".into());
-                }
-                break;
-            }
-            let now=Instant::now();
-            let stop_deadline=deadline.map(|d|if killed{d+Duration::from_millis(500)}else{d}).filter(|d|*d>now);
-            let child_deadline=(child_event.is_none() && !status).then_some(now+Duration::from_secs(1));
-            let timeout=stop_deadline.into_iter().chain(child_deadline).min()
-                .map(|d|d.saturating_duration_since(now).as_millis().saturating_add(1).min(i32::MAX as u128) as i32).unwrap_or(-1);
-            let mut fds=[
-                libc::pollfd{fd:if eof{-1}else{pty.file().as_raw_fd()},events:libc::POLLIN|if pending.is_empty(){0}else{libc::POLLOUT},revents:0},
-                libc::pollfd{fd:wake_reader.as_raw_fd(),events:libc::POLLIN,revents:0},
-                libc::pollfd{fd:if status{-1}else{child_event.as_ref().map_or(-1,AsRawFd::as_raw_fd)},events:libc::POLLIN,revents:0},
-            ];
-            let ready=unsafe{libc::poll(fds.as_mut_ptr(),fds.len() as libc::nfds_t,timeout)};
-            if ready<0 && io::Error::last_os_error().kind()!=io::ErrorKind::Interrupted {
-                command.failed("PTY event wait failed".into());stopping.store(true,Ordering::Release);
-                thread::sleep(Duration::from_millis(1));
-            }
-            if fds[1].revents!=0 {
-                let mut bytes=[0;64];
-                while matches!(wake_reader.read(&mut bytes),Ok(n) if n>0){}
-            }
-        }
-        tab.eof(&command.id);
-        command.drained();
-        // Retain Pty until its child has been reaped by next_child_event. Its Drop
-        // calls Child::wait; dropping it earlier would block and discard status.
-        drop(pty);
+        run_pane(pty, pid, child_event, wake_reader, rx, stopping, pending_count, command, tab, Resume::default())
     });
     Ok(Process {
         tx,
@@ -1140,6 +1232,73 @@ pub(crate) fn spawn(
         stop,
         join: Mutex::new(Some(join)),
     })
+}
+
+/// Takes over a pane whose terminal a previous build of this process handed back before replacing itself with
+/// this one ([`Process::release`]): the program is still this process's child, so the same thread loop goes on
+/// with it where the old one stopped. Nothing is sent to the program.
+pub(crate) fn adopt(
+    released: Released,
+    rows: usize,
+    cols: usize,
+    command: Arc<super::super::Command>,
+    tab: Arc<super::super::Tab>,
+) -> io::Result<Process> {
+    let Released { master, pid, pending, eof, status } = released;
+    let pty = tty::adopt(master, pid)?;
+    let pid = pid as i32;
+    let child_fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    let child_event = (child_fd >= 0 && !status).then(|| unsafe { OwnedFd::from_raw_fd(child_fd as i32) });
+    let identity = process_identity(pid).ok();
+    let master = pty.file().try_clone()?;
+    let mut slave_number: libc::c_uint = 0;
+    let slave_device = if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGPTN, &mut slave_number) } == 0 {
+        fs::metadata(format!("/dev/pts/{slave_number}")).ok().map(|m| m.rdev())
+    } else {
+        None
+    };
+    // The window may have resized the pane between the save and now; the size the restored terminal has wins.
+    let _ = (rows, cols);
+    let (wake_reader, wake) = UnixStream::pair()?;
+    wake_reader.set_nonblocking(true)?;
+    wake.set_nonblocking(true)?;
+    let (tx, rx) = mpsc::sync_channel(64);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopping = stop.clone();
+    let queued = Arc::new(AtomicUsize::new(pending.len()));
+    let pending_count = queued.clone();
+    let resume = Resume { eof, status, pending };
+    let join = thread::spawn(move || {
+        run_pane(pty, pid, child_event, wake_reader, rx, stopping, pending_count, command, tab, resume)
+    });
+    Ok(Process {
+        tx,
+        wake,
+        pid: pid as u32,
+        identity,
+        master,
+        slave_device,
+        queued,
+        stop,
+        join: Mutex::new(Some(join)),
+    })
+}
+
+/// The pids of every program the server started in a terminal, with their start times: the roots the owner and
+/// agent checks trace a caller's ancestry to. A server update carries them, or a program started before it would
+/// stop counting as one of the server's.
+pub(crate) fn pty_roots_export() -> Vec<(i32, Option<u64>)> {
+    pty_roots().lock().map(|roots| roots.iter().map(|root| (root.pid, root.start)).collect()).unwrap_or_default()
+}
+
+/// Puts back the roots a previous build of this process exported ([`pty_roots_export`]).
+pub(crate) fn pty_roots_import(roots: Vec<(i32, Option<u64>)>) -> io::Result<()> {
+    if roots.len() > MAX_PTY_ROOTS {
+        return Err(io::Error::other("PTY ancestry registry full"));
+    }
+    let mut held = pty_roots().lock().map_err(|_| io::Error::other("PTY registry unavailable"))?;
+    *held = roots.into_iter().map(|(pid, start)| PtyRoot { pid, start }).collect();
+    Ok(())
 }
 
 /// The innermost process of a terminal's foreground group, as [`Process::foreground`] finds it.
@@ -2055,6 +2214,20 @@ pub struct ServerLock {
     _file: File,
 }
 impl ServerLock {
+    /// The lock's fd, for a server update to keep open (and so keep holding the lock) across its `exec`.
+    pub fn raw_fd(&self) -> RawFd {
+        self._file.as_raw_fd()
+    }
+    /// Takes over the lock an earlier build of this process kept open across an update. The lock is still held:
+    /// a lock taken with flock belongs to the open file, which the `exec` kept.
+    pub fn take_over(fd: RawFd) -> io::Result<Self> {
+        // SAFETY: the fd was handed over for this lock alone and is owned by it from here on.
+        let file = unsafe { File::from_raw_fd(fd) };
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { _file: file })
+    }
     pub fn acquire(socket: &Path) -> io::Result<Self> {
         let (dir, name) = sidecar(socket, ".lock", true)?;
         let file = open_sidecar(&dir, &name, libc::O_RDWR | libc::O_CREAT)?;

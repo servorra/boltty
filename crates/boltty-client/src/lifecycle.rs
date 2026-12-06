@@ -37,6 +37,10 @@ pub struct Running {
     pub version: String,
     /// Whether it takes `server_stop` (servers from 2.0.2 on).
     takes_stop: bool,
+    /// Whether it takes `update_server`, the update that keeps the shells (servers from 2.1 on).
+    pub takes_update: bool,
+    /// Its process image's id (`hello.image`): it changes when an update replaces the server in its own process.
+    pub image: Value,
 }
 
 /// The owner's connection to the server at `socket`, or None when no server runs there (nothing at the path, or a
@@ -76,6 +80,8 @@ pub fn running(socket: &Path) -> Result<Option<Running>, String> {
         pid,
         version,
         takes_stop: hello["server_stop"] == true,
+        takes_update: hello["capabilities"].as_array().is_some_and(|all| all.iter().any(|c| c == "handover")),
+        image: hello["image"].clone(),
     }))
 }
 

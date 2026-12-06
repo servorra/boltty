@@ -17,6 +17,8 @@
 //! counted), on the screen it was made on, so it moves with the text, shows in the
 //! scrollback while its lines are retained, and goes when they are gone. The same
 //! store holds iTerm2 inline images (`iterm.rs`).
+#[path = "handover/kitty.rs"]
+pub(crate) mod handover;
 use crate::{ImagePlacement, faults::planted, iterm};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{

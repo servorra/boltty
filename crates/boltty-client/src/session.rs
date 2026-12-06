@@ -13,7 +13,7 @@ use std::{
 fn connect_start_with(socket: &Path, owner: bool) -> io::Result<(Client, bool)> {
     connect_start_configured(socket, owner, None, false)
 }
-fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path>, post_ai: bool) -> io::Result<(Client, bool)> {
+pub fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path>, post_ai: bool) -> io::Result<(Client, bool)> {
     let connect: fn(&Path) -> io::Result<Client> = if owner {
         Client::connect_owner
     } else {

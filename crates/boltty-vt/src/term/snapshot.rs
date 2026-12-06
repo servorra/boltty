@@ -62,6 +62,11 @@ fn restore_keyboard_modes(r: &mut Reader<'_>) -> Result<Vec<KeyboardModes>> {
 }
 
 impl<T> Term<T> {
+    /// The options the terminal was made with, so a restored terminal can be given the same ones.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// Writes the terminal's whole state: both screens with their history and cursors, modes, character sets,
     /// tab stops, scroll region, colours the program changed, cursor style, title and title stack, and the
     /// keyboard mode stacks.

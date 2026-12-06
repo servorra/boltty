@@ -34,6 +34,8 @@ Licensed under Apache-2.0 (LICENSE-APACHE). Upstream's CHANGELOG.md is kept as i
 - `src/tty/unix.rs`: `tty::adopt` builds a `Pty` from a kept master fd and the pid of a program this process
   already parents (started before an `exec` of a newer build); its exit is read with `waitpid`. `Pty::pid` gives
   the pid either way; `Pty::child` returns `None` for an adopted program.
+- `src/tty/unix.rs`: `Pty::release` gives the master fd and pid back without SIGHUP or wait, for the update to
+  hand to the next build. `src/term/snapshot.rs`: `Term::config`, so a restored terminal gets the same options.
 
 ## Upstream fixes
 

@@ -6,6 +6,8 @@
 //! read from the system keyring here, registered with the masker, and sent only to the endpoint it was stored for;
 //! it never crosses the socket. Every operation is the owner's; Post-AI mode refuses them all and closes open
 //! streams, and so does the stop key. Answers are only text: nothing here runs anything.
+#[path = "handover/ai_help.rs"]
+mod handover;
 use super::*;
 use boltty_model as model;
 

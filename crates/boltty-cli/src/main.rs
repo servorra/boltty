@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-use boltty_cli::{agent_cli, colours, history_cli, hook, logo, mcp, server_command, tui};
+use boltty_cli::{agent_cli, colours, history_cli, hook, logo, mcp, server_command, tui, update_command};
 use boltty_client::faults::Faults;
 use boltty_state::config::{self, Config, StartupOverrides};
 
@@ -10,6 +10,8 @@ const USAGE: &str = "usage: boltty-cli COMMAND
   server status [--socket PATH]: the session server's version, pid and pane count
   server stop [--socket PATH]: stop the session server and its shells
   server restart [--socket PATH]: stop it and start a new one
+  connect HOST: the session server on HOST, over ssh: its version, pid and pane count
+  update-server [--end-shells] [--socket PATH]: move the session server to the installed build, keeping its shells
   history [path|list|search|show|export|delete|clear]: saved command history
   agent [--tab] NAME [DIR]: start an agent tool in a new pane (--list shows them)
   mcp [--socket PATH] [--config PATH] [--post-ai]: the agent-only MCP server
@@ -45,12 +47,14 @@ fn main() -> ExitCode {
     }
     match first.as_str() {
         "agent" => status(agent_cli::main(rest)),
-        "attach" | "connect" => failed("attaching is not in this version"),
+        "attach" => failed("attaching is not in this version"),
+        "connect" => boltty_cli::connect::run(rest),
         "edit" => tui::run(rest).map_or_else(|message| failed(&message), |()| ExitCode::SUCCESS),
         "history" => status(history_cli::main(rest)),
         "hook" => hook::run(rest),
         "import-colors" => status(colours::import_colors(rest)),
         "server" => server_command::run(rest),
+        "update-server" => update_command::run(rest),
         "terminal-colors" => status(colours::terminal_colors(rest)),
         _ => options(&args),
     }

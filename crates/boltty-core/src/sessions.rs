@@ -9,6 +9,8 @@
 //!
 //! A pane shown by several clients takes one size, chosen by `shared_pane_size`: the grid of the client that typed in
 //! it last, or the smallest or largest grid of the clients showing it.
+#[path = "handover/sessions.rs"]
+mod handover;
 
 use super::{CoreError, Engine, State, error, fields, invalid, number, string};
 use crate::{faults, session::Workspace, tab_name};

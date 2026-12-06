@@ -46,7 +46,6 @@ scripts/gate-window-chrome.sh # builds boltty-agent-gate (release)
 scripts/gate-s1-side-tabs.sh # builds boltty and boltty (release)
 scripts/side-tabs/gate_side_tabs.py # part 1 runs cargo clippy on boltty (and cargo fmt --check)
 scripts/side-tabs/gate_projects.py # cargo test -p boltty-state --test project_gate
-scripts/gate-rename.py # cargo clean and cargo build of the workspace crates
 scripts/gate-greeting-removed.py # cargo test -p boltty-state themes
 scripts/agent-view/gate_agent_cards.py # cargo test -p boltty-core --lib anchor_tests
 scripts/editor/gate_config.py # cargo test -p boltty-state --test editor_config_gate

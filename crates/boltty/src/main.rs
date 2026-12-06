@@ -736,6 +736,22 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // ssh asking a question through Boltty (askpass.rs): before anything else, since ssh passes its prompt as the only
+    // argument. The answer goes to ssh on standard output; a cancel ends with status 1, which ssh takes as no answer.
+    if let Some(socket) = std::env::var_os(boltty_client::askpass::ENV).filter(|path| !path.is_empty()) {
+        let prompt = std::env::args().nth(1).unwrap_or_default();
+        return match boltty_client::askpass::ask(std::path::Path::new(&socket), &prompt) {
+            Ok(Some(answer)) => {
+                println!("{answer}");
+                ExitCode::SUCCESS
+            }
+            Ok(None) => ExitCode::FAILURE,
+            Err(error) => {
+                eprintln!("boltty: cannot ask through Boltty: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // The editor's file reading takes its planted fault from boltty-edit's own variable.
     #[cfg(feature = "control-faults")]
     if std::env::var("BOLTTY_CONTROL_FAULT").as_deref() == Ok("binary-opened") {

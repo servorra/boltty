@@ -57,7 +57,7 @@ fn icon_of(command: &Command) -> Icon {
         Command::OpenSettings => Icon::Settings,
         Command::About => Icon::Agent,
         Command::ResumeAgents => Icon::Shield,
-        Command::RestartServer => Icon::Reset,
+        Command::RestartServer | Command::UpdateServer => Icon::Reset,
         Command::MoveProject(_) => Icon::Folder,
         Command::StopServer => Icon::Close,
         Command::SearchHistory => Icon::Search,
@@ -282,6 +282,7 @@ impl MainWindow {
             Command::RestartServer => self.ask_server(true, window, cx),
             Command::MoveProject(up) => self.move_shown_project(up, window, cx),
             Command::StopServer => self.ask_server(false, window, cx),
+            Command::UpdateServer => self.update_server(window, cx),
             Command::NewWorktree(agent) => self.worktree_entry(0, agent.then_some(0), window, cx),
             Command::Worktrees => self.worktree_entry(1, None, window, cx),
             Command::SearchHistory => {

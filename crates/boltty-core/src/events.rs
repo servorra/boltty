@@ -1,4 +1,6 @@
 //! Bounded in-memory notifications and owner audit records.
+#[path = "handover/events.rs"]
+mod handover;
 use super::*;
 use std::sync::atomic::AtomicU64;
 

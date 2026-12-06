@@ -24,10 +24,11 @@ const ROWS: Group = Group::vertical("app-menu");
 /// Row ids in the record: the first row's, counting on down the menu.
 const FIRST_ROW_ID: u32 = 1;
 /// The menu's rows, top to bottom.
-const ROW_LABELS: [(&str, Icon); 4] = [
+const ROW_LABELS: [(&str, Icon); 5] = [
     ("Settings", Icon::Settings),
     ("About Boltty", Icon::Agent),
     ("Restart session server", Icon::Reset),
+    ("Update the session server", Icon::Reset),
     ("Stop session server", Icon::Close),
 ];
 
@@ -142,7 +143,8 @@ impl MainWindow {
             0 => self.open_settings(window, cx),
             1 => self.open_about(window, cx),
             2 => self.ask_server(true, window, cx),
-            3 => self.ask_server(false, window, cx),
+            3 => self.update_server(window, cx),
+            4 => self.ask_server(false, window, cx),
             _ => {}
         }
     }

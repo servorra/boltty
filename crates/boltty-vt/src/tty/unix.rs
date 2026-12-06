@@ -166,6 +166,23 @@ impl Pty {
     pub fn file(&self) -> &File {
         &self.file
     }
+
+    /// Gives up the terminal without touching its program: no SIGHUP, no wait. Returns the master side and the
+    /// program's pid, for a newer build of this process to [`adopt`] after an `exec`. A child started here is left
+    /// unreaped, so the process that adopts it can still wait for it.
+    pub fn release(self) -> (OwnedFd, u32) {
+        let this = std::mem::ManuallyDrop::new(self);
+        unregister_signal(this.sig_id);
+        let pid = this.child.id();
+        // SAFETY: `this` is never dropped, so each field is read out exactly once and dropped or returned here.
+        let (child, file, signals) = unsafe {
+            (ptr::read(&this.child), ptr::read(&this.file), ptr::read(&this.signals))
+        };
+        drop(signals);
+        // Dropping a std Child neither kills nor waits for it.
+        drop(child);
+        (OwnedFd::from(file), pid)
+    }
 }
 
 /// Signal handling for a child: a socket that becomes readable on every SIGCHLD.

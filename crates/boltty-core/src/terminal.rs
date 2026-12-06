@@ -1,4 +1,6 @@
 mod search;
+#[path = "handover/terminal.rs"]
+mod handover;
 
 use crate::{Cell, CellColorSource, ColorSource, TerminalSnapshot};
 use boltty_vt::{

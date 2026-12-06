@@ -31,6 +31,14 @@
   Show here. The new Settings > Sessions page holds the choices; the limit of 64 terminals becomes the setting
   max_terminals (128 by default) and a terminal's history length the setting scrollback_lines (10,000). The session
   server saves and restores its own layout, with names, when Restore layout is on.
+- `boltty-cli update-server` moves a running session server to the build installed now without ending anything: the
+  server replaces itself in its own process, so its shells, the programs in them, their screens and history stay, and
+  windows reconnect by themselves. The new build checks first that it can read the old one's state and refuses the
+  update otherwise. The window offers the same update when its server is an older build. The setting
+  keep_shells_on_upgrade (on by default) decides whether an update may end shells without `--end-shells`.
+- `boltty-cli connect HOST` reaches the session server on another machine over the system's `ssh` and prints its
+  version, pid and pane count. One ssh connection carries every connection to that server, and your ssh config
+  decides user, port, keys and jumps.
 
 ### Changed
 

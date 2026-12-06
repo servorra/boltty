@@ -1,4 +1,6 @@
 //! Shared, bounded command-block actions for the window and v2 API.
+#[path = "handover/actions.rs"]
+mod handover;
 use super::*;
 use crate::terminal::Block;
 use serde::Serialize;

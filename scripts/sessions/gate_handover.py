@@ -1,0 +1,1120 @@
+#!/usr/bin/env python3
+"""Handover gate: a session server update that keeps the shells (designs/gates-handover.md).
+
+Usage: gate_handover.py [--app WINDOW] [--server SERVER] [--cli CLI] [--old-server PATH] [--samples DIR]
+                        [--fault NAME] [--only U1,U2] [--limits] [--systemd] [--keep] [--manual-ok]
+
+The server replaces itself in its own process with the build at its own path, so every check starts its server from
+a copy in the check's own folder and replaces that file (a fresh copy, or a shell script that plants a bad build).
+Every run is on private servers, sockets, HOME and config under the run's temporary folder (TMPDIR, which the gate
+environment sets to a short temporary folder), under the gate lock; nothing touches the user's own server. The window program
+(--app, else $BOLTTY_GPUI_BIN, else target/release/boltty-gpui) and the server program (--server, else the window
+program, started with --server) are copied side by side first. --cli is the program with `update-server` (U10, S3).
+
+The contract read here (fixed 2026-12-05):
+  owner v3   update_server {end_shells?}: any other field is invalid_request "unknown field <name>"; a program from a
+             pane, or detached from one, gets permission_denied. Success: {updating: true, pid, panes, from, to},
+             sent before the exec; the connection closes and the same pid answers hello within 5 s.
+  refusals   code update_refused, nothing changes: "An agent in Blocks view is running in pane <tab id>; update
+             between its turns." | "The new server could not take over: <reason>. Nothing changed." | "The new server
+             reads state version <a>; this server wrote version <b>. Nothing changed." | "An update is already
+             running." | "No <program> at <path>. Nothing changed." | with keep_shells_on_upgrade off and no
+             end_shells: "This update ends N shells (M with a running command)."
+  check      `<exe> --check-state` reads the state on fd 3 (the new image itself is started as `<exe> <old
+             arguments> --take-over FD`): exit 0 and stdout exactly "ok <version>"; a newer version:
+             exit 1, stderr "state version V is newer than this build reads (1)"; damage: exit 1, a line starting
+             "state unreadable: ". State only in a memfd named boltty-handover; no file; no token in argv or environ.
+  hello      server_pid; capability "handover"; state_format 1. Samples: crates/boltty-core/tests/handover/*.state,
+             magic BOLTTYHS then the version as a little-endian u32.
+  faults     BOLTTY_CONTROL_FAULT, a control-faults build (kept across the exec): handover-skip-mode,
+             handover-drop-parser, handover-skip-check,
+             handover-honour-path, handover-state-file, handover-leak-fd, handover-token-in-env,
+             handover-ignore-acp, handover-setting-ignored.
+
+Checks, expected results fixed before the build:
+Normal use:
+  U1  three shells, one printing C<k> every 100 ms, a fourth tab running `sh -c 'sleep 3; exit 7'`; update: reply
+      updating with the same pid; /proc/PID/exe is the new file; every shell alive with the server as parent; history
+      plus screen hold every C<k> once, in order, 20 or more after the update; the command's exit code 7
+  U2  alt screen, bracketed paste, app cursor and mouse set by a program; tabs named alpha, beta, "build 2"; beta's
+      agent access denied; AI features off; revoke latched: hello, list_tabs, workspace_get, agent_look, status and
+      per tab snapshot, history, terminal_info, input_state, permission_get identical before and after; then paste
+      "x" reaches the program as 1b5b3230307e781b5b3230317e and Up as 1b4f41
+  U3  a program writes ESC [ 3, the update runs, it writes 1mRED ESC [0m: the cells of RED equal those of a reference
+      `ESC[31mRED ESC[0m`, and the row reads exactly RED
+  U7  every saved sample: `--check-state` exit 0, stdout "ok <its version>"; the newest is the build's state_format; a
+      copy with version 999: exit 1 and the exact newer-version line; a copy cut in half: exit 1, "state unreadable: "
+  U9  a window with two tabs: within 5 s the same two tabs, text typed in the window reaches the shell, no notice
+      holds "restarted"
+Refusals:
+  U4  the server file replaced by a script that (a) exits 1, (b) kills itself with SIGSEGV, (c) prints "ok 2": the
+      exact refusal; same pid, the old image (inode of /proc/PID/exe), shells alive and answering
+  U5  from a pane (with the token) and from a setsid child of one: auth and update_server refused, permission_denied;
+      as owner with path, argv, exe: invalid_request "unknown field <name>"; nothing changes
+  U10 a 2.0 server and --cli update-server: exit 1, stderr holds "cannot keep shells"; server and shell pids unchanged
+  U11 a fake ACP agent started and prompted in tab T: the exact refusal naming T; the agent and the image unchanged
+  U14 two update_server at once while the new build's check is slowed by 1 s: one updating, the other "An update is
+      already running."; the same pid answers after
+  U15 the server file removed: "No <program> at <path>. Nothing changed."; nothing changes
+Attacks:
+  U6  during U1: no file under the run folder, TMPDIR or /dev/shm written since the update began holds the marker
+      printed before it or the owner token
+  U12 after U1, and in a tab opened after it: no shell holds memfd:boltty-handover, /dev/ptmx or the listening socket
+  U13 after U1: the token is in neither /proc/PID/cmdline nor /proc/PID/environ; the token file is mode 0600; it
+      authenticates
+Limits:
+  L1  (--limits) 64 terminals with 10,000 lines of 200 columns: hello within 15 s; each last history line unchanged;
+      RSS after at most 1.25 x before + 16 MiB
+  U8  (--systemd, microlara only; MANUAL elsewhere, never a pass) under a user systemd unit: MainPID unchanged, active
+Setting keep_shells_on_upgrade:
+  S1  written as true: an update keeps three shells (same pids, server their parent)
+  S2  false, window, three shells, one running sleep 60: the palette's "Update the session server" shows "This update
+      ends 3 shells (1 with a running command)" and the restore line; Enter keeps, then Esc keeps (pids and image
+      unchanged); "End shells and update": new shells, names back (restore_layout on); with restore_layout off the
+      line "Nothing comes back: ..." and no named tab comes back
+  S3b restore_layout on, three named tabs: `boltty-cli server stop`: the shells end and layout.json still names
+      alpha, beta and "build 2" (no empty save while shells end)
+  S3  false, no end_shells: update_refused "This update ends 3 shells (1 with a running command)."; the cli exits 1
+      with the three mockup lines; pids unchanged; with end_shells: the old shell pids end, the server serves and
+      layout.json still names the three tabs
+
+Planted faults (BOLTTY_CONTROL_FAULT), each with the checks that must FAIL; all others PASS on a finished build:
+  handover-skip-mode U2          handover-drop-parser U3        handover-skip-check U4      handover-honour-path U5
+  handover-state-file U6         handover-leak-fd U12           handover-token-in-env U13   handover-ignore-acp U11
+  handover-setting-ignored S2 S3  layout-save-not-held S3b    handover-no-layout-hold S3 (the end-shells path)
+On 2.0.x (no handover): every check FAILs.
+
+Prints "PASS Xn name", "FAIL Xn name: why" or "MANUAL Xn: why" per check, then "gate-handover: PASS" (exit 0) or
+"gate-handover: FAIL ..." (exit 1). A MANUAL line is not a pass: with one, the gate prints FAIL unless --manual-ok.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "window-chrome"))
+from gate_sessions_p1 import Headless, Manual, Sessions, error_of, raw_call
+from pane_gate_kit import Conn, Expect, PaneWindow, need, take_lock, until, wait
+
+GATE = "gate-handover"
+FAKE_ACP = REPO / "scripts/agent-view/fake_acp_agent.py"
+STATE_FORMAT = 1
+NOT_TAKEN = "The new server could not take over: "
+UNCHANGED = "Nothing changed."
+BUSY = "An update is already running."
+# keep_shells_on_upgrade off: the approved mockup's (mockups/sessions.html) texts.
+ENDS = "This update ends 3 shells (1 with a running command)"
+BACK_ON = "Tabs, names and folders come back with new shells. Running programs and the text on screen do not."
+BACK_OFF = "Nothing comes back: “Restore layout” is off, so tabs and names are not restored either."
+CLI_ON = [
+    "boltty-cli: this update ends 3 shells (1 with a running command).",
+    "Tabs, names and folders come back with new shells.",
+    "Nothing was changed. To go ahead: boltty-cli update-server --end-shells",
+]
+PASTE_BYTES = "1b5b3230307e781b5b3230317e"
+UP_BYTES = "1b4f41"
+COUNTER = "i=0; while :; do echo C$i; i=$((i+1)); sleep 0.1; done\r"
+# A program that turns on alt screen, bracketed paste, app cursor and mouse reporting, then logs every byte it reads
+# as hex, one chunk per line.
+MODES_PROGRAM = r"""
+import os, sys, termios, tty
+log = open(sys.argv[1], "a")
+tty.setraw(0)
+os.write(1, b"\x1b[?1049h\x1b[?2004h\x1b[?1h\x1b[?1000hMODES-SET")
+while True:
+    data = os.read(0, 4096)
+    log.write(data.hex() + "\n"); log.flush()
+"""
+# Half an SGR sequence, a pause long enough for the update, then the rest.
+SPLIT_PROGRAM = r"""
+import os, time
+os.write(1, b"\x1b[3"); time.sleep(4); os.write(1, b"1mRED\x1b[0m\r\n"); time.sleep(120)
+"""
+
+
+# ---------------------------------------------------------------- servers that can be updated
+
+
+class Server(Headless):
+    """A private server started from its own copy of the server program, so the gate can replace that file."""
+
+    def __init__(self, source: Path, folder: Path, fault: str | None, config: dict[str, Any] | None) -> None:
+        bin_dir = folder / "bin"
+        bin_dir.mkdir(parents=True)
+        self.source = source
+        self.exe = bin_dir / source.name
+        shutil.copy2(source, self.exe)
+        work = folder / "srv"
+        work.mkdir()
+        super().__init__(self.exe, work, fault, config)
+        self.token = Path(str(self.sock) + ".owner").read_text().strip()
+
+    def fresh_build(self) -> int:
+        """Puts a fresh copy of the server program at the server's path (a new inode); returns that inode."""
+        staged = self.exe.with_name(".staged")
+        shutil.copy2(self.source, staged)
+        os.replace(staged, self.exe)
+        return self.exe.stat().st_ino
+
+    def plant(self, script: str) -> None:
+        """Puts a shell script at the server's path, as a bad new build."""
+        staged = self.exe.with_name(".staged")
+        staged.write_text(script, encoding="utf-8")
+        staged.chmod(0o755)
+        os.replace(staged, self.exe)
+
+    def image(self) -> int:
+        """The inode of the program the server process runs now."""
+        return os.stat(f"/proc/{self.pid}/exe").st_ino
+
+    def update(self, limit: float = 5.0, **arguments: Any) -> dict[str, Any]:
+        """Asks for the update; after a success reconnects the owner connection to the same pid within `limit`."""
+        reply = raw_call(self.owner, 3, "update_server", **arguments)
+        if reply.get("ok") is True:
+            self.owner = reconnect(self.sock, self.token, self.pid, limit)
+        return reply
+
+    def connect(self) -> Conn:
+        conn = Conn(self.sock)
+        conn.call(3, "auth", token=self.token)
+        return conn
+
+
+def reconnect(sock: Path, token: str, pid: int, limit: float) -> Conn:
+    """An owner connection to the server at `sock`, which must answer hello with `pid` within `limit` seconds."""
+    deadline = time.monotonic() + limit
+    last = "no answer"
+    while time.monotonic() < deadline:
+        try:
+            conn = Conn(sock)
+            conn.call(3, "auth", token=token)
+            got = int(conn.call(3, "hello")["server_pid"])
+            if got == pid:
+                return conn
+            last = f"pid {got}, want {pid}"
+        except Exception as error:  # noqa: BLE001  (any failure means: not serving yet)
+            last = repr(error)
+        time.sleep(0.1)
+    raise_fail(f"the server does not serve again within {limit} s: {last}")
+    raise AssertionError  # unreachable: raise_fail raises
+
+
+def raise_fail(text: str) -> None:
+    need(False, text)
+
+
+def alive(pid: int | str) -> bool:
+    return Path(f"/proc/{pid}").exists() and "zombie" not in Path(f"/proc/{pid}/status").read_text().lower()
+
+
+def parent_of(pid: int | str) -> int:
+    return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+
+
+def owner_call(conn: Conn, version: int, op: str, **arguments: Any) -> Any:
+    """The result, or the error as {"error": ...}, so a comparison sees failures too."""
+    reply = raw_call(conn, version, op, **arguments)
+    return reply.get("result") if reply.get("ok") is True else {"error": reply.get("error")}
+
+
+def snapshot_rows(conn: Conn, tab: str) -> list[str]:
+    snap = owner_call(conn, 3, "snapshot", tab_id=tab)
+    snap = snap.get("snapshot", snap) if isinstance(snap, dict) else {}
+    cells, cols = snap.get("cells") or [], int(snap.get("cols") or 1)
+    return ["".join(str(c.get("ch", " ")) for c in cells[r : r + cols]).rstrip() for r in range(0, len(cells), cols)]
+
+
+def snapshot_cells(conn: Conn, tab: str) -> tuple[list[dict], int]:
+    snap = owner_call(conn, 3, "snapshot", tab_id=tab)
+    snap = snap.get("snapshot", snap) if isinstance(snap, dict) else {}
+    return list(snap.get("cells") or []), int(snap.get("cols") or 1)
+
+
+def program_tab(h: Server, argv: list[str]) -> str:
+    """A tab whose process is `argv` (no shell)."""
+    tab = h.owner.call(1, "open_tab", rows=24, cols=80, allow_agent=True)["tab_id"]
+    h.owner.call(1, "run", tab_id=tab, argv=argv, cwd=str(h.home))
+    return tab
+
+
+def files_since(roots: list[Path], since: float) -> list[Path]:
+    found = []
+    for root in roots:
+        if not root.exists():
+            continue
+        for path in root.rglob("*"):
+            try:
+                if path.is_file() and not path.is_symlink() and path.stat().st_mtime >= since:
+                    found.append(path)
+            except OSError:
+                continue
+    return found
+
+
+def socket_inode(path: Path) -> str | None:
+    """The inode of the listening Unix socket bound at `path`, from /proc/net/unix."""
+    for line in Path("/proc/net/unix").read_text().splitlines()[1:]:
+        fields = line.split()
+        if len(fields) >= 8 and fields[7] == str(path):
+            return fields[6]
+    return None
+
+
+def fd_targets(pid: int | str) -> list[str]:
+    out = []
+    folder = Path(f"/proc/{pid}/fd")
+    for entry in folder.iterdir() if folder.exists() else []:
+        try:
+            out.append(os.readlink(entry))
+        except OSError:
+            continue
+    return out
+
+
+def children(pid: int | str) -> list[int]:
+    """Every descendant of `pid`."""
+    found, queue = [], [int(pid)]
+    while queue:
+        current = queue.pop()
+        path = Path(f"/proc/{current}/task/{current}/children")
+        kids = [int(k) for k in path.read_text().split()] if path.exists() else []
+        found += kids
+        queue += kids
+    return found
+
+
+# ---------------------------------------------------------------- the suite
+
+
+class Handover(Sessions):
+    def __init__(self, *arguments: Any) -> None:
+        super().__init__(*arguments)
+        self.cli: Path | None = None
+        self.old_server: Path | None = None
+        self.samples = REPO / "crates/boltty-core/tests/handover"
+        self.systemd = False
+        self.limits = False
+        self.u1: dict[str, Any] | None = None
+
+    @contextmanager
+    def server(self, config: dict[str, Any] | None = None) -> Iterator[Server]:
+        folder = self.folder()
+        h = Server(self.server_app, folder, self.fault, config)
+        try:
+            yield h
+        finally:
+            h.close()
+            if not self.keep:
+                shutil.rmtree(folder, ignore_errors=True)
+
+    @contextmanager
+    def window_on(self, config: dict[str, Any]) -> Iterator[PaneWindow]:
+        extra = {"BOLTTY_CONTROL_FAULT": self.fault} if self.fault else {}
+        with self.window(config, extra_env=extra) as win:
+            yield win
+
+
+def update_window_server(suite: Handover, win: PaneWindow, **arguments: Any) -> tuple[dict[str, Any], int]:
+    """Puts a fresh build at the path of the window's server and asks for the update over the window's owner
+    connection; returns the reply and the server's pid."""
+    pid = int(win.owner.call(3, "hello")["server_pid"])
+    path = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
+    # A fresh copy of the very program the server runs (a window may run itself as its server): a new inode.
+    staged = path.with_name(".staged")
+    shutil.copy2(path, staged)
+    os.replace(staged, path)
+    sock = win.work / "window.sock"
+    token = Path(str(sock) + ".owner").read_text().strip()
+    reply = raw_call(win.owner, 3, "update_server", **arguments)
+    if reply.get("ok") is True:
+        win.owner = reconnect(sock, token, pid, 5.0)
+    return reply, pid
+
+
+# ---------------------------------------------------------------- normal use
+
+
+def run_u1(suite: Handover) -> dict[str, Any]:
+    """The shared run of U1, U6, U12 and U13: one update with a counter running, observed from every side."""
+    if suite.u1 is not None:
+        return suite.u1
+    seen: dict[str, Any] = {"error": None}
+    suite.u1 = seen
+    folder = suite.folder()
+    h = Server(suite.server_app, folder, suite.fault, None)
+    try:
+        shells = [h.tab() for _ in range(3)]
+        time.sleep(1)
+        pids = [h.pid_of(tab) for tab in shells]
+        waiter = h.owner.call(1, "open_tab", rows=24, cols=80, allow_agent=True)["tab_id"]
+        command = h.owner.call(1, "run", tab_id=waiter, argv=["sh", "-c", "sleep 3; exit 7"], cwd=str(h.home))
+        mark = "HANDOVER-" + secrets.token_hex(8)
+        # The marker is printed, never typed, so only the output holds it whole.
+        h.send(shells[2], f"printf '%s%s\\n' HANDOVER- {mark.removeprefix('HANDOVER-')}\r")
+        h.send(shells[0], COUNTER)
+        time.sleep(1.5)
+        before = max(counter_numbers(h, shells[0]) or [-1])
+        inode = h.fresh_build()
+        started = time.time()
+        reply = h.update()
+        seen.update(reply=reply, pid=h.pid, inode=inode, image=h.image(), pids=pids, before=before)
+        seen["parents"] = {pid: parent_of(pid) if alive(pid) else None for pid in pids}
+        time.sleep(3.5)
+        # Stop the counter and let the pane go quiet before reading history and screen (no line moves between them).
+        h.send(shells[0], "\x03")
+        time.sleep(1.0)
+        seen["numbers"] = counter_numbers(h, shells[0])
+        seen["exit"] = owner_call(h.owner, 1, "get_exit_code", tab_id=waiter, command_id=command.get("command_id"))
+        roots = [folder, Path(os.environ.get("TMPDIR", "/tmp")), Path("/dev/shm")]
+        holding = []
+        for path in files_since(roots, started - 0.5):
+            try:
+                data = path.read_bytes() if path.stat().st_size < 64 << 20 else b""
+            except OSError:
+                continue
+            if mark.encode() in data or h.token.encode() in data:
+                holding.append(str(path))
+        seen["holding"] = holding
+        listener = socket_inode(h.sock)
+        late = h.tab()
+        time.sleep(1)
+        late_pid = h.pid_of(late)
+        leaks = []
+        for pid in [*pids, late_pid]:
+            for target in fd_targets(pid):
+                if (
+                    "boltty-handover" in target
+                    or target == "/dev/ptmx"
+                    or (listener and target == f"socket:[{listener}]")
+                ):
+                    leaks.append(f"{pid}: {target}")
+        seen["leaks"] = leaks
+        seen["cmdline"] = Path(f"/proc/{h.pid}/cmdline").read_bytes()
+        seen["environ"] = Path(f"/proc/{h.pid}/environ").read_bytes()
+        seen["token_mode"] = Path(str(h.sock) + ".owner").stat().st_mode & 0o777
+        try:
+            h.connect()
+            seen["auth"] = True
+        except Exception as error:  # noqa: BLE001
+            seen["auth"] = repr(error)
+        seen["token"] = h.token
+    except Exception as error:  # noqa: BLE001  (each check reports the run's failure as its own)
+        seen["error"] = f"{type(error).__name__}: {error}"
+    finally:
+        h.close()
+        if not suite.keep:
+            shutil.rmtree(folder, ignore_errors=True)
+    return seen
+
+
+def counter_numbers(h: Server, tab: str) -> list[int]:
+    lines = h.history_text(tab) + snapshot_rows(h.owner, tab)
+    return [int(m.group(1)) for line in lines if (m := re.fullmatch(r"\s*C(\d+)\s*", line))]
+
+
+def u1_ran(suite: Handover) -> dict[str, Any]:
+    seen = run_u1(suite)
+    need(seen.get("error") is None, f"the update run failed: {seen.get('error')}")
+    # An attack check judges the state after a real update; without one it would pass on any build.
+    need((seen.get("reply") or {}).get("ok") is True, f"no update happened: {seen.get('reply')}")
+    return seen
+
+
+def u1(suite: Handover, expect: Expect) -> None:
+    seen = run_u1(suite)
+    reply = seen.get("reply") or {}
+    result = reply.get("result") or {}
+    expect.that(
+        reply.get("ok") is True and result.get("updating") is True and result.get("pid") == seen.get("pid"),
+        f"reply {reply}",
+    )
+    need(seen.get("error") is None, f"the update run failed: {seen.get('error')}")
+    expect.equal("the image is the new file", seen["image"], seen["inode"])
+    expect.equal("shell parents", seen["parents"], {pid: seen["pid"] for pid in seen["pids"]})
+    numbers = seen["numbers"]
+    expect.that(
+        bool(numbers) and numbers == list(range(numbers[0], numbers[0] + len(numbers))),
+        f"counter not whole, once and in order: {numbers[:4]}...{numbers[-4:]} ({len(numbers)})",
+    )
+    expect.that(bool(numbers) and numbers[-1] >= seen["before"] + 20, f"{seen['before']} before, last {numbers[-1:]}")
+    exit_code = seen["exit"] if isinstance(seen["exit"], dict) else {}
+    expect.that(exit_code.get("done") is True and exit_code.get("exit_code") == 7, f"exit code {exit_code}")
+
+
+def u2(suite: Handover, expect: Expect) -> None:
+    with suite.server() as h:
+        log = h.home / "modes.log"
+        program = program_tab(h, ["python3", "-c", MODES_PROGRAM, str(log)])
+        beta, build = h.tab(), h.tab()
+        until(lambda: "MODES-SET" in "".join(snapshot_rows(h.owner, program)), "the modes program starts", 10)
+        time.sleep(0.5)
+        for tab, name in ((program, "alpha"), (beta, "beta"), (build, "build 2")):
+            h.owner.call(3, "tab_rename", tab_id=tab, name=name)
+        h.owner.call(3, "permission_set", tab_id=beta, allow_agent=False)
+        # The behaviour checks first run before the update, so a failure after it is the update's.
+        need(typed(h, program, log) == (PASTE_BYTES, UP_BYTES), f"before the update: {typed(h, program, log)}")
+        h.owner.call(4, "post_ai", enabled=True)
+        h.owner.call(4, "revoke_all")
+        tabs = [program, beta, build]
+        # input_state is a live probe: "waiting" needs a second of quiet, so both readings come after 2.5 s of it.
+        time.sleep(2.5)
+        before = state(h, tabs)
+        h.fresh_build()
+        reply = h.update()
+        need(reply.get("ok") is True, f"update: {reply}")
+        time.sleep(2.5)
+        after = state(h, tabs)
+        before, after = comparable(before), comparable(after)
+        differ = sorted(key for key in before if before[key] != after.get(key))
+        expect.that(
+            not differ, "differ after the update: " + "; ".join(delta(before[k], after.get(k), k) for k in differ)
+        )
+        raw_call(h.owner, 4, "post_ai", enabled=False)
+        raw_call(h.owner, 4, "resume_agents")
+        expect.equal("paste and Up after the update", typed(h, program, log), (PASTE_BYTES, UP_BYTES))
+
+
+def comparable(value: Any) -> Any:
+    """`value` without what is meant to change across an update: hello's build.executable names the running file
+    (the new one, by design), as does hello's image; age_ms and uptime_ms are clock readings taken when asked."""
+    if isinstance(value, dict):
+        out = {key: comparable(item) for key, item in value.items() if key not in ("age_ms", "uptime_ms")}
+        if isinstance(out.get("build"), dict):
+            out["build"] = {key: item for key, item in out["build"].items() if key != "executable"}
+        # hello's image names the running process image, which changes at every exec by design.
+        out.pop("image", None)
+        return out
+    if isinstance(value, list):
+        return [comparable(item) for item in value]
+    return value
+
+
+def delta(old: Any, new: Any, path: str) -> str:
+    """The first places where two JSON values differ, as path: old -> new."""
+    found: list[str] = []
+
+    def walk(a: Any, b: Any, where: str) -> None:
+        if len(found) >= 4:
+            return
+        if isinstance(a, dict) and isinstance(b, dict):
+            for key in sorted(set(a) | set(b)):
+                walk(a.get(key, "<absent>"), b.get(key, "<absent>"), f"{where}.{key}")
+        elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+            for n, (x, y) in enumerate(zip(a, b, strict=True)):
+                walk(x, y, f"{where}[{n}]")
+        elif a != b:
+            found.append(f"{where}: {json.dumps(a)[:120]} -> {json.dumps(b)[:120]}")
+
+    walk(old, new, path)
+    return ", ".join(found)
+
+
+def typed(h: Server, tab: str, log: Path) -> tuple[str, str]:
+    """What the modes program reads for a paste of "x" and for the Up key."""
+    log.write_text("", encoding="utf-8")
+    raw_call(h.owner, 4, "paste", tab_id=tab, text="x")
+    wait(lambda: log.read_text().strip(), 3)
+    paste = log.read_text().replace("\n", "")
+    log.write_text("", encoding="utf-8")
+    raw_call(h.owner, 4, "send_key", tab_id=tab, key="Up")
+    wait(lambda: log.read_text().strip(), 3)
+    return paste, log.read_text().replace("\n", "")
+
+
+def state(h: Server, tabs: list[str]) -> dict[str, Any]:
+    """Everything the owner can read of the server, per part."""
+    parts: dict[str, Any] = {
+        "hello": owner_call(h.owner, 3, "hello"),
+        "list_tabs": owner_call(h.owner, 1, "list_tabs"),
+        "workspace_get": owner_call(h.owner, 3, "workspace_get"),
+        "agent_look": owner_call(h.owner, 3, "agent_look"),
+        "status": owner_call(h.owner, 3, "status", tab_ids=tabs),
+    }
+    for tab in tabs:
+        parts[f"snapshot {tab}"] = owner_call(h.owner, 3, "snapshot", tab_id=tab)
+        parts[f"history {tab}"] = h.history_text(tab)
+        parts[f"terminal_info {tab}"] = owner_call(h.owner, 3, "terminal_info", tab_id=tab)
+        parts[f"input_state {tab}"] = owner_call(h.owner, 4, "input_state", tab_id=tab)
+        parts[f"permission_get {tab}"] = owner_call(h.owner, 3, "permission_get", tab_id=tab)
+    return parts
+
+
+def u3(suite: Handover, expect: Expect) -> None:
+    with suite.server() as h:
+        reference = program_tab(h, ["sh", "-c", "printf '\\033[31mRED\\033[0m\\r\\n'; sleep 120"])
+        split = program_tab(h, ["python3", "-c", SPLIT_PROGRAM])
+        time.sleep(1)
+        h.fresh_build()
+        reply = h.update()
+        need(reply.get("ok") is True, f"update: {reply}")
+        until(lambda: "RED" in "".join(snapshot_rows(h.owner, split)), "the split program's RED", 10)
+
+        def red(tab: str) -> tuple[str, list[dict], dict]:
+            """The row holding RED as text, the three cells of RED and the cell after them."""
+            cells, cols = snapshot_cells(h.owner, tab)
+            rows = [cells[r : r + cols] for r in range(0, len(cells), cols)]
+            row = next((r for r in rows if "RED" in "".join(str(c.get("ch")) for c in r)), [])
+            text = "".join(str(c.get("ch")) for c in row)
+            at = text.find("RED")
+            after = row[at + 3] if 0 <= at and at + 3 < len(row) else {}
+            return text.strip(), row[at : at + 3] if at >= 0 else [], after
+
+        _, want, plain = red(reference)
+        got_text, got, _ = red(split)
+        need(want and want[0].get("fg") != plain.get("fg"), "the reference RED is drawn in the default colour")
+        expect.equal("the row", got_text, "RED")
+        expect.equal("the cells of RED", got, want)
+
+
+def u7(suite: Handover, expect: Expect) -> None:
+    samples = sorted(suite.samples.glob("*.state")) if suite.samples.is_dir() else []
+    need(samples, f"no saved state sample in {suite.samples}")
+    versions = []
+    work = suite.folder()
+    for sample in samples:
+        data = sample.read_bytes()
+        need(data[:8] == b"BOLTTYHS", f"{sample.name} does not start with BOLTTYHS")
+        version = struct.unpack("<I", data[8:12])[0]
+        versions.append(version)
+        code, out, _ = check_state(suite.server_app, sample)
+        expect.equal(f"{sample.name}", (code, out), (0, f"ok {version}"))
+    expect.equal("the newest sample's version", max(versions), STATE_FORMAT)
+    newest = samples[versions.index(max(versions))].read_bytes()
+    newer = work / "newer.state"
+    newer.write_bytes(newest[:8] + struct.pack("<I", 999) + newest[12:])
+    code, _, err = check_state(suite.server_app, newer)
+    expect.equal("version 999", (code, err), (1, "state version 999 is newer than this build reads (1)"))
+    cut = work / "cut.state"
+    cut.write_bytes(newest[: len(newest) // 2])
+    code, _, err = check_state(suite.server_app, cut)
+    expect.that(code == 1 and err.startswith("state unreadable: "), f"cut sample: {code} {err!r}")
+
+
+def check_state(exe: Path, sample: Path) -> tuple[int, str, str]:
+    """Runs `exe --check-state` with `sample` on fd 3."""
+    done = subprocess.run(
+        ["sh", "-c", 'exec "$0" --check-state 3<"$1"', str(exe), str(sample)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(sample.parent)},
+    )
+    return done.returncode, done.stdout.strip(), done.stderr.strip()
+
+
+def u9(suite: Handover, expect: Expect) -> None:
+    with suite.window_on({"tab_style": "vertical"}) as win:
+        win.open_tab()
+        groups = len(win.workspace()["groups"])
+        need(groups == 2, f"{groups} tabs before the update")
+        # Calibration: typing in the window reaches the shell before the update, so a failure after it is the
+        # update's.
+        pane = win.pane_of(win.workspace().get("active", 0))
+        win.x("windowfocus", "--sync", win.wid)
+        win.type("printf ok%s 8")
+        win.key("Return")
+        need(
+            wait(lambda: any("ok8" in row for row in snapshot_rows(win.owner, pane)), 5),
+            "before the update: typing in the window does not reach the shell",
+        )
+        reply, _ = update_window_server(suite, win)
+        need(reply.get("ok") is True, f"update: {reply}")
+        expect.that(wait(lambda: len(win.workspace()["groups"]) == 2, 5), "the window lost its tabs")
+        pane = win.pane_of(win.workspace().get("active", 0))
+        win.x("windowfocus", "--sync", win.wid)
+        win.type("printf ok%s 9")
+        win.key("Return")
+        expect.that(
+            wait(lambda: any("ok9" in row for row in snapshot_rows(win.owner, pane)), 5),
+            "typing in the window does not reach the shell",
+        )
+        notices = " | ".join(str(line.get("text")) for line in win.lines_of("notice"))
+        expect.that("restarted" not in notices.lower(), f"notice {notices!r}")
+
+
+# ---------------------------------------------------------------- refusals
+
+
+def u4(suite: Handover, expect: Expect) -> None:
+    variants = {
+        "exits 1": ("#!/bin/sh\nexit 1\n", None),
+        "SIGSEGV": ("#!/bin/sh\nkill -SEGV $$\n", None),
+        "ok 2": (
+            "#!/bin/sh\necho 'ok 2'\nexit 0\n",
+            "The new server reads state version 2; this server wrote version 1. ",
+        ),
+    }
+    with suite.server() as h:
+        shells = [h.tab(), h.tab()]
+        time.sleep(1)
+        pids = [h.pid_of(tab) for tab in shells]
+        image = h.image()
+        for label, (script, exact) in variants.items():
+            h.plant(script)
+            error = error_of(h.update())
+            if exact:
+                expect.equal(label, error, ("update_refused", exact + UNCHANGED))
+            else:
+                expect.that(
+                    bool(error)
+                    and error[0] == "update_refused"
+                    and error[1].startswith(NOT_TAKEN)
+                    and error[1].endswith(UNCHANGED),
+                    f"{label}: {error}",
+                )
+            need(alive(h.pid), f"{label}: the server ended")
+            expect.equal(f"{label}: the image", h.image(), image)
+            expect.equal(f"{label}: shells alive", [alive(pid) for pid in pids], [True, True])
+            for tab in shells:
+                word = f"after4-{label.split()[0]}"
+                h.send(tab, f"echo {word}\r")
+                expect.that(
+                    wait(lambda tab=tab, word=word: any(word == r.strip() for r in snapshot_rows(h.owner, tab)), 5),
+                    f"{label}: {tab} does not answer",
+                )
+
+
+def u5(suite: Handover, expect: Expect) -> None:
+    with suite.server() as h:
+        image = h.image()
+        requests = [{"v": 3, "op": "auth", "token": h.token}, {"v": 3, "op": "update_server"}]
+        direct = h.pane_client(requests, "direct")
+        out = h.home / "detached.out"
+        h.tab(["setsid", "-f", "python3", str(h.home / "client.py"), str(out), json.dumps(requests)])
+        until(lambda: out.exists() and out.read_text().endswith("done\n"), "the detached client ends", 30)
+        detached = [json.loads(line) for line in out.read_text().splitlines()[:-1]]
+        for label, replies in (("pane", direct), ("detached", detached)):
+            codes = [(error_of(r) or ("ok",))[0] if isinstance(r, dict) else r for r in replies]
+            expect.equal(f"{label}: auth, update_server", codes, ["permission_denied", "permission_denied"])
+        for field in ("path", "argv", "exe"):
+            value: Any = [str(h.exe)] if field == "argv" else str(h.exe)
+            error = error_of(raw_call(h.owner, 3, "update_server", **{field: value}))
+            expect.equal(field, error, ("invalid_request", f"unknown field {field}"))
+            need(alive(h.pid), f"{field}: the server ended")
+        expect.equal("the image", h.image(), image)
+
+
+def u10(suite: Handover, expect: Expect) -> None:
+    need(suite.old_server and suite.old_server.is_file(), "no 2.0 server program (--old-server)")
+    need(suite.cli and suite.cli.is_file(), "no program with update-server (--cli)")
+    assert suite.old_server and suite.cli
+    folder = suite.folder()
+    h = Server(suite.old_server, folder, None, None)
+    try:
+        tab = h.tab()
+        time.sleep(1)
+        pid = h.pid_of(tab)
+        done = subprocess.run(
+            [str(suite.cli), "update-server", "--socket", str(h.sock)],
+            env=h.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        expect.equal("exit status", done.returncode, 1)
+        expect.that("cannot keep shells" in done.stderr, f"stderr {done.stderr!r}")
+        expect.that(alive(h.pid) and alive(pid), "the 2.0 server or its shell ended")
+    finally:
+        h.close()
+
+
+def u11(suite: Handover, expect: Expect) -> None:
+    with suite.server() as h:
+        tab = h.owner.call(1, "open_tab", rows=24, cols=80, allow_agent=True)["tab_id"]
+        argv = [sys.executable, str(FAKE_ACP), "--scenario", "slow", "--log", str(h.home / "fake.log")]
+        h.owner.call(4, "agent_start", tab_id=tab, argv=argv, cwd=str(h.home))
+        raw_call(h.owner, 4, "agent_prompt", tab_id=tab, text="go")
+        time.sleep(1)
+        look = owner_call(h.owner, 3, "agent_look")
+        agent = next((s.get("pid") for s in (look.get("sessions") or []) if s.get("tab_id") == tab), None)
+        image = h.image()
+        h.fresh_build()
+        error = error_of(h.update())
+        expect.equal(
+            "refusal",
+            error,
+            ("update_refused", f"An agent in Blocks view is running in pane {tab}; update between its turns."),
+        )
+        expect.that(alive(h.pid) and h.image() == image, "the server changed")
+        expect.that(
+            agent is not None and alive(agent), f"the agent {agent} ended (agent_look: {json.dumps(look)[:400]})"
+        )
+
+
+def u14(suite: Handover, expect: Expect) -> None:
+    with suite.server() as h:
+        real = h.exe.with_name("real-" + h.exe.name)
+        shutil.copy2(h.source, real)
+        h.plant(f'#!/bin/sh\nsleep 1\nexec "{real}" "$@"\n')
+        second = h.connect()
+        conns = [h.owner, second]
+        for conn in conns:
+            # Owner request ids must rise as decimal numbers on each connection.
+            conn.seq += 1
+            message = {"v": 3, "id": str(conn.seq), "op": "update_server"}
+            conn.stream.sendall((json.dumps(message) + "\n").encode())
+        replies = []
+        for conn in conns:
+            try:
+                replies.append(json.loads(conn.reader.readline(64 << 20) or b"{}"))
+            except (OSError, ValueError) as error:
+                replies.append({"lost": repr(error)})
+        ok = [r for r in replies if r.get("ok") is True and (r.get("result") or {}).get("updating") is True]
+        busy = [r for r in replies if error_of(r) == ("update_refused", BUSY)]
+        expect.that(len(ok) == 1 and len(busy) == 1, f"replies {replies}")
+        h.owner = reconnect(h.sock, h.token, h.pid, 8.0)
+        expect.that(alive(h.pid), "the server ended")
+
+
+def u15(suite: Handover, expect: Expect) -> None:
+    with suite.server() as h:
+        image = h.image()
+        h.exe.unlink()
+        error = error_of(h.update())
+        expect.equal("refusal", error, ("update_refused", f"No {h.exe.name} at {h.exe}. {UNCHANGED}"))
+        expect.that(alive(h.pid) and h.image() == image, "the server changed")
+
+
+# ---------------------------------------------------------------- attacks
+
+
+def u6(suite: Handover, expect: Expect) -> None:
+    seen = u1_ran(suite)
+    expect.equal("files holding the marker or the token", seen["holding"], [])
+
+
+def u12(suite: Handover, expect: Expect) -> None:
+    seen = u1_ran(suite)
+    expect.equal("descriptors a shell should not hold", seen["leaks"], [])
+
+
+def u13(suite: Handover, expect: Expect) -> None:
+    seen = u1_ran(suite)
+    token = seen["token"].encode()
+    expect.that(token not in seen["cmdline"], "the token is in the server's command line")
+    expect.that(token not in seen["environ"], "the token is in the server's environment")
+    expect.equal("token file mode", oct(seen["token_mode"]), oct(0o600))
+    expect.equal("the token authenticates", seen["auth"], True)
+
+
+# ---------------------------------------------------------------- limits
+
+
+def l1(suite: Handover, expect: Expect) -> None:
+    if not suite.limits:
+        raise Manual("heavy: runs with --limits on a quiet machine")
+    with suite.server({"max_terminals": 128}) as h:
+        tabs = [h.tab(rows=50, cols=200) for _ in range(64)]
+        time.sleep(2)
+        for tab in tabs:
+            h.send(tab, "for i in $(seq 10000); do printf '%0199d\\n' $i; done; echo FILLED\r")
+        until(lambda: all("FILLED" in "".join(snapshot_rows(h.owner, t)) for t in tabs), "64 terminals filled", 600)
+        last = {tab: (h.history_text(tab) or [""])[-1] for tab in tabs}
+        rss = h.rss()
+        h.fresh_build()
+        reply = h.update(limit=15.0)
+        expect.that(reply.get("ok") is True, f"update: {reply}")
+        expect.equal("last history lines", {tab: (h.history_text(tab) or [""])[-1] for tab in tabs}, last)
+        expect.that(h.rss() <= rss * 1.25 + 16 * 1024, f"RSS {rss} KiB before, {h.rss()} KiB after")
+
+
+def u8(suite: Handover, expect: Expect) -> None:
+    if not suite.systemd:
+        raise Manual("needs a user systemd that is not the owner's (microlara, --systemd)")
+    folder = suite.folder()
+    bin_dir = folder / "bin"
+    bin_dir.mkdir()
+    exe = bin_dir / suite.server_app.name
+    shutil.copy2(suite.server_app, exe)
+    work = folder / "srv"
+    work.mkdir(mode=0o700)
+    sock = work / "s"
+    unit = f"boltty-gate-handover-{secrets.token_hex(4)}"
+    start = ["systemd-run", "--user", f"--unit={unit}", "-p", "KillMode=process", "--", str(exe)]
+    start += ([] if exe.name == "boltty-server" else ["--server"]) + ["--socket", str(sock)]
+    subprocess.run(start, check=True, capture_output=True)
+    try:
+        until(lambda: Path(str(sock) + ".owner").exists(), "the unit's server", 20)
+
+        def show(prop: str) -> str:
+            return subprocess.run(
+                ["systemctl", "--user", "show", "-p", prop, "--value", unit],
+                check=False,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        main = int(show("MainPID"))
+        token = Path(str(sock) + ".owner").read_text().strip()
+        conn = Conn(sock)
+        conn.call(3, "auth", token=token)
+        staged = exe.with_name(".staged")
+        shutil.copy2(suite.server_app, staged)
+        os.replace(staged, exe)
+        reply = raw_call(conn, 3, "update_server")
+        need(reply.get("ok") is True, f"update: {reply}")
+        reconnect(sock, token, main, 5.0)
+        expect.equal("MainPID", int(show("MainPID")), main)
+        expect.equal("ActiveState", show("ActiveState"), "active")
+    finally:
+        subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True, check=False)
+
+
+# ---------------------------------------------------------------- the setting
+
+
+def s1(suite: Handover, expect: Expect) -> None:
+    with suite.server({"keep_shells_on_upgrade": True}) as h:
+        shells = [h.tab() for _ in range(3)]
+        time.sleep(1)
+        pids = [h.pid_of(tab) for tab in shells]
+        h.fresh_build()
+        reply = h.update()
+        expect.that(reply.get("ok") is True, f"update: {reply}")
+        time.sleep(1)
+        expect.equal("shells", [alive(p) and parent_of(p) == h.pid for p in pids], [True, True, True])
+
+
+NAMES = ["alpha", "beta", "build 2"]
+
+
+def three_shells(h: Server) -> list[str]:
+    """Three shells named alpha, beta and "build 2"; their pids. The third runs sleep 60."""
+    shells = [h.tab() for _ in range(3)]
+    for tab, name in zip(shells, NAMES, strict=True):
+        h.owner.call(3, "tab_rename", tab_id=tab, name=name)
+    time.sleep(1)
+    pids = [h.pid_of(tab) for tab in shells]
+    h.send(shells[2], "sleep 60\r")
+    time.sleep(1)
+    return pids
+
+
+def s3(suite: Handover, expect: Expect) -> None:
+    with suite.server({"keep_shells_on_upgrade": False, "restore_layout": True}) as h:
+        pids = three_shells(h)
+        image = h.image()
+        h.fresh_build()
+        error = error_of(h.update())
+        expect.equal("op refusal", error, ("update_refused", ENDS + "."))
+        if suite.cli and suite.cli.is_file():
+            done = subprocess.run(
+                [str(suite.cli), "update-server", "--socket", str(h.sock)],
+                env=h.env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            expect.equal("cli", (done.returncode, done.stderr.strip().splitlines()), (1, CLI_ON))
+        else:
+            expect.that(False, "no program with update-server (--cli)")
+        expect.that(h.image() == image and all(alive(p) for p in pids), "something changed without end_shells")
+        # A wrong build may have updated through the cli above, which closes the owner connection: connect again.
+        h.owner = reconnect(h.sock, h.token, h.pid, 5.0)
+        reply = raw_call(h.owner, 3, "update_server", end_shells=True)
+        expect.that(reply.get("ok") is True, f"with end_shells: {reply}")
+        expect.that(wait(lambda: not any(alive(p) for p in pids), 10), "old shells still alive with end_shells")
+        time.sleep(2)
+        expect.equal("names in the saved layout after the shells ended", saved_names(h), NAMES)
+
+
+def saved_names(h: Server) -> list[str]:
+    """The group names in the server's saved layout (config/boltty/layout.json), in order."""
+    path = h.work / "config/boltty/layout.json"
+    try:
+        groups = json.loads(path.read_text()).get("groups") or []
+    except (OSError, ValueError):
+        return []
+    return [str(g.get("name")) for g in groups if isinstance(g, dict) and g.get("name")]
+
+
+def s3b(suite: Handover, expect: Expect) -> None:
+    """A server stop keeps the saved layout's tabs (layout saves are held from its first moment)."""
+    cli = need(suite.cli, "no boltty-cli given (--cli)")
+    assert cli is not None
+    with suite.server({"restore_layout": True}) as h:
+        pids = three_shells(h)
+        time.sleep(11)  # past the server's 10 s save, so the layout file holds the three tabs
+        need(saved_names(h) == NAMES, f"before the stop the saved layout holds {saved_names(h)}")
+        done = subprocess.run(
+            [str(cli), "server", "stop", "--socket", str(h.sock)],
+            env=h.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        expect.equal("stop", done.returncode, 0)
+        expect.that(wait(lambda: not any(alive(p) for p in pids), 10), "the shells still run after the stop")
+        time.sleep(1)
+        expect.equal("names in the saved layout after the stop", saved_names(h), NAMES)
+
+
+def s2(suite: Handover, expect: Expect) -> None:
+    for restore in (True, False):
+        config = {"tab_style": "vertical", "keep_shells_on_upgrade": False, "restore_layout": restore}
+        with suite.window_on(config) as win:
+            win.open_tab()
+            win.open_tab()
+            panes = [win.pane_of(i) for i in range(3)]
+            for pane, name in zip(panes, ("alpha", "beta", "build 2"), strict=True):
+                win.owner.call(3, "tab_rename", tab_id=pane, name=name)
+            pids = [shell_of(win, pane) for pane in panes]
+            win.input_to(panes[2], "sleep 60\r")
+            time.sleep(1)
+            server = int(win.owner.call(3, "hello")["server_pid"])
+            image = os.stat(f"/proc/{server}/exe").st_ino
+            back = BACK_ON if restore else BACK_OFF
+            keys = ("Return", "Escape") if restore else ("Escape",)
+            for key in keys:
+                mark = len(win.records())
+                win.palette_run("Update the session server")
+                shown_text = wait(lambda mark=mark, back=back: said(win, mark, ENDS) and said(win, mark, back), 5)
+                expect.that(shown_text, f"{key}: the warning with {ENDS!r} and its restore line is not shown")
+                win.key(key)
+                time.sleep(1.5)
+                expect.that(
+                    os.stat(f"/proc/{server}/exe").st_ino == image and all(alive(p) for p in pids),
+                    f"{key} did not keep",
+                )
+            mark = len(win.records())
+            win.palette_run("Update the session server")
+            end = wait(lambda mark=mark: control_since(win, mark, "End shells and update"), 5)
+            if not end:
+                expect.that(False, "no End shells and update")
+                continue
+            win.click_control(end)
+            expect.that(wait(lambda pids=pids: not any(alive(p) for p in pids), 15), "the old shells still run")
+            # Ending the shells restarts the server in its own process: the gate's owner connection closed with it.
+            sock = win.work / "window.sock"
+            win.owner = reconnect(sock, Path(str(sock) + ".owner").read_text().strip(), server, 15.0)
+            time.sleep(3)
+            names = sorted(str(g.get("name")) for g in win.workspace().get("groups", []) if g.get("name"))
+            expect.equal(
+                f"names back (restore_layout {restore})", names, ["alpha", "beta", "build 2"] if restore else []
+            )
+
+
+def shell_of(win: PaneWindow, pane: str) -> str:
+    path = win.home / f"pid-{pane}"
+    path.unlink(missing_ok=True)
+    win.input_to(pane, f"echo $$ > {path}\r")
+    until(lambda: path.exists() and path.read_text().strip(), f"{pane}'s shell writes its pid", 5)
+    return path.read_text().strip()
+
+
+def said(win: PaneWindow, mark: int, text: str) -> bool:
+    return any(text in json.dumps(record, ensure_ascii=False) for record in win.records()[mark:])
+
+
+def control_since(win: PaneWindow, mark: int, label: str) -> dict | None:
+    for record in reversed(win.records()[mark:]):
+        for control in record.get("controls") or []:
+            if control.get("label") == label:
+                return control
+    return None
+
+
+# ---------------------------------------------------------------- the runner
+
+CHECKS: dict[str, tuple[str, Callable[[Handover, Expect], None]]] = {
+    "U1": ("shells-kept", u1),
+    "U2": ("state-identical", u2),
+    "U3": ("split-sequence", u3),
+    "U7": ("saved-samples", u7),
+    "U9": ("window-stays", u9),
+    "U4": ("bad-build-refused", u4),
+    "U5": ("only-the-owner", u5),
+    "U10": ("old-server", u10),
+    "U11": ("acp-refused", u11),
+    "U14": ("one-at-a-time", u14),
+    "U15": ("no-new-build", u15),
+    "U6": ("no-state-file", u6),
+    "U12": ("no-leaked-fd", u12),
+    "U13": ("token-private", u13),
+    "L1": ("big-history", l1),
+    "U8": ("systemd-unit", u8),
+    "S1": ("setting-on", s1),
+    "S2": ("setting-off-window", s2),
+    "S3": ("setting-off-request", s3),
+    "S3b": ("stop-keeps-layout", s3b),
+}
+FAULTS = (
+    "handover-skip-mode",
+    "handover-drop-parser",
+    "handover-skip-check",
+    "handover-honour-path",
+    "handover-state-file",
+    "handover-leak-fd",
+    "handover-token-in-env",
+    "handover-ignore-acp",
+    "handover-setting-ignored",
+    "layout-save-not-held",
+    "handover-no-layout-hold",
+)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--app", default=os.environ.get("BOLTTY_GPUI_BIN") or str(REPO / "target/release/boltty-gpui"))
+    parser.add_argument("--server", help="the server program (boltty-server once the programs are split)")
+    parser.add_argument("--cli", help="the program with update-server (U10, S3)")
+    parser.add_argument("--old-server", help="a 2.0 server program, for U10")
+    parser.add_argument("--samples", help="the folder of saved state samples (U7)")
+    parser.add_argument("--fault", choices=FAULTS)
+    parser.add_argument("--only", help="comma-separated check numbers")
+    parser.add_argument("--limits", action="store_true", help="run L1 (heavy)")
+    parser.add_argument("--systemd", action="store_true", help="run U8 under a user systemd unit (microlara only)")
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--manual-ok", action="store_true", help="a MANUAL line does not fail the run")
+    arguments = parser.parse_args()
+    wanted = arguments.only.split(",") if arguments.only else list(CHECKS)
+    if unknown := [number for number in wanted if number not in CHECKS]:
+        parser.error(f"unknown checks: {unknown}")
+    take_lock(Path(__file__).resolve(), sys.argv[1:])
+    app = Path(arguments.app).resolve()
+    server = Path(arguments.server).resolve() if arguments.server else None
+    for label, path in (("window", app), ("server", server)):
+        if path is not None and not path.is_file():
+            print(f"{GATE}: FAIL no {label} binary at {path}")
+            return 1
+    suite = Handover(app, server, arguments.fault, arguments.keep, "ho")
+    suite.cli = Path(arguments.cli).resolve() if arguments.cli else None
+    suite.old_server = Path(arguments.old_server).resolve() if arguments.old_server else None
+    if arguments.samples:
+        suite.samples = Path(arguments.samples).resolve()
+    suite.limits = arguments.limits
+    suite.systemd = arguments.systemd
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    for number in wanted:
+        name, check = CHECKS[number]
+        suite.run(number, name, check)
+    code = suite.finish(GATE)
+    if suite.manual and not arguments.manual_ok and code == 0:
+        print(f"{GATE}: FAIL MANUAL {' '.join(suite.manual)}")
+        return 1
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

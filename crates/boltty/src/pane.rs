@@ -236,61 +236,9 @@ enum HistoryScroll {
 
 impl TerminalPane {
     pub fn new(setup: PaneSetup, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let updates = setup.updates;
-        let task = cx.spawn_in(window, async move |pane, cx| {
-            while let Ok(update) = updates.recv().await {
-                let finished = matches!(update, Update::Finished);
-                let applied = pane.update(cx, |pane, cx| {
-                    match update {
-                        Update::Snapshot(snapshot, blocks) => {
-                            // The first screen is what the pane already held; every later one is new output.
-                            if pane.snapshot.is_some() {
-                                pane.outputs += 1;
-                            }
-                            pane.snapshot = Some(snapshot);
-                            pane.blocks = blocks;
-                            pane.learn_commands();
-                        }
-                        Update::Line(line, asked) => {
-                            pane.line_update(line, asked, cx);
-                            return;
-                        }
-                        Update::Lost(message) => pane.notice = Some(message),
-                        Update::Finished => cx.emit(PaneEvent::Finished),
-                    }
-                    cx.notify();
-                });
-                if applied.is_err() || finished {
-                    break;
-                }
-            }
-        });
+        let task = Self::watch_updates(setup.updates, window, cx);
         // The pane's agent, if the server runs one for it; the window draws it while it does.
-        let (agent_link, agent_updates) =
-            match crate::agent_link::AgentLink::start(&setup.client, setup.tab.clone()) {
-                Ok((link, updates)) => {
-                    let task = cx.spawn_in(window, async move |pane, cx| {
-                        while let Ok(update) = updates.recv().await {
-                            // Everything already queued is applied before the next frame, so a streaming agent costs
-                            // one frame per batch rather than one per update.
-                            let mut batch = vec![update];
-                            while let Ok(more) = updates.try_recv() {
-                                batch.push(more);
-                            }
-                            let applied = pane.update(cx, |pane, cx| {
-                                for update in batch {
-                                    pane.agent_update(update, cx);
-                                }
-                            });
-                            if applied.is_err() {
-                                break;
-                            }
-                        }
-                    });
-                    (Some(link), Some(task))
-                }
-                Err(_) => (None, None),
-            };
+        let (agent_link, agent_updates) = Self::link_agent(&setup.client, &setup.tab, window, cx);
         let focus = cx.focus_handle();
         Self {
             client: setup.client,
@@ -357,6 +305,92 @@ impl TerminalPane {
             compose: compose::ComposeState::default(),
             compose_shared: setup.compose,
         }
+    }
+
+    /// Applies the pane link's updates as they arrive: screens, who reads the input, a lost server, the shell's end.
+    fn watch_updates(updates: async_channel::Receiver<Update>, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |pane, cx| {
+            while let Ok(update) = updates.recv().await {
+                let finished = matches!(update, Update::Finished);
+                let applied = pane.update(cx, |pane, cx| {
+                    match update {
+                        Update::Snapshot(snapshot, blocks) => {
+                            // The first screen is what the pane already held; every later one is new output.
+                            if pane.snapshot.is_some() {
+                                pane.outputs += 1;
+                            }
+                            pane.snapshot = Some(snapshot);
+                            pane.blocks = blocks;
+                            pane.learn_commands();
+                        }
+                        Update::Line(line, asked) => {
+                            pane.line_update(line, asked, cx);
+                            return;
+                        }
+                        Update::Lost(message) => pane.notice = Some(message),
+                        Update::Finished => cx.emit(PaneEvent::Finished),
+                    }
+                    cx.notify();
+                });
+                if applied.is_err() || finished {
+                    break;
+                }
+            }
+        })
+    }
+
+    /// The pane's agent link, if the server runs an agent for it, and the task applying its updates.
+    fn link_agent(
+        client: &Client,
+        tab: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<crate::agent_link::AgentLink>, Option<Task<()>>) {
+        match crate::agent_link::AgentLink::start(client, tab.to_owned()) {
+            Ok((link, updates)) => {
+                let task = cx.spawn_in(window, async move |pane, cx| {
+                    while let Ok(update) = updates.recv().await {
+                        // Everything already queued is applied before the next frame, so a streaming agent costs
+                        // one frame per batch rather than one per update.
+                        let mut batch = vec![update];
+                        while let Ok(more) = updates.try_recv() {
+                            batch.push(more);
+                        }
+                        let applied = pane.update(cx, |pane, cx| {
+                            for update in batch {
+                                pane.agent_update(update, cx);
+                            }
+                        });
+                        if applied.is_err() {
+                            break;
+                        }
+                    }
+                });
+                (Some(link), Some(task))
+            }
+            Err(_) => (None, None),
+        }
+    }
+
+    /// Takes the pane onto new connections to the same server, after an update that kept the shells: the server
+    /// replaced itself in its own process, which ended every connection, so input, the screen's updates and the
+    /// agent link go through new ones from here on. The pane's screen and state stay as they are.
+    pub fn reconnect(
+        &mut self,
+        client: Client,
+        link: Link,
+        updates: async_channel::Receiver<Update>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self._updates = Self::watch_updates(updates, window, cx);
+        self._link = link;
+        let (agent_link, agent_updates) = Self::link_agent(&client, &self.tab, window, cx);
+        self._agent_link = agent_link;
+        self._agent_updates = agent_updates;
+        self.client = client;
+        self.notice = None;
+        cx.notify();
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {

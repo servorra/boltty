@@ -2,7 +2,10 @@
 //! starting an agent in a pane, and where the programs themselves are. Nothing here draws or links a window toolkit.
 
 pub mod agent_launch;
+pub mod askpass;
 pub mod faults;
+/// The lanes to a remote session server now live beside the client that runs over them.
+pub use boltty_api::lanes;
 pub mod lifecycle;
 pub mod programs;
 pub mod session;

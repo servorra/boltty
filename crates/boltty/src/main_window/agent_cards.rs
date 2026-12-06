@@ -165,7 +165,7 @@ impl MainWindow {
     /// Starts reading the server's agent events, once per window, from the newest: earlier ones are not shown.
     fn start_agent_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.agent_cards.started = true;
-        let Ok(lane) = self.client.fork_owner() else {
+        let Ok(mut lane) = self.client.fork_owner() else {
             return;
         };
         let (sender, receiver) = async_channel::unbounded::<Vec<Value>>();
@@ -190,8 +190,16 @@ impl MainWindow {
                                 return;
                             }
                         }
-                        // Post-AI mode, or the server gone for a moment: ask again a little later.
-                        Err(_) => std::thread::sleep(Duration::from_millis(POLL_MS)),
+                        // Post-AI mode, or the server gone for a moment: ask again a little later, on a new
+                        // connection once this one has closed (an update replaces the server in place).
+                        Err(_) => {
+                            std::thread::sleep(Duration::from_millis(POLL_MS));
+                            if lane.is_closed()
+                                && let Ok(fresh) = lane.fork_owner()
+                            {
+                                lane = fresh;
+                            }
+                        }
                     }
                 }
             });

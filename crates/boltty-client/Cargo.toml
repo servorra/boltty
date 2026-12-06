@@ -11,6 +11,7 @@ boltty-api = { path = "../boltty-api" }
 boltty-core = { path = "../boltty-core" }
 boltty-state = { path = "../boltty-state" }
 serde_json = "=1.0.154"
+libc = "=0.2.191"
 
 [features]
 # The gates plant faults through BOLTTY_CONTROL_FAULT (see faults.rs); release builds leave this off.

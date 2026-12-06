@@ -387,7 +387,28 @@ From a terminal:
 boltty-cli server status [--socket PATH]    version, pid and pane count; exit 3 when no server runs
 boltty-cli server stop [--socket PATH]      stops it (every pane ends at once) and waits until it is gone, at most 5 s
 boltty-cli server restart [--socket PATH]   stops it and starts a new one from the installed boltty-server
+boltty-cli update-server [--end-shells] [--socket PATH]
+                                            moves it to the installed build and keeps its shells
 ```
+
+`update-server` moves a running server to the build installed now without ending anything: the server replaces
+itself in its own process, so its pid, its shells and the programs in them, their screens and history, the panes'
+permissions and the recent events all stay. Windows reconnect by themselves. It prints `The session server runs
+VERSION. N shells kept running.` The new build first checks that it can read the old one's state; if it cannot, the
+update is refused, nothing changes, and the reason is printed. An update is refused while a coding agent runs in
+Blocks view (its connection cannot be carried): update between its turns. A server from before 2.1 cannot keep its
+shells; `--end-shells` then restarts it. With `keep_shells_on_upgrade` off, the command says how many shells would end
+and changes nothing unless `--end-shells` is given; tabs, names and folders come back with new shells when
+`restore_layout` is on. A crash or a reboot still ends every shell, and so do `server restart` and a restart of the
+systemd unit.
+
+`boltty-cli connect HOST` reaches the session server on another machine over the system's `ssh` and prints its
+version, pid and pane count. The far side runs `boltty-server --stdio --lanes` from `~/.local/bin` or PATH, which
+starts a server there if none runs; one ssh connection carries every connection to it, so sshd's session limit is
+never reached, and a large reply never holds up typing. The host is checked before ssh runs (no leading `-`, no
+spaces or control characters); your ssh config decides user, port, keys and jumps, and Boltty never answers a
+host-key question or edits known_hosts. ssh's shared connections live in `$XDG_RUNTIME_DIR/boltty/ssh`, which must
+be private to you (mode 0700).
 
 Without `--socket` the commands take the server of the pane they run in (`BOLTTY_SOCKET`), else the default one.
 Only the server's owner may stop it: a program inside one of its own panes is not the owner, so `server stop` and

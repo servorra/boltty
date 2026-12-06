@@ -1,4 +1,6 @@
 //! Owner presentation metadata and masked hello display labels. No terminal text is retained.
+#[path = "handover/status.rs"]
+mod handover;
 use super::*;
 
 #[derive(Clone)]
