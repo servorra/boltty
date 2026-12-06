@@ -98,6 +98,8 @@ STEPS=(
     "ai-help|suite|scripts/gate-ai-help.sh --faults|~180"
     # --help and -h on every program and command: the good run, then the planted fault (the gate's FAULTS map).
     "help|prove|scripts/one-boltty/gate_help.py --bin $RUN_DIR/bin|~1"
+    # The release binaries carry no path of the build machine: the good run, then each planted fault.
+    "release-paths|prove|scripts/one-boltty/gate_release_paths.py --bin $RUN_DIR/bin|~1"
 )
 
 # The planted faults of the "prove" gates, fault -> the checks that must be among its FAIL lines (a fault with none

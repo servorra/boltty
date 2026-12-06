@@ -63,6 +63,11 @@
 
 ### Fixed
 
+- Release builds no longer carry the builder's paths: `scripts/build-programs.sh --release` and both Arch packages map
+  the cargo home to `/cargo`, the source folder to `/boltty` and a target folder outside it to `/target`, for the Rust
+  code (`--remap-path-prefix`) and the C code some crates compile (`-ffile-prefix-map`), so a binary can be published.
+  `scripts/one-boltty/gate_release_paths.py` scans the three programs for the home folder, the user name, the source
+  and cargo paths and expects none.
 - `--help` and `-h` work on every `boltty-cli` command (`history --help` and `server stop --help` were refused, others
   tried to run), and each prints its usage on standard output and exits 0.
 - Stopping the session server while a window was connected could take up to 30 seconds: a window's waits for

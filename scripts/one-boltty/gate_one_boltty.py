@@ -213,6 +213,7 @@ FINAL_RETIRED: dict[str, str] = {
 # Entries gate-final.sh gained after gate-final-2.0.txt was recorded, each with the gate it runs.
 FINAL_ADDED: dict[str, str] = {
     "help": "scripts/one-boltty/gate_help.py, --help and -h on every program and command, with its fault",
+    "release-paths": "scripts/one-boltty/gate_release_paths.py, no build-machine path in the release binaries, with its faults",
 }
 UPGRADE_WORDS = ("boltty-gui", "boltty-gpui", "boltty-cli hook ask", "boltty-cli mcp")
 HELLO = '{"v":3,"id":"1","op":"hello"}\n'

@@ -1,7 +1,7 @@
 # Maintainer: Marc Mironescu
 pkgbase=boltty
 pkgname=('boltty' 'boltty-cli' 'boltty-server')
-pkgver=2.1.0dev.12
+pkgver=2.1.0dev.13
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
@@ -28,6 +28,18 @@ build() {
     cd "$pkgbase-$pkgver"
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR=target
+    # Release binaries name no path of the build machine (a panic or assertion message carries the source file's
+    # path): the cargo home becomes /cargo, the source folder /boltty and a target folder outside it /target, in the
+    # Rust code (rustc) and in the C and C++ code some crates compile (the compiler, through the cc crate).
+    _cargo_home=${CARGO_HOME:-$HOME/.cargo}
+    export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$_cargo_home=/cargo --remap-path-prefix=$PWD=/boltty"
+    export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$_cargo_home=/cargo -ffile-prefix-map=$PWD=/boltty"
+    export CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$_cargo_home=/cargo -ffile-prefix-map=$PWD=/boltty"
+    if [[ $CARGO_TARGET_DIR == /* ]]; then
+        RUSTFLAGS+=" --remap-path-prefix=$CARGO_TARGET_DIR=/target"
+        CFLAGS+=" -ffile-prefix-map=$CARGO_TARGET_DIR=/target"
+        CXXFLAGS+=" -ffile-prefix-map=$CARGO_TARGET_DIR=/target"
+    fi
     # The server and the commands are built in a run of their own: built with the window they would link its
     # graphics libraries.
     cargo build --frozen --release -j 8 -p boltty --bin boltty
