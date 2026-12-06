@@ -446,6 +446,12 @@ impl TerminalPane {
         self.size_sent
     }
 
+    /// The size the server keeps the terminal at, as (rows, cols), from the latest snapshot: another client's grid
+    /// when several show the pane.
+    pub fn shown_size(&self) -> Option<(usize, usize)> {
+        self.snapshot.as_ref().map(|snapshot| (snapshot.rows, snapshot.cols))
+    }
+
     /// One cell's width and height in logical pixels, once the pane has been laid out.
     pub fn cell_size(&self) -> Option<(f32, f32)> {
         let metrics = self.metrics.get();

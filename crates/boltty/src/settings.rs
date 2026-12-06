@@ -144,6 +144,7 @@ pub enum Page {
     General,
     Appearance,
     Terminal,
+    Sessions,
     Editor,
     Agents,
     AiHelp,
@@ -152,10 +153,11 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::General,
         Page::Appearance,
         Page::Terminal,
+        Page::Sessions,
         Page::Editor,
         Page::Agents,
         Page::AiHelp,
@@ -178,6 +180,7 @@ impl Page {
             Page::General => "General",
             Page::Appearance => "Appearance",
             Page::Terminal => "Terminal",
+            Page::Sessions => "Sessions",
             Page::Editor => "Editor",
             Page::Agents => "Agents",
             Page::AiHelp => "AI help",
@@ -192,6 +195,7 @@ impl Page {
             Page::General => Icon::Settings,
             Page::Appearance => Icon::Palette,
             Page::Terminal => Icon::Terminal,
+            Page::Sessions => Icon::Link,
             Page::Editor => Icon::Edit,
             Page::Agents => Icon::Agent,
             Page::AiHelp => Icon::Message,
@@ -206,6 +210,7 @@ impl Page {
             Page::General => pages::general::rows(context),
             Page::Appearance => pages::appearance::rows(context),
             Page::Terminal => pages::terminal::rows(context),
+            Page::Sessions => pages::sessions::rows(context),
             Page::Editor => pages::editor::rows(context),
             Page::Agents => pages::agents::rows(context),
             Page::AiHelp => pages::ai_help::rows(context),

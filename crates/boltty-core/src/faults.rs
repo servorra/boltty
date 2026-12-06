@@ -174,6 +174,71 @@ pub fn stop_op_for_anyone() -> bool {
     planted("stop-op-for-anyone")
 }
 
+/// A session name another tab already has is taken, so two sessions can share a name.
+pub(crate) fn name_not_unique() -> bool {
+    planted("name-not-unique")
+}
+
+/// `session_new` saves a name the way a rename cleans it instead of refusing a name the rules would change.
+pub(crate) fn create_cleans_name() -> bool {
+    planted("create-cleans-name")
+}
+
+/// `session_get` finds the first session whose name starts with the text asked for.
+pub(crate) fn name_prefix_lookup() -> bool {
+    planted("name-prefix-lookup")
+}
+
+/// Every client shares one current tab, as before per-client views.
+pub(crate) fn shared_view() -> bool {
+    planted("shared-view")
+}
+
+/// A pane keeps the size of the first client that sized it, whoever types.
+pub(crate) fn size_first_client() -> bool {
+    planted("size-first-client")
+}
+
+/// Detaching the other clients from a session also closes its panes' shells.
+pub(crate) fn detach_ends_shell() -> bool {
+    planted("detach-ends-shell")
+}
+
+/// `max_terminals` is ignored and at most 64 terminals open, as before the setting.
+pub(crate) fn terminals_fixed_64() -> bool {
+    planted("terminals-fixed-64")
+}
+
+/// The limit on connections stays 1,024 whatever `max_terminals` is.
+pub fn connections_fixed() -> bool {
+    planted("connections-fixed")
+}
+
+/// `scrollback_lines` is ignored and every terminal keeps 10,000 lines.
+pub(crate) fn scrollback_fixed() -> bool {
+    planted("scrollback-fixed")
+}
+
+/// Every setting of the sessions reads as its default, whatever the config file says.
+pub(crate) fn session_setting_ignored() -> bool {
+    planted("session-setting-ignored")
+}
+
+/// `session_list` asked by a pane's program carries the automatic titles too.
+pub(crate) fn pane_gets_titles() -> bool {
+    planted("pane-gets-titles")
+}
+
+/// Connections from programs in panes are not limited to 32.
+pub fn pane_unbounded() -> bool {
+    planted("pane-unbounded")
+}
+
+/// The server log writes every `auth` request whole, owner token included.
+pub fn token_in_log() -> bool {
+    planted("token-in-log")
+}
+
 /// Whether the fault `name` is planted.
 pub(crate) fn planted(name: &str) -> bool {
     #[cfg(feature = "control-faults")]

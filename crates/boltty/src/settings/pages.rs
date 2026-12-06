@@ -9,5 +9,6 @@ pub mod general;
 pub mod history;
 pub mod keys;
 pub mod language_servers;
+pub mod sessions;
 pub mod terminal;
 pub mod themes;

@@ -403,6 +403,25 @@ Open windows follow the server: when it goes away the window says so and waits; 
 socket (`server restart`, or a new window), each window connects to it by itself, opens one new tab there unless
 another window already did, and says so in a notice. The old server's panes are gone.
 
+## Sessions
+
+A session is a tab with a name: rename a tab (F2 or Ctrl+Shift+R) and it is a session. Names are unique on a server,
+and a command finds a session by its exact name, never by the start of one. What a name may be is the Sessions page's
+**Session names** ([config](config.md): `session_names`).
+
+Each window keeps its own current tab: switching tabs in one window leaves the others where they are. When two windows
+show the same pane, the pane has one size, by default the size of the window that typed in it last; the other window
+draws it at that size, with a line over the pane's foot that says whose size it is and offers **Detach other clients**.
+Typing in that window takes the size back. **Size with several clients** can make it the smallest or the largest
+instead.
+
+A side tab counts the other windows that show it. Its menu has **Copy attach command** (puts `boltty-cli attach NAME`
+on the clipboard) and **Detach other clients**: the other windows cover that session with "Detached" and a **Show
+here** button, and no longer count for its size. The shells keep running.
+
+The session server saves its tabs, names and folders when **Restore layout** is on, so after a restart they come back
+with new shells, also when no window was open.
+
 ## Compose box
 
 Ctrl+Shift+Enter, "Compose" in the palette or the pane's right-click menu, and the Compose button on an agent's strip

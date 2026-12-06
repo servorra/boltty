@@ -307,6 +307,15 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             config.cursor_blink_timeout_s.to_string(),
             whole_number,
         ),
+        Row::field(
+            "scrollback_lines",
+            "History lines",
+            "Lines kept above the screen, 0 to 100000. New terminals take a change; open ones keep theirs.",
+            config.sessions.scrollback_lines.to_string(),
+            whole_number,
+        )
+        .within(0, 100_000)
+        .in_group("History"),
         Row::switch(
             "osc52_write",
             "Clipboard writes",

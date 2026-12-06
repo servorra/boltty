@@ -1701,7 +1701,9 @@ impl MainWindow {
             // A folded project's rows are written with an empty box, so the record still says where each tab is.
             for row in shown.hidden.iter().map(|&tab| &rows[tab]) {
                 record.landmark_absent("side-tab-row", row_count);
-                record.set_landmark_fields("side-tab-row", row_count, row_fields(row));
+                let mut fields = row_fields(row);
+                fields.insert("clients".into(), json!(self.tab_clients(row.tab)));
+                record.set_landmark_fields("side-tab-row", row_count, fields);
                 row_count += 1;
             }
         }
@@ -1901,6 +1903,7 @@ impl MainWindow {
         let id = FIRST_ROW_ID + index as u32;
         let colors = &self.colors;
         let mut fields = row_fields(row);
+        fields.insert("clients".into(), json!(self.tab_clients(row.tab)));
         fields.insert("moving".into(), json!(self.side_row_moving(index)));
         let icon = div()
             .relative()

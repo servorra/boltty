@@ -97,6 +97,7 @@ Request: `{"v":1,"id":"1","op":"get_exit_code","tab_id":"t0","command_id":"c1"}`
 Request: `{"v":1,"id":"1","op":"get_output","tab_id":"t0","command_id":"c1","offset":0,"limit":64,"encoding":"utf8"}` Response: `{"id":"1","ok":false,"error":{"code":"not_found","message":"unknown tab"}}`
 Request: `{"v":1,"id":"1","op":"list_blocks","tab_id":"t0","limit":64}` Response: `{"id":"1","ok":false,"error":{"code":"not_found","message":"unknown tab"}}`
 Request: `{"v":1,"id":"1","op":"close_tab","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"not_found","message":"unknown tab"}}`
+Request: `{"v":1,"id":"1","op":"session_list"}` Response: `{"id":"1","ok":true,"result":{"sessions":[]}}`
 
 run takes explicit nonempty argv and an existing absolute cwd, without implicit
 shell interpolation. wait allows 0–30,000 ms and reports drained completion.
@@ -125,7 +126,17 @@ its automatic title (its pane's OSC 0/2 title, else its folder's name). Owner v3
 window tab that holds pane `tab_id` and replies `{"name": the saved name or null}`. A name is saved without control
 characters (C0, DEL, C1) or bidirectional controls (U+202A-202E, U+2066-2069, U+200E, U+200F, U+061C), without spaces at
 its ends, and cut to 64 characters; an empty name, null, or one equal to the automatic title clears it. An unknown
-pane is `not_found`. The agent API (v4) has no `tab_rename`.
+pane is `not_found`. A name another tab of the server has is refused, `conflict` "Another session has that name"
+(under `session_names` `title_and_handle` titles may repeat; `handle` sets or clears the unique handle instead). The
+agent API (v4) has no `tab_rename`.
+
+**Sessions.** A session is a tab with a name. Lookups are exact, by name (or handle) or by any pane id of the tab,
+never by prefix. A window names itself as a client in its v3 `hello` (`client`, 1 to 64 printable ASCII characters,
+once per connection); the hello of a server that keeps a view per client says `"client_view": true`. A named client
+has its own current tab and focus: `workspace_get`, `workspace_wait` and `workspace_set` answer with them, each group
+carries `clients` (how many other clients show it) and the reply carries `detached` (the ids of the sessions detached
+from this client). A connection that names no client gets the workspace exactly as before. A pane shown by several
+clients takes the size `shared_pane_size` picks from their `resize` grids, and `resize` answers with the pane's size.
 Closing a terminal terminates its processes; closing a client does not.
 
 ### Version 2: block actions and tasks
@@ -155,7 +166,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.1.0-dev.5","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.1.0-dev.6","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -253,6 +264,12 @@ Request: `{"v":3,"id":"1","op":"clipboard_reply","tab_id":"t0","request_id":1,"d
 Request: `{"v":3,"id":"1","op":"history_runs","tab_ids":["t0"]}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"history_forget","command":"cargo test"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"server_stop"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"session_new","name":"work","cwd":"/tmp"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"session_get","name":"work"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"session_list"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"session_detach_others","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"session_show","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"session_handles"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
 | Operation | Successful use / result |
 | --- | --- |
@@ -260,14 +277,20 @@ Request: `{"v":3,"id":"1","op":"server_stop"}` Response: `{"id":"1","ok":false,"
 | workspace_wait | `after` (a workspace revision) and optional timeout_ms 0–30,000 (default 30,000); returns the workspace, as workspace_get, once its revision differs from `after` (another owner switched, opened or closed a tab), or as it is when the timeout ends. Windows wait on a connection of their own |
 | server_stop | No arguments. Answers `{"stopping": true, "server_pid": PID, "panes": N}` and then stops the server as SIGTERM does: every pane (shell or agent) ends at once and the socket goes. While it stops, workspace_get and workspace_wait answer `server_stopping`. The reply comes before the stop, so it is not a long wait; `boltty-cli server stop` watches the socket and the process itself. A server's hello says `"server_stop": true` when it takes the operation |
 | status | `tab_ids` (at most 1,024); one look for a window's status tick: `look` (look_state), `agent_look`, `workspace_revision` and `panes`, by tab id, each `{info, input, allow_agent}` (its terminal_info, input_state and agent access) or `{error}` for a tab that is gone; an `info` the terminal cannot give is `{error}` too |
-| tab_rename | `tab_id` (any pane of the tab) and `name` (a string, or null); names the window tab that holds the pane, or clears its name; returns `{"name": saved or null}`. See below for what is kept of a name |
+| tab_rename | `tab_id` (any pane of the tab), `name` (a string, or null) and optional `handle`; names the window tab that holds the pane, or clears its name; returns `{"name": saved or null}`. See below for what is kept of a name |
+| session_new | `name` (or `handle` and `title` under `session_names` `title_and_handle`), optional `cwd`, `argv`, `rows`, `cols`: a new tab with that name running `argv` (the user's shell by default) in `cwd` (the home folder by default); returns `{tab_id}`. A name the rules would change or refuse is `invalid_request`, a taken one `conflict`, and nothing starts |
+| session_get | `name`: `{tab_id}` of the session with exactly that name, handle or pane id; else `not_found` "no session named NAME" |
+| session_list | The sessions in tab order, `{sessions: [{tab_id, name}]}`; with `session_list` `all` also unnamed tabs, `name` null and, for the owner only, `title`. Also v1 for programs in panes, never with titles |
+| session_detach_others | `tab_id`: every other client showing the session gets it in its `detached` list; shells and layout stay. Returns `{detached: N}`; with `detached_window` `never`, `invalid_request` |
+| session_show | `tab_id`: takes the session out of this client's `detached` list and makes it its current tab; returns the workspace |
+| session_handles | The sessions' handles by tab id, `{handles}`, as the layout file saves them |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |
 | window_changes | Owner-only change revision; after/timeout_ms (0–30,000, default 1,000); optional tab_id waits for that tab's own generation and adds `finished: true` once its window-started shell has finished; no terminal payload |
 | snapshot | Owner-display-masked cells/cursor/images; unconfirmed prefixes remain visible; known_generation/known_images avoid retransfers; known_rows (one `boltty_core::row_hash` per held row) with known_cols, when both match the terminal's size, gets `delta: true` with empty `snapshot.cells` and `changed_rows` as `[row, cells]` pairs; block_anchors accompanies changed snapshots |
 | history | Raw retained history with offset/limit (at most 64), total and next_offset |
 | scroll | Signed delta; returns display_offset |
 | input | Base64 bytes, at most 64 KiB per request; returns {} |
-| resize | rows/cols in 1–1000, product at most 250,000; returns {} |
+| resize | rows/cols in 1–1000, product at most 250,000: this client's grid for the pane; returns the pane's `{rows, cols}` after `shared_pane_size` |
 | notices | Programs' notifications (OSC 9 and OSC 777) numbered after `after`: `notices` as `{seq, tab_id, title, body}` with title and body masked like the screen, and `last`, the newest number; the newest 64 are kept |
 | history_runs | `tab_ids` (at most 4096): the commands that finished in those terminals while this server ran, masked, oldest first, as `runs` of `{tab_id, command, cwd, actor, started_at, exit_code, masked}`, kept in memory (the newest 10,000) also with history off; and `saving`, whether history is saved. The window's history panel lists its own commands from here |
 | history_forget | `command`: the server forgets every kept run of exactly that command (after the history panel deleted it from the file); returns {} |
@@ -318,8 +341,8 @@ RGB-only cells are never classified by matching their colour values.
 Each connection is served by a thread of the session server's, so the server limits how many it holds at once.
 Peers that are not owner-eligible (agents, and any program in a pane) share 32 connections; a connection past them is
 closed as soon as it is accepted. Owner-eligible peers (the window, which keeps two connections per pane for its
-updates) count only against the limit of 1024 connections in all, so a window can hold many tabs while agents
-connect. A refused connection is closed without a reply; a client sees the socket end.
+updates) count only against the limit in all, four per terminal `max_terminals` allows plus 64 and never fewer than
+1024, so windows can hold many tabs while agents connect. A refused connection is closed without a reply; a client sees the socket end.
 
 ### Version 4: agent control, events and owner safety controls
 

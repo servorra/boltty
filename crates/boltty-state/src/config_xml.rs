@@ -7,11 +7,11 @@ use serde_json::{Map, Number, Value};
 use std::{fs, io::Write, path::Path};
 
 /// Settings whose element text is true or false.
-const BOOL: [&str; 15] = ["change_counts", "first_start_logo", "post_ai", "ai_features_asked", "compose_spell_check", "compose_send_enter",
+const BOOL: [&str; 16] = ["change_counts", "session_menu_entries", "first_start_logo", "post_ai", "ai_features_asked", "compose_spell_check", "compose_send_enter",
     "osc52_write", "osc52_read", "restore_layout", "animations", "rails", "history", "ai_send_shell_folder", "font_ligatures",
     "ask_before_closing"];
 /// Settings written as whole numbers.
-const INT: [&str; 18] = ["columns", "rows", "notify_after_seconds", "history_days", "history_output_kib",
+const INT: [&str; 20] = ["columns", "rows", "max_terminals", "scrollback_lines", "notify_after_seconds", "history_days", "history_output_kib",
     "cursor_blink_time_ms", "cursor_blink_timeout_s", "new_window_panes", "ai_context_lines", "ai_block_lines",
     "ai_history_turns", "ai_history_kib", "ai_connect_timeout_s", "ai_first_word_timeout_s", "ai_idle_timeout_s",
     "ai_answer_timeout_s", "ai_answer_kib", "ai_max_tokens"];

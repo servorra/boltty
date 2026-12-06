@@ -115,6 +115,10 @@ pub struct Config {
     pub notify_stopped: NotifyWay,
     /// How long a done or stopped card stays, in seconds (2 to 60).
     pub notify_card_seconds: u32,
+    /// The session server's settings for named sessions (Settings > Sessions, and `scrollback_lines` on Terminal).
+    pub sessions: boltty_core::SessionSettings,
+    /// A side tab's menu offers "Copy attach command" and "Detach other clients".
+    pub session_menu_entries: bool,
     /// The window corner the agent cards stack in.
     pub notify_corner: NotifyCorner,
     /// AI help's models and settings (docs/config.md, "AI help").
@@ -479,6 +483,8 @@ impl Default for Config {
             notify_done: NotifyWay::CardAndDesktop,
             notify_stopped: NotifyWay::CardAndDesktop,
             notify_card_seconds: 8,
+            sessions: boltty_core::SessionSettings::default(),
+            session_menu_entries: true,
             notify_corner: NotifyCorner::BottomRight,
             new_window_panes: 1,
             ai: crate::ai_config::AiConfig::default(),
@@ -1067,6 +1073,53 @@ impl Config {
                         _ => config.notify_stopped = way,
                     }
                 }
+                "session_list" => {
+                    config.sessions.session_list = match value.as_str() {
+                        Some("named") => boltty_core::SessionList::Named,
+                        Some("all") => boltty_core::SessionList::All,
+                        _ => return Err("session_list must be \"named\" or \"all\"".into()),
+                    };
+                }
+                "session_names" => {
+                    config.sessions.session_names = match value.as_str() {
+                        Some("title") => boltty_core::SessionNames::Title,
+                        Some("plain") => boltty_core::SessionNames::Plain,
+                        Some("title_and_handle") => boltty_core::SessionNames::TitleAndHandle,
+                        _ => return Err("session_names must be \"title\", \"plain\" or \"title_and_handle\"".into()),
+                    };
+                }
+                "shared_pane_size" => {
+                    config.sessions.shared_pane_size = match value.as_str() {
+                        Some("latest") => boltty_core::SharedPaneSize::Latest,
+                        Some("smallest") => boltty_core::SharedPaneSize::Smallest,
+                        Some("largest") => boltty_core::SharedPaneSize::Largest,
+                        _ => return Err("shared_pane_size must be \"latest\", \"smallest\" or \"largest\"".into()),
+                    };
+                }
+                "max_terminals" => {
+                    config.sessions.max_terminals = value
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .filter(|n| (boltty_core::MAX_TERMINALS_FLOOR..=boltty_core::MAX_TERMINALS_CAP).contains(n))
+                        .ok_or("max_terminals must be an integer between 8 and 256")?;
+                }
+                "scrollback_lines" => {
+                    config.sessions.scrollback_lines = value
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .filter(|n| *n <= boltty_core::SCROLLBACK_CAP)
+                        .ok_or("scrollback_lines must be an integer between 0 and 100000")?;
+                }
+                "detached_window" => {
+                    config.sessions.detach_others = match value.as_str() {
+                        Some("cover") => true,
+                        Some("never") => false,
+                        _ => return Err("detached_window must be \"cover\" or \"never\"".into()),
+                    };
+                }
+                "session_menu_entries" => {
+                    config.session_menu_entries = value.as_bool().ok_or("session_menu_entries must be a boolean")?;
+                }
                 "notify_card_seconds" => {
                     config.notify_card_seconds = value
                         .as_u64()
@@ -1274,6 +1327,14 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("close_without_asking", List(CLOSE_WITHOUT_ASKING), Free),
         setting("worktree_folder", Text("{repository}.worktrees/{branch}"), Free),
         setting("terminal_colors", Unset, Free),
+        setting("scrollback_lines", Whole(10_000), Range::Whole(0, 100_000)),
+        // Sessions
+        setting("session_list", Text("named"), Choices(&["named", "all"])),
+        setting("session_names", Text("title"), Choices(&["title", "plain", "title_and_handle"])),
+        setting("shared_pane_size", Text("latest"), Choices(&["latest", "smallest", "largest"])),
+        setting("max_terminals", Whole(128), Range::Whole(8, 256)),
+        setting("detached_window", Text("cover"), Choices(&["cover", "never"])),
+        setting("session_menu_entries", Bool(true), Free),
         // Editor
         setting("compose_spell_check", Bool(true), Free),
         setting("compose_dictionary", Text("en_US"), Free),

@@ -58,6 +58,10 @@ struct Open {
 enum Item {
     Rename,
     Automatic,
+    /// Puts the command that attaches to the session from a terminal on the clipboard.
+    CopyAttach,
+    /// Detaches every other client showing the session.
+    DetachOthers,
 }
 
 impl Item {
@@ -65,6 +69,8 @@ impl Item {
         match self {
             Self::Rename => "Rename tab",
             Self::Automatic => "Use automatic name",
+            Self::CopyAttach => "Copy attach command",
+            Self::DetachOthers => "Detach other clients",
         }
     }
 }
@@ -435,6 +441,9 @@ impl MainWindow {
         if self.tab_named(tab) {
             rows.push(Item::Automatic);
         }
+        if self.live.session_menu_entries {
+            rows.extend([Item::CopyAttach, Item::DetachOthers]);
+        }
         self.popover
             .open(MENU_SCREEN, Opener::point(at, self.workspace.groups[tab].focus.clone()), Placement::Beside, window, cx);
         self.rename.menu = Some(Menu { tab: held, rows, selected: 0 });
@@ -466,6 +475,8 @@ impl MainWindow {
                 .icon(match item {
                     Item::Rename => Icon::Edit,
                     Item::Automatic => Icon::Reset,
+                    Item::CopyAttach => Icon::Copy,
+                    Item::DetachOthers => Icon::Hidden,
                 })
                 .group(MENU_ROWS)
                 .checked(selected == Some(index))
@@ -476,6 +487,10 @@ impl MainWindow {
                 && let Some(chord) = boltty_state::keys::chords_for(Action::RenameTab).next()
             {
                 control = control.keys(chord.label());
+            }
+            // With `detached_window = "never"` nobody is detached: the row stays, greyed out, and says why.
+            if item == Item::DetachOthers && !self.live.detach_others {
+                control = control.enabled(false).tooltip(super::sessions::NEVER_DETACH);
             }
             rows = rows.child(self.kit.build(MENU_SCREEN, control, window, cx));
         }
@@ -569,6 +584,9 @@ impl MainWindow {
                 self.set_tab_name(tab, None, window, cx);
                 cx.notify();
             }
+            Some(Item::CopyAttach) => self.copy_attach_command(tab, cx),
+            Some(Item::DetachOthers) if self.live.detach_others => self.detach_other_clients(tab, cx),
+            Some(Item::DetachOthers) => {}
             None => {}
         }
     }

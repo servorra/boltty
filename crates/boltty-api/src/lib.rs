@@ -23,19 +23,19 @@ const MAX_REPLY: usize = 128 * 1024 * 1024;
 /// At most this many connections at once from peers that are not owner-eligible (agents, programs in panes): each
 /// connection is a thread of the server's, so an agent cannot make it start threads without end.
 const AGENT_CONNECTIONS: usize = 32;
-/// At most this many connections at once in all. Owner-eligible connections (the window: two per pane for its
-/// updates) count only against this, so a window can hold many tabs.
-const ALL_CONNECTIONS: usize = 1024;
+/// The most bytes a client id may have (`client` in a v3 `hello`).
+const MAX_CLIENT_ID: usize = 64;
 struct ConnectionGuard { engine: Engine, connection: u64 }
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
         self.engine.agent_connection_closed(self.connection);
+        self.engine.client_connection_closed(self.connection);
         self.engine.clear_window_focus(self.connection);
     }
 }
 pub mod agent;
 mod client;
-pub use client::Client;
+pub use client::{Client, SessionView};
 #[cfg(test)]
 mod status_tests;
 
@@ -54,9 +54,23 @@ pub fn serve_owned_locked(
     owner_token: String,
     lock: &platform::ServerLock,
 ) -> io::Result<()> {
+    serve_owned_prepared(engine, path, stop, owner_token, lock, |_| {})
+}
+
+/// As `serve_owned_locked`, running `prepare` once the owner token is masked and before the socket opens: the
+/// server restores its saved tabs there, since the masking policy takes no new literal once a terminal exists.
+pub fn serve_owned_prepared(
+    engine: Engine,
+    path: &Path,
+    stop: Arc<AtomicBool>,
+    owner_token: String,
+    lock: &platform::ServerLock,
+    prepare: impl FnOnce(&Engine),
+) -> io::Result<()> {
     engine
         .add_mask_literal("BOLTTY_OWNER_TOKEN", &owner_token)
         .map_err(|_| io::Error::other("Mask policy initialization failed"))?;
+    prepare(&engine);
     serve_inner(engine, path, stop, Some(Arc::new(owner_token)), Some(lock))
 }
 
@@ -124,7 +138,11 @@ fn serve_inner(
                 } else {
                     clients.iter().filter(|(_, _, agent)| *agent).count()
                 };
-                if clients.len() >= ALL_CONNECTIONS || (as_agent && agents >= AGENT_CONNECTIONS) {
+                // At most this many connections at once in all: owner-eligible connections (a window holds two per
+                // pane) count only against this, which grows with `max_terminals`.
+                let all = engine.connection_limit();
+                let agents_full = as_agent && agents >= AGENT_CONNECTIONS && !boltty_core::faults::pane_unbounded();
+                if clients.len() >= all || agents_full {
                     let _ = stream.shutdown();
                     continue;
                 }
@@ -218,6 +236,8 @@ fn client(
     let mut owner = false;
     let mut eligible = eligible;
     let mut last_id = None;
+    // The client this connection named in its hello, if any; its view starts once the connection is the owner.
+    let mut named: Option<String> = None;
     while !stop.load(Ordering::Acquire) && (owner || ids.len() < MAX_IDS) {
         let mut deadline = Instant::now() + Duration::from_secs(30);
         let mut line = Vec::new();
@@ -268,6 +288,8 @@ fn client(
         let response = match serde_json::from_slice::<Value>(&line) {
             Ok(request) => {
                 let was_owner = owner;
+                // The engine serves this request as the client this connection is (none unless it is the owner).
+                boltty_core::set_request_client(owner.then(|| named.as_deref().unwrap_or("")));
                 engine.agent_connection_busy(connection, true);
                 let mut response = dispatch(
                     &engine,
@@ -277,11 +299,15 @@ fn client(
                     &mut owner,
                     &mut eligible,
                     &mut last_id,
+                    &mut named,
                     token.as_deref().map(String::as_str),
                     reader.get_ref(),
                 );
                 if was_owner != owner {
                     engine.agent_connection_role(connection, &peer, owner);
+                }
+                if owner {
+                    engine.client_attach(connection, named.as_deref().unwrap_or(""));
                 }
                 stopping = (owner || boltty_core::faults::stop_op_for_anyone())
                     && response["ok"] == true
@@ -350,6 +376,7 @@ fn dispatch(
     owner: &mut bool,
     eligible: &mut bool,
     last_id: &mut Option<u64>,
+    named: &mut Option<String>,
     token: Option<&str>,
     stream: &LocalStream,
 ) -> Value {
@@ -405,8 +432,24 @@ fn dispatch(
         return error(id, "permission_denied", boltty_core::POST_AI_REASON);
     }
     if op == "hello" {
-        if obj.keys().any(|k| !matches!(k.as_str(), "v" | "id" | "op" | "client_name" | "model")) {
+        if obj.keys().any(|k| !matches!(k.as_str(), "v" | "id" | "op" | "client_name" | "model" | "client")) {
             return error(id, "invalid_request", "Unknown hello field");
+        }
+        // A window names itself as a client so the server keeps a view of the workspace for it (v3, owner only;
+        // anyone else's is checked for form and then ignored).
+        if let Some(client) = obj.get("client") {
+            let Some(client) = client
+                .as_str()
+                .filter(|c| (1..=MAX_CLIENT_ID).contains(&c.len()) && c.bytes().all(|b| (0x21..=0x7e).contains(&b)))
+            else {
+                return error(id, "invalid_request", "client must be 1 to 64 printable ASCII characters");
+            };
+            if version == 3 && *owner {
+                if named.as_deref().is_some_and(|known| known != client) {
+                    return error(id, "invalid_request", "the connection already has a client");
+                }
+                *named = Some(client.to_owned());
+            }
         }
         for field in ["client_name", "model"] {
             if let Some(value)=obj.get(field)
@@ -425,7 +468,7 @@ fn dispatch(
             return json!({"id":id,"ok":true,"result":{"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner"],
                 "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"pane_changes":true,
                 "pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,
-                "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true}});
+                "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true,"client_view":true}});
         }
         if version == 2 {
             return json!({"id":id,"ok":true,"result":{"version":2,"capabilities":["block_actions","tasks","palette"]}});
@@ -449,6 +492,9 @@ fn dispatch(
         };
     }
     if version == 3 {
+        if op == "auth" && boltty_core::faults::token_in_log() {
+            eprintln!("boltty: request {request}");
+        }
         if op == "auth" {
             *eligible &= platform::owner_eligible(stream).unwrap_or(false);
             if !*eligible {

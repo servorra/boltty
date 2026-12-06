@@ -11,7 +11,7 @@ use std::{
 
 use boltty_client::{faults::Faults, programs};
 use boltty_core::{Engine, platform};
-use boltty_state::{config, settings};
+use boltty_state::{config, layout_store::Owner, settings};
 
 /// Runs the session server on `socket` as the program does for `--server`: the planted faults of a gate build, then
 /// what the panes' programs are told (BOLTTY_SOCKET, the program that draws the logo), then the server itself.
@@ -102,14 +102,25 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
     let notices = engine.0.clone();
     engine.0.set_history(boltty_core::history::History::start(platform::history_path(), history_settings,
         Box::new(move |message| notices.notice(&message))));
+    let current = |settings: &Option<settings::Settings>| settings.as_ref().map_or(&config, |s| s.config()).clone();
+    engine.0.configure_sessions(current(&settings).sessions);
+    // A server keeps its own layout, so its sessions come back after a restart also when no window saved them; a
+    // window that starts it then finds the tabs already there and restores nothing again.
+    let layout_file = boltty_state::layout_store::default_path().filter(|_| current(&settings).restore_layout);
+    let restore_file = layout_file.clone();
+    // Nothing is saved before the saved layout has been read back, so an empty start never overwrites it.
+    let restored = Arc::new(AtomicBool::new(false));
+    let monitor_restored = restored.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let monitor_stop = stop.clone();
     let monitor_engine = engine.0.clone();
     let monitor = thread::spawn(move || {
+        let mut saved = (None, std::time::Instant::now());
         while !monitor_stop.load(std::sync::atomic::Ordering::Acquire) {
             if let Some(settings) = &mut settings {
                 match settings.reload() {
                     Ok(true) => {
+                        monitor_engine.configure_sessions(settings.config().sessions);
                         monitor_engine.set_post_ai(settings.config().post_ai);
                         boltty_core::shell::set_editor(editor(settings.config()));
                         if let Some(history) = monitor_engine.history() { history.configure(settings.config().history_settings()); }
@@ -118,10 +129,30 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
                     _ => (),
                 }
             }
+            // The layout is saved when the workspace changed, and every 10 s for folders the shells moved to.
+            let restore = settings.as_ref().is_none_or(|s| s.config().restore_layout);
+            let ready = monitor_restored.load(std::sync::atomic::Ordering::Acquire);
+            if let Some(path) = layout_file.as_ref().filter(|_| restore && ready) {
+                let revision = Owner::workspace_get(&monitor_engine).ok().map(|w| w.revision);
+                if revision.is_some()
+                    && (revision != saved.0 || saved.1.elapsed() >= Duration::from_secs(10))
+                    && boltty_state::layout_store::save(&monitor_engine, path).is_ok()
+                {
+                    saved = (revision, std::time::Instant::now());
+                }
+            }
             thread::park_timeout(Duration::from_millis(250));
         }
     });
-    let result = boltty_api::serve_owned_locked(engine.0.clone(), socket, stop.clone(), token, &lock)
+    let restore = move |engine: &Engine| {
+        if let Some(path) = &restore_file
+            && let Err(error) = boltty_state::layout_store::restore(engine, path, true)
+        {
+            eprintln!("boltty: {error}");
+        }
+        restored.store(true, std::sync::atomic::Ordering::Release);
+    };
+    let result = boltty_api::serve_owned_prepared(engine.0.clone(), socket, stop.clone(), token, &lock, restore)
         .map_err(|e| format!("session server failed: {e}"));
     stop.store(true, std::sync::atomic::Ordering::Release);
     monitor.thread().unpark();

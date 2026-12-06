@@ -77,6 +77,8 @@ view below the title bar. A thin thumb at the right of a long page shows how far
     and adds **Reset**. **Reset page to defaults** takes every override out. While the window follows Omarchy, a
     window colour changes only itself ([Omarchy](themes.md#omarchy)). Save as new theme, Import and Export follow.
 - **Terminal:** **Cursor blink** System | On | Off, **Blink cycle** (ms), **Stop blinking after** (s),
+  **History lines** (`scrollback_lines`, 0 to 100000, default 10000: lines kept above the screen; new terminals take a
+  change, open ones keep theirs),
   **Clipboard writes** and **Clipboard reads** (OSC 52), then the terminal's own colours
   (`terminal_colors`): background, foreground, cursor, selection and the 16 ANSI colours (normal 0–7, bright 8–15),
   then the **Colour scheme** group: a search field, **Import…**, **Follow the window theme**, the
@@ -100,6 +102,12 @@ view below the title bar. A thin thumb at the right of a long page shows how far
     shows them, separated by spaces. Enter saves, a name over 15 characters or with a slash is refused, an emptied
     field takes the key out, and open panes follow at once.
   - **Worktree folder** (`worktree_folder`).
+- **Sessions:** **Session names** a menu of Title: any name, unique | Title and a unique handle | Plain: letters,
+  digits, - _ . (`session_names`; changing it renames nothing), **Session lists show** Named | Every tab
+  (`session_list`), **Size with several clients** Last typed | Smallest | Largest (`shared_pane_size`), **Terminals at
+  most** (`max_terminals`, 8 to 256, default 128; lowering it closes nothing), **Detached windows** Cover | Never
+  (`detached_window`) and **Session entries in a tab's menu** (`session_menu_entries`: Copy attach command and Detach
+  other clients). See [sessions](terminal.md#sessions).
 - **Editor:** the compose editor's spelling **Dictionary**, **Dictionary folder**, and **Enter after send**.
 - **Agents:** **New agent panes** Read + run | Off (`agent_pane_access`); **Notifications** (not with AI features off): **Needs you**, **Done** and **Stopped** each a menu of Card and desktop, Card, Desktop and Nothing (`notify_needs_you`, `notify_done`, `notify_stopped`), **Card stays for** seconds (`notify_card_seconds`) and **Cards in** Bottom right | Top right (`notify_corner`); the agent tools (`agents`), one row
   each with **Remove**, and **Add agent** (type the name, Tab, the command, Enter); then masking status,

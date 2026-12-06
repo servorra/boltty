@@ -23,6 +23,9 @@ mod readiness;
 mod question;
 #[path = "agent_look.rs"]
 mod agent_look;
+#[path = "sessions.rs"]
+pub mod sessions;
+pub use sessions::set_request_client;
 use agent::optional_number;
 #[cfg(test)]
 #[path = "anchor_tests.rs"]
@@ -304,15 +307,16 @@ impl Tab {
         id: String,
         safety: Arc<events::Safety>,
         focus: Arc<Mutex<Option<(u64, String)>>>,
+        history_lines: usize,
     ) -> Self {
-        let mut terminal = Terminal::new(rows, cols);
+        let mut terminal = Terminal::with_history(rows, cols, history_lines);
         terminal.set_focus_tracker(focus);
         Self {
             allowed: Arc::new(AtomicBool::new(allowed)),
             permission: AtomicU64::new(0),
             safety,
             id,
-            safe_terminal: Arc::new(Mutex::new(Terminal::new(rows, cols))),
+            safe_terminal: Arc::new(Mutex::new(Terminal::with_history(rows, cols, history_lines))),
             last_output: Mutex::new(Instant::now()),
             last_input: Mutex::new(None),
             was_waiting: AtomicBool::new(false),
@@ -469,6 +473,10 @@ struct State {
     next_command: u64,
     shutdown: bool,
     workspace: Workspace,
+    /// Each client's view, the panes' sizes and the sessions' handles.
+    clients: sessions::Clients,
+    /// The sessions' settings from the config file.
+    settings: sessions::SessionSettings,
 }
 struct Inner(
     Mutex<State>,
@@ -508,6 +516,8 @@ impl Engine {
                 next_command: 0,
                 shutdown: false,
                 workspace: Workspace::empty(),
+                clients: sessions::Clients::default(),
+                settings: sessions::SessionSettings::default(),
             }),
             Arc::new(events::Safety::new()),
             Mutex::new(None),
@@ -640,7 +650,9 @@ impl Engine {
                 }
             }
         }
-        self.0.1.window_signal.notify();
+        // Every window showing the pane fetches it again, also one waiting on this tab alone: with several clients the
+        // size may be another client's, and each draws the pane at the size it has.
+        t.notify_window();
         Ok(())
     }
     pub fn shutdown(&self) {
@@ -750,13 +762,23 @@ impl Engine {
         let saved = name
             .and_then(tab_name::clean)
             .filter(|name| automatic.as_deref() != Some(name.as_str()));
+        if let Some(handle) = args.get("handle") {
+            self.set_handle(pane, handle)?;
+            if args.get("name").is_none() {
+                let s = self.0.0.lock().unwrap();
+                let name = s.workspace.groups.iter().find(|group| group.focus == focus).and_then(|g| g.name.clone());
+                return Ok(json!({"name": name}));
+            }
+        }
         let mut s = self.0.0.lock().unwrap();
-        let group = s
+        let index = s
             .workspace
             .groups
-            .iter_mut()
-            .find(|group| group.focus == focus)
+            .iter()
+            .position(|group| group.focus == focus)
             .ok_or_else(|| error("not_found", "unknown pane"))?;
+        self.rename_check(&s, index, saved.as_deref())?;
+        let group = &mut s.workspace.groups[index];
         // The planted fault `api-no-clear` leaves the old name when the new one is empty or null.
         if saved.is_some() || !faults::planted("api-no-clear") {
             group.name.clone_from(&saved);
@@ -776,7 +798,11 @@ impl Engine {
             "workspace_set" => &["revision", "groups", "active"],
             "workspace_wait" => &["after", "timeout_ms"],
             "status" => &["tab_ids"],
-            "tab_rename" => &["tab_id", "name"],
+            "tab_rename" => &["tab_id", "name", "handle"],
+            "session_new" => &["name", "handle", "title", "cwd", "argv", "rows", "cols"],
+            "session_get" => &["name"],
+            "session_list" | "session_handles" => &[],
+            "session_detach_others" | "session_show" => &["tab_id"],
             "window_changes" => &["after", "timeout_ms", "tab_id"],
             "snapshot" => &["tab_id", "known_generation", "known_images", "known_rows", "known_cols"],
             "history" => &["tab_id", "offset", "limit"],
@@ -799,6 +825,15 @@ impl Engine {
             _ => return Err(error("unknown_operation", "unknown operation")),
         };
         fields(args, allowed)?;
+        match op {
+            "session_new" => return self.session_new(args),
+            "session_get" => return self.session_get(args),
+            "session_list" => return Ok(self.session_list(true)),
+            "session_handles" => return Ok(self.session_handles()),
+            "session_detach_others" => return self.session_detach_others(args),
+            "session_show" => return self.session_show(args),
+            _ => {}
+        }
         if op == "history_runs" {
             return self.history_runs(args);
         }
@@ -861,7 +896,7 @@ impl Engine {
             if s.shutdown || self.0.1.stopping() {
                 return Err(stopping_error());
             }
-            return Ok(json!(s.workspace));
+            return Ok(self.workspace_view(&s));
         }
         if op == "status" {
             return self.status_request(args);
@@ -883,7 +918,7 @@ impl Engine {
                         return Err(stopping_error());
                     }
                     if s.workspace.revision != after || left.is_zero() {
-                        return Ok(json!(s.workspace));
+                        return Ok(self.workspace_view(&s));
                     }
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -911,9 +946,13 @@ impl Engine {
                 .checked_add(1)
                 .ok_or_else(|| error("resource_limit", "workspace revision exhausted"))?;
             s.workspace = workspace;
+            self.workspace_chosen(&mut s);
+            let reply = self.workspace_view(&s);
+            drop(s);
+            self.apply_sizes();
             self.0.1.window_signal.notify();
             self.0.1.workspace_signal.notify();
-            return Ok(json!(s.workspace));
+            return Ok(reply);
         }
         let tab_id = string(args, "tab_id")?;
         let tab = self.tab(tab_id, true)?;
@@ -1106,6 +1145,7 @@ impl Engine {
                 if bytes.len() > 65536 {
                     return Err(error("resource_limit", "input exceeds 64 KiB"));
                 }
+                self.client_typed(tab_id)?;
                 self.input(tab_id, &bytes)?;
                 Ok(json!({}))
             }
@@ -1120,7 +1160,7 @@ impl Engine {
                     }
                 };
                 let cell = cell("cell_width")?.zip(cell("cell_height")?);
-                self.resize(
+                let (rows, cols) = self.client_resize(
                     tab_id,
                     number(args, "rows", 1, 1000)? as usize,
                     number(args, "cols", 1, 1000)? as usize,
@@ -1129,7 +1169,7 @@ impl Engine {
                     let tab = self.tab(tab_id, true)?;
                     tab.terminal.lock().unwrap().set_cell_size(width as f32, height as f32);
                 }
-                Ok(json!({}))
+                Ok(json!({"rows": rows, "cols": cols}))
             }
             "block_events" => {
                 let limit = if args.get("limit").is_some() { number(args, "limit", 1, 64)? as usize } else { 64 };
@@ -1239,6 +1279,27 @@ impl Engine {
             "panes": panes}))
     }
 
+    /// Opens a terminal of `rows` by `cols` in a tab of its own, within `max_terminals`. Its history keeps
+    /// `scrollback_lines` lines as the setting is now.
+    fn add_tab(&self, s: &mut State, rows: usize, cols: usize, allow: bool) -> Result<String, CoreError> {
+        if s.shutdown {
+            return Err(error("resource_limit", "tab limit or engine shut down"));
+        }
+        let limit = Self::terminal_limit(s);
+        if s.tabs.len() >= limit {
+            return Err(Self::terminal_limit_error(limit));
+        }
+        s.next_tab += 1;
+        let id = format!("t{}", s.next_tab);
+        let history = Self::history_lines(s);
+        s.tabs.insert(
+            id.clone(),
+            Arc::new(Tab::new(rows, cols, allow, id.clone(), self.0.1.clone(), self.0.3.clone(), history)),
+        );
+        s.workspace.add(id.clone());
+        Ok(id)
+    }
+
     pub fn request(&self, op: &str, args: &Value, trusted: bool) -> Result<Value, CoreError> {
         self.check_agent_mode(trusted)?;
         if let Some(action) = op.strip_prefix("v4.") {
@@ -1256,9 +1317,13 @@ impl Engine {
             "get_output" => &["tab_id", "command_id", "offset", "limit", "encoding"],
             "list_blocks" => &["tab_id", "command_id", "after", "limit"],
             "close_tab" => &["tab_id"],
+            "session_list" => &[],
             _ => return Err(error("unknown_operation", "unknown operation")),
         };
         fields(args, allowed)?;
+        if op == "session_list" {
+            return Ok(self.session_list(trusted));
+        }
         if op == "open_tab" {
             let rows = if args.get("rows").is_some() {
                 number(args, "rows", 1, 1000)? as usize
@@ -1281,16 +1346,7 @@ impl Engine {
             if !trusted && self.0.1.latched.load(Ordering::Acquire) {
                 return Err(error("permission_denied", "agent creation is revoked"));
             }
-            if s.shutdown || s.tabs.len() >= 64 {
-                return Err(error("resource_limit", "tab limit or engine shut down"));
-            }
-            s.next_tab += 1;
-            let id = format!("t{}", s.next_tab);
-            s.tabs.insert(
-                id.clone(),
-                Arc::new(Tab::new(rows, cols, allow, id.clone(), self.0.1.clone(), self.0.3.clone())),
-            );
-            s.workspace.add(id.clone());
+            let id = self.add_tab(&mut s, rows, cols, allow)?;
             self.0.1.workspace_signal.notify();
             return Ok(json!({"tab_id": id, "allow_agent": allow}));
         }
@@ -1558,6 +1614,7 @@ impl Engine {
                 crate::shell::forget(tab_id);
                 let mut s = self.0.0.lock().unwrap();
                 if s.tabs.remove(tab_id).is_some() {
+                    Self::forget_pane(&mut s, tab_id);
                     s.workspace.remove(tab_id);
                     self.0.1.workspace_signal.notify();
                 }

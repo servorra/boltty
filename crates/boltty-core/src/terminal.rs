@@ -426,15 +426,22 @@ pub(crate) struct Terminal {
     title: Arc<Mutex<Option<String>>>,
     /// Where an unclosed private key starts in the history, for masking the live view without the whole history.
     key_scan: KeyScan,
+    /// The most lines of history this terminal keeps (`scrollback_lines` when it was opened).
+    history_lines: usize,
 }
 impl Terminal {
+    /// A terminal of `rows` by `cols` with the default history (10,000 lines).
     pub fn new(rows: usize, cols: usize) -> Self {
+        Self::with_history(rows, cols, Config::default().scrolling_history)
+    }
+    /// A terminal of `rows` by `cols` that keeps at most `history_lines` lines of history.
+    pub fn with_history(rows: usize, cols: usize, history_lines: usize) -> Self {
         let (tx, responses) = mpsc::sync_channel(64);
         let clipboard = Arc::new(Mutex::new(ClipboardState::default()));
         let bells = Arc::new(AtomicU64::new(0));
         let title = Arc::new(Mutex::new(None));
         Self {
-            term: Term::new(Config { osc52: Osc52::CopyPaste, ..Config::default() }, &Size(rows, cols),
+            term: Term::new(Config { osc52: Osc52::CopyPaste, scrolling_history: history_lines, ..Config::default() }, &Size(rows, cols),
                 Listener(tx.clone(), clipboard.clone(), bells.clone(), title.clone())),
             processor: ansi::Processor::new(),
             parser: vte::Parser::new(),
@@ -453,7 +460,12 @@ impl Terminal {
             notices_sent: 0,
             title,
             key_scan: KeyScan::default(),
+            history_lines,
         }
+    }
+    /// The terminal's size as (rows, columns).
+    pub(crate) fn size_cells(&self) -> (usize, usize) {
+        (self.size.0, self.size.1)
     }
     /// The window title the program set last (OSC 0 or 2), unmasked; None when it set none or reset it.
     pub(crate) fn title(&self) -> Option<String> {
@@ -794,7 +806,7 @@ impl Terminal {
             self.term.grid().display_offset(),
             lines,
             wraps,
-            total >= Config::default().scrolling_history,
+            total >= self.history_lines,
         )
     }
     /// The text context's rows from index `from` (0 is the oldest line of the history) to the end of the screen,
@@ -905,7 +917,7 @@ impl Terminal {
             start -= 1;
         }
         let (lines, wraps) = self.text_rows(start);
-        let truncated = start == 0 && total >= Config::default().scrolling_history;
+        let truncated = start == 0 && total >= self.history_lines;
         let cursor = self.text_cursor().and_then(|(row, byte)| Some((row.checked_sub(start)?, byte)));
         let text = TextCopy { lines, wraps, truncated, cursor };
         let mut screen = self.screen_copy();

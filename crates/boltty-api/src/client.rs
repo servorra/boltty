@@ -73,8 +73,46 @@ struct Cache {
 }
 #[derive(Clone)]
 enum OwnerEndpoint { Local(std::path::PathBuf), Ssh(String) }
+
+/// What the server says of this client's own view beside the shared workspace (a server with client views only).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionView {
+    /// The sessions detached from this client, by their id.
+    pub detached: Vec<String>,
+    /// For each tab of the workspace, in order, how many other clients show it.
+    pub clients: Vec<u64>,
+}
+
+/// Takes a workspace reply apart: the shared workspace, and the client's own view when the reply carries one.
+fn split_workspace(mut value: Value) -> Result<(Workspace, Option<SessionView>), CoreError> {
+    let detached = value.as_object_mut().and_then(|o| o.remove("detached"));
+    let mut clients = Vec::new();
+    if let Some(groups) = value["groups"].as_array_mut() {
+        for group in groups {
+            if let Some(count) = group.as_object_mut().and_then(|g| g.remove("clients")) {
+                clients.push(count.as_u64().unwrap_or(0));
+            }
+        }
+    }
+    let workspace = serde_json::from_value(value).map_err(|_| fail("transport_error", "Invalid workspace"))?;
+    let view = detached.map(|detached| SessionView {
+        detached: detached
+            .as_array()
+            .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default(),
+        clients,
+    });
+    Ok((workspace, view))
+}
+
 struct Inner {
     endpoint: Mutex<Option<OwnerEndpoint>>,
+    /// Whether the server keeps a view per client (its v3 hello says `client_view`).
+    client_view: AtomicBool,
+    /// The client id this connection named itself with; lanes forked from it name themselves the same.
+    client_id: Mutex<Option<String>>,
+    /// This client's own view, as the last workspace reply gave it.
+    view: Mutex<Option<SessionView>>,
     sender: Option<SyncSender<Call>>,
     control: Arc<Control>,
     worker: Option<thread::JoinHandle<()>>,
@@ -119,6 +157,7 @@ impl Client {
         }
         let hello = client.exchange(3, "hello", &json!({})).map_err(io_error)?;
         if hello["version"] != 3 { return Err(io::Error::other("Incompatible server")); }
+        client.0.client_view.store(hello["client_view"] == true, Ordering::Release);
         *client.0.endpoint.lock().unwrap()=Some(OwnerEndpoint::Local(path.to_owned()));
         Ok(client)
     }
@@ -146,14 +185,45 @@ impl Client {
         *client.0.endpoint.lock().unwrap()=Some(OwnerEndpoint::Ssh(host.into()));
         Ok(client)
     }
-    /// A separate authenticated lane so long waits cannot delay input RPCs.
+    /// A separate authenticated lane so long waits cannot delay input RPCs. It names itself as the same client.
     pub fn fork_owner(&self)->io::Result<Self>{
         let endpoint=self.0.endpoint.lock().unwrap().clone();
-        match endpoint {
+        let lane = match endpoint {
             Some(OwnerEndpoint::Local(path))=>Self::connect_owner(&path),
             Some(OwnerEndpoint::Ssh(host))=>Self::connect_ssh(&host),
             None=>Err(io::Error::new(io::ErrorKind::PermissionDenied,"No owner endpoint")),
+        }?;
+        let id = self.0.client_id.lock().unwrap().clone();
+        if let Some(id) = id {
+            lane.name_client(&id).map_err(io_error)?;
         }
+        Ok(lane)
+    }
+    /// Names this connection as client `id`, so the server keeps this window's own current tab, focus and detached
+    /// sessions. Only a server whose hello offered client views is told (an older one refuses the field); false then.
+    pub fn name_client(&self, id: &str) -> Result<bool, CoreError> {
+        if !self.0.client_view.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.exchange(3, "hello", &json!({"client": id}))?;
+        *self.0.client_id.lock().unwrap() = Some(id.to_owned());
+        Ok(true)
+    }
+    /// The client id this connection named itself with, if any.
+    pub fn client_id(&self) -> Option<String> {
+        self.0.client_id.lock().unwrap().clone()
+    }
+    /// This client's own view as the last workspace reply gave it; None from a server without client views.
+    pub fn session_view(&self) -> Option<SessionView> {
+        self.0.view.lock().unwrap().clone()
+    }
+    /// Takes a workspace reply apart and keeps this client's view from it.
+    pub fn workspace_from(&self, value: Value) -> Result<Workspace, CoreError> {
+        let (workspace, view) = split_workspace(value)?;
+        if view.is_some() {
+            *self.0.view.lock().unwrap() = view;
+        }
+        Ok(workspace)
     }
     pub fn disconnect(&self){self.0.control.close();}
     pub fn cached_generation(&self,tab:&str)->Option<u64>{self.0.cache.lock().unwrap().snapshots.get(tab).map(|(generation,_)|*generation)}
@@ -269,6 +339,9 @@ impl Client {
         };
         Ok(Self(Arc::new(Inner {
             endpoint: Mutex::new(None),
+            client_view: AtomicBool::new(false),
+            client_id: Mutex::new(None),
+            view: Mutex::new(None),
             sender: Some(tx),
             control,
             worker: Some(worker),
@@ -409,19 +482,16 @@ impl Client {
             .collect())
     }
     pub fn workspace_get(&self) -> Result<Workspace, CoreError> {
-        serde_json::from_value(self.exchange(3, "workspace_get", &json!({}))?)
-            .map_err(|_| fail("transport_error", "Invalid workspace"))
+        let value = self.exchange(3, "workspace_get", &json!({}))?;
+        self.workspace_from(value)
     }
     pub fn workspace_set(&self, workspace: &Workspace) -> Result<Workspace, CoreError> {
-        serde_json::from_value(
-            self.exchange(
-                3,
-                "workspace_set",
-                &serde_json::to_value(workspace)
-                    .map_err(|_| fail("invalid_request", "Invalid workspace"))?,
-            )?,
-        )
-        .map_err(|_| fail("transport_error", "Invalid workspace"))
+        let value = self.exchange(
+            3,
+            "workspace_set",
+            &serde_json::to_value(workspace).map_err(|_| fail("invalid_request", "Invalid workspace"))?,
+        )?;
+        self.workspace_from(value)
     }
     pub fn snapshot(&self, tab: &str) -> Result<TerminalSnapshot, CoreError> {
         self.snapshot_with_blocks(tab).map(|(snapshot, _)| snapshot)

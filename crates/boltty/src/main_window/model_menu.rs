@@ -64,6 +64,14 @@ impl MainWindow {
                     .map(|(label, value)| ((*label).to_owned(), Some((*value).to_owned())))
                     .collect();
                 (Some(now.to_owned()), choices)
+            } else if key == "session_names" {
+                // Settings > Sessions' Session names row: what a name may be.
+                let choices = settings::pages::sessions::SESSION_NAMES_CHOICES
+                    .iter()
+                    .map(|(label, value)| ((*label).to_owned(), Some((*value).to_owned())))
+                    .collect();
+                let now = settings::pages::sessions::session_names_value(config.sessions.session_names);
+                (Some(now.to_owned()), choices)
             } else if let Some(now) = match key {
                 "notify_needs_you" => Some(config.notify_needs_you),
                 "notify_done" => Some(config.notify_done),

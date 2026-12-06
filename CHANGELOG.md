@@ -23,6 +23,14 @@
   project up and down.
 - A project's header in the side tabs takes the keyboard like a tab's row: Up from its first row reaches it, and Enter
   or Space folds it.
+- Sessions, the first part of Boltty's own replacement for tmux. Every tab is a session with a name of its own
+  (names are unique; a rename to a taken name is refused). Each window keeps its own view of the server, so two windows
+  can show different sessions; a session shown in two windows has one size, following the window that typed last (or
+  the smallest or largest, a setting), and each shows a note when its pane is sized by another. A side tab's menu has
+  Copy attach command and Detach other clients, and a window whose session was taken elsewhere shows Detached with
+  Show here. The new Settings > Sessions page holds the choices; the limit of 64 terminals becomes the setting
+  max_terminals (128 by default) and a terminal's history length the setting scrollback_lines (10,000). The session
+  server saves and restores its own layout, with names, when Restore layout is on.
 
 ### Changed
 

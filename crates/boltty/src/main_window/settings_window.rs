@@ -234,7 +234,8 @@ impl MainWindow {
                 Some(key)
                     if key.starts_with("ai_")
                         || key.starts_with("notify_")
-                        || key == "tools_panel_side" =>
+                        || key == "tools_panel_side"
+                        || key == "session_names" =>
                 {
                     self.open_model_menu(row, window, cx)
                 }

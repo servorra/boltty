@@ -18,8 +18,9 @@ fn dropped(c: char) -> bool {
 /// The name `raw` saves as: its controls and bidi controls dropped, spaces at both ends cut, at most [`MAX_CHARS`]
 /// characters. None when nothing is left, which clears a tab's name.
 pub fn clean(raw: &str) -> Option<String> {
-    // The planted fault `raw-bidi-name` keeps the bidi controls, `no-trim` keeps the spaces at the ends.
-    let keep_bidi = faults::planted("raw-bidi-name");
+    // The planted faults `raw-bidi-name` and `name-keeps-bidi` keep the bidi controls, `no-trim` keeps the spaces at
+    // the ends.
+    let keep_bidi = faults::planted("raw-bidi-name") || faults::planted("name-keeps-bidi");
     let kept: String = raw.chars().filter(|c| !dropped(*c) || (keep_bidi && !c.is_control())).collect();
     if faults::planted("no-trim") {
         let cut: String = kept.chars().take(MAX_CHARS).collect();

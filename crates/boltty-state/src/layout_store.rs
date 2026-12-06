@@ -1,6 +1,6 @@
 //! Private, command-free layout snapshots and fresh-shell restoration.
 use boltty_api::Client;
-use boltty_core::{layout::Layout, platform, Workspace, WorkspaceGroup};
+use boltty_core::{layout::Layout, platform, Engine, Workspace, WorkspaceGroup};
 use serde_json::{json, Value};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{Read, Write}, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
@@ -12,15 +12,53 @@ pub fn default_path() -> Option<PathBuf> {
     Some(base.join("boltty/layout.json"))
 }
 
-fn call(client: &Client, op: &str, args: Value) -> Result<Value, String> {
-    client.request(op, &args, true).map_err(|e| e.message)
+/// The owner of a session server the layout is saved from and restored into: a window's client over the socket, or
+/// the server's own engine (a server with no window saves and restores its layout itself).
+pub trait Owner {
+    /// An owner request; `v3.` names an owner-only operation.
+    fn call(&self, op: &str, args: Value) -> Result<Value, String>;
+    fn workspace_get(&self) -> Result<Workspace, String>;
+    fn workspace_set(&self, workspace: &Workspace) -> Result<Workspace, String>;
+}
+
+impl Owner for Client {
+    fn call(&self, op: &str, args: Value) -> Result<Value, String> {
+        self.request(op, &args, true).map_err(|e| e.message)
+    }
+    fn workspace_get(&self) -> Result<Workspace, String> {
+        Client::workspace_get(self).map_err(|e| e.message)
+    }
+    fn workspace_set(&self, workspace: &Workspace) -> Result<Workspace, String> {
+        Client::workspace_set(self, workspace).map_err(|e| e.message)
+    }
+}
+
+impl Owner for Engine {
+    fn call(&self, op: &str, args: Value) -> Result<Value, String> {
+        match op.strip_prefix("v3.") {
+            Some(op) => self.owner_request(op, &args),
+            None => self.request(op, &args, true),
+        }
+        .map_err(|e| e.message)
+    }
+    fn workspace_get(&self) -> Result<Workspace, String> {
+        serde_json::from_value(self.call("v3.workspace_get", json!({}))?).map_err(|e| e.to_string())
+    }
+    fn workspace_set(&self, workspace: &Workspace) -> Result<Workspace, String> {
+        let args = json!({"revision": workspace.revision, "groups": workspace.groups, "active": workspace.active});
+        serde_json::from_value(self.call("v3.workspace_set", args)?).map_err(|e| e.to_string())
+    }
+}
+
+fn call(owner: &impl Owner, op: &str, args: Value) -> Result<Value, String> {
+    owner.call(op, args)
 }
 
 fn inspect_layout(layout: &Layout, ids: &mut BTreeSet<String>, depth: usize) -> Result<(), String> {
     if depth > 16 { return Err("saved layout too deep".into()); }
     match layout {
         Layout::Leaf(id) => {
-            if id.is_empty() || !ids.insert(id.clone()) || ids.len() > 64 { return Err("invalid saved terminal IDs".into()); }
+            if id.is_empty() || !ids.insert(id.clone()) || ids.len() > boltty_core::MAX_TERMINALS_CAP { return Err("invalid saved terminal IDs".into()); }
         }
         Layout::Split { first, second, .. } => {
             inspect_layout(first, ids, depth + 1)?;
@@ -30,17 +68,19 @@ fn inspect_layout(layout: &Layout, ids: &mut BTreeSet<String>, depth: usize) -> 
     Ok(())
 }
 
-/// A checked saved layout: its groups, the active group and the terminals by id.
-type Validated = (Vec<WorkspaceGroup>, usize, BTreeMap<String, (String, usize, usize)>);
+/// A checked saved layout: its groups, the active group, the terminals by id and the sessions' handles by id.
+type Validated = (Vec<WorkspaceGroup>, usize, BTreeMap<String, (String, usize, usize)>, BTreeMap<String, String>);
 
 fn validate(value: &Value) -> Result<Validated, String> {
     let object = value.as_object().ok_or("saved layout must be an object")?;
-    if object.len() != 4 || value["version"] != 1 { return Err("invalid saved layout version or fields".into()); }
+    // `handles` (each session's handle by a terminal id of it) is left out while there are none.
+    let fields = if object.contains_key("handles") { 5 } else { 4 };
+    if object.len() != fields || value["version"] != 1 { return Err("invalid saved layout version or fields".into()); }
     let mut groups: Vec<WorkspaceGroup> = serde_json::from_value(value["groups"].clone()).map_err(|_| "invalid saved groups")?;
     // A saved name is cleaned as a new one is, so a hand-edited file cannot put a control or bidi character in a tab's name.
     for group in &mut groups { group.name = group.name.take().and_then(|name| boltty_core::tab_name::clean(&name)); }
     let active = value["active"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("invalid saved active group")?;
-    if groups.len() > 64 || (groups.is_empty() && active != 0) || (!groups.is_empty() && active >= groups.len()) { return Err("invalid saved active group".into()); }
+    if groups.len() > boltty_core::MAX_TERMINALS_CAP || (groups.is_empty() && active != 0) || (!groups.is_empty() && active >= groups.len()) { return Err("invalid saved active group".into()); }
     let mut ids = BTreeSet::new();
     for group in &groups {
         inspect_layout(&group.layout, &mut ids, 1)?;
@@ -59,7 +99,15 @@ fn validate(value: &Value) -> Result<Validated, String> {
         if rows == 0 || cols == 0 || rows > 1000 || cols > 1000 || rows * cols > 250_000 { return Err("invalid saved dimensions".into()); }
         terminals.insert(id.clone(), (cwd.to_owned(), rows, cols));
     }
-    Ok((groups, active, terminals))
+    let mut handles = BTreeMap::new();
+    if let Some(saved) = object.get("handles") {
+        for (id, handle) in saved.as_object().ok_or("invalid saved handles")? {
+            let handle = handle.as_str().filter(|h| boltty_core::plain_name(h)).ok_or("invalid saved handle")?;
+            if !terminals.contains_key(id) { return Err("saved handle of no terminal".into()); }
+            handles.insert(id.clone(), handle.to_owned());
+        }
+    }
+    Ok((groups, active, terminals, handles))
 }
 
 /// A saved layout with each terminal id replaced by the new id the restore gave it.
@@ -71,7 +119,7 @@ pub fn remap(layout: &Layout, ids: &BTreeMap<String, String>) -> Result<Layout, 
 }
 
 /// Restore only after a caller has proved this is a freshly started local server.
-pub fn restore(client: &Client, path: &Path, fresh: bool) -> Result<bool, String> {
+pub fn restore(client: &impl Owner, path: &Path, fresh: bool) -> Result<bool, String> {
     if !fresh { return Ok(false); }
     let mut file = match platform::read_private_file(path) {
         Ok(f) => f,
@@ -83,9 +131,9 @@ pub fn restore(client: &Client, path: &Path, fresh: bool) -> Result<bool, String
     Read::by_ref(&mut file).take(LIMIT + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > LIMIT { return Err("saved layout too large".into()); }
     let value: Value = serde_json::from_slice(&bytes).map_err(|e| format!("invalid saved layout: {e}"))?;
-    let (groups, active, terminals) = validate(&value)?;
+    let (groups, active, terminals, handles) = validate(&value)?;
     if groups.is_empty() { return Ok(false); }
-    if !client.workspace_get().map_err(|e| e.message)?.groups.is_empty() { return Ok(false); }
+    if !client.workspace_get()?.groups.is_empty() { return Ok(false); }
     let defaults = call(client, "v3.shell_defaults", json!({}))?;
     let mut created = Vec::new();
     let result = (|| {
@@ -100,9 +148,13 @@ pub fn restore(client: &Client, path: &Path, fresh: bool) -> Result<bool, String
                 ids.insert(old, id);
             }
         }
-        let workspace = client.workspace_get().map_err(|e| e.message)?;
+        let workspace = client.workspace_get()?;
         let groups = groups.iter().map(|g| Ok(WorkspaceGroup { layout: remap(&g.layout, &ids)?, focus: ids.get(&g.focus).ok_or("missing focus")?.clone(), name: g.name.clone() })).collect::<Result<Vec<_>, String>>()?;
-        client.workspace_set(&Workspace { revision: workspace.revision, groups, active }).map_err(|e| e.message)?;
+        client.workspace_set(&Workspace { revision: workspace.revision, groups, active })?;
+        for (old, handle) in &handles {
+            let id = ids.get(old).ok_or("missing restored ID")?;
+            call(client, "v3.tab_rename", json!({"tab_id": id, "handle": handle}))?;
+        }
         Ok(true)
     })();
     if result.is_err() {
@@ -111,14 +163,14 @@ pub fn restore(client: &Client, path: &Path, fresh: bool) -> Result<bool, String
     result
 }
 
-fn shell_finished(client: &Client, id: &str) -> bool {
+fn shell_finished(client: &impl Owner, id: &str) -> bool {
     call(client, "v3.finished_shells", json!({})).ok()
         .is_some_and(|v| v["tab_ids"].as_array().is_some_and(|ids| ids.iter().any(|t| t.as_str() == Some(id))))
 }
 
 /// Persist only a complete, current snapshot. Never include command or output.
-pub fn save(client: &Client, path: &Path) -> Result<(), String> {
-    let workspace = client.workspace_get().map_err(|e| e.message)?;
+pub fn save(client: &impl Owner, path: &Path) -> Result<(), String> {
+    let workspace = client.workspace_get()?;
     let mut terminals = serde_json::Map::new();
     for group in &workspace.groups {
         for id in group.layout.leaves() {
@@ -132,8 +184,11 @@ pub fn save(client: &Client, path: &Path) -> Result<(), String> {
             terminals.insert(id, json!({"cwd":info["cwd"],"rows":info["rows"],"cols":info["cols"]}));
         }
     }
-    if client.workspace_get().map_err(|e| e.message)?.revision != workspace.revision { return Err("workspace changed during save".into()); }
-    let value = json!({"version":1,"active":workspace.active,"groups":workspace.groups,"terminals":terminals});
+    // A server older than handles has none to save.
+    let handles = call(client, "v3.session_handles", json!({})).map(|v| v["handles"].clone()).unwrap_or(Value::Null);
+    if client.workspace_get()?.revision != workspace.revision { return Err("workspace changed during save".into()); }
+    let mut value = json!({"version":1,"active":workspace.active,"groups":workspace.groups,"terminals":terminals});
+    if handles.as_object().is_some_and(|handles| !handles.is_empty()) { value["handles"] = handles; }
     validate(&value)?;
     let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > LIMIT { return Err("saved layout too large".into()); }
@@ -158,7 +213,7 @@ pub fn save(client: &Client, path: &Path) -> Result<(), String> {
         let mut file = platform::create_private_file(&temp).map_err(|e| e.to_string())?;
         file.write_all(&bytes).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
-        if client.workspace_get().map_err(|e| e.message)?.revision != workspace.revision { return Err("workspace changed during save".into()); }
+        if client.workspace_get()?.revision != workspace.revision { return Err("workspace changed during save".into()); }
         fs::rename(&temp, path).map_err(|e| e.to_string())?;
         Ok(())
     })();

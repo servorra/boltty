@@ -72,6 +72,7 @@ mod project_switcher;
 mod reset_confirm;
 mod review;
 mod server_control;
+mod sessions;
 mod settings_window;
 mod side_drag;
 mod side_panels;
@@ -281,6 +282,12 @@ pub struct LiveSettings {
     pub ask_before_closing: bool,
     /// Counts of a folder's uncommitted changes show on the side tabs and in the input.
     pub change_counts: bool,
+    /// A side tab's menu offers Copy attach command and Detach other clients (`session_menu_entries`).
+    pub session_menu_entries: bool,
+    /// Detach other clients may detach anyone (`detached_window` cover); false for never.
+    pub detach_others: bool,
+    /// Which client sets a shared pane's size (`shared_pane_size`), for the note under a pane at another size.
+    pub shared_pane_size: boltty_core::SharedPaneSize,
 }
 
 impl LiveSettings {
@@ -294,6 +301,9 @@ impl LiveSettings {
             notify_after_seconds: config.notify_after_seconds,
             ask_before_closing: config.ask_before_closing,
             change_counts: config.change_counts,
+            session_menu_entries: config.session_menu_entries,
+            detach_others: config.sessions.detach_others,
+            shared_pane_size: config.sessions.shared_pane_size,
         }
     }
 }
@@ -1750,6 +1760,11 @@ impl MainWindow {
         if self.shown_question().is_none() {
             self.kit.record().landmark_absent("agent-question", 0);
         }
+        let area = area.relative().child(self.session_client_record());
+        // A session another client detached from this window is covered; its panes are not drawn here.
+        if let Some(cover) = self.detached_cover(window, cx) {
+            return area.child(cover).into_any_element();
+        }
         let mut index = 0;
         area.child(self.layout_element(
             &group.layout,
@@ -1821,8 +1836,10 @@ impl MainWindow {
                             }),
                     )
                     .children(self.compose_measure(id, cx))
+                    // Over the pane's foot, taking no room: a note that took room would change the grid it reports.
+                    .children(self.pane_size_note(id, *index, window, cx))
                     .children(self.close_question_over_pane(id, window, cx))
-                    .child(self.kit.record().landmark("pane", *index));
+                    .child(self.kit.record().landmark_with_fields("pane", *index, self.pane_size_fields(id, cx)));
                 *index += 1;
                 self.editors_beside(id, share, pane.into_any_element(), scale)
             }

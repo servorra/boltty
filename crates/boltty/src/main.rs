@@ -171,6 +171,15 @@ fn server_takes_extras(client: &Client) -> bool {
         .is_ok_and(|hello| hello["logo_first"] == true)
 }
 
+/// The id this window gives itself as a client of the session server: unique on this machine while it runs (the
+/// process id and the start time), printable ASCII.
+fn window_client_id() -> String {
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!("window-{}-{started:x}", std::process::id())
+}
+
 /// The file in Boltty's state folder that records that the first-start logo was shown, so it shows once.
 const LOGO_MARKER: &str = "first-start-logo";
 
@@ -537,6 +546,11 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         args.overrides,
     )
     .map_err(startup_message)?;
+    // Each window is a client of its own to the server: its own current tab, focus and detached sessions. The lanes
+    // it forks later name themselves the same. A server without client views is not told (it would refuse).
+    if let Err(error) = client.name_client(&window_client_id()) {
+        eprintln!("boltty: naming this window to the session server: {}", error.message);
+    }
     let named = settings_names(args.config.as_deref());
     let faults = crate::control_record::Faults::from_environment();
     // AI features are on unless the file turns them off (Marc, 2026-11-29): a file without post_ai is on the default,

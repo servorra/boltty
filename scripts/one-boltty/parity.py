@@ -79,16 +79,10 @@ EXCEPTIONS: dict[str, tuple[str, list[str], int, str, str]] = {
         r"boltty-cli: unknown argument: --bogus\n",
     ),
     "cli-none": ("boltty-cli", [], 2, "", r"(?s).+"),
+    # `connect HOST` (remote hosts, part 3) is the ssh gate's: its behaviour and refusals are fixed there, not here.
     "cli-attach": (
         "boltty-cli",
         ["attach", "host"],
-        1,
-        "",
-        r"boltty-cli: attaching is not in this version\n",
-    ),
-    "cli-connect": (
-        "boltty-cli",
-        ["connect", "host"],
         1,
         "",
         r"boltty-cli: attaching is not in this version\n",

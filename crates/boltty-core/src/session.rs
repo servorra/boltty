@@ -63,7 +63,7 @@ impl Workspace {
     }
 
     pub(crate) fn valid<'a>(&self, live: impl Iterator<Item = &'a String>) -> bool {
-        if self.groups.len() > 64
+        if self.groups.len() > crate::engine::sessions::MAX_TERMINALS_CAP
             || (self.groups.is_empty() && self.active != 0)
             || (!self.groups.is_empty() && self.active >= self.groups.len())
         {
@@ -80,7 +80,8 @@ impl Workspace {
             let mut focused = false;
             while let Some((node, depth)) = pending.pop() {
                 nodes += 1;
-                if nodes > 127 || depth > 16 {
+                // A tree of n panes has 2n - 1 nodes.
+                if nodes > 2 * crate::engine::sessions::MAX_TERMINALS_CAP - 1 || depth > 16 {
                     return false;
                 }
                 match node {
