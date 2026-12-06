@@ -96,6 +96,8 @@ STEPS=(
     "editor|suite|scripts/gate-editor.sh --faults|~250"
     "agent-view|suite|scripts/gate-agent-view.sh --faults|~285"
     "ai-help|suite|scripts/gate-ai-help.sh --faults|~180"
+    # --help and -h on every program and command: the good run, then the planted fault (the gate's FAULTS map).
+    "help|prove|scripts/one-boltty/gate_help.py --bin $RUN_DIR/bin|~1"
 )
 
 # The planted faults of the "prove" gates, fault -> the checks that must be among its FAIL lines (a fault with none

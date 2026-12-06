@@ -45,7 +45,7 @@ Expected results, fixed before the build:
                 prints text naming boltty-gui, boltty-gpui, "boltty-cli hook ask" and "boltty-cli mcp";
                 post_upgrade 2.1.1-1 2.1.0-1 prints nothing.
   P7 final      the entries of scripts/gate-final.sh are exactly those of gate-final-2.0.txt minus FINAL_RETIRED
-                (each with its reason).
+                (each with its reason) plus FINAL_ADDED (each with its gate).
   S1 no-gui     for boltty-server and boltty-cli: `cargo tree -p NAME -e normal --prefix none` in --tree names no
                 forbidden crate (FORBIDDEN_PARTS, FORBIDDEN_NAMES); the ELF's NEEDED entries are within NEEDED_OK;
                 the file holds none of GUI_LIBRARIES' names; the file is at most 25 MB.
@@ -209,6 +209,10 @@ FINAL_RETIRED: dict[str, str] = {
         "numbers and the engine check, and gate_document.py D1 runs editor-core-gate"
     ),
     "editor-pane-faults": "the faults of scripts/gate-editor-pane.sh, retired with it (see editor-pane)",
+}
+# Entries gate-final.sh gained after gate-final-2.0.txt was recorded, each with the gate it runs.
+FINAL_ADDED: dict[str, str] = {
+    "help": "scripts/one-boltty/gate_help.py, --help and -h on every program and command, with its fault",
 }
 UPGRADE_WORDS = ("boltty-gui", "boltty-gpui", "boltty-cli hook ask", "boltty-cli mcp")
 HELLO = '{"v":3,"id":"1","op":"hello"}\n'
@@ -787,7 +791,7 @@ def p7(run: Run) -> list[str]:
     )
     if run.fault == "final-entry-dropped" and after:
         after = after[1:]
-    want = [name for name in before if name not in FINAL_RETIRED]
+    want = [name for name in before if name not in FINAL_RETIRED] + list(FINAL_ADDED)
     if sorted(after) != sorted(want):
         return [
             f"gate-final entries: missing {sorted(set(want) - set(after))}, extra {sorted(set(after) - set(want))}"

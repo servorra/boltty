@@ -35,7 +35,8 @@ const HISTORY_PAGE: u64 = 4096;
 /// The longest a server answers one wait request, in milliseconds; longer waits are made of several.
 const WAIT_STEP_MS: u64 = 30_000;
 
-const USAGE: &str = "usage: boltty-cli COMMAND [--socket PATH] ...
+/// What `boltty-cli COMMAND --help` prints for a session command, and what a mistake in one is answered with.
+pub const USAGE: &str = "usage: boltty-cli COMMAND [--socket PATH] ...
   new [-d] [-s NAME] [--title TITLE] [-c DIR] [-- COMMAND...]: a new session; prints its id
   has NAME: exit 0 when the session exists
   ls [--json]: the sessions

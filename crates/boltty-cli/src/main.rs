@@ -28,6 +28,13 @@ fn main() -> ExitCode {
     // The logo comes first and takes its arguments as they are: `--then` passes a program's command line on, which
     // need not be UTF-8.
     let os_args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // The planted fault: a help flag is an ordinary argument, so each command answers it as it did before.
+    if !Faults::from_environment().is("help-skipped")
+        && let Some(text) = help_text(&os_args)
+    {
+        println!("{text}");
+        return ExitCode::SUCCESS;
+    }
     if os_args.first().and_then(|arg| arg.to_str()) == Some("+logo") {
         return logo::run(&os_args[1..]);
     }
@@ -67,6 +74,39 @@ fn main() -> ExitCode {
         command if sessions::handles(command) => sessions::run(command, rest),
         _ => options(&args),
     }
+}
+
+/// What `COMMAND --help` and `COMMAND -h` print: the command's own lines of the usage text, or for a session command
+/// the sessions text. `server` and `terminal-colors` take a word first, so `server stop --help` asks too. Nothing is
+/// asked of the program for it: no server starts and no file is read. `agent` and `history` answer a help flag
+/// themselves, and `mcp` and the bare program print the whole usage text through `options`.
+fn help_text(args: &[OsString]) -> Option<String> {
+    let word = |index: usize| args.get(index).and_then(|arg| arg.to_str());
+    let is_help = |text: Option<&str>| matches!(text, Some("--help" | "-h"));
+    let command = word(0)?;
+    let takes_word = matches!(command, "server" | "terminal-colors");
+    if !(is_help(word(1)) || takes_word && is_help(word(2))) {
+        return None;
+    }
+    let mut text = String::from("usage: boltty-cli COMMAND\n");
+    match command {
+        "agent" | "history" | "mcp" => return None,
+        "attach" => text.push_str(
+            "  attach: not in this version; see new, has, ls, rename, kill, detach, send, capture and wait, and connect HOST",
+        ),
+        _ if sessions::handles(command) => return Some(sessions::USAGE.to_owned()),
+        _ => {
+            let lines: Vec<&str> = USAGE
+                .lines()
+                .filter(|line| line.trim_start().split([' ', ':']).next() == Some(command))
+                .collect();
+            if lines.is_empty() {
+                return None;
+            }
+            text.push_str(&lines.join("\n"));
+        }
+    }
+    Some(text)
 }
 
 /// The commands that take Boltty's own options before or after their name.

@@ -63,6 +63,8 @@
 
 ### Fixed
 
+- `--help` and `-h` work on every `boltty-cli` command (`history --help` and `server stop --help` were refused, others
+  tried to run), and each prints its usage on standard output and exits 0.
 - Stopping the session server while a window was connected could take up to 30 seconds: a window's waits for
   changes and events missed the stop. The server now ends within a fraction of a second.
 - The window tells the session server which pane has the keyboard, and that it has none while another window is in

@@ -3,7 +3,7 @@ use crate::{agent_launch, config::Config};
 use boltty_api::Client;
 use std::{ffi::OsString, path::{Path, PathBuf}, time::{Duration, Instant}};
 
-const USAGE: &str = "boltty-cli agent [--socket PATH] [--config PATH] [--tab] NAME [DIR]
+const USAGE: &str = "usage: boltty-cli agent [--socket PATH] [--config PATH] [--tab] NAME [DIR]
 boltty-cli agent [--config PATH] --list";
 
 enum Failure {

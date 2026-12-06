@@ -20,7 +20,7 @@ use std::{path::PathBuf, process::ExitCode};
 use boltty_client::{BUILD_VERSION, session};
 use boltty_state::config::StartupOverrides;
 
-const USAGE: &str = "boltty-server [--server|--stdio] [--socket PATH] [--config PATH] [--post-ai]
+const USAGE: &str = "usage: boltty-server [--server|--stdio] [--socket PATH] [--config PATH] [--post-ai]
 boltty-server --version";
 
 fn main() -> ExitCode {

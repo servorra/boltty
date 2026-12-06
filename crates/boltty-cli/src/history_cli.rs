@@ -3,7 +3,7 @@ use boltty_core::{history::{ROW_KEYS, Store}, platform};
 use serde_json::Value;
 use std::{io::Write, path::PathBuf};
 
-const USAGE: &str = "boltty-cli history path
+const USAGE: &str = "usage: boltty-cli history path
 boltty-cli history [list] [--limit N] [--json]
 boltty-cli history search TEXT [--limit N] [--json]
 boltty-cli history show ID
@@ -37,7 +37,8 @@ pub fn main(args: &[String]) -> i32 {
 fn run(args: &[String]) -> Result<(), Failure> {
     let (command, rest) = match args.first().map(String::as_str) {
         None => ("list", args),
-        Some(first) if first.starts_with("--") => ("list", args),
+        // An option belongs to `list`, but the help flag is the help command's.
+        Some(first) if first.starts_with("--") && first != "--help" => ("list", args),
         Some(first) => (first, &args[1..]),
     };
     match command {

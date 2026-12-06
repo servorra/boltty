@@ -402,6 +402,9 @@ boltty-cli update-server [--end-shells] [--socket PATH]
                                             moves it to the installed build and keeps its shells
 ```
 
+Every `boltty-cli` command, and `boltty-server` and `boltty`, prints its usage on standard output and exits 0 for
+`--help` or `-h`, also for `server stop --help` and the other words after a command.
+
 `update-server` moves a running server to the build installed now without ending anything: the server replaces
 itself in its own process, so its pid, its shells and the programs in them, their screens and history, the panes'
 permissions and the recent events all stay. Windows reconnect by themselves. It prints `The session server runs
