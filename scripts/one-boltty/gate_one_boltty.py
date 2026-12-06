@@ -425,10 +425,13 @@ def defaults_differ(got: str, want: str) -> list[str]:
     kept = [key for key in new if key in old]
     if kept != list(old):
         wrong.append("print-defaults: the 2.0 keys are in another order")
-    added = [key for key in new if key not in old]
-    if sorted(added) != sorted(parity.ADDED_DEFAULTS):
+    added = {key for key in new if key not in old}
+    missing = sorted(set(parity.ADDED_DEFAULTS) - added)
+    unexpected = sorted(added - set(parity.ADDED_DEFAULTS))
+    if missing or unexpected:
+        # The keys 2.1 adds are a set: their order among themselves is not checked, so only names are reported.
         wrong.append(
-            f"print-defaults added keys {added}, want {list(parity.ADDED_DEFAULTS)}"
+            f"print-defaults keys beyond 2.0's: missing {missing}, not in ADDED_DEFAULTS {unexpected}"
         )
     return wrong
 

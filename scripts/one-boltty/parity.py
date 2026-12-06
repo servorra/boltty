@@ -138,6 +138,13 @@ ADDED_DEFAULTS = (
     "restore_save_seconds",
     "restore_programs",
     "restore_when",
+    # The text client's settings (sessions P2b, Settings > Sessions, "Attached terminals"; 2.1, decided 2026-12-06).
+    "attach_prefix",
+    "attach_detach_key",
+    "attach_split_pane",
+    "attach_status_line",
+    "attach_prefix_keys",
+    "attach_forward_clipboard",
 )
 
 # boltty-cli --help names each of these (checked by gate_one_boltty.py).
