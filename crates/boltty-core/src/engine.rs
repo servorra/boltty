@@ -6,6 +6,8 @@ pub(crate) mod handover;
 mod agent;
 #[path = "agent_session.rs"]
 mod agent_session;
+#[path = "restore_support.rs"]
+pub mod restore_support;
 #[path = "ai_help.rs"]
 mod ai_help;
 #[path = "agent_events.rs"]
@@ -664,6 +666,8 @@ impl Engine {
         Ok(())
     }
     pub fn shutdown(&self) {
+        // The restore saves each pane's last output while the panes still exist (restore_support.rs).
+        restore_support::before_stop(self);
         self.0.1.stop.store(true, Ordering::Release);
         // Every long wait looks at `stopping` when it wakes and answers at once, so the client threads the server
         // joins next all end within one look.

@@ -75,17 +75,13 @@ impl ServerLink {
     pub(super) fn lost(&self) -> bool {
         self.lost
     }
-
-    /// Whether a restart, stop or update asked in this window is under way.
-    pub(super) fn busy(&self) -> bool {
-        self.busy
-    }
 }
 
 /// How long the window waits for its server to answer again after an update.
 const UPDATE_WAIT: Duration = Duration::from_secs(20);
-/// What comes back after an update that ends the shells, by `restore_layout` (the approved sessions mockup's texts).
-const BACK_ON: &str = "Tabs, names and folders come back with new shells. Running programs and the text on screen do not.";
+/// What comes back after an update that ends the shells, by `restore_layout`: the restore after a restart's.
+const BACK_ON: &str =
+    "Tabs, names, folders and their saved output come back with new shells; only the programs you listed start again.";
 const BACK_OFF: &str = "Nothing comes back: \u{201c}Restore layout\u{201d} is off, so tabs and names are not restored either.";
 
 /// What the question asks about.
@@ -438,6 +434,11 @@ impl MainWindow {
         .detach();
     }
 
+    /// Whether the settings have Restore layout on now (on while they cannot be read, as its default).
+    fn restore_layout_on(&self) -> bool {
+        self.settings.config().is_none_or(|config| config.restore_layout)
+    }
+
     /// The warning's End shells and update: the server ends every pane and starts the installed build afresh in its
     /// own process; the window comes back on it, with the saved layout when `restore_layout` is on.
     fn end_shells_and_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -445,7 +446,8 @@ impl MainWindow {
         self.notice = Some("Updating the session server\u{2026}".to_owned());
         cx.notify();
         let (client, socket, pid) = (self.client.clone(), self.server.socket.clone(), self.server.pid);
-        let layout = self.layout_file.as_ref().map(|(file, _)| file.clone());
+        // The new build restores the saved tabs itself before it takes connections (boltty-state's `restore`).
+        let restore = self.restore_layout_on();
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_executor()
@@ -455,10 +457,7 @@ impl MainWindow {
                         .exchange(3, "update_server", &json!({"end_shells": true}))
                         .map_err(|error| error.message)?;
                     let (client, hello, _) = wait_back(&socket, pid, &image)?;
-                    let restored = match &layout {
-                        Some(file) => boltty_state::layout_store::restore(&client, file, true)?,
-                        None => false,
-                    };
+                    let restored = restore;
                     Ok::<_, String>((client, hello, restored))
                 })
                 .await;
@@ -624,7 +623,7 @@ impl MainWindow {
             AskKind::Restart => ("Restart the session server?".to_owned(), ends_text(ask.panes), Vec::new()),
             AskKind::Stop => ("Stop the session server?".to_owned(), ends_text(ask.panes), Vec::new()),
             AskKind::Update { title, rows } => {
-                let back = if self.layout_file.is_some() { BACK_ON } else { BACK_OFF };
+                let back = if self.restore_layout_on() { BACK_ON } else { BACK_OFF };
                 (title.clone(), back.to_owned(), rows.clone())
             }
         };

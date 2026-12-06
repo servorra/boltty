@@ -274,12 +274,16 @@ impl MainWindow {
                     self.store_settings(&changes, cx);
                 }
             }
-            Request::Button(ButtonAction::RemoveAgent(place)) => {
+            Request::Button(ButtonAction::Remove(list, place)) => {
                 // A field being typed in is saved first: taking a row out moves the ones under it.
                 if let Some(changes) = self.settings.finish_edit() {
                     self.store_settings(&changes, cx);
                 }
-                if let Some(changes) = self.settings.remove_agent(place) {
+                let changes = match list {
+                    crate::settings::Removes::Agent => self.settings.remove_agent(place),
+                    crate::settings::Removes::Program => self.settings.remove_program(place),
+                };
+                if let Some(changes) = changes {
                     self.store_settings(&changes, cx);
                 }
             }

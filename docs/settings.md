@@ -31,7 +31,7 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   agent UI at once; its Reset to default, shown while AI features are on, takes `post_ai` out of the file and keeps
   `ai_features_asked`; a server started with `--post-ai` keeps them off and the switch says "Restart the server
   without --post-ai to turn AI features on: run boltty-cli server restart."),
-  Restore layout, New windows open with (One pane | Two panes, `new_window_panes`, default One
+  New windows open with (One pane | Two panes, `new_window_panes`, default One
   pane; it applies to the next new window, and a restored layout keeps its own panes),
   Animations, Logo at first start (`first_start_logo`, default on: Boltty's logo above the first prompt in the
   first tab, once, the first time Boltty runs), Notify after (seconds), and the Columns and Rows of a
@@ -110,6 +110,12 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   time | Nothing (`pane_commands`; a value chosen here applies at once, while a looser value written into the file waits
   for a yes in the window) and **Session entries in a tab's menu** (`session_menu_entries`: Copy attach command and
   Detach other clients). See [sessions](terminal.md#sessions).
+  Then the group **After a restart**: **Restore layout** (`restore_layout`, moved here from General), **Saved lines
+  per pane** (`restore_scrollback_lines`, 0 to 10,000, default 2,000; 0 saves no output), **Save every**
+  (`restore_save_seconds`, 5 to 600 seconds, default 30), **Programs to start again** (`restore_programs`: one row
+  per program, its text editable, an emptied row or **Remove** takes it out, and a field under them adds one; the
+  text must match a pane's command exactly) and **Start programs and agents** When you first connect | As the server
+  starts (`restore_when`). See [restore after a restart](terminal.md#restore-after-a-restart).
 - **Editor:** the compose editor's spelling **Dictionary**, **Dictionary folder**, and **Enter after send**.
 - **Agents:** **New agent panes** Read + run | Off (`agent_pane_access`); **Notifications** (not with AI features off): **Needs you**, **Done** and **Stopped** each a menu of Card and desktop, Card, Desktop and Nothing (`notify_needs_you`, `notify_done`, `notify_stopped`), **Card stays for** seconds (`notify_card_seconds`) and **Cards in** Bottom right | Top right (`notify_corner`); the agent tools (`agents`), one row
   each with **Remove**, and **Add agent** (type the name, Tab, the command, Enter); then masking status,
@@ -118,7 +124,9 @@ view below the title bar. A thin thumb at the right of a long page shows how far
   In the gpui-ce window the Agents page shows **New agent panes** and one row per agent tool: it says whether the
   tool starts in Blocks or shows its own screen, and its field sets or clears the tool's `acp_command` (Enter saves,
   Escape puts the saved text back, an emptied field takes the command out). A tool without one names the adapter to
-  install; nothing on the page installs anything. Each tool's row has **Remove**, which takes it out of `agents`
+  install; nothing on the page installs anything. Under each tool, **Resume command** sets or clears its
+  `resume_command`: what is typed in a pane that ran the tool, after a restart ("Typed in a pane that ran it, after a
+  restart. Empty: a shell. Boltty never guesses one."). Each tool's row has **Remove**, which takes it out of `agents`
   at once. **Add agent**, under the tools, opens **Name** and **Command** in place: Enter or **Done** adds the tool at
   the end of the list, Escape adds nothing, and both fields are needed (256 bytes at most each). The list holds 32
   tools, after which Add agent is gone; to rename a tool, remove it and add it again. "Reset page to defaults" leaves

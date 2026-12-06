@@ -2473,6 +2473,7 @@ mod tests {
             name: name.into(),
             command: command.into(),
             acp_command: None,
+            resume_command: None,
         }
     }
 

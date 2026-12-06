@@ -155,12 +155,12 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     let mut rows = layout_rows(context);
     rows.extend([
         post_ai.in_group("Startup"),
-        Row::switch(
-            "restore_layout",
-            "Restore layout",
-            "Reopen the last tabs and splits when Boltty starts.",
-            config.restore_layout,
-        ),
+    ]);
+    // Restore layout lives on Sessions; the planted `restore-layout-in-general` keeps it here.
+    if context.faults.is("restore-layout-in-general") {
+        rows.push(super::sessions::restore_layout_row(config));
+    }
+    rows.extend([
         Row::segments(
             "new_window_panes",
             "New windows open with",

@@ -537,11 +537,10 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
             .map_err(|e| without_fix(format!("finding the session socket: {e}")))?,
     };
     let config = Config::load(args.config.as_deref())?;
-    // With restore_layout on, a fresh session reopens the saved tabs and splits, and the window keeps the file current.
-    let layout_file = boltty_state::layout_store::default_path().filter(|_| config.restore_layout);
+    // The session server restores its own tabs after a restart and keeps them saved; the window restores nothing.
     let client = boltty_client::session::prepare_window_configured(
         &socket,
-        layout_file.as_deref(),
+        None,
         args.config.as_deref(),
         args.overrides,
     )
@@ -698,7 +697,6 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         } else {
             config.new_window_panes
         },
-        layout_file: layout_file.map(|file| (file, socket.clone())),
         syntax: editor_pane::syntax_colors(&theme),
         tree_lines: tree_lines::Looks {
             side_tabs: config.side_tab_lines,

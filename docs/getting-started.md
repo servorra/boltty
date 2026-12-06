@@ -86,10 +86,11 @@ Ctrl+Enter does what its button says for the program the box is over. See [Compo
 ## Sessions, restoration and notifications
 
 Closing a window leaves the server and shells running; reopen to reattach.
-Explicitly closing the last terminal ends its server. Running sessions and history
-do not survive server loss or reboot. With `restore_layout` enabled, a fresh local
-server can create new shells in saved folders and restore splits/focus/sizes;
-it never reruns saved commands or restores old output. An existing workspace wins.
+Explicitly closing the last terminal ends its server. Running programs do not survive
+a reboot or a stopped server, but with Restore layout on (the default) the server brings
+back every tab and split in its folder with the last 2,000 lines of output, masked, and
+starts only the programs you listed and the agents with a resume command. See
+[restore after a restart](terminal.md#restore-after-a-restart).
 Attaching to a server on another machine is not in this version.
 
 `notify_after_seconds` defaults to 10; 0 disables notices. Completed OSC 133 blocks

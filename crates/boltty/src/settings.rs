@@ -300,6 +300,15 @@ pub struct Sheet {
     pub values: Vec<String>,
 }
 
+/// The list a row's Remove button takes its item out of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removes {
+    /// `agents`: an agent tool.
+    Agent,
+    /// `restore_programs`: a program to start again after a restart.
+    Program,
+}
+
 /// A button of a row of buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonAction {
@@ -311,8 +320,8 @@ pub enum ButtonAction {
     Cancel,
     /// Adds the tool the Add agent editor names.
     AddAgent,
-    /// Takes the agent tool at this place in `agents` out.
-    RemoveAgent(usize),
+    /// Takes the item at this place out of its list: an agent tool, or a program to start again after a restart.
+    Remove(Removes, usize),
     /// Opens the AI help model editor for the model at this place in `ai_models`, closing any other.
     EditModel(usize),
     /// Adds a model to `ai_models` and opens its editor.
@@ -362,7 +371,7 @@ pub struct Row {
     /// The field is one of the open sheet's, by place: its text is kept for Apply, not written.
     pub sheet_field: Option<usize>,
     /// An agent tool's row has a Remove button for the tool at this place in `agents`.
-    pub remove: Option<usize>,
+    pub remove: Option<(Removes, usize)>,
     /// Landmarks over the row with fields of their own (an agent tool's `agent-tool-row`): name, index, fields.
     pub landmarks: Vec<(&'static str, u32, serde_json::Map<String, Value>)>,
     /// The row shows the user's own data (an agent tool, an AI help model or choice): it has no default, so no
@@ -370,6 +379,8 @@ pub struct Row {
     pub user_data: bool,
     /// A field's least and most value: typed text outside them is not stored, and the field keeps the setting.
     pub range: Option<(u64, u64)>,
+    /// What the banner says when the field's text is not a number in `range`; None: "<label>: from A to B".
+    pub range_problem: Option<&'static str>,
     /// The field takes a secret (a model's key): its text is never shown, written or recorded; Enter hands it to
     /// the window ([`SettingsWindow::take_secret`]).
     pub secret: bool,
@@ -459,6 +470,7 @@ impl Row {
             landmarks: Vec::new(),
             user_data: false,
             range: None,
+            range_problem: None,
             secret: false,
             field_width: None,
             own_reset: None,
@@ -575,6 +587,14 @@ impl Row {
         self
     }
 
+    /// As [`Row::within`], with the banner's words for a text that is not a number from `least` to `most`.
+    #[must_use]
+    pub fn within_saying(mut self, least: u64, most: u64, problem: &'static str) -> Self {
+        self.range = Some((least, most));
+        self.range_problem = Some(problem);
+        self
+    }
+
     /// The field takes a secret, never shown, written or recorded.
     #[must_use]
     pub fn secret(mut self) -> Self {
@@ -640,7 +660,14 @@ impl Row {
     /// A Remove button for the agent tool at `place` in `agents`.
     #[must_use]
     pub fn removable(mut self, place: usize) -> Self {
-        self.remove = Some(place);
+        self.remove = Some((Removes::Agent, place));
+        self
+    }
+
+    /// A Remove button for the item at `place` of the list `list`.
+    #[must_use]
+    pub fn removes(mut self, list: Removes, place: usize) -> Self {
+        self.remove = Some((list, place));
         self
     }
 
@@ -1502,6 +1529,12 @@ impl SettingsWindow {
         }
     }
 
+    /// The settings that take the program to start again at `place` out.
+    pub fn remove_program(&self, place: usize) -> Option<Changes> {
+        let config = self.config().cloned().unwrap_or_else(Config::window_defaults);
+        pages::sessions::without_program(&config.restore_programs, place).map(|list| vec![("restore_programs", Some(list))])
+    }
+
     /// The settings that take the agent tool at `place` out.
     pub fn remove_agent(&self, place: usize) -> Option<Changes> {
         let config = self
@@ -1917,7 +1950,9 @@ impl SettingsWindow {
         {
             self.commit();
         }
-        if let Some(RowControl::Field { text, .. }) = self.rows().get(row).map(|row| &row.control) {
+        if let Some(RowControl::Field { text, .. }) =
+            self.rows().get(row).filter(|row| row.enabled).map(|row| &row.control)
+        {
             self.edit = Some(Edit {
                 row,
                 text: text.clone(),
@@ -1931,7 +1966,7 @@ impl SettingsWindow {
     fn commit(&mut self) -> Option<Changes> {
         let edit = self.edit.take()?;
         let rows = self.rows();
-        let row = rows.get(edit.row)?;
+        let row = rows.get(edit.row).filter(|row| row.enabled)?;
         let RowControl::Field { text, parse } = &row.control else {
             return None;
         };
@@ -1964,13 +1999,17 @@ impl SettingsWindow {
                         .as_u64()
                         .is_some_and(|number| (least..=most).contains(&number))
                 {
-                    self.problem = Some(format!("{}: from {least} to {most}", row.label));
+                    self.problem = Some(
+                        row.range_problem
+                            .map_or_else(|| format!("{}: from {least} to {most}", row.label), str::to_owned),
+                    );
                     return None;
                 }
                 Some(row.changes(value))
             }
             Err(why) => {
-                self.problem = Some(format!("{}: {why}", row.label));
+                self.problem =
+                    Some(row.range_problem.map_or_else(|| format!("{}: {why}", row.label), str::to_owned));
                 None
             }
         }
@@ -2679,7 +2718,7 @@ impl SettingsWindow {
                         .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
                         .text_color(paint(colors.muted_foreground, 1.0))
                         .child(group)
-                        .child(kit.record().landmark("settings-group-label", drawn.labels)),
+                        .child(kit.record().landmark_with_text("settings-group-label", drawn.labels, group.to_owned())),
                 );
                 drawn.labels += 1;
             } else if index > 0 && dividers {
@@ -2792,8 +2831,8 @@ impl SettingsWindow {
                 .on_click(move |window, cx| host(Request::ResetRow(index), window, cx));
                 kit.build(SCREEN, button, window, cx)
             });
-        // An agent tool's Remove, where a changed row has its Reset to default.
-        let remove = row.remove.map(|tool| {
+        // An agent tool's or a program's Remove, where a changed row has its Reset to default.
+        let remove = row.remove.map(|(list, item)| {
             let host = Rc::clone(host);
             let button = Control::new(
                 Kind::ButtonSmall,
@@ -2803,7 +2842,7 @@ impl SettingsWindow {
             .group(Group::horizontal(row_group(row.key)))
             .scrolls()
             .on_click(move |window, cx| {
-                host(Request::Button(ButtonAction::RemoveAgent(tool)), window, cx);
+                host(Request::Button(ButtonAction::Remove(list, item)), window, cx);
             });
             kit.build(SCREEN, button, window, cx)
         });
@@ -3010,13 +3049,21 @@ impl SettingsWindow {
                 } else {
                     row.field_width.unwrap_or(t::SETTINGS_FIELD_WIDTH)
                 };
+                // A disabled row's field (Settings > Sessions with Restore layout off) is drawn disabled and takes
+                // no edit.
+                let enabled = row.enabled;
                 let mut field = Control::new(Kind::Field, id, label)
                     .focus(focus)
                     .width(width)
                     .field_text(recorded)
                     .content(inside)
                     .scrolls()
-                    .on_click(move |window, cx| field_host(Request::Edit(index), window, cx));
+                    .enabled(enabled)
+                    .on_click(move |window, cx| {
+                        if enabled {
+                            field_host(Request::Edit(index), window, cx);
+                        }
+                    });
                 if let Some(group) = row.record_group {
                     field = field.group(Group::horizontal(group));
                 } else if !row.key.is_empty() {

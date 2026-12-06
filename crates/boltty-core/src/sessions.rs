@@ -190,6 +190,10 @@ pub(super) struct Clients {
     order: u64,
     /// Each session's handle, by a pane of it (`session_names = "title_and_handle"`).
     handles: BTreeMap<String, String>,
+    /// How many named clients have come and how many have gone since the server started, so a look a few times a
+    /// second sees a client that came and went between two looks.
+    arrived: u64,
+    left: u64,
 }
 
 impl Clients {
@@ -376,6 +380,20 @@ impl Engine {
         BASE_CONNECTIONS.max(4 * Self::terminal_limit(&s) + 64)
     }
 
+    /// How many clients (windows and attached terminals) are connected now.
+    pub fn client_count(&self) -> usize {
+        // A connection that named no client in its hello (an owner's script, a gate) is not a client.
+        self.0.0.lock().unwrap().clients.views.keys().filter(|client| client.as_str() != LEGACY).count()
+    }
+
+    /// The clients now (as [`Engine::client_count`]), and how many named clients have arrived and left so far.
+    pub fn client_comings(&self) -> (usize, u64, u64) {
+        let s = self.0.0.lock().unwrap();
+        let clients = &s.clients;
+        let now = clients.views.keys().filter(|client| client.as_str() != LEGACY).count();
+        (now, clients.arrived, clients.left)
+    }
+
     /// Owner connection `connection` serves client `client` (its id, or [`LEGACY`]) from now on.
     pub fn client_attach(&self, connection: u64, client: &str) {
         let mut s = self.0.0.lock().unwrap();
@@ -387,6 +405,9 @@ impl Engine {
             if let Some(view) = clients.views.get_mut(&old) {
                 view.connections = view.connections.saturating_sub(1);
             }
+        }
+        if client != LEGACY && !clients.views.contains_key(client) {
+            clients.arrived += 1;
         }
         clients.views.entry(client.to_owned()).or_default().connections += 1;
     }
@@ -403,6 +424,9 @@ impl Engine {
                 view.connections == 0
             });
             if ended {
+                if client != LEGACY {
+                    clients.left += 1;
+                }
                 clients.views.remove(&client);
                 for sizes in clients.panes.values_mut() {
                     sizes.grids.remove(&client);

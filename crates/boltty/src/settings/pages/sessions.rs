@@ -1,10 +1,176 @@
 //! Sessions: what a session's name may be, what lists show, the size of a pane several clients show, how many
-//! terminals may be open, and what another client may do to this window (mockups/sessions.html, Settings).
+//! terminals may be open, and what another client may do to this window (mockups/sessions.html, Settings); and what
+//! comes back after a restart (mockups/restore.html): the layout, each pane's saved output, the programs to start
+//! again and when they start.
+
+use std::rc::Rc;
 
 use boltty_core::{SessionList, SessionNames, SharedPaneSize};
-use serde_json::json;
+use boltty_state::config::{Config, RESTORE_PROGRAM_BYTES, RESTORE_PROGRAMS_MOST, RestoreWhen};
+use serde_json::{Value, json};
 
-use crate::settings::{PageContext, Row, whole_number};
+use crate::control_record::Faults;
+use crate::settings::{PageContext, Removes, Row, whole_number};
+
+/// The settings keys of the programs' rows, by place in `restore_programs`: one for each of the most it may hold.
+const PROGRAM_KEYS: [&str; 32] = [
+    "restore_programs.0",
+    "restore_programs.1",
+    "restore_programs.2",
+    "restore_programs.3",
+    "restore_programs.4",
+    "restore_programs.5",
+    "restore_programs.6",
+    "restore_programs.7",
+    "restore_programs.8",
+    "restore_programs.9",
+    "restore_programs.10",
+    "restore_programs.11",
+    "restore_programs.12",
+    "restore_programs.13",
+    "restore_programs.14",
+    "restore_programs.15",
+    "restore_programs.16",
+    "restore_programs.17",
+    "restore_programs.18",
+    "restore_programs.19",
+    "restore_programs.20",
+    "restore_programs.21",
+    "restore_programs.22",
+    "restore_programs.23",
+    "restore_programs.24",
+    "restore_programs.25",
+    "restore_programs.26",
+    "restore_programs.27",
+    "restore_programs.28",
+    "restore_programs.29",
+    "restore_programs.30",
+    "restore_programs.31",
+];
+
+/// The programs list without the one at `place`; None when there is no such program.
+pub fn without_program(programs: &[String], place: usize) -> Option<Value> {
+    (place < programs.len()).then(|| {
+        json!(programs.iter().enumerate().filter(|(at, _)| *at != place).map(|(_, p)| p.clone()).collect::<Vec<_>>())
+    })
+}
+
+/// A program's field text as an entry: trimmed, without control characters, as the config takes it.
+fn program_text(text: &str) -> Result<Value, String> {
+    if text.chars().any(char::is_control) {
+        return Err("A program cannot hold control characters.".into());
+    }
+    if text.trim().len() > RESTORE_PROGRAM_BYTES {
+        return Err(format!("A program holds at most {RESTORE_PROGRAM_BYTES} bytes."));
+    }
+    Ok(Value::String(text.trim().to_owned()))
+}
+
+/// Restore layout's switch: on Sessions, first in "After a restart" (General under a planted fault).
+pub fn restore_layout_row(config: &Config) -> Row {
+    Row::switch("restore_layout", "Restore layout", "Bring back tabs, splits, names and folders.", config.restore_layout)
+}
+
+/// The "After a restart" group (mockups/restore.html): Restore layout, the saved lines and how often, the programs
+/// to start again and when. With Restore layout off the others cannot change.
+fn restore_rows(config: &Config, faults: Faults) -> Vec<Row> {
+    let on = config.restore_layout;
+    // The planted `restore-layout-in-general` leaves Restore layout on General.
+    let in_general = faults.is("restore-layout-in-general");
+    let mut rows = Vec::new();
+    if !in_general {
+        rows.push(restore_layout_row(config));
+    }
+    rows.extend([
+        Row::field(
+            "restore_scrollback_lines",
+            "Saved lines per pane",
+            "0 to 10,000; 0 saves no output. Known secrets are masked before saving; one Boltty does not recognise is \
+             saved as printed.",
+            config.restore_scrollback_lines.to_string(),
+            whole_number,
+        )
+        .within_saying(0, 10_000, "Saved lines takes a number from 0 to 10,000."),
+        Row::field(
+            "restore_save_seconds",
+            "Save every",
+            "Seconds, 5 to 600. Also when you leave and when the server stops.",
+            config.restore_save_seconds.to_string(),
+            whole_number,
+        )
+        .within_saying(5, 600, "Save every takes a number from 5 to 600."),
+    ]);
+    let first = rows.remove(0);
+    rows.insert(0, first.in_group("After a restart"));
+    // The programs: one row each, its text editable (emptied, it goes), with Remove; then Add a program.
+    for (index, program) in config.restore_programs.iter().enumerate().take(PROGRAM_KEYS.len()) {
+        let programs = config.restore_programs.clone();
+        let mut row = Row::field(
+            PROGRAM_KEYS[index],
+            if index == 0 { "Programs to start again" } else { "" },
+            if index == 0 { "A pane running exactly one of these gets it typed at its new prompt." } else { "" },
+            program.clone(),
+            program_text,
+        );
+        row.writes = Some(Rc::new(move |value: &Value| {
+            let text = value.as_str().unwrap_or_default();
+            let list: Vec<Value> = programs
+                .iter()
+                .enumerate()
+                .filter_map(|(at, p)| if at == index { (!text.is_empty()).then(|| json!(text)) } else { Some(json!(p)) })
+                .collect();
+            vec![("restore_programs", Some(Value::Array(list)))]
+        }));
+        rows.push(row.removes(Removes::Program, index).user_data());
+    }
+    if config.restore_programs.len() < RESTORE_PROGRAMS_MOST {
+        let programs = config.restore_programs.clone();
+        let empty = programs.is_empty();
+        let mut add = Row::field(
+            "restore_programs.add",
+            if empty { "Programs to start again" } else { "Add a program" },
+            if empty {
+                "None. A restored pane starts nothing. Exactly as typed, e.g. cargo watch -x check."
+            } else {
+                "Exactly as typed, e.g. cargo watch -x check."
+            },
+            String::new(),
+            program_text,
+        );
+        add.writes = Some(Rc::new(move |value: &Value| {
+            let text = value.as_str().unwrap_or_default();
+            if text.is_empty() {
+                return Vec::new();
+            }
+            let mut list: Vec<Value> = programs.iter().map(|p| json!(p)).collect();
+            list.push(json!(text));
+            vec![("restore_programs", Some(Value::Array(list)))]
+        }));
+        rows.push(add.user_data());
+    }
+    rows.push(Row::segments(
+        "restore_when",
+        "Start programs and agents",
+        "Typed into the new shells.",
+        &[("When you first connect", json!("connect")), ("As the server starts", json!("start"))],
+        &json!(match config.restore_when {
+            RestoreWhen::Connect => "connect",
+            RestoreWhen::Start => "start",
+        }),
+    ));
+    if !on {
+        for row in rows.iter_mut().skip(usize::from(!in_general)) {
+            row.enabled = false;
+        }
+    }
+    // The planted `restore-row-not-written` shows each row's value and writes nothing.
+    if faults.is("restore-row-not-written") {
+        for row in &mut rows {
+            row.writes = Some(Rc::new(|_: &Value| Vec::new()));
+        }
+    }
+    rows
+}
 
 /// The Session names menu's choices: what each says and the value it stores.
 pub const SESSION_NAMES_CHOICES: [(&str, &str); 3] = [
@@ -108,4 +274,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             config.session_menu_entries,
         ),
     ]
+    .into_iter()
+    .chain(restore_rows(config, context.faults))
+    .collect()
 }

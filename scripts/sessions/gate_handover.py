@@ -82,7 +82,8 @@ Planted faults (BOLTTY_CONTROL_FAULT), each with the checks that must FAIL; all 
   handover-skip-mode U2          handover-drop-parser U3        handover-skip-check U4      handover-honour-path U5
   handover-state-file U6         handover-leak-fd U12           handover-token-in-env U13   handover-ignore-acp U11
   handover-setting-ignored S2 S3  handover-no-layout-hold S3 (the end-shells path)
-  layout-save-not-held S3 S3b (the one save hold, which covers the end-shells update and the stop)
+  layout-save-not-held S3b (the stop's hold; on a build without restore after a restart it fails S3 too, as the
+  end-shells update then leaves the emptied file; with restore the new build saves the restored tabs again)
 On 2.0.x (no handover): every check FAILs.
 
 Prints "PASS Xn name", "FAIL Xn name: why" or "MANUAL Xn: why" per check, then "gate-handover: PASS" (exit 0) or
@@ -122,7 +123,9 @@ UNCHANGED = "Nothing changed."
 BUSY = "An update is already running."
 # keep_shells_on_upgrade off: the approved mockup's (mockups/sessions.html) texts.
 ENDS = "This update ends 3 shells (1 with a running command)"
-BACK_ON = "Tabs, names and folders come back with new shells. Running programs and the text on screen do not."
+BACK_ON = (
+    "Tabs, names, folders and their saved output come back with new shells; only the programs you listed start again."
+)
 BACK_OFF = "Nothing comes back: “Restore layout” is off, so tabs and names are not restored either."
 CLI_ON = [
     "boltty-cli: this update ends 3 shells (1 with a running command).",

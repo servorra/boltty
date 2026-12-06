@@ -9,7 +9,8 @@ use crate::handover::{Reader, Result, Writer};
 
 impl Clients {
     pub(crate) fn save(&self, w: &mut Writer) {
-        let Clients { views: _, connections: _, panes: _, order: _, handles } = self;
+        // The counts of clients come and gone are this process's own: the restore's looks start from zero.
+        let Clients { views: _, connections: _, panes: _, order: _, handles, arrived: _, left: _ } = self;
         w.seq(handles.iter(), |w, (pane, handle)| {
             w.str(pane);
             w.str(handle);

@@ -49,6 +49,10 @@ settings plus the change. A file you may not read is treated the same way: Boltt
 <boltty version="1">
   <post_ai>false</post_ai>
   <restore_layout>true</restore_layout>
+  <restore_scrollback_lines>2000</restore_scrollback_lines>
+  <restore_save_seconds>30</restore_save_seconds>
+  <restore_programs><program>cargo watch -x check</program></restore_programs>
+  <restore_when>connect</restore_when>
   <new_window_panes>1</new_window_panes>
   <animations>true</animations>
   <notify_after_seconds>10</notify_after_seconds>
@@ -153,7 +157,11 @@ settings plus the change. A file you may not read is treated the same way: Boltt
 | `close_without_asking` | list of program names | `less`, `man`, `more`, `top`, `htop`, `btop` | Programs, as `ps -o comm` shows them (1 to 15 characters), whose end loses nothing: a pane running only these closes without a question. Settings shows them separated by spaces |
 | `change_counts` | boolean | true | Show the lines added and removed in each tab's git work tree on its side tab, and the file and line counts in the command input. The Changes tool works either way. Settings > General, "Change counts". See [Changes](terminal.md#changes) |
 | `notify_after_seconds` | integer | 10 | Nonnegative u64 seconds; 0 disables command-finished notifications. A command that runs longer gets a desktop notice and a "Finished in <pane>, exit N" line in the status line |
-| `restore_layout` | boolean | true | Save/restore local terminal layout and directories, with tab names and session handles; existing server state wins. The session server keeps the file too (within a quarter second of a change, and every 10 s), so a server restarted with no window brings its sessions back |
+| `restore_layout` | boolean | true | The session server keeps its tabs, splits, names and each pane's folder, and a server that starts with nothing open brings them back with new shells. A server that took over a running one (a restart that keeps the shells) restores nothing, since nothing was lost. Off removes the saved files. Settings > Sessions, "Restore layout". See [restore after a restart](terminal.md#restore-after-a-restart) |
+| `restore_scrollback_lines` | integer | 2000 | 0 to 10,000: the last lines of each pane's output kept for a restore, masked before they are written (at most 1 MiB a pane). 0 saves no output and removes what was saved. Settings > Sessions, "Saved lines per pane" |
+| `restore_save_seconds` | integer | 30 | 5 to 600: how often the output of panes with new output is saved. It is also saved when the last window or terminal leaves and when the server stops; the layout is saved a second after it changes. Settings > Sessions, "Save every" |
+| `restore_programs` | list of commands | empty | Up to 32 `<program>` elements, each 1 to 256 bytes without control characters. After a restart, a pane whose running command was exactly one of them gets that entry typed at its new shell's first prompt, in its own folder. Nothing that is not on the list is run. Settings > Sessions, "Programs to start again" |
+| `restore_when` | string | `connect` | `connect`: listed programs and agents' resume commands start when the first window connects after a restart (a script's connection that names no client does not count); `start`: as the server starts, with no client. Settings > Sessions, "Start programs and agents" |
 | `keep_shells_on_upgrade` | boolean | true | `boltty-cli update-server` moves the session server to the installed build and keeps its shells. Off, an update that would end shells is refused unless `--end-shells` is given, and says how many would end |
 | `new_window_panes` | integer | 1 | `1` or `2`: a new window opens with one pane, or two (one above the other); applies to the next new window, and a restored layout keeps its own panes. A bad value falls back to 1, keeps the other settings, and Settings shows the error with its line |
 | `opacity` | number | 1.0 | Finite, 0.5–1.0; window background alpha |
@@ -188,7 +196,7 @@ settings plus the change. A file you may not read is treated the same way: Boltt
 | `cursor_blink_time_ms` | integer | 1200 | 100–10000; one full on-and-off cycle, for `on` (and `system` without GNOME) |
 | `cursor_blink_timeout_s` | integer | 10 | Seconds after the last key that blinking stops, with the cursor shown |
 | `terminal_colors` | object | `{}` | `background`, `foreground`, `cursor`, `selection` (`#rrggbb`) and `ansi` (16 colours); the terminal's colours only, unset ones follow the theme; a colour scheme or `boltty-cli import-colors` writes all 20; see [the terminal](terminal.md#colour-schemes) |
-| `agents` | list | Claude Code `claude`, Codex `codex`, Pi `pi` | Up to 32 `<agent>` elements, each with a `<name>` and a `<command>`: nonempty text of at most 256 bytes; the tools the [agent picker](agent-pane.md), the input's Agent mode and `boltty-cli agent` can start. An `<agent>` may also have an `<acp_command>` (at most 4096 bytes): the command that starts the tool over the Agent Client Protocol, usually through an adapter you install; with it the tool starts in Blocks, run by the session server, and the command is split into words as a shell splits them (quotes and backslashes, nothing expanded). Boltty never installs or downloads an adapter |
+| `agents` | list | Claude Code `claude`, Codex `codex`, Pi `pi` | Up to 32 `<agent>` elements, each with a `<name>` and a `<command>`: nonempty text of at most 256 bytes; the tools the [agent picker](agent-pane.md), the input's Agent mode and `boltty-cli agent` can start. An `<agent>` may also have an `<acp_command>` (at most 4096 bytes): the command that starts the tool over the Agent Client Protocol, usually through an adapter you install; with it the tool starts in Blocks, run by the session server, and the command is split into words as a shell splits them (quotes and backslashes, nothing expanded). Boltty never installs or downloads an adapter. An `<agent>` may also have a `<resume_command>` (at most 256 bytes): typed, after a restart, in a pane that was running this tool, so it picks up where it was (for example `claude --continue`). Without one the pane comes back as a shell; Boltty never guesses a resume command. Settings > Agents, "Resume command" |
 | `agent_pane_access` | string | `read+run` | `read+run` or `off`: agent access of a pane started for an agent |
 | `notify_needs_you` | string | `card-and-desktop` | How the window tells of an agent that needs you (a permission request, a hook question): `card-and-desktop`, `card`, `desktop` or `nothing`. A card shows in the window's corner with the request's own answers, Open and Dismiss (and Restart on a stopped agent that can start again); a desktop notification goes out through `notify-send` only while the window is not focused, without actions, at most one per pane and kind every 10 seconds. With AI features off, neither shows |
 | `notify_done` | string | `card-and-desktop` | The same for an agent that is done (its turn ended, or it exited with status 0), with the values of `notify_needs_you` |
@@ -405,10 +413,12 @@ or in the normal Boltty config directory. The file is created only on Add.
 compose usable with a visible spelling error. Drafts are memory-only, at most
 256 KiB UTF-8; large sends use ordered 64 KiB input pieces around one paste.
 
-Layout metadata goes in the normal `$XDG_CONFIG_HOME/boltty/layout.json` (or HOME
-fallback), even with an explicit config file. It stores directories, sizes and
-layout/focus and split ratios, not commands, environment, output or editor drafts. Only a fresh
-local server is restored; SSH attachments do not import local layout state.
+What a restore needs is kept by the session server in `$XDG_STATE_HOME/boltty/restore/` (or
+`~/.local/state/boltty/restore/`), one folder per socket, even with an explicit config file. It
+holds the layout, names, folders, sizes and the command each pane was running, and each pane's
+saved output, masked; never the environment or editor drafts. The 2.0 window's `layout.json` is
+read once by a server on the default socket and then removed. See
+[restore after a restart](terminal.md#restore-after-a-restart).
 
 Notifications need OSC 133 command blocks and a desktop notification helper.
 A newly completed block must meet the threshold and have been unfocused at its

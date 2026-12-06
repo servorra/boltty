@@ -95,7 +95,7 @@ mod tests{
         let shown=human_recent(&events,&labels,&json!([{"connection_id":9,"tab_id":"t2","client_name":"rusty"}]),&[]);
         assert_eq!(shown[0].1.detail,"rusty");
         // The configured tool "rusty" typed into its own agent pane.
-        let tools=[boltty_state::config::AgentTool{name:"rusty".into(),command:"rusty-agent --fast".into(),acp_command:None}];
+        let tools=[boltty_state::config::AgentTool{name:"rusty".into(),command:"rusty-agent --fast".into(),acp_command:None,resume_command:None}];
         let shown=human_recent(&json!([{"kind":"command_run","tab_id":"t2","program":"rusty-agent --fast","age_ms":0}]),&labels,&json!([]),&tools);
         assert_eq!(shown[0].1.detail,"rusty");
     }

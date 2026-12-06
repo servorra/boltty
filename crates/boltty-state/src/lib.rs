@@ -23,6 +23,7 @@ pub mod files_tree;
 pub mod history_panel;
 pub mod cursor_blink;
 pub mod layout_store;
+pub mod restore;
 pub mod list_selection;
 pub mod look;
 pub mod mouse;

@@ -414,9 +414,9 @@ Blocks view (its connection cannot be carried): update between its turns. An upd
 commands run in panes: rights over a session end, an open question is dropped, and a session started by a pane
 command no longer says which pane started it. A server from before 2.1 cannot keep its
 shells; `--end-shells` then restarts it. With `keep_shells_on_upgrade` off, the command says how many shells would end
-and changes nothing unless `--end-shells` is given; tabs, names and folders come back with new shells when
-`restore_layout` is on. A crash or a reboot still ends every shell, and so do `server restart` and a restart of the
-systemd unit.
+and changes nothing unless `--end-shells` is given; with `--end-shells` the panes come back as after any restart (see
+[restore after a restart](#restore-after-a-restart)). A crash or a reboot still ends every shell, and so do `server
+restart` and a restart of the systemd unit.
 
 `boltty-cli connect HOST` reaches the session server on another machine over the system's `ssh` and prints its
 version, pid and pane count. The far side runs `boltty-server --stdio --lanes` from `~/.local/bin` or PATH, which
@@ -510,7 +510,46 @@ commands in panes do more, a line under the title bar asks first: **Keep** write
 program that can drive your desktop.
 
 The session server saves its tabs, names and folders when **Restore layout** is on, so after a restart they come back
-with new shells, also when no window was open.
+with new shells, also when no window was open. See [restore after a restart](#restore-after-a-restart).
+
+## Restore after a restart
+
+Programs cannot outlive a reboot, a crash or a server that was stopped, so the session server keeps what it can bring
+back and restores it when it starts again with nothing open. A restart that hands the running shells to a new server
+restores nothing, because nothing was lost: every program is still running.
+
+What comes back, with **Restore layout** on (Settings > Sessions, group **After a restart**):
+
+- Every tab and split, with its name, each pane in its folder with a new shell.
+- Each pane's last output, up to **Saved lines per pane** (2,000 by default, at most 1 MiB a pane), shown dimmed above
+  a line such as `── Restored after restart · saved today 14:32 ──` ("yesterday", or the date for older saves). It is
+  text in the pane, so every client that shows the pane shows it. Nothing is saved from a full-screen
+  program's screen.
+- A program on **Programs to start again**, in a pane whose running command was exactly that entry: the entry is typed
+  at the new shell's first prompt, in the pane's folder. A command that is not on the list never runs again.
+- A coding agent whose Settings row has a **Resume command** (for example `claude --continue`): the command is typed in
+  the pane that ran it. Without one the pane comes back as a shell. Boltty never guesses a resume command. An agent
+  shown in Blocks comes back as a shell showing the conversation's text; start it again yourself.
+
+Programs and agents start when you first connect after the restart, so nothing runs unseen; **Start programs and
+agents** As the server starts makes them start at once instead.
+
+A pane whose folder is gone opens in your home folder, starts nothing, and says so under the restored line:
+`~/work/old is gone: this pane opened in your home folder.` and `Not started here: cargo watch -x check`. A saved
+output that could not be read, or is larger than 1 MiB, is left out with a notice naming its pane; its tab still comes
+back. A state file that cannot be read gives the notice "The saved tabs could not be read. Boltty started fresh." If the
+server stopped during a restore, the next start brings back tabs and output and starts no program: "Tabs and output are
+back; no program was started. The server stopped while restoring last time."
+
+The files live in `$XDG_STATE_HOME/boltty/restore/` (or `~/.local/state/boltty/restore/`), one folder per socket,
+readable by you alone (the folder 0700, each file 0600). The layout is saved a second after it changes; output every
+**Save every** seconds (30 by default) for panes with new output, when the last window or terminal leaves, and when
+the server stops. A closed pane's saved output is removed at once, and so is output you clear. Turning Restore layout
+off removes every saved file; Saved lines per pane at 0 removes the saved output.
+
+Output is masked before it is written: the secrets Boltty recognises (the same rules as for agents) never reach the
+disk. A secret Boltty does not recognise is saved as it was printed, like any other text, so keep Saved lines per pane
+at 0 if your output may hold such secrets.
 
 ## Compose box
 

@@ -42,6 +42,14 @@ pub struct Config {
     pub close_without_asking: Vec<String>,
     pub notify_after_seconds: u64,
     pub restore_layout: bool,
+    /// After a restart: how many lines of each pane's output are kept (0 keeps none).
+    pub restore_scrollback_lines: usize,
+    /// How often panes with new output have it saved, in seconds.
+    pub restore_save_seconds: u64,
+    /// Programs started again after a restart in a pane that was running exactly one of them.
+    pub restore_programs: Vec<String>,
+    /// When those programs and agents start: when the first client connects, or as the server starts.
+    pub restore_when: RestoreWhen,
     /// A server update keeps the shells running (the new build takes them over); off, an update ends them unless
     /// it is asked to anyway.
     pub keep_shells_on_upgrade: bool,
@@ -146,6 +154,20 @@ pub struct TerminalColors {
     pub selection: Option<crate::themes::Color>,
     pub ansi: Option<[crate::themes::Color; 16]>,
 }
+
+/// When the programs and agents of a restore start again (`restore_when`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RestoreWhen {
+    /// When the first window or terminal connects.
+    #[default]
+    Connect,
+    /// As the server starts, with no client.
+    Start,
+}
+
+/// The most entries `restore_programs` holds, and the longest one.
+pub const RESTORE_PROGRAMS_MOST: usize = 32;
+pub const RESTORE_PROGRAM_BYTES: usize = 256;
 
 /// Cursor blinking: follow GNOME's setting, or always on or off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -345,6 +367,9 @@ pub struct AgentTool {
     pub command: String,
     /// With it set, the tool starts in Blocks: the session server runs this command as the pane's ACP agent.
     pub acp_command: Option<String>,
+    /// Typed in a pane that ran this agent, in its folder, after a restart (`claude --continue`); without it the pane
+    /// comes back as a shell. Boltty never guesses one.
+    pub resume_command: Option<String>,
 }
 
 impl AgentTool {
@@ -413,7 +438,7 @@ fn acp_commands_split_into_words() {
 pub fn default_agents() -> Vec<AgentTool> {
     [("Claude Code", "claude"), ("Codex", "codex"), ("Pi", "pi")]
         .into_iter()
-        .map(|(name, command)| AgentTool { name: name.into(), command: command.into(), acp_command: None })
+        .map(|(name, command)| AgentTool { name: name.into(), command: command.into(), acp_command: None, resume_command: None })
         .collect()
 }
 
@@ -447,6 +472,10 @@ impl Default for Config {
             close_without_asking: CLOSE_WITHOUT_ASKING.iter().map(|name| (*name).to_owned()).collect(),
             notify_after_seconds: 10,
             restore_layout: true,
+            restore_scrollback_lines: 2_000,
+            restore_save_seconds: 30,
+            restore_programs: Vec::new(),
+            restore_when: RestoreWhen::Connect,
             keep_shells_on_upgrade: true,
             opacity: 0.94,
             animations: true,
@@ -820,6 +849,35 @@ impl Config {
                 "ask_before_closing" => {
                     config.ask_before_closing = value.as_bool().ok_or("ask_before_closing must be a boolean")?;
                 }
+                "restore_scrollback_lines" => {
+                    config.restore_scrollback_lines = value.as_u64().filter(|n| *n <= 10_000).and_then(|n| usize::try_from(n).ok())
+                        .ok_or("restore_scrollback_lines takes a number from 0 to 10,000 (0 saves no output)")?;
+                }
+                "restore_save_seconds" => {
+                    config.restore_save_seconds = value.as_u64().filter(|n| (5..=600).contains(n))
+                        .ok_or("restore_save_seconds takes a number of seconds from 5 to 600")?;
+                }
+                "restore_programs" => {
+                    let list = value.as_array().ok_or("restore_programs must be a list of commands, such as [\"cargo watch -x check\"]")?;
+                    if list.len() > RESTORE_PROGRAMS_MOST {
+                        return Err(format!("restore_programs holds at most {RESTORE_PROGRAMS_MOST} commands"));
+                    }
+                    let mut programs = Vec::new();
+                    for item in list {
+                        let program = item.as_str().map(str::trim)
+                            .filter(|p| !p.is_empty() && p.len() <= RESTORE_PROGRAM_BYTES && !p.chars().any(char::is_control))
+                            .ok_or(format!("restore_programs: each entry is a command of 1 to {RESTORE_PROGRAM_BYTES} bytes without control characters"))?;
+                        programs.push(program.to_owned());
+                    }
+                    config.restore_programs = programs;
+                }
+                "restore_when" => {
+                    config.restore_when = match value.as_str() {
+                        Some("connect") => RestoreWhen::Connect,
+                        Some("start") => RestoreWhen::Start,
+                        _ => return Err("restore_when must be \"connect\" (when you first connect) or \"start\" (as the server starts)".into()),
+                    };
+                }
                 "close_without_asking" => {
                     let list = value.as_array().ok_or("close_without_asking must be a list of program names")?;
                     let mut names = Vec::new();
@@ -1020,17 +1078,18 @@ impl Config {
                         .ok_or("history_output_kib must be an integer between 1 and 65536")? as u32;
                 }
                 "agents" => {
-                    let list = value.as_array().ok_or("agents must be a list of {\"name\", \"command\", \"acp_command\"} objects")?;
+                    let list = value.as_array().ok_or("agents must be a list of {\"name\", \"command\", \"acp_command\", \"resume_command\"} objects")?;
                     if list.len() > 32 { return Err("agents holds at most 32 tools".into()); }
                     let mut agents = Vec::new();
                     for item in list {
                         let entry = item.as_object().filter(|o| o.contains_key("name") && o.contains_key("command")
-                                && o.keys().all(|k| matches!(k.as_str(), "name" | "command" | "acp_command")))
-                            .ok_or("each agents entry must have \"name\" and \"command\", and may have \"acp_command\" (the command that starts it over the Agent Client Protocol)")?;
+                                && o.keys().all(|k| matches!(k.as_str(), "name" | "command" | "acp_command" | "resume_command")))
+                            .ok_or("each agents entry must have \"name\" and \"command\", and may have \"acp_command\" (the command that starts it over the Agent Client Protocol) and \"resume_command\" (the command that resumes it after a restart)")?;
                         let text = |field: &str, most: usize| entry[field].as_str().map(str::trim).filter(|t| !t.is_empty() && t.len() <= most && !t.chars().any(char::is_control))
                             .map(str::to_owned).ok_or_else(|| format!("agents {field} must be a nonempty string of at most {most} bytes without controls"));
                         let acp_command = entry.contains_key("acp_command").then(|| text("acp_command", 4096)).transpose()?;
-                        agents.push(AgentTool { name: text("name", 256)?, command: text("command", 256)?, acp_command });
+                        let resume_command = entry.contains_key("resume_command").then(|| text("resume_command", 256)).transpose()?;
+                        agents.push(AgentTool { name: text("name", 256)?, command: text("command", 256)?, acp_command, resume_command });
                     }
                     config.agents = agents;
                 }
@@ -1351,6 +1410,10 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("detached_window", Text("cover"), Choices(&["cover", "never"])),
         setting("session_menu_entries", Bool(true), Free),
         setting("pane_commands", Text("verbs_and_ask"), Choices(&["verbs_and_ask", "verbs", "ask_every_time", "off"])),
+        setting("restore_scrollback_lines", Whole(2_000), Range::Whole(0, 10_000)),
+        setting("restore_save_seconds", Whole(30), Range::Whole(5, 600)),
+        setting("restore_programs", List(&[]), Free),
+        setting("restore_when", Text("connect"), Choices(&["connect", "start"])),
         // Editor
         setting("compose_spell_check", Bool(true), Free),
         setting("compose_dictionary", Text("en_US"), Free),

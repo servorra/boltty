@@ -41,6 +41,15 @@
   (Don't allow first, no answer in 60 s is no). A program that leaves its pane loses those rights. The setting
   pane_commands (Commands typed in a pane, on Settings > Sessions) sets how much is allowed, and a looser value
   written into the settings file waits for a yes in the window.
+- Restore after a restart. Processes cannot outlive a reboot, so the session server keeps what it can bring back: every
+  tab and split in its folder, with its name, and the last 2,000 lines of each pane's output, masked before they are
+  written. After a reboot or a crash the panes come back with new shells, their saved output dimmed above a line
+  "Restored after restart · saved today 14:32". Programs you list in Settings > Sessions, "Programs to start again",
+  are typed again in a pane that was running exactly one of them, and an agent whose Settings row has a "Resume
+  command" gets that command typed; nothing else is ever run. They start when you first connect (or, a setting, as the
+  server starts). A pane whose folder is gone opens in your home folder, starts nothing, and says why. An agent shown
+  in Blocks comes back as a shell with the conversation's text. New keys: `restore_scrollback_lines`,
+  `restore_save_seconds`, `restore_programs`, `restore_when` and `resume_command` in each `agents` entry.
 - `boltty-cli update-server` moves a running session server to the build installed now without ending anything: the
   server replaces itself in its own process, so its shells, the programs in them, their screens and history stay, and
   windows reconnect by themselves. The new build checks first that it can read the old one's state and refuses the
@@ -55,6 +64,9 @@
 
 ### Changed
 
+- Restore layout moved from Settings > General to the new "After a restart" group on Settings > Sessions. The session
+  server alone keeps the layout now, in Boltty's state folder; the window's old `layout.json` is read once, by the
+  server on the default socket, and then removed.
 - `boltty-cli` and `boltty-server` need no graphics libraries, so a machine without a desktop can install them alone.
 - A window starts the `boltty-server` installed beside it.
 - The Arch packages ship a systemd user unit, `boltty-server.service`, switched off, and a man page for each program.

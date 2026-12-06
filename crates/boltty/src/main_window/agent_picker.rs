@@ -251,6 +251,7 @@ impl MainWindow {
                 name: choice.name.clone(),
                 command: choice.command.clone(),
                 acp_command: None,
+                resume_command: None,
             });
         let new_tab = self.agent_tools.picker.new_tab();
         self.close_popover(window, cx);

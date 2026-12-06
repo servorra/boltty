@@ -13,7 +13,7 @@ use std::{
 
 use boltty_client::{faults::Faults, programs};
 use boltty_core::{Engine, platform};
-use boltty_state::{config, layout_store::Owner, settings};
+use boltty_state::{config, restore, settings};
 
 /// Runs the session server on `socket` as the program does for `--server`: the planted faults of a gate build, then
 /// what the panes' programs are told (BOLTTY_SOCKET, the program that draws the logo), then the server itself.
@@ -138,31 +138,33 @@ fn run_server_with(
         Box::new(move |message| notices.notice(&message))));
     let current = |settings: &Option<settings::Settings>| settings.as_ref().map_or(&config, |s| s.config()).clone();
     engine.0.configure_sessions(current(&settings).sessions);
-    // A server keeps its own layout, so its sessions come back after a restart also when no window saved them; a
-    // window that starts it then finds the tabs already there and restores nothing again.
-    let layout_file = boltty_state::layout_store::default_path().filter(|_| current(&settings).restore_layout);
-    let restore_file = layout_file.clone();
+    // The server keeps what a restart can bring back, and brings it back when it starts with nothing open
+    // (boltty-state's `restore`): also with no window, for a server started by its unit or reached over ssh.
+    let keeper = restore::Restore::new(engine.0.clone(), socket, restore::Settings::of(&current(&settings))).map(Arc::new);
+    // Its last save runs as the server stops (SIGTERM at logout and shutdown too), while the panes still exist.
+    if let Some(keeper) = keeper.clone() {
+        boltty_core::restore_support::on_stop(Box::new(move |_| keeper.save_now(false)));
+    }
     // Only the planted fault `handover-no-layout-hold` saves through this, once the shells of an update ended: it
     // writes what an unheld save writes after the end-shells path has closed every pane, a layout without tabs.
-    let fault_file = layout_file.clone();
+    let fault_keeper = keeper.clone();
     boltty_core::handover::update::set_layout_saver(move |_| {
-        if let Some(path) = &fault_file {
-            let _ = std::fs::write(path, br#"{"version":1,"active":0,"groups":[],"terminals":{}}"#);
+        if let Some(keeper) = &fault_keeper {
+            keeper.save_emptied_layout();
         }
     });
-    let save_file = layout_file.clone();
-    // Nothing is saved before the saved layout has been read back, so an empty start never overwrites it.
-    let restored = Arc::new(AtomicBool::new(false));
-    let monitor_restored = restored.clone();
+    let monitor_keeper = keeper.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let monitor_stop = stop.clone();
     let monitor_engine = engine.0.clone();
     let monitor = thread::spawn(move || {
-        let mut saved = (None, std::time::Instant::now());
         while !monitor_stop.load(std::sync::atomic::Ordering::Acquire) {
             if let Some(settings) = &mut settings {
                 match settings.reload() {
                     Ok(true) => {
+                        if let Some(keeper) = &monitor_keeper {
+                            keeper.configure(restore::Settings::of(settings.config()));
+                        }
                         monitor_engine.configure_sessions(settings.config().sessions);
                         monitor_engine.set_post_ai(settings.config().post_ai);
                         boltty_core::handover::update::set_keep_shells(settings.config().keep_shells_on_upgrade);
@@ -173,48 +175,38 @@ fn run_server_with(
                     _ => (),
                 }
             }
-            // The layout is saved when the workspace changed, and every 10 s for folders the shells moved to.
-            let restore = settings.as_ref().is_none_or(|s| s.config().restore_layout);
-            let ready = monitor_restored.load(std::sync::atomic::Ordering::Acquire);
-            // Held while an update ends the shells and while the server stops: the workspace empties then without the
-            // user closing anything, and the file must keep the tabs to bring back.
-            let held = monitor_engine.layout_saves_held();
-            if let Some(path) = layout_file.as_ref().filter(|_| restore && ready && !held) {
-                let revision = Owner::workspace_get(&monitor_engine).ok().map(|w| w.revision);
-                if revision.is_some()
-                    && (revision != saved.0 || saved.1.elapsed() >= Duration::from_secs(10))
-                    && boltty_state::layout_store::save(&monitor_engine, path).is_ok()
-                {
-                    saved = (revision, std::time::Instant::now());
-                }
+            // What a restart brings back is kept up to date (held while an update ends the shells and while the
+            // server stops, when the workspace empties without the user closing anything).
+            if let Some(keeper) = &monitor_keeper {
+                keeper.tick();
             }
             thread::park_timeout(Duration::from_millis(250));
         }
     });
-    let restore_done = restored.clone();
-    let restore = move |engine: &Engine| {
-        if let Some(path) = &restore_file
-            && let Err(error) = boltty_state::layout_store::restore(engine, path, true)
-        {
-            eprintln!("boltty: {error}");
+    // A server that took over a running one keeps its panes, and the restore reads none of this; it runs either way,
+    // so its files are swept and kept from here on.
+    let restore_keeper = keeper.clone();
+    let restore = move |_: &Engine| {
+        if let Some(keeper) = &restore_keeper {
+            keeper.restore_at_start();
         }
-        restored.store(true, std::sync::atomic::Ordering::Release);
     };
     let served = match taken_listener {
-        // A server that took over from an earlier build keeps its tabs: nothing is restored, and its layout saves go on.
         Some(fd) => {
-            restore_done.store(true, std::sync::atomic::Ordering::Release);
+            if let Some(keeper) = &keeper {
+                keeper.restore_at_start();
+            }
             platform::LocalListener::take_over(fd, socket)
                 .and_then(|listener| boltty_api::serve_owned_taken(engine.0.clone(), listener, stop.clone(), token))
         }
         None => boltty_api::serve_owned_prepared(engine.0.clone(), socket, stop.clone(), token, &lock, restore),
     };
     let result = served.map_err(|e| format!("session server failed: {e}"));
-    // The planted fault `layout-save-not-held` saves once more after the shells have ended.
+    // The planted fault `layout-save-not-held` saves once more after the shells have ended: a layout without tabs.
     if boltty_core::faults::layout_save_not_held()
-        && let Some(path) = &save_file
+        && let Some(keeper) = &keeper
     {
-        let _ = boltty_state::layout_store::save(&engine.0, path);
+        keeper.save_emptied_layout();
     }
     stop.store(true, std::sync::atomic::Ordering::Release);
     monitor.thread().unpark();

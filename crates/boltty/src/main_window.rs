@@ -240,8 +240,6 @@ pub struct WindowSetup {
     /// Panes the window's first tab opens with: 2 splits it down once the window has drawn (a new window, the
     /// config's `new_window_panes`); 1 leaves the tab as it is.
     pub opens_with: u8,
-    /// With restore_layout on: the saved layout's file and the session socket, whose startup lock guards each save.
-    pub layout_file: Option<(PathBuf, PathBuf)>,
     /// The editor panes' token colours, from the interface theme.
     pub syntax: crate::editor_pane::SyntaxColors,
     /// The side tabs' and the Files tree's hierarchy lines: their styles and the theme's colours.
@@ -346,7 +344,6 @@ pub struct MainWindow {
     /// Carries out the clipboard bridge's requests on the window's thread, where gpui's clipboard lives.
     _clipboard_requests: Task<()>,
     exec_tab: Option<String>,
-    layout_file: Option<(PathBuf, PathBuf)>,
     workspace: Workspace,
     panes: HashMap<String, (Entity<TerminalPane>, Subscription)>,
     status: Status,
@@ -677,7 +674,6 @@ impl MainWindow {
             clipboard,
             _clipboard_requests: clipboard_requests,
             exec_tab: setup.exec_tab,
-            layout_file: setup.layout_file,
             workspace: Workspace {
                 revision: 0,
                 groups: Vec::new(),
@@ -1108,9 +1104,6 @@ impl MainWindow {
             self.notice = Some(message);
         }
         self.rehome_editors();
-        if let Err(message) = self.save_layout() {
-            self.notice = Some(message);
-        }
         if self.workspace.groups.is_empty() && self.notice.is_none() {
             cx.quit();
             return false;
@@ -1233,23 +1226,6 @@ impl MainWindow {
             .map(|pane| pane.0.read(cx).size_sent())
             .filter(|&(rows, cols)| rows > 0 && cols > 0)
             .unwrap_or((24, 80))
-    }
-
-    /// With restore_layout on, keeps the saved layout up to date with the workspace (its tabs, splits and each
-    /// pane's folder), as today's window does after every change, so the next fresh session opens it again.
-    fn save_layout(&self) -> Result<(), String> {
-        let Some((file, socket)) = &self.layout_file else {
-            return Ok(());
-        };
-        // While a restart, stop or update runs, the panes end or move and the workspace passes through states that
-        // are not the user's: the saved layout keeps the last real one, which an update that ends the shells restores.
-        if self.server.busy() {
-            return Ok(());
-        }
-        let _guard = boltty_core::platform::StartupLock::acquire(socket)
-            .map_err(|e| format!("locking the session to save the layout: {e}"))?;
-        boltty_state::layout_store::save(&self.client, file)
-            .map_err(|e| format!("saving the layout to {}: {e}", file.display()))
     }
 
     /// Writes the workspace to the server, which answers with its new revision.

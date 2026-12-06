@@ -4,6 +4,7 @@
   "General",
   "Appearance",
   "Terminal",
+  "Sessions",
   "Editor",
   "Agents",
   "History",
@@ -59,9 +60,9 @@
    "options": null
   },
   {
-   "page": "General",
+   "page": "Sessions",
    "label": "Restore layout",
-   "description": "Reopen the last tabs and splits when Boltty starts.",
+   "description": "Bring back tabs, splits, names and folders.",
    "key": "restore_layout",
    "control": "switch",
    "initial": true,
