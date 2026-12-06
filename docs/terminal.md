@@ -1,50 +1,24 @@
 # The terminal
 
-The panes aim to feel like Ptyxis (VTE): the same cell sizes, keys, colours and cursor.
+Each pane is a terminal. Commands the shell marks are drawn as blocks. The session server keeps those shells running after you close the window.
 
-## Fonts and line height
+## Fonts and ligatures
 
-`font_family` names the bundled Geist Mono, JetBrains Mono or DejaVu Sans Mono, or any installed
-monospace family; Settings > Terminal lists them. Cells are sized from the font the way VTE does:
-the width is the widest ASCII character's advance rounded up, the height the font's ascent and
-descent each rounded up, and each is then multiplied by `cell_width_scale` / `cell_height_scale`
-(1.0–2.0, Settings' **Line height**) and truncated. IBM Plex Mono 11 pt with a line height of
-1.25 gives 9 × 26 px cells, as in Ptyxis. The default is Geist Mono 11 pt (14.67 px) with a line
-height of 1.25: 9 × 25 px cells. Bold text (SGR 1) uses the font's bold face in the same
-colour; faint text (SGR 2) is drawn two thirds of the way from the background to its colour.
+The terminal font is JetBrains Mono at 16 px, with a line height of 1.2, when the settings file names none. The interface font is Inter. Settings > Appearance > **Terminal font**, **Font size**, **Line height** and **Cell width** change them. Font size is 8 to 32 px. Line height and cell width are 1 to 2.
 
-On a scaled display (HiDPI, including fractional scales such as 1.25) the cell is worked out at
-scale 1 and multiplied by the scale, rounded to whole pixels, so a pane shows the same columns
-and rows at every scale; the glyphs themselves are drawn at the full physical size, never
-enlarged from a smaller bitmap.
+**Ligatures** is off by default (`font_ligatures`). On, a font that has them draws pairs such as `->` and `!=` as one glyph (`liga` and `calt`). Each character still keeps its own cell, and the cursor covers one cell. The editor does not draw ligatures.
 
-## Window sizes
+These families are bundled, and they appear in the font menu whether or not the system lists them: Geist Mono, JetBrains Mono, Fira Code, Cascadia Code, Monaspace Neon, Maple Mono, IBM Plex Mono and Iosevka. Symbols Nerd Font Mono is the first fallback, for icons. You can also type any installed monospace family.
 
-The window follows Ptyxis's look at these sizes (logical pixels, each multiplied by the display
-scale): a 46 px title bar with no line under it; tabs 34 px tall with corners of 9 px, 6 px apart,
-the active one filled with the text colour at 8 % and a hovered one at 5 %, with an 8 px close
-mark on the active or hovered tab; header buttons 34 × 34 px with a radius of 8 and a fill on
-hover; a 34 px search field; chips, the Shell | Agent switch and the tools panel's Files, Recent
-and Agents 32 px tall; menu rows 32 px apart; labels 14 px. Each pane has 14 px of padding on
-every side, and panes stand 8 px apart, with the window's colour between them and between the
-tools panel and the panes.
+A `font_family` that names no installed or bundled family is replaced by JetBrains Mono. The notice says so and tells you to install that font or pick another in Settings > Appearance. With no `font_family` at all, the terminal uses the bundled JetBrains Mono.
 
-## Scrollbar
+## The cursor
 
-Turning the wheel over a pane with scrollback shows an overlay scrollbar at its right edge, 8 px
-wide and 7 px from the edge with round ends, in the text colour at 15 % over the background. It
-stays for a second after the last turn of the wheel and then fades out (or goes at once with
-`animations` off). The pointer within 24 px of the pane's right edge also shows it, for as long as
-the pointer stays there; when the pointer leaves, it stays a second and fades the same way.
-Nothing is redrawn while it stays or once it has gone.
+The cursor follows the program (`DECSCUSR`). A block is the usual shape. An underline and a vertical bar are the other two. The bar and the underline are 1.5 logical pixels thick, and at least one device pixel. While the window is not focused, a block cursor is drawn hollow.
 
-## Cursor
+There is no cursor-shape setting. Blink is separate: Settings > Terminal > **Cursor blink** is **System**, **On** or **Off** (`cursor_blink`, default `system`). **On** uses **Blink cycle** (`cursor_blink_time_ms`, default 1200) and **Stop blinking after** (`cursor_blink_timeout_s`, default 10). The cursor shows for half the cycle and hides for half, only while the window has focus. Each key restarts it. After the timeout it stays shown.
 
-A block in the cursor colour. With `cursor_blink` `system` (the default) it follows GNOME's
-cursor-blink settings; `on` uses `cursor_blink_time_ms` and `cursor_blink_timeout_s`. As in VTE,
-the cursor is shown for half the blink time and hidden for half, only while the window has focus;
-each key press restarts it, and it stops, shown, once the timeout has passed since the last key.
-Nothing is redrawn once it stops, or with `cursor_blink` `off`.
+The cursor colour is the terminal's cursor colour, or the text colour when that is unset. See [Themes](themes.md#terminal-colour-schemes).
 
 ## Colours
 
@@ -69,7 +43,7 @@ move a highlight and show it in the terminal behind Settings, and in the small s
 the list (its text in six of the ANSI colours, a selection, the cursor and all 16 colours), without saving; **Enter** or a click keeps
 it, writing all 20 of its colours to `terminal_colors`; **Escape** puts the saved colours back. Where
 each scheme's colours come from, with its licence, is in
-[assets/terminal-schemes/SOURCES.md](../assets/terminal-schemes/SOURCES.md).
+[assets/terminal-schemes/SOURCES.md](https://github.com/servorra/boltty/blob/main/assets/terminal-schemes/SOURCES.md).
 
 ### Importing another terminal's colours
 
@@ -137,6 +111,10 @@ Pasting follows VTE: control characters become visible symbols (U+2400 and up) i
 running, line feeds become carriage returns, and the text is wrapped in `ESC [200~` …
 `ESC [201~` when the program turned on bracketed paste.
 
+A right-click over an `http` or `https` address offers **Open link** and **Copy link**. **Open link** starts `xdg-open` with that address. Any other address is refused. The menu shows `Ctrl+click` beside **Open link**.
+
+`Ctrl+click` a `path:line` opens that file in the editor. See [the editor](editor.md#opening-a-file).
+
 A right-click opens the pane's menu: copy and paste, links, the command under the pointer, find,
 splits, the agent, agent access, reset and close (see [shortcuts](shortcuts.md#mouse-in-a-terminal-pane)).
 While a program has the mouse, the pane's top bar says so ("mc · has the mouse"): a plain
@@ -165,8 +143,7 @@ rows, as VTE does. Ctrl+wheel zooms.
 With `command_input` `editor` (the default) each terminal pane has an input at its bottom, under a
 hairline: chips for the pane's folder, its git branch, the shell and agent access (a switch; a click
 toggles it), then the line you write, with a Shell | Agent switch at the right. In a narrow pane the shell chip
-goes first, then the branch is cut at its end and goes, then the folder is cut from its start. Boltty itself
-makes no AI calls.
+goes first, then the branch is cut at its end and goes, then the folder is cut from its start.
 
 Agent puts the input in Agent mode: it takes a task for an agent instead of a command, and a chip at the left of
 the switch names the agent tool it starts (the first in the config's `agents`; a click on the chip takes the next).
@@ -205,7 +182,7 @@ atuin, a `bind -x`, a fish `bind`), or the shell does not say, the typed line is
 until the next prompt. Text of several lines cannot be handed over, so for it the panel opens. Over a running
 program, python or psql included, Ctrl+R goes to the program with the typed line.
 
-Ask (Ctrl+Shift+K, or the switch's third segment) makes the input a question for a model of your own, set up in
+Ask (Ctrl+Shift+K, or the switch's third choice) makes the input a question for a model of your own, set up in
 Settings > AI help ([config](config.md#ai-help)); a chip at the left of the switch names the model that answers
 (a click takes the next one). Enter asks, and "Working out a command" shows until the answer comes; Esc stops it and
 leaves the question to edit. The answer comes back as one command, put into the input in Shell mode with the model's
@@ -389,8 +366,12 @@ and "Close without asking" (`close_without_asking`, the list above), each with R
 ## The session server
 
 The session server holds every shell and agent; windows are its clients, so closing a window keeps them running. A
-server keeps running the program it was started from, also after an upgrade, until it restarts, which ends its shells
-and agents.
+server keeps running the program it was started from, also after an upgrade, until you update it (which keeps its
+shells, see `update-server` below) or restart it (which ends them).
+
+A window starts a server when nothing is listening: the user unit if it is enabled and the socket is the default one,
+else `boltty-server --server --socket PATH` in a session of its own. The default socket is
+`$XDG_RUNTIME_DIR/boltty/server.sock`, or `/run/user/<uid>/boltty/server.sock` when `XDG_RUNTIME_DIR` is unset.
 
 From a terminal:
 
@@ -401,6 +382,23 @@ boltty-cli server restart [--socket PATH]   stops it and starts a new one from t
 boltty-cli update-server [--end-shells] [--socket PATH]
                                             moves it to the installed build and keeps its shells
 ```
+
+`stop` ends every pane at once and waits until the server is gone, at most 5 seconds. It prints `Session server
+stopped.`, or `No session server is running.` and succeeds when none runs. A server that runs as the user unit is
+stopped with `systemctl --user stop` and restarted with `systemctl --user restart`; any other server is stopped and a
+new one started. `restart` opens no tab and prints `Session server restarted (version ...).` `status` prints `Session
+server version ..., pid ..., N panes.`, or `No session server is running.` and exits 3.
+
+Stop session server and Restart session server in the palette and the app menu ask first while a server is connected:
+`Stop the session server?` or `Restart the session server?`, then `This ends 1 shell or agent.` or `This ends N shells
+and agents.` **Keep it** holds the keyboard, so Enter and Escape keep. **Stop server** or **Restart server** goes
+ahead. Stop leaves the window without a server (its editor tabs stay); restart moves it onto the new server. If the
+server stops while a window is open, the window says `The session server stopped, and its shells and agents have
+ended. Restart session server in the command palette starts a new one.` and looks for the next server at the same
+socket every half a second, without starting one until you ask.
+
+After you close the last pane yourself, the server exits about a fifth of a second later. Closing the window does not
+count, and a window that loses its connection does not end the server either.
 
 Every `boltty-cli` command, and `boltty-server` and `boltty`, prints its usage on standard output and exits 0 for
 `--help` or `-h`, also for `server stop --help` and the other words after a command.
@@ -712,22 +710,10 @@ files.
 
 ## Command blocks
 
-With `block_style` `quiet` (the default), commands that the shell marks with OSC 133 are drawn
-as quiet blocks. With the command input on (`command_input` `editor`), the blocks breathe: each
-has its own meta row above the bold command, with the folder and start time (HH:MM) on the left
-and "exit N" (in the error colour, when the command failed) and the duration on the right; there
-are 9 px of space above the meta row and 11 px under the block before it, with a 1 px hairline in
-that space (red after a failure, none above the first block). The space is drawing only: the
-program's screen and its rows do not change, and clicks, selection, links, the right-click menu
-and mouse reports land on the cell under the pointer. The newest row stays in view; at the top of
-the history the wheel shows the rows the space pushed above the pane. A full-screen program (the
-alternate screen) and output without OSC 133 draw the plain grid. In `classic` mode a 1 px
-hairline sits above each command row (none above the first row; red, with "exit N" in the error
-colour, when the command failed), the command row is bold, and the folder, start time and duration
-are right-aligned on the command row. Hovering a block
-shows one floating bar over the meta text: **Copy output**, **Copy command**, **Run again**, **Ask agent** and
-**Ask about this** (neither with AI features off), and **⋯** (the right-click menu). When a block's command row has scrolled off the
-top while its output still shows, a sticky line at the top of the pane names the command; while
-it runs it counts "running N s", redrawing once a second and no more. A running block whose
-command row is on screen counts the same way in its meta text. `block_style` `cards`
-keeps the older card around each command.
+With `block_style` `quiet` (the default), a command the shell marks with OSC 133 is a quiet block: a meta row above the command, then the output. The meta row shows the folder and the start time, and on the right the duration and `exit N` when the command failed. `cards` keeps a card around each command.
+
+Hovering a quiet block shows a bar: **Copy output**, **Copy command**, **Run again**, **Ask agent**, **Ask about this**, and **⋯**. **Ask agent** and **Ask about this** are left out with AI features off. `Ctrl+Shift+F6` gives the keyboard to the newest block's actions. Cards show **Copy**, **Rerun** and **Ask agent**, and **Ask about this** as well whenever AI features are on.
+
+**Copy output** and **Copy command** put the session server's copy on the clipboard, with secrets masked. **Run again** types the command and Enter into the pane. **Ask agent** hands the block to agents. **Ask about this** opens the help panel with that block attached. **⋯** opens the pane's menu.
+
+<!-- sources: crates/boltty/src/main.rs (with_window_defaults, usable_text, window usage), crates/boltty/src/tokens.rs (TERMINAL_FONT_*, SETTINGS_POLL_MS), crates/boltty/src/fonts.rs, crates/boltty/src/font_fallback.rs, crates/boltty/src/grid_element.rs (cursor_shape, ligatures), crates/boltty-core/src/lib.rs (CURSOR_BAR, CURSOR_UNDERLINE), crates/boltty/src/pane/actions.rs, crates/boltty/src/pane.rs, crates/boltty-core/src/platform/desktop.rs (valid_http_url, xdg-open), crates/boltty/src/main_window/history_panel.rs, crates/boltty-state/src/history_panel.rs, crates/boltty/src/main_window/close_guard.rs, crates/boltty/src/main_window/close_question.rs, crates/boltty-state/src/config.rs (ask_before_closing, CLOSE_WITHOUT_ASKING, history_ctrl_r, cursor_blink, font_ligatures, restore_layout), crates/boltty-state/src/restore.rs, crates/boltty/src/settings/pages/sessions.rs, crates/boltty-state/src/compose_box.rs, crates/boltty-client/src/session.rs (server_build_notice, prepare_window_configured), crates/boltty-client/src/lifecycle.rs (stop, status, STOP_WAIT), crates/boltty-client/src/programs.rs, crates/boltty-cli/src/main.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-server/src/main.rs, packaging/linux/boltty-server.service, packaging/linux/boltty-server.1, crates/boltty/src/main_window/server_control.rs, crates/boltty/src/main_window/app_menu.rs, crates/boltty-api/src/lib.rs (idle exit), crates/boltty-core/src/platform/linux.rs (default_socket, spawn_server_configured), crates/boltty-core/src/engine.rs (idle_exit_ready, finish_history), crates/boltty/src/settings/pages/terminal.rs, crates/boltty/src/settings/pages/appearance.rs, crates/boltty-cli/src/attach.rs, crates/boltty-cli/src/attach/keys.rs, crates/boltty-cli/src/connect.rs, crates/boltty-cli/src/sessions.rs, crates/boltty-cli/src/update_command.rs, crates/boltty/src/main_window/remote_link.rs, crates/boltty/src/main_window/host_picker.rs, crates/boltty/src/main_window/sessions.rs, crates/boltty-state/src/attach.rs -->

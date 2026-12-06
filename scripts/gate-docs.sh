@@ -111,7 +111,7 @@ def window_keys(side_source, tree_source):
     return labels
 
 fault = os.environ.get('BOLTTY_GATE_FAULT','')
-require(fault in ('','docs','keys','window-keys'), 'unknown documentation fault')
+require(fault in ('','docs','keys','window-keys','docs-key'), 'unknown documentation fault')
 # Config::from_json reads through read_json, which matches most keys itself and hands the AI help and editor keys
 # to their own modules. A group the gate does not follow must fail it, or that group's keys would go unchecked.
 config = read('crates/boltty-state/src/config.rs')
@@ -152,12 +152,71 @@ if fault == 'window-keys':
     require('keystroke.key != "l"' in files_tree, 'the window-keys fault found nothing to change')
     files_tree = files_tree.replace('keystroke.key != "l"', 'keystroke.key != "k"')
 shortcuts.update(window_keys(side_tabs, files_tree))
+# The history panel's key is the command input's own, read from its guard; a guard written another way fails the gate.
+history = function(read('crates/boltty/src/pane/command.rs'), 'history_panel_key')
+guard = re.findall(r"chord\.key\s*==\s*Key::Char\('([a-z])'\)\s*&&\s*chord\.mods\.ctrl\s*&&\s*!chord\.mods\.shift"
+                   r"\s*&&\s*!chord\.mods\.alt", history)
+require(len(guard) == 1, "the history panel's key handler the gate cannot read")
+shortcuts.add('Ctrl+' + guard[0].upper())
+# docs/shortcuts.md is checked for what a reader needs: every key the code has is on the page, in any column and in
+# any readable form, and the page names no key the code lacks where it states the keys this inventory reads. The first
+# rule (each first-column cell equal to an inventory label such as `TUI:Ctrl+S`) was worked out for the page's layout,
+# not for its readers, and is replaced (2026-12-06).
+KEY = re.compile(r'(?:(?:Ctrl|Alt|Shift|Super)\+)*(?:[A-Z0-9]|F\d{1,2}|Enter|Escape|Tab|Backspace|Delete|Insert|Space'
+                 r'|Up|Down|Left|Right|Home|End|PageUp|PageDown|[=+\-./\\,;`\'\[\]])')
+def key_name(text):
+    # One key as the page writes it, in the inventory's spelling, or None: spaces inside a key are left out
+    # (`Page Up`), `Esc` is Escape and a lone letter counts in either case (`y`).
+    name = re.sub(r'\s+', '', text.strip()).replace('Esc+','Escape+')
+    name = 'Escape' if name == 'Esc' else name.upper() if re.fullmatch(r'[a-z]', name) else name
+    return name if KEY.fullmatch(name) else None
+def line_keys(line):
+    # The keys on one line of the page: every `quoted` key, and in a table row the plain words of its first cell
+    # (`Arrows` is Up, Down, Left and Right; a row that says "Shift plus the same key" adds Shift to its keys).
+    found = {k for k in map(key_name, re.findall(r'`([^`]+)`', line)) if k}
+    if line.startswith('|'):
+        cell = line.split('|')[1].replace('`', '')
+        words = [w for part in re.split(r',| or ', cell) for w in [part.strip()] if w]
+        plain = set()
+        for word in words:
+            plain |= {'Up','Down','Left','Right'} if word == 'Arrows' else {k for k in [key_name(word)] if k}
+        if 'Shift plus the same key' in line:
+            plain |= {'Shift+'+k for k in plain}
+        found |= plain
+    return found
+section, page = '', []
 shortcut_text = read('docs/shortcuts.md')
-documented = set(re.findall(r'^\| `([^`]+)` \|',shortcut_text,re.M))
-# A run of Ctrl+digit chords may share one row: | `Ctrl+1` to `Ctrl+9` |.
-for first, last in re.findall(r'^\| `Ctrl\+(\d)` to `Ctrl\+(\d)` \|',shortcut_text,re.M):
-    documented.update(f'Ctrl+{n}' for n in range(int(first), int(last)+1))
-check('shortcuts',shortcuts,documented)
+if fault == 'docs-key':
+    # In memory, the palette's table gains a row whose key the code lacks.
+    require('| New tab | `Ctrl+Shift+T` |' in shortcut_text, 'the docs-key fault found nothing to change')
+    shortcut_text = shortcut_text.replace('| New tab | `Ctrl+Shift+T` |',
+                                          '| New tab | `Ctrl+Shift+T` |\n| Made-up command | `Ctrl+Alt+F11` |')
+for line in shortcut_text.splitlines():
+    heading = re.match(r'^#+ (.*)', line)
+    if heading:
+        section = heading.group(1).strip()
+    else:
+        page.append((section, line, line_keys(line)))
+TUI_SECTION, SIDE_SECTION, PALETTE_SECTION = 'Text-mode editor', 'Tabs', 'Command palette'
+require({s for s,_,_ in page} >= {TUI_SECTION, SIDE_SECTION, PALETTE_SECTION},
+        f'docs/shortcuts.md lacks one of the sections {TUI_SECTION!r}, {SIDE_SECTION!r}, {PALETTE_SECTION!r}')
+window_doc = set().union(*(k for s,_,k in page if s != TUI_SECTION))
+tui_doc = set().union(*(k for s,_,k in page if s == TUI_SECTION))
+side_doc = set().union(*(k for s,_,k in page if s == SIDE_SECTION))
+tree_doc = set().union(*(k for _,l,k in page if 'Files tree' in l))
+palette_doc = set().union(*({k for k in map(key_name, re.findall(r'`([^`]+)`', l.rsplit('|', 2)[-2])) if k}
+                            for s,l,_ in page if s == PALETTE_SECTION and l.startswith('| ') and l.count('|') >= 3))
+def place(prefix):
+    return {k.split(':',1)[1] for k in shortcuts if k.startswith(prefix+':')}
+plain = {re.sub(r'\s+','',k) for k in shortcuts if ':' not in k}
+missing = sorted((plain - window_doc) | {'TUI:'+k for k in place('TUI') - tui_doc}
+                 | {'Side tabs:'+k for k in place('Side tabs') - side_doc}
+                 | {'Files tree:'+k for k in place('Files tree') - tree_doc})
+letters = re.compile(r'(?:Shift\+)?[A-Z]')
+extra = sorted({'TUI:'+k for k in tui_doc - place('TUI')} | {'palette:'+k for k in palette_doc - plain}
+               | {'Side tabs:'+k for k in side_doc - place('Side tabs') if letters.fullmatch(k)}
+               | {'Files tree:'+k for k in tree_doc - place('Files tree') if letters.fullmatch(k)})
+require(not missing and not extra, f'shortcuts: missing={missing}, extra={extra}')
 
 engine=read('crates/boltty-core/src/engine.rs')
 agent=read('crates/boltty-core/src/agent.rs')

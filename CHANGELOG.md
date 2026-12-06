@@ -87,6 +87,11 @@
 
 ### Changed
 
+- The user documentation is rewritten to be the website's one source: `docs/` now holds getting-started, install, the
+  terminal (sessions, attach, connect, restore, update-server), shortcuts, settings, configuration (every `attach_*`
+  key), the command line (attach, connect, update-server and the session commands), the editor, projects, secrets,
+  AI features, agents in panes, themes and troubleshooting. The pages that described the old window's sizes and
+  scrollbar are gone, and the font, cursor and colour facts follow the code.
 - Restore layout moved from Settings > General to the new "After a restart" group on Settings > Sessions. The session
   server alone keeps the layout now, in Boltty's state folder; the window's old `layout.json` is read once, by the
   server on the default socket, and then removed.

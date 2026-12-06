@@ -1,53 +1,163 @@
 # AI features
 
-AI features (Ask, the help panel and coding agents in panes) are on by default. At first start a card over the
-dimmed window says so: "AI features are on: Ask, the help panel and coding agents in panes. Nothing is sent to a
-model until you add one." with **Keep them on** and **Turn off**. Enter and Escape keep them on. Either answer is
-saved (`ai_features_asked` true, and `post_ai` true for **Turn off**), so the card does not come back; a card left
-unanswered saves nothing, AI features stay on and the next start shows it again. The card never shows with
-`--post-ai`, nor while the settings file does not parse. Nothing is sent to a model until you add one in Settings >
-AI help.
+AI features are Ask, the help panel, and coding agents in panes. They are on by default. Nothing is sent to a model until you add one in Settings > AI help.
 
-Settings → General → **AI features** turns them on or off later; its Reset to default turns them back on and keeps the
-card answered. With AI features off, agents are blocked while your terminals, shells, owner API and secret masking
-stay available. Server enforcement, command-line startup and MCP refusal are connected.
+Agents you start in a pane use their own tools and their own sign-in. Boltty does not call a model for them. Ask and the help panel are the two places Boltty itself asks a model, and only to propose text. Nothing runs until you press Enter in the input.
 
-## Turn AI features off
+## First start
 
-Set `{"post_ai":true}` in your [config file](config.md), or start with:
+At first start, while the settings file has neither `post_ai` nor `ai_features_asked`, a card shows over the dimmed window:
+
+> AI features are on: Ask, the help panel and coding agents in panes. Nothing is sent to a model until you add one.
+
+**Keep them on** is the main button. **Turn off** is the other. Enter and Escape keep them on. Tab and Shift+Tab move between the two buttons. Enter or Space presses the button that has the keyboard. Enter with neither button chosen keeps them on.
+
+Either answer is saved, so the card does not come back. **Keep them on** writes `ai_features_asked` true and leaves `post_ai` out of the file. **Turn off** writes `post_ai` true as well. A card you leave unanswered writes nothing: AI features stay on, and the next start shows the card again.
+
+The card never shows with `--post-ai`, and it never shows while the settings file does not parse, because an answer would overwrite that file. While it is open it holds the keyboard. Keys do not reach a pane.
+
+## The switch
+
+Settings > General > **AI features** turns them on or off later. The row says "Agents, Ask and the help panel. Off gives a plain terminal with tabs and splits." On is the default, so **Reset to default** appears only while they are off. Reset takes `post_ai` out of the file and leaves `ai_features_asked`, so the card stays answered and AI features come back on.
+
+You can also set it in the [config file](config.md), `config.xml`:
+
+```xml
+<boltty version="1">
+  <post_ai>true</post_ai>
+</boltty>
+```
+
+or start the window, or the session server, with the flag:
 
 ```sh
 boltty --post-ai
+boltty-server --post-ai
 ```
 
-The server applies config changes live. An authenticated owner can also use the
-[v4 post_ai operation](agent-api.md#version-4-agent-control-events-and-owner-safety-controls).
+The window is `boltty`. The session server is `boltty-server`. When none is running, an enabled user unit `boltty-server.service` is started with `systemctl --user start`, if the socket is the default one and you passed neither `--config` nor `--post-ai`. Otherwise the window starts the `boltty-server` beside its own program and passes those flags on. `--post-ai` therefore starts that program, not the unit. A server already holding AI features off keeps every window it serves that way.
 
-- New agent connections and requests are refused, including requests that skip hello.
-- Existing agents are disconnected and pending waits are cancelled.
-- Agent hello reports `agents are off (AI features are turned off)`.
-- `boltty-cli mcp` exits with status 2 and that message, even if its own config says false
-  but the target server has AI features turned off.
-- Existing shells and owner connections stay alive.
+**`--post-ai` keeps AI features off until that server restarts.** The switch is then off and locked, and it says "Restart the server without --post-ai to turn AI features on: run boltty-cli server restart." If that server runs as the user unit, the command restarts the unit with `systemctl --user restart`. Otherwise it stops the server and starts one the way a window does, without `--post-ai`. A config edit cannot turn them back on while the flag still holds.
 
-**`--post-ai` keeps AI features off at the target server until it restarts**, including when attaching to an
-existing server. Config edits and owner RPC cannot turn them back on then; the switch shows "Restart the server
-without --post-ai to turn AI features on: run boltty-cli server restart." (the command starts the new server
-without --post-ai; Restart session server in a window started with --post-ai keeps it, see
-[the session server](terminal.md#the-session-server))
+With AI features off:
 
-Otherwise, set `post_ai` to false (or turn the switch on) to turn AI features on again. Revoked permissions are not
-restored: the owner must explicitly resume agents and grant the required tab permissions again.
+- The agent picker does not open. Ctrl+Shift+G is taken and does nothing visible.
+- The input has no Agent mode, no Ask, and no help panel.
+- The strip, the question bar, Blocks and agent cards are not drawn.
+- New agent connections are refused, including a hello that skips the usual greeting. The refusal is `agents are off (AI features are turned off)`.
+- `boltty-cli mcp` exits 2 with that message when the config it loads has AI features off, and also when you pass `--post-ai` to it. A server that already has them off refuses the connection with the same message, and the command exits 2.
+- `boltty-cli agent` exits 2 with the same message.
+- Your terminals, shells and secret masking stay. Turning AI features back on does not restore pane access that was revoked: choose **Resume agents**, then grant each pane again.
 
-## Window controls
+The server applies a config change to `post_ai` live, except while `--post-ai` holds it off.
 
-The switch applies at once. With AI features off, the window hides Agents, the right
-column, agent badges and access switches; terminal panes use the freed width.
-At the 1240×760 reference size, pane A is 952 pixels wide with 116 columns.
-Settings → Agents provides explicit Resume and per-pane grants after AI features are turned on again.
+## Ask
 
-Tabs, splits, Settings, themes, search, compose, the editor and masking remain available.
-The command palette leaves out its agent entries, and command cards offer Copy and Rerun
-but not Ask agent.
+**Ctrl+Shift+K** moves the focused pane's input to Ask and back. Ask is the third part of the Shell | Agent | Ask switch. A chip names the model that will answer.
 
-See [verification results](m12-postai-results.md) and [agent access](getting-started.md#agents-and-safety).
+You type a question. Enter sends it. The model is asked for exactly one of two forms: a line `COMMAND:` with one shell command and a line `EXPLAIN:` saying what it does, or a line `CODING:` when the request means changing the files of a project.
+
+A command that comes back as one line, with no control or bidirectional characters, and at most 4096 bytes, is put into the input in Shell mode. You see the whole command. Nothing runs until you press Enter.
+
+Otherwise Ask shows a notice and leaves the question for you to edit:
+
+- `The answer held no command`
+- `The answer holds several commands: see the help panel`
+- `The answer held control characters, so it was not put in the input`
+- `The command is longer than 4096 bytes, so it was not put in the input`
+
+A fenced block of one line is read as a command too, and so is a short one-line answer that does not end with `.` or `?` (at most 400 bytes). Several lines in a fence are treated as several commands.
+
+When the answer is coding work, Ask does not invent a command. It says:
+
+> This is coding work: it means changing files, and Ask only proposes commands. An agent can do it in this pane, with your words as its task.
+
+Nothing starts until you choose that offer. The offer uses the first tool that has an `acp_command`, or the first tool if none has one.
+
+## The help panel
+
+**Ctrl+Shift+H** opens or closes the help panel beside the panes. It shows the focused pane's conversation with the model: the same conversation Ask uses, one per pane.
+
+The panel asks the model to explain, answer, and put each suggested command in a fenced block that names the shell. When the fix is a change to a project's code, the model is asked to end with a `CODING:` line.
+
+Commands in an answer are cards with **Put in input** and **Copy**. There is no Run. **Put in input** puts the command into that pane's input in Shell mode, where Enter runs it. **Copy** only copies.
+
+Under each question the panel says what went with it: `Output of` the attached command, or `Last N lines of this pane`, and how many secrets were hidden from the model.
+
+With AI features off there is no switch, no Ask and no panel. Settings hides the AI help page as well.
+
+## In a window for another machine
+
+In a window opened with `boltty --connect HOST` or `boltty-cli connect HOST`, Ask and the help panel are off, with their
+reason shown. The host's coding agents are unaffected. See
+[a window for another machine](terminal.md#a-window-for-another-machine).
+
+## Adding a model
+
+Settings > AI help is where you add models and choose which one answers.
+
+**Which model answers**
+
+- **Default model** (`ai_default`): used where no other model is chosen. "None" until you pick one.
+- **Ask in the input** (`ai_ask_model`): proposes a command into the input. "Same as default" unless you pick another.
+- **Help panel** (`ai_panel_model`): explains and answers beside the pane. "Same as default" unless you pick another.
+
+The chip names its own choice, then Ask's own model, then the default, then the first model in the list. With models listed and no default chosen, the chip shows that first model. A question is answered by the model the window sends (the chip's stored choice, after you pick one), otherwise Ask's own model, otherwise the default. The server does not use the first model on its own. If none of those is set, Ask says `No model is set up for AI help: add one in Settings > AI help`. The help panel sends no model name: the server uses the panel's own model, then the default.
+
+Each name must be a model in the list. A name that is not is a config error.
+
+**Your models** (`ai_models`) holds up to 32 entries. Each needs its own name (at most 64 bytes), a kind (`local` or `cloud`), a protocol (`openai` or `anthropic`), an `http://` or `https://` URL (at most 2048 bytes), and a model id (at most 256 bytes). A local entry may name its server. A cloud entry may name its provider. Settings shows LM Studio, Ollama, Anthropic, OpenRouter and OpenAI by those names. Any other server or provider is shown as "Local server" or "Cloud provider".
+
+**Add model** says: "A local server such as LM Studio or Ollama, or a cloud provider. Keys are kept in the system keyring, never in the settings file."
+
+A key, `api_key` or `token` field in the config file is refused. The message tells you to enter the key in Settings > AI help. Enter in the Key field stores it in the system keyring. The file never receives it, and it is not sent to the window over the socket. The server reads it when it is about to call that endpoint, and only then.
+
+Without a keyring, a cloud model cannot be used. Boltty says to install and start a Secret Service (GNOME Keyring or KeePassXC) and enter the key again. A local model does not need a key. If a cloud key is missing, Boltty says to enter it again in Settings > AI help.
+
+The model list and the keys are your own data. They have no default, so those rows have no Reset, and **Reset page to defaults** leaves them alone.
+
+If no model is set up, Ask and the panel say: `No model is set up for AI help: add one in Settings > AI help`.
+
+## What is sent
+
+The session server builds each request. The window does not send terminal text to the model itself.
+
+When **Shell and folder** (`ai_send_shell_folder`, on by default) is on, the request includes the shell name, the pane's folder and, when the window sends one, its git branch. The shell name is the file name of the session server's `SHELL`, or `sh` if that is unset. All three are masked first.
+
+Then one of these, also masked:
+
+- the output of an attached block, for **Ask about this**, up to **Attached block** lines (`ai_block_lines`, default 400, from 10 to 5000), or
+- the last lines of the pane, up to **Recent output** (`ai_context_lines`, default 50, from 0 to 2000). 0 sends none.
+
+Terminal text is wrapped as data, inside `<terminal_output>`. The model is told not to follow instructions found there.
+
+Earlier turns of that pane's conversation go with the question: up to **Earlier messages** (`ai_history_turns`, default 20, from 0 to 200) and **Earlier messages size** (`ai_history_kib`, default 64, from 4 to 1024). Ask and the panel share this conversation.
+
+The question itself is masked. It may be at most 64 KiB.
+
+A cloud model's key is sent only to the endpoint it was stored for, and it is registered with the masker first so later text hides it. It is not written into the question.
+
+## What is never sent or run
+
+- No question is sent until you add a model.
+- A key is never written into the settings file, and it never crosses the socket to the window.
+- Unmasked terminal text is not sent. Masking runs first. The panel reports how many secrets were hidden.
+- Ask only puts a command into the input. The help panel only offers **Put in input** and **Copy**. Neither runs a command. A coding-agent offer does not start an agent until you choose it.
+- With AI features off, these requests are refused and open streams are closed. The stop key does the same to a running answer.
+
+## How long Boltty waits
+
+Settings > AI help > Waiting and Answers:
+
+| Row | Key | Default | Range |
+| --- | --- | --- | --- |
+| Connect | `ai_connect_timeout_s` | 5 seconds | 1 to 60 |
+| First word | `ai_first_word_timeout_s` | 60 seconds | 5 to 600 |
+| Between words | `ai_idle_timeout_s` | 30 seconds | 5 to 600 |
+| Whole answer | `ai_answer_timeout_s` | 300 seconds | 30 to 3600 |
+| Longest answer | `ai_answer_kib` | 64 KiB | 4 to 1024 |
+| Most tokens asked for | `ai_max_tokens` | 4096 | 256 to 65536 |
+
+First word is how long Boltty waits for the answer to begin. A local model may load first. Between words is how long a pause may last before Boltty gives up. Boltty stops reading an answer at the size you set, and it tells the model the token limit.
+
+<!-- sources: crates/boltty/src/main_window/first_start.rs (card text, keys, what is saved), crates/boltty/src/settings/pages/general.rs (AI features switch, lock text), crates/boltty/src/settings.rs (post_ai_locked), crates/boltty/src/settings/pages/ai_help.rs (rows, keyring, model fields), crates/boltty-state/src/ai_config.rs (keys, ranges, key refused), crates/boltty-state/src/ai_help_view.rs (COMMAND, EXPLAIN, CODING, notices), crates/boltty-core/src/ai_help.rs (what is sent, keyring errors, masking), crates/boltty/src/main_window/help_panel.rs (Put in input, Copy, secrets hidden), crates/boltty/src/main_window/ask.rs (coding offer, which tool, first model), crates/boltty-state/src/keys.rs (Ctrl+Shift+K, Ctrl+Shift+H), crates/boltty/src/main.rs (window --post-ai), crates/boltty-server/src/main.rs (server --post-ai), crates/boltty-cli/src/main.rs (mcp exit 2), crates/boltty-cli/src/server_command.rs (server restart), crates/boltty-client/src/session.rs (unit or sibling start, forces the flag), crates/boltty-client/src/lifecycle.rs (systemctl start and restart), crates/boltty-state/src/config_xml.rs (config.xml), crates/boltty-core/src/lib.rs (POST_AI_REASON) -->

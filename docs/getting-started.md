@@ -1,99 +1,128 @@
 # Getting started
 
-Start `boltty` on Linux with a graphical display. Ctrl+Shift+T opens a tab;
-Ctrl+Shift+D/E splits right/below. Click a pane to focus it. New terminals use
-the focused terminal's folder, falling back to the server's home only when unknown.
-See [shortcuts](shortcuts.md) and [configuration](config.md).
+Open **Boltty** from your app menu, or run `boltty`. The window needs a graphical display. Commands such as `edit`, `history` and `server` are `boltty-cli`, not flags of the window. `boltty --help` says so.
 
-## The calm window
+## First start
 
-The Boltty icon at the left of the title bar opens a menu with Settings and About Boltty (the version, the
-credit, the copyright and the licence).
-The first time Boltty runs, its logo plays once above the first prompt in the first tab (Settings > General, "Logo
-at first start"); `boltty-cli +logo` draws it again in any terminal. With the editor input, what you type waits for
-the prompt and runs after the logo; with the classic input, or in another terminal, a key ends it at once and is not
-lost. With `NO_COLOR` set, or into a pipe or a file, it prints the plain characters.
-Tabs sit in the title bar, each named for its folder, with a green dot while a command runs
-and an amber one on an agent's tab (the agent's tab stays amber while its program runs); **+** opens a tab and the mark beside the active tab
-closes it. The search field opens the command palette, and the gear opens [Settings](settings.md)
-(or Ctrl+,). The tools panel on the left lists the focused pane's folder (Files), recent events
-(Recent) and agent activity with each pane's agent access (Agents); above the Files list, the
-search icon opens the command palette and **+** opens a tab; Ctrl+Shift+B or the title
-bar's left button hides it. Drag the hairline between panes to resize them. The status line at
-the bottom names the session, the tabs, the server and masking. Settings › Appearance › Layout
-moves tabs down the left, hides the status line or brings back the older command cards.
+Two things can happen the first time the window runs. Neither blocks the terminal.
 
-[Themes](themes.md) describe the built-in
-palettes and user files; [AI features](ai-features.md) describes turning them off for a plain terminal.
+**AI features.** While the settings file sets neither `post_ai` nor `ai_features_asked`, a card sits over the dimmed window:
+
+> AI features are on: Ask, the help panel and coding agents in panes. Nothing is sent to a model until you add one.
+
+**Keep them on** is the main button. Enter, or Escape, does the same: AI features stay on, and the card does not come back. **Turn off** writes that choice and the card does not come back. A card you leave unanswered writes nothing, AI features stay on, and the next start shows the card again. The card holds the keyboard. Tab moves between the two buttons. Nothing else you type reaches a pane until you answer.
+
+The card does not show if you started with `--post-ai`, or if the settings file does not parse (an answer would overwrite it). You can change this later: Settings > General > **AI features**. See [AI features](ai-features.md).
+
+**The logo.** The first time Boltty runs, the first new tab draws Boltty's logo once, above the first prompt, for 2.6 seconds, then starts the shell. The session server runs `boltty-cli +logo` for that, so `boltty-cli` has to sit next to `boltty-server`. It does this only when that tab is new (a session that already has tabs does not), when Settings > General > **Logo at first start** is on, and when the server accepts it. A marker in the state folder records that it has been shown, so later starts skip it.
+
+`boltty-cli +logo` draws it again in any terminal. It does not open a window. With `NO_COLOR` set, or when the output is not a terminal, it prints the plain characters and does not animate. A key, Ctrl+C or a size change ends the animation at once. The key is not lost. With **Animations** off, the still picture shows at once.
+
+## The window
+
+Tabs sit in the title bar by default. Each new window opens with one pane, unless a saved layout is restored (Settings > General > **Restore layout**, on by default). A new window can be set to open with two panes, one above the other.
+
+The Boltty icon at the left of the title bar opens a menu with Settings, About Boltty, **Restart session server**, **Update the session server**, **Stop session server** and **Connect to host…**. In a window for another machine it holds Connect to host…, **Disconnect from HOST**, **Stop server on HOST…**, New window (on this computer) and Settings. The search field opens the command palette (`Ctrl+Shift+P`). The Settings button beside it opens Settings, and so does `Ctrl+,`.
+
+The tools panel is on by default. With tabs at the top it sits on the left. `Ctrl+Shift+B` hides it or shows it. Settings > General chooses top or side tabs, which edge each panel uses, and grouping by project (on by default). Settings > Appearance > **Tools panel** turns the panel off.
+
+The status line at the bottom shows the session, the server and masking. Settings > Appearance > **Status line** hides it.
+
+On Omarchy, if the settings file has not chosen a theme and Omarchy's current theme file is present, the window follows that theme. Otherwise it follows the system's light or dark setting, with Graphite as the window's theme where the file names none. See [Themes](themes.md).
+
+## Tabs and splits
+
+`Ctrl+Shift+T` opens a tab. `Ctrl+Shift+D` splits the focused pane to the right. `Ctrl+Shift+E` splits it below. `Ctrl+Alt+Left`, `Ctrl+Alt+Right`, `Ctrl+Alt+Up` and `Ctrl+Alt+Down` move focus between splits. Click a pane to focus it.
+
+A new terminal uses the focused terminal's folder. When that folder is unknown, it uses the session server's home directory. The shell is `$SHELL` when that is an absolute path to a file, otherwise `/bin/sh`.
+
+`Ctrl+Shift+W` closes the focused pane. If that would end a running command, a job, an agent, a compose draft or text typed into an agent's prompt, Boltty asks first. Enter and Escape keep it. A second, separate press of `Ctrl+Shift+W` closes. The last pane closes the window with it, and nothing is left running. Closing the window itself leaves every program running in the session server. Drafts in the window are the exception: those are not saved.
+
+## The input under a pane
+
+By default each pane has an editor under it (Settings > Appearance > **Command input**, Editor). What you type waits there. At a shell prompt, Enter runs it. The other choice, Classic, is the shell's own prompt in the terminal.
+
+While AI features are on, the switch under the input is **Shell**, **Agent** and **Ask**. Shell runs a command. Agent takes a task: Enter starts it in this pane, Alt+Enter in a split. Ask turns a sentence into a command and puts it in the input. Nothing runs until you press Enter in the input. With AI features off, Agent and Ask are not offered.
+
+Bash, zsh and fish are started with Boltty's shell integration, so commands become blocks and this input can see the prompt. Other shells need to emit OSC 133 markers themselves. See [Shell integration](troubleshooting.md#shell-integration).
+
+## Settings and the config file
+
+Open Settings with `Ctrl+,`, the title bar's Settings button, the Boltty menu, or **Settings** in the command palette. `Ctrl+,` and Escape close it. The footer says changes apply and save as you go. **Open settings file** opens the file in an editor pane.
+
+The file is `$XDG_CONFIG_HOME/boltty/config.xml`, or `~/.config/boltty/config.xml` when `XDG_CONFIG_HOME` is unset or empty. A missing file means the defaults. You do not have to edit it by hand. `boltty --config PATH` selects another file.
+
+An unknown key is ignored and named on the status line. A value Boltty cannot read does not stop the window: it uses the defaults (or the last good settings, once it has them) and Settings shows the problem. See [Configuration](config.md) and [Troubleshooting](troubleshooting.md#the-config-file).
+
+## The session server
+
+`boltty-server` owns the shells. Closing the window leaves it, and those shells, running. Open Boltty again and you are back in the same session. Closing the last pane ends the server about 200 ms later. Shells do not survive a reboot, or a server that has exited.
+
+If nothing is listening, the window starts the `boltty-server` beside it, unless `boltty-server.service` is enabled, the socket is the default one, and you did not pass `--config` or `--post-ai`. Then it runs `systemctl --user start boltty-server.service` and waits for the socket. The unit is installed and left off. Turn it on only if you want the server at login: `systemctl --user enable --now boltty-server`. See [Install](install.md#the-session-server-unit).
+
+The server listens on `$XDG_RUNTIME_DIR/boltty/server.sock`. If `XDG_RUNTIME_DIR` is unset, that is `/run/user/<uid>/boltty/server.sock`.
+
+After an upgrade, a server that is still running is the old program until you update or restart it. The status line says so. `boltty-cli update-server`, or **Update the session server** in the palette, moves it to the new build and keeps its shells. `boltty-cli server restart` or **Restart session server** starts a new one and closes the shells. See [Install](install.md#upgrade).
+
+A session can be shown in any terminal with `boltty-cli attach NAME`, and a server on another machine in a window with
+`boltty-cli connect HOST` (see [the terminal](terminal.md#sessions)).
+
+`boltty-cli server status` prints the running server's version, pid and pane count, or `No session server is running.` When that server is the unit's main process, it adds `Run by boltty-server.service.`
 
 ## Agents and safety
 
-GUI terminals deny agents by default. Ctrl+Shift+A grants/revokes the focused
-terminal; Ctrl+Shift+Escape revokes all agents and cancels pending agent waits,
-even in a prompt. It does not kill running commands. **Resume agents** in the
-command palette lets agents start again; grant each pane again with its switch or
-Ctrl+Shift+A. Agent output reads are
-masked, as are your terminal view, block copies, scrollback search and OSC 52 text.
-Owner raw-output archives remain available through the socket.
-[Read the limits](agent-api.md#masking-and-its-limits)
-before allowing access to sensitive sessions. `boltty-cli mcp [--socket PATH]` is an
-agent-only MCP server; the [socket API](agent-api.md) also supports direct clients.
+Agents are denied by default. `Ctrl+Shift+A` grants or revokes agent access to the focused terminal. `Ctrl+Shift+Escape`
+revokes every agent and cancels pending agent waits, even in a prompt. It does not kill running commands. **Resume
+agents** in the command palette lets agents start again, and you grant each pane again with its switch or
+`Ctrl+Shift+A`. What an agent reads is masked, and so are your terminal view, block copies, scrollback search and OSC 52
+text. See [Start an agent in a pane](agent-pane.md#agent-access-and-the-stop-key) and [Secrets](secrets.md), and read the
+limits before you allow access to a sensitive session. `boltty-cli mcp` is an agent-only MCP server, and the
+[socket API](agent-api.md) serves direct clients.
 
 ## Blocks, images and links
 
-Boltty starts bash and zsh with its own OSC 133 prompt marks (after your own `~/.bashrc` or `~/.zshrc`),
-so commands become blocks and the [command input](terminal.md#command-input) works with no setup. Other
-shells need to emit OSC 133 markers themselves.
-Hover a card, or focus it with Ctrl+Shift+F6, to show Copy, Rerun and Ask agent. Copy gives the
-masked text, including stars. Rerun opens a new terminal; Ask agent queues selected
-text as a task, not a new agent process. The palette also offers block selection
-and collapse. Large/truncated blocks need an explicit API selection.
-Ctrl+Shift+P or the search field opens the palette.
+Boltty starts bash and zsh with its own OSC 133 prompt marks (after your own `~/.bashrc` or `~/.zshrc`), so commands
+become blocks and the [command input](terminal.md#command-input) works with no setup. Hover a block, or press
+`Ctrl+Shift+F6`, to show its actions: Copy, Rerun and Ask agent on a card, and more on a quiet block (see
+[Command blocks](terminal.md#command-blocks)). Copy gives the masked text.
 
-Kitty direct-transfer PNG/RGB/RGBA images are clipped to panes. File/shared-memory
-transport, cropping, animation and z-order are not supported. See [image details](design-m2.md).
-Ctrl+Shift+F searches scrollback, including soft wraps; Enter/Shift+Enter navigates.
-Hover underlines a complete visible-row HTTP/HTTPS URL; only Ctrl+click opens it.
-OSC 52 clipboard writes are enabled by default; reads require an explicit config opt-in.
+Programs can draw images in a pane with the Kitty graphics protocol or iTerm2's inline images (see
+[Images](terminal.md#images)). `Ctrl+Shift+F` searches the scrollback, soft wraps included, and Enter and Shift+Enter
+step through the matches. `Ctrl+click` opens a link or a `path:line`. OSC 52 clipboard writes are on by default and reads
+need an opt-in (`osc52_write`, `osc52_read`).
 
 ## Edit and review
 
-Click `path:line[:col]`, choose Open file, or press Ctrl+Shift+O. Relative paths
-use that terminal's directory; an unknown directory is an error, not a guess.
-Remote terminal file clicks are refused. Editor panes support selection, find,
-undo/redo and Ctrl+S save; file changes on disk are detected before overwriting.
-Load changes imports proposal JSON with an exact `base` and `edits` containing
-`start`, `end`, `text`. Accept/reject each hunk or all pending hunks; accepting
-changes memory only until save. Stale hunks cannot apply.
+`Ctrl+click` a `path:line[:col]` in terminal output, choose Open file, or press `Ctrl+Shift+O`. A relative path is
+resolved against that pane's folder, and an unknown folder is an error, not a guess. Editor panes have selection, find,
+undo and redo, and `Ctrl+S` saves; a change on disk is noticed before an overwrite. See [the editor](editor.md).
 
-For a terminal without a display server, run:
-
-```sh
-boltty-cli edit src/main.rs:20:3
-boltty-cli edit src/main.rs --review proposal.json
-```
-
-The text-mode editor uses the same file/edit/review core. Its review JSON format
-is `{"hunks":[{"start":0,"end":3,"replacement":"new"}]}`: UTF-8 byte ranges in
-the opened file. This differs from the GUI import format. Ctrl+S saves; Ctrl+Q
-quits with confirmation for unsaved changes. F1 lists its controls.
+Where there is no display, `boltty-cli edit src/main.rs:20:3` opens the same editing core in the terminal, and
+`boltty-cli edit src/main.rs --review proposal.json` reviews an agent's proposal there. Its review file is
+`{"hunks":[{"start":0,"end":3,"replacement":"new"}]}`: UTF-8 byte ranges in the file you opened. That differs from the
+window's import format, which takes `base` and `edits` with `start`, `end` and `text`.
 
 ## Compose prompts
 
-Ctrl+Shift+Enter, or **Compose** in the command palette, opens a box for long text at the bottom of the pane.
-Ctrl+Enter does what its button says for the program the box is over. See [Compose box](terminal.md#compose-box).
+`Ctrl+Shift+Enter`, or **Compose** in the command palette, opens a box for long text at the bottom of the pane.
+`Ctrl+Enter` does what its button says for the program the box is over. See [the compose box](terminal.md#compose-box).
 
 ## Sessions, restoration and notifications
 
-Closing a window leaves the server and shells running; reopen to reattach.
-Explicitly closing the last terminal ends its server. Running programs do not survive
-a reboot or a stopped server, but with Restore layout on (the default) the server brings
-back every tab and split in its folder with the last 2,000 lines of output, masked, and
-starts only the programs you listed and the agents with a resume command. See
-[restore after a restart](terminal.md#restore-after-a-restart).
-Attaching to a server on another machine is not in this version.
+Closing the window leaves the session server and its shells running, and the next window attaches to them. A session
+can also be shown in any terminal with `boltty-cli attach NAME`, and a server on another machine in a window with
+`boltty-cli connect HOST` (see [Sessions](terminal.md#sessions) and
+[A window for another machine](terminal.md#a-window-for-another-machine)). Running programs do not survive a reboot or
+a stopped server, but with **Restore layout** on (the default) the server brings back every tab and split in its folder
+with the last 2,000 lines of output, masked, and starts only the programs you listed and the agents that have a resume
+command. See [restore after a restart](terminal.md#restore-after-a-restart).
 
-`notify_after_seconds` defaults to 10; 0 disables notices. Completed OSC 133 blocks
-at or above that duration notify only when their terminal was unfocused at the
-completion marker. Reattaching does not replay old notices. Notifications contain
-exit status only, not command text or output. See [Linux packaging](release-linux.md).
+A command that runs longer than `notify_after_seconds` (10 by default, 0 turns it off) gives a desktop notice when its
+terminal was not focused at the end. Reattaching does not replay old notices, and a notice holds the exit status, never
+the command or its output.
+
+## Next
+
+[Install](install.md) · [Keyboard shortcuts](shortcuts.md) · [Settings](settings.md) · [Configuration](config.md) · [The command line](cli.md) · [Troubleshooting](troubleshooting.md) · [AI features](ai-features.md) · [Themes](themes.md)
+
+<!-- sources: crates/boltty/src/main.rs, crates/boltty/src/main_window/first_start.rs, crates/boltty-cli/src/logo.rs, crates/boltty-cli/src/main.rs, crates/boltty-server/src/lib.rs, crates/boltty-core/src/shell.rs, crates/boltty-core/src/engine.rs, crates/boltty/src/settings/pages/general.rs, crates/boltty/src/settings/pages/appearance.rs, crates/boltty-state/src/config.rs, crates/boltty-state/src/omarchy.rs, crates/boltty/src/omarchy_follow.rs, crates/boltty-state/src/themes.rs, crates/boltty-state/src/keys.rs, crates/boltty/src/main_window/app_menu.rs, crates/boltty/src/main_window/settings_window.rs, crates/boltty/src/main_window/command_bar.rs, crates/boltty/src/main_window/agent_picker.rs, crates/boltty/src/main_window/ask.rs, crates/boltty-client/src/window_tools.rs, crates/boltty/src/main_window/close_question.rs, crates/boltty-state/src/platform.rs, crates/boltty-core/src/platform/linux.rs, crates/boltty-client/src/session.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-client/src/lifecycle.rs, packaging/linux/boltty-server.service, crates/boltty/src/tokens.rs -->

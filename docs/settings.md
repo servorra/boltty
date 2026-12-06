@@ -1,174 +1,466 @@
 # Settings
 
-Open Settings from the gear at the right of the title bar, the Boltty icon's menu at its left, **Ctrl+,**, or "Settings"
-in the command palette (Ctrl+Shift+P). It opens on General. Escape closes it;
-inside a field or a colour dialog, Escape cancels that edit first. The settings of the
-[config file](config.md) have rows here, and each change is saved to `config.xml` at once. Without a row are the
-legacy `font_size_pt` and `rails`, and `ai_features_asked`, which the first-start card writes; a language
-server's command and options are set in the file, which its row opens. Rows say so when a change applies later
-("Applies to new windows").
+Open Settings from the title bar's Settings button (the last one), Settings in the
+app menu, **Ctrl+,**, or "Settings" in the command palette (Ctrl+Shift+P). It opens on General.
+Escape closes it. Inside a field or a colour dialog, Escape cancels that edit first.
 
-Controls: a **switch** flips a boolean (a click anywhere on its row works too); **segments** pick one
-of a few words; a **field** shows the value as the file writes it: click it, type (Ctrl+A selects all),
-Enter saves, Escape cancels, and a click elsewhere keeps what was typed. A value out of range is refused:
-the field is marked, the row says why in its own words ("Font size must be between 8 and 32."), and the
-file is not changed.
+The settings of the [config file](config.md) have rows here, and each change is
+saved to `config.xml` at once. The footer says "Changes apply and save as you go."
+**Open settings file** opens that file in an editor pane. **Reset page to defaults**
+sits in the title bar and asks first.
 
-When `config.xml` is malformed or holds a bad value, the window still opens with the last good settings
-and Settings shows the problem with its line in a banner above every page (`config.xml line 4: ...`); the
-page scrolls below the banner. The file is left alone until you change something here; that change writes a
-well-formed file.
+Without a row are the legacy `font_size_pt` and `rails`, and `ai_features_asked`,
+which the first-start card writes. Shortcuts are listed on Keys and are not settings.
+Rows say so when a change applies later ("Applies to new windows").
 
-Settings fits the window: 780 by 600 when there is room, shorter in a short window (the page scrolls), and
-scaled down as a whole in a window narrower than that, so its header, groups, controls and footer stay in
-view below the title bar. A thin thumb at the right of a long page shows how far down you are.
+Controls: a **switch** flips a boolean (a click anywhere on its row works too).
+**Segments** pick one of a few words. A **field** shows the value as the file writes
+it: click it, type (Ctrl+A selects all), Enter saves, Escape cancels, and a click
+elsewhere keeps what was typed. A **menu** opens a list. A **stepper** changes a
+number. A **slider** drags across a range. A value out of range is refused: the
+field is marked, the row says why, and the file is not changed.
+
+When `config.xml` is malformed or holds a bad value, the window still opens with
+the last good settings and Settings shows the problem with its line. The file is
+left alone until you change something here. That change writes a well-formed file.
+
+Settings fits the window: 780 wide and at most 600 high when there is room, shorter
+in a short window (the page scrolls), and scaled down as a whole in a narrower
+window. A thin thumb at the right of a long page shows how far down you are.
+
+**Reset to default** shows on a row whose value is not Boltty's default. It removes
+the key from the file. It does not write the default back. **Reset page to defaults**
+lists each changed row and, after you confirm, removes those keys. It leaves your
+own data alone: agent tools, models and model choices, language-server entries you
+added, and the compose word list.
 
 ## Pages
 
-- **General:** **AI features**, on by default, with a card about them once at first start ([AI features](ai-features.md);
-  "Agents, Ask and the help panel. Off gives a plain terminal with tabs
-  and splits."; the switch shows the opposite of `post_ai`, and turning it off applies the server policy and hides
-  agent UI at once; its Reset to default, shown while AI features are on, takes `post_ai` out of the file and keeps
-  `ai_features_asked`; a server started with `--post-ai` keeps them off and the switch says "Restart the server
-  without --post-ai to turn AI features on: run boltty-cli server restart."),
-  New windows open with (One pane | Two panes, `new_window_panes`, default One
-  pane; it applies to the next new window, and a restored layout keeps its own panes),
-  Animations, Logo at first start (`first_start_logo`, default on: Boltty's logo above the first prompt in the
-  first tab, once, the first time Boltty runs), Notify after (seconds), and the Columns and Rows of a
-  new window.
-- **General, Layout:** **Tabs** Top | Side (`tab_style` `horizontal` or `vertical`), **Side tabs** Left | Right
-  (`side_tabs_side`), **Tools panel** a menu of Auto (right with side tabs, left with top tabs), Left and Right
-  (`tools_panel_side`), **On the same side** Tabs at the edge | Tools at the edge (`side_panel_order`; dimmed and
-  disabled while the panels sit on different sides), **Group by project** On | Off (`tab_groups` `project` or
-  `none`) and **Change counts** On | Off (`change_counts`: the lines changed in a folder's git work tree, on the side
-  tabs and in the input). Each takes effect at once.
-- **Appearance:** the groups **Panels**, **Text**, **Window**, then **Theme**, **Corners** and last **Window colours**
-  (the longest group).
-  - Panels: **Tools panel** On | Off (`tools_panel`), under it a switch each for **Files**, **Changes**, **Recent**
-    and **Agents** (`tools`: what the panel offers, at once; **Reset to default** on the first switch and **Reset
-    page to defaults** turn all four on again, and with AI features off there is no Agents switch), **Command input** Editor | Classic (`command_input`; Classic gives the pane its rows back and the shell its own prompt at its next prompt),
-    and **Status line** Show | Hide (`status_line`). A click saves at
-    once and the window changes at once, without a restart. A default value is removed from the file.
-  - Theme: on Omarchy, first an **Omarchy** card ("Follow the Omarchy theme, live.") showing Omarchy's current theme
-    in miniature, there only while its `colors.toml` exists and ringed while the window follows it; choosing it
-    writes `theme` `omarchy` ([Omarchy](themes.md#omarchy)). While the window follows Omarchy, Follow the system shows
-    Off, Off or a theme card leaves Omarchy for that mode, and the saved dark and light themes keep a faint check. On
-    Omarchy, following is the Follow the system row's default: its **Reset to default** shows only while the window
-    does not follow, and leads back to following.
-  - Theme: **Follow the system** On | Off, then **Dark theme** and **Light theme**: one card per theme, six across
-    (four in a narrow window), each the theme in miniature (its sidebar, text and agent colour) with its name. The
-    chosen theme's card (Graphite while the file names none) has a ring and a check. Choosing a card saves its slot
-    (`theme_dark`, `theme_light`); with Follow the system off it also sets `theme` to its appearance.
-  - Keys on the theme cards: Tab goes to a set's chosen card. **Left** and **Right** move by one card, **Up** and
-    **Down** by one row, **Home** and **End** to the first and last, and each previews its theme in the window behind
-    Settings without saving. **Enter** saves the previewed theme; **Escape** puts the saved one back (a second Escape
-    closes Settings). A click on a card saves it.
-  - Corners: **Corner roundness** Square | Subtle | Default | Round (`corner_roundness`, Default checked when the
-    file has no key). It scales the corners of buttons, fields, tabs, chips, menus, popovers, dialogs, cards and
-    the compose box: Square draws them square, Subtle at half, Round at one and a half times Default's radius, on
-    whole device pixels. Switches and sliders stay pills, and terminal cells, lines, dots and the window frame never
-    change. Reset to default and Reset page to defaults take the key out.
-  - Text: **Font size** (`font_size`, pixels), **Terminal font** (type a family, or pick one of the
-    installed monospace families from the menu beside it), **Interface font**, **Cell width** and
-    **Line height** (1 to 2). Window: **Opacity** (its value, 0.5 to 1, and a slider across the page under it).
-  - Window colours (under Opacity): one swatch per colour token of the theme in use, in two columns
-    (`colors`), accents and signals first, then surfaces, text and lines; each named
-    after its key (`muted_foreground` is "Muted foreground") with its value; a changed colour keeps its value
-    and adds **Reset**. **Reset page to defaults** takes every override out. While the window follows Omarchy, a
-    window colour changes only itself ([Omarchy](themes.md#omarchy)). Save as new theme, Import and Export follow.
-- **Terminal:** **Cursor blink** System | On | Off, **Blink cycle** (ms), **Stop blinking after** (s),
-  **History lines** (`scrollback_lines`, 0 to 100000, default 10000: lines kept above the screen; new terminals take a
-  change, open ones keep theirs),
-  **Clipboard writes** and **Clipboard reads** (OSC 52), then the terminal's own colours
-  (`terminal_colors`): background, foreground, cursor, selection and the 16 ANSI colours (normal 0–7, bright 8–15),
-  then the **Colour scheme** group: a search field, **Import…**, **Follow the window theme**, the
-  schemes you imported and 40 built-in ones, with a sample terminal in the highlighted scheme's
-  colours (Down and Up preview one in the terminal, Enter or a click keeps it, Escape puts the saved
-  colours back). See [colour schemes](terminal.md#colour-schemes).
-  In the gpui-ce window the Terminal page has, besides the cursor and clipboard rows:
-  - **Ask before closing** and **Close without asking** (`ask_before_closing`, `close_without_asking`).
-  - **Terminal colours:** **Background**, **Foreground**, **Cursor** and **Selection** (the keys of
-    `terminal_colors`), each a swatch and a field taking `#rrggbb` or `rrggbb`. A row shows what the terminal
-    draws: your colour, or the theme's while the key is unset (the cursor then takes the text colour if the theme
-    names none, the selection the theme's accent). **Reset** shows while your colour differs from that, and takes
-    the key out; the last one takes `terminal_colors` out. Under them the sixteen ANSI colours, **Black** to
-    **Bright white**, in the same shape: the file holds them as one list (`ansi`), so the first change writes the
-    theme's sixteen with yours in its place, and a **Reset** that leaves the theme's sixteen takes the list out.
-    While the window follows Omarchy, a terminal colour changes only itself
-    and the rest keeps following ([Omarchy](themes.md#omarchy)).
-  - **Colour scheme:** **Follow the window theme** (takes `terminal_colors` out) and the built-in schemes. A scheme
-    sets every colour; changing one afterwards keeps the others and marks no scheme.
-  - **Ctrl+R** (`history_ctrl_r`) and, under it, **Line editor programs** (`line_input_programs`): names as `ps`
-    shows them, separated by spaces. Enter saves, a name over 15 characters or with a slash is refused, an emptied
-    field takes the key out, and open panes follow at once.
-  - **Worktree folder** (`worktree_folder`).
-- **Sessions:** **Session names** a menu of Title: any name, unique | Title and a unique handle | Plain: letters,
-  digits, - _ . (`session_names`; changing it renames nothing), **Session lists show** Named | Every tab
-  (`session_list`), **Size with several clients** Last typed | Smallest | Largest (`shared_pane_size`), **Terminals at
-  most** (`max_terminals`, 8 to 256, default 128; lowering it closes nothing), **Detached windows** Cover | Never
-  (`detached_window`), **Commands typed in a pane** a menu of Basic actions; ask for more | Basic actions only | Ask every
-  time | Nothing (`pane_commands`; a value chosen here applies at once, while a looser value written into the file waits
-  for a yes in the window) and **Session entries in a tab's menu** (`session_menu_entries`: Copy attach command and
-  Detach other clients); under Attached terminals **Prefix in an attached terminal** (`attach_prefix`), **Detach key
-  without a prefix** (`attach_detach_key`, used only while the prefix is none, greyed out otherwise), **Attaching to
-  splits shows** Last focused pane | Picker first (`attach_split_pane`), **Status line** Top | Bottom
-  (`attach_status_line`), **Keys after the prefix** tmux's | Fewer (`attach_prefix_keys`) and **Pass copies to the
-  outer terminal** (`attach_forward_clipboard`; turning it on in the file waits for a yes in the window); under Session
-  server **Keep shells across a server upgrade** (`keep_shells_on_upgrade`). See [sessions](terminal.md#sessions).
-  Then the group **After a restart**: **Restore layout** (`restore_layout`, moved here from General), **Saved lines
-  per pane** (`restore_scrollback_lines`, 0 to 10,000, default 2,000; 0 saves no output), **Save every**
-  (`restore_save_seconds`, 5 to 600 seconds, default 30), **Programs to start again** (`restore_programs`: one row
-  per program, its text editable, an emptied row or **Remove** takes it out, and a field under them adds one; the
-  text must match a pane's command exactly) and **Start programs and agents** When you first connect | As the server
-  starts (`restore_when`). See [restore after a restart](terminal.md#restore-after-a-restart).
-- **Editor:** the compose editor's spelling **Dictionary**, **Dictionary folder**, and **Enter after send**.
-- **Agents:** **New agent panes** Read + run | Off (`agent_pane_access`); **Notifications** (not with AI features off): **Needs you**, **Done** and **Stopped** each a menu of Card and desktop, Card, Desktop and Nothing (`notify_needs_you`, `notify_done`, `notify_stopped`), **Card stays for** seconds (`notify_card_seconds`) and **Cards in** Bottom right | Top right (`notify_corner`); the agent tools (`agents`), one row
-  each with **Remove**, and **Add agent** (type the name, Tab, the command, Enter); then masking status,
-  stop/resume actions and named per-pane access switches. Resume permits new agents but does not restore
-  revoked pane permissions.
-  In the gpui-ce window the Agents page shows **New agent panes** and one row per agent tool: it says whether the
-  tool starts in Blocks or shows its own screen, and its field sets or clears the tool's `acp_command` (Enter saves,
-  Escape puts the saved text back, an emptied field takes the command out). A tool without one names the adapter to
-  install; nothing on the page installs anything. Under each tool, **Resume command** sets or clears its
-  `resume_command`: what is typed in a pane that ran the tool, after a restart ("Typed in a pane that ran it, after a
-  restart. Empty: a shell. Boltty never guesses one."). Each tool's row has **Remove**, which takes it out of `agents`
-  at once. **Add agent**, under the tools, opens **Name** and **Command** in place: Enter or **Done** adds the tool at
-  the end of the list, Escape adds nothing, and both fields are needed (256 bytes at most each). The list holds 32
-  tools, after which Add agent is gone; to rename a tool, remove it and add it again. "Reset page to defaults" leaves
-  the tools alone. The change applies to the open window at once, in the agent picker too. With AI features
-  off the tool rows and Add agent are hidden.
-- **History:** **Save history**, **Keep for** (days, 0 keeps everything) and **Output per command** (KiB).
-- **Keys:** current shortcuts as right-aligned key chips; unavailable screens are omitted.
+The section list, in order: General, Appearance, Terminal, Sessions, Editor, Agents,
+AI help, History, Keys. With AI features off, AI help is left out.
 
-Every page scrolls with the wheel or Page Up/Down. With AI features off the Agents page keeps the agent settings (they apply once they are on again) without the access
-rows, and the agent shortcuts are hidden. A window
-started with `--post-ai` shows the mode switch without effect and explains that the server must restart to
-turn it off. The old Settings modal is never used as a fallback. Ctrl+Shift+Escape still revokes agents.
+### General
 
-## Colours and themes
+Layout, then Startup.
 
-Click a swatch to open its colour picker. Its title names the colour (`Red · ANSI 1`, `Card`), the hex
-field has the focus, and the current and new colours show side by side as you type. Below are colours to
-start from: shades and hues of this colour, and the theme's own terminal colours (for terminal colours) or
-window colours (for window colours). Enter or Apply saves; Escape or Cancel leaves it. Reset appears only for
-a changed value. Invalid values keep the previous file/display.
-The theme's ANSI 1–6, background and muted text colours also colour code in editor panes
-(see [editor colours](config.md#editor-colours)); the Terminal page's colours do not.
+**Layout**
 
-**Save as new theme** asks for a display name and a safe file-name stem. It copies
-the edited theme through `ThemeStore`, selects that copy and clears the baked-in
-semantic config overrides. Built-ins are never overwritten.
+| Row | Key | Control |
+| --- | --- | --- |
+| Tabs | `tab_style` | Top (`horizontal`) or Side (`vertical`). "At the top of the window or down the side." |
+| Side tabs | `side_tabs_side` | Left or Right |
+| Tools panel | `tools_panel_side` | A menu: Auto (right with side tabs, left with top tabs), Left, Right |
+| On the same side | `side_panel_order` | Tabs at the edge (`tabs-outside`) or Tools at the edge (`tools-outside`). Disabled, and the description says so, while the panels sit on different sides |
+| Group by project | `tab_groups` | On (`project`) or Off (`none`) |
+| Change counts | `change_counts` | Switch. "How many lines a folder's git work tree has changed, on the side tabs and in the input." |
 
-**Export** writes the selected theme to a new file. Save modified colours as a new
-theme first. **Import** asks for a source file and a new file-name stem, preserves
-its bytes and selects it for its light/dark appearance. Existing destinations are
-refused, not replaced. These buttons handle themes, not whole-settings imports.
+**Startup**
 
-Text fields accept typing, Backspace/Delete, arrows, Home/End, Ctrl+A and Ctrl+V.
-Enter applies; Escape cancels. Tab moves focus. Sliders support left/right arrows.
-Page Up/Down and the mouse wheel scroll long pages.
-The footer's **Open settings file** uses the desktop's file association.
+| Row | Key | Control |
+| --- | --- | --- |
+| AI features | `post_ai` | An inverted switch: on while `post_ai` is false. "Agents, Ask and the help panel. Off gives a plain terminal with tabs and splits." On is the default, so Reset shows only while they are off, and Reset takes `post_ai` out and keeps `ai_features_asked`. A server started with `--post-ai` shows the switch off and locked: "Restart the server without --post-ai to turn AI features on: run boltty-cli server restart." |
+| New windows open with | `new_window_panes` | One pane (`1`) or Two panes (`2`). "Applies to the next new window. A restored layout keeps its own panes." |
+| Animations | `animations` | Switch. "Motion in the window." |
+| Logo at first start | `first_start_logo` | Switch. "Shows Boltty's logo above the prompt in the first tab." |
+| Notify after | `notify_after_seconds` | Field, seconds. "A notice when a command runs this long, in seconds." |
+| Columns | `columns` | Field. "Width of a new window in characters. Applies to new windows." |
+| Rows | `rows` | Field. "Height of a new window in lines. Applies to new windows." |
 
-Hand edits are checked every 500 ms. Invalid files retain the last-good settings;
-user-theme errors retain their last-good theme. Panel writes preserve the order of
-the settings, but rewrite the file's whitespace and comments. A saved font-size change resets window-local zoom.
+### Appearance
+
+Panels, then Text, Window, Theme, Corners, Window colours, and Your own themes.
+
+**Panels**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Tools panel | `tools_panel` | On or Off. "A panel beside the panes. Ctrl+Shift+B shows it or puts it away; General says which side it is on." |
+| Files | `tools` | Switch. Writes the `tools` list. The first of these four carries Reset for the whole list |
+| Changes | `tools` | Switch |
+| Recent | `tools` | Switch |
+| Agents | `tools` | Switch. Hidden while AI features are off. The list keeps what it already says about Agents |
+| Command input | `command_input` | Editor or Classic |
+| Blocks | `block_style` | Quiet or Cards. "Quiet lines between commands, or each command framed as a card." |
+| Status line | `status_line` | Show or Hide. "Session, server and masking, in one row at the bottom." |
+| Side tab lines | `side_tab_lines` | Git graph, Quiet, Trace, Cards, Off |
+| Files tree lines | `files_tree_lines` | Git graph, Quiet, Trace, Off |
+
+**Text**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Font size | `font_size` | Stepper, 8 to 32. "Ctrl + and Ctrl - change it for one window." Reset also removes `font_size_pt` |
+| Terminal font | `font_family` | Menu of installed monospace families, plus the bundled ones. "Used in every terminal pane." |
+| Ligatures | `font_ligatures` | Switch. "Draw pairs such as -> and != as one glyph, in fonts that have them. Each character keeps its own cell." |
+| Interface font | `ui_font_family` | Field. "Used for menus, tabs and Settings." |
+| Cell width | `cell_width_scale` | Field, 1 to 2. "Wider cells space the letters out, as in Ptyxis." |
+| Line height | `cell_height_scale` | Field, 1 to 2. "Taller rows space the lines out, as in Ptyxis." |
+
+**Window**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Opacity | `opacity` | Slider, 0.5 to 1, step 0.01. "How much of the desktop shows through." |
+
+**Theme**
+
+On Omarchy, while `colors.toml` of the current theme is there, an **Omarchy** card
+is first: "Follow the Omarchy theme, live." Choosing it writes `theme` `omarchy`
+and nothing else. It is ringed while the window follows it.
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Follow the system | `theme` | On (`system`) or Off (`dark` or `light`, the mode the window shows now). "Use one theme in dark mode and another in light mode." While the window follows Omarchy, this row shows Off. On Omarchy, Reset writes `omarchy` again while that theme file is there, and does not remove `theme_dark` or `theme_light` |
+| Dark theme | `theme_dark` | Cards, the built-ins in picker order, then your own dark themes. Arrows preview a theme in the window behind Settings without saving. Enter keeps it. Escape puts the saved one back. A click saves it. While following Omarchy, the saved theme keeps a faint check |
+| Light theme | `theme_light` | The same, for light themes |
+
+**Corners**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Corner roundness | `corner_roundness` | Square, Subtle, Default, Round. "How round buttons, fields, menus, cards and dialogs are. Terminal text and lines stay as they are." Default is checked when the file has no key |
+
+**Window colours**
+
+One row per colour token of the theme in use, in the token order of
+[the config file](config.md#appearance): a swatch and a hex field. The label is the
+token in words (`muted_foreground` is "Muted foreground"). Reset shows while the
+file overrides that token, and takes that token out. Reset page to defaults takes
+every override out (`colors`). While the window follows Omarchy, a window colour
+changes only itself.
+
+Click a swatch to open its colour picker. Enter or Apply saves. Escape or Cancel
+leaves it.
+
+**Your own themes**
+
+| Row | Writes | What it does |
+| --- | --- | --- |
+| Save as new theme | a theme file, then `theme_dark` or `theme_light` | Asks for a display name and a file name (letters, digits, `-` and `_`). Copies the edited theme. Built-ins are never overwritten |
+| Import | a theme file, then the matching theme key | Asks for a source file and a new file name. Copies the bytes. An existing destination is refused |
+| Export | a new file | Writes the theme in use. An existing destination is refused |
+
+These buttons handle themes, not the whole settings file.
+
+### Terminal
+
+**Cursor**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Cursor blink | `cursor_blink` | System, On, Off. "System follows the GNOME setting." |
+| Blink cycle | `cursor_blink_time_ms` | Field, milliseconds. "One full blink, shown and hidden, in milliseconds." |
+| Stop blinking after | `cursor_blink_timeout_s` | Field, seconds. "Seconds after the last key press." |
+
+**History**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| History lines | `scrollback_lines` | Field, 0 to 100000. "Lines kept above the screen, 0 to 100000. New terminals take a change; open ones keep theirs." |
+
+**Clipboard**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Clipboard writes | `osc52_write` | Switch. "Programs in the terminal may copy text (OSC 52)." |
+| Clipboard reads | `osc52_read` | Switch. "Programs in the terminal may read what you copied." |
+
+**Closing**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Ask before closing | `ask_before_closing` | Switch. "Ask before a close that would end a running program, an agent or a draft." |
+| Close without asking | `close_without_asking` | Field, names separated by spaces. "Programs whose end loses nothing." |
+
+**Terminal colours**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Background | `terminal_colors` `background` | Swatch and hex field (`#rrggbb` or `rrggbb`). "Behind the terminal's text; the theme's until changed here." |
+| Foreground | `terminal_colors` `foreground` | "Text a program gives no colour of its own." |
+| Cursor | `terminal_colors` `cursor` | "The cursor; the theme's, or the text colour, until changed here." |
+| Selection | `terminal_colors` `selection` | "Behind selected cells." |
+| Black to Bright white | `terminal_colors` `ansi` | Sixteen rows, in ANSI order. "One of the terminal's sixteen colours." The file holds them as one list |
+
+A row shows what the terminal draws: your colour, or the theme's while the key is
+unset. Reset shows while your colour differs from that, and takes that colour out.
+The last one takes `terminal_colors` out. While the window follows Omarchy, a
+terminal colour changes only itself.
+
+**Colour scheme**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Colour scheme | `terminal_colors` | A list: Follow the window theme (takes `terminal_colors` out), then the 40 built-in schemes. A scheme sets every colour. Changing one afterwards keeps the others and marks no scheme |
+
+**History search**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Ctrl+R | `history_ctrl_r` | Panel unless the shell binds it, Always the panel, or Always the shell |
+| Line editor programs | `line_input_programs` | Field. "Programs the command input also edits lines for, besides the ones Boltty knows. Names as ps shows them, separated by spaces." Enter saves. A name over 15 characters or with a slash is refused. An emptied field takes the key out |
+
+**Worktrees**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Worktree folder | `worktree_folder` | Field. "Where a new worktree goes: {repository} is the repository's folder, {branch} the branch." It must hold `{branch}` |
+
+### Sessions
+
+**Sessions**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Session names | `session_names` | Menu. "What a name may be. Changing it renames nothing." Title: any name, unique (`title`), Title and a unique handle (`title_and_handle`), or Plain: letters, digits, - _ . (`plain`) |
+| Session lists show | `session_list` | Named or Every tab. "In boltty-cli ls and the pickers." |
+| Size with several clients | `shared_pane_size` | Last typed, Smallest or Largest. "Which client sets a pane's size." |
+| Terminals at most | `max_terminals` | Field, 8 to 256. "8 to 256. Lowering it closes nothing." |
+| Detached windows | `detached_window` | Cover or Never. "When another client detaches this window from a session: cover it with Show here, or never detach." |
+
+**From inside a pane**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Commands typed in a pane | `pane_commands` | Menu. "The basic actions: list, rename this tab, create, switch, detach. Never your full rights. With Nothing, such a command counts as an agent." Basic actions; ask for more, Basic actions only, Ask every time, or Nothing |
+| Session entries in a tab's menu | `session_menu_entries` | Switch. "Copy attach command and Detach other clients." |
+
+**Attached terminals**
+
+How `boltty-cli attach` behaves in a terminal (see [attaching from another terminal](terminal.md#attaching-from-another-terminal)).
+Each applies from the next attach.
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Prefix in an attached terminal | `attach_prefix` | Field. "A Ctrl chord, or none. From the next attach." Ctrl with a letter, Space or `\`, or `none`. For Ctrl+I or Ctrl+M the field says "A terminal sends Ctrl+I as Tab. Choose another." (Enter for Ctrl+M). Another text says "Takes Ctrl with a letter, Space or \, or none." |
+| Detach key without a prefix | `attach_detach_key` | Field. "Used only when the prefix is none." Locked while a prefix is set. Says "Takes Ctrl with a letter, Space or \." for a bad chord |
+| Attaching to splits shows | `attach_split_pane` | Last focused pane or Picker first. "An attached terminal draws one pane at a time." |
+| Status line | `attach_status_line` | Top or Bottom. "Where an attached terminal shows the session, its flags and the computer's name." |
+| Keys after the prefix | `attach_prefix_keys` | tmux's or Fewer. "tmux's adds o and the arrows for the session's other panes, and ? for the keys." |
+| Pass copies to the outer terminal | `attach_forward_clipboard` | Switch. "Lets a program's copy reach the clipboard of the terminal you attached from. Reading it is never passed on." Turning it on in the file waits for a yes in the window |
+
+**Session server**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Keep shells across a server upgrade | `keep_shells_on_upgrade` | Switch. "Off: an update ends every shell, after a warning." |
+
+**After a restart**
+
+With Restore layout off, the other rows in this group cannot change.
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Restore layout | `restore_layout` | Switch, first in this group. "Bring back tabs, splits, names and folders." |
+| Saved lines per pane | `restore_scrollback_lines` | Field, 0 to 10000. "0 to 10,000; 0 saves no output. Known secrets are masked before saving; one Boltty does not recognise is saved as printed." |
+| Save every | `restore_save_seconds` | Field, 5 to 600 seconds. "Seconds, 5 to 600. Also when you leave and when the server stops." |
+| Programs to start again | `restore_programs` | One field per command, with Remove, then Add a program. At most 32. Each is trimmed, at most 256 bytes, with no control characters. An emptied field removes it. With none: "None. A restored pane starts nothing. Exactly as typed, e.g. cargo watch -x check." With some: "A pane running exactly one of these gets it typed at its new prompt." Add a program says "Exactly as typed, e.g. cargo watch -x check." |
+| Start programs and agents | `restore_when` | When you first connect or As the server starts. "Typed into the new shells." |
+
+### Editor
+
+Text, Indentation, Editing, Saving, Files, Language servers, Git, then Compose.
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Font | `editor_font_family` | Menu. "The editor's font; by default the terminal's." Shows "Same as terminal" while unset |
+| Size | `editor_font_size` | Stepper, 6 to 72. "The editor's text size; by default the terminal's." |
+| Soft wrap | `editor_soft_wrap` | Off or On |
+| Line numbers | `editor_line_numbers` | On, Relative, Off. "Relative counts from the cursor's line." |
+| Tab size | `editor_tab_size` | Stepper, 1 to 16. "Columns per indentation step." |
+| Indent with | `editor_insert_spaces` | Spaces or Tabs. "What Tab and auto-indent put in." |
+| Detect from the file | `editor_detect_indentation` | Switch. "A file indented another way keeps its own indentation." |
+| Close brackets and quotes | `editor_auto_close` | Switch. "Typing an opening bracket or quote adds its closing one." |
+| Undo groups typing within | `editor_undo_group_ms` | Field, 200 to 5000. "Letters typed this close together, in milliseconds, undo as one step." |
+| Format on save | `editor_format_on_save` | Switch. "The language server formats the file as it is saved." |
+| Formatting may take | `editor_format_timeout_ms` | Field, 500 to 10000. "After this long, in milliseconds, the file is saved as it is." |
+| Trim trailing spaces | `editor_trim_trailing_spaces` | Switch |
+| End with a newline | `editor_final_newline` | Switch. "A saved file ends with a line break." |
+| Files that are not UTF-8 | `editor_non_utf8` | Open read-only or Don't open |
+| Colours up to | `editor_syntax_limit_mib` | Field, 1 to 64. "Larger files open without colours, in MiB." |
+| Colours on lines up to | `editor_long_line_bytes` | Field, 1000 to 200000. "Longer lines are drawn without colours, in bytes." |
+
+**Language servers**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Restart a crashed server | `lsp_restarts` | Field, 0 to 20 |
+| Restarts counted within | `lsp_restart_minutes` | Field, 1 to 30 |
+| Completions after typing | `lsp_completion_delay_ms` | Field, 0 to 1000 |
+| Hover after | `lsp_hover_delay_ms` | Field, 100 to 3000 |
+| Stop a server with no files | `lsp_idle_stop_s` | Field, 5 to 3600 |
+
+Then one row per language, named as people write it (C++, C#, JavaScript, and so
+on). The row shows the command Boltty would start, whether `PATH` finds it, and
+Edit or Set command. The button opens the settings file. The page only looks the
+program up. It never starts a server, and Boltty never installs one. Reset on a
+language takes that language out of `language_servers`, so Boltty's default comes
+back. Reset page to defaults leaves entries you added.
+
+**Git**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Marks in the gutter | `editor_git_marks` | Switch. "Added, changed and removed lines against the last commit." |
+
+**Compose**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Check spelling | `compose_spell_check` | Switch. "Mark misspelled words in the compose box. Text over a shell's prompt is never checked." |
+| Dictionary | `compose_dictionary` | Field. "The spelling language of the compose box, as its dictionary files are named." |
+| Dictionary folder | `compose_dictionary_dir` | Field. "Where the spelling dictionaries are (NAME.aff and NAME.dic)." |
+| Enter after sending | `compose_send_enter` | Switch. "Press Enter after the draft is sent to a program, or run it from the input. Never in an agent's own screen." |
+
+### Agents
+
+With AI features off, the page keeps **New agent panes** and hides Notifications,
+the tool rows and Add agent.
+
+**New panes**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| New agent panes | `agent_pane_access` | Read + run or Off. "What an agent started in a new pane may do." |
+
+**Notifications**
+
+A desktop notification goes out only while the window is not focused.
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Needs you | `notify_needs_you` | Menu: Card and desktop, Card, Desktop, Nothing. "When an agent asks for a permission or a hook question waits." |
+| Done | `notify_done` | The same menu. "When an agent's turn ends." |
+| Stopped | `notify_stopped` | The same menu. "When an agent exits with an error or is stopped." |
+| Card stays for | `notify_card_seconds` | Field, 2 to 60. "Seconds a done or stopped card stays, 2 to 60; the pointer on it holds it." |
+| Cards in | `notify_corner` | Bottom right or Top right |
+
+**Agent tools**
+
+One row per tool in `agents`. The row's title is the tool's name. The field sets or
+clears `acp_command`. Enter saves. Escape puts the saved text back. An emptied field
+takes `acp_command` out. A tool with one "Starts in Blocks: Boltty draws its turns.
+Empty the field to show its own screen instead." A tool without one names the
+adapter to install. Nothing on the page installs anything. Under each tool,
+**Resume command** (`resume_command` of the tool) sets or clears what is typed in a pane that ran it, after a restart:
+"Typed in a pane that ran it, after a restart. Empty: a shell. Boltty never guesses one." For example
+`claude --continue`. **Remove** takes that
+tool out of `agents` at once. There is no Reset on a tool: the list is your own
+data.
+
+**Add agent**, under the tools, opens Name and Command in place. Enter or Done adds
+the tool at the end of the list. Escape adds nothing. Both fields are needed (256
+bytes at most each). The list holds 32 tools, after which Add agent is gone. To
+rename a tool, remove it and add it again. Reset page to defaults leaves the tools
+alone. With AI features off, the tool rows and Add agent are hidden.
+
+### AI help
+
+Hidden while AI features are off. Models and model choices are your own data: no
+Reset, and Reset page to defaults leaves them alone. A model's key goes to the
+system keyring, never to the file.
+
+**Which model answers**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Default model | `ai_default` | Menu of your models. Shows None while unset. "Used wherever no other model is chosen below." |
+| Ask in the input | `ai_ask_model` | Menu. Shows Same as default while unset. "Proposes a command into the input." |
+| Help panel | `ai_panel_model` | Menu. Shows Same as default while unset. "Explains and answers beside the pane." |
+
+**Your models**
+
+One row per model, with Edit. The line under the name says where it runs (LM Studio,
+Ollama, Local server, Anthropic, OpenRouter, OpenAI, or Cloud provider), its
+address, and the model id. **Add model** adds a local model (LM Studio,
+`http://localhost:1234/v1`, protocol `openai`) and opens its editor. At most 32.
+
+The editor, opened in place:
+
+| Row | Writes | What it does |
+| --- | --- | --- |
+| Name | `ai_models`, and any choice that used the old name | "The name the model is chosen by." |
+| Endpoint | `ai_models` | "The server's address, http or https." |
+| Model id | `ai_models` | "The model the server is asked for." |
+| Key | the system keyring, not the file | Shows "in keyring" or "None". Change opens a secret field. Enter keeps it |
+| Connection | nothing | Test connection asks the server which models it has. Done closes the editor |
+
+**What the model is sent**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Shell and folder | `ai_send_shell_folder` | Switch. "The shell's name, the current folder and its git branch." |
+| Recent output | `ai_context_lines` | Stepper, 0 to 2000, step 10. "The last lines of the pane, sent with each question. 0 sends none. Secrets are always hidden first." |
+| Attached block | `ai_block_lines` | Field, 10 to 5000 |
+| Earlier messages | `ai_history_turns` | Field, 0 to 200 |
+| Earlier messages size | `ai_history_kib` | Field, 4 to 1024 |
+
+**Waiting**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Connect | `ai_connect_timeout_s` | Field, 1 to 60 |
+| First word | `ai_first_word_timeout_s` | Field, 5 to 600. "A local model may load first." |
+| Between words | `ai_idle_timeout_s` | Field, 5 to 600 |
+| Whole answer | `ai_answer_timeout_s` | Field, 30 to 3600 |
+
+**Answers**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Longest answer | `ai_answer_kib` | Field, 4 to 1024 |
+| Most tokens asked for | `ai_max_tokens` | Field, 256 to 65536 |
+
+### History
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Save history | `history` | Switch. "Keep commands and their output on this computer." |
+| Keep for | `history_days` | Field. "Days of saved history. Zero keeps everything." |
+| Output per command | `history_output_kib` | Field. "The output saved with each command, in KiB." |
+
+### Keys
+
+Read only. One card per shortcut, the key on the right. The keys come from the
+window's own key table. There is no config key, and nothing here is saved. With AI
+features off, the agent shortcuts are left out. Escape is listed last, as Close
+Settings, because it is Settings' own key.
+
+| Row | What it does |
+| --- | --- |
+| Settings | Open or close this panel |
+| Command palette | Find any command by name |
+| New tab | Start a shell in a new session |
+| Next session | Switch to the next session |
+| Switch project | Pick a project; its last tab comes forward |
+| Split columns | Put a new pane beside the current one |
+| Split rows | Put a new pane below the current one |
+| Close pane | Close the current pane |
+| Pane to the left | Move to the pane beside the current one |
+| Pane to the right | Move to the pane beside the current one |
+| Pane above | Move to the pane over the current one |
+| Pane below | Move to the pane under the current one |
+| Copy | Copy the selected text |
+| Paste | Paste into the focused pane |
+| Find | Search the focused pane's output |
+| Open file | Open a file in the editor |
+| Compose | Write a long prompt, then send it to the pane |
+| Tools panel | Show or hide the tools panel |
+| Larger text | Increase text size for this window |
+| Smaller text | Decrease text size for this window |
+| Reset zoom | Return to the saved text size |
+| Block cards | Move the keyboard between the focused pane's commands |
+| Window controls | Move the keyboard from the pane to the window's buttons |
+| Start an agent | Pick an agent to run in a pane. Hidden with AI features off |
+| Ask for a command | Switch the focused pane's input to Ask and back. Hidden with AI features off |
+| Help panel | Open or close the help panel beside the panes. Hidden with AI features off |
+| Pane agent access | Toggle agent access for the focused pane. Hidden with AI features off |
+| Stop agents | Revoke agent access and cancel pending waits. Hidden with AI features off |
+| Close Settings | Cancel an edit first, or close this panel. Escape |
+
+An action with two chords shows both, joined with " or ".
+
+Every page scrolls with the wheel or Page Up and Page Down. Hand edits of the file
+are checked every 500 ms.
+
+<!-- sources: crates/boltty/src/settings.rs (Page, page_reset, reset_row), crates/boltty/src/settings/pages/general.rs, crates/boltty/src/settings/pages/appearance.rs, crates/boltty/src/settings/pages/terminal.rs, crates/boltty/src/settings/pages/sessions.rs, crates/boltty/src/settings/pages/editor.rs, crates/boltty/src/settings/pages/agents.rs, crates/boltty/src/settings/pages/ai_help.rs, crates/boltty/src/settings/pages/history.rs, crates/boltty/src/settings/pages/keys.rs, crates/boltty/src/settings/pages/themes.rs, crates/boltty/src/settings/pages/language_servers.rs, crates/boltty/src/tokens.rs (SETTINGS_PANEL_WIDTH, SETTINGS_PANEL_MAX_HEIGHT, SETTINGS_FOOTER_TEXT, SETTINGS_POLL_MS), crates/boltty/src/window_theme.rs (token_label, chosen_id, PICKER_DARK, PICKER_LIGHT), crates/boltty-state/src/config.rs (DEFAULTS, Roundness, NotifyWay, TOOLS, LineStyle), crates/boltty-state/src/editor_config.rs, crates/boltty-state/src/ai_config.rs, crates/boltty-cli/src/server_command.rs -->
