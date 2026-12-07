@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 
 mod about;
 mod accounts;
+mod copy_mode;
 mod agent_blocks;
 mod agent_cards;
 mod agent_fallback;
@@ -1496,6 +1497,11 @@ impl MainWindow {
         }
         // Typing in the side tabs' filter, before the keys the table names (Space has no chord of its own).
         if self.side_filter_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        // Copy mode takes every key while it shows, and Ctrl+Shift+X opens it (main_window/copy_mode.rs).
+        if self.copy_mode_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }

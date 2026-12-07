@@ -71,6 +71,11 @@ pub(crate) fn mask_screen_only() -> bool {
     planted("mask-screen-only")
 }
 
+/// Copy mode's `rows` are sent before masking.
+pub(crate) fn rows_unmasked() -> bool {
+    planted("rows-unmasked")
+}
+
 /// The owner's live screen is masked with the whole scrollback every time, as it once was.
 pub(crate) fn mask_whole_scrollback() -> bool {
     planted("mask-whole-scrollback")

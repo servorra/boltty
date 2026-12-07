@@ -539,8 +539,8 @@ and `connect` attaches again. A server on HOST older than 2.1.0 is refused befor
 
 Keys go to the pane, except the prefix (**Prefix in an attached terminal**, `attach_prefix`, Ctrl+Space by default).
 After the prefix: the prefix again sends it to the program, `d` detaches, `s` opens the picker of sessions and their
-panes, `o` and the arrows go to the session's other panes and `?` shows these keys (the last three only with **Keys
-after the prefix** set to tmux's). Any other key does nothing. With the prefix set to none, only the detach key
+panes, `[` opens [copy mode](#copy-mode), `o` and the arrows go to the session's other panes and `?` shows these keys
+(the last three only with **Keys after the prefix** set to tmux's). Any other key does nothing. With the prefix set to none, only the detach key
 (`attach_detach_key`, Ctrl+\ by default) is Boltty's. A chord is Ctrl with a letter, Space or `\`; Ctrl+I and Ctrl+M are
 refused, since a terminal sends them as Tab and Enter. Nothing typed reaches a pane while the picker is open. With
 **Attaching to splits shows** set to Picker first, a session with splits opens on its picker.
@@ -549,7 +549,39 @@ Only Boltty's own drawing reaches your terminal: what a program prints is drawn 
 (masked), never copied through, and control characters and bidirectional overrides show as `�`. A program's copy
 (OSC 52) reaches your terminal's clipboard only with **Pass copies to the outer terminal** on, and a request to read
 your clipboard never does. Turning that on in the settings file waits for a yes in the window, as a looser **Commands
-typed in a pane** does.
+typed in a pane** does. Your own copy in copy mode is different: it always reaches your terminal's clipboard, as one
+OSC 52 write Boltty makes, whatever **Pass copies to the outer terminal** says, since you made it, not a program.
+
+### Copy mode
+
+Copy mode moves a cursor over a pane's history and screen with the keyboard, to select text and copy it. In the window
+Ctrl+Shift+X (or the palette's Copy mode) opens it on the focused pane: a `COPY` tag shows at the pane's top right, and
+a line under it shows the mode, the keys or a message, and where the cursor is; `y` copies to the clipboard as
+Ctrl+Shift+C does. **Keyboard copy mode** (`window_copy_mode`) off leaves Ctrl+Shift+X to the program. In an attached
+terminal it opens with the prefix, then `[`; the status line shows `COPY`, the mode (Moving, Selecting, Selecting
+lines, Selecting a block) and `line N of T`, and how many lines arrived since it opened. `q` or Esc leaves. While it
+shows, nothing you type reaches the program, and new output does not move the view or the cursor.
+
+The keys are vi's by default, or emacs's with `copy_keys = "emacs"`:
+
+| What | vi | emacs |
+| --- | --- | --- |
+| Move | `h j k l`, arrows | Ctrl+B, Ctrl+N, Ctrl+P, Ctrl+F, arrows |
+| Words | `w` `e` `b` | Alt+F, Alt+B |
+| Line start, first non-blank, end | `0` `^` `$` | Ctrl+A, Ctrl+E |
+| Top and bottom of the history | `g` `G` | Alt+<, Alt+> |
+| Half page, page | Ctrl+U, Ctrl+D; Ctrl+B, Ctrl+F, Page Up, Page Down | Alt+V, Ctrl+V, Page Up, Page Down |
+| Top, middle, bottom of the view | `H` `M` `L` | Alt+R (middle) |
+| Search forward, backward, again, reversed | `/` `?` `n` `N` | Ctrl+S, Ctrl+R, `n`, `N` |
+| Select characters, lines, a rectangle | `v` `V` Ctrl+V | Ctrl+Space, none, `R` |
+| Copy and leave | `y` | Alt+W |
+| Leave | `q`, Esc | `q`, Esc, Ctrl+G |
+
+A vi selection includes the cell under the cursor; an emacs selection ends before it. Search is plain text, case kept,
+and wraps round; `Not found: TEXT` says when there is no match. The copy joins lines a program's output wrapped,
+drops blanks at the end of each line, and goes to your terminal's clipboard (above). In copy mode the table comes
+first, so Ctrl+Space selects in emacs keys even when it is the prefix; a key the table does not take can still be the
+prefix, so the prefix and `d` detach from copy mode in vi keys.
 
 Every way out puts your terminal back as it was, with one last line: `[detached from NAME]`,
 `[detached from NAME: another client attached with -d]`, `[session NAME ended]`, `[lost the session server]`, or the

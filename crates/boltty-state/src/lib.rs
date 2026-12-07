@@ -7,6 +7,8 @@ pub mod agent_picker;
 pub mod accounts;
 pub mod agent_review;
 pub mod ai_config;
+pub mod copy_mode;
+pub mod copy_rows;
 pub mod ai_help_view;
 pub mod attach;
 pub mod agent_view;

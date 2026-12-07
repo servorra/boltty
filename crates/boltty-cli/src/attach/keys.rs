@@ -17,6 +17,8 @@ pub(super) enum Action {
     PreviousPane,
     /// The keys screen (`?`).
     Keys,
+    /// Copy mode (`[`).
+    CopyMode,
     /// A key after the prefix that does nothing; the prefix ends.
     Nothing,
 }
@@ -91,6 +93,7 @@ impl Keys {
             [byte] if Some(*byte) == prefix => Action::Send(vec![*byte]),
             b"d" => Action::Detach,
             b"s" => Action::Picker,
+            b"[" => Action::CopyMode,
             b"o" if tmux => Action::NextPane,
             b"?" if tmux => Action::Keys,
             b"\x1b[C" | b"\x1bOC" | b"\x1b[B" | b"\x1bOB" if tmux => Action::NextPane,

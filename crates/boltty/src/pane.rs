@@ -33,6 +33,7 @@ pub mod ask;
 mod blocks;
 mod command;
 pub mod compose;
+pub mod copy;
 mod find;
 pub use compose::{ComposeShown, FindShown, Settings as ComposeSettings, SharedCompose, compose_settings};
 
@@ -100,6 +101,8 @@ pub struct TerminalPane {
     selection: Option<Selection>,
     /// The find bar's matches on the grid.
     found: Vec<boltty_state::pane_find::Run>,
+    /// Copy mode, while it shows (pane/copy.rs).
+    copy: Option<copy::PaneCopy>,
     selecting: bool,
     clicks: Clicks,
     /// The button held while the program receives mouse reports, and the cell last reported.
@@ -263,6 +266,7 @@ impl TerminalPane {
             size_sent: setup.size_sent,
             selection: None,
             found: Vec::new(),
+            copy: None,
             selecting: false,
             clicks: Clicks::default(),
             reporting_button: None,
@@ -322,6 +326,9 @@ impl TerminalPane {
                             pane.snapshot = Some(snapshot);
                             pane.blocks = blocks;
                             pane.learn_commands();
+                            if pane.copy_active() {
+                                pane.copy_refresh();
+                            }
                         }
                         Update::Line(line, asked) => {
                             pane.line_update(line, asked, cx);
@@ -1175,7 +1182,7 @@ impl Render for TerminalPane {
         let drawn = self.blocks_drawn(window, cx);
         // Asked every frame: it also wakes the pane for the next blink, for the cursor and the input's caret alike.
         let blink_on = self.caret_on(cx);
-        let grid = GridElement {
+        let mut grid = GridElement {
             pane: cx.entity(),
             snapshot: drawn.snapshot,
             tops: drawn.tops,
@@ -1189,6 +1196,16 @@ impl Render for TerminalPane {
             // The command input has the caret while it takes keys; the shell's empty prompt shows none.
             show_cursor: !self.input_takes_keys() && (!self.focus.is_focused(window) || blink_on),
         };
+        // Copy mode draws its own rows, selection, matches and cursor in the grid's place (pane/copy.rs).
+        if let Some(copy) = self.copy_grid() {
+            grid.snapshot = Some(copy.snapshot);
+            grid.tops = None;
+            grid.images = None;
+            grid.selection = copy.selection;
+            grid.found = copy.found;
+            grid.show_cursor = true;
+        }
+        let copy_overlay = self.copy_overlay();
         // The pointer shows where a click goes: the arrow while the program gets the mouse, the I-beam while a drag
         // selects text (Shift takes the mouse back for selecting, as `reports` says).
         let cursor = if self.reports(window.modifiers()) && !self.record.faults().mouse_mode_ibeam()
@@ -1232,6 +1249,7 @@ impl Render for TerminalPane {
             .children(self.actions_bar(window, cx))
             .children(self.text_landmark(window))
             .children(self.found_landmark())
+            .children(copy_overlay)
             .children(self.notice.clone().map(|notice| {
                 div()
                     .absolute()

@@ -13,6 +13,7 @@
 //! `boltty-cli connect HOST SESSION` without a display runs the same client against HOST's session server, over the
 //! lanes of one ssh connection ([`run_remote`]).
 
+mod copy;
 mod draw;
 mod keys;
 mod term;
@@ -38,6 +39,7 @@ use boltty_core::{
 use boltty_state::{
     attach::{AttachSettings, PrefixKeys, SplitPane, StatusLine},
     config::Config,
+    copy_mode::{self, CopyMode, KeySet, Outcome},
 };
 use serde_json::json;
 
@@ -119,6 +121,7 @@ fn start(
         _ => client.fork_owner().map_err(|e| failed(format!("cannot reach the session server: {e}")))?,
     };
     let mut app = App::new(client, lane, config.attach, faults, remote);
+    app.copy_keys = config.copy_keys;
     if !term::entered() {
         term::enter(faults.is("attach-no-restore"))
             .map_err(|e| failed(format!("cannot set up the terminal: {e}")))?;
@@ -194,6 +197,8 @@ enum Mode {
     /// showed, so closing it leaves.
     Picker { only: Option<usize>, pick: usize, first: bool },
     Keys,
+    /// Copy mode over the shown pane (the state is `App::copy`).
+    Copy,
 }
 
 /// One row of the picker: a session (by a pane of it) or one of its panes.
@@ -245,6 +250,9 @@ struct App {
     drew_once: bool,
     /// What the wait lane saw.
     wake: Option<mpsc::Receiver<Wake>>,
+    /// Copy mode's keys (`copy_keys`), and its state while it is open.
+    copy_keys: KeySet,
+    copy: Option<(CopyMode, copy::Rows)>,
 }
 
 impl App {
@@ -273,6 +281,8 @@ impl App {
             looked: Instant::now(),
             drew_once: false,
             wake: None,
+            copy_keys: KeySet::Vi,
+            copy: None,
         }
     }
 
@@ -428,6 +438,9 @@ impl App {
         if self.dirty && may_fetch && matches!(self.mode, Mode::Pane) {
             self.fetch()?;
         }
+        if self.dirty && may_fetch && matches!(self.mode, Mode::Copy) {
+            self.copy_refresh()?;
+        }
         if self.redraw {
             self.redraw = false;
             self.draw()?;
@@ -561,7 +574,125 @@ impl App {
                 }
                 Ok(())
             }
+            Mode::Copy => self.copy_typed(bytes),
         }
+    }
+
+    /// Copy mode opens on the shown pane, its view where the pane's screen is.
+    fn copy_open(&mut self) -> Result<(), Leave> {
+        let Some(pane) = self.shown_pane() else { return Ok(()) };
+        let screen_rows = self.snapshot.as_ref().map_or(self.area().0, |s| s.rows);
+        let mut rows = match copy::Rows::open(&self.client, &pane, screen_rows) {
+            Ok(rows) => rows,
+            Err(error) if error.code == "transport_error" => return Err(self.lost(&error)),
+            // The pane closed: the next look finds the session's other pane, or its end.
+            Err(_) => return Ok(()),
+        };
+        // The planted fault `copy-scrolls-shared-view` moves the view every client of the pane shares.
+        if self.faults.is("copy-scrolls-shared-view") {
+            let _ = self.client.scroll(&pane, 1);
+        }
+        let scrolled = self.snapshot.as_ref().map_or(0, |s| s.display_offset) as u64;
+        let top = rows.next().saturating_sub(screen_rows as u64 + scrolled);
+        let cursor = rows.cursor();
+        let faults = copy_mode::Faults {
+            vi_excludes_cursor: self.faults.is("copy-vi-excludes-cursor"),
+            wrap_newline: self.faults.is("copy-wrap-newline"),
+            follows_output: self.faults.is("copy-follows-output"),
+        };
+        let area_rows = self.area().0;
+        let mode = CopyMode::open(self.copy_keys, faults, cursor, top, area_rows, &mut copy::Source {
+            rows: &mut rows,
+            client: &self.client,
+        });
+        self.copy = Some((mode, rows));
+        self.mode = Mode::Copy;
+        self.writer.forget();
+        self.redraw = true;
+        Ok(())
+    }
+
+    /// Copy mode closes and the pane shows again.
+    fn copy_close(&mut self) {
+        self.copy = None;
+        self.mode = Mode::Pane;
+        self.writer.forget();
+        self.dirty = true;
+        self.redraw = true;
+    }
+
+    /// The pane changed while copy mode shows: its rows are read again; the view stays on its lines.
+    fn copy_refresh(&mut self) -> Result<(), Leave> {
+        self.dirty = false;
+        self.fetched = Instant::now();
+        let Some((mode, rows)) = &mut self.copy else { return Ok(()) };
+        match rows.refresh(&self.client, mode.top, mode.rows) {
+            Ok(()) => {}
+            Err(error) if error.code == "transport_error" => return Err(self.lost(&error)),
+            Err(_) => {
+                self.copy_close();
+                return Ok(());
+            }
+        }
+        mode.update(&mut copy::Source { rows, client: &self.client });
+        self.redraw = true;
+        Ok(())
+    }
+
+    /// Keys in copy mode: the table first; a key it does not take may be the prefix (or, without one, the detach
+    /// key). Nothing reaches the pane.
+    fn copy_typed(&mut self, bytes: &[u8]) -> Result<(), Leave> {
+        if self.faults.is("copy-keys-reach-pane")
+            && let Some(pane) = self.shown_pane()
+        {
+            let _ = self.client.input(&pane, bytes);
+        }
+        let keys = copy::keys(bytes);
+        for (at, (key, raw)) in keys.iter().enumerate() {
+            let (key, raw) = (*key, raw.as_slice());
+            // The keys after one that left copy mode are the pane's again.
+            let rest = || keys[at + 1..].iter().flat_map(|(_, raw)| raw.clone()).collect::<Vec<u8>>();
+            if self.keys.prefixed() {
+                for action in self.keys.feed(raw) {
+                    match action {
+                        Action::Send(_) | Action::CopyMode => {}
+                        action => self.act(action)?,
+                    }
+                }
+                if !matches!(self.mode, Mode::Copy) {
+                    return self.typed(&rest());
+                }
+                self.redraw = true;
+                continue;
+            }
+            let Some((mode, rows)) = &mut self.copy else { return Ok(()) };
+            let outcome = mode.key(key, &mut copy::Source { rows, client: &self.client });
+            if let Some(error) = rows.lost.take() {
+                return Err(self.lost(&error));
+            }
+            match outcome {
+                Outcome::Stay => {}
+                Outcome::Leave => {
+                    self.copy_close();
+                    return self.typed(&rest());
+                }
+                Outcome::Copy(text) => {
+                    self.writer.keep(copy::clipboard(&text));
+                    self.copy_close();
+                    return self.typed(&rest());
+                }
+                Outcome::Unknown => {
+                    for action in self.keys.feed(raw) {
+                        match action {
+                            Action::Prefixed | Action::Detach => self.act(action)?,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            self.redraw = true;
+        }
+        Ok(())
     }
 
     fn act(&mut self, action: Action) -> Result<(), Leave> {
@@ -618,6 +749,7 @@ impl App {
                 self.redraw = true;
                 Ok(())
             }
+            Action::CopyMode => self.copy_open(),
         }
     }
 
@@ -700,6 +832,9 @@ impl App {
         let width = self.size.1;
         let pass = self.faults.is("attach-passes-output");
         let mut flags = Vec::new();
+        if matches!(self.mode, Mode::Copy) {
+            flags.push("COPY");
+        }
         if self.keys.prefixed() {
             flags.push("PREFIX");
         }
@@ -734,6 +869,27 @@ impl App {
                 (draw::lines(&lines, area_rows, width), middle)
             }
             Mode::Keys => (draw::lines(&self.keys_screen(), area_rows, width), String::new()),
+            Mode::Copy => {
+                let Some((mode, rows)) = &mut self.copy else { return Ok(()) };
+                mode.resize(area_rows);
+                let view = copy::view(mode, &mut copy::Source { rows, client: &self.client }, area_rows, width);
+                let middle = if self.keys.prefixed() {
+                    match self.settings.prefix_keys {
+                        PrefixKeys::Tmux => "d detach · s sessions · ? keys".to_owned(),
+                        PrefixKeys::Minimal => "d detach · s sessions".to_owned(),
+                    }
+                } else if let Some(prompt) = mode.prompt_text() {
+                    prompt
+                } else if let Some(message) = &mode.message {
+                    message.clone()
+                } else {
+                    format!("{} · {}", mode.mode_name(), mode.place_text())
+                };
+                if let Some(error) = rows.lost.take() {
+                    return Err(self.lost(&error));
+                }
+                (view, middle)
+            }
         };
         let status = draw::status(&self.session_name, &flags, &middle, &self.host, width);
         let mut rows = vec![Vec::new(); area_rows + 1];
@@ -784,6 +940,7 @@ impl App {
             line(&prefix, &format!("send {prefix} to the program")),
             line("d", "detach"),
             line("s", "sessions and panes"),
+            line("[", "copy mode"),
             line("o  ← → ↑ ↓", "the session's other panes"),
             line("?", "these keys"),
             (Look::Plain, String::new()),
@@ -806,6 +963,16 @@ impl App {
         out.push_str(&set(modes & MODE_MOUSE_SGR != 0, 1006));
         out.push_str(&set(modes & MODE_MOUSE_UTF8 != 0, 1005));
         out.push_str(&set(modes & MODE_FOCUS != 0, 1004));
+        if let Some((mode, _)) = self.copy.as_ref().filter(|_| matches!(self.mode, Mode::Copy)) {
+            // Copy mode's cursor is the terminal's own, a block on its cell.
+            let row = mode.cursor.line.saturating_sub(mode.top) as usize;
+            if mode.cursor.line >= mode.top && row < area_rows && mode.cursor.col < self.size.1 {
+                out.push_str(&format!("\x1b[2 q\x1b[{};{}H\x1b[?25h", row + offset + 1, mode.cursor.col + 1));
+            } else {
+                out.push_str("\x1b[?25l");
+            }
+            return out.into_bytes();
+        }
         match snapshot.and_then(|s| s.cursor.map(|c| (c, s.cursor_shape))) {
             Some(((row, col), shape)) if row < area_rows && col < self.size.1 => {
                 let shape = match shape {

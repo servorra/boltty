@@ -20,6 +20,7 @@ With AI features off, Settings > Keys and the command palette leave out the agen
 | `Ctrl+Shift+F` | Find in the focused pane's output |
 | `Ctrl+Shift+C` | Copy |
 | `Ctrl+Shift+V` | Paste into the focused pane |
+| `Ctrl+Shift+X` | [Copy mode](terminal.md#copy-mode) in the focused pane. With Keyboard copy mode off the key reaches the program |
 | `Ctrl+Shift+Enter` | Open the compose box under the focused terminal, give it the keyboard, or close it when it has the keyboard. It never sends the draft |
 | `Ctrl+=` or `Ctrl++` | Larger text, for this window |
 | `Ctrl+-` | Smaller text, for this window |

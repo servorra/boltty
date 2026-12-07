@@ -964,6 +964,74 @@ impl Terminal {
         screen.first_row -= start;
         (text, screen)
     }
+    /// Rows of the history and the screen by absolute line number (the first line the terminal ever had is 0), for
+    /// copy mode: up to `count` rows from `from`, with the text the masker needs to mask them, as
+    /// [`Terminal::display_window`] takes it for the screen. The terminal's view (`display_offset`) is left alone.
+    pub(crate) fn rows_window(&mut self, from: u64, count: usize, whole: bool) -> (TextCopy, RowsCopy) {
+        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let total = self.term.grid().history_size();
+        let evicted = self.term.grid().evicted_lines();
+        let next = evicted + (total + self.size.0) as u64;
+        let first = from.clamp(evicted, next);
+        let last = first.saturating_add(count as u64).min(next);
+        let wanted = (first - evicted) as usize..(last - evicted) as usize;
+        let mut start = if whole { 0 } else { wanted.start };
+        if !whole && !alternate {
+            self.scan_keys();
+            if let Some(open) = self.key_scan.open {
+                start = start.min(open.saturating_sub(evicted) as usize);
+            }
+        }
+        // Back to the start of the logical line: a secret can run on across wrapped rows.
+        while start > 0 && self.row_text(start as i32 - 1 - total as i32).1 {
+            start -= 1;
+        }
+        // Up to the end of the last asked row's logical line: what lies below cannot change how these rows are masked
+        // (a private key whose end is not in the text is masked to the text's end, which only hides more).
+        let mut end = wanted.end;
+        while end > wanted.start && end < total + self.size.0 && self.row_text(end as i32 - 1 - total as i32).1 {
+            end += 1;
+        }
+        let (mut lines, mut wraps) = (Vec::with_capacity(end - start), Vec::with_capacity(end - start));
+        for index in start..end {
+            let (text, wrapped) = self.row_text(index as i32 - total as i32);
+            lines.push(text);
+            wraps.push(wrapped);
+        }
+        let truncated = start == 0 && total >= self.history_lines;
+        let cursor = self
+            .text_cursor()
+            .and_then(|(row, byte)| Some((row.checked_sub(start)?, byte)))
+            .filter(|(row, _)| *row < lines.len());
+        let grid = self.term.grid();
+        let rows = wanted
+            .clone()
+            .map(|index| {
+                let row = index as i32 - total as i32;
+                let cells = (0..self.size.1)
+                    .filter_map(|col| {
+                        let cell = &grid[Point::new(Line(row), Column(col))];
+                        if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                            return None;
+                        }
+                        let shown: String = if cell.flags.contains(Flags::HIDDEN) {
+                            " ".into()
+                        } else {
+                            std::iter::once(cell.c).chain(cell.zerowidth().into_iter().flatten().copied()).collect()
+                        };
+                        Some(ShownCell { col, wide: cell.flags.contains(Flags::WIDE_CHAR), text: shown })
+                    })
+                    .collect();
+                let wrapped = grid[Point::new(Line(row), Column(self.size.1 - 1))].flags.contains(Flags::WRAPLINE);
+                (index - start, cells, wrapped)
+            })
+            .collect();
+        let point = grid.cursor.point;
+        let live_cursor = (self.term.mode().contains(TermMode::SHOW_CURSOR) && point.line.0 >= 0)
+            .then(|| (evicted + (total + point.line.0 as usize) as u64, point.column.0));
+        let text = TextCopy { lines, wraps, truncated, cursor };
+        (text, RowsCopy { first_kept: evicted, next, first, alternate, cols: self.size.1, cursor: live_cursor, rows })
+    }
     /// Byte position of the live cursor in text_context (not the scrolled view).
     pub(crate) fn text_cursor(&self) -> Option<(usize, usize)> {
         let cursor = &self.term.grid().cursor;
@@ -1399,6 +1467,52 @@ impl ScreenCopy {
             }
         }
         snapshot
+    }
+}
+/// Rows asked for by line number, unmasked, waiting for the masked lines (see [`Terminal::rows_window`]).
+pub(crate) struct RowsCopy {
+    first_kept: u64,
+    next: u64,
+    first: u64,
+    alternate: bool,
+    cols: usize,
+    /// The live cursor's line number and column.
+    cursor: Option<(u64, usize)>,
+    /// Each row's index in the text copy, its cells (wide-character spacers left out) and its wrap flag.
+    rows: Vec<(usize, Vec<ShownCell>, bool)>,
+}
+impl RowsCopy {
+    /// The `rows` reply: each row as one string per column (a character and any zero-width ones after it, `""` for
+    /// the right half of a wide character); every cell whose text differs from the masked lines shows a star, a wide
+    /// one two.
+    pub(crate) fn masked(self, lines: &[String], unmasked: bool) -> serde_json::Value {
+        let rows: Vec<serde_json::Value> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(place, (index, cells, wrapped))| {
+                let safe = lines.get(*index).map_or(&[][..], |line| line.as_bytes());
+                let mut byte = 0;
+                let mut shown = vec![String::new(); self.cols];
+                for cell in cells {
+                    let len = cell.text.len();
+                    let hidden = !unmasked && safe.get(byte..byte + len) != Some(cell.text.as_bytes());
+                    byte += len;
+                    if hidden {
+                        shown[cell.col] = "*".into();
+                        if cell.wide && cell.col + 1 < self.cols {
+                            shown[cell.col + 1] = "*".into();
+                        }
+                    } else {
+                        shown[cell.col] = cell.text.clone();
+                    }
+                }
+                serde_json::json!({"line": self.first + place as u64, "cells": shown, "wrapped": wrapped})
+            })
+            .collect();
+        let cursor = self.cursor.map(|(line, col)| serde_json::json!({"line": line, "col": col}));
+        serde_json::json!({"first_kept": self.first_kept, "next": self.next, "cursor": cursor,
+            "alternate": self.alternate, "rows": rows})
     }
 }
 fn color_source(color: Color) -> ColorSource {

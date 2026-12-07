@@ -132,6 +132,10 @@ pub struct Config {
     pub session_menu_entries: bool,
     /// A terminal attached with `boltty-cli attach`: its prefix, detach key, splits, status line and prefix keys.
     pub attach: crate::attach::AttachSettings,
+    /// Copy mode's keys (`copy_keys`), in the window and in an attached terminal.
+    pub copy_keys: crate::copy_mode::KeySet,
+    /// Copy mode in the window (`window_copy_mode`): off, Ctrl+Shift+X is the program's and the palette has no entry.
+    pub window_copy_mode: bool,
     /// The window corner the agent cards stack in.
     pub notify_corner: NotifyCorner,
     /// AI help's models and settings (docs/config.md, "AI help").
@@ -521,6 +525,8 @@ impl Default for Config {
             sessions: boltty_core::SessionSettings::default(),
             session_menu_entries: true,
             attach: crate::attach::AttachSettings::default(),
+            copy_keys: crate::copy_mode::KeySet::Vi,
+            window_copy_mode: true,
             notify_corner: NotifyCorner::BottomRight,
             new_window_panes: 1,
             ai: crate::ai_config::AiConfig::default(),
@@ -1213,6 +1219,15 @@ impl Config {
                     config.sessions.forward_clipboard =
                         value.as_bool().ok_or("attach_forward_clipboard must be a boolean")?;
                 }
+                "window_copy_mode" => {
+                    config.window_copy_mode = value.as_bool().ok_or("window_copy_mode must be a boolean")?;
+                }
+                "copy_keys" => {
+                    config.copy_keys = value
+                        .as_str()
+                        .and_then(crate::copy_mode::KeySet::parse)
+                        .ok_or(crate::copy_mode::COPY_KEYS_ERROR)?;
+                }
                 "attach_prefix" | "attach_detach_key" | "attach_split_pane" | "attach_status_line" | "attach_prefix_keys" => {
                     config.attach.read(key.as_str(), value)?;
                 }
@@ -1424,6 +1439,8 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("worktree_folder", Text("{repository}.worktrees/{branch}"), Free),
         setting("terminal_colors", Unset, Free),
         setting("scrollback_lines", Whole(10_000), Range::Whole(0, 100_000)),
+        setting("copy_keys", Text("vi"), Choices(&["vi", "emacs"])),
+        setting("window_copy_mode", Bool(true), Free),
         // Sessions
         setting("keep_shells_on_upgrade", Bool(true), Free),
         setting("session_list", Text("named"), Choices(&["named", "all"])),

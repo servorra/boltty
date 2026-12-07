@@ -125,6 +125,12 @@ const SHORTCUTS: &[Shortcut] = &[
         false,
     ),
     shortcut(
+        "Copy mode",
+        "Move through the focused pane's output with the keyboard, to select and copy.",
+        Action::CopyMode,
+        false,
+    ),
+    shortcut(
         "Find",
         "Search the focused pane's output.",
         Action::FindInScrollback,
@@ -215,9 +221,12 @@ const SHORTCUTS: &[Shortcut] = &[
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     // The window's own Post-AI mode, which the server decides, not the file's: with --post-ai they differ.
     let post_ai = context.post_ai;
+    // With Keyboard copy mode off the window has no copy mode, and Ctrl+Shift+X is the program's.
+    let copy_mode = context.config.window_copy_mode;
     SHORTCUTS
         .iter()
         .filter(|shortcut| !(post_ai && shortcut.agent))
+        .filter(|shortcut| copy_mode || shortcut.action != Action::CopyMode)
         .map(|shortcut| {
             // An action with two chords (Ctrl+= and Ctrl++) shows both, in the table's order.
             let keys = chords_for(shortcut.action)

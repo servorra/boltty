@@ -9,7 +9,7 @@ use super::TerminalPane;
 use crate::tokens as t;
 
 /// The colour of a theme colour's red, green and blue, as the grid paints cells.
-fn rgb(colour: [u8; 4]) -> [u8; 3] {
+pub(super) fn rgb(colour: [u8; 4]) -> [u8; 3] {
     [colour[0], colour[1], colour[2]]
 }
 

@@ -94,6 +94,8 @@ fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str, CoreError> {
         .and_then(Value::as_str)
         .ok_or_else(|| invalid(format!("{key} must be a string")))
 }
+/// The most rows one `rows` request reads (copy mode pages through history in pieces this size or smaller).
+const ROWS_MOST: u64 = 512;
 fn number(v: &Value, key: &str, min: u64, max: u64) -> Result<u64, CoreError> {
     let n = v
         .get(key)
@@ -822,6 +824,7 @@ impl Engine {
             "window_changes" => &["after", "timeout_ms", "tab_id"],
             "snapshot" => &["tab_id", "known_generation", "known_images", "known_rows", "known_cols"],
             "history" => &["tab_id", "offset", "limit"],
+            "rows" => &["tab_id", "from", "count"],
             "scroll" => &["tab_id", "delta"],
             "input" => &["tab_id", "data"],
             "resize" => &["tab_id", "rows", "cols", "cell_width", "cell_height"],
@@ -1117,6 +1120,14 @@ impl Engine {
                     json!({"generation":generation,"unchanged":false,"snapshot":snapshot,"pixels":pixels,
                         "block_anchors":block_anchors}),
                 )
+            }
+            "rows" => {
+                // Copy mode's rows by line number, masked as a snapshot is; the terminal's shared view stays.
+                let from = number(args, "from", 0, u64::MAX)?;
+                let count = number(args, "count", 1, ROWS_MOST)? as usize;
+                let whole = crate::faults::mask_whole_scrollback() || self.0.1.policy.spans_lines();
+                let (text, rows) = tab.terminal.lock().unwrap().rows_window(from, count, whole);
+                Ok(rows.masked(&self.0.1.policy.display_text(text)?, crate::faults::rows_unmasked()))
             }
             "history" => {
                 let offset = if args.get("offset").is_some() {

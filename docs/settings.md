@@ -174,6 +174,13 @@ These buttons handle themes, not the whole settings file.
 | --- | --- | --- |
 | History lines | `scrollback_lines` | Field, 0 to 100000. "Lines kept above the screen, 0 to 100000. New terminals take a change; open ones keep theirs." |
 
+**Copy mode**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Keyboard copy mode | `window_copy_mode` | Switch. "Ctrl+Shift+X moves a cursor over a pane's output to select and copy. Off, the keys reach the program." |
+| Copy mode keys | `copy_keys` | vi, emacs. "The keys copy mode takes here and in an attached terminal." |
+
 **Clipboard**
 
 | Row | Key | Control |

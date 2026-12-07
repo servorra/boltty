@@ -35,7 +35,7 @@ Checks (expected values fixed before the run; texts from the approved mockup and
        are config errors with their exact texts
   S24  two splits, the right focused: focused shows the right pane ("pane 2 of 2"); picker: no pane, the picker,
        typed keys reach no pane, choosing the left shows it; prefix s: the session picker, q closes it
-  S24b the keys screen (prefix ?); minimal keys: "d detach · s sessions", and o and ? do nothing
+  S24b the keys screen (prefix ?; since 2026-12-06 it lists "[  copy mode" after s); minimal keys: "d detach · s sessions", and o and ? do nothing
   S25  forward_clipboard off: a pane's OSC 52 copy gives no OSC 52 in the client's output; on: exactly one, built by
        the client with the same data; a read request is forwarded in neither and answered by nothing
   S26  two readers of clipboard_events (the text client and an owner connection) each get all three copies
@@ -109,6 +109,8 @@ KEYS_SCREEN = [
     "  Ctrl+Space   send Ctrl+Space to the program",
     "  d            detach",
     "  s            sessions and panes",
+    # Added 2026-12-06 with copy mode (P2c): the keys screen shows every key the prefix takes.
+    "  [            copy mode",
     "  o  ← → ↑ ↓   the session's other panes",
     "  ?            these keys",
     "",

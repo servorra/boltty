@@ -133,6 +133,8 @@ pub enum Action {
     RenameTab,
     Copy,
     Paste,
+    /// Copy mode in the focused pane: a keyboard cursor over its history, to select and copy (`window_copy_mode`).
+    CopyMode,
     ToggleAgentAccess,
     ZoomIn,
     ZoomOut,
@@ -192,6 +194,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(Mods::CTRL_SHIFT, Key::Char('r'), Action::RenameTab),
     bind(Mods::CTRL_SHIFT, Key::Char('c'), Action::Copy),
     bind(Mods::CTRL_SHIFT, Key::Char('v'), Action::Paste),
+    bind(Mods::CTRL_SHIFT, Key::Char('x'), Action::CopyMode),
     bind(Mods::CTRL_SHIFT, Key::Char('a'), Action::ToggleAgentAccess),
     bind(Mods::CTRL, Key::Char('='), Action::ZoomIn),
     bind(Mods::CTRL, Key::Char('+'), Action::ZoomIn),
@@ -253,6 +256,8 @@ mod tests {
         ("Ctrl+Shift+R", Action::RenameTab),
         ("Ctrl+Shift+C", Action::Copy),
         ("Ctrl+Shift+V", Action::Paste),
+        // Copy mode (sessions mockup, choice 1 A, Marc 2026-12-01): free in today's window, as WezTerm has it.
+        ("Ctrl+Shift+X", Action::CopyMode),
         ("Ctrl+Shift+A", Action::ToggleAgentAccess),
         ("Ctrl+=", Action::ZoomIn),
         ("Ctrl++", Action::ZoomIn),

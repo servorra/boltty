@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.0 - Unreleased
+
+### Added
+
+- Copy mode in the window: Ctrl+Shift+X (or the palette's Copy mode) moves a cursor over the focused pane's output
+  with the keyboard, selects and copies, with a `COPY` tag and a line under the pane; Settings > Terminal has
+  **Keyboard copy mode** (`window_copy_mode`) and **Copy mode keys** (`copy_keys`).
+- Copy mode in a terminal attached with `boltty-cli attach`: the prefix, then `[`, moves a cursor over the pane's
+  history and screen with vi keys (or emacs keys with `copy_keys`), selects characters, lines or a rectangle, searches,
+  and copies to your terminal's clipboard. Nothing typed reaches the program, new output leaves the view where it is,
+  and no other client's view moves. The session server answers a new owner request, `rows`, with masked rows of a
+  pane's history by line number.
+
 ## 2.1.0 - 2026-12-06
 
 ### Breaking changes

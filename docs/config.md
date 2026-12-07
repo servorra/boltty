@@ -153,6 +153,8 @@ beside the settings file.
 | `cursor_blink_time_ms` | integer | `1200` | Blink cycle | 100 to 10000. One full on-and-off cycle, in milliseconds |
 | `cursor_blink_timeout_s` | integer | `10` | Stop blinking after | 1 to 2147483. Seconds after the last key that blinking stops, with the cursor shown |
 | `scrollback_lines` | integer | `10000` | History lines | 0 to 100000. Lines kept above the screen. New terminals take a change; open ones keep theirs. Another value is a config error: `scrollback_lines must be an integer between 0 and 100000` |
+| `copy_keys` | string | `vi` | Copy mode keys | `vi` or `emacs` (see [copy mode](terminal.md#copy-mode)). It applies the next time copy mode opens; an attached terminal reads it when it attaches. Another value is a config error: `copy_keys must be "vi" or "emacs"` |
+| `window_copy_mode` | boolean | `true` | Keyboard copy mode | Copy mode in the window: Ctrl+Shift+X and the palette's Copy mode. Off: the key reaches the program and the palette does not offer it; an attached terminal keeps its copy mode |
 | `osc52_write` | boolean | `true` | Clipboard writes | Programs may write the clipboard (OSC 52). A store is bounded at 1 MiB decoded |
 | `osc52_read` | boolean | `false` | Clipboard reads | Programs may read the clipboard. A reply is capped at 64 KiB |
 | `ask_before_closing` | boolean | `true` | Ask before closing | Ask before a close that would end a running program, an agent or an unsent draft. Unsaved editor files stop a close whatever this says |

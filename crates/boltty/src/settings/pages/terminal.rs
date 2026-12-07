@@ -317,6 +317,20 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         .within(0, 100_000)
         .in_group("History"),
         Row::switch(
+            "window_copy_mode",
+            "Keyboard copy mode",
+            "Ctrl+Shift+X moves a cursor over a pane's output to select and copy. Off, the keys reach the program.",
+            config.window_copy_mode,
+        )
+        .in_group("Copy mode"),
+        Row::segments(
+            "copy_keys",
+            "Copy mode keys",
+            "The keys copy mode takes here and in an attached terminal.",
+            &[("vi", json!("vi")), ("emacs", json!("emacs"))],
+            &json!(config.copy_keys.name()),
+        ),
+        Row::switch(
             "osc52_write",
             "Clipboard writes",
             "Programs in the terminal may copy text (OSC 52).",

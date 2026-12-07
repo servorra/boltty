@@ -69,7 +69,7 @@ fn icon_of(command: &Command) -> Icon {
         Command::Action(action) => match action {
             Action::FindInScrollback => Icon::Search,
             Action::OpenFile => Icon::File,
-            Action::Copy => Icon::Copy,
+            Action::Copy | Action::CopyMode => Icon::Copy,
             Action::Paste => Icon::Paste,
             Action::ZoomReset => Icon::Reset,
             Action::ToggleAgentPicker | Action::ToggleAgentAccess | Action::ToggleAsk => {
@@ -210,6 +210,10 @@ impl MainWindow {
         }
         if self.kit.record().faults().palette_no_about() {
             found.retain(|entry| entry.command != Command::About);
+        }
+        // With Keyboard copy mode off the window has no copy mode, so the palette does not offer it.
+        if !self.window_copy_mode() {
+            found.retain(|entry| entry.command != Command::Action(Action::CopyMode));
         }
         if self.kit.record().faults().palette_drops_find() {
             found.retain(|entry| entry.command != Command::Action(Action::FindInScrollback));
