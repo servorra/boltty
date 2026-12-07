@@ -1,6 +1,7 @@
 //! gpui-ce keystrokes to the bytes a terminal program reads, as xterm (TERM=xterm-256color) sends them, checked
 //! against its terminfo entry.
 
+use boltty_core::Keyboard;
 use gpui::{Keystroke, Modifiers};
 
 /// A key that is not text.
@@ -42,8 +43,12 @@ enum Key<'a> {
 }
 
 /// Bytes for a keystroke the pane handles itself, or None when the key is plain text that the input method
-/// delivers (so a composed character is never sent twice).
-pub fn bytes_for(keystroke: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
+/// delivers (so a composed character is never sent twice). `keyboard` is how the program asked for keys (Kitty's
+/// keyboard protocol, xterm's modifyOtherKeys); None, as for a program that asked nothing, gives today's bytes.
+pub fn bytes_for(keystroke: &Keystroke, app_cursor: bool, keyboard: Option<Keyboard>) -> Option<Vec<u8>> {
+    if let Some(bytes) = keyboard.and_then(|keyboard| extended_bytes(keystroke, keyboard)) {
+        return Some(bytes);
+    }
     let modifiers = &keystroke.modifiers;
     let key = match named(&keystroke.key) {
         Some(named) => Key::Named(named),
@@ -145,6 +150,62 @@ fn key_bytes(key: &Key<'_>, text: Option<&str>, modifiers: &Modifiers, app_curso
     bytes
 }
 
+/// A key's code for the extended encodings: Enter 13, Tab 9, Backspace 127, Esc 27, Space 32, a character its
+/// unshifted Unicode value; None for the keys that keep their own sequences (arrows, editing and function keys).
+fn key_code(keystroke: &Keystroke) -> Option<u32> {
+    match named(&keystroke.key) {
+        Some(NamedKey::Enter) => Some(13),
+        Some(NamedKey::Tab) => Some(9),
+        Some(NamedKey::Backspace) => Some(127),
+        Some(NamedKey::Escape) => Some(27),
+        Some(NamedKey::Space) => Some(32),
+        Some(_) => None,
+        None => {
+            let mut chars = keystroke.key.chars();
+            let c = chars.next()?;
+            chars.next().is_none().then(|| c.to_lowercase().next().unwrap_or(c) as u32)
+        }
+    }
+}
+
+/// The bytes a key sends as the program asked (docs/terminal.md, "Extended keys"), or None to send today's. Kitty's
+/// flags win over modifyOtherKeys. Flag 1 encodes Esc, and Enter, Tab and Backspace with a modifier, and a character
+/// with Ctrl or Alt, as CSI code ; mods u; flag 8 encodes every such key, the plain ones too. modifyOtherKeys 1 encodes
+/// the modified keys whose bytes would not show the modifier (Enter with any, Tab with Ctrl, Backspace with Shift) as
+/// CSI 27 ; mods ; code ~, and level 2 also every character with Ctrl or Alt.
+fn extended_bytes(keystroke: &Keystroke, keyboard: Keyboard) -> Option<Vec<u8>> {
+    let modifiers = &keystroke.modifiers;
+    let code = key_code(keystroke)?;
+    let m = 1 + u32::from(modifiers.shift) + 2 * u32::from(modifiers.alt) + 4 * u32::from(modifiers.control);
+    let kitty = |m: u32| -> Vec<u8> {
+        if m > 1 { format!("\x1b[{code};{m}u") } else { format!("\x1b[{code}u") }.into_bytes()
+    };
+    let named = matches!(code, 13 | 9 | 127 | 27);
+    let ctrl_or_alt = modifiers.control || modifiers.alt;
+    if keyboard.kitty & 8 != 0 {
+        return Some(kitty(m));
+    }
+    if keyboard.kitty & 1 != 0 {
+        return match code {
+            27 => Some(kitty(m)),
+            13 | 9 | 127 if m > 1 => Some(kitty(m)),
+            _ if !named && ctrl_or_alt => Some(kitty(m)),
+            _ => None,
+        };
+    }
+    let other = |m: u32| format!("\x1b[27;{m};{code}~").into_bytes();
+    match keyboard.modify_other_keys {
+        0 => None,
+        level => match code {
+            13 if m > 1 => Some(other(m)),
+            9 if modifiers.control => Some(other(m)),
+            127 if modifiers.shift && !ctrl_or_alt => Some(other(m)),
+            _ if level >= 2 && !named && ctrl_or_alt => Some(other(m)),
+            _ => None,
+        },
+    }
+}
+
 /// The control character a lone lower-case letter stands for (j is U+000A).
 fn control_letter(key: &str) -> Option<u8> {
     match key.as_bytes() {
@@ -199,40 +260,40 @@ mod tests {
     fn same_bytes_as_xterm() {
         // Expected bytes from `infocmp -1 xterm-256color` (kcuu1=\\EOA in keypad mode, kf6=\\E[17~, kri=\\E[1;2A,
         // kRIT5=\\E[1;5C, kcbt=\\E[Z) and xterm's ctlseqs for normal cursor mode.
-        assert_eq!(bytes_for(&stroke("end"), true).as_deref(), Some(&b"\x1bOF"[..]));
-        assert_eq!(bytes_for(&stroke("shift-up"), true).as_deref(), Some(&b"\x1b[1;2A"[..]));
-        assert_eq!(bytes_for(&stroke("ctrl-f5"), false).as_deref(), Some(&b"\x1b[15;5~"[..]));
-        assert_eq!(bytes_for(&typed("alt-x", "x"), false).as_deref(), Some(&b"\x1bx"[..]));
+        assert_eq!(bytes_for(&stroke("end"), true, None).as_deref(), Some(&b"\x1bOF"[..]));
+        assert_eq!(bytes_for(&stroke("shift-up"), true, None).as_deref(), Some(&b"\x1b[1;2A"[..]));
+        assert_eq!(bytes_for(&stroke("ctrl-f5"), false, None).as_deref(), Some(&b"\x1b[15;5~"[..]));
+        assert_eq!(bytes_for(&typed("alt-x", "x"), false, None).as_deref(), Some(&b"\x1bx"[..]));
         assert_eq!(
-            bytes_for(&stroke("up"), false).as_deref(),
+            bytes_for(&stroke("up"), false, None).as_deref(),
             Some(&b"\x1b[A"[..])
         );
         assert_eq!(
-            bytes_for(&stroke("up"), true).as_deref(),
+            bytes_for(&stroke("up"), true, None).as_deref(),
             Some(&b"\x1bOA"[..])
         );
         assert_eq!(
-            bytes_for(&stroke("ctrl-right"), false).as_deref(),
+            bytes_for(&stroke("ctrl-right"), false, None).as_deref(),
             Some(&b"\x1b[1;5C"[..])
         );
         assert_eq!(
-            bytes_for(&stroke("f6"), false).as_deref(),
+            bytes_for(&stroke("f6"), false, None).as_deref(),
             Some(&b"\x1b[17~"[..])
         );
         assert_eq!(
-            bytes_for(&stroke("shift-tab"), false).as_deref(),
+            bytes_for(&stroke("shift-tab"), false, None).as_deref(),
             Some(&b"\x1b[Z"[..])
         );
         assert_eq!(
-            bytes_for(&stroke("ctrl-c"), false).as_deref(),
+            bytes_for(&stroke("ctrl-c"), false, None).as_deref(),
             Some(&b"\x03"[..])
         );
         assert_eq!(
-            bytes_for(&stroke("enter"), false).as_deref(),
+            bytes_for(&stroke("enter"), false, None).as_deref(),
             Some(&b"\r"[..])
         );
         assert_eq!(
-            bytes_for(&stroke("backspace"), false).as_deref(),
+            bytes_for(&stroke("backspace"), false, None).as_deref(),
             Some(&b"\x7f"[..])
         );
     }
@@ -245,13 +306,13 @@ mod tests {
             key_char: None,
             ..Keystroke::default()
         };
-        assert_eq!(bytes_for(&linefeed, false).as_deref(), Some(&b"\n"[..]));
+        assert_eq!(bytes_for(&linefeed, false, None).as_deref(), Some(&b"\n"[..]));
         // A real J key carries its text and is left to the input method.
         let letter = Keystroke {
             key_char: Some("j".into()),
             ..linefeed
         };
-        assert_eq!(bytes_for(&letter, false), None);
+        assert_eq!(bytes_for(&letter, false, None), None);
     }
 
     /// A letter key as gpui-ce's X11 and Wayland keyboards deliver it: with the text it types.
@@ -264,7 +325,46 @@ mod tests {
 
     #[test]
     fn plain_text_is_left_to_the_input_method() {
-        assert_eq!(bytes_for(&typed("a", "a"), false), None);
-        assert_eq!(bytes_for(&typed("shift-a", "A"), false), None);
+        assert_eq!(bytes_for(&typed("a", "a"), false, None), None);
+        assert_eq!(bytes_for(&typed("shift-a", "A"), false, None), None);
+    }
+
+    #[test]
+    fn extended_keys_as_the_program_asked() {
+        let send = |text: &str, typed_text: Option<&str>, kitty: u8, other: u8| {
+            let stroke = match typed_text {
+                Some(t) => typed(text, t),
+                None => stroke(text),
+            };
+            let keyboard = Some(Keyboard { kitty, modify_other_keys: other });
+            bytes_for(&stroke, false, keyboard).map(|b| String::from_utf8(b).unwrap())
+        };
+        let csi = |rest: &str| Some(format!("\x1b[{rest}"));
+        // Kitty flag 1 (the contract's E2).
+        assert_eq!(send("shift-enter", None, 1, 0), csi("13;2u"));
+        assert_eq!(send("ctrl-enter", None, 1, 0), csi("13;5u"));
+        assert_eq!(send("alt-enter", None, 1, 0), csi("13;3u"));
+        assert_eq!(send("escape", None, 1, 0), csi("27u"));
+        assert_eq!(send("ctrl-i", None, 1, 0), csi("105;5u"));
+        assert_eq!(send("tab", None, 1, 0), Some("\t".into()));
+        assert_eq!(send("ctrl-m", None, 1, 0), csi("109;5u"));
+        assert_eq!(send("enter", None, 1, 0), Some("\r".into()));
+        assert_eq!(send("a", Some("a"), 1, 0), None);
+        assert_eq!(send("shift-tab", None, 1, 0), csi("9;2u"));
+        assert_eq!(send("up", None, 1, 0), csi("A"));
+        // Flags 1 and 8 (E3).
+        assert_eq!(send("a", Some("a"), 9, 0), csi("97u"));
+        assert_eq!(send("shift-a", Some("A"), 9, 0), csi("97;2u"));
+        assert_eq!(send("tab", None, 9, 0), csi("9u"));
+        assert_eq!(send("enter", None, 9, 0), csi("13u"));
+        // modifyOtherKeys 2 and 1 (E4).
+        assert_eq!(send("shift-enter", None, 0, 2), csi("27;2;13~"));
+        assert_eq!(send("ctrl-enter", None, 0, 2), csi("27;5;13~"));
+        assert_eq!(send("ctrl-i", None, 0, 2), csi("27;5;105~"));
+        assert_eq!(send("ctrl-a", None, 0, 1), Some("\u{1}".into()));
+        assert_eq!(send("alt-a", Some("a"), 0, 1), Some("\x1ba".into()));
+        assert_eq!(send("shift-tab", None, 0, 1), csi("Z"));
+        // Nothing asked: today's bytes.
+        assert_eq!(bytes_for(&stroke("shift-enter"), false, None).as_deref(), Some(&b"\r"[..]));
     }
 }

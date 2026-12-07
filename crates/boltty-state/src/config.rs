@@ -1215,6 +1215,9 @@ impl Config {
                 "session_menu_entries" => {
                     config.session_menu_entries = value.as_bool().ok_or("session_menu_entries must be a boolean")?;
                 }
+                "extended_keys" => {
+                    config.sessions.extended_keys = value.as_bool().ok_or("extended_keys must be a boolean")?;
+                }
                 "attach_forward_clipboard" => {
                     config.sessions.forward_clipboard =
                         value.as_bool().ok_or("attach_forward_clipboard must be a boolean")?;
@@ -1441,6 +1444,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("scrollback_lines", Whole(10_000), Range::Whole(0, 100_000)),
         setting("copy_keys", Text("vi"), Choices(&["vi", "emacs"])),
         setting("window_copy_mode", Bool(true), Free),
+        setting("extended_keys", Bool(true), Free),
         // Sessions
         setting("keep_shells_on_upgrade", Bool(true), Free),
         setting("session_list", Text("named"), Choices(&["named", "all"])),

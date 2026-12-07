@@ -79,6 +79,12 @@ bitflags! {
         const REPORT_ALTERNATE_KEYS   = 1 << 20;
         const REPORT_ALL_KEYS_AS_ESC  = 1 << 21;
         const REPORT_ASSOCIATED_TEXT  = 1 << 22;
+        /// Boltty: the terminal was made with extended keys (`Config::kitty_keyboard`), so a program may ask for
+        /// Kitty's keyboard protocol and modifyOtherKeys. Kept in the modes so it survives a reset and a hand-over.
+        const EXTENDED_KEYS           = 1 << 23;
+        /// Boltty: xterm's modifyOtherKeys level 1 or 2 as the program set it.
+        const MODIFY_OTHER_KEYS_1     = 1 << 24;
+        const MODIFY_OTHER_KEYS_2     = 1 << 25;
         const MOUSE_MODE              = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits();
         const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                       | Self::REPORT_EVENT_TYPES.bits()
@@ -351,6 +357,13 @@ pub struct Config {
     /// Whether to enable kitty keyboard protocol.
     pub kitty_keyboard: bool,
 
+    /// Boltty: the Kitty keyboard flags a terminal keeps when a program asks for more (disambiguate and all keys as
+    /// escape codes); the answer to `CSI ? u` names only these.
+    pub kitty_flags_kept: KeyboardModes,
+
+    /// Boltty, for a planted gate fault only: `CSI ? u` names the flags asked for instead of the ones kept.
+    pub report_asked_flags: bool,
+
     /// OSC52 support mode.
     pub osc52: Osc52,
 }
@@ -363,6 +376,8 @@ impl Default for Config {
             default_cursor_style: Default::default(),
             vi_mode_cursor_style: Default::default(),
             kitty_keyboard: Default::default(),
+            kitty_flags_kept: KeyboardModes::DISAMBIGUATE_ESC_CODES | KeyboardModes::REPORT_ALL_KEYS_AS_ESC,
+            report_asked_flags: false,
             osc52: Default::default(),
         }
     }
@@ -414,6 +429,7 @@ impl<T> Term<T> {
         let num_lines = dimensions.screen_lines();
 
         let history_size = config.scrolling_history;
+        let extended_keys = config.kitty_keyboard;
         let grid = Grid::new(num_lines, num_cols, history_size);
         let inactive_grid = Grid::new(num_lines, num_cols, 0);
 
@@ -442,7 +458,11 @@ impl<T> Term<T> {
             is_focused: Default::default(),
             selection: Default::default(),
             title: Default::default(),
-            mode: Default::default(),
+            mode: if extended_keys {
+                TermMode::default() | TermMode::EXTENDED_KEYS
+            } else {
+                TermMode::default()
+            },
         }
     }
 
@@ -710,6 +730,12 @@ impl<T> Term<T> {
     #[inline]
     pub fn mode(&self) -> &TermMode {
         &self.mode
+    }
+
+    /// Boltty: turns extended keys on or off in a running terminal, for a planted gate fault only (a terminal keeps
+    /// what it was made with).
+    pub fn set_extended_keys(&mut self, on: bool) {
+        self.mode.set(TermMode::EXTENDED_KEYS, on);
     }
 
     /// Swap primary and alternate screen buffer.
@@ -1275,7 +1301,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn report_keyboard_mode(&mut self) {
-        if !self.config.kitty_keyboard {
+        if !self.mode.contains(TermMode::EXTENDED_KEYS) {
             return;
         }
 
@@ -1288,27 +1314,30 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn push_keyboard_mode(&mut self, mode: KeyboardModes) {
-        if !self.config.kitty_keyboard {
+        if !self.mode.contains(TermMode::EXTENDED_KEYS) {
             return;
         }
 
         trace!("Pushing `{mode:?}` keyboard mode into the stack");
 
         if self.keyboard_mode_stack.len() >= KEYBOARD_MODE_STACK_MAX_DEPTH {
-            let removed = self.title_stack.remove(0);
+            // Boltty: upstream took the entry off the title stack here.
+            let removed = self.keyboard_mode_stack.remove(0);
             trace!(
                 "Removing '{removed:?}' from bottom of keyboard mode stack that exceeds its \
                  maximum depth"
             );
         }
 
-        self.keyboard_mode_stack.push(mode);
-        self.set_keyboard_mode(mode.into(), KeyboardModesApplyBehavior::Replace);
+        // Boltty: only the kept flags apply, and only they are remembered (so `CSI ? u` names what applies).
+        let kept = mode & self.config.kitty_flags_kept;
+        self.keyboard_mode_stack.push(if self.config.report_asked_flags { mode } else { kept });
+        self.set_keyboard_mode(kept.into(), KeyboardModesApplyBehavior::Replace);
     }
 
     #[inline]
     fn pop_keyboard_modes(&mut self, to_pop: u16) {
-        if !self.config.kitty_keyboard {
+        if !self.mode.contains(TermMode::EXTENDED_KEYS) {
             return;
         }
 
@@ -1318,16 +1347,60 @@ impl<T: EventListener> Handler for Term<T> {
 
         // Reload active mode.
         let mode = self.keyboard_mode_stack.last().copied().unwrap_or(KeyboardModes::NO_MODE);
-        self.set_keyboard_mode(mode.into(), KeyboardModesApplyBehavior::Replace);
+        self.set_keyboard_mode((mode & self.config.kitty_flags_kept).into(), KeyboardModesApplyBehavior::Replace);
     }
 
     #[inline]
     fn set_keyboard_mode(&mut self, mode: KeyboardModes, apply: KeyboardModesApplyBehavior) {
-        if !self.config.kitty_keyboard {
+        if !self.mode.contains(TermMode::EXTENDED_KEYS) {
             return;
         }
 
-        self.set_keyboard_mode(mode.into(), apply);
+        // Boltty: the flags change on the top of the stack (one is pushed when it is empty), so `CSI ? u` names the
+        // flags that apply; upstream changed only the active modes.
+        let top = self.keyboard_mode_stack.last().copied().unwrap_or(KeyboardModes::NO_MODE);
+        let asked = match apply {
+            KeyboardModesApplyBehavior::Replace => mode,
+            KeyboardModesApplyBehavior::Union => top | mode,
+            KeyboardModesApplyBehavior::Difference => top - mode,
+        };
+        let kept = asked & self.config.kitty_flags_kept;
+        let remembered = if self.config.report_asked_flags { asked } else { kept };
+        match self.keyboard_mode_stack.last_mut() {
+            Some(top) => *top = remembered,
+            None => self.keyboard_mode_stack.push(remembered),
+        }
+        self.set_keyboard_mode(kept.into(), KeyboardModesApplyBehavior::Replace);
+    }
+
+    /// Boltty: xterm's modifyOtherKeys level, kept in the modes; ignored unless the terminal has extended keys.
+    #[inline]
+    fn set_modify_other_keys(&mut self, mode: ansi::ModifyOtherKeys) {
+        if !self.mode.contains(TermMode::EXTENDED_KEYS) {
+            return;
+        }
+        self.mode.remove(TermMode::MODIFY_OTHER_KEYS_1 | TermMode::MODIFY_OTHER_KEYS_2);
+        match mode {
+            ansi::ModifyOtherKeys::Reset => {}
+            ansi::ModifyOtherKeys::EnableExceptWellDefined => self.mode.insert(TermMode::MODIFY_OTHER_KEYS_1),
+            ansi::ModifyOtherKeys::EnableAll => self.mode.insert(TermMode::MODIFY_OTHER_KEYS_2),
+        }
+    }
+
+    /// Boltty: `CSI ? 4 m` is answered `CSI > 4 ; level m`.
+    #[inline]
+    fn report_modify_other_keys(&mut self) {
+        if !self.mode.contains(TermMode::EXTENDED_KEYS) {
+            return;
+        }
+        let level = if self.mode.contains(TermMode::MODIFY_OTHER_KEYS_2) {
+            2
+        } else if self.mode.contains(TermMode::MODIFY_OTHER_KEYS_1) {
+            1
+        } else {
+            0
+        };
+        self.event_proxy.send_event(Event::PtyWrite(format!("\x1b[>4;{level}m")));
     }
 
     #[inline]
@@ -1856,8 +1929,8 @@ impl<T: EventListener> Handler for Term<T> {
         self.keyboard_mode_stack = Default::default();
         self.inactive_keyboard_mode_stack = Default::default();
 
-        // Preserve vi mode across resets.
-        self.mode &= TermMode::VI;
+        // Preserve vi mode across resets, and (Boltty) whether the terminal has extended keys.
+        self.mode &= TermMode::VI | TermMode::EXTENDED_KEYS;
         self.mode.insert(TermMode::default());
 
         self.event_proxy.send_event(Event::CursorBlinkingChange);

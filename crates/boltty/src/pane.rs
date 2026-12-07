@@ -618,6 +618,16 @@ impl TerminalPane {
         }
     }
 
+    /// How the program asked for keys (extended keys); the planted `extended-keys-unasked` encodes as Kitty's flag 1
+    /// for a program that asked nothing.
+    fn keyboard(&self) -> Option<boltty_core::Keyboard> {
+        let asked = self.snapshot.as_ref().and_then(|s| s.keyboard);
+        if asked.is_none() && self.record.faults().is("extended-keys-unasked") {
+            return Some(boltty_core::Keyboard { kitty: 1, modify_other_keys: 0 });
+        }
+        asked
+    }
+
     fn modes(&self) -> (u32, bool) {
         self.snapshot
             .as_ref()
@@ -722,7 +732,7 @@ impl TerminalPane {
             self.input_key(keystroke, cx);
             return;
         }
-        if let Some(bytes) = keys::bytes_for(keystroke, self.modes().1) {
+        if let Some(bytes) = keys::bytes_for(keystroke, self.modes().1, self.keyboard()) {
             self.trace.borrow_mut().key_event();
             self.program_keys(&bytes);
             if self.send(&bytes) {

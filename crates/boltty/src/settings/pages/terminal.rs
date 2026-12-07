@@ -331,6 +331,13 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
             &json!(config.copy_keys.name()),
         ),
         Row::switch(
+            "extended_keys",
+            "Extended keys",
+            "Programs that ask can tell Shift+Enter, Ctrl+Enter and Esc apart. New terminals take a change.",
+            config.sessions.extended_keys,
+        )
+        .in_group("Keys"),
+        Row::switch(
             "osc52_write",
             "Clipboard writes",
             "Programs in the terminal may copy text (OSC 52).",

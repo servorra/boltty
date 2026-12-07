@@ -12,6 +12,10 @@
   and copies to your terminal's clipboard. Nothing typed reaches the program, new output leaves the view where it is,
   and no other client's view moves. The session server answers a new owner request, `rows`, with masked rows of a
   pane's history by line number.
+- Extended keys: a program in a pane that asks for Kitty's keyboard protocol (flags 1 and 8) or xterm's
+  modifyOtherKeys gets Shift+Enter, Ctrl+Enter, Alt+Enter, Esc and Ctrl+I as keys of their own, so coding agents can
+  take Shift+Enter for a new line without tmux. Settings > Terminal, **Extended keys** (`extended_keys`, on); new
+  terminals take a change, and an open terminal keeps its keys across a session server update.
 
 ## 2.1.0 - 2026-12-06
 

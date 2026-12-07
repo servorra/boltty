@@ -181,6 +181,12 @@ These buttons handle themes, not the whole settings file.
 | Keyboard copy mode | `window_copy_mode` | Switch. "Ctrl+Shift+X moves a cursor over a pane's output to select and copy. Off, the keys reach the program." |
 | Copy mode keys | `copy_keys` | vi, emacs. "The keys copy mode takes here and in an attached terminal." |
 
+**Keys**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Extended keys | `extended_keys` | Switch. "Programs that ask can tell Shift+Enter, Ctrl+Enter and Esc apart. New terminals take a change." |
+
 **Clipboard**
 
 | Row | Key | Control |

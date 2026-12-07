@@ -91,6 +91,16 @@ pub struct TerminalSnapshot {
     /// The cursor shape the program asked for (DECSCUSR): CURSOR_BLOCK, CURSOR_UNDERLINE or CURSOR_BAR.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cursor_shape: u8,
+    /// How the program asked for keys to be sent (extended keys); None while it asked for nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard: Option<Keyboard>,
+}
+/// The key encodings a program in a terminal asked for: Kitty's keyboard protocol flags that apply (1 disambiguate,
+/// 8 all keys as escape codes) and xterm's modifyOtherKeys level (0, 1 or 2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keyboard {
+    pub kitty: u8,
+    pub modify_other_keys: u8,
 }
 /// DECSCUSR 0 to 2, and the default: a filled block.
 pub const CURSOR_BLOCK: u8 = 0;

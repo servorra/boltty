@@ -456,12 +456,26 @@ impl Terminal {
     }
     /// A terminal of `rows` by `cols` that keeps at most `history_lines` lines of history.
     pub fn with_history(rows: usize, cols: usize, history_lines: usize) -> Self {
+        Self::with_options(rows, cols, history_lines, false)
+    }
+
+    /// A terminal keeping `history_lines` lines of history, which lets a program ask for Kitty's keyboard protocol and
+    /// modifyOtherKeys when `extended_keys` (it keeps that for its life, across a hand-over too).
+    pub fn with_options(rows: usize, cols: usize, history_lines: usize, extended_keys: bool) -> Self {
         let (tx, responses) = mpsc::sync_channel(64);
         let clipboard = Arc::new(Mutex::new(ClipboardState::default()));
         let bells = Arc::new(AtomicU64::new(0));
         let title = Arc::new(Mutex::new(None));
         Self {
-            term: Term::new(Config { osc52: Osc52::CopyPaste, scrolling_history: history_lines, ..Config::default() }, &Size(rows, cols),
+            term: Term::new(
+                Config {
+                    osc52: Osc52::CopyPaste,
+                    scrolling_history: history_lines,
+                    kitty_keyboard: extended_keys,
+                    report_asked_flags: crate::faults::planted("extended-flags-claimed"),
+                    ..Config::default()
+                },
+                &Size(rows, cols),
                 Listener(tx.clone(), clipboard.clone(), bells.clone(), title.clone())),
             processor: ansi::Processor::new(),
             parser: vte::Parser::new(),
@@ -1032,6 +1046,12 @@ impl Terminal {
         let text = TextCopy { lines, wraps, truncated, cursor };
         (text, RowsCopy { first_kept: evicted, next, first, alternate, cols: self.size.1, cursor: live_cursor, rows })
     }
+
+    /// Turns extended keys on or off in a running terminal: only the planted fault `extended-keys-live` does this.
+    pub(crate) fn set_extended_keys(&mut self, on: bool) {
+        self.term.set_extended_keys(on);
+    }
+
     /// Byte position of the live cursor in text_context (not the scrolled view).
     pub(crate) fn text_cursor(&self) -> Option<(usize, usize)> {
         let cursor = &self.term.grid().cursor;
@@ -1370,6 +1390,7 @@ impl Terminal {
                 _ => crate::CURSOR_BLOCK,
             },
             modes: self.modes(),
+            keyboard: self.keyboard(),
             history: self.term.grid().history_size(),
             display_offset: offset,
             wrapped: (0..self.size.0)
@@ -1379,6 +1400,29 @@ impl Terminal {
                 })
                 .collect(),
         }
+    }
+    /// The key encodings the program asked for, None while it asked for nothing.
+    fn keyboard(&self) -> Option<crate::Keyboard> {
+        let mode = self.term.mode();
+        let kitty = [
+            (TermMode::DISAMBIGUATE_ESC_CODES, 1),
+            (TermMode::REPORT_EVENT_TYPES, 2),
+            (TermMode::REPORT_ALTERNATE_KEYS, 4),
+            (TermMode::REPORT_ALL_KEYS_AS_ESC, 8),
+            (TermMode::REPORT_ASSOCIATED_TEXT, 16),
+        ]
+        .iter()
+        .filter(|(bit, _)| mode.contains(*bit))
+        .map(|(_, flag)| flag)
+        .sum::<u8>();
+        let modify_other_keys = if mode.contains(TermMode::MODIFY_OTHER_KEYS_2) {
+            2
+        } else if mode.contains(TermMode::MODIFY_OTHER_KEYS_1) {
+            1
+        } else {
+            0
+        };
+        (kitty != 0 || modify_other_keys != 0).then_some(crate::Keyboard { kitty, modify_other_keys })
     }
     fn modes(&self) -> u32 {
         let mode = self.term.mode();

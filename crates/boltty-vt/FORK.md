@@ -37,6 +37,14 @@ Licensed under Apache-2.0 (LICENSE-APACHE). Upstream's CHANGELOG.md is kept as i
 - `src/tty/unix.rs`: `Pty::release` gives the master fd and pid back without SIGHUP or wait, for the update to
   hand to the next build. `src/term/snapshot.rs`: `Term::config`, so a restored terminal gets the same options.
 
+- `src/term/mod.rs`: extended keys. `TermMode::EXTENDED_KEYS` is set when a terminal is made with
+  `Config::kitty_keyboard` and kept across resets and hand-overs (the modes are saved), and Kitty's keyboard protocol
+  and modifyOtherKeys answer only while it is set. Only `Config::kitty_flags_kept` apply (Boltty keeps disambiguate and
+  all keys as escape codes); the stack remembers what applies, so `CSI ? u` names it, and `CSI = flags ; mode u`
+  changes the top of the stack too (upstream changed only the active modes). modifyOtherKeys (`CSI > 4 ; n m`, asked
+  with `CSI ? 4 m`) is kept as `TermMode::MODIFY_OTHER_KEYS_1` or `_2`. `Config::report_asked_flags` exists only for a
+  planted gate fault. A full keyboard mode stack drops its own oldest entry (upstream took the title stack's).
+
 ## Upstream fixes
 
 Check Alacritty's releases every release or two and port relevant fixes here, noting each one in this file.

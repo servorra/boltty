@@ -311,6 +311,7 @@ pub(crate) struct Tab {
     reader_cache: Mutex<Option<agent::ReaderCache>>,
 }
 impl Tab {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         rows: usize,
         cols: usize,
@@ -319,15 +320,16 @@ impl Tab {
         safety: Arc<events::Safety>,
         focus: Arc<Mutex<Option<(u64, String)>>>,
         history_lines: usize,
+        extended_keys: bool,
     ) -> Self {
-        let mut terminal = Terminal::with_history(rows, cols, history_lines);
+        let mut terminal = Terminal::with_options(rows, cols, history_lines, extended_keys);
         terminal.set_focus_tracker(focus);
         Self {
             allowed: Arc::new(AtomicBool::new(allowed)),
             permission: AtomicU64::new(0),
             safety,
             id,
-            safe_terminal: Arc::new(Mutex::new(Terminal::with_history(rows, cols, history_lines))),
+            safe_terminal: Arc::new(Mutex::new(Terminal::with_options(rows, cols, history_lines, extended_keys))),
             last_output: Mutex::new(Instant::now()),
             last_input: Mutex::new(None),
             was_waiting: AtomicBool::new(false),
@@ -1334,9 +1336,10 @@ impl Engine {
         s.next_tab += 1;
         let id = format!("t{}", s.next_tab);
         let history = Self::history_lines(s);
+        let extended_keys = Self::extended_keys(s);
         s.tabs.insert(
             id.clone(),
-            Arc::new(Tab::new(rows, cols, allow, id.clone(), self.0.1.clone(), self.0.3.clone(), history)),
+            Arc::new(Tab::new(rows, cols, allow, id.clone(), self.0.1.clone(), self.0.3.clone(), history, extended_keys)),
         );
         s.workspace.add(id.clone());
         Ok(id)

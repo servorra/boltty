@@ -522,6 +522,18 @@ boltty-cli wait NAME (--exit | --input) [--timeout S]   until its command ends (
 
 `new` attaches only from a terminal and without `-d`; from a script it prints the id and ends.
 
+### Extended keys
+
+A program in a pane can ask for keys it can tell apart: Kitty's keyboard protocol (`CSI > flags u`) or xterm's
+modifyOtherKeys (`CSI > 4 ; level m`). Then Shift+Enter, Ctrl+Enter and Alt+Enter differ from Enter, Ctrl+I from Tab,
+Ctrl+M from Enter, and Esc is a key of its own; coding agents use this for a new line in their prompt. Of Kitty's
+flags Boltty keeps 1 (disambiguate) and 8 (every key as an escape code), and answers `CSI ? u` with the flags it
+keeps; when both are asked, Kitty's protocol wins. The window's own shortcuts (Ctrl+Tab, Ctrl+Shift+T and the others in [shortcuts](shortcuts.md)) stay
+the window's whatever a program asks. A program that asks for nothing gets the same bytes as without the
+setting. **Extended keys** (`extended_keys`, on by default) decides it for new terminals; an open terminal keeps what
+it started with, also across a session server update. In a terminal attached with `boltty-cli attach`, keys pass
+through as that terminal sends them, so a program there gets that terminal's encoding.
+
 ### Attaching from another terminal
 
 `boltty-cli attach NAME` shows a session in the terminal it runs in, outside Boltty or in an SSH login on this

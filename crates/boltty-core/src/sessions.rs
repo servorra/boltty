@@ -123,6 +123,9 @@ pub struct SessionSettings {
     /// Whether an attached terminal passes a program's copy (OSC 52) on to the terminal it runs in, as the file says;
     /// turning it on from the file waits for the window's yes, as a looser `pane_commands` does.
     pub forward_clipboard: bool,
+    /// Whether a terminal made now lets a program ask for Kitty's keyboard protocol and modifyOtherKeys
+    /// (`extended_keys`); a terminal keeps what it was made with.
+    pub extended_keys: bool,
 }
 
 impl Default for SessionSettings {
@@ -136,6 +139,7 @@ impl Default for SessionSettings {
             detach_others: true,
             pane_commands: PaneCommands::default(),
             forward_clipboard: false,
+            extended_keys: true,
         }
     }
 }
@@ -333,6 +337,12 @@ impl Engine {
         let changed = {
             let mut s = self.0.0.lock().unwrap();
             let changed = s.settings != settings;
+            // The planted `extended-keys-live`: a change reaches the open terminals, which must keep theirs.
+            if s.settings.extended_keys != settings.extended_keys && faults::planted("extended-keys-live") {
+                for tab in s.tabs.values() {
+                    tab.terminal.lock().unwrap().set_extended_keys(settings.extended_keys);
+                }
+            }
             s.settings = settings;
             Self::pane_commands_from_file(&mut s, settings.pane_commands);
             Self::forward_clipboard_from_file(&mut s, settings.forward_clipboard);
@@ -360,6 +370,15 @@ impl Engine {
     /// How many terminals may be open at once.
     pub(super) fn terminal_limit(s: &State) -> usize {
         if faults::terminals_fixed_64() { 64 } else { Self::sessions_settings(s).max_terminals }
+    }
+
+    /// Whether a terminal opened now has extended keys (the planted `extended-keys-ignored` makes none with them;
+    /// `session-setting-ignored` reads the default).
+    pub(super) fn extended_keys(s: &State) -> bool {
+        if faults::planted("extended-keys-ignored") {
+            return false;
+        }
+        faults::planted("session-setting-ignored") || Self::sessions_settings(s).extended_keys
     }
 
     /// How many lines of history a terminal opened now keeps.

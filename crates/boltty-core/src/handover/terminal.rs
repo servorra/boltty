@@ -312,6 +312,12 @@ impl Terminal {
         if terminal.term.screen_lines() != rows || terminal.term.columns() != cols {
             return Err(error("a terminal's screen does not match its size"));
         }
+        // The planted `extended-keys-handover-drop`: the restored terminal forgets the keys its program asked for.
+        if crate::faults::planted("extended-keys-handover-drop") {
+            use ansi::Handler;
+            terminal.term.pop_keyboard_modes(u16::MAX);
+            terminal.term.set_modify_other_keys(ansi::ModifyOtherKeys::Reset);
+        }
         terminal.processor = ansi::Processor::restore(r)?;
         terminal.parser = vte::Parser::restore(r)?;
         terminal.observer.restore_into(r)?;
