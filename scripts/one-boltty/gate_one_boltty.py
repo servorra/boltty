@@ -145,6 +145,8 @@ GATE_FAULTS = {
     "final-entry-dropped": "P7",
     "server-check-on-window": "S1",
 }
+# gate-final.sh reads the faults and the check each must fail from this map.
+FAULTS = {**PROGRAM_FAULTS, **GATE_FAULTS}
 OLD_NAMES = re.compile(r"boltty[-_]gui|boltty[-_]gpui|BOLTTY_GPUI")
 MEMBERS = {
     "crates/boltty",
@@ -216,6 +218,20 @@ FINAL_ADDED: dict[str, str] = {
     "release-paths": "scripts/one-boltty/gate_release_paths.py, no build-machine path in the release binaries, with its faults",
     "static": "scripts/one-boltty/gate_static.py, the static musl boltty-server and boltty-cli, with its faults",
     "build-isolation": "scripts/one-boltty/gate_build_isolation.py, release builds of two checkouts in one target folder, with its fault",
+    "one-boltty": "scripts/one-boltty/gate_one_boltty.py, part 1: three programs, the old names gone, a server free of graphics code",
+    "sessions-p1": "scripts/sessions/gate_sessions_p1.py, sessions, phase 1: names, per-client state, limits, with its faults",
+    "sessions-p2a": "scripts/sessions/gate_sessions_p2a.py, the owner's command line, boltty-cli, with its faults",
+    "sessions-p2b": "scripts/sessions/gate_sessions_p2b.py, the text client, boltty-cli attach, with its faults",
+    "handover": "scripts/sessions/gate_handover.py, a session server update that keeps the shells, with its faults",
+    "restore": "scripts/sessions/gate_restore.py, what a session server brings back after a restart, with its faults",
+    "ssh-transport": "scripts/remote/gate_ssh_transport.py, Boltty over the system ssh, connect and attach, with its faults",
+    "remote-window": "scripts/remote/gate_remote_window.py, the window for a host reached over ssh, with its faults",
+    "server-term": "scripts/terminal-pane/gate_server_term.py, the session server ends within 2 s of SIGTERM",
+    "side-drag": "scripts/side-tabs/gate_side_drag.py, moving tabs and projects in the side tabs, with its faults",
+    "accounts-page": "scripts/accounts/gate_accounts_page.py, Accounts & models, the page in a real window",
+    "accounts-keys": "scripts/accounts/gate_accounts_keys.py, Accounts & models, keys, requests and logs",
+    "accounts-signin": "scripts/accounts/gate_accounts_signin.py, Accounts & models, the ChatGPT sign-in against a fake",
+    "final-steps": "scripts/one-boltty/gate_final_steps.py, this list of steps, its dry run and how prove runs faults",
 }
 UPGRADE_WORDS = ("boltty-gui", "boltty-gpui", "boltty-cli hook ask", "boltty-cli mcp")
 HELLO = '{"v":3,"id":"1","op":"hello"}\n'

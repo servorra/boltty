@@ -112,6 +112,13 @@
   beside it (before, when it was not the window's own file).
 - `cargo clippy --workspace --all-targets -- -D warnings` is clean: the test modules of `boltty-git` and `boltty-core`'s
   Linux platform file moved to the end of their files, with no change to any code or test.
+- `scripts/gate-final.sh` runs the 2.1 gates: part 1 (`one-boltty`), sessions (`sessions-p1`, `sessions-p2a`,
+  `sessions-p2b`), the handover, restore, the ssh transport, the remote window, the server's SIGTERM check, dragging in
+  the side tabs and the three Accounts & models gates. `--dry-run` lists every step with what it would run and each
+  planted fault with the checks it is run for, and makes nothing. A planted fault of a gate that takes `--only` now runs
+  only the checks it must fail, and every gate runs under the gate lock with `BOLTTY_GATE_LOCK_HELD=1`, so a gate that
+  takes that lock itself no longer waits for its caller. `scripts/one-boltty/gate_final_steps.py` checks the list, the
+  dry run and the fault runs.
 
 ### Fixed
 
