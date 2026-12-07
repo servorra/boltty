@@ -36,7 +36,7 @@ impl Drop for ConnectionGuard {
 pub mod agent;
 mod client;
 pub mod lanes;
-pub use client::{Client, SessionView};
+pub use client::{Client, SessionView, plant_row_faults};
 #[cfg(test)]
 mod status_tests;
 
@@ -503,7 +503,7 @@ fn dispatch(
         if version == 3 {
             let mut hello = json!({"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner","handover"],"state_format":boltty_core::handover::VERSION,
                 "image":boltty_core::handover::update::image_id(),
-                "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"pane_changes":true,
+                "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,
                 "pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,
                 "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true,"client_view":true,
                 "oldest_window":OLDEST_WINDOW});

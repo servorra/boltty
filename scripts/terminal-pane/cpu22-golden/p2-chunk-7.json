@@ -1,0 +1,747 @@
+{
+ "block_anchors": {
+  "blocks": [
+   {
+    "block_id": "b10",
+    "command": "ls --color",
+    "command_line": 10030,
+    "complete": true,
+    "cwd": "/home/gate/src",
+    "end_line": 10034,
+    "exit_code": 2,
+    "prompt_line": 10030
+   },
+   {
+    "block_id": "b11",
+    "command": "ls -la",
+    "command_line": 10034,
+    "complete": true,
+    "cwd": "/home/gate/fish",
+    "end_line": 10037,
+    "exit_code": 0,
+    "prompt_line": 10034
+   },
+   {
+    "block_id": "b12",
+    "command": "false",
+    "command_line": 10037,
+    "complete": true,
+    "cwd": "/home/gate/fish",
+    "end_line": 10038,
+    "exit_code": 1,
+    "prompt_line": 10037
+   }
+  ],
+  "prompt": {
+   "at_prompt": false,
+   "ctrl_r": null,
+   "integrated": true,
+   "seq": 13
+  },
+  "sticky": null,
+  "viewport_line": 10015
+ },
+ "block_events": {
+  "blocks": [
+   {
+    "block_id": "b1",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b2",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b3",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b4",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b5",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b6",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b7",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b8",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b9",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b10",
+    "complete": true,
+    "exit_code": 2,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b11",
+    "complete": true,
+    "exit_code": 0,
+    "focused_tab_at_completion": null
+   },
+   {
+    "block_id": "b12",
+    "complete": true,
+    "exit_code": 1,
+    "focused_tab_at_completion": null
+   }
+  ],
+  "has_more": false,
+  "next_after": "b12"
+ },
+ "blocks": [
+  {
+   "block_id": "b1",
+   "command": "echo hello",
+   "command_id": "c1",
+   "command_line": null,
+   "complete": true,
+   "end_line": null,
+   "exit_code": 0,
+   "output": "hello",
+   "prompt_line": null,
+   "truncated": false
+  },
+  {
+   "block_id": "b2",
+   "command": "notify",
+   "command_id": "c1",
+   "command_line": null,
+   "complete": true,
+   "end_line": null,
+   "exit_code": 0,
+   "output": "",
+   "prompt_line": null,
+   "truncated": false
+  },
+  {
+   "block_id": "b3",
+   "command": "copy",
+   "command_id": "c1",
+   "command_line": null,
+   "complete": true,
+   "end_line": null,
+   "exit_code": 0,
+   "output": "",
+   "prompt_line": null,
+   "truncated": false
+  },
+  {
+   "block_id": "b4",
+   "command": "seq 10000",
+   "command_id": "c1",
+   "command_line": null,
+   "complete": true,
+   "end_line": null,
+   "exit_code": 0,
+   "output": {
+    "first": [
+     "line 00001",
+     "line 00002",
+     "line 00003"
+    ],
+    "last": [
+     "line 09998",
+     "line 09999",
+     "line 10000"
+    ],
+    "length": 109999,
+    "lines": 10000,
+    "sha256": "eeaadf1dc54e5b62c9becca0492244f85f62ae1de2f0f8fc34d1213ae77a6623"
+   },
+   "prompt_line": null,
+   "truncated": false
+  },
+  {
+   "block_id": "b5",
+   "command": "vim",
+   "command_id": "c1",
+   "command_line": null,
+   "complete": true,
+   "end_line": null,
+   "exit_code": 0,
+   "output": "on the alternate screen-- INSERT --",
+   "prompt_line": null,
+   "truncated": false
+  },
+  {
+   "block_id": "b6",
+   "command": "echo after clear",
+   "command_id": "c1",
+   "command_line": null,
+   "complete": true,
+   "end_line": null,
+   "exit_code": 0,
+   "output": "after clear",
+   "prompt_line": null,
+   "truncated": false
+  },
+  {
+   "block_id": "b7",
+   "command": "icat",
+   "command_id": "c1",
+   "command_line": null,
+   "complete": true,
+   "end_line": null,
+   "exit_code": 0,
+   "output": "after kitty",
+   "prompt_line": null,
+   "truncated": false
+  },
+  {
+   "block_id": "b8",
+   "command": "imgcat",
+   "command_id": "c1",
+   "command_line": null,
+   "complete": true,
+   "end_line": null,
+   "exit_code": 0,
+   "output": "after iterm",
+   "prompt_line": null,
+   "truncated": false
+  },
+  {
+   "block_id": "b9",
+   "command": "region",
+   "command_id": "c1",
+   "command_line": null,
+   "complete": true,
+   "end_line": null,
+   "exit_code": 0,
+   "output": "\nregion line 0\nregion line 1\nregion line 2\nregion line 3\nregion line 4\nregion line 5\nregion line 6\nregion line 7\nregion line 8\nregion line 9\nregion line 10\nregion line 11",
+   "prompt_line": null,
+   "truncated": false
+  },
+  {
+   "block_id": "b10",
+   "command": "ls --color",
+   "command_id": "c1",
+   "command_line": 10030,
+   "complete": true,
+   "end_line": 10034,
+   "exit_code": 2,
+   "output": "red bold blue inverse under\nindexed 208 true colour\nwide: 漢字かな 🙂 combining: é ä",
+   "prompt_line": 10030,
+   "truncated": false
+  },
+  {
+   "block_id": "b11",
+   "command": "ls -la",
+   "command_id": "c1",
+   "command_line": 10034,
+   "complete": true,
+   "end_line": 10037,
+   "exit_code": 0,
+   "output": "total 0\ndrwx------ 2 gate gate 40 .",
+   "prompt_line": 10034,
+   "truncated": false
+  },
+  {
+   "block_id": "b12",
+   "command": "false",
+   "command_id": "c1",
+   "command_line": 10037,
+   "complete": true,
+   "end_line": 10038,
+   "exit_code": 1,
+   "output": "",
+   "prompt_line": 10037,
+   "truncated": false
+  }
+ ],
+ "cwd": {
+  "cwd": "/home/gate/fish",
+  "source": "osc7"
+ },
+ "history": {
+  "first": [
+   "********************************************************************************",
+   "line 00012",
+   "line 00013"
+  ],
+  "last": [
+   "                                                  region line 10",
+   "                                                                region line 11",
+   ""
+  ],
+  "length": 110315,
+  "lines": 10000,
+  "sha256": "63f12a45d019f06666bbec5bbf68fa1e4ba01aa3c0ea8753bb770a6e70d68011"
+ },
+ "notices": {
+  "last": 2,
+  "notices": [
+   {
+    "body": "build finished",
+    "seq": 1,
+    "tab_id": "t1",
+    "title": ""
+   },
+   {
+    "body": "all 12 passed",
+    "seq": 2,
+    "tab_id": "t1",
+    "title": "Tests"
+   }
+  ]
+ },
+ "pixels": [],
+ "screen": {
+  "app_cursor": true,
+  "cols": 80,
+  "cursor": [
+   23,
+   22
+  ],
+  "display_offset": 0,
+  "history": 10000,
+  "images": [],
+  "lines": [
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "                                                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "gate@host:/home/gate/src$ ls --color                                            ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "red bold blue inverse under                                                     ",
+    [
+     [
+      3,
+      1
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      9,
+      2
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      5,
+      4
+     ],
+     [
+      53,
+      0
+     ]
+    ]
+   ],
+   [
+    "indexed 208 true colour                                                         ",
+    [
+     [
+      11,
+      5
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      11,
+      6
+     ],
+     [
+      57,
+      0
+     ]
+    ]
+   ],
+   [
+    "wide: 漢 字 か な  🙂  combining: e a                                                ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "gate /home/gate/fish> ls -la                                                    ",
+    [
+     [
+      4,
+      7
+     ],
+     [
+      76,
+      0
+     ]
+    ]
+   ],
+   [
+    "total 0                                                                         ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "drwx------ 2 gate gate 40 .                                                     ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ],
+   [
+    "gate /home/gate/fish> false                                                     ",
+    [
+     [
+      4,
+      7
+     ],
+     [
+      76,
+      0
+     ]
+    ]
+   ],
+   [
+    "gate /home/gate/fish>                                                           ",
+    [
+     [
+      80,
+      0
+     ]
+    ]
+   ]
+  ],
+  "looks": [
+   {
+    "bg": [
+     0,
+     0,
+     0
+    ],
+    "color_source": {
+     "bg": "default",
+     "fg": "default",
+     "inverse": false
+    },
+    "fg": [
+     229,
+     229,
+     229
+    ]
+   },
+   {
+    "bg": [
+     0,
+     0,
+     0
+    ],
+    "color_source": {
+     "bg": "default",
+     "fg": {
+      "indexed": 1
+     },
+     "inverse": false
+    },
+    "fg": [
+     255,
+     0,
+     0
+    ]
+   },
+   {
+    "bg": [
+     0,
+     0,
+     0
+    ],
+    "color_source": {
+     "bg": "default",
+     "fg": {
+      "indexed": 4
+     },
+     "inverse": false
+    },
+    "fg": [
+     0,
+     0,
+     238
+    ],
+    "style": 1
+   },
+   {
+    "bg": [
+     229,
+     229,
+     229
+    ],
+    "color_source": {
+     "bg": "default",
+     "fg": "default",
+     "inverse": true
+    },
+    "fg": [
+     0,
+     0,
+     0
+    ]
+   },
+   {
+    "bg": [
+     0,
+     0,
+     0
+    ],
+    "color_source": {
+     "bg": "default",
+     "fg": "default",
+     "inverse": false
+    },
+    "fg": [
+     229,
+     229,
+     229
+    ],
+    "style": 8
+   },
+   {
+    "bg": [
+     0,
+     0,
+     0
+    ],
+    "color_source": {
+     "bg": "default",
+     "fg": {
+      "indexed": 208
+     },
+     "inverse": false
+    },
+    "fg": [
+     255,
+     135,
+     0
+    ]
+   },
+   {
+    "bg": [
+     40,
+     0,
+     80
+    ],
+    "color_source": {
+     "bg": "truecolor",
+     "fg": "truecolor",
+     "inverse": false
+    },
+    "fg": [
+     10,
+     200,
+     30
+    ]
+   },
+   {
+    "bg": [
+     0,
+     0,
+     0
+    ],
+    "color_source": {
+     "bg": "default",
+     "fg": {
+      "indexed": 2
+     },
+     "inverse": false
+    },
+    "fg": [
+     0,
+     205,
+     0
+    ],
+    "style": 1
+   }
+  ],
+  "modes": 288,
+  "rows": 24
+ }
+}

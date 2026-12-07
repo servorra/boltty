@@ -1,0 +1,91 @@
+{
+ "blocks": [
+  {
+   "block_id": "b1",
+   "command": "cat token.txt",
+   "command_id": "c1",
+   "command_line": 0,
+   "complete": true,
+   "end_line": 3,
+   "exit_code": 0,
+   "output": "token: ****************************************\nafter token",
+   "prompt_line": 0,
+   "truncated": false
+  },
+  {
+   "block_id": "b2",
+   "command": "./login",
+   "command_id": "c1",
+   "command_line": 3,
+   "complete": true,
+   "end_line": 6,
+   "exit_code": 0,
+   "output": "Password: ********************************\nlogged in",
+   "prompt_line": 3,
+   "truncated": false
+  },
+  {
+   "block_id": "b3",
+   "command": "cat ~/.ssh/id_ed25519",
+   "command_id": "c1",
+   "command_line": 6,
+   "complete": true,
+   "end_line": 16,
+   "exit_code": 0,
+   "output": "***************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************\nafter key",
+   "prompt_line": 6,
+   "truncated": false
+  },
+  {
+   "block_id": "b4",
+   "command": "export GH=****************************************",
+   "command_id": "c1",
+   "command_line": 16,
+   "complete": true,
+   "end_line": 17,
+   "exit_code": 0,
+   "output": "",
+   "prompt_line": 16,
+   "truncated": false
+  },
+  {
+   "block_id": "b5",
+   "command": "echo plain",
+   "command_id": "c1",
+   "command_line": 17,
+   "complete": true,
+   "end_line": 19,
+   "exit_code": 0,
+   "output": "plain",
+   "prompt_line": 17,
+   "truncated": false
+  }
+ ],
+ "copies": {
+  "b1": {
+   "bytes": 59,
+   "data": "dG9rZW46ICoqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioKYWZ0ZXIgdG9rZW4=",
+   "encoding": "base64"
+  },
+  "b2": {
+   "bytes": 52,
+   "data": "UGFzc3dvcmQ6ICoqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqCmxvZ2dlZCBpbg==",
+   "encoding": "base64"
+  },
+  "b3": {
+   "bytes": 469,
+   "data": "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqCmFmdGVyIGtleQ==",
+   "encoding": "base64"
+  },
+  "b4": {
+   "bytes": 0,
+   "data": "",
+   "encoding": "base64"
+  },
+  "b5": {
+   "bytes": 5,
+   "data": "cGxhaW4=",
+   "encoding": "base64"
+  }
+ }
+}

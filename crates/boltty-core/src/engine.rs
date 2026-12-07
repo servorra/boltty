@@ -857,7 +857,7 @@ impl Engine {
             "session_access_end" => &["tab_id"],
             "session_detach_others" | "session_show" | "session_detach" => &["tab_id"],
             "window_changes" => &["after", "timeout_ms", "tab_id"],
-            "snapshot" => &["tab_id", "known_generation", "known_images", "known_rows", "known_cols"],
+            "snapshot" => &["tab_id", "known_generation", "known_images", "known_rows", "known_cols", "rows_format"],
             "history" => &["tab_id", "offset", "limit"],
             "rows" => &["tab_id", "from", "count"],
             "scroll" => &["tab_id", "delta"],
@@ -1100,6 +1100,12 @@ impl Engine {
                         known.insert(value.as_u64().ok_or_else(|| invalid("invalid image key"))?);
                     }
                 }
+                // Rows as one object per cell (the default), or in the compact form of `crate::rows`.
+                let runs = match args.get("rows_format") {
+                    None | Some(Value::Null) => false,
+                    Some(Value::String(format)) if format == "runs" => true,
+                    Some(_) => return Err(invalid("unknown rows_format")),
+                };
                 let mut terminal = tab.terminal.lock().unwrap();
                 let generation = terminal.generation;
                 if known_generation == Some(generation) {
@@ -1137,7 +1143,27 @@ impl Engine {
                 };
                 let known_cols = match args.get("known_cols") { None => None, Some(v) => Some(v.as_u64().ok_or_else(|| invalid("invalid known_cols"))?) };
                 // Deltas only for a window holding exactly these dimensions.
-                if let Some(known) = known_rows.filter(|known| known.len() == snapshot.rows && known_cols == Some(snapshot.cols as u64)) {
+                let known = known_rows.filter(|known| known.len() == snapshot.rows && known_cols == Some(snapshot.cols as u64));
+                if runs {
+                    let cols = snapshot.cols;
+                    let mut header = snapshot;
+                    let cells = std::mem::take(&mut header.cells);
+                    let sent = cells.chunks(cols).enumerate()
+                        .filter(|(row, cells)| known.as_ref().is_none_or(|known| crate::row_hash(cells) != known[*row]));
+                    let (styles, mut rows) = crate::rows::encode(sent);
+                    // The planted fault `style-off-by-one`: each run names the next style in the list.
+                    if crate::faults::planted("style-off-by-one") {
+                        let count = styles.as_array().map_or(1, Vec::len).max(1) as u64;
+                        for run in rows.as_array_mut().into_iter().flatten().filter_map(|row| row.get_mut(2)?.as_array_mut()).flatten() {
+                            if let Some(style) = run.get_mut(1) {
+                                *style = json!((style.as_u64().unwrap_or(0) + 1) % count);
+                            }
+                        }
+                    }
+                    return Ok(json!({"generation":generation,"unchanged":false,"delta":known.is_some(),
+                        "snapshot":header,"styles":styles,"rows":rows,"pixels":pixels,"block_anchors":block_anchors}));
+                }
+                if let Some(known) = known {
                     let cols = snapshot.cols;
                     let changed: Vec<Value> = snapshot
                         .cells

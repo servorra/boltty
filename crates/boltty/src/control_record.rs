@@ -397,6 +397,8 @@ pub enum Faults {
     HiddenPanesFetch,
     GatherAsks,
     HiddenAsks,
+    SkipRowChecks,
+    AlwaysRuns,
     AgentPoll,
     ExitPoll,
     WorkspacePoll,
@@ -1175,6 +1177,8 @@ impl Faults {
             "hidden-panes-fetch" => Self::HiddenPanesFetch,
             "gather-asks" => Self::GatherAsks,
             "hidden-asks" => Self::HiddenAsks,
+            "skip-row-checks" => Self::SkipRowChecks,
+            "always-runs" => Self::AlwaysRuns,
             "agent-poll" => Self::AgentPoll,
             "exit-poll" => Self::ExitPoll,
             "workspace-poll" => Self::WorkspacePoll,
@@ -2560,6 +2564,17 @@ impl Faults {
     /// at once while its program prints, as before it slept between them.
     pub fn hidden_asks(self) -> bool {
         self == Self::HiddenAsks
+    }
+
+    /// A snapshot's compact row that does not cover its whole row is taken (filling what it covers) instead of
+    /// refused.
+    pub fn skip_row_checks(self) -> bool {
+        self == Self::SkipRowChecks
+    }
+
+    /// The window asks for compact rows whether or not the server's hello offers them.
+    pub fn always_runs(self) -> bool {
+        self == Self::AlwaysRuns
     }
 
     /// A pane without an agent asks the server every 200 ms whether one has started, as before the

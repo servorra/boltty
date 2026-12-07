@@ -23,6 +23,18 @@ const DEADLINE: Duration = Duration::from_secs(10);
 /// A pane door request: the 60 s the window has to answer its question, and room for the reply.
 const PANE_QUESTION_DEADLINE: Duration = Duration::from_secs(65);
 const PIXEL_BUDGET: usize = 64 * 1024 * 1024;
+/// The planted faults `always-runs` (ask for compact rows even from a server that does not offer them) and
+/// `skip-row-checks` (take a compact row that does not cover the whole row). The window sets them from its
+/// environment at start; nothing else does.
+static ALWAYS_RUNS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SKIP_ROW_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Plants the gates' faults for snapshot rows; see [`ALWAYS_RUNS`] and [`SKIP_ROW_CHECKS`].
+pub fn plant_row_faults(always_runs: bool, skip_row_checks: bool) {
+    ALWAYS_RUNS.store(always_runs, std::sync::atomic::Ordering::Relaxed);
+    SKIP_ROW_CHECKS.store(skip_row_checks, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn fail(code: &str, message: &str) -> CoreError {
     CoreError {
         code: code.into(),
@@ -72,6 +84,9 @@ impl Control {
 struct Cache {
     /// Whether the server answers known_rows with row deltas; asked once with hello.
     row_delta: Option<bool>,
+    /// Whether the server sends rows in the compact form (`rows_formats` in its hello holds `runs`); asked with
+    /// `row_delta`.
+    runs: bool,
     snapshots: HashMap<String, (u64, TerminalSnapshot)>,
     block_anchors: HashMap<String, Value>,
     pixels: HashMap<u64, Arc<Vec<u8>>>,
@@ -552,7 +567,12 @@ impl Client {
         }
         // Older servers reject unknown arguments: ask once whether row deltas are understood.
         if cache.row_delta.is_none() {
-            cache.row_delta = Some(self.exchange(3, "hello", &json!({})).is_ok_and(|hello| hello["row_delta"] == true));
+            let hello = self.exchange(3, "hello", &json!({})).unwrap_or(Value::Null);
+            cache.row_delta = Some(hello["row_delta"] == true);
+            cache.runs = hello["rows_formats"].as_array().is_some_and(|formats| formats.iter().any(|f| f == "runs"));
+        }
+        if cache.runs || ALWAYS_RUNS.load(std::sync::atomic::Ordering::Relaxed) {
+            args["rows_format"] = json!("runs");
         }
         // Name the rows already held, so the server sends only rows that changed.
         let held = cache.snapshots.get(tab).map(|(_, s)| (s.rows, s.cols));
@@ -578,7 +598,32 @@ impl Client {
         }
         let mut snapshot: TerminalSnapshot = serde_json::from_value(result["snapshot"].take())
             .map_err(|_| fail("transport_error", "Invalid snapshot"))?;
-        if result["delta"] == true {
+        if result.get("rows").is_some() {
+            // Compact rows: onto the rows held (a delta) or onto blank cells (every row is sent).
+            let (rows, cols) = (snapshot.rows, snapshot.cols);
+            if rows == 0 || cols == 0 || rows > 1000 || cols > 1000 || rows * cols > 250000 {
+                return Err(fail("transport_error", "Invalid snapshot dimensions"));
+            }
+            let delta = result["delta"] == true;
+            let base = cache
+                .snapshots
+                .get(tab)
+                .map(|(_, s)| s)
+                .filter(|s| held == Some((rows, cols)) && s.cells.len() == rows * cols);
+            snapshot.cells = match (delta, base) {
+                (true, Some(base)) => base.cells.clone(),
+                // A delta for other dimensions cannot be applied: forget this pane and fetch it whole.
+                (true, None) => {
+                    cache.snapshots.remove(tab);
+                    drop(cache);
+                    return self.snapshot_with_blocks(tab);
+                }
+                (false, _) => vec![boltty_core::Cell { ch: ' ', fg: [0; 3], bg: [0; 3], color_source: None, style: 0 }; rows * cols],
+            };
+            let checked = !SKIP_ROW_CHECKS.load(std::sync::atomic::Ordering::Relaxed);
+            boltty_core::rows::decode(&result["styles"], &result["rows"], rows, cols, &mut snapshot.cells, !delta, checked)
+                .ok_or_else(|| fail("transport_error", "Invalid snapshot"))?;
+        } else if result["delta"] == true {
             // Rebuild from the held rows; a reply for other dimensions is a transport error.
             let (rows, cols) = (snapshot.rows, snapshot.cols);
             let base = cache

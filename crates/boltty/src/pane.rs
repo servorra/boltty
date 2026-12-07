@@ -1261,6 +1261,8 @@ impl Render for TerminalPane {
             .children(self.found_landmark())
             .children(copy_overlay)
             .children(self.notice.clone().map(|notice| {
+                // The line's words go into the control record too (landmark `pane-notice`), for the gates.
+                self.record.set_landmark_text("pane-notice", 0, notice.clone());
                 div()
                     .absolute()
                     .bottom_0()
@@ -1268,6 +1270,7 @@ impl Render for TerminalPane {
                     .p(px(t::SPACE_8))
                     .bg(colour(self.palette.background))
                     .text_color(colour(self.palette.foreground))
+                    .child(self.record.landmark("pane-notice", 0))
                     .child(notice)
             }))
             .into_any_element()

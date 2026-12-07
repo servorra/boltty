@@ -9,6 +9,7 @@ pub mod history;
 mod kitty;
 pub mod layout;
 pub mod platform;
+pub mod rows;
 mod session;
 pub mod shell;
 pub mod shell_quote;
@@ -27,10 +28,10 @@ pub const POST_AI_REASON: &str = "agents are off (AI features are turned off)";
 use serde::{Deserialize, Serialize};
 pub use session::{Workspace, WorkspaceGroup};
 /// Original SGR colour selection, before inverse-video swaps foreground/background.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorSource { Default, Indexed(u8), Truecolor }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CellColorSource {
     pub fg: ColorSource,
     pub bg: ColorSource,

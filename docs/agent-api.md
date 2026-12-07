@@ -166,7 +166,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.2.0-dev.7","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.2.0-dev.8","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -174,7 +174,7 @@ In the v3 hello result, `unit` is present only when the server is the main proce
 that unit (`boltty-cli server stop` and `restart` then go through systemctl). `build.executable` is the device and inode of the server's
 running executable (null if unreadable); a window whose installed boltty-server is a different file warns
 that its server is another build. `row_delta: true` says the server accepts
-known_rows/known_cols on snapshot. `pane_changes: true` says it accepts `tab_id` on
+known_rows/known_cols on snapshot; `rows_formats: ["runs"]` that it accepts `rows_format: "runs"` there. `pane_changes: true` says it accepts `tab_id` on
 window_changes, and `pane_finished: true` that such a wait reports the tab's finished shell. `status: true`,
 `workspace_wait: true` and `agent_started: true` say it offers the `status` and `workspace_wait` operations and
 publishes `agent_started` events (v4 events, which also take `kinds`); a window falls back to asking per pane, to
@@ -299,7 +299,7 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | session_access_list / session_access_end | The panes holding rights over their own session (`{panes}`); end `{tab_id}` takes a pane's rights back |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |
 | window_changes | Owner-only change revision; after/timeout_ms (0–30,000, default 1,000); optional tab_id waits for that tab's own generation and adds `finished: true` once its window-started shell has finished; no terminal payload |
-| snapshot | Owner-display-masked cells/cursor/images; unconfirmed prefixes remain visible; known_generation/known_images avoid retransfers; known_rows (one `boltty_core::row_hash` per held row) with known_cols, when both match the terminal's size, gets `delta: true` with empty `snapshot.cells` and `changed_rows` as `[row, cells]` pairs; block_anchors accompanies changed snapshots |
+| snapshot | Owner-display-masked cells/cursor/images; unconfirmed prefixes remain visible; known_generation/known_images avoid retransfers; known_rows (one `boltty_core::row_hash` per held row) with known_cols, when both match the terminal's size, gets `delta: true` with empty `snapshot.cells` and `changed_rows` as `[row, cells]` pairs; `rows_format: "runs"` (when hello lists it in `rows_formats`) sends the rows compactly instead: `snapshot.cells` empty, no `changed_rows`, and `styles` (`[fg, bg, fg_source, bg_source, inverse, style]` each: colours as `0xRRGGBB` integers, a source `-1` default, `-2` truecolor or `0`..`255` indexed, both `null` with no source) and `rows` (`[row, text, [[count, style_index], ...]]`, `text` one character per cell, the counts adding up to the width; every row, or with known_rows only the changed ones and `delta: true`); any other `rows_format` is `invalid_request` "unknown rows_format"; block_anchors accompanies changed snapshots |
 | history | Raw retained history with offset/limit (at most 4096, default 64), total and next_offset |
 | scroll | Signed delta; returns display_offset |
 | input | Base64 bytes, at most 64 KiB per request; returns {} |

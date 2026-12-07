@@ -41,6 +41,11 @@
 - A command block's command no longer loses its last letter to a star (`ls --colo*`): the command is kept as typed
   and masked whole when it is read, as its output is, instead of being masked off the screen as unfinished text,
   which held back the end of its last word.
+- Panes reach the window in a compact form: each row is its text plus runs of cells that look alike, with each look
+  listed once, instead of one JSON object per cell. A full 160 by 45 screen shrinks from about 800 KB to a few
+  kilobytes, and the session server and the window spend far less time writing and reading it. A window and a
+  server agree on it through `hello` (`rows_formats`), so an older window, an older server and a remote host keep
+  working as before; `docs/agent-api.md` describes `rows_format`.
 
 ## 2.1.0 - 2026-12-06
 
