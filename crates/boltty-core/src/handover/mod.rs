@@ -13,6 +13,11 @@
 //!
 //! Instants cannot cross processes; they are saved as the time elapsed since them and read back as that long
 //! before now.
+//!
+//! A build reads every format from [`OLDEST`] to [`VERSION`], so a release can take over from the one before it. An
+//! update asks the new build first (`--check-state`), and the new build answers with the version it read, never its
+//! own: the running server goes on only when that equals the version it wrote, which is what lets a server of an older
+//! format hand over to a build that writes a newer one. Every later format step relies on this.
 
 use std::time::{Duration, Instant};
 
@@ -25,7 +30,9 @@ use serde_json::Value;
 pub const MAGIC: &[u8; 8] = b"BOLTTYHS";
 /// The format this build writes and the newest it reads. Raise it whenever the body changes; each release keeps a
 /// sample of its own format under `tests/handover/` that the next one must read.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+/// The oldest format this build reads. Version 1 (2.1.0) has no `started_from`; version 2 adds it after the tabs.
+pub const OLDEST: u32 = 1;
 
 /// The version a saved state says it has, after checking the magic. A version this build does not read is an
 /// error naming both versions.
@@ -38,8 +45,10 @@ pub fn read_header(r: &mut Reader<'_>) -> Result<u32> {
     if version > VERSION {
         return Err(error(format!("state version {version} is newer than this build reads ({VERSION})")));
     }
-    if version < VERSION {
-        return Err(error(format!("state version {version} is older than this build reads ({VERSION})")));
+    // The planted fault `v1-refused` reads only the newest format.
+    let oldest = if crate::faults::planted("v1-refused") { VERSION } else { OLDEST };
+    if version < oldest {
+        return Err(error(format!("state version {version} is older than this build reads ({oldest})")));
     }
     Ok(version)
 }
@@ -142,6 +151,15 @@ mod tests {
             Err(error(format!("state version 999 is newer than this build reads ({VERSION})")))
         );
         assert_eq!(read_header(&mut Reader::new(b"BOLTTYXX\x01\0\0\0")), Err(error("not a Boltty server state")));
+        let mut older = good.clone();
+        older[8..12].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            read_header(&mut Reader::new(&older)),
+            Err(error(format!("state version 0 is older than this build reads ({OLDEST})")))
+        );
+        let mut first = good.clone();
+        first[8..12].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(read_header(&mut Reader::new(&first)), Ok(1));
     }
 
     #[test]

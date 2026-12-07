@@ -291,9 +291,9 @@ impl Engine {
         let mut w = Writer::new();
         write_header(&mut w);
         // The session settings are read again from the config by the new build; the clients' views belong to their
-        // connections and are built again when they connect. Pane grants and questions end with the server that gave
-        // them, as they do at a restart.
-        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _, pane_door: _ } = &*state;
+        // connections and are built again when they connect. Of the pane door only `started_from` is kept (after the
+        // tabs); grants and questions end with the server that gave them, as they do at a restart.
+        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _, pane_door } = &*state;
         w.u64(*next_tab);
         w.u64(*next_command);
         save_serde(&mut w, workspace);
@@ -307,6 +307,7 @@ impl Engine {
             let carried = released.iter().find(|(owner, ..)| Arc::ptr_eq(owner, tab)).map(|(_, command, back)| (command, back));
             save_tab(w, tab, carried);
         });
+        pane_door.save_carried(&mut w);
         let fds = released.iter().map(|(_, _, back)| back.master.as_raw_fd()).collect();
         drop(state);
         Ok(Handover { state: w.into_bytes(), fds, released })
@@ -316,19 +317,20 @@ impl Engine {
     /// the fd numbers that may have been handed over; each one the state names is taken out of the list, and any
     /// it does not name stay open for the caller. Reads the engine's part of the state and stops after it.
     pub fn handover_restore(r: &mut Reader<'_>, fds: &mut Vec<RawFd>) -> Result<Engine> {
-        Ok(restore_engine(r, Some(fds))?.expect("an engine is built when fds are given"))
+        Ok(restore_engine(r, Some(fds))?.1.expect("an engine is built when fds are given"))
     }
 
     /// Reads the engine's part of a saved state the way [`Engine::handover_restore`] does, building every
     /// terminal, but adopts nothing: the check a new build runs before an old one hands over.
-    pub fn handover_check(r: &mut Reader<'_>) -> Result<()> {
-        restore_engine(r, None).map(|_| ())
+    pub fn handover_check(r: &mut Reader<'_>) -> Result<u32> {
+        restore_engine(r, None).map(|(version, _)| version)
     }
 }
 
-fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Result<Option<Engine>> {
+/// Reads the engine's part of a state, giving the version it was written in and, with `fds`, the engine.
+fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Result<(u32, Option<Engine>)> {
     {
-        crate::handover::read_header(r)?;
+        let version = crate::handover::read_header(r)?;
         let next_tab = r.u64()?;
         let next_command = r.u64()?;
         let workspace = restore_serde(r, "workspace")?;
@@ -352,8 +354,10 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
         if tabs.len() > MAX_TABS {
             return Err(crate::handover::error("too many panes"));
         }
+        // Read before a check stops here, so the bytes after it are the update's trailer.
+        let pane_door = super::sessions_pane::PaneDoor::restore_carried(r, version)?;
         if fds.is_none() {
-            return Ok(None);
+            return Ok((version, None));
         }
         platform::pty_roots_import(roots).map_err(|err| crate::handover::error(err.to_string()))?;
         let engine = Engine(Arc::new(Inner(
@@ -365,7 +369,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
                 workspace,
                 clients,
                 settings: super::sessions::SessionSettings::default(),
-                pane_door: super::sessions_pane::PaneDoor::default(),
+                pane_door,
             }),
             safety,
             Mutex::new(None),
@@ -378,7 +382,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
                 .map_err(|err| crate::handover::error(format!("pane {}: {err}", tab.id)))?;
             *tab.process.lock().unwrap() = Some(process);
         }
-        Ok(Some(engine))
+        Ok((version, Some(engine)))
     }
 }
 

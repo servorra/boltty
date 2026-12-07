@@ -21,6 +21,12 @@
   symbols around the caret, and Ctrl+Shift+. (or a click on one) opens Go to symbol, the file's outline filtered as you
   type. Both come from the syntax tree.
 
+### Changed
+
+- A session started by a command in a pane keeps saying which pane started it across a session server update. The
+  server's state format is now version 2, and a build reads every version back to the oldest it keeps (version 1,
+  2.1.0), so a 2.1.0 server updates to this build keeping its shells.
+
 ## 2.1.0 - 2026-12-06
 
 ### Breaking changes

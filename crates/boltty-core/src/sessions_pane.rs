@@ -71,6 +71,46 @@ pub(super) struct PaneDoor {
 }
 
 impl PaneDoor {
+    /// What a server update carries (state version 2 on): which pane started each session. Everything else ends with
+    /// the server that held it.
+    pub(super) fn save_carried(&self, w: &mut crate::handover::Writer) {
+        let PaneDoor {
+            // The settings file is read again by the new build, which applies it as a starting server does.
+            effective: _,
+            pending: _,
+            confirmed: _,
+            // Rights over a session end with the server that gave them, as at a restart.
+            grants: _,
+            // An open question is dropped; the program asks again if it still wants an answer.
+            asking: _,
+            refused: _,
+            // The rate of new sessions starts afresh.
+            created: _,
+            started_from,
+            // The clipboard's loosening state goes back to the default, as at a restart.
+            clipboard: _,
+            clipboard_pending: _,
+            clipboard_confirmed: _,
+        } = self;
+        // The planted fault `started-from-dropped` writes none.
+        let dropped = crate::faults::planted("started-from-dropped");
+        let kept: Vec<(&String, &String)> = if dropped { Vec::new() } else { started_from.iter().collect() };
+        w.seq(kept.into_iter(), |w, (session, pane)| {
+            w.str(session);
+            w.str(pane);
+        });
+    }
+
+    /// The pane door after an update: `started_from` as saved (empty from a version 1 state), the rest new.
+    pub(super) fn restore_carried(r: &mut crate::handover::Reader<'_>, version: u32) -> crate::handover::Result<Self> {
+        let started_from = if version >= 2 {
+            r.seq(16, |r| Ok((r.string()?, r.string()?)))?.into_iter().collect()
+        } else {
+            BTreeMap::new()
+        };
+        Ok(PaneDoor { started_from, ..PaneDoor::default() })
+    }
+
     fn effective(&self) -> PaneCommands {
         self.effective.unwrap_or_default()
     }

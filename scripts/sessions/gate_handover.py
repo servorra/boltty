@@ -24,7 +24,7 @@ The contract read here (fixed 2026-12-05):
              arguments> --take-over FD`): exit 0 and stdout exactly "ok <version>"; a newer version:
              exit 1, stderr "state version V is newer than this build reads (1)"; damage: exit 1, a line starting
              "state unreadable: ". State only in a memfd named boltty-handover; no file; no token in argv or environ.
-  hello      server_pid; capability "handover"; state_format 1. Samples: crates/boltty-core/tests/handover/*.state,
+  hello      server_pid; capability "handover"; state_format 2 (format 2 carries started_from). Samples: crates/boltty-core/tests/handover/*.state,
              magic BOLTTYHS then the version as a little-endian u32.
   faults     BOLTTY_CONTROL_FAULT, a control-faults build (kept across the exec): handover-skip-mode,
              handover-drop-parser, handover-skip-check,
@@ -67,6 +67,16 @@ Limits:
       RSS after at most 1.25 x before + 16 MiB
   U8  (--systemd, microlara only; MANUAL elsewhere, never a pass) under a user systemd unit: MainPID unchanged, active,
       a pane's application cursor and bracketed paste modes unchanged; afterwards the unit is gone
+started_from through an update (format 2):
+  H1  new -s x from pane P, then an update keeping shells: x's started_from P, the side tab's "from <title>" mark and
+      the started-from line kept
+  H2  (--release-build) the 2.1.0 release's server updated to this build: same pid, shells kept, x without
+      started_from (format 1 carries none)
+  H3  (--release-build) this build's server updated to 2.1.0: "The new server could not take over: state version 2 is
+      newer than this build reads (1) (exit 1). Nothing changed."; image and shells as before
+  H4  --check-state on v1.state and v2.state: ok 1, ok 2
+  H5  (--tree) cargo test -p boltty-core handover in the checkout under test passes
+  H6  hello's state_format is 2
 Setting keep_shells_on_upgrade:
   S1  written as true: an update keeps three shells (same pids, server their parent)
   S2  false, window, three shells, one running sleep 60: the palette's "Update the session server" shows "This update
@@ -113,12 +123,12 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
-from gate_sessions_p1 import Headless, Manual, Sessions, error_of, raw_call
+from gate_sessions_p1 import Headless, Manual, Sessions, error_of, front, raw_call
 from pane_gate_kit import Conn, Expect, PaneWindow, need, take_lock, until, wait
 
 GATE = "gate-handover"
 FAKE_ACP = REPO / "scripts/agent-view/fake_acp_agent.py"
-STATE_FORMAT = 1
+STATE_FORMAT = 2
 NOT_TAKEN = "The new server could not take over: "
 UNCHANGED = "Nothing changed."
 BUSY = "An update is already running."
@@ -314,6 +324,8 @@ class Handover(Sessions):
         self.cli: Path | None = None
         self.old_server: Path | None = None
         self.samples = REPO / "crates/boltty-core/tests/handover"
+        self.release: Path | None = None
+        self.tree: Path | None = None
         self.systemd = False
         self.limits = False
         self.u1: dict[str, Any] | None = None
@@ -605,22 +617,25 @@ def u7(suite: Handover, expect: Expect) -> None:
     newer = work / "newer.state"
     newer.write_bytes(newest[:8] + struct.pack("<I", 999) + newest[12:])
     code, _, err = check_state(suite.server_app, newer)
-    expect.equal("version 999", (code, err), (1, "state version 999 is newer than this build reads (1)"))
+    expect.equal("version 999", (code, err), (1, f"state version 999 is newer than this build reads ({STATE_FORMAT})"))
     cut = work / "cut.state"
     cut.write_bytes(newest[: len(newest) // 2])
     code, _, err = check_state(suite.server_app, cut)
     expect.that(code == 1 and err.startswith("state unreadable: "), f"cut sample: {code} {err!r}")
 
 
-def check_state(exe: Path, sample: Path) -> tuple[int, str, str]:
-    """Runs `exe --check-state` with `sample` on fd 3."""
+def check_state(exe: Path, sample: Path, fault: str | None = None) -> tuple[int, str, str]:
+    """Runs `exe --check-state` with `sample` on fd 3 (with `fault` planted, as a new build inherits it in an update)."""
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(sample.parent)}
+    if fault:
+        env["BOLTTY_CONTROL_FAULT"] = fault
     done = subprocess.run(
         ["sh", "-c", 'exec "$0" --check-state 3<"$1"', str(exe), str(sample)],
         capture_output=True,
         text=True,
         timeout=60,
         check=False,
-        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(sample.parent)},
+        env=env,
     )
     return done.returncode, done.stdout.strip(), done.stderr.strip()
 
@@ -1068,6 +1083,139 @@ def control_since(win: PaneWindow, mark: int, label: str) -> dict | None:
 
 # ---------------------------------------------------------------- the runner
 
+# ---------------------------------------------------------------- started_from through an update
+
+
+def session_x(conn: Conn) -> dict[str, Any]:
+    return next((s for s in conn.call(3, "session_list")["sessions"] if s.get("name") == "x"), {})
+
+
+def h1(suite: Handover, expect: Expect) -> None:
+    from gate_sessions_p2a import in_pane
+
+    cli = need(suite.cli, "no boltty-cli given (--cli)")
+    assert cli is not None
+    with suite.window_on({"tab_style": "vertical"}) as win:
+        p = win.pane_of(0)
+        front(win)
+        time.sleep(1)
+        status, out, _ = in_pane(win.owner, p, win.home, cli, ["new", "-s", "x"], "h1")
+        need(status == 0, f"new -s x from the pane: {status} {out!r}")
+        # P's tab title, as its side tab shows it (the row of the workspace group that holds P).
+        groups = win.workspace()["groups"]
+        index = next(i for i, g in enumerate(groups) if p in json.dumps(g["layout"]))
+        title = str(win.rows_by_tab().get(index, {}).get("text", ""))
+        need(title, "P's tab has no title in the side tabs")
+        need(session_x(win.owner).get("started_from") == p, f"before the update: {session_x(win.owner)}")
+        line_before = (win.line_of("started-from", 0) or {}).get("text")
+        reply, pid = update_window_server(suite, win, end_shells=False)
+        need(reply.get("ok") is True, f"the update: {reply}")
+        expect.equal("the server pid", int(win.owner.call(3, "hello")["server_pid"]), pid)
+        expect.equal("x's started_from after the update", session_x(win.owner).get("started_from"), p)
+        time.sleep(1.5)
+        row = next((r for r in win.rows_by_tab().values() if r.get("text") == "x"), {})
+        expect.equal("the side tab's marks", row.get("marks"), [f"from {title}"])
+        # The line shows above the started session's own panes: show x, as a person would to read it.
+        from gate_sessions_p1 import click_row
+
+        # A click right after the window took focus can be lost: click once more if x's panes did not come up.
+        for _ in range(2):
+            click_row(win, "x")
+            if wait(lambda: win.line_of("started-from", 0), 4):
+                break
+        expect.equal(
+            "the started-from line",
+            (win.line_of("started-from", 0) or {}).get("text"),
+            line_before or f"Started from a command in {title}. Agent access is off.",
+        )
+
+
+def release_program(suite: Handover, name: str) -> Path:
+    folder = need(suite.release, "no 2.1.0 release build given (--release-build)")
+    assert folder is not None
+    path = folder / name
+    need(path.is_file(), f"no {name} in {folder}")
+    return path
+
+
+def put(program: Path, exe: Path) -> None:
+    """`program` at the server's path, a new inode, as a package upgrade leaves it."""
+    staged = exe.with_name(".staged")
+    shutil.copy2(program, staged)
+    os.replace(staged, exe)
+
+
+def h2(suite: Handover, expect: Expect) -> None:
+    old_server, old_cli = release_program(suite, "boltty-server"), release_program(suite, "boltty-cli")
+    folder = suite.folder()
+    h = Server(old_server, folder, suite.fault, None)
+    try:
+        p = h.tab()
+        time.sleep(1)
+        h.send(p, f"{old_cli} new -d -s x\r")
+        need(wait(lambda: session_x(h.owner).get("started_from") == p, 10), f"x on 2.1.0: {session_x(h.owner)}")
+        shells = [h.pid_of(tab) for tab in h.tabs()]
+        put(suite.server_app, h.exe)
+        reply = h.update()
+        expect.that(reply.get("ok") is True, f"the update to the new build: {reply}")
+        expect.equal("the server pid", int(h.owner.call(3, "hello")["server_pid"]), h.pid)
+        expect.equal("the shells", [alive(pid) for pid in shells], [True] * len(shells))
+        expect.equal("x's started_from (version 1 carries none)", session_x(h.owner).get("started_from"), None)
+    finally:
+        h.close()
+
+
+def h3(suite: Handover, expect: Expect) -> None:
+    old_server = release_program(suite, "boltty-server")
+    with suite.server() as h:
+        h.tab()
+        time.sleep(1)
+        shells = [h.pid_of(tab) for tab in h.tabs()]
+        image = h.image()
+        put(old_server, h.exe)
+        reply = raw_call(h.owner, 3, "update_server")
+        expect.equal(
+            "the refusal",
+            (error_of(reply) or ("ok", ""))[1],
+            "The new server could not take over: state version 2 is newer than this build reads (1) (exit 1). Nothing changed.",
+        )
+        expect.equal("the image", h.image(), image)
+        expect.equal("the shells", [alive(pid) for pid in shells], [True] * len(shells))
+
+
+def h4(suite: Handover, expect: Expect) -> None:
+    for version in (1, 2):
+        sample = suite.samples / f"v{version}.state"
+        need(sample.is_file(), f"no {sample}")
+        code, out, _ = check_state(suite.server_app, sample, suite.fault)
+        expect.equal(f"--check-state on v{version}.state", (code, out), (0, f"ok {version}"))
+
+
+def h5(suite: Handover, expect: Expect) -> None:
+    tree = need(suite.tree, "no tree under test given (--tree)")
+    assert tree is not None
+    # The project's one build cache, under the build lock; boltty-core cleaned first, since checkouts sharing one
+    # target folder write the same output files for a workspace crate.
+    env = dict(os.environ, CARGO_TARGET_DIR=str(REPO / "target"))
+    lock = Path(os.environ.get("TMPDIR", "/tmp")) / "boltty-build.lock"
+    command = "cargo clean --offline -p boltty-core && cargo test --offline -j 8 -p boltty-core handover"
+    done = subprocess.run(
+        ["flock", str(lock), "sh", "-c", command],
+        cwd=tree,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=3600,
+        check=False,
+    )
+    expect.that(done.returncode == 0, f"cargo test: exit {done.returncode}: {done.stdout[-400:]} {done.stderr[-400:]}")
+
+
+def h6(suite: Handover, expect: Expect) -> None:
+    with suite.server() as h:
+        expect.equal("hello's state_format", h.owner.call(3, "hello").get("state_format"), STATE_FORMAT)
+
+
 CHECKS: dict[str, tuple[str, Callable[[Handover, Expect], None]]] = {
     "U1": ("shells-kept", u1),
     "U2": ("state-identical", u2),
@@ -1089,6 +1237,12 @@ CHECKS: dict[str, tuple[str, Callable[[Handover, Expect], None]]] = {
     "S2": ("setting-off-window", s2),
     "S3": ("setting-off-request", s3),
     "S3b": ("stop-keeps-layout", s3b),
+    "H1": ("started-from-kept", h1),
+    "H2": ("from-2-1-0", h2),
+    "H3": ("to-2-1-0-refused", h3),
+    "H4": ("check-state-versions", h4),
+    "H5": ("format-unit-tests", h5),
+    "H6": ("state-format", h6),
 }
 # Each planted fault (BOLTTY_CONTROL_FAULT) and the checks it must fail; every other check passes under it. With
 # --systemd on microlara, handover-skip-mode fails U8 too.
@@ -1104,6 +1258,9 @@ FAULTS: dict[str, list[str]] = {
     "handover-setting-ignored": ["S2", "S3"],
     "layout-save-not-held": ["S3b"],
     "handover-no-layout-hold": ["S3"],
+    "started-from-dropped": ["H1"],
+    "check-reports-newest": ["H2", "H4"],
+    "v1-refused": ["H2", "H4"],
 }
 
 
@@ -1113,7 +1270,11 @@ def main() -> int:
     parser.add_argument("--server", help="the server program (boltty-server once the programs are split)")
     parser.add_argument("--cli", help="the program with update-server (U10, S3)")
     parser.add_argument("--old-server", help="a 2.0 server program, for U10")
-    parser.add_argument("--samples", help="the folder of saved state samples (U7)")
+    parser.add_argument("--samples", help="the folder of saved state samples (U7, H4)")
+    parser.add_argument(
+        "--release-build", help="a folder with the 2.1.0 release's boltty-server and boltty-cli (H2, H3)"
+    )
+    parser.add_argument("--tree", help="the checkout under test, for its cargo test (H5)")
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--only", help="comma-separated check numbers")
     parser.add_argument("--limits", action="store_true", help="run L1 (heavy)")
@@ -1121,7 +1282,8 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--manual-ok", action="store_true", help="a MANUAL line does not fail the run")
     arguments = parser.parse_args()
-    wanted = arguments.only.split(",") if arguments.only else list(CHECKS)
+    needs = {"H2": arguments.release_build, "H3": arguments.release_build, "H5": arguments.tree}
+    wanted = arguments.only.split(",") if arguments.only else [n for n in CHECKS if needs.get(n, True)]
     if unknown := [number for number in wanted if number not in CHECKS]:
         parser.error(f"unknown checks: {unknown}")
     take_lock(Path(__file__).resolve(), sys.argv[1:])
@@ -1136,6 +1298,8 @@ def main() -> int:
     suite.old_server = Path(arguments.old_server).resolve() if arguments.old_server else None
     if arguments.samples:
         suite.samples = Path(arguments.samples).resolve()
+    suite.release = Path(arguments.release_build).resolve() if arguments.release_build else None
+    suite.tree = Path(arguments.tree).resolve() if arguments.tree else None
     suite.limits = arguments.limits
     suite.systemd = arguments.systemd
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))

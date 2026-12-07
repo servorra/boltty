@@ -409,8 +409,9 @@ permissions and the recent events all stay. Windows reconnect by themselves. It 
 VERSION. N shells kept running.` The new build first checks that it can read the old one's state; if it cannot, the
 update is refused, nothing changes, and the reason is printed. An update is refused while a coding agent runs in
 Blocks view (its connection cannot be carried): update between its turns. An update forgets what was granted to
-commands run in panes: rights over a session end, an open question is dropped, and a session started by a pane
-command no longer says which pane started it. A server from before 2.1 cannot keep its
+commands run in panes: rights over a session end and an open question is dropped. A session started by a pane
+command still says which pane started it (an update from 2.1 forgets that, as 2.1 did). A server from before 2.1
+cannot keep its
 shells; `--end-shells` then restarts it. With `keep_shells_on_upgrade` off, the command says how many shells would end
 and changes nothing unless `--end-shells` is given; with `--end-shells` the panes come back as after any restart (see
 [restore after a restart](#restore-after-a-restart)). A crash or a reboot still ends every shell, and so do `server

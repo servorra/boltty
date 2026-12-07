@@ -33,6 +33,31 @@ mod agent_look;
 pub mod sessions;
 #[path = "sessions_pane.rs"]
 mod sessions_pane;
+
+/// For the handover tests: `pairs` as the pane door saves them, what reading them back as state `version` gives, and
+/// the bytes a save of that gives.
+#[cfg(test)]
+pub(crate) fn started_from_round_trip(pairs: &[(&str, &str)], version: u32) -> (Vec<u8>, Vec<(String, String)>, Vec<u8>) {
+    let mut door = sessions_pane::PaneDoor::default();
+    door.started_from = pairs.iter().map(|(s, p)| ((*s).to_owned(), (*p).to_owned())).collect();
+    let mut w = crate::handover::Writer::new();
+    door.save_carried(&mut w);
+    let saved = w.into_bytes();
+    let mut r = crate::handover::Reader::new(&saved);
+    let back = sessions_pane::PaneDoor::restore_carried(&mut r, version).unwrap();
+    let mut again = crate::handover::Writer::new();
+    back.save_carried(&mut again);
+    let pairs = back.started_from.clone().into_iter().collect();
+    (saved, pairs, again.into_bytes())
+}
+
+impl Engine {
+    /// For the handover sample: records that `pane`'s command started session `session`.
+    #[cfg(test)]
+    pub(crate) fn handover_sample_started_from(&self, session: &str, pane: &str) {
+        self.0.0.lock().unwrap().pane_door.started_from.insert(session.to_owned(), pane.to_owned());
+    }
+}
 pub use sessions::set_request_client;
 pub use sessions_pane::PANE_OPS;
 use agent::optional_number;

@@ -24,8 +24,13 @@ const USAGE: &str = "usage: boltty-server [--server|--stdio] [--socket PATH] [--
 boltty-server --version";
 
 fn main() -> ExitCode {
-    // The check runs before anything else: it only reads fd 3 and answers.
+    // The check runs before anything else: it only reads fd 3 and answers. A planted fault reaches it too (the
+    // update passes the server's environment on to the new build it checks).
     if std::env::args().nth(1).as_deref() == Some("--check-state") {
+        #[cfg(feature = "control-faults")]
+        if let Ok(name) = std::env::var("BOLTTY_CONTROL_FAULT") {
+            boltty_core::faults::plant(&name);
+        }
         return match boltty_core::handover::update::check_state() {
             Ok(version) => {
                 println!("ok {version}");

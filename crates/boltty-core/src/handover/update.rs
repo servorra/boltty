@@ -409,16 +409,19 @@ fn read_state(fd: RawFd) -> io::Result<Vec<u8>> {
 }
 
 /// `--check-state`: reads the state on fd 3 the way a take-over would, without adopting anything, and prints
-/// `ok VERSION`. Errors are one line for the caller to show.
+/// `ok N` with N the version the state was written in, never this build's own: the running server goes on only when
+/// N is the version it wrote, so an older server can hand over to a build that writes a newer format. Errors are one
+/// line for the caller to show.
 pub fn check_state() -> StateResult<u32> {
     let bytes = read_state(STATE_FD).map_err(|err| state_error(format!("state unreadable: {err}")))?;
     let mut r = Reader::new(&bytes);
-    Engine::handover_check(&mut r).map_err(|err| {
+    let version = Engine::handover_check(&mut r).map_err(|err| {
         if err.0.starts_with("state version ") { err } else { state_error(format!("state unreadable: {}", err.0)) }
     })?;
     read_trailer(&mut r).map_err(|err| state_error(format!("state unreadable: {}", err.0)))?;
     r.finish().map_err(|err| state_error(format!("state unreadable: {}", err.0)))?;
-    Ok(VERSION)
+    // The planted fault `check-reports-newest` answers this build's own version, as before.
+    Ok(if crate::faults::planted("check-reports-newest") { VERSION } else { version })
 }
 
 fn read_trailer(r: &mut Reader<'_>) -> StateResult<(Option<RawFd>, Option<RawFd>)> {
@@ -452,20 +455,38 @@ mod tests {
 
     /// The saved state this release's format reads, as `--check-state` reads it: the engine's part, then the
     /// listener and lock fd numbers (none here). Each release keeps such a sample; the next one must read it.
-    const SAMPLE: &[u8] = include_bytes!("../../tests/handover/v1.state");
+    /// Version 1 (2.1.0), kept for as long as [`super::super::OLDEST`] is 1.
+    const SAMPLE_V1: &[u8] = include_bytes!("../../tests/handover/v1.state");
+    /// Version 2: as version 1, with one `started_from` pair.
+    const SAMPLE_V2: &[u8] = include_bytes!("../../tests/handover/v2.state");
 
-    fn check(bytes: &[u8]) -> StateResult<()> {
+    fn check(bytes: &[u8]) -> StateResult<u32> {
         let mut r = Reader::new(bytes);
-        Engine::handover_check(&mut r)?;
+        let version = Engine::handover_check(&mut r)?;
         read_trailer(&mut r)?;
-        r.finish()
+        r.finish()?;
+        Ok(version)
     }
 
     #[test]
-    fn the_saved_sample_of_this_format_is_read() {
-        check(SAMPLE).unwrap();
-        // Its version is the one this build writes; a later format keeps this file and adds its own.
-        assert_eq!(&SAMPLE[8..12], &1u32.to_le_bytes());
+    fn every_kept_sample_is_read_in_its_own_version() {
+        // Each sample answers the version it was written in, which is what an older server checks for.
+        assert_eq!(check(SAMPLE_V1), Ok(1));
+        assert_eq!(&SAMPLE_V1[8..12], &1u32.to_le_bytes());
+        assert_eq!(check(SAMPLE_V2), Ok(2));
+        assert_eq!(&SAMPLE_V2[8..12], &2u32.to_le_bytes());
+    }
+
+    #[test]
+    fn started_from_is_carried_from_version_2_on() {
+        use crate::engine::started_from_round_trip;
+        // The pane door's piece on its own: saved, read back and saved again, byte for byte.
+        let pairs = [("t7", "t0"), ("t9", "t3")];
+        let (saved, back, again) = started_from_round_trip(&pairs, 2);
+        assert_eq!(back, vec![("t7".to_owned(), "t0".to_owned()), ("t9".to_owned(), "t3".to_owned())]);
+        assert_eq!(again, saved);
+        // A version 1 state has none, and reads no bytes for it.
+        assert!(started_from_round_trip(&pairs, 1).1.is_empty());
     }
 
     /// Writes the sample: `cargo test -p boltty-core write_handover_sample -- --ignored`. A pane that ran one
@@ -487,6 +508,8 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(20));
         }
+        // From version 2 on, a session this pane's command started (a made-up pane id; nothing names the machine).
+        engine.handover_sample_started_from(&tab, "t0");
         let handover = engine.handover_save().unwrap();
         let mut bytes = handover.state.clone();
         let mut trailer = super::super::Writer::new();
@@ -494,9 +517,10 @@ mod tests {
         trailer.option(None::<RawFd>, super::super::Writer::i32);
         bytes.extend(trailer.into_bytes());
         check(&bytes).unwrap();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/handover/v1.state");
-        std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
-        std::fs::write(path, &bytes).unwrap();
+        // One file per format, so writing a new one never overwrites an older sample.
+        let path = format!("{}/tests/handover/v{}.state", env!("CARGO_MANIFEST_DIR"), super::super::VERSION);
+        std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
         handover.resume();
         engine.shutdown();
     }
