@@ -21,7 +21,7 @@ pkgbase = boltty
 	makedepends = libxkbcommon-x11
 	options = !debug
 	options = !lto
-	source = boltty-2.2.0dev.10dev.3.tar.gz::https://github.com/servorra/boltty/archive/v2.1.0dev.3.tar.gz
+	source = boltty-2.2.0dev.3.tar.gz::https://github.com/servorra/boltty/archive/v2.1.0dev.3.tar.gz
 	sha256sums = SKIP
 
 pkgname = boltty
