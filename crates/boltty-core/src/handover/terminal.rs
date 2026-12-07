@@ -1,4 +1,4 @@
-//! Saving one terminal (the grid, both escape parsers and the shell-integration observer) for a server update; see
+//! Saving one terminal (the grid, its escape parser and the shell-integration observer) for a server update; see
 //! `crate::handover`.
 //!
 //! Not carried: clipboard requests waiting for the window (their reply formatters are closures; the program asks
@@ -251,7 +251,6 @@ impl Terminal {
     /// The planted fault `handover-drop-parser`: the restored terminal forgets a sequence cut off by the update.
     pub(crate) fn drop_parsers(&mut self) {
         self.processor = ansi::Processor::new();
-        self.parser = vte::Parser::new();
     }
 
     /// Writes the whole terminal. Replies the program is owed are drained first by every feed, so none is lost.
@@ -259,7 +258,7 @@ impl Terminal {
         let Terminal {
             term,
             processor,
-            parser,
+            second_parse: _,
             observer,
             size,
             generation,
@@ -279,7 +278,6 @@ impl Terminal {
         w.usize(*history_lines);
         term.save(w);
         processor.save(w);
-        parser.save(w);
         observer.save(w);
         w.u64(*generation);
         let clipboard = clipboard.lock().unwrap();
@@ -296,8 +294,9 @@ impl Terminal {
 
     /// Reads what [`Terminal::save`] wrote. The terminal is first made as a new one of the saved size, so its
     /// channels and shared counters are wired exactly as `Terminal::new` wires them, and then given the saved
-    /// state.
-    pub(crate) fn restore(r: &mut Reader<'_>) -> Result<Terminal> {
+    /// state. A state written before version 3 also holds the observer's own parser, which the observer no longer
+    /// has (it watches the grid's parse, which went through the same bytes): it is read and dropped.
+    pub(crate) fn restore(r: &mut Reader<'_>, version: u32) -> Result<Terminal> {
         let rows = r.usize_max(1000, "the row count")?;
         let cols = r.usize_max(1000, "the column count")?;
         if rows == 0 || cols == 0 {
@@ -319,7 +318,9 @@ impl Terminal {
             terminal.term.set_modify_other_keys(ansi::ModifyOtherKeys::Reset);
         }
         terminal.processor = ansi::Processor::restore(r)?;
-        terminal.parser = vte::Parser::restore(r)?;
+        if version < 3 {
+            vte::Parser::restore(r)?;
+        }
         terminal.observer.restore_into(r)?;
         terminal.generation = r.u64()?;
         {
@@ -354,7 +355,7 @@ mod tests {
         terminal.save(&mut w);
         let bytes = w.into_bytes();
         let mut r = Reader::new(&bytes);
-        let restored = Terminal::restore(&mut r).unwrap();
+        let restored = Terminal::restore(&mut r, crate::handover::VERSION).unwrap();
         r.finish().unwrap();
         restored
     }
@@ -409,7 +410,7 @@ mod tests {
         terminal.feed("cmd-1", b"hello");
         let good = saved(&terminal);
         for len in (0..good.len()).step_by(7) {
-            assert!(Terminal::restore(&mut Reader::new(&good[..len])).is_err(), "length {len}");
+            assert!(Terminal::restore(&mut Reader::new(&good[..len]), crate::handover::VERSION).is_err(), "length {len}");
         }
     }
 }

@@ -1001,6 +1001,9 @@ fn run_pane(
     let mut killed = false;
     let mut foreground = None;
     let mut buffer = [0u8; 16384];
+    // The gates' fixed piece size for output (BOLTTY_GATE_FEED_CHUNK), and the bytes held for the next piece.
+    let chunk = crate::parse_count::feed_chunk();
+    let mut carry = Vec::new();
     loop {
         if stopping.load(Ordering::Acquire) && deadline.is_none() {
             let pgid = unsafe { libc::tcgetpgrp(pty.file().as_raw_fd()) };
@@ -1056,17 +1059,33 @@ fn run_pane(
             }
         }
         if !eof {
+            let mut paused = false;
             for _ in 0..16 {
                 match pty.reader().read(&mut buffer) {
                     Ok(0) => {
                         eof = true;
                         break;
                     }
-                    Ok(n) => {
-                        command.append(&buffer[..n]);
-                        tab.feed(&command.id, &buffer[..n]);
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Ok(n) => match chunk {
+                        // The gates' fixed piece size: whole pieces now, the rest when the program pauses.
+                        Some(size) => {
+                            carry.extend_from_slice(&buffer[..n]);
+                            let whole = carry.len() - carry.len() % size;
+                            for piece in carry[..whole].chunks(size) {
+                                command.append(piece);
+                                tab.feed(&command.id, piece);
+                            }
+                            carry.drain(..whole);
+                        },
+                        None => {
+                            command.append(&buffer[..n]);
+                            tab.feed(&command.id, &buffer[..n]);
+                        },
+                    },
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        paused = true;
+                        break;
+                    },
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) if e.raw_os_error() == Some(libc::EIO) => {
                         eof = true;
@@ -1078,6 +1097,11 @@ fn run_pane(
                         break;
                     }
                 }
+            }
+            if (paused || eof) && !carry.is_empty() {
+                let piece = std::mem::take(&mut carry);
+                command.append(&piece);
+                tab.feed(&command.id, &piece);
             }
         }
         if !status {

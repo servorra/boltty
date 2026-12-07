@@ -345,7 +345,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
         let focus = Arc::new(Mutex::new(None));
         let mut adopt = Vec::new();
         let tabs = r.seq(64, |r| {
-            let (tab, carried) = restore_tab(r, &safety, &focus, &switch, fds.as_deref_mut())?;
+            let (tab, carried) = restore_tab(r, version, &safety, &focus, &switch, fds.as_deref_mut())?;
             if let Some(carried) = carried {
                 adopt.push((tab.clone(), carried));
             }
@@ -440,6 +440,7 @@ type Carried = (Arc<Command>, Released);
 
 fn restore_tab(
     r: &mut Reader<'_>,
+    version: u32,
     safety: &Arc<events::Safety>,
     focus: &Arc<Mutex<Option<(u64, String)>>>,
     switch: &dyn Fn(&str) -> Option<Arc<AtomicBool>>,
@@ -449,9 +450,9 @@ fn restore_tab(
     let allowed = switch(&id).ok_or_else(|| crate::handover::error("no access switch"))?;
     allowed.store(r.bool()?, Ordering::Release);
     let permission = AtomicU64::new(r.u64()?);
-    let mut terminal = Terminal::restore(r)?;
+    let mut terminal = Terminal::restore(r, version)?;
     terminal.set_focus_tracker(focus.clone());
-    let safe_terminal = Terminal::restore(r)?;
+    let safe_terminal = Terminal::restore(r, version)?;
     if crate::faults::planted("handover-skip-mode") {
         terminal.reset(false);
     }

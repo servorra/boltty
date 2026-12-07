@@ -272,19 +272,20 @@ impl Observer {
         }
     }
 }
-impl vte::Perform for Observer {
-    fn apc_dispatch(&mut self, bytes: &[u8]) {
+/// What the observer does with the items the terminal's parse shows it (see [`Watch`]).
+impl Observer {
+    fn on_apc(&mut self, bytes: &[u8]) {
         if let Some(reply) = self.kitty.dispatch(bytes, self.cursor, self.viewport, self.at)
             && let Some(tx) = &self.responses
         {
             let _ = tx.try_send(reply);
         }
     }
-    fn print(&mut self, ch: char) {
+    fn on_print(&mut self, ch: char) {
         self.cr = false;
         self.push(ch);
     }
-    fn execute(&mut self, byte: u8) {
+    fn on_execute(&mut self, byte: u8) {
         match byte {
             // The tty's onlcr makes a program's "\r\n" arrive as "\r\r\n": one line break.
             b'\r' => {
@@ -306,7 +307,7 @@ impl vte::Perform for Observer {
             _ => (),
         }
     }
-    fn osc_dispatch(&mut self, params: &[&[u8]], _: bool) {
+    fn on_osc(&mut self, params: &[&[u8]]) {
         if params.first() == Some(&b"1337".as_slice()) {
             // An image that does not decode, or does not fit the store's limits, draws nothing.
             if let Some(inline) = crate::iterm::parse(params) {
@@ -431,8 +432,10 @@ impl vte::Perform for Observer {
 pub(crate) struct Terminal {
     term: Term<Listener>,
     processor: ansi::Processor,
-    parser: vte::Parser,
     observer: Observer,
+    /// The planted fault `observer-parse`: a second parser walks every byte again, as before the observer watched
+    /// the terminal's own parse. It drives nothing.
+    second_parse: Option<vte::Parser>,
     pub size: Size,
     pub generation: u64,
     responses: Receiver<Vec<u8>>,
@@ -478,7 +481,7 @@ impl Terminal {
                 &Size(rows, cols),
                 Listener(tx.clone(), clipboard.clone(), bells.clone(), title.clone())),
             processor: ansi::Processor::new(),
-            parser: vte::Parser::new(),
+            second_parse: crate::faults::planted("observer-parse").then(vte::Parser::new),
             observer: Observer {
                 responses: Some(tx),
                 viewport: (rows, cols),
@@ -610,53 +613,33 @@ impl Terminal {
                 self.observer.prompt_start = None;
                 self.observer.integrated = false;
                 self.processor = ansi::Processor::new();
-                self.parser = vte::Parser::new();
                 state.queue.clear();
                 state.pending.clear();
                 state.command = command.into();
             }
         }
-        // Keep the upstream ANSI processor and observer in lockstep. The APC
-        // callback sees the cursor at its event, even with later text in this chunk.
-        for byte in bytes {
-            let byte = std::slice::from_ref(byte);
-            let revision = self.term.grid().anchor_revision();
-            let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
-            self.processor.advance(&mut self.term, byte);
-            // A switch to or from the alternate screen leaves the normal screen's lines where they
-            // were (the two grids are kept apart), so its anchors stay; only a change inside one grid
-            // (a clear, a non-preserving scroll) moves lines under them.
-            if alternate == self.term.mode().contains(TermMode::ALT_SCREEN) && revision != self.term.grid().anchor_revision() {
-                self.invalidate_anchors();
+        // One parse: the observer watches the processor's, each item right after the grid has taken it, so an image
+        // command sees the cursor where it stands and a shell mark reads the screen as it is at the mark.
+        let Terminal { term, processor, observer, size, history_lines, second_parse, .. } = self;
+        let mut watch = Watch {
+            revision: term.grid().anchor_revision(),
+            alternate: term.mode().contains(TermMode::ALT_SCREEN),
+            observer,
+            size: *size,
+            history_lines: *history_lines,
+            mask,
+            late_marks: crate::faults::planted("marks-at-chunk-end").then(Vec::new),
+        };
+        processor.advance_watched(term, &mut watch, bytes);
+        if let Some(marks) = watch.late_marks.take() {
+            for marker in marks {
+                record_marker(term, watch.observer, watch.size, watch.history_lines, marker, mask);
             }
-            let point = self.term.grid().cursor.point;
-            self.observer.cursor = (point.line.0.max(0) as usize, point.column.0);
-            let now_alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
-            if alternate && !now_alternate {
-                self.observer.kitty.leave_alternate();
-            }
-            let grid = self.term.grid();
-            self.observer.at.line_base = grid.evicted_lines() + grid.history_size() as u64;
-            self.observer.at.alt = now_alternate;
-            self.parser.advance(&mut self.observer, byte);
-            // An image placement moves the cursor past the image, as the terminal's own text would.
-            match self.observer.kitty.take_move() {
-                Some(crate::kitty::Move::After { down, right }) => {
-                    let mut moves = "\n".repeat(down);
-                    if right > 0 {
-                        moves.push_str(&format!("\x1b[{right}C"));
-                    }
-                    self.processor.advance(&mut self.term, moves.as_bytes());
-                }
-                Some(crate::kitty::Move::Below { down }) => {
-                    let moves = format!("{}\r", "\n".repeat(down));
-                    self.processor.advance(&mut self.term, moves.as_bytes());
-                }
-                None => {}
-            }
-            if let Some(marker) = self.observer.marker.take() {
-                self.record_marker(marker, mask);
-            }
+        }
+        crate::parse_count::note(command, bytes.len(), "grid");
+        if let Some(parser) = second_parse {
+            parser.advance(&mut Unwatched, bytes);
+            crate::parse_count::note(command, bytes.len(), "observer");
         }
         self.observer.kitty.prune(self.term.grid().evicted_lines());
         self.responses.try_iter().collect()
@@ -668,7 +651,6 @@ impl Terminal {
     /// Reset and clear is a full reset (RIS): the screen and the history go too.
     pub fn reset(&mut self, clear: bool) {
         self.processor = ansi::Processor::new();
-        self.parser = vte::Parser::new();
         let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
         if clear {
             self.processor.advance(&mut self.term, b"\x1bc");
@@ -683,37 +665,44 @@ impl Terminal {
         self.generation += 1;
     }
     fn invalidate_anchors(&mut self) {
-        self.observer.prompt_start = None;
-        self.observer.command_start = None;
-        for block in self.observer.blocks.iter_mut().chain(self.observer.active.iter_mut()) {
-            block.prompt_line = None;
-            block.command_line = None;
-            block.end_line = None;
-        }
+        invalidate_anchors(&mut self.observer);
     }
-    fn record_marker(&mut self, marker: u8,
-        mask: &LineMask<'_>,
-    ) {
-        let nest = std::mem::take(&mut self.observer.nest_line);
-        if self.term.mode().contains(TermMode::ALT_SCREEN) { return; }
-        let Some((row, byte)) = self.text_cursor() else { return; };
-        let base = self.term.grid().evicted_lines();
+}
+/// Forgets every block's lines and the prompt's: lines moved under them.
+fn invalidate_anchors(observer: &mut Observer) {
+    observer.prompt_start = None;
+    observer.command_start = None;
+    for block in observer.blocks.iter_mut().chain(observer.active.iter_mut()) {
+        block.prompt_line = None;
+        block.command_line = None;
+        block.end_line = None;
+    }
+}
+/// A shell mark (OSC 133 A, B, C or D) at the cursor: places the prompt and command, and reads the typed command off
+/// the screen (masked by `mask`) when it starts.
+fn record_marker(term: &mut Term<Listener>, observer: &mut Observer, size: Size, history_lines: usize, marker: u8,
+    mask: &LineMask<'_>,
+) {
+        let nest = std::mem::take(&mut observer.nest_line);
+        if term.mode().contains(TermMode::ALT_SCREEN) { return; }
+        let Some((row, byte)) = text_cursor(term, size) else { return; };
+        let base = term.grid().evicted_lines();
         let line = base + row as u64;
         match marker {
             b'A' => {
-                self.observer.prompt_start = Some(line);
-                self.observer.command_start = None;
-                self.end_wrap_before_prompt();
+                observer.prompt_start = Some(line);
+                observer.command_start = None;
+                end_wrap_before_prompt(term, size);
             }
             b'B' => {
-                self.observer.prompt_start.get_or_insert(line);
-                self.observer.command_start = Some((line, byte));
+                observer.prompt_start.get_or_insert(line);
+                observer.command_start = Some((line, byte));
             }
             b'C' => {
-                let command = self.observer.command_start.and_then(|(start, column)| {
+                let command = observer.command_start.and_then(|(start, column)| {
                     let start = usize::try_from(start.checked_sub(base)?).ok()?;
                     if start > row { return None; }
-                    let (_, _, mut lines, wraps, truncated) = self.text_context();
+                    let (_, _, mut lines, wraps, truncated) = text_context(term, size, history_lines);
                     let typed = lines.get(start..=row)?.to_vec();
                     // The same logical context as `screen`, but no cursor: the command is finished, so it is masked
                     // as a whole. The undecided-prefix rule is for a live screen, where the word at the cursor may
@@ -742,32 +731,33 @@ impl Terminal {
                 });
                 let (command, masked) = command.map_or((None, false), |(text, masked)| (Some(text), masked));
                 if let Some(text)=command.as_ref().filter(|text|!text.trim().is_empty()) {
-                    self.observer.command_starts.push_back(text.chars().take(128).collect());
-                    while self.observer.command_starts.len()>20{self.observer.command_starts.pop_front();}
+                    observer.command_starts.push_back(text.chars().take(128).collect());
+                    while observer.command_starts.len()>20{observer.command_starts.pop_front();}
                 }
-                if let Some(block) = &mut self.observer.active {
+                if let Some(block) = &mut observer.active {
                     block.command = command;
                     block.command_masked = masked;
-                    block.prompt_line = self.observer.prompt_start;
+                    block.prompt_line = observer.prompt_start;
                     // No A/B means no card, even if a shell emits C alone.
-                    block.command_line = self.observer.prompt_start.map(|_| line);
+                    block.command_line = observer.prompt_start.map(|_| line);
                 }
-                self.observer.command_start = None;
-                self.observer.prompt_start = None;
+                observer.command_start = None;
+                observer.prompt_start = None;
             }
             b'D' => {
-                if let Some(block) = self.observer.blocks.back_mut().filter(|b| b.complete) {
+                if let Some(block) = observer.blocks.back_mut().filter(|b| b.complete) {
                     block.end_line = block.command_line.map(|_| line);
                 }
             }
             _ => (),
         }
         if nest
-            && let Some(block) = self.observer.blocks.back_mut()
+            && let Some(block) = observer.blocks.back_mut()
         {
             block.end_line = block.command_line.map(|_| line);
         }
     }
+impl Terminal {
     pub fn eof(&mut self) {
         self.observer.prompt_waiting = false;
         self.observer.seal(None, false);
@@ -853,52 +843,16 @@ impl Terminal {
     /// Full raw-grid logical context; keep padding until masking has decided
     /// whether it belongs to a literal. Never feed replacement bytes to a grid.
     pub(crate) fn text_context(&self) -> (usize, usize, Vec<String>, Vec<bool>, bool) {
-        let total = self.term.grid().history_size();
-        let (lines, wraps) = self.text_rows(0);
-        (
-            total,
-            self.term.grid().display_offset(),
-            lines,
-            wraps,
-            total >= self.history_lines,
-        )
+        text_context(&self.term, self.size, self.history_lines)
     }
     /// The text context's rows from index `from` (0 is the oldest line of the history) to the end of the screen,
     /// with each row's wrap flag.
     fn text_rows(&self, from: usize) -> (Vec<String>, Vec<bool>) {
-        let total = self.term.grid().history_size();
-        let first = from.min(total + self.size.0);
-        let mut lines = Vec::with_capacity(total + self.size.0 - first);
-        let mut wraps = Vec::with_capacity(total + self.size.0 - first);
-        for index in first..total + self.size.0 {
-            let (text, wrapped) = self.row_text(index as i32 - total as i32);
-            lines.push(text);
-            wraps.push(wrapped);
-        }
-        (lines, wraps)
+        text_rows(&self.term, self.size, from)
     }
     /// One grid row's text as the text context holds it, and whether it wraps into the next row.
     fn row_text(&self, row: i32) -> (String, bool) {
-        let grid = self.term.grid();
-        let mut text = String::new();
-        for col in 0..self.size.1 {
-            let cell = &grid[Point::new(Line(row), Column(col))];
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
-                continue;
-            }
-            if cell.flags.contains(Flags::HIDDEN) {
-                text.push(' ');
-            } else {
-                text.push(cell.c);
-                if let Some(extra) = cell.zerowidth() {
-                    text.extend(extra.iter().copied());
-                }
-            }
-        }
-        (text, grid[Point::new(Line(row), Column(self.size.1 - 1))].flags.contains(Flags::WRAPLINE))
+        row_text(&self.term, self.size, row)
     }
     /// Reads the history lines added since the last call for private key BEGIN and END lines, so the start of a
     /// key that is still open is known without reading the whole history again. The history is read again from its
@@ -1054,15 +1008,20 @@ impl Terminal {
 
     /// Byte position of the live cursor in text_context (not the scrolled view).
     pub(crate) fn text_cursor(&self) -> Option<(usize, usize)> {
-        let cursor = &self.term.grid().cursor;
+        text_cursor(&self.term, self.size)
+    }
+}
+/// Byte position of the live cursor in the text context (not the scrolled view).
+fn text_cursor(term: &Term<Listener>, size: Size) -> Option<(usize, usize)> {
+        let cursor = &term.grid().cursor;
         let row = usize::try_from(cursor.point.line.0).ok()?;
-        if row >= self.size.0 {
+        if row >= size.0 {
             return None;
         }
-        let end = (cursor.point.column.0 + usize::from(cursor.input_needs_wrap)).min(self.size.1);
+        let end = (cursor.point.column.0 + usize::from(cursor.input_needs_wrap)).min(size.1);
         let mut bytes = 0;
         for col in 0..end {
-            let cell = &self.term.grid()[Point::new(Line(row as i32), Column(col))];
+            let cell = &term.grid()[Point::new(Line(row as i32), Column(col))];
             if cell
                 .flags
                 .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
@@ -1078,8 +1037,9 @@ impl Terminal {
                 }
             }
         }
-        Some((self.term.grid().history_size() + row, bytes))
+        Some((term.grid().history_size() + row, bytes))
     }
+impl Terminal {
     pub fn resize(&mut self, rows: usize, cols: usize) {
         if self.size.0 == rows && self.size.1 == cols {
             return;
@@ -1172,16 +1132,6 @@ impl Terminal {
     /// pads the line with blanks until it wraps and draws its prompt on the wrapped row (PROMPT_SP), which leaves
     /// that row joined to the output: a reflow would then move the prompt along the output's line, while the shell
     /// still draws its typed text where the prompt was.
-    fn end_wrap_before_prompt(&mut self) {
-        let cols = self.size.1;
-        let grid = self.term.grid_mut();
-        let point = grid.cursor.point;
-        let oldest = -i32::try_from(grid.history_size()).unwrap_or(i32::MAX);
-        if cols == 0 || point.column.0 != 0 || point.line.0 <= oldest {
-            return;
-        }
-        grid[Point::new(Line(point.line.0 - 1), Column(cols - 1))].flags.remove(Flags::WRAPLINE);
-    }
     /// The cursor's line, counted as anchors count lines (from the oldest line ever written), and its column.
     fn cursor_cell(&self) -> (u64, usize) {
         let grid = self.term.grid();
@@ -1447,6 +1397,161 @@ fn cell_text_len(cell: &boltty_vt::term::cell::Cell) -> usize {
         cell.c.len_utf8() + cell.zerowidth().into_iter().flatten().map(|c| c.len_utf8()).sum::<usize>()
     }
 }
+/// One grid row's text as the text context holds it, and whether it wraps into the next row.
+fn row_text(term: &Term<Listener>, size: Size, row: i32) -> (String, bool) {
+        let grid = term.grid();
+        let mut text = String::new();
+        for col in 0..size.1 {
+            let cell = &grid[Point::new(Line(row), Column(col))];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            if cell.flags.contains(Flags::HIDDEN) {
+                text.push(' ');
+            } else {
+                text.push(cell.c);
+                if let Some(extra) = cell.zerowidth() {
+                    text.extend(extra.iter().copied());
+                }
+            }
+        }
+        (text, grid[Point::new(Line(row), Column(size.1 - 1))].flags.contains(Flags::WRAPLINE))
+    }
+
+/// The text context of the whole retained grid: (history lines, display offset, rows, wrap flags, whether the history
+/// is full so its oldest line may have lost its start).
+fn text_context(term: &Term<Listener>, size: Size, history_lines: usize) -> (usize, usize, Vec<String>, Vec<bool>, bool) {
+    let total = term.grid().history_size();
+    let (lines, wraps) = text_rows(term, size, 0);
+    (total, term.grid().display_offset(), lines, wraps, total >= history_lines)
+}
+/// The text context's rows from index `from` (0 is the oldest line of the history) to the end of the screen, with
+/// each row's wrap flag.
+fn text_rows(term: &Term<Listener>, size: Size, from: usize) -> (Vec<String>, Vec<bool>) {
+    let total = term.grid().history_size();
+    let first = from.min(total + size.0);
+    let mut lines = Vec::with_capacity(total + size.0 - first);
+    let mut wraps = Vec::with_capacity(total + size.0 - first);
+    for index in first..total + size.0 {
+        let (text, wrapped) = row_text(term, size, index as i32 - total as i32);
+        lines.push(text);
+        wraps.push(wrapped);
+    }
+    (lines, wraps)
+}
+/// A prompt that starts at column 0 starts a logical line of its own. After output with no line break, fish pads the
+/// line with blanks until it wraps and draws its prompt on the wrapped row (PROMPT_SP), which leaves that row joined
+/// to the output: a reflow would then move the prompt along the output's line, while the shell still draws its typed
+/// text where the prompt was.
+fn end_wrap_before_prompt(term: &mut Term<Listener>, size: Size) {
+    let cols = size.1;
+    let grid = term.grid_mut();
+    let point = grid.cursor.point;
+    let oldest = -i32::try_from(grid.history_size()).unwrap_or(i32::MAX);
+    if cols == 0 || point.column.0 != 0 || point.line.0 <= oldest {
+        return;
+    }
+    grid[Point::new(Line(point.line.0 - 1), Column(cols - 1))].flags.remove(Flags::WRAPLINE);
+}
+
+/// Watches the terminal's one parse for the shell-integration observer (see [`Terminal::feed_masked`]): each item
+/// after the grid has taken it, as a byte-by-byte loop over a second parser saw them before.
+struct Watch<'a, 'm> {
+    observer: &'a mut Observer,
+    size: Size,
+    history_lines: usize,
+    mask: &'a LineMask<'m>,
+    /// The grid's anchor revision and whether the alternate screen was shown, after the last item.
+    revision: u64,
+    alternate: bool,
+    /// The planted fault `marks-at-chunk-end`: shell marks are kept here and handled after the chunk, not where they
+    /// occur.
+    late_marks: Option<Vec<u8>>,
+}
+impl Watch<'_, '_> {
+    /// After each item: a change inside one grid (a clear, a scroll that does not keep lines) moves lines under the
+    /// anchors; a switch to or from the alternate screen leaves the normal screen's lines where they were.
+    fn check(&mut self, term: &Term<Listener>) {
+        let revision = term.grid().anchor_revision();
+        let alternate = term.mode().contains(TermMode::ALT_SCREEN);
+        if alternate == self.alternate && revision != self.revision {
+            invalidate_anchors(self.observer);
+        }
+        if self.alternate && !alternate {
+            self.observer.kitty.leave_alternate();
+        }
+        self.revision = revision;
+        self.alternate = alternate;
+    }
+    /// Where the cursor and the screen stand, for an image command.
+    fn place(&mut self, term: &Term<Listener>) {
+        let grid = term.grid();
+        let point = grid.cursor.point;
+        self.observer.cursor = (point.line.0.max(0) as usize, point.column.0);
+        self.observer.at.line_base = grid.evicted_lines() + grid.history_size() as u64;
+        self.observer.at.alt = self.alternate;
+    }
+    /// An image placement moves the cursor past the image, as the terminal's own text would. The lines it scrolls
+    /// do not count as moved under the anchors.
+    fn moved(&mut self, term: &mut Term<Listener>) {
+        use ansi::Handler as _;
+        match self.observer.kitty.take_move() {
+            Some(crate::kitty::Move::After { down, right }) => {
+                (0..down).for_each(|_| term.linefeed());
+                if right > 0 {
+                    term.move_forward(right);
+                }
+            }
+            Some(crate::kitty::Move::Below { down }) => {
+                (0..down).for_each(|_| term.linefeed());
+                term.carriage_return();
+            }
+            None => return,
+        }
+        self.revision = term.grid().anchor_revision();
+    }
+    fn mark(&mut self, term: &mut Term<Listener>) {
+        if let Some(marker) = self.observer.marker.take() {
+            match &mut self.late_marks {
+                Some(late) => late.push(marker),
+                None => record_marker(term, self.observer, self.size, self.history_lines, marker, self.mask),
+            }
+        }
+    }
+}
+impl ansi::Watcher<Term<Listener>> for Watch<'_, '_> {
+    fn print(&mut self, term: &mut Term<Listener>, c: char) {
+        self.check(term);
+        self.observer.on_print(c);
+    }
+    fn execute(&mut self, term: &mut Term<Listener>, byte: u8) {
+        self.check(term);
+        self.observer.on_execute(byte);
+    }
+    fn dispatched(&mut self, term: &mut Term<Listener>) {
+        self.check(term);
+    }
+    fn osc(&mut self, term: &mut Term<Listener>, params: &[&[u8]], _bell_terminated: bool) {
+        self.check(term);
+        self.place(term);
+        self.observer.on_osc(params);
+        self.moved(term);
+        self.mark(term);
+    }
+    fn apc(&mut self, term: &mut Term<Listener>, bytes: &[u8]) {
+        self.check(term);
+        self.place(term);
+        self.observer.on_apc(bytes);
+        self.moved(term);
+        self.mark(term);
+    }
+}
+/// The planted fault `observer-parse`'s second parser: it walks the bytes and drives nothing.
+struct Unwatched;
+impl vte::Perform for Unwatched {}
 /// The private key markers the masker knows (boltty-mask's PEM blocks), assembled so a scan for secrets does not
 /// take this file for one: a BEGIN or END marker counts when "PRIVATE KEY-----" follows within KEY_NAME_WITHIN
 /// characters (the longest is "-----BEGIN ENCRYPTED PRIVATE KEY-----").

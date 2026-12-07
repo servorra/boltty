@@ -30,6 +30,10 @@
   asks once for the newest change, where it used to ask up to 100 times in those 4 ms. A pane on a hidden tab sleeps
   up to 250 ms between change notices, where it used to ask nonstop, and its tab still shows its current screen at
   once when you switch to it.
+- The session server reads each pane's output once instead of twice: shell marks, images and directory reports are
+  taken from the screen's own parse, at the point in the output where they occur, instead of from a second parser
+  run over the same bytes. The server's state format is now version 3; a build reads versions 1 to 3, so a 2.1.0 or
+  earlier 2.2 server updates to this build keeping its shells.
 
 ## 2.1.0 - 2026-12-06
 

@@ -2,6 +2,7 @@
 mod engine;
 pub mod faults;
 mod mask_count;
+mod parse_count;
 mod iterm;
 pub mod handover;
 pub mod history;

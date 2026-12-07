@@ -22,5 +22,10 @@ Wilm, Christian Duerr and the vte contributors. Licensed under Apache-2.0 or MIT
 - `src/ansi.rs`: `Processor::save` and `Processor::restore` for the std processor: the parser, the character REP
   repeats, and a synchronized update in progress with its bytes and the time left before its deadline.
   Boltty's session server uses these to hand its terminals to a newer build without ending the programs in them.
+- `src/ansi.rs`: `Processor::advance_watched` and the `Watcher` trait: besides the `Handler`, a caller can watch
+  what the processor parses (printed characters, C0 controls, every OSC and APC string, the end of each CSI and ESC
+  sequence), each item after the handler has acted on it, also when a synchronized update ends. Boltty reads its
+  shell marks and images this way in the same parse, instead of running a second parser over the same bytes.
+  `advance` is unchanged (it watches nothing).
 - Renamed the package to `boltty-vte` and the library to `boltty_vte`; `publish = false`.
 - `examples/parselog.rs` and one doc example: `vte::` renamed to `boltty_vte::`.

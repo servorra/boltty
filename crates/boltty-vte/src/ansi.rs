@@ -300,12 +300,23 @@ impl<T: Timeout> Processor<T> {
     where
         H: Handler,
     {
+        self.advance_watched(handler, &mut (), bytes);
+    }
+
+    /// Process new bytes from the PTY, showing each parsed item to `watcher` after `handler` has acted on it (see
+    /// [`Watcher`]). Bytes held back for a synchronized update reach both when the update ends.
+    #[inline]
+    pub fn advance_watched<H, W>(&mut self, handler: &mut H, watcher: &mut W, bytes: &[u8])
+    where
+        H: Handler,
+        W: Watcher<H> + ?Sized,
+    {
         let mut processed = 0;
         while processed != bytes.len() {
             if self.state.sync_state.timeout.pending_timeout() {
-                processed += self.advance_sync(handler, &bytes[processed..]);
+                processed += self.advance_sync(handler, watcher, &bytes[processed..]);
             } else {
-                let mut performer = Performer::new(&mut self.state, handler);
+                let mut performer = Performer::new(&mut self.state, handler, watcher);
                 processed +=
                     self.parser.advance_until_terminated(&mut performer, &bytes[processed..]);
             }
@@ -317,7 +328,7 @@ impl<T: Timeout> Processor<T> {
     where
         H: Handler,
     {
-        self.stop_sync_internal(handler, None);
+        self.stop_sync_internal(handler, &mut (), None);
     }
 
     /// End a synchronized update.
@@ -325,9 +336,10 @@ impl<T: Timeout> Processor<T> {
     /// The `bsu_offset` parameter should be passed if the sync buffer contains
     /// a new BSU escape that is not part of the current synchronized
     /// update.
-    fn stop_sync_internal<H>(&mut self, handler: &mut H, bsu_offset: Option<usize>)
+    fn stop_sync_internal<H, W>(&mut self, handler: &mut H, watcher: &mut W, bsu_offset: Option<usize>)
     where
         H: Handler,
+        W: Watcher<H> + ?Sized,
     {
         // Process all synchronized bytes.
         //
@@ -335,7 +347,7 @@ impl<T: Timeout> Processor<T> {
         // processed automatically during the synchronized update.
         let buffer = mem::take(&mut self.state.sync_state.buffer);
         let offset = bsu_offset.unwrap_or(buffer.len());
-        let mut performer = Performer::new(&mut self.state, handler);
+        let mut performer = Performer::new(&mut self.state, handler, watcher);
         self.parser.advance(&mut performer, &buffer[..offset]);
         self.state.sync_state.buffer = buffer;
 
@@ -368,29 +380,31 @@ impl<T: Timeout> Processor<T> {
     ///
     /// Returns the number of bytes processed.
     #[cold]
-    fn advance_sync<H>(&mut self, handler: &mut H, bytes: &[u8]) -> usize
+    fn advance_sync<H, W>(&mut self, handler: &mut H, watcher: &mut W, bytes: &[u8]) -> usize
     where
         H: Handler,
+        W: Watcher<H> + ?Sized,
     {
         // Advance sync parser or stop sync if we'd exceed the maximum buffer size.
         if self.state.sync_state.buffer.len() + bytes.len() >= SYNC_BUFFER_SIZE - 1 {
             // Terminate the synchronized update.
-            self.stop_sync_internal(handler, None);
+            self.stop_sync_internal(handler, watcher, None);
 
             // Just parse the bytes normally.
-            let mut performer = Performer::new(&mut self.state, handler);
+            let mut performer = Performer::new(&mut self.state, handler, watcher);
             self.parser.advance_until_terminated(&mut performer, bytes)
         } else {
             self.state.sync_state.buffer.extend(bytes);
-            self.advance_sync_csi(handler, bytes.len());
+            self.advance_sync_csi(handler, watcher, bytes.len());
             bytes.len()
         }
     }
 
     /// Handle BSU/ESU CSI sequences during synchronized update.
-    fn advance_sync_csi<H>(&mut self, handler: &mut H, new_bytes: usize)
+    fn advance_sync_csi<H, W>(&mut self, handler: &mut H, watcher: &mut W, new_bytes: usize)
     where
         H: Handler,
+        W: Watcher<H> + ?Sized,
     {
         // Get constraints within which a new escape character might be relevant.
         let buffer_len = self.state.sync_state.buffer.len();
@@ -412,7 +426,7 @@ impl<T: Timeout> Processor<T> {
                 self.state.sync_state.timeout.set_timeout(SYNC_UPDATE_TIMEOUT);
                 bsu_offset = Some(offset);
             } else if escape == ESU_CSI {
-                self.stop_sync_internal(handler, bsu_offset);
+                self.stop_sync_internal(handler, watcher, bsu_offset);
                 break;
             }
         }
@@ -456,21 +470,55 @@ impl Processor<StdSyncHandler> {
 ///
 /// Processor creates a Performer when running advance and passes the Performer
 /// to `crate::Parser`.
-struct Performer<'a, H: Handler, T: Timeout> {
+struct Performer<'a, H: Handler, T: Timeout, W: Watcher<H> + ?Sized> {
     state: &'a mut ProcessorState<T>,
     handler: &'a mut H,
+    watcher: &'a mut W,
 
     /// Whether the parser should be prematurely terminated.
     terminated: bool,
 }
 
-impl<'a, H: Handler + 'a, T: Timeout> Performer<'a, H, T> {
+impl<'a, H: Handler + 'a, T: Timeout, W: Watcher<H> + ?Sized> Performer<'a, H, T, W> {
     /// Create a performer.
     #[inline]
-    pub fn new<'b>(state: &'b mut ProcessorState<T>, handler: &'b mut H) -> Performer<'b, H, T> {
-        Performer { state, handler, terminated: Default::default() }
+    pub fn new<'b>(
+        state: &'b mut ProcessorState<T>,
+        handler: &'b mut H,
+        watcher: &'b mut W,
+    ) -> Performer<'b, H, T, W> {
+        Performer { state, handler, watcher, terminated: Default::default() }
     }
 }
+
+/// Sees what the processor parses, each item after the [`Handler`] has acted on it, for a caller that needs more of
+/// the stream than the handler takes: the printed characters and C0 controls, every OSC string (also those the
+/// handler does not use), every APC string, and the end of every CSI and ESC sequence. Each call gets the handler, so
+/// the watcher reads the terminal as it stands at that point of the stream. Watching with the same parse saves
+/// running a second parser over the same bytes. `()` watches nothing.
+pub trait Watcher<H: ?Sized> {
+    /// A character was printed.
+    #[inline]
+    fn print(&mut self, _handler: &mut H, _c: char) {}
+
+    /// A C0 control was executed.
+    #[inline]
+    fn execute(&mut self, _handler: &mut H, _byte: u8) {}
+
+    /// A CSI or ESC sequence was dispatched.
+    #[inline]
+    fn dispatched(&mut self, _handler: &mut H) {}
+
+    /// An OSC string ended.
+    #[inline]
+    fn osc(&mut self, _handler: &mut H, _params: &[&[u8]], _bell_terminated: bool) {}
+
+    /// An APC string ended.
+    #[inline]
+    fn apc(&mut self, _handler: &mut H, _bytes: &[u8]) {}
+}
+
+impl<H: ?Sized> Watcher<H> for () {}
 
 #[cfg(feature = "std")]
 #[derive(Default)]
@@ -1315,19 +1363,22 @@ pub enum ScpUpdateMode {
     PresentationToData,
 }
 
-impl<'a, H, T> crate::Perform for Performer<'a, H, T>
+/// The handler's side of each parsed item; the `crate::Perform` implementation below calls these and then shows the
+/// item to the watcher.
+impl<'a, H, T, W> Performer<'a, H, T, W>
 where
     H: Handler + 'a,
     T: Timeout,
+    W: Watcher<H> + ?Sized,
 {
     #[inline]
-    fn print(&mut self, c: char) {
+    fn handle_print(&mut self, c: char) {
         self.handler.input(c);
         self.state.preceding_char = Some(c);
     }
 
     #[inline]
-    fn execute(&mut self, byte: u8) {
+    fn handle_execute(&mut self, byte: u8) {
         match byte {
             C0::HT => self.handler.put_tab(1),
             C0::BS => self.handler.backspace(),
@@ -1342,7 +1393,7 @@ where
     }
 
     #[inline]
-    fn hook(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+    fn handle_hook(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
         debug!(
             "[unhandled hook] params={:?}, ints: {:?}, ignore: {:?}, action: {:?}",
             params, intermediates, ignore, action
@@ -1350,17 +1401,17 @@ where
     }
 
     #[inline]
-    fn put(&mut self, byte: u8) {
+    fn handle_put(&mut self, byte: u8) {
         debug!("[unhandled put] byte={:?}", byte);
     }
 
     #[inline]
-    fn unhook(&mut self) {
+    fn handle_unhook(&mut self) {
         debug!("[unhandled unhook]");
     }
 
     #[inline]
-    fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
+    fn handle_osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
         let terminator = if bell_terminated { "\x07" } else { "\x1b\\" };
 
         fn unhandled(params: &[&[u8]]) {
@@ -1562,7 +1613,7 @@ where
 
     #[allow(clippy::cognitive_complexity)]
     #[inline]
-    fn csi_dispatch(
+    fn handle_csi_dispatch(
         &mut self,
         params: &Params,
         intermediates: &[u8],
@@ -1806,7 +1857,7 @@ where
     }
 
     #[inline]
-    fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
+    fn handle_esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
         macro_rules! unhandled {
             () => {{
                 debug!(
@@ -1855,6 +1906,64 @@ where
             (b'\\', []) => (),
             _ => unhandled!(),
         }
+    }
+
+}
+
+impl<'a, H, T, W> crate::Perform for Performer<'a, H, T, W>
+where
+    H: Handler + 'a,
+    T: Timeout,
+    W: Watcher<H> + ?Sized,
+{
+    #[inline]
+    fn print(&mut self, c: char) {
+        self.handle_print(c);
+        self.watcher.print(self.handler, c);
+    }
+
+    #[inline]
+    fn execute(&mut self, byte: u8) {
+        self.handle_execute(byte);
+        self.watcher.execute(self.handler, byte);
+    }
+
+    #[inline]
+    fn hook(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        self.handle_hook(params, intermediates, ignore, action);
+    }
+
+    #[inline]
+    fn put(&mut self, byte: u8) {
+        self.handle_put(byte);
+    }
+
+    #[inline]
+    fn unhook(&mut self) {
+        self.handle_unhook();
+    }
+
+    #[inline]
+    fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
+        self.handle_osc_dispatch(params, bell_terminated);
+        self.watcher.osc(self.handler, params, bell_terminated);
+    }
+
+    #[inline]
+    fn apc_dispatch(&mut self, bytes: &[u8]) {
+        self.watcher.apc(self.handler, bytes);
+    }
+
+    #[inline]
+    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        self.handle_csi_dispatch(params, intermediates, ignore, action);
+        self.watcher.dispatched(self.handler);
+    }
+
+    #[inline]
+    fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
+        self.handle_esc_dispatch(intermediates, ignore, byte);
+        self.watcher.dispatched(self.handler);
     }
 
     #[inline]

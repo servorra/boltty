@@ -30,8 +30,9 @@ use serde_json::Value;
 pub const MAGIC: &[u8; 8] = b"BOLTTYHS";
 /// The format this build writes and the newest it reads. Raise it whenever the body changes; each release keeps a
 /// sample of its own format under `tests/handover/` that the next one must read.
-pub const VERSION: u32 = 2;
-/// The oldest format this build reads. Version 1 (2.1.0) has no `started_from`; version 2 adds it after the tabs.
+pub const VERSION: u32 = 3;
+/// The oldest format this build reads. Version 1 (2.1.0) has no `started_from`; version 2 adds it after the tabs;
+/// version 3 drops each terminal's second escape parser (the shell-integration observer watches the grid's parse).
 pub const OLDEST: u32 = 1;
 
 /// The version a saved state says it has, after checking the magic. A version this build does not read is an
