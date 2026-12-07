@@ -57,10 +57,12 @@ Item 3, a shell's exit through the change wait
   C3b exit-seen      after C2b, the tmux session of one hidden idle pane of window 1 is killed, so the program in that
                      pane exits: within 0.5 s the tab is gone from the owner's list_tabs.
 Item 4, workspace changes pushed to the window (W7, 0.3 s, stays in gate_pane_changes.py)
-  W9 switch-drawn    after C3b, one hidden idle tab of the window that owns the workspace is made busy (its tmux
+  W9 switch-drawn    after C3b, one hidden idle tab of the first window that shows its own tab is made busy (its tmux
                      session prints a line every 20 ms). 10 times (k = 0 to 9): that window's first tab is made active
-                     (owner workspace_set), 1.0 + 0.1 k s later the busy tab is; a "snapshot" line follows in that
-                     window's log within 0.2 s, every time. The waits cover every phase of a once-a-second tick.
+                     (owner workspace_set on a connection named as that window's client, so it moves the window's own
+                     view; one that names no client moves only the shared view since 2.1), 1.0 + 0.1 k s later the
+                     busy tab is; a "snapshot" line follows in that window's log within 0.2 s, every time. The waits
+                     cover every phase of a once-a-second tick.
   W10 hidden-stops   4 times: the busy tab shown for 1.0, 1.25, 1.5, 1.75 s, then the first tab made active: from 0.2 s
                      to 2.0 s after the reply, at most 1 "snapshot" line for the busy tab in that window's log each time
                      (its hidden refresh, every 2 s); the log's lines name the tab, and other tabs' lines do not count.
@@ -917,6 +919,7 @@ class Load:
 
     def connect(self) -> None:
         """The owner connection, once the first window has started the server."""
+        self.views: dict[int, Conn] = {}
         self.owner = Conn(self.sock)
         self.owner.call(
             3, "auth", token=Path(str(self.sock) + ".owner").read_text().strip()
@@ -1132,15 +1135,36 @@ class Load:
         entries, end = self.log_entries(index, start)
         return [op for op, _ in entries], end
 
+    def view(self, window: int) -> Conn:
+        """An owner connection to window `window`'s own view. Since 2.1 a window names itself as a client of the
+        server and keeps its own current tab; a workspace_set from a connection that names no client moves only the
+        view such connections share, never a window's. The window's client id is its record's `session-client` line.
+        A server without views per client gives no id: the shared owner connection is that window's view then."""
+        if window in self.views:
+            return self.views[window]
+        client = until(
+            lambda: (self.landmark("session-client", 0, window) or {}).get("client") is not None
+            and (self.landmark("session-client", 0, window) or {}),
+            f"window {window}'s session-client record line",
+            10,
+        ).get("client")
+        conn = self.owner
+        if client:
+            conn = Conn(self.sock)
+            conn.call(3, "auth", token=Path(str(self.sock) + ".owner").read_text().strip())
+            conn.call(3, "hello", client=client)
+        self.views[window] = conn
+        return conn
+
     def shown(self) -> int:
-        """The window whose tabs the server's workspace holds (the two windows share one workspace, and the window
-        that wrote it last owns it); W9, W10 and C2b switch and watch that window."""
-        space = self.owner.call(3, "workspace_get")
-        focused = {group.get("focus") for group in space["groups"]}
+        """The first window whose own view shows one of its own tabs; W9, W10 and C2b switch and watch that
+        window."""
         for index, panes in enumerate(self.layout):
+            space = self.view(index).call(3, "workspace_get")
+            focused = {group.get("focus") for group in space["groups"]}
             if set(panes) & focused:
                 return index
-        raise Fail(f"no window's tabs are in the workspace {focused}")
+        raise Fail("no window shows one of its own tabs")
 
     def landmark(self, name: str, index: int, window: int) -> dict[str, Any] | None:
         """Window `window`'s latest record line for landmark `name` at `index`."""
@@ -1164,15 +1188,19 @@ class Load:
                 found = record
         return found
 
-    def activate(self, pane: str) -> None:
-        space = self.owner.call(3, "workspace_get")
-        for group_index, group in enumerate(space["groups"]):
+    def activate(self, pane: str, window: int) -> None:
+        """Makes the tab holding `pane` the current tab of window `window`'s own view."""
+        conn = self.view(window)
+        space = conn.call(3, "workspace_get")
+        # A view's groups also say how many other clients show each (`clients`), which a set does not take back.
+        groups = [{k: v for k, v in group.items() if k != "clients"} for group in space["groups"]]
+        for group_index, group in enumerate(groups):
             if f'"{pane}"' in json.dumps(group):
-                self.owner.call(
+                conn.call(
                     3,
                     "workspace_set",
                     revision=space["revision"],
-                    groups=space["groups"],
+                    groups=groups,
                     active=group_index,
                 )
                 return
@@ -1301,7 +1329,7 @@ def tick_gaps(load: Load) -> None:
 def agent_seen(load: Load) -> None:
     """C2b."""
     window = load.shown()
-    space = load.owner.call(3, "workspace_get")
+    space = load.view(window).call(3, "workspace_get")
     pane = space["groups"][space["active"]]["focus"]
 
     def strip_drawn() -> bool:
@@ -1367,10 +1395,10 @@ def switches(load: Load) -> None:
     # once-a-second status tick: a window that learns of a switch only from that tick is late on most of them.
     times = []
     for k in range(SWITCHES):
-        load.activate(first)
+        load.activate(first, window)
         time.sleep(1.0 + 0.1 * k)
         mark = load.log_lines(window)[1]
-        load.activate(busy)
+        load.activate(busy, window)
         times.append(
             within(lambda mark=mark: "snapshot" in load.log_lines(window, mark)[0], 2.0)
         )
@@ -1385,9 +1413,9 @@ def switches(load: Load) -> None:
     # The same spread for the hiding: the busy tab is shown for a different time before each of the hides.
     counts = []
     for shown in HIDDEN_AFTER:
-        load.activate(busy)
+        load.activate(busy, window)
         time.sleep(shown)
-        load.activate(first)
+        load.activate(first, window)
         hidden = time.monotonic()
         time.sleep(HIDDEN_FROM)
         mark = load.log_lines(window)[1]

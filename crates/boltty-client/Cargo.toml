@@ -15,4 +15,4 @@ libc = "=0.2.191"
 
 [features]
 # The gates plant faults through BOLTTY_CONTROL_FAULT (see faults.rs); release builds leave this off.
-control-faults = ["boltty-core/control-faults", "boltty-state/faults"]
+control-faults = ["boltty-api/faults", "boltty-core/control-faults", "boltty-state/faults"]

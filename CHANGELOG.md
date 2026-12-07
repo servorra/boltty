@@ -46,6 +46,12 @@
   kilobytes, and the session server and the window spend far less time writing and reading it. A window and a
   server agree on it through `hello` (`rows_formats`), so an older window, an older server and a remote host keep
   working as before; `docs/agent-api.md` describes `rows_format`.
+- Masking a pane's output costs far less on long unbroken words (a line of x's, base64, hex): a byte that could begin
+  a secret is let through as soon as the output in hand rules every secret out, instead of being held and compared
+  with every pattern again one byte at a time. A flood of 79-character words now costs the masker about 7 ms per MiB
+  instead of about 130 ms; what it masks is exactly as before. `masker-speed-gate` (in `boltty-mask`) checks both.
+- The faults the gates plant for compact rows (`always-runs`, `skip-row-checks`) are read in the shared API client,
+  so `boltty-cli attach` and `boltty-cli connect HOST` are checked with them too, not only the window.
 
 ## 2.1.0 - 2026-12-06
 

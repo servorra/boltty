@@ -1,5 +1,6 @@
 //! Incremental byte-stream masking, independent of terminal or environment I/O.
 //! Caller-owned inputs and configuration are not erased by this crate.
+mod faults;
 mod secret;
 
 use secret::{Secret, wipe};
@@ -247,6 +248,13 @@ impl StreamState {
     }
 }
 
+/// A literal or built-in trigger that can begin with a given byte.
+#[derive(Clone, Copy)]
+enum Candidate {
+    Literal(usize),
+    Builtin(usize),
+}
+
 /// One ordered stream. No Debug implementation is provided for secret storage.
 pub struct Masker {
     literals: Vec<Literal>,
@@ -258,6 +266,11 @@ pub struct Masker {
     /// Bytes that can begin a literal or a built-in trigger. Any other byte, met
     /// with nothing held and no open tail, is released unchanged by drain().
     starts: [bool; 256],
+    /// For each byte, the literals and built-ins that can begin with it.
+    candidates: Vec<Vec<Candidate>>,
+    /// Whether push() may release a byte that can begin a trigger after looking ahead in its own input
+    /// (off only under the planted fault `masker-rescan`).
+    look_ahead: bool,
     display_headers: bool,
 }
 
@@ -371,13 +384,29 @@ impl Masker {
             .max()
             .unwrap_or(1);
         let mut starts = [false; 256];
-        for (byte, start) in starts.iter_mut().enumerate() {
+        let mut candidates = vec![Vec::new(); 256];
+        for (byte, (start, candidates)) in starts.iter_mut().zip(&mut candidates).enumerate() {
             let byte = byte as u8;
-            *start = literals.iter().any(|literal| literal.value.bytes()[0] == byte)
-                || BUILTINS.iter().any(|builtin| builtin.matches(&[byte]));
+            candidates.extend(
+                literals
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, literal)| literal.value.bytes()[0] == byte)
+                    .map(|(i, _)| Candidate::Literal(i)),
+            );
+            candidates.extend(
+                BUILTINS
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, builtin)| builtin.matches(&[byte]))
+                    .map(|(i, _)| Candidate::Builtin(i)),
+            );
+            *start = !candidates.is_empty();
         }
         Ok(Self {
             starts,
+            candidates,
+            look_ahead: !faults::planted("masker-rescan"),
             literals,
             hold: Secret::zeroed(limit),
             held: 0,
@@ -406,15 +435,38 @@ impl Masker {
         let mut output = Vec::with_capacity(input.len());
         let mut index = 0;
         while index < input.len() {
-            // Fast path, same result as drain(): with nothing held and no open tail,
-            // a byte that cannot begin any trigger is released as it is.
+            // Fast path, same result as drain(): with nothing held and no open tail, a byte is released as it is
+            // when it cannot begin any trigger, or when every trigger it could begin already differs from the
+            // input in hand. Without the second test a long word of such bytes (x's, base64) is held and
+            // released one byte at a time, each time compared with every trigger again.
             if self.held == 0 && matches!(self.tail, Tail::None) {
+                let mut end = index;
+                while end < input.len()
+                    && (!self.starts[usize::from(input[end])]
+                        || (self.look_ahead && self.begins_nothing(&input[end..])))
+                {
+                    end += 1;
+                }
+                if end > index {
+                    output.extend_from_slice(&input[index..end]);
+                    index = end;
+                    continue;
+                }
+            }
+            // Fast path, same result as drain(): with nothing held, the open tail of a recognized token takes
+            // every byte of its alphabet.
+            if self.held == 0
+                && self.look_ahead
+                && let Tail::Run(alphabet) = self.tail
+            {
                 let run = input[index..]
                     .iter()
-                    .position(|byte| self.starts[usize::from(*byte)])
+                    .position(|byte| !alphabet.contains(*byte))
                     .unwrap_or(input.len() - index);
                 if run > 0 {
-                    output.extend_from_slice(&input[index..index + run]);
+                    if self.fixed_width {
+                        output.resize(output.len() + run, b'*');
+                    }
                     index += run;
                     continue;
                 }
@@ -425,8 +477,41 @@ impl Masker {
             self.held += 1;
             self.drain(false, &mut output);
             index += 1;
+            // The bytes still held are the last ones of this input, undecided only because drain() sees no further.
+            // When the input in hand already decides the first of them, they go back to the fast path above, which
+            // holds a word of trigger-starting bytes (x's) one byte at a time otherwise, from a byte left held at
+            // the end of the previous input to the end of the word.
+            if self.look_ahead
+                && self.held > 0
+                && self.held <= index
+                && matches!(self.tail, Tail::None)
+                && self.begins_nothing(&input[index - self.held..])
+            {
+                index -= self.held;
+                wipe(&mut self.hold.bytes_mut()[..self.held]);
+                self.held = 0;
+            }
         }
         Ok(output)
+    }
+
+    /// Whether the byte at the start of `ahead` begins no trigger, judged from `ahead` alone: every literal and
+    /// built-in that can begin with it differs from `ahead` within the bytes there. drain() would hold the byte
+    /// until the last of them failed and then release it unchanged; a trigger `ahead` still matches, in part or
+    /// whole, is left to drain().
+    fn begins_nothing(&self, ahead: &[u8]) -> bool {
+        self.candidates[usize::from(ahead[0])].iter().all(|candidate| match *candidate {
+            Candidate::Literal(i) => {
+                let value = self.literals[i].value.bytes();
+                let common = value.len().min(ahead.len());
+                ahead[..common] != value[..common]
+            }
+            Candidate::Builtin(i) => {
+                let builtin = &BUILTINS[i];
+                let trigger = if self.display_headers { builtin.prefix.len() } else { builtin.len() };
+                !builtin.matches(&ahead[..trigger.min(ahead.len())])
+            }
+        })
     }
 
     /// The undecided part of this stream: the withheld bytes, the open tail of a recognized secret and whether

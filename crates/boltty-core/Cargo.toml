@@ -28,7 +28,7 @@ base64 = "=0.23.1"
 # (scripts/build-programs.sh --static), which has no shared library to link.
 [features]
 # Planted faults for the gates (see the window's control_record.rs); release builds leave this off.
-control-faults = ["boltty-model/faults"]
+control-faults = ["boltty-model/faults", "boltty-mask/faults"]
 
 [target.'cfg(all(target_os = "linux", not(target_env = "musl")))'.dependencies]
 rusqlite = "=0.41.1"

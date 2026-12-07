@@ -23,16 +23,20 @@ const DEADLINE: Duration = Duration::from_secs(10);
 /// A pane door request: the 60 s the window has to answer its question, and room for the reply.
 const PANE_QUESTION_DEADLINE: Duration = Duration::from_secs(65);
 const PIXEL_BUDGET: usize = 64 * 1024 * 1024;
-/// The planted faults `always-runs` (ask for compact rows even from a server that does not offer them) and
-/// `skip-row-checks` (take a compact row that does not cover the whole row). The window sets them from its
-/// environment at start; nothing else does.
-static ALWAYS_RUNS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static SKIP_ROW_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the gates planted the fault `name` (BOLTTY_CONTROL_FAULT, read once, in builds with the `faults`
+/// feature). The client's faults are `always-runs` (ask for compact rows even from a server that does not offer
+/// them) and `skip-row-checks` (take a compact row that does not cover the whole row); every program that reads
+/// panes through this client (the window, attach, connect) has them.
+#[cfg(feature = "faults")]
+fn planted(name: &str) -> bool {
+    static FAULT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    FAULT.get_or_init(|| std::env::var("BOLTTY_CONTROL_FAULT").ok()).as_deref() == Some(name)
+}
 
-/// Plants the gates' faults for snapshot rows; see [`ALWAYS_RUNS`] and [`SKIP_ROW_CHECKS`].
-pub fn plant_row_faults(always_runs: bool, skip_row_checks: bool) {
-    ALWAYS_RUNS.store(always_runs, std::sync::atomic::Ordering::Relaxed);
-    SKIP_ROW_CHECKS.store(skip_row_checks, std::sync::atomic::Ordering::Relaxed);
+/// Whether the fault `name` is planted: never, in a build without the `faults` feature.
+#[cfg(not(feature = "faults"))]
+fn planted(_name: &str) -> bool {
+    false
 }
 
 fn fail(code: &str, message: &str) -> CoreError {
@@ -571,7 +575,7 @@ impl Client {
             cache.row_delta = Some(hello["row_delta"] == true);
             cache.runs = hello["rows_formats"].as_array().is_some_and(|formats| formats.iter().any(|f| f == "runs"));
         }
-        if cache.runs || ALWAYS_RUNS.load(std::sync::atomic::Ordering::Relaxed) {
+        if cache.runs || planted("always-runs") {
             args["rows_format"] = json!("runs");
         }
         // Name the rows already held, so the server sends only rows that changed.
@@ -620,7 +624,7 @@ impl Client {
                 }
                 (false, _) => vec![boltty_core::Cell { ch: ' ', fg: [0; 3], bg: [0; 3], color_source: None, style: 0 }; rows * cols],
             };
-            let checked = !SKIP_ROW_CHECKS.load(std::sync::atomic::Ordering::Relaxed);
+            let checked = !planted("skip-row-checks");
             boltty_core::rows::decode(&result["styles"], &result["rows"], rows, cols, &mut snapshot.cells, !delta, checked)
                 .ok_or_else(|| fail("transport_error", "Invalid snapshot"))?;
         } else if result["delta"] == true {

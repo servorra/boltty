@@ -80,6 +80,11 @@ in a pty of 80 x 24 read by the sessions P2b gate's reference terminal:
   CA8 an unknown host key (StrictHostKeyChecking ask): ssh's question comes before any alternate screen and before the
       terminal is changed; yes attaches
   CA9 connect --help, -h, connect gate alpha --help: exit 0 and exactly the two help lines
+Mixed versions (the CPU work of 2.2: compact snapshot rows, asked only of a server whose hello offers them):
+  R13 (--old-server: a boltty-server from before the compact rows) the rig's remote side runs that server;
+      `boltty-cli connect gate mixed` (--cli, the new build) in the pty: drawn (the status row names mixed), then
+      `echo r13-$((6*7))` typed: "r13-42" is drawn within 5 s, and the client still runs. With the planted fault
+      always-runs the client asks for compact rows anyway, the old server refuses, and nothing of it is drawn
 
 Faults (BOLTTY_CONTROL_FAULT, control-faults builds; the gate puts it in the forced remote environment and in the
 client's): bridge-ends-server R1, bridge-serial R8, no-size-check R11, lane-per-channel R7c, connect-attach-local CA1
@@ -365,6 +370,7 @@ class Suite:
         self.keep = keep
         self.fault = fault
         self.cli: Path | None = None
+        self.old_server: Path | None = None
         self.work = Path(tempfile.mkdtemp(prefix="ssh-"))
         self.server = pin_binaries([server], self.work / "pin")[0] if server else None
         self.results: dict[str, bool] = {}
@@ -1085,6 +1091,26 @@ def nothing_drawn(a: Attached) -> bool:
     return "\x1b[?1049h" not in a.text() and termios.tcgetattr(a.slave) == a.before
 
 
+def r13(suite: Suite, expect: Expect) -> None:
+    cli = cli_of(suite)
+    old = need(suite.old_server, "no older boltty-server given (--old-server)")
+    suite.count += 1
+    rig = Rig(suite.work / f"rig{suite.count}", old, suite.fault, None)
+    try:
+        Remote(rig, cli).session("mixed")
+        a = attach(rig, cli, "gate", "mixed")
+        try:
+            need(a.shows("mixed", 10), f"nothing drawn: {a.text()[-200:]!r}")
+            a.write("echo r13-$((6*7))\r")
+            drawn = wait(lambda: any(line.strip() == "r13-42" for line in said(a)), 5)
+            expect.that(drawn, f"r13-42 not drawn: {said(a)[-4:]!r}")
+            expect.that(a.process.poll() is None, "the client ended")
+        finally:
+            a.close()
+    finally:
+        rig.close()
+
+
 def ca1(suite: Suite, expect: Expect) -> None:
     cli = cli_of(suite)
     rig = suite.rig()
@@ -1325,6 +1351,7 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "CA7": ("connect-one-ssh", ca7),
     "CA8": ("connect-ssh-asks-first", ca8),
     "CA9": ("connect-help", ca9),
+    "R13": ("connect-mixed-rows", r13),
     "T1": ("owner-server-untouched", t1),
 }
 
@@ -1340,6 +1367,7 @@ FAULTS: dict[str, list[str]] = {
     "connect-attach-raw-first": ["CA8"],
     "connect-attach-lost-stays": ["CA5"],
     "connect-attach-old-server": ["CA6"],
+    "always-runs": ["R13"],
 }
 
 
@@ -1348,6 +1376,7 @@ def main() -> int:
     parser.add_argument("--server", help="the boltty-server program the remote side runs")
     parser.add_argument("--static", help="a folder holding the static tarball's files (R12)")
     parser.add_argument("--cli", help="the boltty-cli program (R4, R7c, R9)")
+    parser.add_argument("--old-server", help="a boltty-server from before the compact snapshot rows (R13)")
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--only", help="comma-separated check numbers (T0 and T1 always run)")
     parser.add_argument("--keep", action="store_true")
@@ -1364,6 +1393,9 @@ def main() -> int:
     suite = Suite(server, arguments.keep, arguments.fault)
     suite.cli = Path(arguments.cli).resolve() if arguments.cli else None
     suite.static = Path(arguments.static).resolve() if arguments.static else None
+    if arguments.old_server:
+        # A folder of its own: the pin keeps the file name, and the new boltty-server has the same one.
+        suite.old_server = pin_binaries([arguments.old_server], suite.work / "pin-old")[0]
     try:
         for number in wanted:
             name, check = CHECKS[number]

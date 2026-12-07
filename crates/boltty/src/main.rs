@@ -927,11 +927,6 @@ fn main() -> ExitCode {
             }
         };
     }
-    // Snapshot rows are read in the API client, which takes its planted faults from here.
-    {
-        let faults = control_record::Faults::from_environment();
-        boltty_api::plant_row_faults(faults.always_runs(), faults.skip_row_checks());
-    }
     // The editor's file reading takes its planted fault from boltty-edit's own variable.
     #[cfg(feature = "control-faults")]
     if std::env::var("BOLTTY_CONTROL_FAULT").as_deref() == Ok("binary-opened") {

@@ -36,7 +36,7 @@ impl Drop for ConnectionGuard {
 pub mod agent;
 mod client;
 pub mod lanes;
-pub use client::{Client, SessionView, plant_row_faults};
+pub use client::{Client, SessionView};
 #[cfg(test)]
 mod status_tests;
 

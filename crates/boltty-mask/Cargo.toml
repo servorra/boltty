@@ -4,3 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+
+[features]
+# Planted faults for the gates, chosen with BOLTTY_CONTROL_FAULT. A build without it ignores the variable.
+faults = []
