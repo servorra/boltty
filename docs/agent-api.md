@@ -166,7 +166,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.1.0-dev.24","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.1.0-dev.25","executable":"64768:1234567"},"row_delta":true,"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -498,13 +498,21 @@ revoke_all, closes every open answer.
 | ai_clear | tab_id; empties the conversation |
 | ai_test | model; {ms, models} from the model's server, or the error |
 | ai_key_status | model; {stored, keyring}, keyring being available or missing. Never the key |
+| ai_account_status | owner (anthropic, openai, xai, google or local), url, models (names); {stored, keyring, own}: whether the provider's key (or the endpoint's token) is stored for that address, and which named models have a key of their own. Never a key |
+| ai_provider_test | owner, url, kind (an endpoint's: LM Studio, Ollama or Other), model; one model list from the address with the stored key: {ms, models}, or an error whose code is rejected, refused, no_answer, token, down, failed, no_key or no_keyring and whose message is the card's text |
+| ai_signin_start | starts the ChatGPT sign-in: a listener on 127.0.0.1 for its callback; {url, port}, the address to open in the browser |
+| ai_signin_status | {state}: none, waiting, signed_in (with email), ended (with email) or failed (with reason). Never a token |
+| ai_signin_cancel, ai_signin_dismiss | ends a waiting attempt (its listener closes), or puts a failed one away |
+| ai_signout | forgets the sign-in on this computer (its keyring record goes) |
 
 What a request sends is built by the server and masked: the shell's name and the pane's folder (unless
 ai_send_shell_folder is off), the last ai_context_lines lines of the pane through the strict projection agents get,
 or an attached block's masked output instead, the earlier turns, and the question. Terminal text goes inside
 `<terminal_output>` so the model can tell it from the question. A cloud model's key is read from the system keyring
-(the item with url `boltty-ai:<name>@<endpoint>`), masked from then on like any secret, and sent only to that
-endpoint, over https unless the server is on this machine. Each change to an answer publishes `ai_update` {tab_id,
+(the provider's item, url `boltty-ai:<provider>@<endpoint>`, else the model's own older item
+`boltty-ai:<name>@<endpoint>`), masked from then on like any secret, and sent only to that endpoint, over https
+unless the server is on this machine. A ChatGPT plan's model uses the sign-in's access token from its keyring record,
+refreshed there by one refresher, and sent only to the API it was issued for. Each change to an answer publishes `ai_update` {tab_id,
 turn, text, state}, at most every 50 ms while it streams.
 
 Audit is memory-only: 512 records per terminal, bounded history of at most 64

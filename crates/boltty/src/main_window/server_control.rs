@@ -274,6 +274,16 @@ impl MainWindow {
     pub(super) fn use_client(&mut self, client: Client, cx: &mut Context<Self>) {
         self.client = client;
         self.restart_clipboard(cx);
+        // The server may be a new one, or one that took over and kept only part of the AI settings: send them again.
+        if let Some(config) = self.settings.config() {
+            let settings = config.ai.to_json();
+            let client = self.client.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = client.exchange(4, "ai_models_set", &settings);
+                })
+                .detach();
+        }
     }
 
     /// Gives every pane new connections to the same server, which kept its shells (an update in place, or a broken

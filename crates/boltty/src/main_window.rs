@@ -35,6 +35,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 mod about;
+mod accounts;
 mod agent_blocks;
 mod agent_cards;
 mod agent_fallback;
@@ -792,8 +793,10 @@ impl MainWindow {
             this.first_start = Some(first_start::FirstStart::open(faults, window, cx));
         }
         this.after_change(window, cx);
-        if let Some(host) = this.remote_host() {
-            host_picker::remember(host);
+        if let Some(host) = this.remote_host().map(str::to_owned) {
+            host_picker::remember(&host);
+            // Accounts & models shows the host's notice and greyed cards however Settings reaches it.
+            this.settings.accounts().remote = Some(host);
             this.watch_remote(window, cx);
         }
         let start_config = this.settings.config().cloned().unwrap_or_default();

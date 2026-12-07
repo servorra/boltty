@@ -29,6 +29,7 @@ const FIRST_ROW_ID: u32 = 1;
 #[derive(Clone, Copy)]
 enum Pick {
     Settings,
+    Accounts,
     About,
     Restart,
     Update,
@@ -71,7 +72,7 @@ impl MainWindow {
     /// The menu's rows, top to bottom.
     fn app_menu_rows(&self) -> Vec<Row> {
         let connect = ("Connect to host\u{2026}".to_owned(), Icon::Plus, Pick::Connect, None);
-        match self.remote_host() {
+        let mut rows = match self.remote_host() {
             Some(host) => vec![
                 connect,
                 (format!("Disconnect from {host}"), Icon::Close, Pick::Disconnect, None),
@@ -87,7 +88,14 @@ impl MainWindow {
                 ("Stop session server".to_owned(), Icon::Close, Pick::Stop, None),
                 connect,
             ],
+        };
+        // Accounts & models follows Settings while AI features are on.
+        if !self.post_ai
+            && let Some(at) = rows.iter().position(|row| matches!(row.2, Pick::Settings))
+        {
+            rows.insert(at + 1, ("Accounts & models\u{2026}".to_owned(), Icon::Shield, Pick::Accounts, None));
         }
+        rows
     }
 
     /// The menu's rows in the popover, over a backdrop that closes it on a press outside.
@@ -179,6 +187,7 @@ impl MainWindow {
         self.close_popover(window, cx);
         match pick {
             Pick::Settings => self.open_settings(window, cx),
+            Pick::Accounts => self.open_accounts(window, cx),
             Pick::About => self.open_about(window, cx),
             Pick::Restart => self.ask_server(true, window, cx),
             Pick::Update => self.update_server(window, cx),

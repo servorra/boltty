@@ -88,6 +88,28 @@ pub(crate) fn openai(line: &str) -> Result<Event, Unreadable> {
     }
 }
 
+/// A line of an OpenAI Responses stream: `response.output_text.delta` carries `delta`, `response.completed` ends
+/// it, `response.failed` and `error` are the server's own errors.
+pub(crate) fn responses(line: &str) -> Result<Event, Unreadable> {
+    if line.contains('\u{0}') {
+        return Err(Unreadable);
+    }
+    let Some(payload) = data(line) else { return Ok(Event::Nothing) };
+    let value = json(payload)?;
+    Ok(match value["type"].as_str() {
+        Some("response.output_text.delta") => match value["delta"].as_str() {
+            Some(text) => Event::Text(text.to_owned()),
+            None => Event::Nothing,
+        },
+        Some("response.completed") => Event::End,
+        Some("response.failed" | "error") => {
+            let message = value["response"]["error"]["message"].as_str().or_else(|| value["message"].as_str());
+            Event::Error(message.unwrap_or("the answer failed").to_owned())
+        }
+        _ => Event::Nothing,
+    })
+}
+
 /// A line of an Anthropic Messages stream: `content_block_delta` carries `delta.text`, `message_stop` ends it.
 pub(crate) fn anthropic(line: &str) -> Result<Event, Unreadable> {
     if line.contains('\u{0}') {

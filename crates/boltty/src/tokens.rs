@@ -238,6 +238,10 @@ pub const BUTTON_HEIGHT_SMALL: f32 = 24.0;
 pub const BUTTON_HEIGHT_BAR: f32 = 28.0;
 pub const BUTTON_HEIGHT_DEFAULT: f32 = 32.0;
 pub const BUTTON_HEIGHT_LARGE: f32 = 36.0;
+/// Accounts & models: the least height of a provider card's header (the approved mockup's 64).
+pub const ACCOUNT_CARD_HEADER_HEIGHT: f32 = 64.0;
+/// Accounts & models: the least width a row's words keep before its state and buttons wrap to the next line.
+pub const ACCOUNT_WORDS_MIN_WIDTH: f32 = 96.0;
 /// Command bar chips.
 pub const CHIP_HEIGHT: f32 = 28.0;
 /// The narrowest a cut fact chip of the command input is drawn; with less room it is not drawn.

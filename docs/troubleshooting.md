@@ -142,7 +142,7 @@ If no keyring is available and a cloud model is asked, the answer is:
 
 If you save a key and the keyring refuses it, Settings says: `The key could not be put in the system keyring.`
 
-Enter the key again in Settings > AI help after the keyring is running. A model with no key stored says: `No key is stored for this endpoint: enter it again in Settings > AI help`.
+Enter the key again in Settings > Accounts & models after the keyring is running. A model with no key stored says: `No key is stored for this endpoint: enter it again in Accounts & models`.
 
 ## Shell integration
 

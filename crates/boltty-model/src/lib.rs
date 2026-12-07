@@ -12,6 +12,7 @@
 
 mod faults;
 mod http;
+pub mod oauth;
 mod sse;
 
 use std::{
@@ -40,6 +41,8 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 pub enum Protocol {
     OpenAi,
     Anthropic,
+    /// OpenAI's Responses API, the only one a ChatGPT plan's sign-in may use.
+    Responses,
 }
 
 /// A model as the config describes it, with its key when it has one.
@@ -139,6 +142,8 @@ pub struct Answer {
     /// From the start to the first word, when one came.
     pub first_word: Option<Duration>,
     pub elapsed: Duration,
+    /// The server's status when it refused the request (401 for a token it no longer takes).
+    pub status: Option<u16>,
 }
 
 /// Stops a request from another thread.
@@ -165,7 +170,7 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
-    fn new(cancel: &Cancel, limits: Limits) -> Self {
+    pub(crate) fn new(cancel: &Cancel, limits: Limits) -> Self {
         Self { cancel: cancel.clone(), limits, start: Instant::now(), first_word: None, last_word: None }
     }
 
@@ -188,7 +193,7 @@ impl Watch {
             )));
         }
         match self.last_word {
-            None if self.start.elapsed() > limits.first_word => Err(Stop::Failed(format!(
+            None if self.start.elapsed() > limits.first_word => Err(Stop::NoAnswer(format!(
                 "The model did not start answering within {} s",
                 limits.first_word.as_secs()
             ))),
@@ -221,7 +226,7 @@ fn open(
         && !faults::planted("cloud-plain-http-allowed")
     {
         return Err(Stop::Failed(format!(
-            "{} sends its key only over https: change its endpoint to https:// in Settings > AI help",
+            "{} sends its key only over https: change its endpoint to https:// in Accounts & models",
             model.name
         )));
     }
@@ -232,7 +237,7 @@ fn open(
         headers.push(("Content-Type", "application/json"));
     }
     match model.protocol {
-        Protocol::OpenAi => {
+        Protocol::OpenAi | Protocol::Responses => {
             if let Some(bearer) = &bearer {
                 headers.push(("Authorization", bearer));
             }
@@ -246,7 +251,13 @@ fn open(
             }
         }
     }
-    let path = format!("{}{path}", endpoint.path);
+    let mut path = format!("{}{path}", endpoint.path);
+    // The planted `key-in-query` puts the key in the address too.
+    if faults::planted("key-in-query")
+        && let Some(key) = key
+    {
+        path.push_str(&format!("?key={key}"));
+    }
     loop {
         watch.check()?;
         let attempt = http::connect(&endpoint, &model.url, limits.connect).and_then(|mut conn| {
@@ -255,7 +266,7 @@ fn open(
         });
         match attempt {
             Ok(conn) => return http::reply(conn, watch),
-            Err(Stop::Failed(_)) if faults::planted("model-retry-forever") => {
+            Err(Stop::Failed(_) | Stop::Refused(_) | Stop::NoAnswer(_)) if faults::planted("model-retry-forever") => {
                 std::thread::sleep(Duration::from_millis(200));
             }
             Err(stop) => return Err(stop),
@@ -266,7 +277,7 @@ fn open(
 /// The message for a reply that is not a success.
 fn status_error(model: &Model, status: u16) -> String {
     match status {
-        401 | 403 => format!("{} refused the key ({status}): change it in Settings > AI help", model.name),
+        401 | 403 => format!("{} refused the key ({status}): change it in Accounts & models", model.name),
         404 => format!("Model {} was not found at {}", model.model, model.url),
         _ => format!("The model server failed ({status})"),
     }
@@ -295,6 +306,21 @@ fn request_body(model: &Model, question: &Question, limits: &Limits) -> Vec<u8> 
             "system": question.system,
             "messages": turns.collect::<Vec<_>>(),
         }),
+        // A ChatGPT plan's limits: no stored response, a stream, the instructions in their own field (no system
+        // item), and no max_output_tokens, temperature or top_p (the planted `responses-sends-max-tokens` sends one).
+        Protocol::Responses => {
+            let mut body = json!({
+                "model": model.model,
+                "stream": true,
+                "store": false,
+                "instructions": question.system,
+                "input": turns.collect::<Vec<_>>(),
+            });
+            if faults::planted("responses-sends-max-tokens") {
+                body["max_output_tokens"] = json!(limits.max_tokens);
+            }
+            body
+        }
     };
     serde_json::to_vec(&body).expect("a JSON value serializes")
 }
@@ -311,10 +337,14 @@ pub fn ask(
     let mut watch = Watch::new(cancel, *limits);
     let mut text = String::new();
     let outcome = stream(model, question, limits, &mut watch, &mut text, on_text);
+    let status = match &outcome {
+        Err(Stop::Status(status, _)) => Some(*status),
+        _ => None,
+    };
     let (state, error) = match outcome {
         Ok(state) => (state, None),
         Err(Stop::Cancelled) => (State::Cancelled, None),
-        Err(Stop::Failed(error)) => (State::Failed, Some(error)),
+        Err(stop) => (State::Failed, stop.text()),
     };
     Answer {
         text,
@@ -322,6 +352,7 @@ pub fn ask(
         error,
         first_word: watch.first_word.map(|at| at - watch.start),
         elapsed: watch.start.elapsed(),
+        status,
     }
 }
 
@@ -336,6 +367,7 @@ fn stream(
     let path = match model.protocol {
         Protocol::OpenAi => "/chat/completions",
         Protocol::Anthropic => "/v1/messages",
+        Protocol::Responses => "/responses",
     };
     let body = request_body(model, question, limits);
     let mut reply = open(model, "POST", path, Some(&body), limits, watch)?;
@@ -345,7 +377,7 @@ fn stream(
             text.push_str(&String::from_utf8_lossy(&body));
             return Ok(State::Done);
         }
-        return Err(Stop::Failed(status_error(model, reply.status)));
+        return Err(Stop::Status(reply.status, status_error(model, reply.status)));
     }
     let mut lines = sse::Lines::default();
     let mut held: Option<String> = None;
@@ -360,6 +392,7 @@ fn stream(
             let event = match model.protocol {
                 Protocol::OpenAi => sse::openai(&line),
                 Protocol::Anthropic => sse::anthropic(&line),
+                Protocol::Responses => sse::responses(&line),
             };
             let event = match event {
                 Ok(event) => event,
@@ -403,17 +436,44 @@ fn stream(
     }
 }
 
+/// Why a model list could not be read, with the text the user reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListError {
+    /// Nothing is listening at the address.
+    Refused(String),
+    /// No answer within the limit.
+    NoAnswer(String),
+    /// The server answered with this status.
+    Status(u16, String),
+    Other(String),
+}
+
+impl ListError {
+    pub fn text(&self) -> &str {
+        match self {
+            ListError::Refused(text) | ListError::NoAnswer(text) | ListError::Status(_, text) | ListError::Other(text) => {
+                text
+            }
+        }
+    }
+}
+
 /// The model ids the server offers (`/models`), in its order.
 pub fn list_models(model: &Model, limits: &Limits, cancel: &Cancel) -> Result<Vec<String>, String> {
+    list_models_why(model, limits, cancel).map_err(|error| error.text().to_owned())
+}
+
+/// As [`list_models`], saying why it failed: what a provider's Test turns into its own sentence.
+pub fn list_models_why(model: &Model, limits: &Limits, cancel: &Cancel) -> Result<Vec<String>, ListError> {
     let watch = Watch::new(cancel, *limits);
     let path = match model.protocol {
-        Protocol::OpenAi => "/models",
+        Protocol::OpenAi | Protocol::Responses => "/models",
         Protocol::Anthropic => "/v1/models",
     };
     let listed = (|| {
         let mut reply = open(model, "GET", path, None, limits, &watch)?;
         if !(200..300).contains(&reply.status) {
-            return Err(Stop::Failed(status_error(model, reply.status)));
+            return Err(Stop::Status(reply.status, status_error(model, reply.status)));
         }
         let body = reply.body(LIST_LIMIT, &watch)?;
         let unreadable = || Stop::Failed("The model server sent a model list Boltty cannot read".into());
@@ -426,8 +486,11 @@ pub fn list_models(model: &Model, limits: &Limits, cancel: &Cancel) -> Result<Ve
             .collect()
     })();
     listed.map_err(|stop| match stop {
-        Stop::Cancelled => "Cancelled".to_owned(),
-        Stop::Failed(error) => error,
+        Stop::Cancelled => ListError::Other("Cancelled".to_owned()),
+        Stop::Failed(error) => ListError::Other(error),
+        Stop::Refused(error) => ListError::Refused(error),
+        Stop::NoAnswer(error) => ListError::NoAnswer(error),
+        Stop::Status(status, error) => ListError::Status(status, error),
     })
 }
 

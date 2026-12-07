@@ -142,6 +142,7 @@ pub type Writes = Rc<dyn Fn(&Value) -> Changes>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
+    Accounts,
     Appearance,
     Terminal,
     Sessions,
@@ -153,8 +154,9 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 10] = [
         Page::General,
+        Page::Accounts,
         Page::Appearance,
         Page::Terminal,
         Page::Sessions,
@@ -165,19 +167,29 @@ impl Page {
         Page::Keys,
     ];
 
-    /// The pages the section list shows: Post-AI mode leaves out AI help (the planted `postai-ai-page` fault keeps
-    /// it).
+    /// The pages the section list shows: Post-AI mode leaves out Accounts & models and AI help (the planted
+    /// `postai-ai-page` fault keeps AI help, `postai-accounts-page` Accounts & models). The planted
+    /// `accounts-page-last` puts Accounts & models at the end.
     pub fn shown(post_ai: bool, faults: Faults) -> Vec<Page> {
-        Page::ALL
+        let mut pages: Vec<Page> = Page::ALL
             .into_iter()
             .filter(|page| *page != Page::AiHelp || !post_ai || faults.postai_ai_page())
-            .collect()
+            .filter(|page| *page != Page::Accounts || !post_ai || faults.is("postai-accounts-page"))
+            .collect();
+        if faults.is("accounts-page-last")
+            && let Some(at) = pages.iter().position(|page| *page == Page::Accounts)
+        {
+            let page = pages.remove(at);
+            pages.push(page);
+        }
+        pages
     }
 
     /// The page's name: the switcher's segment and the record's `page`.
     pub fn label(self) -> &'static str {
         match self {
             Page::General => "General",
+            Page::Accounts => "Accounts & models",
             Page::Appearance => "Appearance",
             Page::Terminal => "Terminal",
             Page::Sessions => "Sessions",
@@ -193,6 +205,7 @@ impl Page {
     pub fn icon(self) -> Icon {
         match self {
             Page::General => Icon::Settings,
+            Page::Accounts => Icon::Shield,
             Page::Appearance => Icon::Palette,
             Page::Terminal => Icon::Terminal,
             Page::Sessions => Icon::Link,
@@ -208,6 +221,7 @@ impl Page {
     pub fn rows(self, context: &PageContext<'_>) -> Vec<Row> {
         match self {
             Page::General => pages::general::rows(context),
+            Page::Accounts => pages::accounts::rows(context),
             Page::Appearance => pages::appearance::rows(context),
             Page::Terminal => pages::terminal::rows(context),
             Page::Sessions => pages::sessions::rows(context),
@@ -247,25 +261,11 @@ pub struct PageContext<'a> {
     pub sheet: Option<&'a Sheet>,
     /// The planted faults the pages' rows carry out.
     pub faults: Faults,
-    /// The AI help page's own state: the model editor and what it found out.
-    pub ai: &'a AiPage,
+    /// What Accounts & models shows beside the settings: open cards, typed keys, test results, the keyring.
+    pub accounts: &'a pages::accounts::AccountsPage,
     /// The file's own `language_servers` object, as the user wrote it (not merged with Boltty's servers); None
     /// when the file has no such key. A language row's Reset to default takes its language out of it.
     pub file_servers: Option<&'a Value>,
-}
-
-/// What the AI help page shows beside the settings: the model whose editor is open in place, and what Change and
-/// Test connection found out for it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AiPage {
-    /// The place in `ai_models` of the model whose editor is open.
-    pub editing: Option<usize>,
-    /// The editor's Key field shows (after Change).
-    pub key_field: bool,
-    /// Whether the keyring holds the edited model's key, once the session server has said.
-    pub key_stored: Option<bool>,
-    /// Test connection's result: the words shown, and the model ids the server listed when it answered.
-    pub test: Option<(String, Option<Vec<String>>)>,
 }
 
 /// What a sheet opened in place does when it is applied.
@@ -322,18 +322,10 @@ pub enum ButtonAction {
     AddAgent,
     /// Takes the item at this place out of its list: an agent tool, or a program to start again after a restart.
     Remove(Removes, usize),
-    /// Opens the AI help model editor for the model at this place in `ai_models`, closing any other.
-    EditModel(usize),
-    /// Adds a model to `ai_models` and opens its editor.
-    AddModel,
-    /// Shows the model editor's Key field.
-    ChangeKey,
-    /// Asks the edited model's server for its models.
-    TestConnection,
-    /// Closes the model editor.
-    DoneEditing,
     /// Opens the settings file, where a language server's command is set (Settings > Editor).
     OpenFile,
+    /// One of Accounts & models' buttons and switches.
+    Account(pages::accounts::Action),
 }
 
 /// One row of a list: what it shows and the value choosing it stores.
@@ -381,8 +373,8 @@ pub struct Row {
     pub range: Option<(u64, u64)>,
     /// What the banner says when the field's text is not a number in `range`; None: "<label>: from A to B".
     pub range_problem: Option<&'static str>,
-    /// The field takes a secret (a model's key): its text is never shown, written or recorded; Enter hands it to
-    /// the window ([`SettingsWindow::take_secret`]).
+    /// The field takes a secret (a provider's key, an endpoint's token): drawn and recorded as dots unless shown,
+    /// never written to the file; Accounts & models keeps what is typed for its buttons.
     pub secret: bool,
     /// A field's width, where it is not the Settings field width.
     pub field_width: Option<f32>,
@@ -400,6 +392,42 @@ pub struct Row {
     /// A switch that shows the opposite of its key: checked while the key is false (AI features, whose key is
     /// post_ai). A click writes the key as the switch shows it now, which is its opposite after the click.
     pub inverted: bool,
+    /// A state before the controls: a dot of this colour and its words (a provider card's "Key works · 3 models").
+    pub status: Option<(Dot, String)>,
+    /// The row is at least this high (a provider card's header).
+    pub min_height: Option<f32>,
+    /// A secret field that shows what was typed (after Show) instead of dots.
+    pub secret_shown: bool,
+    /// A switch whose click is this action rather than a write (a model switch on Accounts & models, which may be
+    /// refused at the cap).
+    pub action: Option<ButtonAction>,
+    /// The control's label in the record, where it is not the row's title (a model switch: "<id> in Boltty's model
+    /// lists").
+    pub control_label: Option<SharedString>,
+    /// A field that fills its row's width instead of the Settings field width (Accounts & models' fields, which
+    /// take a line of their own in a narrow window).
+    pub fill: bool,
+}
+
+/// The colour of a state's dot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dot {
+    Grey,
+    Green,
+    Yellow,
+    Red,
+}
+
+impl Dot {
+    /// The record's word for it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Dot::Grey => "grey",
+            Dot::Green => "green",
+            Dot::Yellow => "yellow",
+            Dot::Red => "red",
+        }
+    }
 }
 
 /// A row's control, with its value now.
@@ -478,6 +506,12 @@ impl Row {
             stored: None,
             shown: None,
             inverted: false,
+            status: None,
+            min_height: None,
+            secret_shown: false,
+            action: None,
+            control_label: None,
+            fill: false,
         }
     }
 
@@ -1093,10 +1127,8 @@ pub struct SettingsWindow {
     previewing: bool,
     sheet: Option<Sheet>,
     faults: Faults,
-    /// The AI help page's model editor and what it found out.
-    ai: AiPage,
-    /// A secret typed into a secret field and committed, for the window to put in the keyring.
-    secret: Option<String>,
+    /// Accounts & models' own state: open cards, typed text, results.
+    accounts: pages::accounts::AccountsPage,
     /// The rows' own landmarks drawn last frame, written absent when this frame draws none of them.
     marks: Vec<(&'static str, u32)>,
     /// The model editor has just opened: the body scrolls it into view once a frame has laid its rows out.
@@ -1142,8 +1174,7 @@ impl SettingsWindow {
             previewing: false,
             sheet: None,
             faults: Faults::default(),
-            ai: AiPage::default(),
-            secret: None,
+            accounts: pages::accounts::AccountsPage::default(),
             marks: Vec::new(),
             reveal_editor: false,
         }
@@ -1174,9 +1205,9 @@ impl SettingsWindow {
         self.page
     }
 
-    /// The AI help page's model editor state, for the window to open, close and fill it.
-    pub fn ai_page(&mut self) -> &mut AiPage {
-        &mut self.ai
+    /// Accounts & models' state, for the window's actions on it.
+    pub fn accounts(&mut self) -> &mut pages::accounts::AccountsPage {
+        &mut self.accounts
     }
 
     /// The model editor has opened: it is scrolled into view, its model's row through its last row.
@@ -1189,7 +1220,7 @@ impl SettingsWindow {
     /// above it down.
     fn reveal(&mut self, window: &mut Window) {
         let rows = self.rows();
-        let editors = [pages::ai_help::EDITOR_GROUP, pages::agents::EDITOR_GROUP];
+        let editors = [pages::agents::EDITOR_GROUP];
         let editor: Vec<usize> = rows
             .iter()
             .enumerate()
@@ -1228,11 +1259,6 @@ impl SettingsWindow {
         self.scroll = self.clamped(self.scroll + delta, window.scale_factor());
         self.reveal_editor = false;
         window.request_animation_frame();
-    }
-
-    /// A secret committed in a secret field (a model's key), once: the window puts it in the keyring.
-    pub fn take_secret(&mut self) -> Option<String> {
-        self.secret.take()
     }
 
     /// The config key of row `row` of the page shown.
@@ -1432,6 +1458,11 @@ impl SettingsWindow {
 
     /// Whether any row of the page shown differs from its default (Reset page to defaults shows then).
     fn page_changed(&self) -> bool {
+        // Accounts & models holds only the user's own data: nothing to reset (the planted `reset-page-offered`
+        // offers it anyway).
+        if self.page == Page::Accounts {
+            return self.faults.is("reset-page-offered");
+        }
         self.page == Page::Appearance && self.sets("colors")
             || self
                 .rows()
@@ -1479,6 +1510,19 @@ impl SettingsWindow {
             .iter()
             .position(|row| row.sheet_field == Some(0));
         let Some(index) = first else {
+            return;
+        };
+        while self.fields.len() <= index {
+            self.fields.push(cx.focus_handle());
+        }
+        window.focus(&self.fields[index].clone(), cx);
+        self.begin_edit(index);
+    }
+
+    /// Gives the keyboard to the field of the row whose key is `key` (Accounts & models' key field as its card
+    /// opens), with an edit started on it.
+    pub fn focus_field(&mut self, key: &str, window: &mut Window, cx: &mut App) {
+        let Some(index) = self.rows().iter().position(|row| row.key == key) else {
             return;
         };
         while self.fields.len() <= index {
@@ -1746,7 +1790,6 @@ impl SettingsWindow {
             self.page = Page::General;
             self.scroll = 0.0;
             self.edit = None;
-            self.ai = AiPage::default();
         }
     }
 
@@ -1821,7 +1864,7 @@ impl SettingsWindow {
             omarchy_mode: self.omarchy_mode,
             sheet: self.sheet.as_ref(),
             faults: self.faults,
-            ai: &self.ai,
+            accounts: &self.accounts,
             file_servers: self
                 .store
                 .as_ref()
@@ -1898,7 +1941,6 @@ impl SettingsWindow {
         self.page = page;
         self.scroll = 0.0;
         self.edit = None;
-        self.ai = AiPage::default();
         // The Add agent editor closes with its page; a theme file sheet stays open.
         if self
             .sheet
@@ -1942,6 +1984,15 @@ impl SettingsWindow {
         if self.edit.as_ref().is_some_and(|edit| edit.row == row) {
             return;
         }
+        // Accounts & models' fields keep what was typed when another field takes over.
+        if self
+            .edit
+            .as_ref()
+            .and_then(|edit| self.rows().get(edit.row).map(|row| row.key.starts_with("account.")))
+            .unwrap_or(false)
+        {
+            self.commit();
+        }
         // A sheet's field keeps what was typed in it when the next field takes over (it writes nothing).
         if self
             .edit
@@ -1970,6 +2021,12 @@ impl SettingsWindow {
         let RowControl::Field { text, parse } = &row.control else {
             return None;
         };
+        // Accounts & models keeps what is typed in its fields (keys, addresses, tokens) for its buttons; none of it
+        // is a setting.
+        if row.key.starts_with("account.") {
+            self.accounts.typed.insert(row.key, edit.text);
+            return None;
+        }
         // A sheet's field keeps its text for Apply; nothing is written.
         if let Some(place) = row.sheet_field {
             if let Some(value) = self
@@ -1981,11 +2038,8 @@ impl SettingsWindow {
             }
             return None;
         }
-        // A secret is handed to the window for the keyring, never written to the file.
+        // A secret is never written to the file; only Accounts & models' fields (above) take one.
         if row.secret {
-            if !edit.text.is_empty() {
-                self.secret = Some(edit.text);
-            }
             return None;
         }
         if *text == edit.text {
@@ -2310,6 +2364,17 @@ impl SettingsWindow {
         if self.open && self.reveal_editor {
             self.reveal(window);
         }
+        // Accounts & models' keyboard: a key field that has just appeared takes it, and after a question opens or a
+        // field goes away the panel holds it (so Escape and Enter reach the question).
+        if let Some(card) = self.accounts.focus_key.take() {
+            self.focus_field(pages::accounts::key_field(card), window, cx);
+            // The focus moves after this frame: draw once more, so the field is drawn (and recorded) with it.
+            window.refresh();
+        } else if std::mem::take(&mut self.accounts.focus_panel) {
+            self.edit = None;
+            window.focus(&self.focus, cx);
+            window.refresh();
+        }
         let record = kit.record().clone();
         record.landmark_absent("error-banner", 0);
         record.set_landmark_text("error-banner", 0, String::new());
@@ -2334,6 +2399,9 @@ impl SettingsWindow {
                 record.landmark_absent(name, index);
             }
         }
+        // Accounts & models' sign-in dialog and the address it records, until a frame draws them again.
+        record.landmark_absent("account-dialog", 0);
+        record.landmark_absent("signin-url", 0);
         // The rows' own landmarks (an agent tool's row, AI help's models, key state and test result).
         for (name, index) in std::mem::take(&mut self.marks) {
             record.landmark_absent(name, index);
@@ -2461,7 +2529,9 @@ impl SettingsWindow {
             .w(px(place.width))
             .h(px(place.height))
             .child(panel)
-            .child(record.landmark("settings-panel", 0));
+            .child(record.landmark("settings-panel", 0))
+            // Accounts & models' sign-in dialog, over the panel.
+            .children(pages::accounts::dialog(&mut self.accounts, kit, colors, host, self.faults, window, cx));
         Some(
             div()
                 .absolute()
@@ -2912,7 +2982,39 @@ impl SettingsWindow {
             }
             _ => (false, false),
         };
+        // A state before the controls: its dot (the theme's ok, agent and err colours; grey is the muted text's)
+        // and its words, which say it in text as well as colour.
+        let status = row.status.as_ref().map(|(dot, words)| {
+            let color = match dot {
+                Dot::Grey => colors.muted_foreground,
+                Dot::Green => colors.ok,
+                Dot::Yellow => colors.agent,
+                Dot::Red => colors.err,
+            };
+            div()
+                .relative()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(t::SPACE_6))
+                .child(div().flex_none().size(px(t::SPACE_8)).rounded(px(t::SPACE_4)).bg(paint(color, 1.0)))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_size(px(t::TEXT_DESCRIPTION))
+                        .text_color(paint(colors.muted_foreground, 1.0))
+                        .child(words.clone()),
+                )
+        });
+        // Accounts & models' rows wrap in a narrow window: the words keep a readable width, and the state, the buttons
+        // and a field go to the next line rather than past the panel's edge.
+        let wraps = row.record_group.is_some_and(|group| group.starts_with("provider:"));
         let face = div().relative().flex();
+        let face = if wraps { face.flex_wrap() } else { face };
+        let words = if wraps { words.min_w(px(t::ACCOUNT_WORDS_MIN_WIDTH)) } else { words };
         let face = if stacked {
             face.flex_col().items_start()
         } else {
@@ -2925,10 +3027,11 @@ impl SettingsWindow {
         };
         face.gap(px(gap))
             .w_full()
-            .min_h(px(t::SETTINGS_ROW_MIN_HEIGHT))
+            .min_h(px(row.min_height.unwrap_or(t::SETTINGS_ROW_MIN_HEIGHT)))
             .pt(px(t::SETTINGS_ROW_PADDING_Y))
             .pb(px(below))
             .child(words)
+            .children(status)
             // Reset sits before the control, so the control keeps its place when Reset comes and goes: a second
             // click on a stepper's + after the first must not land on Reset.
             .children(reset)
@@ -2972,23 +3075,29 @@ impl SettingsWindow {
         cx: &mut App,
     ) -> AnyElement {
         let id = FIRST_ROW_ID + index as u32;
-        let label = row.label.clone();
+        let label = row.control_label.clone().unwrap_or_else(|| row.label.clone());
         match &row.control {
             RowControl::Switch { on } => {
                 let host = Rc::clone(host);
                 // The key's value after the click: the opposite of what it holds now, which an inverted switch shows.
                 let changes = row.changes(json!(*on == row.inverted));
                 let enabled = row.enabled;
+                let action = row.action;
                 let mut switch = Control::new(Kind::Switch, id, label)
                     .checked(*on)
                     .enabled(enabled)
                     .scrolls();
-                if !row.key.is_empty() {
+                if let Some(group) = row.record_group {
+                    switch = switch.group(Group::horizontal(group));
+                } else if !row.key.is_empty() {
                     switch = switch.group(Group::horizontal(row_group(row.key)));
                 }
                 let switch = switch.on_click(move |window, cx| {
                     if enabled {
-                        host(Request::Store(changes.clone()), window, cx);
+                        match action {
+                            Some(action) => host(Request::Button(action), window, cx),
+                            None => host(Request::Store(changes.clone()), window, cx),
+                        }
                     }
                 });
                 kit.build(SCREEN, switch, window, cx)
@@ -3034,8 +3143,10 @@ impl SettingsWindow {
                 let typed = editing.map_or(text.as_str(), |edit| edit.text.as_str());
                 // A secret is drawn as dots and recorded as dots (the planted fault records what was typed).
                 let dots = "\u{2022}".repeat(typed.chars().count());
-                let shown = if row.secret { dots.as_str() } else { typed };
-                let recorded = if row.secret && !self.faults.key_field_records_text() {
+                // After Show a secret is drawn and recorded as typed; the planted `key-field-plain` never masks it.
+                let masked = row.secret && !row.secret_shown && !self.faults.is("key-field-plain");
+                let shown = if masked { dots.as_str() } else { typed };
+                let recorded = if masked && !self.faults.key_field_records_text() {
                     dots.as_str()
                 } else {
                     typed
@@ -3052,9 +3163,10 @@ impl SettingsWindow {
                 // A disabled row's field (Settings > Sessions with Restore layout off) is drawn disabled and takes
                 // no edit.
                 let enabled = row.enabled;
-                let mut field = Control::new(Kind::Field, id, label)
+                let field = Control::new(Kind::Field, id, label);
+                let field = if row.fill { field } else { field.width(width) };
+                let mut field = field
                     .focus(focus)
-                    .width(width)
                     .field_text(recorded)
                     .content(inside)
                     .scrolls()
@@ -3133,15 +3245,36 @@ impl SettingsWindow {
             }
             RowControl::Buttons(buttons) => {
                 let mut tray = div().flex().flex_none().items_center().gap(px(t::SPACE_8));
+                // Accounts & models' buttons wrap within the panel's width in a narrow window.
+                if row.record_group.is_some_and(|group| group.starts_with("provider:")) {
+                    tray = tray.flex_wrap().max_w_full();
+                }
                 for (place, (text, action)) in buttons.iter().enumerate() {
                     let host = Rc::clone(host);
                     let action = *action;
                     let button_id = FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32 + place as u32;
-                    let mut button = Control::new(Kind::Button, button_id, text.clone())
+                    let enabled = row.enabled;
+                    // Accounts & models' buttons are the small ones of its cards (24 high).
+                    let kind = if matches!(action, ButtonAction::Account(_)) { Kind::ButtonSmall } else { Kind::Button };
+                    let mut button = Control::new(kind, button_id, text.clone())
                         .scrolls()
-                        .on_click(move |window, cx| host(Request::Button(action), window, cx));
-                    if action == ButtonAction::Apply {
+                        .enabled(enabled)
+                        .on_click(move |window, cx| {
+                            if enabled {
+                                host(Request::Button(action), window, cx);
+                            }
+                        });
+                    let primary = match action {
+                        ButtonAction::Apply => true,
+                        ButtonAction::Account(account) => account.primary(),
+                        _ => false,
+                    };
+                    if primary {
                         button = button.primary();
+                    }
+                    // Accounts & models' buttons give way in a narrow window rather than leave the panel.
+                    if matches!(action, ButtonAction::Account(_)) {
+                        button = button.shrinks();
                     }
                     if let Some(group) = row.record_group {
                         button = button.group(Group::horizontal(group));

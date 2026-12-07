@@ -1,6 +1,6 @@
 # AI features
 
-AI features are Ask, the help panel, and coding agents in panes. They are on by default. Nothing is sent to a model until you add one in Settings > AI help.
+AI features are Ask, the help panel, and coding agents in panes. They are on by default. Nothing is sent to a model until you add one in Settings > Accounts & models.
 
 Agents you start in a pane use their own tools and their own sign-in. Boltty does not call a model for them. Ask and the help panel are the two places Boltty itself asks a model, and only to propose text. Nothing runs until you press Enter in the input.
 
@@ -84,7 +84,7 @@ Commands in an answer are cards with **Put in input** and **Copy**. There is no 
 
 Under each question the panel says what went with it: `Output of` the attached command, or `Last N lines of this pane`, and how many secrets were hidden from the model.
 
-With AI features off there is no switch, no Ask and no panel. Settings hides the AI help page as well.
+With AI features off there is no switch, no Ask and no panel. Settings hides the Accounts & models and AI help pages as well.
 
 ## In a window for another machine
 
@@ -92,31 +92,33 @@ In a window opened with `boltty --connect HOST` or `boltty-cli connect HOST`, As
 reason shown. The host's coding agents are unaffected. See
 [a window for another machine](terminal.md#a-window-for-another-machine).
 
-## Adding a model
+## Accounts & models
 
-Settings > AI help is where you add models and choose which one answers.
+Settings > **Accounts & models** (second in the list, also "Accounts & models…" in the palette and the app menu) is where models are added. It has one card per provider, Anthropic, OpenAI, xAI and Google, and one for local endpoints. Opening the page sends nothing: a key is tried only when you press **Test**.
 
-**Which model answers**
+- **A provider's key.** **Set up** opens the card at its key field, masked; **Show** shows what you typed. **Save key** puts the key in the system keyring, one item per provider and address, never in the settings file, and the page cannot show it again. **Test** asks the provider for its models, one request, and the card says what it found: "Key works · 3 models", "Key not accepted", or "Can't reach" the address. **Replace** takes a new key. **Remove** asks first, then deletes the key and takes that provider's models out of Boltty's lists. A key a model stored before this page shows as "Own key" and keeps working.
+- **Models.** After the first Test, the first two models the provider lists are switched on. Each model has a switch for Boltty's lists (`ai_models`, at most 32 entries); a model switched off leaves them, and a choice that named it goes back to "Same as default".
+- **Local endpoints.** **Add endpoint** takes an LM Studio, Ollama or other server's address and, if the server asks for one, a token. The token goes to the keyring and is sent only over https or to an address on this computer. The endpoints are kept in `ai_endpoints`. A local address does not mean local answers: Ollama can run cloud models through the same address.
+- **ChatGPT.** OpenAI's card offers **Continue with ChatGPT**: a ChatGPT Plus or Pro plan answers Ask and the help panel, at no charge in Boltty. Boltty first says what it will do, then opens your browser at OpenAI's sign-in and listens on this computer only (127.0.0.1) for its answer. The sign-in is kept in the system keyring. Coding agents in panes, `boltty mcp` and the socket API never get it or a way to use it. It works only with OpenAI's Responses API, so "Most tokens asked for" and temperature do not apply to its models. **Sign out** forgets it on this computer; to end it on OpenAI's side too, disconnect Boltty in ChatGPT's settings.
+- **No keyring, other machines.** Without a system keyring the four provider cards are off, and local endpoints work without a token. In a window for another machine the page is greyed and asks the host nothing: keys and sign-ins stay on this computer.
+
+Anthropic, xAI and Google take a key only: their sign-ins are for their own apps or need a cloud project of your own. Google's Gemini API terms say that it is for professional or business use, that apps offered to users in the European Economic Area, Switzerland or the United Kingdom must use its paid services, and that what is sent on its unpaid tier may be read by human reviewers (Gemini API Additional Terms of Service, effective 23 March 2026).
+
+A key, `api_key` or `token` field in the config file is refused: `ai_models entries never hold a key; enter it in Accounts & models, which keeps it in the system keyring`. The session server reads a key from the keyring when it is about to call that endpoint, masks it from then on, and never sends it to the window over the socket. Without a keyring, Boltty says to install and start a Secret Service (GNOME Keyring or KeePassXC). If a key is missing, Boltty says `No key is stored for this endpoint: enter it again in Accounts & models`.
+
+## Choosing a model
+
+Settings > AI help chooses which of the models switched on answers, and links to Accounts & models.
 
 - **Default model** (`ai_default`): used where no other model is chosen. "None" until you pick one.
 - **Ask in the input** (`ai_ask_model`): proposes a command into the input. "Same as default" unless you pick another.
 - **Help panel** (`ai_panel_model`): explains and answers beside the pane. "Same as default" unless you pick another.
 
-The chip names its own choice, then Ask's own model, then the default, then the first model in the list. With models listed and no default chosen, the chip shows that first model. A question is answered by the model the window sends (the chip's stored choice, after you pick one), otherwise Ask's own model, otherwise the default. The server does not use the first model on its own. If none of those is set, Ask says `No model is set up for AI help: add one in Settings > AI help`. The help panel sends no model name: the server uses the panel's own model, then the default.
+Each choice lists the models as `<model> · <provider>` or `<model> · Local endpoints, this computer`. The chip names its own choice, then Ask's own model, then the default, then the first model in the list. With models listed and no default chosen, the chip shows that first model. A question is answered by the model the window sends (the chip's stored choice, after you pick one), otherwise Ask's own model, otherwise the default. The server does not use the first model on its own. The help panel sends no model name: the server uses the panel's own model, then the default.
 
-Each name must be a model in the list. A name that is not is a config error.
+Each name must be a model in the list. A name that is not is a config error. The model choices are your own data: they have no default, so those rows have no Reset, and **Reset page to defaults** leaves them alone.
 
-**Your models** (`ai_models`) holds up to 32 entries. Each needs its own name (at most 64 bytes), a kind (`local` or `cloud`), a protocol (`openai` or `anthropic`), an `http://` or `https://` URL (at most 2048 bytes), and a model id (at most 256 bytes). A local entry may name its server. A cloud entry may name its provider. Settings shows LM Studio, Ollama, Anthropic, OpenRouter and OpenAI by those names. Any other server or provider is shown as "Local server" or "Cloud provider".
-
-**Add model** says: "A local server such as LM Studio or Ollama, or a cloud provider. Keys are kept in the system keyring, never in the settings file."
-
-A key, `api_key` or `token` field in the config file is refused. The message tells you to enter the key in Settings > AI help. Enter in the Key field stores it in the system keyring. The file never receives it, and it is not sent to the window over the socket. The server reads it when it is about to call that endpoint, and only then.
-
-Without a keyring, a cloud model cannot be used. Boltty says to install and start a Secret Service (GNOME Keyring or KeePassXC) and enter the key again. A local model does not need a key. If a cloud key is missing, Boltty says to enter it again in Settings > AI help.
-
-The model list and the keys are your own data. They have no default, so those rows have no Reset, and **Reset page to defaults** leaves them alone.
-
-If no model is set up, Ask and the panel say: `No model is set up for AI help: add one in Settings > AI help`.
+If no model is set up, Ask and the panel say: `No model is set up for AI help: add one in Accounts & models`.
 
 ## What is sent
 
@@ -160,4 +162,4 @@ Settings > AI help > Waiting and Answers:
 
 First word is how long Boltty waits for the answer to begin. A local model may load first. Between words is how long a pause may last before Boltty gives up. Boltty stops reading an answer at the size you set, and it tells the model the token limit.
 
-<!-- sources: crates/boltty/src/main_window/first_start.rs (card text, keys, what is saved), crates/boltty/src/settings/pages/general.rs (AI features switch, lock text), crates/boltty/src/settings.rs (post_ai_locked), crates/boltty/src/settings/pages/ai_help.rs (rows, keyring, model fields), crates/boltty-state/src/ai_config.rs (keys, ranges, key refused), crates/boltty-state/src/ai_help_view.rs (COMMAND, EXPLAIN, CODING, notices), crates/boltty-core/src/ai_help.rs (what is sent, keyring errors, masking), crates/boltty/src/main_window/help_panel.rs (Put in input, Copy, secrets hidden), crates/boltty/src/main_window/ask.rs (coding offer, which tool, first model), crates/boltty-state/src/keys.rs (Ctrl+Shift+K, Ctrl+Shift+H), crates/boltty/src/main.rs (window --post-ai), crates/boltty-server/src/main.rs (server --post-ai), crates/boltty-cli/src/main.rs (mcp exit 2), crates/boltty-cli/src/server_command.rs (server restart), crates/boltty-client/src/session.rs (unit or sibling start, forces the flag), crates/boltty-client/src/lifecycle.rs (systemctl start and restart), crates/boltty-state/src/config_xml.rs (config.xml), crates/boltty-core/src/lib.rs (POST_AI_REASON) -->
+<!-- sources: crates/boltty/src/main_window/first_start.rs (card text, keys, what is saved), crates/boltty/src/settings/pages/general.rs (AI features switch, lock text), crates/boltty/src/settings.rs (post_ai_locked), crates/boltty/src/settings/pages/ai_help.rs (model choices, link to Accounts & models), crates/boltty/src/settings/pages/accounts.rs and crates/boltty/src/main_window/accounts.rs (Accounts & models), crates/boltty-state/src/accounts.rs (providers, address checks, texts), crates/boltty-core/src/ai_signin.rs and crates/boltty-model/src/oauth.rs (ChatGPT sign-in), crates/boltty-state/src/ai_config.rs (keys, ranges, key refused), crates/boltty-state/src/ai_help_view.rs (COMMAND, EXPLAIN, CODING, notices), crates/boltty-core/src/ai_help.rs (what is sent, keyring errors, masking), crates/boltty/src/main_window/help_panel.rs (Put in input, Copy, secrets hidden), crates/boltty/src/main_window/ask.rs (coding offer, which tool, first model), crates/boltty-state/src/keys.rs (Ctrl+Shift+K, Ctrl+Shift+H), crates/boltty/src/main.rs (window --post-ai), crates/boltty-server/src/main.rs (server --post-ai), crates/boltty-cli/src/main.rs (mcp exit 2), crates/boltty-cli/src/server_command.rs (server restart), crates/boltty-client/src/session.rs (unit or sibling start, forces the flag), crates/boltty-client/src/lifecycle.rs (systemctl start and restart), crates/boltty-state/src/config_xml.rs (config.xml), crates/boltty-core/src/lib.rs (POST_AI_REASON) -->

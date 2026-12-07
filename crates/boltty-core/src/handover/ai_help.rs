@@ -64,13 +64,19 @@ impl Conversation {
 impl Settings {
     pub(crate) fn save(&self, w: &mut Writer) {
         let Settings { models, default, ask, panel, send_shell_folder, numbers, registered } = self;
-        w.seq(models.iter(), |w, entry| {
-            let Entry { name, cloud, protocol, url, model } = entry;
+        // A ChatGPT plan's models are not carried (the format has no protocol for them): the window sends its AI
+        // settings again as it reconnects (server_control's `use_client`).
+        let carried: Vec<&Entry> = models.iter().filter(|entry| entry.protocol != model::Protocol::Responses).collect();
+        w.seq(carried.into_iter(), |w, entry| {
+            // `provider` is not carried: the window sends its AI settings again whenever it reconnects to a server
+            // (server_control's `use_client`), and until then a cloud model finds only a key of its own.
+            let Entry { name, cloud, provider: _, protocol, url, model } = entry;
             w.str(name);
             w.bool(*cloud);
             w.u8(match protocol {
                 model::Protocol::OpenAi => 0,
                 model::Protocol::Anthropic => 1,
+                model::Protocol::Responses => unreachable!("not carried"),
             });
             w.str(url);
             w.str(model);
@@ -90,6 +96,7 @@ impl Settings {
             Ok(Entry {
                 name: r.string()?,
                 cloud: r.bool()?,
+                provider: None,
                 protocol: match r.u8()? {
                     0 => model::Protocol::OpenAi,
                     1 => model::Protocol::Anthropic,

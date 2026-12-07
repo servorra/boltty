@@ -184,6 +184,8 @@ pub struct Control {
     /// A list row that stands for a tab (the side column's): its active state is the active tab's pill, and its
     /// trailing close button shows over its right end only under the pointer or the keyboard.
     tab_row: bool,
+    /// The control may be narrower than its label in a narrow column: its label is cut with an ellipsis.
+    shrinks: bool,
     /// A segment of a switcher in a narrow column: padded by `SPACE_6` at its sides instead of `SPACE_8`.
     narrow: bool,
     /// Something before the label, inside the control: a top tab's state dot.
@@ -229,6 +231,7 @@ impl Control {
             inside: None,
             height: None,
             tab_row: false,
+            shrinks: false,
             narrow: false,
             leading: None,
             field_text: None,
@@ -286,6 +289,13 @@ impl Control {
     #[must_use]
     pub fn tab_row(mut self) -> Self {
         self.tab_row = true;
+        self
+    }
+
+    /// The control gives way to a narrow column: never wider than its container, its label cut to fit.
+    #[must_use]
+    pub fn shrinks(mut self) -> Self {
+        self.shrinks = true;
         self
     }
 
@@ -706,6 +716,7 @@ impl Kit {
             radius: control
                 .kind
                 .corner(control.own_height(), control.width, scale),
+            shrinks: control.shrinks,
         };
         let mut control = control;
         let field_content = Inside {
@@ -861,6 +872,9 @@ impl Kit {
         }
         if kind == Kind::Tab {
             body = body.max_w(px(t::TAB_MAX_WIDTH));
+        }
+        if control.shrinks {
+            body = body.max_w_full().min_w_0();
         }
         // Icons are muted at rest and take the label's colour on hover, press, focus or when selected.
         let lit = matches!(state, State::Hover | State::Pressed | State::Focus)

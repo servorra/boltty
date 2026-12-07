@@ -15,6 +15,13 @@
 
 ### Added
 
+- Settings > Accounts & models: a card per provider (Anthropic, OpenAI, xAI, Google) and one for local endpoints. A
+  provider's key goes into the system keyring once, for every model of that provider; Test asks the provider for its
+  models, and each model has a switch for Boltty's lists. Local endpoints (LM Studio, Ollama, others) take an
+  optional token. OpenAI's card offers Continue with ChatGPT, so a ChatGPT Plus or Pro plan answers Ask and the help
+  panel; coding agents, `boltty mcp` and the socket API never get the sign-in. Opening the page sends nothing. The
+  page is in the palette and the app menu as "Accounts & models…". New key `ai_endpoints`; `ai_models` entries may
+  have the protocol `responses` with `auth` chatgpt.
 - `boltty-cli connect HOST SESSION` with no display attaches the session on HOST in this terminal, as
   `boltty-cli attach` does on the host, over one ssh connection. ssh signs in before the terminal is taken over, a lost
   connection ends with `[lost the connection to HOST]` and leaves the shells running, and a server older than 2.1.0 is
@@ -87,6 +94,9 @@
 
 ### Changed
 
+- Settings > AI help keeps the choice of models for Ask and the help panel and what is sent; the models themselves,
+  their keys and sign-ins are on Accounts & models, and the messages that pointed to "Settings > AI help" for a key
+  now point there. A key that a model stored before keeps working.
 - The user documentation is rewritten to be the website's one source: `docs/` now holds getting-started, install, the
   terminal (sessions, attach, connect, restore, update-server), shortcuts, settings, configuration (every `attach_*`
   key), the command line (attach, connect, update-server and the session commands), the editor, projects, secrets,

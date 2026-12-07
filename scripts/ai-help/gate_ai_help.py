@@ -737,7 +737,8 @@ def x7():
 #                  Fault ask-esc-keeps-stream.
 #   A5 down        Nothing listening at P: ask-notice's text exactly "local-fast did not answer. Nothing is listening at
 #                  http://127.0.0.1:P/v1. Start the server in LM Studio (Developer, then Start Server), or choose
-#                  another model."; ask-notice buttons Retry, Choose model, Settings > AI help; ask-chip dot red;
+#                  another model."; ask-notice buttons Retry, Choose model, Accounts & models (Y236 A, decided 2026-12-06: the
+#                  button opens Settings > Accounts & models, where keys and model lists live); ask-chip dot red;
 #                  mode ask, text Q1. Fault ask-error-clears-question.
 #   A6 coding      `coding`: ask-notice's text exactly "This is coding work: it means changing files, and Ask only
 #                  proposes commands. An agent can do it in this pane, with your words as its task."; buttons "Start
@@ -901,7 +902,7 @@ def a5():
         dot = mark(win, "ask-chip").get("dot")
         ok = (
             notice.get("text") == want
-            and buttons == ["Retry", "Choose model", "Settings > AI help"]
+            and buttons == ["Retry", "Choose model", "Accounts & models"]
             and dot == "red"
             and asked_state(win) == ("ask", Q1)
         )

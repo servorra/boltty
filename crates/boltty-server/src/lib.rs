@@ -128,6 +128,8 @@ fn run_server_with(
     if !took_over {
         engine.0.configure_post_ai(config.post_ai, flags.post_ai);
     }
+    // The secrets the keyring holds for AI help (the ChatGPT sign-in's tokens) go to the masker before any pane runs.
+    engine.0.learn_stored_secrets();
     let keep_shells = |config: &config::Config| boltty_core::handover::update::set_keep_shells(config.keep_shells_on_upgrade);
     keep_shells(settings.as_ref().map_or(&config, |s| s.config()));
     let editor = move |config: &config::Config| flags.editor_mode(config);

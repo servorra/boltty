@@ -49,7 +49,7 @@ impl NoticeButton {
         match self {
             NoticeButton::Retry => "Retry".into(),
             NoticeButton::ChooseModel => "Choose model".into(),
-            NoticeButton::Settings => "Settings > AI help".into(),
+            NoticeButton::Settings => "Accounts & models".into(),
             NoticeButton::StartAgent { name, .. } => {
                 format!("Start {name} in Agent mode with this task")
             }

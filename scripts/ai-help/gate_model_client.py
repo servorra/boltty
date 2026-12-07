@@ -2,6 +2,9 @@
 """Gate for step M, the model client crate (crates/boltty-model), run against the fake model server (README.md) with
 no window, no real model and no network. Checks M1 to M9 of ai-help-plan.md section 9.
 
+Y236 A and D6 (designs/gates-accounts.md): the two texts that told the user to go to "Settings > AI help" for a key (M7's
+refused-key status and the https-only refusal of M-keys) now name "Accounts & models". Nothing else in this gate changed.
+
 Usage: gate_model_client.py [--probe PATH] [--fault NAME] [--only M1|M2|...]
 
 The crate is driven through its `model_probe` example (--probe, else $BOLTTY_MODEL_PROBE, else
@@ -49,7 +52,7 @@ Expected results, fixed before the run (P is the fake's port; KEY is gate_ai_hel
   M6 huge         `huge`: state cut, text at most 65536 bytes and at least 65536 - 3 (a cut on a UTF-8 boundary); the
                   fake's end line for it: outcome disconnected, sent_bytes under 1 MiB. Fault model-no-cap.
   M7 status       `http-401` with --name cloud-large: error exactly "cloud-large refused the key (401): change it in
-                  Settings > AI help". `http-404`: "Model qwen3-coder-30b-a3b was not found at http://127.0.0.1:P/v1".
+                  Accounts & models". `http-404`: "Model qwen3-coder-30b-a3b was not found at http://127.0.0.1:P/v1".
                   `http-500`: "The model server failed (500)". Each with state failed and text "" (an error body is
                   never taken as an answer). Fault model-ignore-status.
   M8 cancel       `slow`, --cancel-after-ms 3500 (after the first word at 3 s): state cancelled, returned_at no more
@@ -76,7 +79,7 @@ Expected results, fixed before the run (P is the fake's port; KEY is gate_ai_hel
                   Fault model-close-delimited-refused.
   M14 https only  --kind cloud --name cloud-large --key KEY on http://10.255.255.1:9/v1 (not loopback, nothing there):
      for keys     state failed within 1 s (no connection tried), error exactly "cloud-large sends its key only over
-                  https: change its endpoint to https:// in Settings > AI help". The control: the same model on the
+                  https: change its endpoint to https:// in Accounts & models". The control: the same model on the
                   fake at http://127.0.0.1:P/v1 (loopback) is done and the fake got "Bearer KEY".
                   Fault cloud-plain-http-allowed.
   M15 certificate The fake over https with a self-signed certificate for 127.0.0.1 (FakeModel tls=True): state
@@ -325,7 +328,7 @@ def m6():
 def m7():
     wrong = []
     cases = (
-        ("http-401", ["--name", "cloud-large"], "cloud-large refused the key (401): change it in Settings > AI help"),
+        ("http-401", ["--name", "cloud-large"], "cloud-large refused the key (401): change it in Accounts & models"),
         ("http-404", [], None),
         ("http-500", [], "The model server failed (500)"),
     )
@@ -472,7 +475,7 @@ def m14():
     started = time.monotonic()
     out = probe("openai", url, *cloud, "--connect-timeout-s", "5", timeout=10)
     took = time.monotonic() - started
-    want = "cloud-large sends its key only over https: change its endpoint to https:// in Settings > AI help"
+    want = "cloud-large sends its key only over https: change its endpoint to https:// in Accounts & models"
     with kit.FakeModel("echo") as fake:
         near = probe("openai", fake.url, *cloud)
         posts = fake.log.completions()

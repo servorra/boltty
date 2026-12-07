@@ -4,7 +4,7 @@
 #[cfg(feature = "faults")]
 pub(crate) fn planted(name: &str) -> bool {
     static FAULT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    FAULT.get_or_init(|| std::env::var("BOLTTY_MODEL_FAULT").ok()).as_deref() == Some(name)
+    FAULT.get_or_init(|| std::env::var("BOLTTY_MODEL_FAULT").or_else(|_| std::env::var("BOLTTY_CONTROL_FAULT")).ok()).as_deref() == Some(name)
 }
 
 #[cfg(not(feature = "faults"))]

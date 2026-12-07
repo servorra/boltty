@@ -1,10 +1,14 @@
 #!/usr/bin/python3
-"""Gate for step S, Settings > AI help: the page's layout, its rows' round trip to config.xml, the key field into the
-keyring, Test connection, Post-AI, Reset to default and Reset page to defaults, and settings reaching the requests.
-Checks S1 to S8 of ai-help-plan.md section 9, on a real window (gate_ai_help.AiWindow) against the fake model server,
-with a private keyring (never the user's).
+"""Gate for step S, Settings > AI help: the page's layout, its rows' round trip to config.xml, Post-AI, Reset to default
+and Reset page to defaults, and settings reaching the requests. Checks S1, S2 and S5 to S8 of ai-help-plan.md section 9,
+on a real window (gate_ai_help.AiWindow) against the fake model server, with a private keyring (never the user's).
 
-Usage: gate_ai_settings.py [--app PATH] [--fault NAME] [--only S1|...|S8] [--keep]
+Marc, 2026-12-05 (Y236 A): the models list, the key field and Test connection live in Settings > Accounts & models, in
+each provider's card; this page keeps the default and the Ask and panel choices. So the page has no "Your models" group and
+no model editor, and the old S3 (key field) and S4 (Test connection) are gone: their checks are AK1, AP4 and AP5 of
+scripts/accounts (designs/gates-accounts.md).
+
+Usage: gate_ai_settings.py [--app PATH] [--fault NAME] [--only S1|S2|S5|...|S8] [--keep]
 
 Record contract, beside the Settings contract of scripts/settings/gate_settings_layout.py (screen "settings"):
   - the section list (list-row controls, group settings-pages) holds "AI help" between "Agents" and "History";
@@ -21,33 +25,22 @@ Record contract, beside the Settings contract of scripts/settings/gate_settings_
     page order; fields row, value and default, as shown) with the buttons "Reset page" and "Cancel" (editor-plan.md
     13.1). A changed row's settings-row line has `changed` true (its dot), and its Reset to default carries the field
     `tooltip` "Reset to default: <the default as shown>".
-  - each model in the list is a landmark ai-model-row (index in list order, field `model`: the model's name; a field
-    `name` would overwrite the landmark's own name on its record line), with an "Edit" button in
-    group ai-model:<name>; "Add model" is a button in group ai-models.
-  - the model editor, opened in place by Edit: its fields are controls kind field in group ai-model-editor, each 280
-    wide (Name, Endpoint, and the others the mockup shows); the key's state is the landmark ai-key-state (text "in
-    keyring", or "None" with no key); "Change" (group ai-model-editor) shows a masked field labelled "Key", where
-    Enter writes the key with gpui-ce's credential API and clears the field; "Test connection" (group
-    ai-model-editor) writes the landmark ai-test-result (text) and, on success, the landmark ai-model-ids (field
-    `ids`: the model ids /models listed, in order).
+  - the choices' menu items are labelled `<model> · <provider>` (`<model> · <LM Studio>, this computer` for a local one),
+    plus "Same as default" for the Ask and panel choices.
+  - the row "Add or change models" (key ai_accounts) holds the button "Accounts & models" (group row:ai_accounts) that
+    opens that page. There is no group ai-models, no ai-model-row landmark and no model editor on this page.
 
 Expected results, fixed before the run (P the fake's port; KEY gate_ai_help.FIXTURE_KEY):
   S1 layout     AI help sits between Agents and History in the section list; on the page every settings-row (as the
-                page is scrolled through) is at least 64 high; the model openers and the fields are 32 high (+-1); in
-                local-fast's editor every field is 280 wide (+-1). Fault ai-field-120.
+                page is scrolled through) is at least 64 high; the model openers and the fields are 32 high (+-1); the
+                row ai_accounts has its "Accounts & models" button; the page has no Add model button, no model row and
+                no editor field. Fault ai-field-120.
   S2 round trip Default model -> cloud-large, Ask in the input -> cloud-large, Help panel -> local-fast; Shell and
                 folder off; Recent output + + (70); and each field typed a value inside its range: Attached block 600,
                 Earlier messages 30, Earlier messages size 128, Connect 10, First word 90, Between words 45, Whole
                 answer 600, Longest answer 128, Most tokens asked for 2048. config.xml then holds exactly those values
                 (ai_default, ai_ask_model, ai_panel_model, and each key). Bounds: Recent output at 2000 (written in the
                 file) and + stays 2000; Connect typed 61 leaves the file's value (10). Fault ai-setting-not-written.
-  S3 key field  cloud-large's editor: Change, type KEY, Enter: within 3 s ai-key-state reads "in keyring"; the private
-                keyring holds KEY under url "boltty-ai:cloud-large@<its url>", username cloud-large; neither
-                config.xml nor the control record holds 8 consecutive characters of KEY. Fault key-field-records-text.
-  S4 Test       local-fast on `propose`: ai-test-result's text matches "Answered in N ms" and ai-model-ids' ids are
-     connection [qwen3-coder-30b-a3b, gpt-oss-20b, gemma-3-12b-it]. With nothing listening: the text is exactly
-                "local-fast did not answer. Nothing is listening at http://127.0.0.1:P/v1. Start the server in LM
-                Studio (Developer, then Start Server), or choose another model." Fault test-connection-no-list.
   S5 Post-AI    post_ai on: the section list has no AI help; from Agents, Ctrl+Page_Down opens History; Tab through the
                 section list never shows the AI help page. Fault postai-ai-page.
   S6 Reset to   A fresh config: no row of the eleven holds "Reset to default". Recent output + x7 (120): that row
@@ -123,8 +116,6 @@ FIELDS = {
 NAMES = {
     "S1": "layout",
     "S2": "round-trip",
-    "S3": "key-field",
-    "S4": "test-connection",
     "S5": "post-ai",
     "S6": "reset-to-default",
     "S7": "reset-page",
@@ -133,8 +124,6 @@ NAMES = {
 FAULTS = {
     "ai-field-120": "S1",
     "ai-setting-not-written": "S2",
-    "key-field-records-text": "S3",
-    "test-connection-no-list": "S4",
     "postai-ai-page": "S5",
     "reset-keeps-value": "S6",
     "reset-shown-at-default": "S6",
@@ -255,7 +244,14 @@ def choose_model(win, key, name):
     c = control_of(win, key)
     win.click_box(c["box"])
     item = kit.wait_for(
-        lambda: next((m for m in (win.screen("model-menu") or {}).get("controls", []) if m.get("label") == name), None),
+        lambda: next(
+            (
+                m
+                for m in (win.screen("model-menu") or {}).get("controls", [])
+                if m.get("label") == name or str(m.get("label", "")).startswith(f"{name} · ")
+            ),
+            None,
+        ),
         3,
     )
     if item is None:
@@ -308,17 +304,15 @@ def s1():
             c = control_of(win, key, kind=None if key.endswith("model") or key == "ai_default" else "field")
             if abs(c["box"][3] - 32) > 1:
                 wrong.append(f"{key}'s control is {c['box'][3]} high")
-        edit = scroll_to(win, lambda: find(win, f"ai-model:{kit.LOCAL}", "Edit"))
-        win.click_box(edit["box"])
-        fields = (
-            kit.wait_for(
-                lambda: [c for c in controls(win) if c.get("group") == "ai-model-editor" and c["kind"] == "field"], 3
-            )
-            or []
-        )
-        narrow = [(c.get("label"), c["box"][2]) for c in fields if abs(c["box"][2] - 280) > 1]
-        if not fields or narrow:
-            wrong.append(f"editor fields not 280 wide: {narrow} (of {len(fields)})")
+        if not control_of(win, "ai_accounts", "Accounts & models"):
+            wrong.append("no Accounts & models button in the ai_accounts row")
+        leftovers = [
+            c.get("label")
+            for c in controls(win)
+            if c.get("group") in ("ai-models", "ai-model-editor") or str(c.get("group", "")).startswith("ai-model:")
+        ]
+        if leftovers or win.landmark_lines("ai-model-row"):
+            wrong.append(f"the old model list is still on the page: {leftovers}")
     check("S1", not wrong, "; ".join(wrong))
 
 
@@ -365,60 +359,6 @@ def s2():
 
 def leaks(text, secret=KEY, window_=8):
     return any(secret[i : i + window_] in text for i in range(len(secret) - window_ + 1))
-
-
-def s3():
-    with kit.PrivateKeyring() as keyring, window(keyring=keyring) as win:
-        open_ai_page(win)
-        edit = scroll_to(win, lambda: find(win, f"ai-model:{kit.CLOUD}", "Edit"))
-        win.click_box(edit["box"])
-        change = kit.wait_for(lambda: find(win, "ai-model-editor", "Change"), 3)
-        if change is None:
-            raise Fail("no Change button in cloud-large's editor")
-        win.click_box(change["box"])
-        field = kit.wait_for(lambda: find(win, "ai-model-editor", "Key", "field"), 3)
-        if field is None:
-            raise Fail("no Key field after Change")
-        win.click_box(field["box"])
-        win.type(KEY)
-        win.key("Return")
-        state = kit.wait_for(lambda: (win.landmark_lines("ai-key-state").get(0) or {}).get("text") == "in keyring", 3)
-        stored = keyring.lookup(url=f"boltty-ai:{kit.CLOUD}@{win.model_url}", username=kit.CLOUD)
-        record = Path(win.record_path).read_text(encoding="utf-8", errors="replace")
-        config = Path(win.config_path).read_text(encoding="utf-8")
-        ok = bool(state) and stored == KEY and not leaks(record) and not leaks(config)
-        check(
-            "S3",
-            ok,
-            f"key state {(win.landmark_lines('ai-key-state').get(0) or {}).get('text')!r}; keyring holds the key "
-            f"{stored == KEY}; key in the control record {leaks(record)}, in config.xml {leaks(config)}",
-        )
-
-
-def test_result(win, name):
-    open_ai_page(win)
-    edit = scroll_to(win, lambda: find(win, f"ai-model:{name}", "Edit"))
-    win.click_box(edit["box"])
-    button = kit.wait_for(lambda: find(win, "ai-model-editor", "Test connection"), 3)
-    if button is None:
-        raise Fail("no Test connection button in the editor")
-    win.click_box(button["box"])
-    result = kit.wait_for(lambda: (win.landmark_lines("ai-test-result").get(0) or {}).get("text"), 10)
-    ids = (win.landmark_lines("ai-model-ids").get(0) or {}).get("ids")
-    return result, ids
-
-
-def s4():
-    with window(scenario="propose") as win:
-        result, ids = test_result(win, kit.LOCAL)
-    with window(down=True) as win:
-        down, _ = test_result(win, kit.LOCAL)
-        want = (
-            f"local-fast did not answer. Nothing is listening at {win.model_url}. Start the server in LM Studio "
-            "(Developer, then Start Server), or choose another model."
-        )
-    ok = bool(re.fullmatch(r"Answered in \d+ ms", result or "")) and ids == kit.FAKE_MODEL_IDS and down == want
-    check("S4", ok, f"test {result!r}, ids {ids}; down {down!r}")
 
 
 def s5():
@@ -592,7 +532,7 @@ def s8():
     check("S8", not wrong, "; ".join(wrong))
 
 
-CHECKS = {"S1": s1, "S2": s2, "S3": s3, "S4": s4, "S5": s5, "S6": s6, "S7": s7, "S8": s8}
+CHECKS = {"S1": s1, "S2": s2, "S5": s5, "S6": s6, "S7": s7, "S8": s8}
 
 
 def main():

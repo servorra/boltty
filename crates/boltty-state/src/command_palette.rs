@@ -28,6 +28,8 @@ pub enum Command {
     ToggleSideTabs,
     /// Open the Settings window.
     OpenSettings,
+    /// Open Settings on Accounts & models.
+    OpenAccounts,
     /// Show the About Boltty dialog.
     About,
     /// Show the tab at this place in the tab list.
@@ -151,6 +153,7 @@ fn commands(context: &Context) -> Vec<Entry> {
             command: Command::ToggleSideTabs,
         },
         entry("Settings", Action::ToggleSettings, Command::OpenSettings),
+        Entry { label: "Accounts & models\u{2026}".to_owned(), keys: None, command: Command::OpenAccounts },
         // Ctrl+R is the command input's key, not a window shortcut, so it is named here.
         Entry {
             label: "Search history".to_owned(),
@@ -167,6 +170,11 @@ fn commands(context: &Context) -> Vec<Entry> {
             command: Command::About,
         },
     ];
+    // Accounts & models is an AI page: none with AI features off (the planted `palette-entry-missing` leaves it out
+    // always).
+    if context.post_ai || crate::faults::planted("palette-entry-missing") {
+        out.retain(|entry| entry.command != Command::OpenAccounts);
+    }
     // The editor pane's own pair: Ctrl+Shift+W hides it while it has the keyboard, and the palette brings it back.
     let mut at = 4;
     if context.editor_shown {
@@ -269,12 +277,23 @@ pub fn rank(label: &str, query: &str) -> Option<u8> {
     label.contains(&query).then_some(2)
 }
 
+/// Words a command is also found by, beside its label: Accounts & models by what people look for there.
+fn also(command: &Command) -> &'static [&'static str] {
+    match command {
+        Command::OpenAccounts => &["keys", "api keys", "sign in", "chatgpt", "providers"],
+        _ => &[],
+    }
+}
+
 /// The palette's rows for a query, best match first and in the list's order within a rank, then the offer to run the
 /// query in the pane.
 pub fn entries(context: &Context, query: &str) -> Vec<Entry> {
     let mut ranked: Vec<(u8, Entry)> = commands(context)
         .into_iter()
-        .filter_map(|entry| rank(&entry.label, query).map(|rank| (rank, entry)))
+        .filter_map(|entry| {
+            let by_words = also(&entry.command).iter().filter_map(|word| rank(word, query).map(|r| r.max(1))).min();
+            [rank(&entry.label, query), by_words].into_iter().flatten().min().map(|rank| (rank, entry))
+        })
         .collect();
     ranked.sort_by_key(|(rank, _)| *rank);
     let mut out: Vec<Entry> = ranked.into_iter().map(|(_, entry)| entry).collect();
@@ -416,6 +435,7 @@ mod tests {
                 "Show or hide the tools panel",
                 "Switch to side tabs",
                 "Settings",
+                "Accounts & models\u{2026}",
                 "Search history",
                 "New worktree tab",
                 "Start an agent in a new worktree",
@@ -487,7 +507,7 @@ mod tests {
         // "t": no label starts with it; "tab", "the"/"tools", "to"/"tabs", "tab" (New worktree tab), "to" (Connect to
         // host), "tab" (Rename tab),
         // "to"/"the", "text", "the" (Update the session server) and "to" start words;
-        // "split", "settings", "history", "start", "worktrees", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent",
+        // "split", "settings", "accounts", "history", "start", "worktrees", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent",
         // "stop", "restart" and "stop" (Stop session server) only hold one.
         assert_eq!(
             labels(&two_tabs(), "t"),
@@ -509,6 +529,7 @@ mod tests {
                 "Split right",
                 "Split down",
                 "Settings",
+                "Accounts & models\u{2026}",
                 "Search history",
                 "Start an agent in a new worktree",
                 "Worktrees",
@@ -647,6 +668,7 @@ mod tests {
                 Some("Ctrl+Shift+B"),
                 None,
                 Some("Ctrl+,"),
+                None,
                 Some("Ctrl+R"),
                 None,
                 None,

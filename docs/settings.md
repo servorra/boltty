@@ -36,8 +36,9 @@ added, and the compose word list.
 
 ## Pages
 
-The section list, in order: General, Appearance, Terminal, Sessions, Editor, Agents,
-AI help, History, Keys. With AI features off, AI help is left out.
+The section list, in order: General, Accounts & models, Appearance, Terminal, Sessions,
+Editor, Agents, AI help, History, Keys. With AI features off, Accounts & models and AI
+help are left out.
 
 ### General
 
@@ -65,6 +66,21 @@ Layout, then Startup.
 | Notify after | `notify_after_seconds` | Field, seconds. "A notice when a command runs this long, in seconds." |
 | Columns | `columns` | Field. "Width of a new window in characters. Applies to new windows." |
 | Rows | `rows` | Field. "Height of a new window in lines. Applies to new windows." |
+
+### Accounts & models
+
+Hidden while AI features are off; also "Accounts & models…" in the palette and the app
+menu. Nothing on it is a setting with a default, so it has no Reset page to defaults.
+Opening it sends nothing. See [AI features](ai-features.md).
+
+| Card | What it holds |
+| --- | --- |
+| Anthropic, OpenAI, xAI, Google | **Set up** or **Manage**. The key field, masked, with **Show** and **Save key**; once stored, "In the system keyring. Boltty cannot show it again." with **Test**, **Replace** and **Remove** (which asks first and takes the provider's models out). The models a Test listed, each with a switch for Boltty's lists (`ai_models`, at most 32) |
+| OpenAI | Also **Continue with ChatGPT** (asks first, then signs in through the browser), the signed-in account with **Sign out**, and the ChatGPT plan's models |
+| Local endpoints | **Add endpoint**: Server (LM Studio, Ollama, Other), Address, Token (optional). Each endpoint with **Test** and **Remove**, its models with their switches, and a token field when the server asks for one. Kept in `ai_endpoints` |
+
+Without a system keyring the four provider cards are off. In a window for another
+machine the page is greyed.
 
 ### Appearance
 
@@ -356,9 +372,8 @@ alone. With AI features off, the tool rows and Add agent are hidden.
 
 ### AI help
 
-Hidden while AI features are off. Models and model choices are your own data: no
-Reset, and Reset page to defaults leaves them alone. A model's key goes to the
-system keyring, never to the file.
+Hidden while AI features are off. The model choices are your own data: no Reset, and
+Reset page to defaults leaves them alone.
 
 **Which model answers**
 
@@ -368,22 +383,9 @@ system keyring, never to the file.
 | Ask in the input | `ai_ask_model` | Menu. Shows Same as default while unset. "Proposes a command into the input." |
 | Help panel | `ai_panel_model` | Menu. Shows Same as default while unset. "Explains and answers beside the pane." |
 
-**Your models**
-
-One row per model, with Edit. The line under the name says where it runs (LM Studio,
-Ollama, Local server, Anthropic, OpenRouter, OpenAI, or Cloud provider), its
-address, and the model id. **Add model** adds a local model (LM Studio,
-`http://localhost:1234/v1`, protocol `openai`) and opens its editor. At most 32.
-
-The editor, opened in place:
-
-| Row | Writes | What it does |
-| --- | --- | --- |
-| Name | `ai_models`, and any choice that used the old name | "The name the model is chosen by." |
-| Endpoint | `ai_models` | "The server's address, http or https." |
-| Model id | `ai_models` | "The model the server is asked for." |
-| Key | the system keyring, not the file | Shows "in keyring" or "None". Change opens a secret field. Enter keeps it |
-| Connection | nothing | Test connection asks the server which models it has. Done closes the editor |
+**Add or change models** (`ai_accounts`): the **Accounts & models** button opens that
+page, where models, keys and sign-ins are added. The menus above list the models
+switched on there.
 
 **What the model is sent**
 

@@ -129,8 +129,8 @@ fn element_value(key: &str, node: roxmltree::Node) -> Result<Value, String> {
             }
             Value::Object(object)
         }
-        "agents" | "ai_models" => Value::Array(elements(node)?.into_iter().map(|agent| {
-            let item = if key == "agents" { "agent" } else { "ai_model" };
+        "agents" | "ai_models" | "ai_endpoints" => Value::Array(elements(node)?.into_iter().map(|agent| {
+            let item = match key { "agents" => "agent", "ai_models" => "ai_model", _ => "ai_endpoint" };
             if agent.tag_name().name() != item { return Err(format!("<{key}> holds <{item}> elements, not <{}>", agent.tag_name().name())); }
             let mut object = Map::new();
             for field in elements(agent)? { object.insert(field.tag_name().name().to_owned(), Value::String(text_of(field)?)); }
@@ -317,8 +317,8 @@ pub fn write(doc: &Value) -> String {
                 }
                 out.push_str("  </terminal_colors>\n");
             }
-            ("agents" | "ai_models", Value::Array(list)) => {
-                let item = if key == "agents" { "agent" } else { "ai_model" };
+            ("agents" | "ai_models" | "ai_endpoints", Value::Array(list)) => {
+                let item = match key.as_str() { "agents" => "agent", "ai_models" => "ai_model", _ => "ai_endpoint" };
                 out.push_str(&format!("  <{key}>\n"));
                 for agent in list {
                     out.push_str(&format!("    <{item}>"));

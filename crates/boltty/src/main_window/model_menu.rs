@@ -46,6 +46,12 @@ impl MainWindow {
         let Some(key) = self.settings.row_key(row) else {
             return;
         };
+        // What the planted `ai-help-lists-all-models` adds: the models a Test listed.
+        let listed: Vec<String> = if self.kit.record().faults().is("ai-help-lists-all-models") {
+            self.settings.accounts().listed.values().flatten().cloned().collect()
+        } else {
+            Vec::new()
+        };
         let Some(config) = self.settings.config() else {
             return;
         };
@@ -101,11 +107,14 @@ impl MainWindow {
                 if key != "ai_default" {
                     choices.push((SAME_AS_DEFAULT.to_owned(), None));
                 }
-                choices.extend(
-                    ai.models
-                        .iter()
-                        .map(|model| (model.name.clone(), Some(model.name.clone()))),
-                );
+                // Each model as Accounts & models names where it runs: "<id> · <Provider>", or "<id> · Local
+                // endpoints, this computer".
+                choices.extend(ai.models.iter().map(|model| (choice_label(model), Some(model.name.clone()))));
+                for id in listed {
+                    if !ai.models.iter().any(|model| model.model == id) {
+                        choices.push((id.clone(), Some(id)));
+                    }
+                }
                 (chosen, choices)
             };
         let Some(opener) =
@@ -215,6 +224,25 @@ impl MainWindow {
         };
         if let Some((_, name)) = menu.choices.get(index) {
             self.store_settings(&vec![(menu.key, name.as_ref().map(|name| json!(name)))], cx);
+        }
+    }
+}
+
+/// A model as the model choices name it: its id and where it runs.
+fn choice_label(model: &boltty_state::ai_config::AiModel) -> String {
+    use boltty_state::ai_config::Kind;
+    match model.kind {
+        Kind::Local => format!("{} \u{b7} Local endpoints, this computer", model.model),
+        Kind::Cloud => {
+            let provider = model
+                .provider
+                .as_deref()
+                .and_then(boltty_state::accounts::provider)
+                .map_or("Cloud", |provider| provider.name);
+            match model.auth.as_deref() {
+                Some(_) => format!("{} \u{b7} {provider} (ChatGPT plan)", model.model),
+                None => format!("{} \u{b7} {provider}", model.model),
+            }
         }
     }
 }

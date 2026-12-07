@@ -6,11 +6,11 @@ use serde_json::{Map, Value, json};
 
 /// The error for a model entry that holds a key.
 pub const KEY_IN_CONFIG: &str =
-    "ai_models entries never hold a key; enter it in Settings > AI help, which keeps it in the system keyring";
+    "ai_models entries never hold a key; enter it in Accounts & models, which keeps it in the system keyring";
 /// The most models the list may hold.
 const MODELS_MAX: usize = 32;
 /// An entry's fields, in the order Settings writes them.
-const FIELDS: [&str; 7] = ["name", "kind", "server", "provider", "protocol", "url", "model"];
+const FIELDS: [&str; 8] = ["name", "kind", "server", "provider", "protocol", "url", "model", "auth"];
 /// Field names that would hold a key.
 const KEY_FIELDS: [&str; 3] = ["key", "api_key", "token"];
 
@@ -44,10 +44,12 @@ pub struct AiModel {
     pub server: Option<String>,
     /// A cloud model's provider (`anthropic`, `openrouter`, `openai`, `other`).
     pub provider: Option<String>,
-    /// `openai` or `anthropic`.
+    /// `openai`, `anthropic`, or `responses` (OpenAI's Responses API, for a ChatGPT plan's models).
     pub protocol: String,
     pub url: String,
     pub model: String,
+    /// `chatgpt` for a model reached through the ChatGPT sign-in, which has no key of any kind; None otherwise.
+    pub auth: Option<String>,
 }
 
 /// AI help's settings, with Boltty's defaults for the ones a file leaves out.
@@ -61,6 +63,8 @@ pub struct AiConfig {
     pub send_shell_folder: bool,
     /// The whole-number settings of [`NUMBERS`], in its order.
     pub numbers: [u32; 10],
+    /// The local endpoints Accounts & models keeps, with or without models switched on.
+    pub endpoints: Vec<crate::accounts::Endpoint>,
 }
 
 impl Default for AiConfig {
@@ -72,6 +76,7 @@ impl Default for AiConfig {
             panel_model: None,
             send_shell_folder: true,
             numbers: NUMBERS.map(|(_, default, _, _)| default),
+            endpoints: Vec::new(),
         }
     }
 }
@@ -95,6 +100,7 @@ impl AiConfig {
     pub fn apply(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match key {
             "ai_models" => self.models = models(value)?,
+            "ai_endpoints" => self.endpoints = crate::accounts::endpoints(value)?,
             "ai_default" | "ai_ask_model" | "ai_panel_model" => {
                 let name = match value {
                     Value::Null => None,
@@ -150,6 +156,10 @@ impl AiConfig {
         out.insert("ai_ask_model".into(), json!(self.ask_model));
         out.insert("ai_panel_model".into(), json!(self.panel_model));
         out.insert("ai_send_shell_folder".into(), json!(self.send_shell_folder));
+        out.insert(
+            "ai_endpoints".into(),
+            Value::Array(self.endpoints.iter().map(crate::accounts::Endpoint::to_json).collect()),
+        );
         for ((key, ..), value) in NUMBERS.iter().zip(self.numbers) {
             out.insert((*key).into(), json!(value));
         }
@@ -175,6 +185,9 @@ impl AiModel {
         out.insert("protocol".into(), json!(self.protocol));
         out.insert("url".into(), json!(self.url));
         out.insert("model".into(), json!(self.model));
+        if let Some(auth) = &self.auth {
+            out.insert("auth".into(), json!(auth));
+        }
         Value::Object(out)
     }
 }
@@ -230,8 +243,17 @@ fn entry_of(entry: &Map<String, Value>) -> Result<AiModel, String> {
         _ => return Err("ai_models: kind must be local or cloud".into()),
     };
     let protocol = needed("protocol", 16)?;
-    if protocol != "openai" && protocol != "anthropic" {
-        return Err("ai_models: protocol must be openai or anthropic".into());
+    if protocol != "openai" && protocol != "anthropic" && protocol != "responses" {
+        return Err("ai_models: protocol must be openai, anthropic or responses".into());
+    }
+    // A ChatGPT plan's model speaks only the Responses API, through the sign-in; nothing else does.
+    let auth = text("auth", 16)?;
+    match (auth.as_deref(), protocol.as_str()) {
+        (None, "openai" | "anthropic") | (Some("chatgpt"), "responses") => {}
+        (Some("chatgpt"), _) | (None, _) => {
+            return Err(format!("ai_models: {name} uses the responses protocol exactly when its auth is chatgpt"));
+        }
+        (Some(_), _) => return Err("ai_models: auth must be chatgpt".into()),
     }
     let url = needed("url", 2048)?;
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -245,6 +267,7 @@ fn entry_of(entry: &Map<String, Value>) -> Result<AiModel, String> {
         protocol,
         url,
         model: needed("model", 256)?,
+        auth,
     })
 }
 

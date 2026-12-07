@@ -1,6 +1,7 @@
 //! The Settings pages, one module each, in the switcher's order. Each exports `rows`, which lists the page's
 //! settings for the config now; the Settings window lays them out and writes their changes.
 
+pub mod accounts;
 pub mod agents;
 pub mod ai_help;
 pub mod appearance;

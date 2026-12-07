@@ -10,6 +10,8 @@ mod agent_session;
 pub mod restore_support;
 #[path = "ai_help.rs"]
 mod ai_help;
+#[path = "ai_signin.rs"]
+mod ai_signin;
 #[path = "agent_events.rs"]
 mod agent_events;
 #[path = "events.rs"]

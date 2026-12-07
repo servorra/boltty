@@ -46,6 +46,22 @@ const ENDED_EARLY: &str = "The model server's reply ended early";
 pub(crate) enum Stop {
     Cancelled,
     Failed(String),
+    /// Nothing listening at the address.
+    Refused(String),
+    /// No answer in time: the connection, or the first word of the reply.
+    NoAnswer(String),
+    /// The server answered with a status that is not a success.
+    Status(u16, String),
+}
+
+impl Stop {
+    /// The text the user reads, for any stop but a cancel.
+    pub(crate) fn text(self) -> Option<String> {
+        match self {
+            Stop::Cancelled => None,
+            Stop::Failed(text) | Stop::Refused(text) | Stop::NoAnswer(text) | Stop::Status(_, text) => Some(text),
+        }
+    }
 }
 
 /// Where a model's url points.
@@ -191,16 +207,16 @@ pub(crate) fn connect(endpoint: &Endpoint, url: &str, connect: Duration) -> Resu
         }
     }
     let Some(socket) = socket else {
-        return Err(Stop::Failed(if refused {
-            format!("Nothing is listening at {url}")
+        return Err(if refused {
+            Stop::Refused(format!("Nothing is listening at {url}"))
         } else if timed_out {
-            format!("No answer from {url} within {} s", connect.as_secs())
+            Stop::NoAnswer(format!("No answer from {url} within {} s", connect.as_secs()))
         } else {
-            match other {
+            Stop::Failed(match other {
                 Some(error) => format!("Could not reach {url}: {error}"),
                 None => format!("Could not find {}", endpoint.host),
-            }
-        }));
+            })
+        });
     };
     let failed = |error: io::Error| Stop::Failed(format!("Could not reach {url}: {error}"));
     // Blocking with the connect limit while the request goes out; short reads once the reply is awaited.

@@ -283,8 +283,8 @@ The file is created only when you add a word. That path is not a config key.
 ## AI help
 
 A model's key is never in this file. An entry that holds a secret, in a field named
-key, api_key or token, is refused. Settings > AI help keeps keys in the system keyring. Without a keyring,
-cloud models are off and local ones work.
+key, api_key or token, is refused. Settings > Accounts & models keeps keys in the system keyring, and writes
+these entries as you switch models on. Without a keyring, cloud models are off and local ones work.
 
 ```xml
 <ai_models>
@@ -301,15 +301,21 @@ cloud models are off and local ones work.
 ```
 
 An entry needs `name` (at most 64 bytes), `kind` (`local` or `cloud`), `protocol`
-(`openai` or `anthropic`), `url` (http or https, at most 2048 bytes) and `model`
-(at most 256 bytes). `server` and `provider` are optional, at most 64 bytes. Names
-must be unique. At most 32 models. `ai_default`, `ai_ask_model` and `ai_panel_model`
+(`openai`, `anthropic`, or `responses`: OpenAI's Responses API, only for a ChatGPT
+plan's model, which also has `auth` `chatgpt` and no key), `url` (http or https, at
+most 2048 bytes) and `model` (at most 256 bytes). `server`, `provider` and `auth` are
+optional, at most 64 bytes. Names must be unique. At most 32 models.
+
+`ai_endpoints` lists the local endpoints Accounts & models keeps, at most 16, each
+`<ai_endpoint><kind>LM Studio</kind><url>http://localhost:1234/v1</url></ai_endpoint>`
+with `kind` LM Studio, Ollama or Other and an http or https `url`. `ai_default`, `ai_ask_model` and `ai_panel_model`
 must name a model in the list, or be left out (null). Not set means no model for
 `ai_default`, and Same as default for the other two.
 
 | Key | Type | Default | Settings row | Allowed values |
 | --- | --- | --- | --- | --- |
-| `ai_models` | list | empty | Your models, Add model | As above. No Reset. Reset page to defaults leaves the list and the model choices alone |
+| `ai_models` | list | empty | Accounts & models, the model switches | As above. No Reset. Reset page to defaults leaves the list and the model choices alone |
+| `ai_endpoints` | list | empty | Accounts & models, Local endpoints | As above. No Reset |
 | `ai_default` | string or null | not set | Default model | The name of one model, or not set (None) |
 | `ai_ask_model` | string or null | not set | Ask in the input | The name of one model, or not set (Same as default) |
 | `ai_panel_model` | string or null | not set | Help panel | The name of one model, or not set (Same as default) |

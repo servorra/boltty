@@ -267,7 +267,9 @@ impl MainWindow {
                     entity.update(cx, |pane, cx| pane.set_ask_model(Some(name), cx));
                 }
             }
-            NoticeButton::Settings | NoticeButton::AddAgent => {
+            // Models, keys and sign-ins are on Accounts & models.
+            NoticeButton::Settings => self.open_accounts(window, cx),
+            NoticeButton::AddAgent => {
                 if !self.settings.is_open() {
                     self.toggle_settings(window, cx);
                 }

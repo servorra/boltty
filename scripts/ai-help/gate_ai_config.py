@@ -4,6 +4,10 @@
 ai-help-plan.md section 9, run against the fake model server with no real model, no network and never the user's
 keyring.
 
+Y236 A and D6 (designs/gates-accounts.md): the models list and the keys live in Settings > Accounts & models, so the
+texts that told the user to go to "Settings > AI help" for a key (K2's no-key text and C2's key-in-config text) now name
+"Accounts & models". Nothing else in this gate changed.
+
 Usage: gate_ai_config.py [--app PATH] [--probe PATH] [--fault NAME] [--only C1|...|K5] [--keep]
 
 The config probe (--probe, else $BOLTTY_AI_CONFIG_PROBE, else target/release/examples/ai_config_probe; build it with
@@ -36,14 +40,14 @@ Expected results, fixed before the run:
                 in ai_models"; "ai_context_lines": 2001 -> an error naming ai_context_lines and "0 to 2000".
                 Fault config-unknown-model-ok.
   C2 no key     An entry holding "key", "api_key" or "token" (JSON), or <key> (config.xml), is refused with an error
-                holding "ai_models entries never hold a key; enter it in Settings > AI help, which keeps it in the
+                holding "ai_models entries never hold a key; enter it in Accounts & models, which keeps it in the
                 system keyring". Fault config-accepts-key.
   K1 key read   The key stored for cloud-large: ai_key_status cloud-large gives {stored: true, keyring: "available"}.
                 An `echo` ask with model cloud-large ends done, and the fake's request holds the key in exactly one
                 place, its Authorization header "Bearer <key>". Fault key-not-read.
   K2 endpoint   Then config.xml is edited so cloud-large's url is a second fake's: within 10 s ai_key_status
                 cloud-large gives stored false; an ask with cloud-large ends failed with error exactly "No key is
-                stored for this endpoint: enter it again in Settings > AI help"; the second fake has 0 requests.
+                stored for this endpoint: enter it again in Accounts & models"; the second fake has 0 requests.
                 Fault key-any-endpoint.
   K3 no keyring A bus with no Secret Service: ai_key_status cloud-large gives keyring "missing"; an ask with
                 cloud-large ends failed with error exactly "No keyring: Boltty keeps keys in the system keyring.
@@ -100,13 +104,13 @@ PROPOSE_TEXT = (
     "\nEXPLAIN: Lists every file under your home folder with its size, keeps the five largest and shows the sizes as K,"
     " M and G."
 )
-NO_KEY_HERE = "No key is stored for this endpoint: enter it again in Settings > AI help"
+NO_KEY_HERE = "No key is stored for this endpoint: enter it again in Accounts & models"
 NO_KEYRING = (
     "No keyring: Boltty keeps keys in the system keyring. Install and start a Secret Service (GNOME Keyring or KeePassXC),"
     " then enter the key again"
 )
 KEY_IN_CONFIG = (
-    "ai_models entries never hold a key; enter it in Settings > AI help, which keeps it in the system keyring"
+    "ai_models entries never hold a key; enter it in Accounts & models, which keeps it in the system keyring"
 )
 
 EXAMPLE_MODELS = [

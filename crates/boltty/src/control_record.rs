@@ -111,6 +111,37 @@ pub(crate) fn lane_fail_once() -> bool {
 pub enum Faults {
     #[default]
     None,
+    // Accounts & models (scripts/accounts).
+    LateStatusOverwrites,
+    SigninWithoutKeyring,
+    AccountsPageLast,
+    AiHelpListsAllModels,
+    CardOpenListsModels,
+    CardsReordered,
+    ChatgptOnEveryCard,
+    ConsentDefaultOpen,
+    ConsentOpensListener,
+    DialogWiderThanWindow,
+    EmptyKeySaved,
+    KeepRemovesModels,
+    KeyFallbackFile,
+    KeyFieldPlain,
+    KeyInConfig,
+    KeyInLog,
+    KeyInRecord,
+    KeyPerModel,
+    KeyShownAfterSave,
+    LegacyKeyMigrated,
+    OpenTestsKeys,
+    PlanNoteMissing,
+    PostaiAccountsPage,
+    RemoveClearsOtherProvider,
+    RemoveFocusOnRemove,
+    RemoveKeepsItem,
+    RemoteWindowSendsAiOps,
+    ResetPageOffered,
+    SigninInRemoteWindow,
+    TokenRowNo401,
     HitLarger,
     PressFires,
     TabSkip,
@@ -801,6 +832,36 @@ impl Faults {
     /// The fault of that name, or none for any other name.
     pub fn from_name(name: &str) -> Self {
         match name {
+            "signin-without-keyring" => Self::SigninWithoutKeyring,
+            "late-status-overwrites" => Self::LateStatusOverwrites,
+            "accounts-page-last" => Self::AccountsPageLast,
+            "ai-help-lists-all-models" => Self::AiHelpListsAllModels,
+            "card-open-lists-models" => Self::CardOpenListsModels,
+            "cards-reordered" => Self::CardsReordered,
+            "chatgpt-on-every-card" => Self::ChatgptOnEveryCard,
+            "consent-default-open" => Self::ConsentDefaultOpen,
+            "consent-opens-listener" => Self::ConsentOpensListener,
+            "dialog-wider-than-window" => Self::DialogWiderThanWindow,
+            "empty-key-saved" => Self::EmptyKeySaved,
+            "keep-removes-models" => Self::KeepRemovesModels,
+            "key-fallback-file" => Self::KeyFallbackFile,
+            "key-field-plain" => Self::KeyFieldPlain,
+            "key-in-config" => Self::KeyInConfig,
+            "key-in-log" => Self::KeyInLog,
+            "key-in-record" => Self::KeyInRecord,
+            "key-per-model" => Self::KeyPerModel,
+            "key-shown-after-save" => Self::KeyShownAfterSave,
+            "legacy-key-migrated" => Self::LegacyKeyMigrated,
+            "open-tests-keys" => Self::OpenTestsKeys,
+            "plan-note-missing" => Self::PlanNoteMissing,
+            "postai-accounts-page" => Self::PostaiAccountsPage,
+            "remove-clears-other-provider" => Self::RemoveClearsOtherProvider,
+            "remove-focus-on-remove" => Self::RemoveFocusOnRemove,
+            "remove-keeps-item" => Self::RemoveKeepsItem,
+            "remote-window-sends-ai-ops" => Self::RemoteWindowSendsAiOps,
+            "reset-page-offered" => Self::ResetPageOffered,
+            "signin-in-remote-window" => Self::SigninInRemoteWindow,
+            "token-row-no-401" => Self::TokenRowNo401,
             "hit-larger" => Self::HitLarger,
             "press-fires" => Self::PressFires,
             "tab-skip" => Self::TabSkip,
@@ -4011,6 +4072,8 @@ pub struct ControlSpec {
     pub saved: Option<bool>,
     /// The corner the control is painted with, logical px; written as `radius`.
     pub radius: f32,
+    /// The control may be narrower than its content (`Control::shrinks`): its box gives way to a narrow column.
+    pub shrinks: bool,
 }
 
 /// A cursor's name in the record: the CSS cursor value gpui's [`CursorStyle`] corresponds to.
@@ -4169,6 +4232,7 @@ impl ControlRecord {
         control: impl IntoElement,
         inset: Option<(f32, f32)>,
     ) -> AnyElement {
+        let spec_shrinks = spec.shrinks;
         let Some(writer) = self.0.clone() else {
             return control.into_any_element();
         };
@@ -4199,9 +4263,10 @@ impl ControlRecord {
             },
         )
         .size_full();
-        div()
-            .relative()
-            .flex_none()
+        let wrapper = div().relative();
+        // A control that gives way to a narrow column may shrink below its content's width; others keep it.
+        let wrapper = if spec_shrinks { wrapper.min_w_0().max_w_full().flex_shrink(1.0) } else { wrapper.flex_none() };
+        wrapper
             .child(control)
             .child(div().absolute().top_0().left_0().size_full().child(overlay))
             .into_any_element()
@@ -4898,6 +4963,7 @@ mod tests {
             tooltip: None,
             saved: None,
             radius: 8.0,
+            shrinks: false,
         }
     }
 
