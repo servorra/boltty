@@ -2,12 +2,15 @@
 //! and fetches the pane's (masked) snapshot itself, so the window thread never waits on the socket.
 //!
 //! Output floods are batched the way Zed batches its terminal events: the first change after a quiet spell is
-//! fetched at once, for the lowest latency; after that, changes are gathered for 4 ms (or 100 notices) and one
-//! snapshot covers them all.
+//! fetched at once, for the lowest latency; after that, the thread sleeps [`GATHER`], asks once for the newest
+//! notice, and one snapshot covers every change of those 4 ms. (Asking again and again instead would be answered at
+//! once each time, since a flooding program moves its pane's generation all the time.)
 //!
 //! A pane on a tab that is not shown fetches its screen at most every [`HIDDEN_REFRESH`] (enough for the tab's
 //! unread mark) and at once when its tab is shown again: each screen costs the server a rebuild and a masking pass,
-//! and busy programs in hidden tabs would otherwise keep it at work for screens nobody sees.
+//! and busy programs in hidden tabs would otherwise keep it at work for screens nobody sees. While such a pane holds
+//! an older screen than the server, it sleeps up to [`HIDDEN_NAP`] between change notices, for the same reason, and
+//! [`Link::set_shown`] wakes it when its tab is shown.
 //!
 //! While a command runs (no prompt mark waiting) the thread also asks the server who waits for the pane's input,
 //! for the command input inside REPLs (`input_state`'s `line_read`): a program can start or stop reading a line
@@ -33,7 +36,11 @@ use serde_json::{Value, json};
 use crate::request_log;
 
 const GATHER: Duration = Duration::from_millis(4);
+/// The most change notices the planted fault `gather-asks` takes in one gathering, as before the thread slept instead.
 const GATHER_NOTICES: usize = 100;
+/// The longest a hidden pane with an older screen than the server's sleeps between change notices: short enough that
+/// the end of its shell is still seen within half a second.
+const HIDDEN_NAP: Duration = Duration::from_millis(250);
 /// The longest change wait a server takes unless its hello says `long_waits`.
 const WAIT_MS: u64 = 1000;
 /// The longest change wait a server with `long_waits` takes.
@@ -129,7 +136,14 @@ impl Link {
     /// `hidden-panes-fetch` keeps every pane fetching as if shown.
     pub fn set_shown(&self, shown: bool) {
         let shown = shown || crate::control_record::Faults::from_environment().hidden_panes_fetch();
-        self.shown.store(shown, Ordering::Release);
+        let was = self.shown.swap(shown, Ordering::AcqRel);
+        // A hidden pane may be asleep between change notices: wake it to fetch the current screen.
+        if shown
+            && !was
+            && let Some(worker) = &self.worker
+        {
+            worker.thread().unpark();
+        }
     }
 }
 
@@ -164,6 +178,8 @@ fn watch(
     } else {
         WAIT_MS
     };
+    let gather_asks = faults.gather_asks();
+    let hidden_asks = faults.hidden_asks();
     let mut revision = 0;
     let mut exit_checked = Instant::now();
     let mut quiet_since = Instant::now();
@@ -227,6 +243,12 @@ fn watch(
                 return;
             }
         }
+        // A hidden pane with an older screen than the server's: while its program prints, each change wait is answered
+        // at once, so sleep between them (showing the tab wakes the thread).
+        if pending && !visible && !hidden_asks {
+            thread::park_timeout(HIDDEN_NAP.min(HIDDEN_REFRESH.saturating_sub(fetched.elapsed())));
+        }
+        let visible = shown.load(Ordering::Acquire);
         let wait = if pending {
             PENDING_POLL
                 .min(HIDDEN_REFRESH.saturating_sub(fetched.elapsed()))
@@ -263,7 +285,7 @@ fn watch(
             revision = next;
             // A change after a quiet spell is drawn at once; inside a flood, gather before fetching.
             if visible && quiet_since.elapsed() < GATHER {
-                revision = gather(lane, own_tab, revision);
+                revision = gather(lane, own_tab, revision, gather_asks);
             }
             quiet_since = Instant::now();
             changed_at = Instant::now();
@@ -353,8 +375,17 @@ fn wait_change(
     Ok((revision, result["finished"] == true))
 }
 
-/// Takes further change notices for up to 4 ms or 100 notices; returns the newest revision seen.
-fn gather(lane: &Client, tab: Option<&str>, mut revision: u64) -> u64 {
+/// Lets [`GATHER`] pass, then takes the newest change notice; returns its revision. With `asks` (the planted fault
+/// `gather-asks`) it asks again and again for up to 4 ms or 100 notices instead.
+fn gather(lane: &Client, tab: Option<&str>, mut revision: u64, asks: bool) -> u64 {
+    if !asks {
+        thread::sleep(GATHER);
+        // The shortest wait the server takes: answered at once when anything changed during the sleep.
+        return match wait_change(lane, tab, revision, 1) {
+            Ok((next, _)) => next,
+            Err(_) => revision,
+        };
+    }
     let end = Instant::now() + GATHER;
     for _ in 0..GATHER_NOTICES {
         let left = end.saturating_duration_since(Instant::now());

@@ -26,6 +26,10 @@
 - A session started by a command in a pane keeps saying which pane started it across a session server update. The
   server's state format is now version 2, and a build reads every version back to the oldest it keeps (version 1,
   2.1.0), so a 2.1.0 server updates to this build keeping its shells.
+- A window asks the session server much less while a pane floods it with output. A shown pane waits 4 ms and
+  asks once for the newest change, where it used to ask up to 100 times in those 4 ms. A pane on a hidden tab sleeps
+  up to 250 ms between change notices, where it used to ask nonstop, and its tab still shows its current screen at
+  once when you switch to it.
 
 ## 2.1.0 - 2026-12-06
 

@@ -395,6 +395,8 @@ pub enum Faults {
     ImagePixelsPerPlacement,
     SessionWideNotice,
     HiddenPanesFetch,
+    GatherAsks,
+    HiddenAsks,
     AgentPoll,
     ExitPoll,
     WorkspacePoll,
@@ -1171,6 +1173,8 @@ impl Faults {
             "image-pixels-per-placement" => Self::ImagePixelsPerPlacement,
             "session-wide-notice" => Self::SessionWideNotice,
             "hidden-panes-fetch" => Self::HiddenPanesFetch,
+            "gather-asks" => Self::GatherAsks,
+            "hidden-asks" => Self::HiddenAsks,
             "agent-poll" => Self::AgentPoll,
             "exit-poll" => Self::ExitPoll,
             "workspace-poll" => Self::WorkspacePoll,
@@ -2544,6 +2548,18 @@ impl Faults {
     /// Panes on hidden tabs fetching every change, as if shown.
     pub fn hidden_panes_fetch(self) -> bool {
         self == Self::HiddenPanesFetch
+    }
+
+    /// In a flood a shown pane gathers change notices by asking the server again and again for 4 ms, as before it
+    /// slept those 4 ms and asked once.
+    pub fn gather_asks(self) -> bool {
+        self == Self::GatherAsks
+    }
+
+    /// A pane on a hidden tab whose screen is older than the server's keeps asking for change notices, each answered
+    /// at once while its program prints, as before it slept between them.
+    pub fn hidden_asks(self) -> bool {
+        self == Self::HiddenAsks
     }
 
     /// A pane without an agent asks the server every 200 ms whether one has started, as before the
