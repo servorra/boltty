@@ -18,12 +18,14 @@
 #
 # Release checklist, besides the pinned build: the inputs of the 2.1 steps. The final run provides them through the
 # environment; a step that needs one and has none fails and says so (P5, S5 and S6 of one-boltty, U10 and U8 of the
-# handover, N13 of sessions-p1):
+# handover, N13 of sessions-p1, R13 of ssh-transport):
 #   BOLTTY_FINAL_PACKAGES     the Arch packages built from the commit under test (makepkg in packaging/arch), space
 #                             separated; one-boltty gets one --package each (P5)
 #   BOLTTY_FINAL_OLD_SERVER   a 2.0.2 or later window program that can run as a server, for one-boltty (S5) and the
 #                             handover (U10): --old-server
 #   BOLTTY_FINAL_OLD_WINDOW   the window program of the last 2.0 release (v2.0.2), for sessions-p1 (N13): --old-window
+#   BOLTTY_FINAL_OLD_BOLTTY_SERVER  a boltty-server from before the compact snapshot rows (2.1.0 to v2.2.0-dev.7), for
+#                             ssh-transport (R13): --old-server
 #   BOLTTY_FINAL_SYSTEMD=1    adds --systemd to the handover and one-boltty steps (S6): only on a machine whose user
 #                             manager is not someone's own desktop session
 # The handover's U8 check runs only on a machine with such a user manager, by hand (see the handover gate's header).
@@ -108,9 +110,11 @@ prepare() {
 extra_handover=""
 extra_one_boltty=""
 extra_sessions_p1=""
+extra_ssh_transport=""
 [[ -z ${BOLTTY_FINAL_OLD_SERVER:-} ]] || extra_handover+=" --old-server $BOLTTY_FINAL_OLD_SERVER"
 [[ -z ${BOLTTY_FINAL_OLD_SERVER:-} ]] || extra_one_boltty+=" --old-server $BOLTTY_FINAL_OLD_SERVER"
 [[ -z ${BOLTTY_FINAL_OLD_WINDOW:-} ]] || extra_sessions_p1+=" --old-window $BOLTTY_FINAL_OLD_WINDOW"
+[[ -z ${BOLTTY_FINAL_OLD_BOLTTY_SERVER:-} ]] || extra_ssh_transport+=" --old-server $BOLTTY_FINAL_OLD_BOLTTY_SERVER"
 for package in ${BOLTTY_FINAL_PACKAGES:-}; do extra_one_boltty+=" --package $package"; done
 if [[ ${BOLTTY_FINAL_SYSTEMD:-} == 1 ]]; then
     extra_handover+=" --systemd"
@@ -168,7 +172,7 @@ STEPS=(
     "sessions-p2b|prove|scripts/sessions/gate_sessions_p2b.py --app $BOLTTY_BIN --server $SERVER --cli $CLI|~40"
     "handover|prove|scripts/sessions/gate_handover.py --app $BOLTTY_BIN --server $SERVER --cli $CLI --manual-ok --limits$extra_handover|~55"
     "restore|prove|scripts/sessions/gate_restore.py --server $SERVER --cli $CLI --app $BOLTTY_BIN --handover|~60"
-    "ssh-transport|prove|scripts/remote/gate_ssh_transport.py --server $SERVER --cli $CLI --static $RUN_DIR/static|~35"
+    "ssh-transport|prove|scripts/remote/gate_ssh_transport.py --server $SERVER --cli $CLI --static $RUN_DIR/static$extra_ssh_transport|~35"
     "remote-window|prove|scripts/remote/gate_remote_window.py --app $BOLTTY_BIN --server $SERVER --cli $CLI|~60"
     # A defect gate (T0 to T3) with no planted faults: a plain good run, which takes the gate lock itself.
     "server-term|suite|scripts/terminal-pane/gate_server_term.py --app $BOLTTY_BIN --server $SERVER|~3"

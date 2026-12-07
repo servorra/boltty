@@ -52,6 +52,8 @@
   instead of about 130 ms; what it masks is exactly as before. `masker-speed-gate` (in `boltty-mask`) checks both.
 - The faults the gates plant for compact rows (`always-runs`, `skip-row-checks`) are read in the shared API client,
   so `boltty-cli attach` and `boltty-cli connect HOST` are checked with them too, not only the window.
+- The final gate run takes a boltty-server from before the compact snapshot rows
+  (`BOLTTY_FINAL_OLD_BOLTTY_SERVER`) for the ssh transport's mixed-version check.
 
 ## 2.1.0 - 2026-12-06
 
