@@ -151,7 +151,8 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
 [Configuration](docs/config.md) ·
 [Themes](docs/themes.md) ·
 [Agent API](docs/agent-api.md) ·
-[Changelog](CHANGELOG.md)
+[Changelog](CHANGELOG.md) ·
+[Contributing](CONTRIBUTING.md)
 
 Boltty is built on gpui-ce, with forks of Alacritty's terminal engine and parser.
 
@@ -167,3 +168,7 @@ Monaspace Neon, Maple Mono, IBM Plex Mono and Iosevka) are under the SIL Open Fo
 (used by the classic window) under the Bitstream Vera licence, and the bundled Nerd Fonts symbols keep their own
 licences.
 See [NOTICE](NOTICE) for attributions.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as
+defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules for pull requests, including those for AI tools.

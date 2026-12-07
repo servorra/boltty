@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.1 - Unreleased
+
+### Added
+
+- `CONTRIBUTING.md`: what a pull request needs (one change, a check that proves it, real results, a signed-off
+  commit), rules for contributions made with AI tools, and the licence of contributions; a pull request template
+  asks for the same. The README's licence section says contributions are dual licensed under MIT and Apache-2.0.
+
 ## 2.2.0 - 2026-12-07
 
 ### Added
