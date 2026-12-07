@@ -138,7 +138,11 @@ impl Policy {
         complete: bool,
     ) -> Result<(), CoreError> {
         block.output = self.text(&block.output, complete)?;
-        if let Some(command) = &mut block.command {
+        // A block's command is held as typed; it is masked here, whole, like its output.
+        if let Some(command) = &mut block.command
+            && !crate::faults::command_mask_skipped()
+            && !crate::faults::copy_unmasked()
+        {
             *command = self.text(command, true)?;
         }
         Ok(())

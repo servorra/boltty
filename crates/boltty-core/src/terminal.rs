@@ -704,11 +704,17 @@ fn record_marker(term: &mut Term<Listener>, observer: &mut Observer, size: Size,
                     if start > row { return None; }
                     let (_, _, mut lines, wraps, truncated) = text_context(term, size, history_lines);
                     let typed = lines.get(start..=row)?.to_vec();
-                    // The same logical context as `screen`, but no cursor: the command is finished, so it is masked
-                    // as a whole. The undecided-prefix rule is for a live screen, where the word at the cursor may
-                    // still be the start of a secret being typed; here it would hide the tail of the command.
-                    let cursor = crate::faults::command_mask_cursor().then_some((row, byte));
-                    if !crate::faults::command_mask_skipped() && !crate::faults::copy_unmasked() && !mask(&mut lines, &wraps, cursor) { return None; }
+                    // The command is kept as typed and masked whole whenever it is read, as a block's output is.
+                    // Masking it here, off the screen, would mask it as unfinished text, which holds back the end of
+                    // the last word in case a secret goes on past it, and so hide the command's last letter.
+                    let from_screen = crate::faults::planted("command-from-screen") || crate::faults::command_mask_cursor();
+                    if from_screen {
+                        let cursor = crate::faults::command_mask_cursor().then_some((row, byte));
+                        if !crate::faults::command_mask_skipped() && !crate::faults::copy_unmasked() && !mask(&mut lines, &wraps, cursor) { return None; }
+                    } else if !mask(&mut [], &[], None) {
+                        // No masking policy: no command is kept, so none can reach a reader later.
+                        return None;
+                    }
                     let masked = truncated || lines.get(start..=row) != Some(&typed[..]);
                     if truncated {
                         for (i, text) in lines.iter_mut().enumerate() {
@@ -731,7 +737,7 @@ fn record_marker(term: &mut Term<Listener>, observer: &mut Observer, size: Size,
                 });
                 let (command, masked) = command.map_or((None, false), |(text, masked)| (Some(text), masked));
                 if let Some(text)=command.as_ref().filter(|text|!text.trim().is_empty()) {
-                    observer.command_starts.push_back(text.chars().take(128).collect());
+                    observer.command_starts.push_back(text.clone());
                     while observer.command_starts.len()>20{observer.command_starts.pop_front();}
                 }
                 if let Some(block) = &mut observer.active {

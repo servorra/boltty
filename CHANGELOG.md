@@ -34,6 +34,13 @@
   taken from the screen's own parse, at the point in the output where they occur, instead of from a second parser
   run over the same bytes. The server's state format is now version 3; a build reads versions 1 to 3, so a 2.1.0 or
   earlier 2.2 server updates to this build keeping its shells.
+- The session server no longer keeps a second, masked copy of every pane's screen and history for agents' command
+  blocks: a block is masked when it is read instead, and a block still running, or cut at its 1 MiB limit, holds
+  back a secret that may go on past its end. This also saves a copy of each pane's history in memory. The server's
+  state format is now version 4; a build reads versions 1 to 4.
+- A command block's command no longer loses its last letter to a star (`ls --colo*`): the command is kept as typed
+  and masked whole when it is read, as its output is, instead of being masked off the screen as unfinished text,
+  which held back the end of its last word.
 
 ## 2.1.0 - 2026-12-06
 

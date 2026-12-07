@@ -165,7 +165,6 @@ fn save_command(w: &mut Writer, command: &Command) {
         safety: _,
         tab_id: _,
         allowed: _,
-        safe_terminal: _,
         pane_signal: _,
         owner,
         watched,
@@ -186,7 +185,6 @@ fn restore_command(r: &mut Reader<'_>, tab: &Tab) -> Result<Command> {
         safety: tab.safety.clone(),
         tab_id: tab.id.clone(),
         allowed: tab.allowed.clone(),
-        safe_terminal: tab.safe_terminal.clone(),
         pane_signal: tab.pane_signal.clone(),
         owner: r.bool()?,
         watched: restore_string_opt(r)?,
@@ -392,7 +390,6 @@ fn save_tab(w: &mut Writer, tab: &Tab, carried: Option<(&Arc<Command>, &Released
         permission,
         safety: _,
         id,
-        safe_terminal,
         last_output,
         last_input,
         was_waiting,
@@ -414,7 +411,11 @@ fn save_tab(w: &mut Writer, tab: &Tab, carried: Option<(&Arc<Command>, &Released
     w.bool(allowed.load(Ordering::Acquire));
     w.u64(permission.load(Ordering::Acquire));
     terminal.lock().unwrap().save(w);
-    safe_terminal.lock().unwrap().save(w);
+    // The planted fault `state-keeps-mirror`: a second copy of the terminal, as the masked mirror was saved before
+    // version 4, in a state that says version 4.
+    if crate::faults::planted("state-keeps-mirror") {
+        terminal.lock().unwrap().save(w);
+    }
     save_ago(w, *last_output.lock().unwrap());
     save_ago_opt(w, *last_input.lock().unwrap());
     w.bool(was_waiting.load(Ordering::Acquire));
@@ -452,7 +453,10 @@ fn restore_tab(
     let permission = AtomicU64::new(r.u64()?);
     let mut terminal = Terminal::restore(r, version)?;
     terminal.set_focus_tracker(focus.clone());
-    let safe_terminal = Terminal::restore(r, version)?;
+    // Before version 4 a masked mirror of the terminal followed, for agents' blocks; blocks are masked when read now.
+    if version < 4 {
+        Terminal::restore(r, version)?;
+    }
     if crate::faults::planted("handover-skip-mode") {
         terminal.reset(false);
     }
@@ -464,7 +468,6 @@ fn restore_tab(
         permission,
         safety: safety.clone(),
         id,
-        safe_terminal: Arc::new(Mutex::new(safe_terminal)),
         last_output: Mutex::new(restore_ago(r)?),
         last_input: Mutex::new(restore_ago_opt(r)?),
         was_waiting: AtomicBool::new(r.bool()?),

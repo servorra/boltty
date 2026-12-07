@@ -181,7 +181,6 @@ pub(crate) struct Command {
     safety: Arc<events::Safety>,
     tab_id: String,
     allowed: Arc<AtomicBool>,
-    safe_terminal: Arc<Mutex<Terminal>>,
     /// The tab's own change notice: the end of the command ends the wait of the pane that shows it.
     pane_signal: Arc<window_changes::WindowSignal>,
     /// Started by the window's owner connection: its pane closes when it ends, as in Ptyxis.
@@ -213,7 +212,6 @@ impl Command {
             safety: tab.safety.clone(),
             tab_id,
             allowed: tab.allowed.clone(),
-            safe_terminal: tab.safe_terminal.clone(),
             pane_signal: tab.pane_signal.clone(),
             owner,
             watched: if tab.tool_armed.swap(false, Ordering::AcqRel) {
@@ -229,8 +227,6 @@ impl Command {
         s.safe.extend(bytes);
         let excess = s.safe.len().saturating_sub(8 * 1024 * 1024);
         s.safe.drain(..excess);
-        self.safe_terminal.lock().unwrap().feed_masked(&self.id, bytes,
-            &|lines, wraps, cursor| self.safety.policy.mask_lines(lines, wraps, cursor).is_ok());
         self.safety
             .output(&self.tab_id, &self.allowed, &self.id, bytes, start);
     }
@@ -293,7 +289,6 @@ impl Command {
                 Some(Ok(safe)) => self.append_safe(&mut s, &safe),
                 _ => s.masking_failed = true,
             }
-            self.safe_terminal.lock().unwrap().eof();
             s.drained = true;
             self.completion(&mut s);
         }
@@ -310,7 +305,6 @@ pub(crate) struct Tab {
     permission: AtomicU64,
     safety: Arc<events::Safety>,
     id: String,
-    safe_terminal: Arc<Mutex<Terminal>>,
     last_output: Mutex<Instant>,
     last_input: Mutex<Option<Instant>>,
     was_waiting: AtomicBool,
@@ -354,7 +348,6 @@ impl Tab {
             permission: AtomicU64::new(0),
             safety,
             id,
-            safe_terminal: Arc::new(Mutex::new(Terminal::with_options(rows, cols, history_lines, extended_keys))),
             last_output: Mutex::new(Instant::now()),
             last_input: Mutex::new(None),
             was_waiting: AtomicBool::new(false),
@@ -446,7 +439,12 @@ impl Tab {
             let responses=terminal.feed_masked(command,bytes,&|lines,wraps,cursor|self.safety.policy.mask_lines(lines,wraps,cursor).is_ok());
             (responses,terminal.take_command_starts(),terminal.take_notices())
         };
-        for command in starts{self.safety.record_recent("command_run",&self.id,json!({"program":command}));}
+        // A command is held as typed: masked whole before it is cut to 128 characters and recorded.
+        for command in starts {
+            let Ok(command) = self.safety.policy.text(&command, true) else { continue };
+            let command: String = command.chars().take(128).collect();
+            self.safety.record_recent("command_run", &self.id, json!({"program": command}));
+        }
         // A program's notification is terminal text: masked as the screen is before the window sees it.
         for (title, body) in notices {
             let mask = |text: &str| if text.is_empty() { String::new() } else { self.safety.policy.text(text, true).unwrap_or_default() };
@@ -642,6 +640,18 @@ impl Engine {
         }
         Ok(())
     }
+    /// Masks a block for reading (agents' `list_blocks`, the palette's block actions). A block still running, or cut
+    /// at its 1 MiB limit, is masked as unfinished: a secret that may go on past its end is held back, not shown in
+    /// part. The planted fault `blocks-raw` masks nothing; `no-truncated-rule` masks a cut block as finished.
+    pub(crate) fn mask_block(&self, tab: &Tab, block: &mut crate::terminal::Block) -> Result<(), CoreError> {
+        if crate::faults::planted("blocks-raw") {
+            return Ok(());
+        }
+        let finished = block.complete
+            || tab.command(&block.command_id).ok().is_some_and(|c| c.state.lock().unwrap().done());
+        let complete = finished && (!block.truncated || crate::faults::planted("no-truncated-rule"));
+        self.0.1.policy.block(block, complete)
+    }
     pub fn snapshot(&self, tab_id: &str) -> Result<TerminalSnapshot, CoreError> {
         let tab = self.tab(tab_id, true)?;
         let whole = crate::faults::mask_whole_scrollback() || self.0.1.policy.spans_lines();
@@ -679,7 +689,6 @@ impl Engine {
         // The grid first, then the PTY: the shell's redraw after SIGWINCH must land on the reflowed grid (and on a
         // prompt line already emptied for it), never be fed before the grid changes size.
         t.terminal.lock().unwrap().resize(rows, cols);
-        t.safe_terminal.lock().unwrap().resize(rows, cols);
         if let Some(p) = &*t.process.lock().unwrap() {
             match p.tx.try_send(Control::Resize(rows, cols)) {
                 // An exited PTY has no reader, but its retained screen must
@@ -741,7 +750,6 @@ impl Engine {
     pub fn scroll(&self, tab_id: &str, delta: i32) -> Result<(), CoreError> {
         let tab = self.tab(tab_id, true)?;
         tab.terminal.lock().unwrap().scroll(delta);
-        tab.safe_terminal.lock().unwrap().scroll(delta);
         tab.notify_window();
         Ok(())
     }
@@ -1187,7 +1195,6 @@ impl Engine {
                     _ => return Err(invalid("clear must be true or false")),
                 };
                 tab.terminal.lock().unwrap().reset(clear);
-                tab.safe_terminal.lock().unwrap().reset(clear);
                 tab.notify_window();
                 Ok(json!({}))
             }
@@ -1198,7 +1205,6 @@ impl Engine {
                     .and_then(|n| i32::try_from(n).ok())
                     .ok_or_else(|| invalid("invalid scroll delta"))?;
                 let offset = tab.terminal.lock().unwrap().scroll(delta);
-                tab.safe_terminal.lock().unwrap().scroll(delta);
                 // The view moved: windows waiting on change notices fetch it, as after Engine::scroll and reset.
                 tab.notify_window();
                 Ok(json!({"display_offset":offset}))
@@ -1626,17 +1632,9 @@ impl Engine {
                     Some(Value::String(id)) => Some(id.as_str()),
                     _ => return Err(invalid("after must be string or null")),
                 };
-                let (mut blocks, evicted) = tab.safe_terminal.lock().unwrap().blocks();
-                {
-                    for block in &mut blocks {
-                        let complete = !block.truncated
-                            && (block.complete
-                                || tab
-                                    .command(&block.command_id)
-                                    .ok()
-                                    .is_some_and(|c| c.state.lock().unwrap().done()));
-                        self.0.1.policy.block(block, complete)?;
-                    }
+                let (mut blocks, evicted) = tab.terminal.lock().unwrap().blocks();
+                for block in &mut blocks {
+                    self.mask_block(&tab, block)?;
                 }
                 let start = if let Some(id) = after {
                     match blocks.iter().position(|b| b.block_id == id) {

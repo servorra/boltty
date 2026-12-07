@@ -15,7 +15,10 @@ fn masked_command_anchors() {
     let input = format!("\x1b]133;A\x07$ \x1b]133;B\x07export KEY={secret};\x1b]133;C\x07\r\nok\x1b]133;D;0\x07");
     terminal.feed_masked("shell", input.as_bytes(), &mask);
     let blocks = terminal.blocks().0;
-    assert!(blocks[0].command.as_deref() == Some(format!("export KEY={};", "*".repeat(40)).as_str()), "command must contain only masked text");
+    // The block holds the command as typed; every read masks it whole.
+    let mut read = blocks[0].clone();
+    policy.block(&mut read, true).unwrap();
+    assert!(read.command.as_deref() == Some(format!("export KEY={};", "*".repeat(40)).as_str()), "command must contain only masked text");
     assert_eq!((blocks[0].prompt_line, blocks[0].command_line, blocks[0].end_line), (Some(0), Some(0), Some(1)));
 
     let mut wrapped = Terminal::new(3, 16);

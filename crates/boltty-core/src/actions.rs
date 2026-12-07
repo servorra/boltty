@@ -146,28 +146,9 @@ impl Engine {
         // Snapshot and release the terminal before locking metadata or calling run.
         let (blocks, _) = tab.terminal.lock().unwrap().blocks();
         // Mask before selection for owners too: a range can start inside a secret.
-        let (mirror, _) = tab.safe_terminal.lock().unwrap().blocks();
         let mut safe_blocks = blocks.clone();
         for block in &mut safe_blocks {
-            // The mirror was masked before terminal retention. Rematching a raw
-            // truncated block could otherwise release a secret prefix at its cut.
-            if let Some(safe) = mirror
-                .iter()
-                .find(|b| b.block_id == block.block_id && b.command_id == block.command_id)
-            {
-                block.output = safe.output.clone();
-                block.command = safe.command.clone();
-            } else {
-                block.output.clear();
-                block.command = None;
-            }
-            let complete = !block.truncated
-                && (block.complete
-                    || tab
-                        .command(&block.command_id)
-                        .ok()
-                        .is_some_and(|c| c.state.lock().unwrap().done()));
-            self.0.1.policy.block(block, complete)?;
+            self.mask_block(&tab, block)?;
         }
         if action == "rerun" {
             validate_run(args)?;
