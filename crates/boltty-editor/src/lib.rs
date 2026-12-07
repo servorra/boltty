@@ -9,6 +9,7 @@
 mod clock;
 mod faults;
 mod find;
+pub mod folds;
 mod language;
 
 use std::{ops::Range, path::Path, time::Duration};
@@ -378,6 +379,11 @@ impl Editor {
     /// Tells the editor how many lines the view shows, for Page Up and Page Down.
     pub fn set_view_lines(&mut self, lines: usize) {
         self.view_lines = lines.max(1);
+    }
+
+    /// Whether a Ctrl+K chord waits for its second key, which the caller takes instead (the pane's fold chords).
+    pub fn take_chord(&mut self) -> bool {
+        std::mem::take(&mut self.chord)
     }
 
     /// The buffer's changes since the last call, oldest first, for a syntax tree to replay.

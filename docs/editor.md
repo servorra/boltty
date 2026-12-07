@@ -32,6 +32,9 @@ These keys work in the editor pane. A key the editor does not take goes on to th
 | `Ctrl+Left` / `Ctrl+Right` | Previous or next word |
 | `Ctrl+Home` / `Ctrl+End` | Start or end of the file |
 | `Ctrl+]` / `Ctrl+[` | Indent or outdent the lines |
+| `Ctrl+Shift+[` / `Ctrl+Shift+]` | Fold or unfold the block at the caret |
+| `Ctrl+K Ctrl+0` / `Ctrl+K Ctrl+J` | Fold or unfold every block |
+| `Ctrl+Shift+.` | Go to symbol: the outline menu |
 | `Shift+Tab` | Outdent |
 | `Alt+Up` / `Alt+Down` | Move the current line, or the selected lines |
 | `Ctrl+Shift+Alt+Up` / `Ctrl+Shift+Alt+Down` | Copy the line up or down |
@@ -57,6 +60,22 @@ Typing replaces the selection. Click places the caret. Shift+click extends. Drag
 | `Shift+Alt+Right` / `Shift+Alt+Left` | Grow or shrink the selection |
 
 Typing, and one undo, applies at every caret.
+
+## Folding and the outline
+
+A block of code (a function, an `impl`, a class, a loop's body) shows a chevron in the gutter on its first line.
+Clicking it, or `Ctrl+Shift+[` on the block, folds it: its first line stays, followed by `⋯` and its closing line,
+and the lines in between are hidden. `Ctrl+Shift+]`, or the chevron again, unfolds it. `Ctrl+K Ctrl+0` folds every
+block and `Ctrl+K Ctrl+J` unfolds them all. The caret steps over folded lines; going to a hidden line (Go to line, find,
+Go to symbol, an edit) opens the folds around it. Copying across a fold copies the hidden lines too. An edit above a
+fold moves it; an edit on its first line opens it. Folds last while the tab is open.
+
+The breadcrumb under the tabs shows the file's path and then the symbols around the caret, such as `impl Beta › fn
+new`. Clicking one, or `Ctrl+Shift+.`, opens the outline menu: every symbol in the file, nested ones indented, each with
+its kind and line. Typing filters it (case ignored), Up and Down choose, Enter goes to the symbol and Escape closes it.
+
+Folding and the outline come from the file's syntax tree: a language without a grammar, and a file over the colours
+limit (8 MiB by default), have neither, and `Ctrl+Shift+.` says `No outline for this file`.
 
 ## Find
 

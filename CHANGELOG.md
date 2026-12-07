@@ -16,6 +16,10 @@
   modifyOtherKeys gets Shift+Enter, Ctrl+Enter, Alt+Enter, Esc and Ctrl+I as keys of their own, so coding agents can
   take Shift+Enter for a new line without tmux. Settings > Terminal, **Extended keys** (`extended_keys`, on); new
   terminals take a change, and an open terminal keeps its keys across a session server update.
+- The editor folds code: a chevron on each block's first line, Ctrl+Shift+[ and ] for the block at the caret,
+  Ctrl+K Ctrl+0 and Ctrl+K Ctrl+J for all, and a folded block shows `⋯` and its closing line. The breadcrumb shows the
+  symbols around the caret, and Ctrl+Shift+. (or a click on one) opens Go to symbol, the file's outline filtered as you
+  type. Both come from the syntax tree.
 
 ## 2.1.0 - 2026-12-06
 

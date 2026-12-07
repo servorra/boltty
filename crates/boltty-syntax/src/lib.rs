@@ -30,6 +30,8 @@ pub const LONG_LINE: usize = 20_000;
 /// The editor bar's words for a file shown plain for its size.
 pub const PLAIN_REASON: &str = "Colours are off for files over 8 MiB";
 
+pub use structure::Symbol;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
     Rust,
@@ -509,6 +511,14 @@ impl Syntax {
         self.tree
             .as_ref()
             .map_or_else(Vec::new, |tree| structure::outline(self.lang, tree, text))
+    }
+
+    /// The symbols for the breadcrumb and Go to symbol: every definition in file order, nested ones after their
+    /// owner, with their kind, keyword, lines and the place of their name.
+    pub fn symbols(&self, text: &str) -> Vec<Symbol> {
+        self.tree
+            .as_ref()
+            .map_or_else(Vec::new, |tree| structure::symbols(self.lang, tree, text))
     }
 
     /// The smallest named node larger than `range` (bytes), for structural selection; None at the top.

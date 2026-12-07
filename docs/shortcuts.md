@@ -200,6 +200,9 @@ These are the editor in `boltty`. The text editor you start with `boltty-cli edi
 | `Ctrl+U` | Undo the last added cursor |
 | `Ctrl+/` | Toggle a line comment |
 | `Ctrl+]`, `Ctrl+[` | Indent or outdent the lines |
+| `Ctrl+Shift+[`, `Ctrl+Shift+]` | Fold or unfold the block at the caret |
+| `Ctrl+K Ctrl+0`, `Ctrl+K Ctrl+J` | Fold or unfold every block |
+| `Ctrl+Shift+.` | Go to symbol (the outline menu) |
 | `Ctrl+Enter` | Insert a line below |
 | Shift+Tab | Outdent |
 | Alt+Up, Alt+Down | Move the line |

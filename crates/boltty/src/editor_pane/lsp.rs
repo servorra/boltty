@@ -1142,6 +1142,7 @@ impl EditorView {
     /// A server's workspace edit: each file's edits in its tab's buffer as one undo step, a file not open opened as a
     /// new tab first. Nothing is written to disk.
     fn apply_file_edits(&mut self, edits: &[FileEdit], cx: &mut Context<Self>) {
+        let faults = self.faults;
         let mut by_file: BTreeMap<PathBuf, Vec<&FileEdit>> = BTreeMap::new();
         for edit in edits {
             by_file.entry(edit.path.clone()).or_default().push(edit);
@@ -1184,7 +1185,7 @@ impl EditorView {
             if index == active {
                 tab.editor.set_selections(&[(cursor, cursor)]);
             }
-            tab.reparse();
+            tab.reparse(faults);
             self.lsp_sync(index);
         }
         self.active = active;
@@ -1216,6 +1217,7 @@ impl EditorView {
     /// (`editor_trim_trailing_spaces`) and a line break added at the end of a file that has none
     /// (`editor_final_newline`), as one undo step.
     pub(super) fn prepare_save(&mut self) {
+        let faults = self.faults;
         let (trim, final_newline) = {
             let hub = self.lsp_hub.borrow();
             (
@@ -1253,7 +1255,7 @@ impl EditorView {
         let length = tab.editor.document().rope().len_chars();
         tab.editor
             .set_selections(&[(cursor.min(length), cursor.min(length))]);
-        tab.reparse();
+        tab.reparse(faults);
         self.lsp_sync(index);
     }
 

@@ -728,6 +728,13 @@ pub const EDITOR_GIT_BAR_WIDTH: f32 = 3.0;
 pub const EDITOR_NUMBERS_WIDTH: f32 = 36.0;
 /// The gutter's fold chevrons.
 pub const EDITOR_FOLD_WIDTH: f32 = 18.0;
+/// The editor's fold chevron, inside its 18 px slot (the mockup's 11 px).
+pub const EDITOR_FOLD_ICON: f32 = 11.0;
+/// The editor's outline menu (Go to symbol): 272 wide with 28 px rows, nested rows indented 28, badges 16 square.
+pub const OUTLINE_MENU_WIDTH: f32 = 272.0;
+pub const OUTLINE_ROW_HEIGHT: f32 = 28.0;
+pub const OUTLINE_INDENT: f32 = 28.0;
+pub const OUTLINE_BADGE: f32 = 16.0;
 /// The code's left inset after the gutter.
 pub const EDITOR_TEXT_INSET: f32 = 4.0;
 /// The code's top inset (mockups/editor.html .code padding-top 6).

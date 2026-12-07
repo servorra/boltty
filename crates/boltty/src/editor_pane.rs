@@ -69,6 +69,11 @@ const FIND_GROUP: crate::controls::Group = crate::controls::Group::vertical("edi
 const FIND_MARKS_LIMIT: usize = 8 * 1024 * 1024;
 /// Lines kept between the cursor and the view's top or bottom edge when the view follows it.
 const SCROLL_MARGIN: usize = 3;
+/// What a folded line shows where its hidden lines are (the mockup's pill).
+const FOLD_PILL: &str = "\u{22ef}";
+/// Above this size a file's fold ranges and symbols are worked out again at most every [`STRUCTURE_THROTTLE`].
+const STRUCTURE_THROTTLE_BYTES: usize = 2 * 1024 * 1024;
+const STRUCTURE_THROTTLE: std::time::Duration = std::time::Duration::from_millis(500);
 /// Lines the view scrolls per wheel notch, as the terminal's history does.
 const WHEEL_LINES: f32 = 3.0;
 /// gpui-ce reports one wheel notch on X11 and Wayland as this many lines.
@@ -106,6 +111,7 @@ pub enum CloseAnswer {
 #[path = "editor_git.rs"]
 mod git;
 mod lsp;
+mod outline;
 #[path = "editor_review.rs"]
 mod review;
 pub use lsp::{LspHub, SharedLsp};
@@ -376,6 +382,12 @@ struct Tab {
     disk: review::DiskState,
     /// HEAD's version of the file and the gutter's git marks against it; None outside a work tree.
     git: Option<git::Head>,
+    /// The fold ranges and which are folded (kept while the tab is open).
+    folding: boltty_editor::folds::Folding,
+    /// The file's symbols for the breadcrumb and Go to symbol.
+    symbols: Vec<boltty_syntax::Symbol>,
+    /// When the ranges and symbols were last worked out, for a large file's throttle.
+    structured: Option<std::time::Instant>,
 }
 
 impl Tab {
@@ -396,18 +408,56 @@ impl Tab {
             disk: review::DiskState::default(),
             lsp: lsp::TabLsp::default(),
             git,
+            folding: Default::default(),
+            symbols: Vec::new(),
+            structured: None,
+        }
+        .structured(true)
+    }
+
+    /// The tab with its fold ranges and symbols worked out from its tree (`now` even for a large file).
+    fn structured(mut self, now: bool) -> Self {
+        self.restructure(now);
+        self
+    }
+
+    /// Works out the fold ranges and symbols again. Above 2 MiB at most every 500 ms, so typing in a large file
+    /// stays quick; `now` does it anyway (a fold key, the outline menu).
+    fn restructure(&mut self, now: bool) {
+        let large = self.editor.document().len_bytes() > STRUCTURE_THROTTLE_BYTES;
+        if !now && large && self.structured.is_some_and(|at| at.elapsed() < STRUCTURE_THROTTLE) {
+            return;
+        }
+        self.structured = Some(std::time::Instant::now());
+        match &self.syntax {
+            Some(syntax) => {
+                let text = self.editor.text();
+                let ranges = syntax.folds(text).into_iter().map(|(first, last)| (first - 1, last - 1)).collect();
+                self.folding.set_ranges(ranges);
+                self.symbols = syntax.symbols(text);
+            }
+            None => {
+                self.folding = Default::default();
+                self.symbols.clear();
+            }
         }
     }
 
-    /// Replays the buffer's changes into the syntax tree.
-    fn reparse(&mut self) {
+    /// Replays the buffer's changes into the syntax tree, and moves the folds with their lines.
+    fn reparse(&mut self, faults: Faults) {
         let edits = self.editor.take_edits();
         if edits.is_empty() {
             return;
         }
+        // The planted `fold-not-moved` leaves folds on their old lines.
+        let moved = !faults.is("fold-not-moved");
+        for edit in &edits {
+            self.folding.edited(edit.start_point.0, edit.old_end_point.0, edit.new_end_point.0, moved);
+        }
         if let Some(syntax) = &mut self.syntax {
             syntax.edit(&edits, self.editor.text());
         }
+        self.restructure(false);
     }
 }
 
@@ -493,6 +543,12 @@ pub struct EditorView {
     /// Go to line (Ctrl+G): the number typed so far, while the box is open.
     goto: Option<String>,
     goto_focus: FocusHandle,
+    /// The outline menu (Go to symbol), while it is open.
+    outline: Option<outline::OutlineMenu>,
+    /// The editor bar's note after Go to symbol found no outline, until the next key.
+    outline_note: Option<String>,
+    /// The next change leaves folds shut (the planted `menu-enter-no-unfold`).
+    no_reveal: bool,
     /// Ctrl+W on an unsaved tab: the tab whose close question shows (Save, Don't save, Cancel).
     asking_close: Option<usize>,
     /// How many tabs the strip drew last, so the record can mark a closed tab's landmark absent.
@@ -541,6 +597,9 @@ impl EditorView {
             replace_focus: cx.focus_handle(),
             goto: None,
             goto_focus: cx.focus_handle(),
+            outline: None,
+            outline_note: None,
+            no_reveal: false,
             asking_close: None,
             tabs_drawn: Shared::new(1),
             review: None,
@@ -771,6 +830,8 @@ pub fn forget_landmarks(record: &ControlRecord, slot: u32, tabs: u32) {
             "editor-notice",
             "editor-find",
             "editor-goto",
+            "editor-folds",
+            "outline-menu",
         ] {
             record.landmark_absent(name, slot);
         }
@@ -857,20 +918,40 @@ impl EditorView {
     /// After a key or an edit: the syntax tree catches up and the view keeps the cursor in sight.
     fn changed(&mut self, cx: &mut Context<Self>) {
         let rows = self.rows();
+        let faults = self.faults;
+        let no_reveal = std::mem::take(&mut self.no_reveal);
         let tab = self.tab_mut();
-        tab.reparse();
+        tab.reparse(faults);
         tab.refresh_git();
+        // A cursor that ended on a hidden line (Go to line, find, Go to symbol, an edit there) opens the folds
+        // holding it; the planted `fold-reveal-missing` leaves them shut.
+        if !faults.is("fold-reveal-missing") && !no_reveal {
+            let rope = tab.editor.document().rope();
+            let heads: Vec<usize> = tab
+                .editor
+                .selections()
+                .iter()
+                .map(|&(_, head)| rope.char_to_line(head.min(rope.len_chars())))
+                .collect();
+            for line in heads {
+                tab.folding.reveal(line);
+            }
+        }
         let rope = tab.editor.document().rope();
+        let count = rope.len_lines();
         let line = rope.char_to_line(tab.editor.primary().min(rope.len_chars()));
         let margin = if rows > 2 * SCROLL_MARGIN + 1 {
             SCROLL_MARGIN
         } else {
             0
         };
-        if line < tab.top + margin {
-            tab.top = line.saturating_sub(margin);
-        } else if rows > 0 && line + margin >= tab.top + rows {
-            tab.top = (line + margin + 1).saturating_sub(rows);
+        // Counted in drawn lines, so folded ones take no room.
+        let folding = &tab.folding;
+        let (line_v, top_v) = (folding.visible_index(line), folding.visible_index(tab.top));
+        if line_v < top_v + margin {
+            tab.top = folding.line_at(line_v.saturating_sub(margin), count);
+        } else if rows > 0 && line_v + margin >= top_v + rows {
+            tab.top = folding.line_at((line_v + margin + 1).saturating_sub(rows), count);
         }
         self.marker_shown |= self.tabs[self.active].editor.dirty();
         // A change makes a preview tab lasting.
@@ -896,8 +977,10 @@ impl EditorView {
 
     fn scroll_by(&mut self, lines: i64, cx: &mut Context<Self>) {
         let tab = self.tab_mut();
-        let last = tab.editor.document().line_count().saturating_sub(1);
-        let top = (tab.top as i64 + lines).clamp(0, last as i64) as usize;
+        let count = tab.editor.document().line_count();
+        let last = tab.folding.visible_index(count.saturating_sub(1));
+        let top_v = (tab.folding.visible_index(tab.top) as i64 + lines).clamp(0, last as i64) as usize;
+        let top = tab.folding.line_at(top_v, count);
         if top != tab.top {
             tab.top = top;
             cx.notify();
@@ -916,6 +999,10 @@ impl EditorView {
         }
         if self.goto.is_some() && self.goto_focus.is_focused(window) {
             self.goto_key(event, window, cx);
+            return;
+        }
+        // The outline menu takes its own keys; nothing it leaves reaches the code.
+        if self.outline.as_ref().is_some_and(|menu| menu.focus.is_focused(window)) {
             return;
         }
         let keystroke = &event.keystroke;
@@ -962,8 +1049,13 @@ impl EditorView {
         self.trace.borrow_mut().key_event();
         self.keys += 1;
         self.notice = None;
+        self.outline_note = None;
         // The language server's keys and its popups' keys come first.
         if self.lsp_key(&chord, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.fold_key(&chord, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1025,13 +1117,108 @@ impl EditorView {
                 let rows = self.rows();
                 let tab = self.tab_mut();
                 tab.editor.set_view_lines(rows);
-                tab.editor.key(&chord)
+                let taken = tab.editor.key(&chord);
+                // Up and Down step over folded lines (the planted `fold-cursor-enters` lands on them).
+                let key = chord.trim_start_matches("shift+");
+                if taken && matches!(key, "up" | "down" | "pageup" | "pagedown") && !self.faults.is("fold-cursor-enters") {
+                    self.skip_folded(matches!(key, "down" | "pagedown"));
+                }
+                taken
             }
         };
         if taken {
             self.changed(cx);
             cx.stop_propagation();
         }
+    }
+
+    /// Moves every cursor that stands on a hidden line to the nearest drawn one, going `down` or up.
+    fn skip_folded(&mut self, down: bool) {
+        let tab = self.tab_mut();
+        let rope = tab.editor.document().rope().clone();
+        let count = rope.len_lines();
+        let moved: Vec<(usize, usize)> = tab
+            .editor
+            .selections()
+            .into_iter()
+            .map(|(anchor, head)| {
+                let line = rope.char_to_line(head.min(rope.len_chars()));
+                if !tab.folding.hidden(line) {
+                    return (anchor, head);
+                }
+                let target = tab.folding.drawn_from(line, down, count);
+                let column = head - rope.line_to_char(line);
+                let length = rope.line(target).len_chars().saturating_sub(usize::from(target + 1 < count));
+                let head = rope.line_to_char(target) + column.min(length);
+                (if anchor == head { head } else { anchor }, head)
+            })
+            .collect();
+        tab.editor.set_selections(&moved);
+    }
+
+    /// The fold keys, Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J, and Go to symbol. True when the key was one of them.
+    fn fold_key(&mut self, chord: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let line = {
+            let tab = self.tab();
+            let rope = tab.editor.document().rope();
+            rope.char_to_line(tab.editor.primary().min(rope.len_chars()))
+        };
+        match chord {
+            "ctrl+0" | "ctrl+j" if self.tab_mut().editor.take_chord() => {
+                let tab = self.tab_mut();
+                tab.restructure(true);
+                if chord == "ctrl+0" {
+                    tab.folding.fold_all();
+                    self.cursor_to_drawn();
+                } else {
+                    tab.folding.unfold_all();
+                }
+            }
+            // A keyboard may report the shifted character without Shift (`{` with Control), or the key with it.
+            "ctrl+shift+[" | "ctrl+shift+{" | "ctrl+{" => {
+                // The planted `fold-key-clash`: the key outdents the line as well.
+                if self.faults.is("fold-key-clash") {
+                    self.tab_mut().editor.key("ctrl+[");
+                    let faults = self.faults;
+                    self.tab_mut().reparse(faults);
+                }
+                let tab = self.tab_mut();
+                tab.restructure(true);
+                if tab.folding.fold(line).is_some() {
+                    self.cursor_to_drawn();
+                }
+            }
+            "ctrl+shift+]" | "ctrl+shift+}" | "ctrl+}" => {
+                let tab = self.tab_mut();
+                tab.restructure(true);
+                tab.folding.unfold(line);
+            }
+            "ctrl+shift+." | "ctrl+shift+>" | "ctrl+>" => self.open_outline(None, window, cx),
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// After folding: a cursor on a hidden line goes up to the folded line that hides it.
+    fn cursor_to_drawn(&mut self) {
+        let tab = self.tab_mut();
+        let rope = tab.editor.document().rope().clone();
+        let count = rope.len_lines();
+        let moved: Vec<(usize, usize)> = tab
+            .editor
+            .selections()
+            .into_iter()
+            .map(|(anchor, head)| {
+                let line = rope.char_to_line(head.min(rope.len_chars()));
+                if !tab.folding.hidden(line) {
+                    return (anchor, head);
+                }
+                let head = rope.line_to_char(tab.folding.drawn_from(line, false, count));
+                (head, head)
+            })
+            .collect();
+        tab.editor.set_selections(&moved);
     }
 
     /// The character index under a point in the window, clamped to the text.
@@ -1042,7 +1229,7 @@ impl EditorView {
         let doc = tab.editor.document();
         let y = f32::from(position.y - bounds.origin.y) - t::EDITOR_CODE_TOP;
         let row = (y / layout.line.max(1.0)).floor().max(0.0) as usize;
-        let line = (tab.top + row).min(doc.line_count().saturating_sub(1));
+        let line = tab.folding.line_at(tab.folding.visible_index(tab.top) + row, doc.line_count());
         let content = line_content(&tab.editor, line);
         let drawn = DrawnLine::new(&content);
         let x = f32::from(position.x - bounds.origin.x) - t::EDITOR_TEXT_INSET;
@@ -1784,36 +1971,6 @@ impl EditorView {
         )
     }
 
-    /// The breadcrumb: the file's path, folder by folder.
-    fn breadcrumb(&self) -> AnyElement {
-        let shown = shown_path(&self.tab().path);
-        let text = shown
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" \u{203a} ");
-        let text = escaped(&text);
-        div()
-            .relative()
-            .flex_none()
-            .flex()
-            .items_center()
-            .h(px(t::EDITOR_BREADCRUMB_HEIGHT))
-            .px(px(t::SPACE_12))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .font_family(crate::controls::interface_font())
-            .text_size(px(t::EDITOR_BREADCRUMB_TEXT))
-            .text_color(paint(self.colors.muted_foreground, 1.0))
-            .child(text.clone())
-            .child(
-                self.kit
-                    .record()
-                    .landmark_with_text("editor-breadcrumb", self.slot, text),
-            )
-            .into_any_element()
-    }
-
     /// The editor bar: line and column, indentation, encoding, line endings and the language; a note at its left.
     fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.tab();
@@ -1844,7 +2001,7 @@ impl EditorView {
             String::new()
         };
         // The language server's newest notice ("Formatting timed out") wins over the file's.
-        let note = self.lsp.bar_note.clone().unwrap_or(note);
+        let note = self.outline_note.clone().or_else(|| self.lsp.bar_note.clone()).unwrap_or(note);
         let items = [
             position.clone(),
             indent.clone(),
@@ -1919,6 +2076,7 @@ impl EditorView {
     fn code(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let find_widget = self.find_widget(window, cx);
         let goto_widget = self.goto_widget(window, cx);
+        let outline_menu = self.outline_menu(window, cx);
         let scale = window.scale_factor();
         let font_size = self.text.size;
         let line = (font_size * self.text.line_height * scale).round().max(1.0) / scale;
@@ -1932,6 +2090,7 @@ impl EditorView {
         let rows = self.rows();
         let focused = self.focus.is_focused(window);
         let colours = self.syntax;
+        let self_colors = self.colors.clone();
         let squiggles = self.squiggles();
         let peek = self.peek_view();
         let error_ink = paint(self.colors.err, 1.0);
@@ -1966,7 +2125,7 @@ impl EditorView {
         let doc = tab.editor.document();
         let rope = doc.rope();
         let count = doc.line_count();
-        let top = tab.top.min(count.saturating_sub(1));
+        let top = tab.folding.drawn_from(tab.top.min(count.saturating_sub(1)), false, count);
         // Draw a line more than fits, so a part-line at the bottom is not blank. Before the first layout, as many as
         // the whole window could hold, so the first frame needs no second one.
         let shown_rows = if rows == 0 {
@@ -1974,7 +2133,20 @@ impl EditorView {
         } else {
             rows + 1
         };
-        let last = (top + shown_rows).min(count);
+        // The lines drawn, hidden ones skipped.
+        let drawn_numbers: Vec<usize> = {
+            let mut numbers = Vec::with_capacity(shown_rows);
+            let mut number = top;
+            while number < count && numbers.len() < shown_rows {
+                numbers.push(number);
+                number = match tab.folding.folded_at(number) {
+                    Some((_, last)) => last + 1,
+                    None => number + 1,
+                };
+            }
+            numbers
+        };
+        let last = drawn_numbers.last().map_or(top, |&n| n + 1).min(count);
         let primary = tab.editor.primary().min(rope.len_chars());
         let primary_line = rope.char_to_line(primary);
         let selections = tab.editor.selections();
@@ -2027,15 +2199,22 @@ impl EditorView {
         let tab = &self.tabs[self.active];
         let doc = tab.editor.document();
         let rope = doc.rope();
-        for (row, number) in (top..last).enumerate() {
-            let content = line_content(&tab.editor, number);
+        for (row, &number) in drawn_numbers.iter().enumerate() {
+            // A folded line: its text, the pill, and its range's last line without its leading blanks.
+            let folded_to = tab.folding.folded_at(number);
+            let own = line_content(&tab.editor, number);
+            let content = match folded_to {
+                Some((_, end)) => format!("{own}{FOLD_PILL}{}", line_content(&tab.editor, end).trim_start()),
+                None => own.clone(),
+            };
             let drawn = if faults.escapes_raw() {
                 DrawnLine::raw(&content)
             } else {
                 DrawnLine::new(&content)
             };
             let line_start = rope.line_to_char(number);
-            let line_len = content.chars().count();
+            // The line's own text: colours and selections stop there, before a folded line's pill.
+            let line_len = own.chars().count();
             let line_byte = rope.line_to_byte(number);
             // Token colours as highlights over the drawn text.
             let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
@@ -2043,7 +2222,7 @@ impl EditorView {
             let mut coloured_columns: Vec<(usize, usize)> = Vec::new();
             for (range, token) in &spans {
                 let from = range.start.max(line_byte);
-                let to = range.end.min(line_byte + content.len());
+                let to = range.end.min(line_byte + own.len());
                 if from >= to {
                     continue;
                 }
@@ -2088,6 +2267,16 @@ impl EditorView {
                     span_record.push(json!([number, at, from, token_name(Token::Plain)]));
                 }
                 at = at.max(to);
+            }
+            if folded_to.is_some() {
+                highlights.push((
+                    drawn.bytes[line_len]..drawn.bytes[line_len + 1],
+                    HighlightStyle {
+                        color: Some(paint(self_colors.muted_foreground, 1.0)),
+                        background_color: Some(paint(self_colors.muted, 1.0)),
+                        ..HighlightStyle::default()
+                    },
+                ));
             }
             highlights.sort_by_key(|(range, _)| range.start);
             let mut text_el = div()
@@ -2230,7 +2419,37 @@ impl EditorView {
                         .justify_end()
                         .child((number + 1).to_string()),
                 )
-                .child(div().flex_none().w(px(t::EDITOR_FOLD_WIDTH)));
+                .child({
+                    // The fold marker: down while open, right while folded; a click folds or unfolds.
+                    let mut slot = div()
+                        .flex_none()
+                        .w(px(t::EDITOR_FOLD_WIDTH))
+                        .h(px(line))
+                        .flex()
+                        .items_center()
+                        .justify_center();
+                    if let Some(folded) = tab.folding.marker(number) {
+                        let icon = if folded { Icon::ChevronRight } else { Icon::ChevronDown };
+                        slot = slot
+                            .cursor(CursorStyle::PointingHand)
+                            .child(
+                                gpui::svg()
+                                    .data(icon.svg())
+                                    .size(px(t::EDITOR_FOLD_ICON))
+                                    .text_color(paint(self_colors.muted_foreground, 1.0)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                    this.tab_mut().folding.toggle(number);
+                                    this.cursor_to_drawn();
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            );
+                    }
+                    slot
+                });
             // A problem's squiggle under its columns: errors in the error colour, the rest in ANSI yellow.
             for &(_, start, end, severity) in squiggles.iter().filter(|s| s.0 == number) {
                 let (from, to) = (
@@ -2315,6 +2534,16 @@ impl EditorView {
         gutter_fields.insert("numbers".into(), json!(t::EDITOR_NUMBERS_WIDTH * scale));
         gutter_fields.insert("fold".into(), json!(t::EDITOR_FOLD_WIDTH * scale));
         record.set_landmark_fields("editor-gutter", slot, gutter_fields);
+        // The folds: every range, the folded ones and the lines drawn, all from 1.
+        let folding = &self.tabs[self.active].folding;
+        let one = |list: Vec<(usize, usize)>| -> Value {
+            list.into_iter().map(|(first, last)| json!([first + 1, last + 1])).collect::<Vec<_>>().into()
+        };
+        let mut fold_fields = serde_json::Map::new();
+        fold_fields.insert("ranges".into(), one(folding.ranges().to_vec()));
+        fold_fields.insert("folded".into(), one(folding.folded()));
+        fold_fields.insert("visible".into(), json!(drawn_numbers.iter().map(|n| n + 1).collect::<Vec<_>>()));
+        record.set_landmark_fields("editor-folds", slot, fold_fields);
         // Marks: one per line holding a find match, at its place in the column.
         let marks_height = text_bounds.map_or(0.0, |b| f32::from(b.size.height));
         let marks_top = text_bounds.map_or(0.0, |b| f32::from(b.origin.y));
@@ -2415,7 +2644,8 @@ impl EditorView {
             .left_0()
             .w(px(gutter_width))
             .children(self.git_bar(top, rows, line))
-            .child(record.landmark("editor-gutter", slot));
+            .child(record.landmark("editor-gutter", slot))
+            .child(record.landmark("editor-folds", slot));
         // A view laid out for the first time draws once more when it knows its size, so the record's positions (and
         // the scrolling, which needs the rows) come from a laid-out frame.
         // The planted fault `blink-redraws-all`: every frame asks for the next, as a blink drawn by redrawing would.
@@ -2443,6 +2673,7 @@ impl EditorView {
             .child(marks)
             .children(find_widget)
             .children(goto_widget)
+            .children(outline_menu)
             .into_any_element()
     }
 }
@@ -2472,7 +2703,7 @@ impl Render for EditorView {
             .or_else(|| self.notice_line(window));
         let review = self.review_rows(window, cx);
         let lsp_notice = self.lsp_notice(window, cx);
-        let crumbs = self.breadcrumb();
+        let crumbs = self.breadcrumb(window, cx);
         let code = self.code(window, cx);
         let problems = self.problems_drawer(window, cx);
         let bar = self.bar(window, cx);
@@ -2621,7 +2852,10 @@ impl EntityInputHandler for EditorView {
         let rope = tab.editor.document().rope();
         let at = rope.utf16_cu_to_char(range_utf16.start.min(rope.len_utf16_cu()));
         let line = rope.char_to_line(at);
-        let row = line.checked_sub(tab.top)?;
+        if tab.folding.hidden(line) {
+            return None;
+        }
+        let row = tab.folding.visible_index(line).checked_sub(tab.folding.visible_index(tab.top))?;
         let content = line_content(&tab.editor, line);
         let column = DrawnLine::new(&content).column(at - rope.line_to_char(line));
         let origin = element_bounds.origin
