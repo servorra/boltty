@@ -629,6 +629,8 @@ pub enum Faults {
     StopDefaultStop,
     /// No server on the host is said as a plain failure.
     MissingSaidGeneric,
+    /// The no-server dialog shows the old commands (a .tar.gz into ~/.local/bin and a user unit).
+    InstallOldCommands,
     /// A remote window reads this computer's disk for Files, Changes and paths.
     LocalReads,
     /// --session leaves the window on the tab it opened with.
@@ -1391,6 +1393,7 @@ impl Faults {
             "disconnect-stops-server" => Self::DisconnectStopsServer,
             "stop-default-stop" => Self::StopDefaultStop,
             "missing-said-generic" => Self::MissingSaidGeneric,
+            "install-old-commands" => Self::InstallOldCommands,
             "local-reads" => Self::LocalReads,
             "session-ignored" => Self::SessionIgnored,
             "newer-talks" => Self::NewerTalks,

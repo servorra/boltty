@@ -16,3 +16,5 @@ use boltty_state::{config, layout_store, platform};
 
 /// The name of this build, as `git describe` gives it (see build.rs).
 pub const BUILD_VERSION: &str = env!("BOLTTY_BUILD_VERSION");
+/// The newest release (`X.Y.Z`) this build is or builds on: the release whose programs can be downloaded for it.
+pub const RELEASE_VERSION: &str = env!("BOLTTY_RELEASE_VERSION");

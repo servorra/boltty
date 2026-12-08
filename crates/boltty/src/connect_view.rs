@@ -12,7 +12,7 @@
 //! link back to it, and Cancel or Close only closes the dialog.
 //!
 //! In the control record the question is screen `ssh-dialog` {title, text, secret_shown}; the other dialogs are
-//! screen `remote-dialog` {title, text}.
+//! screen `remote-dialog` {title, text}, plus `line` when the dialog has one and `commands` in the no-server dialog.
 
 use std::{
     path::PathBuf,
@@ -104,14 +104,45 @@ pub(crate) struct ConnectView {
     _tasks: Vec<Task<()>>,
 }
 
-/// The install commands the no-server dialog shows and copies (mockup "No server there"): the user's own folder,
-/// no root.
-fn install_commands(host: &str) -> String {
-    format!(
-        "# on {host}, as your own user\nmkdir -p ~/.local/bin\ntar -xzf boltty-server-{}-x86_64.tar.gz -C ~/.local/bin\n\
-         loginctl enable-linger   # optional: start it with the machine\nsystemctl --user enable --now boltty-server",
-        boltty_client::BUILD_VERSION
-    )
+/// The install commands the no-server dialog shows and copies (mockup "No server there"): the release's static
+/// archive, unpacked into the user's own folder with no root, as docs/sessions.md "Install it there" does it.
+fn install_commands(host: &str, old: bool) -> String {
+    if old {
+        // The planted fault: the text before the static archive, which named an archive no release ships.
+        return format!(
+            "# on {host}, as your own user\nmkdir -p ~/.local/bin\ntar -xzf boltty-server-{}-x86_64.tar.gz -C \
+             ~/.local/bin\nloginctl enable-linger   # optional: start it with the machine\nsystemctl --user enable \
+             --now boltty-server",
+            boltty_client::BUILD_VERSION
+        );
+    }
+    install_commands_for(host, boltty_client::BUILD_VERSION, boltty_client::RELEASE_VERSION)
+}
+
+/// [`install_commands`] for a window of `version`, whose downloadable programs are those of `release` (the same
+/// number for a release; for a development build, the release it builds on, since it has no archive of its own).
+/// The URLs are written out whole, so the text works pasted into any bash on the host.
+fn install_commands_for(host: &str, version: &str, release: &str) -> String {
+    // The host and version end up in comment lines; a control character in them must not end the comment.
+    let plain = |text: &str| -> String { text.chars().filter(|c| !c.is_control()).collect() };
+    let base = format!("https://github.com/servorra/boltty/releases/download/v{release}");
+    let folder = format!("boltty-server-{release}-x86_64-linux-static");
+    let mut lines = vec![format!("# on {}, in bash, as your own user (needs curl and zstd)", plain(host))];
+    if version != release {
+        lines.push(format!(
+            "# Boltty {} is a development build: these are the programs of {release}, the release it builds on",
+            plain(version)
+        ));
+    }
+    lines.extend([
+        format!("curl -fLO {base}/{folder}.tar.zst"),
+        format!("curl -fLO {base}/SHA256SUMS"),
+        "sha256sum -c --ignore-missing SHA256SUMS".to_string(),
+        format!("tar --zstd -xf {folder}.tar.zst"),
+        "mkdir -p ~/.local/bin".to_string(),
+        format!("install {folder}/boltty-{{server,cli}} ~/.local/bin/"),
+    ]);
+    lines.join("\n")
 }
 
 impl ConnectView {
@@ -670,7 +701,8 @@ impl ConnectView {
                     card = card.child(div().text_color(muted).child(line.clone()));
                 }
                 if missing {
-                    let commands = install_commands(&host);
+                    let commands = install_commands(&host, self.kit.record().faults().is("install-old-commands"));
+                    fields.insert("commands".into(), json!(commands));
                     card = card.child(
                         div()
                             .p(px(t::SPACE_8))
@@ -774,5 +806,37 @@ impl Render for ConnectView {
                 .child(self.kit.record().flush())
                 .into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_commands_follow_the_release_archive() {
+        let url = "https://github.com/servorra/boltty/releases/download/v2.2.1/";
+        let release = install_commands_for("vps", "2.2.1", "2.2.1");
+        assert_eq!(
+            release,
+            format!(
+                "# on vps, in bash, as your own user (needs curl and zstd)\n\
+                 curl -fLO {url}boltty-server-2.2.1-x86_64-linux-static.tar.zst\n\
+                 curl -fLO {url}SHA256SUMS\n\
+                 sha256sum -c --ignore-missing SHA256SUMS\n\
+                 tar --zstd -xf boltty-server-2.2.1-x86_64-linux-static.tar.zst\n\
+                 mkdir -p ~/.local/bin\n\
+                 install boltty-server-2.2.1-x86_64-linux-static/boltty-{{server,cli}} ~/.local/bin/"
+            )
+        );
+        let dev = install_commands_for("vps\nrm -rf ~", "2.2.2-dev.1", "2.2.1");
+        let (head, rest) = dev.split_once('\n').unwrap();
+        assert_eq!(head, "# on vpsrm -rf ~, in bash, as your own user (needs curl and zstd)");
+        let (note, rest) = rest.split_once('\n').unwrap();
+        assert_eq!(
+            note,
+            "# Boltty 2.2.2-dev.1 is a development build: these are the programs of 2.2.1, the release it builds on"
+        );
+        assert_eq!(rest, release.split_once('\n').unwrap().1);
     }
 }

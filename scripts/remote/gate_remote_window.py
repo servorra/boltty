@@ -193,6 +193,15 @@ class Host(Rig):
         keygen(keys / "locked", PASSPHRASE)
         with (keys / "authorized_keys").open("a", encoding="utf-8") as stream:
             stream.write((keys / "locked.pub").read_text())
+        # gate-empty's PATH: the system's programs without any Boltty program, so a Boltty installed on this machine
+        # (in /usr/bin) is neither found nor started there.
+        empty_bin = work / "empty-bin"
+        empty_bin.mkdir()
+        for folder in (Path("/usr/bin"), Path("/bin")):
+            for program in folder.iterdir():
+                link = empty_bin / program.name
+                if not program.name.startswith("boltty") and not link.exists() and not link.is_symlink():
+                    link.symlink_to(program)
         # The remote side as each host wants it, chosen by a variable the client config sends (AcceptEnv).
         forced = work / "forced-hosts.sh"
         forced.write_text(
@@ -203,7 +212,7 @@ class Host(Rig):
             '/bin/sh -c "${SSH_ORIGINAL_COMMAND:-/bin/sh}" ;;\n'
             f"older) exec /usr/bin/env -i {self.remote_assignments('run-older', OLDER_HELLO)} "
             '/bin/sh -c "${SSH_ORIGINAL_COMMAND:-/bin/sh}" ;;\n'
-            f"empty) exec /usr/bin/env -i 'HOME={self.home}' 'XDG_RUNTIME_DIR={self.run}' 'PATH=/usr/bin:/bin' "
+            f"empty) exec /usr/bin/env -i 'HOME={self.home}' 'XDG_RUNTIME_DIR={self.run}' 'PATH={empty_bin}' "
             '/bin/sh -c "${SSH_ORIGINAL_COMMAND:-/bin/sh}" ;;\n'
             "esac\n"
             + (f"tee -a {self.lanes_in} | {work / 'forced.sh'}\n" if record_lanes else f"exec {work / 'forced.sh'}\n"),

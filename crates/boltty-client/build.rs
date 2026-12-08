@@ -17,7 +17,36 @@ fn main() {
             std::fs::read_to_string(root.join("BUILD-VERSION")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
         })
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
-    println!("cargo:rustc-env=BOLTTY_BUILD_VERSION={}", name.trim_start_matches('v'));
+    let name = name.trim_start_matches('v');
+    println!("cargo:rustc-env=BOLTTY_BUILD_VERSION={name}");
+    println!("cargo:rustc-env=BOLTTY_RELEASE_VERSION={}", release(&root, name));
+}
+
+/// Whether `version` is a release's number, `X.Y.Z` in digits.
+fn is_release(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The release a build of `name` is or builds on: `name` itself when it is one, else the newest release tag
+/// reachable from the commit, else (no git) `name` cut at its first `-`.
+fn release(root: &Path, name: &str) -> String {
+    if is_release(name) {
+        return name.to_string();
+    }
+    let tag = from_git_root(root).and_then(|_| {
+        git(root, &["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--exclude", "*-*"])
+    });
+    match tag {
+        Some(tag) if is_release(tag.trim_start_matches('v')) => tag.trim_start_matches('v').to_string(),
+        _ => name.split('-').next().unwrap_or(name).to_string(),
+    }
+}
+
+/// `root` when it is the top of its own git checkout (not a tarball unpacked inside another one).
+fn from_git_root(root: &Path) -> Option<()> {
+    let top = PathBuf::from(git(root, &["rev-parse", "--show-toplevel"])?);
+    (top.canonicalize().ok()? == root).then_some(())
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {

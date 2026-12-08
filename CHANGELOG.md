@@ -11,6 +11,10 @@
 
 - The command line page said your own **Pass copies to the outer terminal** decides over `boltty-cli connect`; the
   host's does. The configuration page left `[` out of the fewer keys after the prefix.
+- A remote window's "There is no boltty-server" dialog showed install commands that could not work: a `.tar.gz` no
+  release ships and a user unit the static archive does not have. It now shows the steps of
+  [Install it there](docs/sessions.md#install-it-there) with the release's own download links; a development build
+  names the release it builds on.
 
 ## 2.2.1 - 2026-12-08
 
