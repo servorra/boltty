@@ -182,8 +182,6 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
 
 The same documentation, with search, is at [boltty.org](https://boltty.org).
 
-Boltty is built on gpui-ce, with forks of Alacritty's terminal engine and parser.
-
 ## Licence
 
 Boltty is licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
