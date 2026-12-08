@@ -23,6 +23,9 @@
 
 ### Fixed
 
+- Moving the focus between two splits of one tab (Ctrl+Alt+arrows) no longer shows the tab under Other, without its
+  branch, for up to a second: each look now reads every pane of a split tab, not only the focused one, and panes in
+  the same folder share one read of the disk.
 - The README said a plain click opens a `path:line` (it is Ctrl+click), counted 25 highlighted languages (26) and
   named the removed window as the user of DejaVu Sans Mono.
 

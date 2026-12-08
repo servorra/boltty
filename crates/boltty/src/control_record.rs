@@ -408,6 +408,7 @@ pub enum Faults {
     SplitTargetStale,
     LaneEndsOnError,
     StatusPerPane,
+    SplitLookFocusOnly,
     ImageChannelsSwapped,
     ImageLimitsOff,
     ImageIdleRedraw,
@@ -1188,6 +1189,7 @@ impl Faults {
             "split-target-stale" => Self::SplitTargetStale,
             "lane-ends-on-error" => Self::LaneEndsOnError,
             "status-per-pane" => Self::StatusPerPane,
+            "split-look-focus-only" => Self::SplitLookFocusOnly,
             "image-channels-swapped" => Self::ImageChannelsSwapped,
             "image-limits-off" => Self::ImageLimitsOff,
             "image-idle-redraw" => Self::ImageIdleRedraw,
@@ -2609,6 +2611,12 @@ impl Faults {
     /// as before the `status` op.
     pub fn status_per_pane(self) -> bool {
         self == Self::StatusPerPane
+    }
+
+    /// The status tick reads the side tabs' look and the tab title of each tab's focused pane only, not of the other
+    /// panes of a split tab: a focus moved between splits shows the tab under Other until the next tick.
+    pub fn split_look_focus_only(self) -> bool {
+        self == Self::SplitLookFocusOnly
     }
 
     /// Images drawn with their red and blue channels swapped.

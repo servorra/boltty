@@ -108,7 +108,7 @@ use agent_picker::AgentTools;
 use command_bar::{Chips, read_chips};
 use drag::{Drag, Places};
 use editors::Editors;
-use side_tabs::{PaneLook, SideTabs, escape, read_pane_look};
+use side_tabs::{DiskLooks, PaneLook, SideTabs, escape, read_pane_look};
 use tools::{Tools, ToolsData, ToolsQuery, read_tools};
 
 /// The main window's name in the control record.
@@ -2288,8 +2288,16 @@ fn read_status(
             client.agent_permission(id).unwrap_or(false)
         }
     };
-    let folders = focuses
+    // The panes a tab's row and title are read from: every tab's focused pane, and every other pane of a split tab, so
+    // that a focus moved between splits finds its pane's project, branch and title in the last look instead of
+    // showing the tab under Other until the next one. The planted `split-look-focus-only` reads focused panes alone.
+    let mut looked: Vec<&String> = focuses.iter().collect();
+    if !crate::control_record::Faults::from_environment().split_look_focus_only() {
+        looked.extend(splits.iter().filter(|id| !focuses.contains(id)));
+    }
+    let folders = looked
         .iter()
+        .copied()
         .filter_map(|id| {
             let folder = match infos.get(id) {
                 Some(info) => folder_name(info["cwd"].as_str()?),
@@ -2299,13 +2307,13 @@ fn read_status(
         })
         .collect();
     let home = boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
-    let side = focuses
+    let mut disk = DiskLooks::new();
+    let side = looked
         .iter()
+        .copied()
         .map(|id| {
-            (
-                id.clone(),
-                read_pane_look(infos.get(id), input_of(id), home.as_deref(), query.local_disk),
-            )
+            let look = read_pane_look(infos.get(id), input_of(id), home.as_deref(), query.local_disk, &mut disk);
+            (id.clone(), look)
         })
         .collect();
     // The work tree each pane is in, for the change counts: a linked worktree's own, not its project's main folder.
@@ -2319,8 +2327,9 @@ fn read_status(
         })
         .collect();
     // Each tab's automatic title: its focused pane's own title (OSC 0 or 2), or else its folder's name.
-    let titles = focuses
+    let titles = looked
         .iter()
+        .copied()
         .filter_map(|id| {
             let info = infos.get(id)?;
             let title = info["title"]

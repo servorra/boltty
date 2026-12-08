@@ -339,35 +339,64 @@ fn fit_text(window: &Window, family: &str, size: f32, text: &str, room: f32) -> 
     "\u{2026}".to_owned()
 }
 
+/// What a pane's folder says on this computer's disk: its branch, its project, the project's branch and whether it is
+/// a linked worktree of that project.
+#[derive(Clone, Default)]
+pub(super) struct DiskLook {
+    branch: Option<String>,
+    project: Option<PathBuf>,
+    project_branch: Option<String>,
+    worktree: bool,
+}
+
+/// The disk reads of one look, by folder: panes in the same folder (the panes of a split tab, mostly) cost one read.
+pub(super) type DiskLooks = HashMap<String, DiskLook>;
+
+/// Reads what folder `cwd` says on the disk.
+fn read_disk_look(cwd: &str) -> DiskLook {
+    let folder = Path::new(cwd);
+    let project = boltty_state::project::project_of(folder);
+    DiskLook {
+        branch: pane_input::git_branch(folder),
+        project_branch: project
+            .as_deref()
+            .and_then(pane_input::git_branch)
+            .map(|branch| escape(&branch)),
+        worktree: project.is_some()
+            && boltty_state::project::worktree_of(folder).is_some_and(|top| Some(&top) != project.as_ref()),
+        project,
+    }
+}
+
 /// The pane's look for the side column, from its `terminal_info` reply (asked once for the chips and the column)
-/// and its `input_state` reply.
+/// and its `input_state` reply. `disk` holds this look's disk reads by folder.
 pub(super) fn read_pane_look(
     info: Option<&Value>,
     input: Option<Value>,
     home: Option<&str>,
     local_disk: bool,
+    disk: &mut DiskLooks,
 ) -> PaneLook {
     let info = info.cloned().unwrap_or_default();
     let cwd = info["cwd"].as_str().unwrap_or_default();
     // A host's folder is not on this computer's disk: no branch, project or worktree is read for it here.
-    let local = |cwd: &str| local_disk && !cwd.is_empty();
-    let branch = local(cwd)
-        .then(|| pane_input::git_branch(Path::new(cwd)))
-        .flatten();
+    let DiskLook {
+        branch,
+        project,
+        project_branch,
+        worktree,
+    } = if local_disk && !cwd.is_empty() {
+        disk.entry(cwd.to_owned())
+            .or_insert_with(|| read_disk_look(cwd))
+            .clone()
+    } else {
+        DiskLook::default()
+    };
     let sub = match &branch {
         Some(branch) => branch.clone(),
         None if cwd.is_empty() => String::new(),
         None => home_short(cwd, home),
     };
-    let project = local(cwd)
-        .then(|| boltty_state::project::project_of(Path::new(cwd)))
-        .flatten();
-    let project_branch = project
-        .as_deref()
-        .and_then(pane_input::git_branch)
-        .map(|branch| escape(&branch));
-    let worktree = project.is_some()
-        && boltty_state::project::worktree_of(Path::new(cwd)).is_some_and(|top| Some(&top) != project.as_ref());
     let program = info["program"].as_str().map(str::to_owned);
     let shell_name = info["exe"]
         .as_str()
