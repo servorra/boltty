@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/badge-release.svg" alt="Release 2.0.0">
+  <img src="docs/media/badge-release.svg" alt="Release 2.2.0">
   <img src="docs/media/badge-platform.svg" alt="Platform: Linux, Arch (Omarchy) first">
   <img src="docs/media/badge-license.svg" alt="Licence: MIT or Apache-2.0">
 </p>
@@ -23,6 +23,7 @@
   <a href="#agents-in-panes">Agents</a> ·
   <a href="#your-secrets-stay-hidden">Secrets</a> ·
   <a href="#every-project-in-view">Projects</a> ·
+  <a href="#sessions-that-survive">Sessions</a> ·
   <a href="#learn-more">Docs</a>
 </p>
 
@@ -48,7 +49,9 @@ scripts/build-programs.sh --release
 ./target/release/boltty
 ```
 
-The window needs a graphical display. `boltty-cli edit FILE[:LINE[:COL]]` also works in a plain terminal.
+The window needs a graphical display. `boltty-cli edit FILE[:LINE[:COL]]` also works in a plain terminal. A machine
+without a desktop needs only `boltty-server` and `boltty-cli`, which
+[also build as static programs](docs/install.md#a-server-on-another-machine).
 
 ## Agents in panes
 
@@ -56,6 +59,10 @@ Start one with **Ctrl+Shift+G**, or switch the input under a pane to **Agent**, 
 (Alt+Enter starts it in a split). An agent that speaks the Agent Client Protocol, directly or through an adapter you
 install, is drawn as **Blocks**: your prompt, each tool it ran, every edit as a diff, and its questions as buttons.
 Any other agent keeps its own screen under a strip that names it. [More](docs/agent-pane.md).
+
+A program that asks for Kitty's keyboard protocol or xterm's modifyOtherKeys gets Shift+Enter, Ctrl+Enter and
+Alt+Enter as keys of their own, so a coding agent can take Shift+Enter for a new line without tmux.
+[More](docs/terminal.md#extended-keys).
 
 A coding agent only sees and types in the panes you open to it. Flip **Agent access** under a pane, or press
 **Ctrl+Shift+A**; an agent you start from Boltty gets its own pane and no other. **Ctrl+Shift+Escape** takes access
@@ -77,8 +84,8 @@ the recording above, `cat .env` printed a token and Boltty shows it as stars. Ma
 Side tabs group your terminals by the **Git repository** they are in and draw each project as a tree: the project,
 its tabs, and the panes of a split. Each row shows its program, its branch, the lines added and removed since the last
 commit, and whether it is working, needs you, finished or failed. A folded project still shows the tabs that need you.
-Draw the lines as a Git graph, quiet, trace or cards, or turn them off. **Ctrl+Alt+P** switches project and
-**Ctrl+Shift+R** renames a tab.
+Draw the lines as a Git graph, quiet, trace or cards, or turn them off. **Ctrl+Alt+P** switches project,
+**Ctrl+Shift+R** renames a tab, and you can drag a tab within its project, or a whole project, to a new place.
 
 <p align="center">
   <img src="docs/media/hero-dark.png" alt="Boltty with side tabs drawing three projects as trees. In the middle a coding agent shows its edit as a diff and asks to apply it, with Accept, Always accept edits and Reject. On the right: git status, cat .env with the token shown as stars, and cargo test passing. A card in the corner says an agent in another project needs you.">
@@ -90,9 +97,11 @@ The tools panel's **Changes** tab lists what differs from the last commit. Open 
 the changed places; Revert puts one back in the buffer, and nothing is written until you save. Boltty reads the
 repository itself and never runs `git` or a program the repository has set up. [More](docs/terminal.md#changes).
 
-Click a `path:line` in any output, or press **Ctrl+Shift+O**, and the file opens next to your terminal. Tree-sitter
-colours 25 languages, and the language servers you install work with it. When an agent proposes edits, F7 steps
-through them, Enter accepts one and Esc rejects it.
+**Ctrl+click** a `path:line` in any output, or press **Ctrl+Shift+O**, and the file opens next to your terminal.
+Tree-sitter colours 26 languages, folds code, shows the symbols around the caret in a breadcrumb and lists them in
+**Go to symbol** (Ctrl+Shift+.). The language servers you install work with it. When an agent proposes edits, F7
+steps through them, Enter accepts one and Esc rejects it. **Ctrl+Shift+W** puts the editor out of the way with its
+unsaved edits kept. [More](docs/editor.md).
 
 ## Commands as blocks, long prompts in a box
 
@@ -106,14 +115,26 @@ pane. [More](docs/terminal.md#compose-box).
   <img src="docs/media/palette.png" width="49%" alt="The command palette: typing split offers Split right, Split down, and running split in the focused pane">
 </p>
 
+## Sessions that survive
+
+A background server owns your shells, so closing the window leaves them running. `boltty-cli attach NAME` shows a
+session in any terminal, as `tmux attach` does, and `boltty-cli connect HOST` reaches the server on another machine
+over your own `ssh`. After a reboot your tabs and splits come back in their folders, each with its last 2,000 lines
+of output, masked. Running programs end with the machine: only those you listed, and agents with a resume command,
+are started again. `boltty-cli update-server` moves the running server to a newly installed version and keeps your
+shells. [More](docs/terminal.md#sessions).
+
+The server is far lighter on busy panes since 2.2: it reads each pane's output once and sends screens to the window as
+compact rows. Under the same heavy redraw load it went from about 180% of a core to between 28% and 42%.
+
 ## Your own models, when you want them
 
 **Ask** (Ctrl+Shift+K) turns a sentence into a command and puts it in your input; nothing runs until you press Enter.
 The **help panel** (Ctrl+Shift+H) explains why a command failed and offers a fix to put in the input or copy. It
-never runs anything. Both use a model you set up: one on your own machine through LM Studio, Ollama or another
-OpenAI-compatible server, or a cloud provider with its key in your system keyring. Secrets are masked before
-anything is sent. One switch in Settings turns AI features off: then Boltty is a plain terminal, agents are refused
-and every agent control is gone. [More](docs/ai-features.md).
+never runs anything. Both use a model you set up in **Settings > Accounts & models**: one on your own machine
+through LM Studio, Ollama or another OpenAI-compatible server, or a cloud provider, with its key or sign-in kept in
+your system keyring. Secrets are masked before anything is sent. One switch in Settings turns AI features off: then
+Boltty is a plain terminal, agents are refused and every agent control is gone. [More](docs/ai-features.md).
 
 ## 18 themes, and your own
 
@@ -135,8 +156,9 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
 - **Tabs and splits.** Ctrl+Shift+T opens a tab; Ctrl+Shift+D and Ctrl+Shift+E split right and down;
   Ctrl+Alt+arrows move between splits.
 - **A git worktree per tab,** with the command it runs shown before it runs.
-- **Sessions that survive.** A background server keeps your shells running when you close the window. Closing a pane
-  that would end a running command or agent asks first.
+- **Copy mode.** Ctrl+Shift+X (in `boltty-cli attach`, the prefix, then `[`) moves through a pane's history with vi
+  or emacs keys, to search, select and copy. [More](docs/terminal.md#copy-mode).
+- **No surprises on close.** Closing a pane that would end a running command or agent asks first.
 - **A command palette** (Ctrl+Shift+P) and **find** (Ctrl+Shift+F) through everything still on screen and in
   scrollback.
 - **Images.** Programs can draw pictures with the Kitty graphics protocol or iTerm2's inline images.
@@ -146,6 +168,10 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
 ## Learn more
 
 [Getting started](docs/getting-started.md) ·
+[Install](docs/install.md) ·
+[The terminal](docs/terminal.md) ·
+[The editor](docs/editor.md) ·
+[Command line](docs/cli.md) ·
 [Keyboard shortcuts](docs/shortcuts.md) ·
 [Settings](docs/settings.md) ·
 [Configuration](docs/config.md) ·
@@ -165,7 +191,7 @@ Dependencies keep their own licences, including MPL-2.0 for spellbook.
 The Boltty icon (`assets/icons`, `assets/brand`) is under the same licence.
 The bundled fonts (Geist, Geist Mono, JetBrains Mono, Inter, and six coding fonts: Fira Code, Cascadia Code,
 Monaspace Neon, Maple Mono, IBM Plex Mono and Iosevka) are under the SIL Open Font License 1.1, DejaVu Sans Mono
-(used by the classic window) under the Bitstream Vera licence, and the bundled Nerd Fonts symbols keep their own
+(the test font in `assets/fonts`) under the Bitstream Vera licence, and the bundled Nerd Fonts symbols keep their own
 licences.
 See [NOTICE](NOTICE) for attributions.
 

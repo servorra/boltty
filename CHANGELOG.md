@@ -8,6 +8,17 @@
   commit), rules for contributions made with AI tools, and the licence of contributions; a pull request template
   asks for the same. The README's licence section says contributions are dual licensed under MIT and Apache-2.0.
 
+### Changed
+
+- The README covers what 2.1 and 2.2 brought: sessions (attach, connect, restore after a reboot, update-server), copy
+  mode, extended keys, code folding with the breadcrumb and Go to symbol, hiding the editor, dragging tabs and projects,
+  Accounts & models, static server builds and the lighter session server. Its release badge says 2.2.0.
+
+### Fixed
+
+- The README said a plain click opens a `path:line` (it is Ctrl+click), counted 25 highlighted languages (26) and
+  named the removed window as the user of DejaVu Sans Mono.
+
 ## 2.2.0 - 2026-12-07
 
 ### Added
