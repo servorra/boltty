@@ -15,6 +15,7 @@
 - The README covers what 2.1 and 2.2 brought: sessions (attach, connect, restore after a reboot, update-server), copy
   mode, extended keys, code folding with the breadcrumb and Go to symbol, hiding the editor, dragging tabs and projects,
   Accounts & models, static server builds and the lighter session server. Its release badge says 2.2.0.
+- The README links to the documentation at https://boltty.org.
 
 ### Fixed
 

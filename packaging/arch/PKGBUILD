@@ -1,7 +1,7 @@
 # Maintainer: Marc Mironescu
 pkgbase=boltty
 pkgname=('boltty' 'boltty-cli' 'boltty-server')
-pkgver=2.2.1dev.3
+pkgver=2.2.1dev.4
 pkgrel=1
 pkgdesc='GPU-rendered terminal for coding agents'
 arch=('x86_64')
