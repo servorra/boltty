@@ -127,6 +127,10 @@ shells. [More](docs/terminal.md#sessions).
 The server is far lighter on busy panes since 2.2: it reads each pane's output once and sends screens to the window as
 compact rows. Under the same heavy redraw load it went from about 180% of a core to between 28% and 42%.
 
+<p align="center">
+  <img src="docs/media/settings-sessions.png" width="80%" alt="Settings, Sessions page: what a session name may be, what session lists show, which client sets a pane's size, the most terminals, what a detached window does, and what commands typed in a pane may do">
+</p>
+
 ## Your own models, when you want them
 
 **Ask** (Ctrl+Shift+K) turns a sentence into a command and puts it in your input; nothing runs until you press Enter.
@@ -135,6 +139,10 @@ never runs anything. Both use a model you set up in **Settings > Accounts & mode
 through LM Studio, Ollama or another OpenAI-compatible server, or a cloud provider, with its key or sign-in kept in
 your system keyring. Secrets are masked before anything is sent. One switch in Settings turns AI features off: then
 Boltty is a plain terminal, agents are refused and every agent control is gone. [More](docs/ai-features.md).
+
+<p align="center">
+  <img src="docs/media/settings-accounts.png" width="80%" alt="Settings, Accounts & models page: a row for each cloud provider and one for local endpoints, none set up yet, each with a button to set it up, and a line saying that opening the page sends nothing">
+</p>
 
 ## 18 themes, and your own
 
@@ -145,10 +153,6 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
 
 <p align="center">
   <img src="docs/media/themes.png" alt="Eight themes side by side: Stone, Stone light, Paper light, Graphite, Catppuccin Mocha, Catppuccin Latte, AI Bedazzled and Unicorn Vomit">
-</p>
-
-<p align="center">
-  <img src="docs/media/settings.png" width="80%" alt="Settings, Appearance page: Follow the system on, and the dark and light themes as preview cards with Graphite chosen in both">
 </p>
 
 ## Everything else
