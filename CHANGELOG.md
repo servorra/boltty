@@ -10,6 +10,8 @@
 
 ### Changed
 
+- The README's turning bolt has line-drawn edges around moving hex digits, is a quarter taller and sits on a card
+  of its own: light blue-grey in the light theme, dark in the dark one.
 - The README covers what 2.1 and 2.2 brought: sessions (attach, connect, restore after a reboot, update-server), copy
   mode, extended keys, code folding with the breadcrumb and Go to symbol, hiding the editor, dragging tabs and projects,
   Accounts & models, static server builds and the lighter session server. Its release badge says 2.2.0.
