@@ -1106,7 +1106,6 @@ WINDOW_CONFIG = """<?xml version="1.0"?>
   <tools_panel>off</tools_panel>
   <cursor_blink>off</cursor_blink>
   <animations>false</animations>
-  <startup_animation>false</startup_animation>
   <post_ai>false</post_ai>
 </boltty>
 """
