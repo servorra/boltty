@@ -18,7 +18,7 @@
 - The README links to the documentation at https://boltty.org.
 - NOTICE credits gpui-ce, the library the window is built on.
 - The README no longer names the libraries Boltty is built on above its licence section; NOTICE credits them.
-- The README's screenshots are retaken from the 2.2 window; pictures of Settings > Sessions and Settings >
+- The README's demo and screenshots are retaken from the 2.2 window; pictures of Settings > Sessions and Settings >
   Accounts & models replace the one of Settings > Appearance.
 
 ### Fixed
