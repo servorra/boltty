@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.2.1~dev.10
+Version:        2.2.1
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -62,8 +62,10 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
-* Tue Dec 08 2026 Marc Mironescu <marcm@servorra.com> - 2.2.1~dev.10-1
-- Development build.
+* Tue Dec 08 2026 Marc Mironescu <marcm@servorra.com> - 2.2.1-1
+- Moving between splits no longer shows the tab under Other for a moment.
+- NOTICE credits gpui-ce.
+- CONTRIBUTING.md with the rules for pull requests.
 
 * Mon Dec 07 2026 Marc Mironescu <marcm@servorra.com> - 2.2.0-1
 - The session server reads each pane's output once and sends compact rows, using far less CPU.

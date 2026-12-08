@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.1 - Unreleased
+## 2.2.1 - 2026-12-08
 
 ### Added
 
@@ -14,7 +14,7 @@
   of its own: light blue-grey in the light theme, dark in the dark one.
 - The README covers what 2.1 and 2.2 brought: sessions (attach, connect, restore after a reboot, update-server), copy
   mode, extended keys, code folding with the breadcrumb and Go to symbol, hiding the editor, dragging tabs and projects,
-  Accounts & models, static server builds and the lighter session server. Its release badge says 2.2.0.
+  Accounts & models, static server builds and the lighter session server. Its release badge says the latest release.
 - The README links to the documentation at https://boltty.org.
 - NOTICE credits gpui-ce, the library the window is built on.
 - The README no longer names the libraries Boltty is built on above its licence section; NOTICE credits them.

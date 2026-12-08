@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/badge-release.svg" alt="Release 2.2.0">
+  <img src="docs/media/badge-release.svg" alt="Release 2.2.1">
   <img src="docs/media/badge-platform.svg" alt="Platform: Linux, Arch (Omarchy) first">
   <img src="docs/media/badge-license.svg" alt="Licence: MIT or Apache-2.0">
 </p>
