@@ -65,7 +65,7 @@ The server listens on `$XDG_RUNTIME_DIR/boltty/server.sock`. If `XDG_RUNTIME_DIR
 After an upgrade, a server that is still running is the old program until you update or restart it. The status line says so. `boltty-cli update-server`, or **Update the session server** in the palette, moves it to the new build and keeps its shells. `boltty-cli server restart` or **Restart session server** starts a new one and closes the shells. See [Install](install.md#upgrade).
 
 A session can be shown in any terminal with `boltty-cli attach NAME`, and a server on another machine in a window with
-`boltty-cli connect HOST` (see [the terminal](terminal.md#sessions)).
+`boltty-cli connect HOST` (see [Sessions and remote machines](sessions.md)).
 
 `boltty-cli server status` prints the running server's version, pid and pane count, or `No session server is running.` When that server is the unit's main process, it adds `Run by boltty-server.service.`
 
@@ -123,6 +123,6 @@ the command or its output.
 
 ## Next
 
-[Install](install.md) · [Keyboard shortcuts](shortcuts.md) · [Settings](settings.md) · [Configuration](config.md) · [The command line](cli.md) · [Troubleshooting](troubleshooting.md) · [AI features](ai-features.md) · [Themes](themes.md)
+[Install](install.md) · [Sessions and remote machines](sessions.md) · [Keyboard shortcuts](shortcuts.md) · [Settings](settings.md) · [Configuration](config.md) · [The command line](cli.md) · [Troubleshooting](troubleshooting.md) · [AI features](ai-features.md) · [Themes](themes.md)
 
 <!-- sources: crates/boltty/src/main.rs, crates/boltty/src/main_window/first_start.rs, crates/boltty-cli/src/logo.rs, crates/boltty-cli/src/main.rs, crates/boltty-server/src/lib.rs, crates/boltty-core/src/shell.rs, crates/boltty-core/src/engine.rs, crates/boltty/src/settings/pages/general.rs, crates/boltty/src/settings/pages/appearance.rs, crates/boltty-state/src/config.rs, crates/boltty-state/src/omarchy.rs, crates/boltty/src/omarchy_follow.rs, crates/boltty-state/src/themes.rs, crates/boltty-state/src/keys.rs, crates/boltty/src/main_window/app_menu.rs, crates/boltty/src/main_window/settings_window.rs, crates/boltty/src/main_window/command_bar.rs, crates/boltty/src/main_window/agent_picker.rs, crates/boltty/src/main_window/ask.rs, crates/boltty-client/src/window_tools.rs, crates/boltty/src/main_window/close_question.rs, crates/boltty-state/src/platform.rs, crates/boltty-core/src/platform/linux.rs, crates/boltty-client/src/session.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-client/src/lifecycle.rs, packaging/linux/boltty-server.service, crates/boltty/src/tokens.rs -->

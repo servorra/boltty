@@ -367,7 +367,8 @@ and "Close without asking" (`close_without_asking`, the list above), each with R
 
 The session server holds every shell and agent; windows are its clients, so closing a window keeps them running. A
 server keeps running the program it was started from, also after an upgrade, until you update it (which keeps its
-shells, see `update-server` below) or restart it (which ends them).
+shells, see `update-server` below) or restart it (which ends them). For a first tour of sessions and of servers on
+other machines, see [Sessions and remote machines](sessions.md).
 
 A window starts a server when nothing is listening: the user unit if it is enabled and the socket is the default one,
 else `boltty-server --server --socket PATH` in a session of its own. The default socket is

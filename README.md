@@ -122,7 +122,7 @@ session in any terminal, as `tmux attach` does, and `boltty-cli connect HOST` re
 over your own `ssh`. After a reboot your tabs and splits come back in their folders, each with its last 2,000 lines
 of output, masked. Running programs end with the machine: only those you listed, and agents with a resume command,
 are started again. `boltty-cli update-server` moves the running server to a newly installed version and keeps your
-shells. [More](docs/terminal.md#sessions).
+shells. [Sessions and remote machines](docs/sessions.md).
 
 The server is far lighter on busy panes since 2.2: it reads each pane's output once and sends screens to the window as
 compact rows. Under the same heavy redraw load it went from about 180% of a core to between 28% and 42%.
@@ -174,6 +174,7 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
 [Getting started](docs/getting-started.md) ·
 [Install](docs/install.md) ·
 [The terminal](docs/terminal.md) ·
+[Sessions and remote machines](docs/sessions.md) ·
 [The editor](docs/editor.md) ·
 [Command line](docs/cli.md) ·
 [Keyboard shortcuts](docs/shortcuts.md) ·

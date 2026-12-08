@@ -1,0 +1,224 @@
+# Sessions and remote machines
+
+Your shells do not live in the Boltty window. A session server holds them, so you can close the window and come back,
+reach a shell from any other terminal, as with tmux, and keep the work running on another machine that you connect to
+over `ssh`.
+
+## The session server
+
+Boltty is three programs:
+
+| Program | What it is |
+| --- | --- |
+| `boltty-server` | The session server. It owns your shells and agents |
+| `boltty` | The window, one of the server's clients |
+| `boltty-cli` | The commands, for any terminal |
+
+You do not have to start the server: a window starts one when none is running. Closing the window leaves the server and
+everything in it running, and the next window shows it again. When you close the last pane yourself, the server exits.
+
+```sh
+boltty-cli server status     # version, pid and number of panes
+boltty-cli server stop       # ends the server, and every shell with it
+boltty-cli server restart    # stops it and starts a new one
+```
+
+`stop` and `restart` end your shells without asking, and are refused from inside a Boltty pane. The window's command
+palette has both too, and asks first. See [the session server](terminal.md#the-session-server).
+
+### Start it with your login
+
+The `boltty-server` package installs a systemd user unit, switched off. To have the server start when you log in:
+
+```sh
+systemctl --user enable --now boltty-server
+```
+
+On a machine where it should start at boot, before anyone logs in, also run `loginctl enable-linger`. Panes of a server
+run by the unit get the user manager's environment, not your login shell's. See
+[running the server as a systemd unit](terminal.md#running-the-server-as-a-systemd-unit).
+
+## Sessions, as in tmux
+
+A session is a tab with a name. Rename a tab in the window (`Ctrl+Shift+R`) and it is one, or make one from any
+terminal:
+
+```sh
+boltty-cli new -s work       # a new session, shown in this terminal
+boltty-cli ls                # the sessions
+boltty-cli attach work       # show it again, here or in an ssh login
+```
+
+Press `Ctrl+Space`, then `d`, to detach. The shell keeps running.
+
+Inside a Boltty pane, `new -s` and `attach` switch that window to the session instead, and commands that reach
+into other sessions are refused: run those from another terminal ([why](terminal.md#sessions)).
+
+### If you know tmux
+
+| tmux | Boltty |
+| --- | --- |
+| `tmux new -s work` | `boltty-cli new -s work` |
+| `tmux new -d -s work` | `boltty-cli new -d -s work` |
+| `tmux ls` | `boltty-cli ls` |
+| `tmux attach -t work` | `boltty-cli attach work` |
+| `tmux attach -d -t work` | `boltty-cli attach work -d` |
+| `tmux has-session -t work` | `boltty-cli has work` |
+| `tmux rename-session -t work api` | `boltty-cli rename work api` |
+| `tmux detach-client -s work` | `boltty-cli detach work` |
+| `tmux kill-session -t work` | `boltty-cli kill work` |
+| `tmux kill-server` | `boltty-cli server stop` |
+| `tmux send-keys -t work 'make' Enter` | `boltty-cli send work --text 'make' --keys Enter` |
+| `tmux capture-pane -p -t work` | `boltty-cli capture work` |
+| `tmux capture-pane -p -S -100 -t work` | `boltty-cli capture work --history 100` |
+
+For scripts there is also `boltty-cli wait`: `wait work --exit` waits until the pane's command ends and prints its exit
+code, and `wait work --input` waits until the program waits for input. Every command and its options are in
+[session commands](cli.md#session-commands).
+
+Where it differs from tmux:
+
+- A session is one tab, and its panes are that tab's splits. There is no level of windows inside a session.
+- An attached terminal shows one pane at a time, with a status line. It makes no splits or tabs: do that in a Boltty
+  window, or start another session with `boltty-cli new`.
+- What a session prints is masked before an attached terminal or `capture` shows it, as in the window (see
+  [secrets](secrets.md)).
+
+### In the window
+
+Every window keeps its own current tab, so two windows can look at different sessions of one server. When both show the
+same pane, it takes the size of the one that typed in it last. A side tab's menu has **Copy attach command** and
+**Detach other clients**. See [sessions](terminal.md#sessions), also for what a command typed inside a Boltty pane may
+do.
+
+### Keys in an attached terminal
+
+Everything you type goes to the program, except the prefix, `Ctrl+Space`:
+
+| After the prefix | What it does |
+| --- | --- |
+| `d` | Detach |
+| `s` | Pick a session or a pane |
+| `[` | Copy mode |
+| `o`, the arrows | The session's other panes |
+| `?` | Show these keys |
+| `Ctrl+Space` again | Send `Ctrl+Space` to the program |
+
+The prefix is a setting (`attach_prefix`), so it can be tmux's `Ctrl+B`. See
+[attaching from another terminal](terminal.md#attaching-from-another-terminal).
+
+### Copy mode
+
+Copy mode moves a cursor over a pane's history with the keyboard, to search, select and copy. Open it with
+`Ctrl+Shift+X` in the window, or with the prefix and `[` in an attached terminal. The keys are vi's (`v` selects, `y`
+copies, `q` leaves), or emacs's with `copy_keys`. All of them are in [copy mode](terminal.md#copy-mode).
+
+### Extended keys
+
+A program in the window's panes can ask to tell `Shift+Enter` from `Enter`, or `Ctrl+I` from `Tab`, which coding agents
+use for a new line in their prompt. In an attached terminal, keys arrive as that terminal sends them. See
+[extended keys](terminal.md#extended-keys).
+
+## Updates keep your shells
+
+Installing a new Boltty does not touch a running server. Move it to the new build with:
+
+```sh
+boltty-cli update-server
+```
+
+Your shells, the programs in them, their screens and their history stay, and open windows reconnect by themselves. The
+palette's **Update the session server** does the same. The update is refused, and changes nothing, while a coding agent
+runs in Blocks view: update between its turns. `boltty-cli server restart` is the other way, and it ends every shell.
+See [update-server](cli.md#update-server).
+
+## After a reboot
+
+No program survives a reboot, a crash or a stopped server. With **Restore layout** on, which it is by default, the
+server brings back what it can when it starts again:
+
+| Comes back | Does not |
+| --- | --- |
+| Every tab and split, with its name, in its folder, with a new shell | The processes that ran in them |
+| Each pane's last 2,000 lines of output, with known secrets masked | A full-screen program's screen |
+| Programs on your **Programs to start again** list | Any command that is not on the list |
+| Agents that have a **Resume command** | Agents without one: their pane comes back as a shell |
+
+Listed programs and agents start when you first connect, so nothing runs unseen. A secret that Boltty does not
+recognise is saved as it was printed. The settings are in Settings > Sessions, and the details in
+[restore after a restart](terminal.md#restore-after-a-restart).
+
+## A server on another machine
+
+Run the server on a VPS or a build machine, and your shells and agents stay there while your own computer sleeps or
+moves. Boltty reaches it over your own `ssh`: your keys, your `~/.ssh/config` and your jump hosts work as they always
+do. The server listens on a socket in your own folder, not on the network: whatever reaches it from outside comes
+through ssh.
+
+### Install it there
+
+The host needs `boltty-server` and `boltty-cli`, not the window. On any x86_64 Linux, without root, download
+`boltty-server-VERSION-x86_64-linux-static.tar.zst` and `SHA256SUMS` from the
+[latest release](https://github.com/servorra/boltty/releases/latest) to the host, then (the host needs `zstd`):
+
+```sh
+version=VERSION    # the number in the file's name
+sha256sum -c --ignore-missing SHA256SUMS
+tar --zstd -xf boltty-server-$version-x86_64-linux-static.tar.zst
+mkdir -p ~/.local/bin
+install boltty-server-$version-x86_64-linux-static/boltty-{server,cli} ~/.local/bin/
+```
+
+Boltty looks for the server in `~/.local/bin` and on `PATH`. To update the host later, run the same steps with the new
+release, then `~/.local/bin/boltty-cli update-server` there.
+
+On an Arch host you can install the release's two packages instead, which include the systemd unit:
+
+```sh
+sudo pacman -U boltty-cli-VERSION-1-x86_64.pkg.tar.zst boltty-server-VERSION-1-x86_64.pkg.tar.zst
+```
+
+To build the programs yourself, see [a server on another machine](install.md#a-server-on-another-machine).
+
+### Open a window for it
+
+Choose **Connect to host…** in the command palette or the Boltty menu, or run:
+
+```sh
+boltty --connect HOST
+```
+
+HOST is whatever you would give to `ssh`. A new window opens for it, and ssh's questions (a password, a passphrase, a
+new host key) appear in Boltty's own dialogs. You do not start anything on the host: the connection starts the server
+there if none is running.
+
+The window's tabs, shells, history and agents are the host's. Its fonts, themes, settings and clipboard are yours.
+What would read your own computer's disk is off in such a window: Files and Changes, the editor, opening `path:line`
+and worktrees. Ask and the help panel are off there too, for now. See
+[a window for another machine](terminal.md#a-window-for-another-machine).
+
+### Or stay in the terminal
+
+Log in with `ssh` and use the session commands on the host, as you would tmux:
+
+```sh
+boltty-cli new -s work       # start; Ctrl+Space then d detaches
+boltty-cli attach work       # come back later
+```
+
+With the static install, write `~/.local/bin/boltty-cli` if that folder is not on your `PATH`.
+
+From your own computer, `boltty-cli connect HOST SESSION` shows a session of the host: in a window where there is a
+display, and in this terminal where there is none. See [connect](cli.md#connect).
+
+### When the link drops
+
+Nothing on the host stops. A window says so, keeps the panes readable but dimmed, and tries again by itself; what you
+type meanwhile is not sent. A terminal attached with `connect` ends with `[lost the connection to HOST]`, and the same
+command attaches again. Closing a remote window only disconnects. **Stop server on HOST…** is the one that ends the
+shells there, and it asks first.
+
+As with tmux, a host that is set to end your processes when you log out (systemd's `KillUserProcesses=yes`) ends the
+server too, unless it runs as the unit with lingering on.
+
+<!-- sources: crates/boltty-cli/src/attach.rs, crates/boltty-cli/src/attach/keys.rs, crates/boltty-cli/src/connect.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-client/src/remote.rs, docs/terminal.md, docs/cli.md, docs/config.md -->

@@ -82,7 +82,7 @@ config decides the user, the port, the keys and the jumps. Boltty never answers 
 - **Without a display and with SESSION**, it attaches that session in this terminal, as `attach` does on the host, over
   one ssh connection. ssh signs in first and asks its questions as usual, and only then does the client take over the
   terminal. The status line shows HOST. The keys and the prefix are this computer's settings, and whether copies pass to
-  your terminal is this computer's **Pass copies to the outer terminal**. If the connection drops, the client puts your
+  your terminal is HOST's **Pass copies to the outer terminal**. If the connection drops, the client puts your
   terminal back and ends with `[lost the connection to HOST]`. The shells on HOST keep running, and `connect` attaches
   again. A server older than 2.1.0 is refused before anything is drawn.
 

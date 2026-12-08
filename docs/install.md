@@ -88,7 +88,8 @@ Keep the three binaries side by side. When the window starts a server of its own
 A VPS or any other Linux machine needs only `boltty-server` and `boltty-cli`, not the window. `boltty-cli connect HOST`
 and `boltty --connect HOST` reach the server there over your own `ssh`, and they look for `boltty-server` in
 `~/.local/bin` or on `PATH` on that machine, where it starts a server if none runs. See
-[a window for another machine](terminal.md#a-window-for-another-machine).
+[a window for another machine](terminal.md#a-window-for-another-machine). To install the release's ready-made
+programs there instead of building them, see [Sessions and remote machines](sessions.md#install-it-there).
 
 Those two programs also build as static programs for x86_64 Linux (musl), with no shared library needed, so one build runs
 on any distribution:

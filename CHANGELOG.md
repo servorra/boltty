@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.2 - Unreleased
+
+### Added
+
+- A documentation page, [Sessions and remote machines](docs/sessions.md): the session server, sessions used like
+  tmux, updates and restore, and running the server on another machine.
+
+### Fixed
+
+- The command line page said your own **Pass copies to the outer terminal** decides over `boltty-cli connect`; the
+  host's does. The configuration page left `[` out of the fewer keys after the prefix.
+
 ## 2.2.1 - 2026-12-08
 
 ### Added
