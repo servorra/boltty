@@ -16,6 +16,7 @@
   mode, extended keys, code folding with the breadcrumb and Go to symbol, hiding the editor, dragging tabs and projects,
   Accounts & models, static server builds and the lighter session server. Its release badge says 2.2.0.
 - The README links to the documentation at https://boltty.org.
+- NOTICE credits gpui-ce, the library the window is built on.
 - The README no longer names the libraries Boltty is built on above its licence section; NOTICE credits them.
 
 ### Fixed
