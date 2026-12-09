@@ -484,6 +484,13 @@ impl Engine {
                 }
                 // The window's local endpoints: the server needs only their models, which come in ai_models.
                 "ai_endpoints" => {}
+                // The prompt levels, tool, compaction, retry and conversation settings: taken, and read by the
+                // parts that use them.
+                "ai_default_prompt" | "ai_system_prompt" | "ai_system_prompt_mode" | "ai_ask_prompt"
+                | "ai_ask_prompt_mode" | "ai_panel_prompt" | "ai_panel_prompt_mode" | "ai_provider_prompts"
+                | "ai_auto_compact" | "ai_tool_turns" | "ai_compact_at" | "ai_compact_keep_tokens"
+                | "ai_compact_idle_minutes" | "ai_compact_idle_share" | "ai_retry_max" | "ai_conversation_days"
+                | "ai_conversation_mib" => {}
                 "ai_send_shell_folder" => {
                     settings.send_shell_folder =
                         value.as_bool().ok_or_else(|| invalid("ai_send_shell_folder must be boolean"))?;

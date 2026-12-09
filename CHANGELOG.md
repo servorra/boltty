@@ -4,6 +4,12 @@
 
 ### Added
 
+- The settings for sign-in, system prompts and conversations (docs/config.md, "AI help"): models are named
+  `[auth]/provider/model` (`key/anthropic/<model>`, `signin/xai/<model>`, `local/<model>`), and names Boltty wrote
+  before are rewritten once; a global, per provider, per model, Ask and help panel prompt, each adding to or
+  replacing the ones above, on top of Boltty's own editable default prompt; a model's tools switch and context
+  window; and the keys for tool turns, compaction, retries and how long conversations are kept. The rows that use
+  them come with the features.
 - A documentation page, [Sessions and remote machines](docs/sessions.md): the session server, sessions used like
   tmux, updates and restore, and running the server on another machine.
 - The README opens with a section on the session server: shells that outlive the window, updates and reboots,

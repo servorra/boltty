@@ -730,6 +730,9 @@ impl Config {
                     Some(cleaned) if !crate::faults::planted("retired-key-named") => cleaned,
                     _ => text,
                 };
+                // Model names Boltty wrote before full names are rewritten in the file once, so the file and every
+                // list say the same name.
+                let text = crate::ai_config::full_names_in_file(path).unwrap_or(text);
                 match Self::from_file(path, &text) {
                     Ok(config) => config,
                     Err(error) => {
@@ -1278,6 +1281,7 @@ impl Config {
                 _ => ignored.push(key.clone()),
             }
         }
+        config.ai.full_names();
         config.ai.check()?;
         // The old rails key reads into tools_panel; tools_panel wins when both are present.
         if !object.contains_key("tools_panel") && let Some(rails) = legacy_rails { config.tools_panel = rails; }
@@ -1510,6 +1514,18 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("ai_answer_timeout_s", Whole(300), Range::Whole(30, 3600)),
         setting("ai_answer_kib", Whole(64), Range::Whole(4, 1024)),
         setting("ai_max_tokens", Whole(4096), Range::Whole(256, 65536)),
+        setting("ai_default_prompt", Text(crate::prompt_stack::DEFAULT_PROMPT), Free),
+        setting("ai_system_prompt", Text(""), Free),
+        setting("ai_system_prompt_mode", Text("add"), Choices(&["add", "replace"])),
+        setting("ai_tool_turns", Whole(4), Range::Whole(0, 10)),
+        setting("ai_auto_compact", Bool(true), Free),
+        setting("ai_compact_at", Whole(80), Range::Whole(50, 95)),
+        setting("ai_compact_keep_tokens", Whole(8000), Range::Whole(1000, 100_000)),
+        setting("ai_compact_idle_minutes", Whole(5), Range::Whole(0, 240)),
+        setting("ai_compact_idle_share", Whole(50), Range::Whole(10, 95)),
+        setting("ai_retry_max", Whole(4), Range::Whole(0, 8)),
+        setting("ai_conversation_days", Whole(30), Range::Whole(1, 365)),
+        setting("ai_conversation_mib", Whole(64), Range::Whole(8, 1024)),
         // History
         setting("history", Bool(true), Free),
         setting("history_days", Whole(90), Free),

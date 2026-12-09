@@ -14,6 +14,7 @@ pub mod device;
 mod faults;
 mod http;
 pub mod oauth;
+pub mod prompt_stack;
 pub mod routes;
 mod sse;
 

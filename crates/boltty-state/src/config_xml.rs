@@ -7,14 +7,15 @@ use serde_json::{Map, Number, Value};
 use std::{fs, io::Write, path::Path};
 
 /// Settings whose element text is true or false.
-const BOOL: [&str; 20] = ["window_copy_mode", "extended_keys", "change_counts", "session_menu_entries", "attach_forward_clipboard", "first_start_logo", "post_ai", "ai_features_asked", "compose_spell_check", "compose_send_enter",
+const BOOL: [&str; 21] = ["ai_auto_compact", "window_copy_mode", "extended_keys", "change_counts", "session_menu_entries", "attach_forward_clipboard", "first_start_logo", "post_ai", "ai_features_asked", "compose_spell_check", "compose_send_enter",
     "osc52_write", "osc52_read", "restore_layout", "animations", "rails", "history", "ai_send_shell_folder", "font_ligatures",
     "ask_before_closing", "keep_shells_on_upgrade"];
 /// Settings written as whole numbers.
-const INT: [&str; 22] = ["columns", "rows", "max_terminals", "scrollback_lines", "restore_scrollback_lines", "restore_save_seconds", "notify_after_seconds", "history_days", "history_output_kib",
+const INT: [&str; 30] = ["columns", "rows", "max_terminals", "scrollback_lines", "restore_scrollback_lines", "restore_save_seconds", "notify_after_seconds", "history_days", "history_output_kib",
     "cursor_blink_time_ms", "cursor_blink_timeout_s", "new_window_panes", "ai_context_lines", "ai_block_lines",
     "ai_history_turns", "ai_history_kib", "ai_connect_timeout_s", "ai_first_word_timeout_s", "ai_idle_timeout_s",
-    "ai_answer_timeout_s", "ai_answer_kib", "ai_max_tokens"];
+    "ai_answer_timeout_s", "ai_answer_kib", "ai_max_tokens", "ai_tool_turns", "ai_compact_at", "ai_compact_keep_tokens",
+    "ai_compact_idle_minutes", "ai_compact_idle_share", "ai_retry_max", "ai_conversation_days", "ai_conversation_mib"];
 /// Settings written as decimal numbers (stored as f32, written as the shortest decimal that reads back).
 const NUM: [&str; 5] = ["font_size", "font_size_pt", "opacity", "cell_width_scale", "cell_height_scale"];
 
@@ -137,6 +138,12 @@ fn element_value(key: &str, node: roxmltree::Node) -> Result<Value, String> {
             Ok(Value::Object(object))
         }).collect::<Result<_, String>>()?),
         "language_servers" => language_servers(node)?,
+        // One element per provider, holding <prompt> and <mode>; Config names a wrong provider or field.
+        "ai_provider_prompts" => Value::Object(elements(node)?.into_iter().map(|provider| {
+            let fields = elements(provider)?.into_iter().map(|field| Ok((field.tag_name().name().to_owned(), Value::String(text_of(field)?))))
+                .collect::<Result<Map<_, _>, String>>()?;
+            Ok((provider.tag_name().name().to_owned(), Value::Object(fields)))
+        }).collect::<Result<_, String>>()?),
         _ => scalar(key, &text_of(node)?),
     })
 }
@@ -328,6 +335,18 @@ pub fn write(doc: &Value) -> String {
                     out.push_str(&format!("</{item}>\n"));
                 }
                 out.push_str(&format!("  </{key}>\n"));
+            }
+            ("ai_provider_prompts", Value::Object(providers)) => {
+                if providers.is_empty() { continue; }
+                out.push_str("  <ai_provider_prompts>\n");
+                for (provider, fields) in providers.iter().filter(|(p, _)| valid_name(p)) {
+                    out.push_str(&format!("    <{provider}>"));
+                    for (field, value) in fields.as_object().unwrap_or(&empty).iter().filter(|(f, v)| valid_name(f) && !v.is_null()) {
+                        out.push_str(&format!("<{field}>{}</{field}>", scalar_text(field, value)));
+                    }
+                    out.push_str(&format!("</{provider}>\n"));
+                }
+                out.push_str("  </ai_provider_prompts>\n");
             }
             ("language_servers", Value::Object(languages)) => {
                 out.push_str("  <language_servers>\n");

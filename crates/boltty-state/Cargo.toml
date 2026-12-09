@@ -8,12 +8,14 @@ description = "Boltty's window-side state: settings, themes, the command-input m
 
 [features]
 # Planted faults for the gates, chosen with BOLTTY_STATE_FAULT. A build without it ignores the variable.
-faults = []
+faults = ["boltty-model/faults"]
 
 [dependencies]
 libc = "=0.2.191"
 base64 = "=0.23.1"
 boltty-core = { path = "../boltty-core" }
+# The system prompts' composing, shared with the session server.
+boltty-model = { path = "../boltty-model" }
 boltty-mask = { path = "../boltty-mask" }
 boltty-api = { path = "../boltty-api" }
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }

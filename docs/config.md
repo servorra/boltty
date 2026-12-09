@@ -292,7 +292,7 @@ these entries as you switch models on. Without a keyring, cloud models are off a
 ```xml
 <ai_models>
   <ai_model>
-    <name>local-fast</name>
+    <name>local/qwen3-coder-30b-a3b</name>
     <kind>local</kind>
     <server>lmstudio</server>
     <protocol>openai</protocol>
@@ -300,14 +300,59 @@ these entries as you switch models on. Without a keyring, cloud models are off a
     <model>qwen3-coder-30b-a3b</model>
   </ai_model>
 </ai_models>
-<ai_default>local-fast</ai_default>
+<ai_default>local/qwen3-coder-30b-a3b</ai_default>
 ```
 
-An entry needs `name` (at most 64 bytes), `kind` (`local` or `cloud`), `protocol`
-(`openai`, `anthropic`, or `responses`: OpenAI's Responses API, only for a ChatGPT
-plan's model, which also has `auth` `chatgpt` and no key), `url` (http or https, at
-most 2048 bytes) and `model` (at most 256 bytes). `server`, `provider` and `auth` are
-optional, at most 64 bytes. Names must be unique. At most 32 models.
+An entry needs `name` (at most 320 bytes), `kind` (`local` or `cloud`), `protocol`
+(`openai`, `anthropic`, or `responses`: OpenAI's Responses API, reached only through a
+sign-in), `url` (http or https, at most 2048 bytes) and `model` (at most 256 bytes).
+`server` and `provider` are optional, at most 64 bytes. Names must be unique. At most 32 models. Optional too:
+
+- `auth`: the sign-in the model is reached through, with no key: `chatgpt` (protocol `responses`), `anthropic`
+  (protocol `anthropic`) or `xai` (protocol `responses`). Left out, the model uses its provider's key.
+- `tools`: `true` or `false`, whether Ask and the panel may use Boltty's read-only tools with this model. Left out, on
+  for a cloud model and off for a local one.
+- `context_window`: the model's context window in tokens, a whole number from 4096 to 10000000. Left out, the window
+  the provider reports applies (detected when you press Test), else 256,000 for a cloud model and 32,768 for a local
+  one.
+- `prompt` and `prompt_mode`: the model's own prompt level, below.
+
+### Model names
+
+Boltty names a model `[auth]/provider/model`: `key/anthropic/<model>` through a key,
+`signin/anthropic/<model>` or `signin/xai/<model>` through a sign-in, `signin/openai/<model>` through a ChatGPT
+plan, and `local/<model>` for a local model, which has no auth word (`local/qwen/qwen3-coder`: the model may hold
+slashes). The providers are `anthropic`, `openai`, `xai`, `google` and `local`; Google has no sign-in. A name in
+this form must match its entry's fields, or the file is refused naming the entry. A name with no slash is your own
+and stays as you wrote it.
+
+`ai_default`, `ai_ask_model` and `ai_panel_model` may also leave the auth word out (`anthropic/<model>`): the
+model's key row is used when the list has it, else its sign-in row.
+
+Names Boltty wrote before this form (the model's id, or the id with its provider in brackets) are rewritten to it
+once, in the file, when Boltty starts; the model choices that named them follow.
+
+### System prompts
+
+Ask and the help panel send the model a system text built from levels, each separated from the next by a blank
+line: Boltty's default prompt, then your global, provider, model and feature prompts together in one `<addendum>`
+block, then a locked part holding the tools and the answer form, which no setting changes. A level in `replace`
+mode drops Boltty's default prompt and every level above it; `add`, the default, keeps them. Coding agents in panes
+never receive any of this.
+
+Each prompt holds at most 4,000 characters, with line breaks and no other control characters; an empty prompt is
+the same as none.
+
+```xml
+<ai_system_prompt>Answer in British English.</ai_system_prompt>
+<ai_provider_prompts>
+  <anthropic><prompt>Keep answers short.</prompt><mode>add</mode></anthropic>
+</ai_provider_prompts>
+```
+
+`ai_provider_prompts` holds one element per provider (`anthropic`, `openai`, `xai`, `google`, `local`), each with
+`prompt` and `mode`. A model's own level is `prompt` and `prompt_mode` in its `ai_models` entry. Reset page to
+defaults leaves the provider, model, Ask and panel prompts alone.
 
 `ai_endpoints` lists the local endpoints Accounts & models keeps, at most 16, each
 `<ai_endpoint><kind>LM Studio</kind><url>http://localhost:1234/v1</url></ai_endpoint>`
@@ -333,6 +378,23 @@ must name a model in the list, or be left out (null). Not set means no model for
 | `ai_answer_timeout_s` | integer | `300` | Whole answer | 30 to 3600 |
 | `ai_answer_kib` | integer | `64` | Longest answer | 4 to 1024 |
 | `ai_max_tokens` | integer | `4096` | Most tokens asked for | 256 to 65536 |
+| `ai_default_prompt` | string | Boltty's default prompt | Boltty's default prompt | Up to 4,000 characters. Reset to default removes the key, so a later release's wording applies |
+| `ai_system_prompt` | string | empty | Global prompt | Up to 4,000 characters |
+| `ai_system_prompt_mode` | string | `add` | Global prompt | `add` or `replace` |
+| `ai_ask_prompt` | string | empty | Ask in the input | Up to 4,000 characters. Reset page to defaults leaves it alone |
+| `ai_ask_prompt_mode` | string | `add` | Ask in the input | `add` or `replace` |
+| `ai_panel_prompt` | string | empty | Help panel | Up to 4,000 characters. Reset page to defaults leaves it alone |
+| `ai_panel_prompt_mode` | string | `add` | Help panel | `add` or `replace` |
+| `ai_provider_prompts` | map | empty | In the provider's card | As above. Reset page to defaults leaves it alone |
+| `ai_tool_turns` | integer | `4` | Tool turns per answer | 0 to 10. `0` offers no tools |
+| `ai_auto_compact` | boolean | `true` | Auto-compact | Summarise earlier messages when a conversation nears its context window. Off, nothing is summarised or cut |
+| `ai_compact_at` | integer | `80` | Compact at | 50 to 95, percent of the context window |
+| `ai_compact_keep_tokens` | integer | `8000` | Keep the latest | 1000 to 100000 tokens kept word for word, never more than a quarter of the window |
+| `ai_compact_idle_minutes` | integer | `5` | Compact after idle | 0 to 240. `0` turns it off |
+| `ai_compact_idle_share` | integer | `50` | Idle needs at least | 10 to 95, percent of the context window |
+| `ai_retry_max` | integer | `4` | Retries after a rate limit | 0 to 8 |
+| `ai_conversation_days` | integer | `30` | Keep conversations | 1 to 365 days after a conversation's last use |
+| `ai_conversation_mib` | integer | `64` | At most | 8 to 1024 MiB for all saved conversations |
 
 An AI help key Boltty does not read is ignored, like any other unknown key.
 

@@ -7,6 +7,9 @@
 //! the provider. A local endpoint's token is the same with the address's host and port in place of the provider. A
 //! model made before the page existed keeps its own item, `boltty-ai:<model name>@<address>`, which is read and never
 //! rewritten.
+//!
+//! A provider with a sign-in (Anthropic, OpenAI through a ChatGPT plan, xAI) and a key lists each model twice, as a
+//! `key/` row and a `signin/` row, each switched on by itself; both count toward the lists' cap.
 
 use serde_json::{Value, json};
 
@@ -278,16 +281,53 @@ fn models_write(models: &[AiModel]) -> (&'static str, Option<Value>) {
     ("ai_models", Some(Value::Array(models.iter().map(AiModel::to_json).collect())))
 }
 
-/// A model's name in the lists: its id, or `<id> (<where>)` when another model already has that name.
-pub fn model_name(ai: &AiConfig, id: &str, label: &str) -> String {
-    if !ai.models.iter().any(|model| model.name == id) {
-        return id.to_owned();
+/// A model's name in the lists: its full name, or `<full name> (<where>)` when another model already has that name
+/// (two local endpoints that serve one model).
+pub fn model_name(ai: &AiConfig, full: &str, label: &str) -> String {
+    if !ai.models.iter().any(|model| model.name == full) {
+        return full.to_owned();
     }
-    let named = format!("{id} ({label})");
+    let named = format!("{full} ({label})");
     if !ai.models.iter().any(|model| model.name == named) {
         return named;
     }
-    (2..).map(|n| format!("{id} ({label} {n})")).find(|name| !ai.models.iter().any(|m| &m.name == name)).unwrap_or_default()
+    (2..).map(|n| format!("{full} ({label} {n})")).find(|name| !ai.models.iter().any(|m| &m.name == name)).unwrap_or_default()
+}
+
+/// The labels Boltty told two models of one id apart by, before full names: the providers', the endpoint kinds' and
+/// the ChatGPT plan's.
+pub const LABELS: [&str; 8] = ["Anthropic", "OpenAI", "xAI", "Google", "LM Studio", "Ollama", "Other", "ChatGPT plan"];
+
+/// The provider a model's name gives: `local` for a local model, else its cloud provider when it is one of the
+/// page's (a ChatGPT plan's models are OpenAI's); None for another (`openrouter`).
+pub fn provider_of(entry: &AiModel) -> Option<&'static str> {
+    match entry.kind {
+        Kind::Local => Some("local"),
+        Kind::Cloud if entry.auth.as_deref() == Some("chatgpt") => Some("openai"),
+        Kind::Cloud => entry.provider.as_deref().and_then(provider).map(|provider| provider.id),
+    }
+}
+
+/// The label that tells an entry apart from another of the same full name.
+pub fn label_of(entry: &AiModel) -> &'static str {
+    match (entry.kind, entry.auth.as_deref()) {
+        (Kind::Local, _) => {
+            ENDPOINT_KINDS.iter().find(|(_, server)| Some(*server) == entry.server.as_deref()).map_or("Other", |(name, _)| name)
+        }
+        (Kind::Cloud, Some("chatgpt")) => "ChatGPT plan",
+        (Kind::Cloud, _) => entry.provider.as_deref().and_then(provider).map_or("Other", |provider| provider.name),
+    }
+}
+
+/// The sign-in a provider offers: the `auth` its models carry, the protocol they speak and the address they are kept
+/// under. None for a provider without one (Google).
+pub fn signin_of(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match id {
+        "anthropic" => Some(("anthropic", "anthropic", PROVIDERS[0].url)),
+        "openai" => Some(("chatgpt", "responses", CHATGPT_URL)),
+        "xai" => Some(("xai", "responses", "https://api.x.ai/v1")),
+        _ => None,
+    }
 }
 
 /// Whether a model entry is this provider's (or this endpoint's) model `id`.
@@ -302,6 +342,9 @@ pub enum Owner<'a> {
     Local(&'a Endpoint),
     /// The ChatGPT plan's models, reached through the sign-in.
     ChatGpt,
+    /// A provider's models reached through its sign-in, by provider id (`anthropic`, `xai`; `openai` is the same as
+    /// [`Owner::ChatGpt`]).
+    SignIn(&'static str),
 }
 
 /// The address a ChatGPT plan's models are kept under (the API the sign-in's tokens are for; the session server
@@ -321,6 +364,7 @@ impl Owner<'_> {
             }
             Owner::Local(endpoint) => entry.kind == Kind::Local && entry.url == endpoint.url,
             Owner::ChatGpt => entry.auth.as_deref() == Some("chatgpt"),
+            Owner::SignIn(id) => signin_of(id).is_some_and(|(auth, ..)| entry.auth.as_deref() == Some(auth)),
         }
     }
 
@@ -336,6 +380,7 @@ impl Owner<'_> {
                 url: (*url).to_owned(),
                 model: id.to_owned(),
                 auth: None,
+                ..AiModel::blank()
             },
             Owner::Local(endpoint) => AiModel {
                 name,
@@ -346,17 +391,23 @@ impl Owner<'_> {
                 url: endpoint.url.clone(),
                 model: id.to_owned(),
                 auth: None,
+                ..AiModel::blank()
             },
-            Owner::ChatGpt => AiModel {
-                name,
-                kind: Kind::Cloud,
-                server: None,
-                provider: Some("openai".to_owned()),
-                protocol: "responses".to_owned(),
-                url: CHATGPT_URL.to_owned(),
-                model: id.to_owned(),
-                auth: Some("chatgpt".to_owned()),
-            },
+            Owner::ChatGpt => Owner::SignIn("openai").entry(name, id),
+            Owner::SignIn(provider) => {
+                let (auth, protocol, url) = signin_of(provider).unwrap_or(("chatgpt", "responses", CHATGPT_URL));
+                AiModel {
+                    name,
+                    kind: Kind::Cloud,
+                    server: None,
+                    provider: Some((*provider).to_owned()),
+                    protocol: protocol.to_owned(),
+                    url: url.to_owned(),
+                    model: id.to_owned(),
+                    auth: Some(auth.to_owned()),
+                    ..AiModel::blank()
+                }
+            }
         }
     }
 
@@ -366,6 +417,7 @@ impl Owner<'_> {
             Owner::Cloud { provider, .. } => provider.name,
             Owner::Local(endpoint) => endpoint.kind.as_str(),
             Owner::ChatGpt => "ChatGPT plan",
+            Owner::SignIn(id) => provider(id).map_or("Other", |provider| provider.name),
         }
     }
 }
@@ -384,7 +436,9 @@ pub fn switch_on(ai: &AiConfig, owner: &Owner<'_>, id: &str) -> Result<Writes, &
         return Err(MODEL_CAP);
     }
     let mut models = ai.models.clone();
-    models.push(owner.entry(model_name(ai, id, owner.label()), id));
+    let entry = owner.entry(String::new(), id);
+    let full = entry.full_name().unwrap_or_else(|| id.to_owned());
+    models.push(AiModel { name: model_name(ai, &full, owner.label()), ..entry });
     Ok(vec![models_write(&models)])
 }
 
@@ -426,6 +480,26 @@ pub fn remove_provider(ai: &AiConfig, provider: &Provider, url: &str) -> Writes 
 /// Sign out: the ChatGPT plan's models go from the lists, and a choice that named one follows the default again.
 pub fn sign_out(ai: &AiConfig) -> Writes {
     without(ai, &|entry: &AiModel| Owner::ChatGpt.owns(entry))
+}
+
+/// Sign out of a provider (`anthropic`, `openai`, `xai`): its `signin/` models go from the lists, its `key/` models
+/// stay, and a choice that named one follows the default again.
+pub fn sign_out_of(ai: &AiConfig, id: &'static str) -> Writes {
+    let owner = Owner::SignIn(id);
+    without(ai, &move |entry: &AiModel| owner.owns(entry))
+}
+
+/// The names of the rows Sign out takes out of the lists, in the lists' order, for the question asked first.
+pub fn sign_out_rows(ai: &AiConfig, id: &'static str) -> Vec<String> {
+    let owner = Owner::SignIn(id);
+    ai.models.iter().filter(|entry| owner.owns(entry)).map(|entry| entry.name.clone()).collect()
+}
+
+/// The names of the rows Remove key takes out of the lists (the provider's `key/` rows at its address), for the
+/// question asked first.
+pub fn remove_provider_rows(ai: &AiConfig, provider: &Provider, url: &str) -> Vec<String> {
+    let owner = Owner::Cloud { provider, url };
+    ai.models.iter().filter(|entry| owner.owns(entry)).map(|entry| entry.name.clone()).collect()
 }
 
 /// Removing an endpoint: it leaves the list, and its models go with it.
@@ -525,8 +599,8 @@ mod tests {
         let other = Owner::Cloud { provider: xai, url: xai.url };
         let writes = switch_on(&ai, &other, "m").unwrap();
         ai.apply("ai_models", writes[0].1.as_ref().unwrap()).unwrap();
-        assert_eq!(ai.models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["m", "m (xAI)"]);
-        ai.default = Some("m".into());
+        assert_eq!(ai.models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["key/anthropic/m", "key/xai/m"]);
+        ai.default = Some("key/anthropic/m".into());
         let off = switch_off(&ai, &owner, "m");
         assert_eq!(off.len(), 2);
         assert_eq!(off[1], ("ai_default", None));
