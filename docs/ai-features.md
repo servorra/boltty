@@ -148,6 +148,17 @@ A cloud model's key is sent only to the endpoint it was stored for, and it is re
 - Ask only puts a command into the input. The help panel only offers **Put in input** and **Copy**. Neither runs a command. A coding-agent offer does not start an agent until you choose it.
 - With AI features off, these requests are refused and open streams are closed. The stop key does the same to a running answer.
 
+## Saved conversations
+
+Each pane's conversation, with its compactions, is saved so it comes back after the session server restarts or the machine reboots, as long as the pane comes back with the restore (Settings > Sessions). It is kept in `~/.local/state/boltty/ai/` (or `$XDG_STATE_HOME/boltty/ai/`), one file per conversation, readable by you alone. Every text is masked before it is written, and keys and tokens are never written there: they stay in the system keyring.
+
+- Closing a pane deletes its conversation.
+- A pane that comes back without its folder starts a new conversation. The old one stays until it is too old.
+- Conversations unused for **Keep conversations** (`ai_conversation_days`, default 30) are removed. When all of them hold more than **At most** (`ai_conversation_mib`, default 64), the oldest are removed first. A conversation in use is never removed.
+- One conversation holds at most 4 MiB. At that size it is compacted at its next question.
+- A file Boltty cannot read, or one written by a newer Boltty, is left as it is. The pane says so and starts a new conversation.
+- With AI features off, nothing is saved and the folder is not read.
+
 ## How long Boltty waits
 
 Settings > AI help > Waiting and Answers:

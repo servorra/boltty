@@ -17,6 +17,10 @@
 //! first client connects, or as the server starts. If the server stopped during a restore, the next one brings back
 //! tabs and text and starts nothing. A server that took over a running one (a handover) already has its panes and
 //! restores nothing.
+//!
+//! Each pane's restore id is kept in the state file and given to the pane that comes back in its place, so the pane's
+//! saved AI conversation (boltty-core's `ai_store`) comes back with it; a pane whose folder is gone gets a new one, and
+//! its old conversation stays until the age limit. A pane the user closes takes its conversation with it.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -52,6 +56,9 @@ pub struct Settings {
     pub programs: Vec<String>,
     pub when: RestoreWhen,
     pub agents: Vec<AgentTool>,
+    /// The saved AI conversations' limits: days unused, MiB in all.
+    pub conversation_days: u32,
+    pub conversation_mib: u32,
 }
 
 impl Settings {
@@ -63,6 +70,8 @@ impl Settings {
             programs: config.restore_programs.clone(),
             when: config.restore_when,
             agents: config.agents.clone(),
+            conversation_days: config.ai.number("ai_conversation_days").unwrap_or(30),
+            conversation_mib: config.ai.number("ai_conversation_mib").unwrap_or(64),
         }
     }
 }
@@ -172,6 +181,14 @@ struct Pane {
     command: Option<String>,
     agent: Option<String>,
     acp: bool,
+    /// The pane's restore id: 32 lowercase hex digits.
+    restore_id: Option<String>,
+}
+
+/// Whether `id` is a restore id the server made: 32 lowercase hex digits.
+fn restore_id(id: &Value) -> Option<String> {
+    let hex = |id: &&str| id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    id.as_str().filter(hex).map(str::to_owned)
 }
 
 /// A checked state file: its groups, the active group, each pane by its saved id, the sessions' handles, and when it
@@ -231,6 +248,7 @@ fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
             command: text(&pane["command"], 4096),
             agent: text(&pane["agent"], 256),
             acp: pane["acp"] == true,
+            restore_id: restore_id(&pane["restore_id"]),
         });
     }
     let mut handles = BTreeMap::new();
@@ -273,6 +291,8 @@ struct Kept {
     ready: bool,
     /// Saves were held at the last look (an update ending the shells, or the server stopping).
     held: bool,
+    /// The panes open at the last look: one gone since, with nothing held, was closed.
+    panes: BTreeSet<String>,
 }
 
 /// The session server's restore after a restart.
@@ -286,6 +306,7 @@ pub struct Restore {
 impl Restore {
     /// The restore of the server on `socket`, or None when there is no state folder.
     pub fn new(engine: Engine, socket: &Path, settings: Settings) -> Option<Self> {
+        engine.configure_conversations(settings.conversation_days, settings.conversation_mib);
         Some(Restore {
             engine,
             folder: folder(socket)?,
@@ -302,6 +323,7 @@ impl Restore {
                 pending: Vec::new(),
                 ready: false,
                 held: false,
+                panes: BTreeSet::new(),
             }),
         })
     }
@@ -355,6 +377,11 @@ impl Restore {
         if kept.settings == settings {
             return;
         }
+        // A limit changed in the config file applies from the next write, without a restart (the planted
+        // `conversation-limits-at-start` keeps the limits the server started with).
+        if !fault("conversation-limits-at-start") {
+            self.engine.configure_conversations(settings.conversation_days, settings.conversation_mib);
+        }
         kept.settings = settings;
         if !kept.settings.layout || kept.settings.lines == 0 {
             self.remove_all(&mut kept);
@@ -366,8 +393,10 @@ impl Restore {
     /// come back.
     pub fn restore_at_start(&self) {
         let result = self.restore_inner();
+        self.engine.conversations_at_start();
         let mut kept = self.kept.lock().unwrap();
         kept.ready = true;
+        kept.panes = self.engine.tab_ids().into_iter().collect();
         if let Err(message) = result {
             eprintln!("boltty: restore: {message}");
         }
@@ -390,6 +419,7 @@ impl Restore {
         // A server that took over a running one (a handover) keeps its live panes and reads none of this. The planted
         // `handover-as-restart` restores on top of them.
         if !self.engine.tab_ids().is_empty() && !fault("handover-as-restart") {
+            self.keep_restore_ids();
             return Ok(());
         }
         if !settings.layout {
@@ -428,6 +458,17 @@ impl Restore {
             );
         }
         result
+    }
+
+    /// After a handover the panes are the same panes: each takes its restore id back from the state file.
+    fn keep_restore_ids(&self) {
+        let Ok(bytes) = read_capped(&self.folder.join(STATE), STATE_BYTES) else { return };
+        let Ok(saved) = parse_state(&bytes) else { return };
+        for (id, pane) in &saved.panes {
+            if let Some(restore_id) = &pane.restore_id {
+                self.engine.set_pane_restore_id(id, restore_id);
+            }
+        }
     }
 
     /// The 2.0 window's `layout.json`, read once on the default socket when there is no saved state, then removed.
@@ -504,6 +545,13 @@ impl Restore {
                     }
                     engine.show_restored(&id, &text, &line, &after).map_err(|e| e.message)?;
                     engine.call("run", json!({"tab_id": id, "argv": defaults["argv"], "cwd": cwd}))?;
+                    // The pane's saved AI conversation comes back with it, not when its folder is gone (the planted
+                    // `restore-id-dropped` gives every pane a new id).
+                    if !gone && !fault("restore-id-dropped")
+                        && let Some(restore_id) = &pane.restore_id
+                    {
+                        engine.set_pane_restore_id(&id, restore_id);
+                    }
                     if let Some(start) = start.filter(|_| !gone && !interrupted) {
                         starts.push(Start { tab: id.clone(), text: start });
                     }
@@ -602,6 +650,9 @@ impl Restore {
                 if facts.acp {
                     pane["acp"] = json!(true);
                 }
+                if let Some(restore_id) = engine.pane_restore_id(&id) {
+                    pane["restore_id"] = json!(restore_id);
+                }
                 terminals.insert(id, pane);
             }
         }
@@ -643,7 +694,7 @@ impl Restore {
     /// pane's file goes; and the starts that wait for the first client.
     pub fn tick(&self) {
         let mut kept = self.kept.lock().unwrap();
-        if !kept.ready || !kept.settings.layout {
+        if !kept.ready {
             return;
         }
         // While an update ends the shells, or the server stops, the panes go without the user closing them: nothing
@@ -652,14 +703,26 @@ impl Restore {
         if self.engine.layout_saves_held() {
             let begins = !kept.held;
             kept.held = true;
-            if begins && kept.settings.lines > 0 {
+            if begins && kept.settings.layout && kept.settings.lines > 0 {
                 for pane in self.engine.tab_ids() {
                     self.save_output(&pane, &mut kept);
                 }
             }
+            // Panes that end while held were not closed by the user: they keep what they saved.
+            kept.panes = self.engine.tab_ids().into_iter().collect();
             return;
         }
         kept.held = false;
+        // A pane gone since the last look, with nothing held, was closed: its saved AI conversation goes. This holds
+        // with the layout off too.
+        let open: BTreeSet<String> = self.engine.tab_ids().into_iter().collect();
+        for closed in kept.panes.difference(&open) {
+            self.engine.pane_closed(closed);
+        }
+        kept.panes = open;
+        if !kept.settings.layout {
+            return;
+        }
         // The first client connected: what waits for it starts. The last one left: the output is saved. Counted
         // comings and goings, so a client that came and went between two looks counts too.
         let (clients, arrived, gone) = self.engine.client_comings();

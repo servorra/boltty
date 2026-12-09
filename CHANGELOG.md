@@ -18,6 +18,14 @@
   browser (or a pasted code), xAI with a code entered on its page. The tokens stay in the system keyring, are
   refreshed five minutes before they expire and are masked like keys. A model reached through a sign-in is sent to
   the provider's API with its token; xAI's 403 for an account it does not let sign in says so and points to the key.
+- Ask and the help panel use the providers the way they are meant to be used: prompt caching (Anthropic's
+  `cache_control`, xAI's `prompt_cache_key`) over a conversation that is only ever appended to, the model's real
+  context window (detected at Test, or set per model), compaction into a structured summary instead of dropping old
+  turns (Auto-compact, Compact now, after an idle), retries that follow the provider's `retry-after`, and four
+  read-only tools: propose a command, read the screen, read a block, get the folder. Nothing they do runs anything.
+- Ask and the help panel keep each pane's conversation across a restart of the session server and a reboot: it is
+  saved masked, one private file per conversation, and comes back with the pane the restore brings back. Closing
+  the pane deletes it; conversations unused for 30 days, or past 64 MiB in all, are removed oldest first.
 
 ### Fixed
 

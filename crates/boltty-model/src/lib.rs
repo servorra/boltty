@@ -11,12 +11,19 @@
 //! appears in an error.
 
 pub mod device;
+mod cache;
 mod faults;
 mod http;
 pub mod oauth;
 pub mod prompt_stack;
+mod retry;
 pub mod routes;
 mod sse;
+mod turn;
+
+pub use cache::{Part, Request, Tool, ToolChoice, Turn, body, sha256_hex};
+pub use retry::{DEFAULT_RETRIES, LONGEST_WAIT};
+pub use turn::{Call, Listed, TurnAnswer, Usage, Waiting, ask_turn, list_models_sized};
 
 use std::{
     fmt,
@@ -33,9 +40,9 @@ use serde_json::{Value, json};
 use http::Stop;
 
 /// The most an error reply's body is read, for its message.
-const ERROR_BODY_LIMIT: usize = 64 * 1024;
+pub(crate) const ERROR_BODY_LIMIT: usize = 64 * 1024;
 /// The most a model list may take.
-const LIST_LIMIT: usize = 4 * 1024 * 1024;
+pub(crate) const LIST_LIMIT: usize = 4 * 1024 * 1024;
 
 /// The protocol a model's server speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,8 +176,8 @@ impl Cancel {
 pub(crate) struct Watch {
     cancel: Cancel,
     limits: Limits,
-    start: Instant,
-    first_word: Option<Instant>,
+    pub(crate) start: Instant,
+    pub(crate) first_word: Option<Instant>,
     last_word: Option<Instant>,
 }
 
@@ -179,7 +186,7 @@ impl Watch {
         Self { cancel: cancel.clone(), limits, start: Instant::now(), first_word: None, last_word: None }
     }
 
-    fn word(&mut self) {
+    pub(crate) fn word(&mut self) {
         let now = Instant::now();
         self.first_word.get_or_insert(now);
         self.last_word = Some(now);
@@ -216,7 +223,7 @@ fn is_loopback(host: &str) -> bool {
 }
 
 /// The connection for one request to `path` under the model's url, with the protocol's headers and the key.
-fn open(
+pub(crate) fn open(
     model: &Model,
     method: &str,
     path: &str,
@@ -266,7 +273,7 @@ fn open(
 }
 
 /// The message for a reply that is not a success.
-fn status_error(model: &Model, status: u16) -> String {
+pub(crate) fn status_error(model: &Model, status: u16) -> String {
     if let Some(text) = routes::status_error(model, status) {
         return text;
     }

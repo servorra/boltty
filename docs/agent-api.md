@@ -166,7 +166,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.3.0-dev.3","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.3.0-dev.4","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -495,7 +495,11 @@ revoke_all, closes every open answer.
 | ai_models_set | The window's settings: ai_models (name, kind, server or provider, protocol, url, model; never a key), ai_default, ai_ask_model, ai_panel_model, and the [config](config.md#ai-help)'s other ai_* keys. Sent at start and on every change |
 | ai_ask | tab_id, feature (ask or panel), text, attach (a command_id of the pane, or null), branch, model (null for the feature's own). Returns {turn}, the answer's index, at once; the answer streams |
 | ai_cancel | tab_id; the answer stops and its turn becomes cancelled |
-| ai_conversation | tab_id; {turns: [{role, feature, text, sent, model, state, error}]}. A user turn's sent is {shell, folder, branch, lines, block, secrets_hidden}; state is streaming, done, failed, cancelled or cut |
+| ai_conversation | tab_id; {id, turns: [{role, feature, text, sent, model, state, error}], cache: {input, read, share}}. id is the conversation's 32 hex digits. A user turn's sent is {shell, folder, branch, lines, block, secrets_hidden}; state is streaming, waiting (a rate-limit wait, with wait {seconds_left, text}), done, failed, cancelled or cut. An answer also carries usage {input, output, cache_read} as the provider counted it, proposed (the command a propose_command call put in the input, or null), tool_calls [{name, input, result, error}] and, when the provider asked for a wait over 60 seconds, retry: true. A compaction shows as a turn {kind: "compaction", text, compaction_id, feature}. cache is the last answer's input and cache-read tokens and the share in percent |
+| ai_compact | tab_id; Compact now, with the model that answered last (else the panel's); {id} of the new record once it is made. nothing_to_compact for fewer than two turns, busy while an answer is coming |
+| ai_compactions | tab_id; {compactions: [record without its transcript], notice}: each record {format, id, time, trigger (auto, manual, idle or size), pane, cwd, route, window, window_source, levels, last_proposed {command, run}, tokens_before, tokens_after, summary, kept, usage}; notice is null or {kind: "window-full", text, button: "Compact now"} |
+| ai_compaction_transcript | tab_id, compaction (a record's id); {turns}: the turns that compaction replaced, masked, read-only |
+| ai_window | model; {tokens, source, detected}: the context window in force, source being user, detected or default, and the number the provider reported at its last Test (ai_test), or null |
 | ai_clear | tab_id; empties the conversation |
 | ai_test | model; {ms, models} from the model's server, or the error |
 | ai_key_status | model; {stored, keyring}, keyring being available or missing. Never the key |
@@ -506,10 +510,30 @@ revoke_all, closes every open answer.
 | ai_signin_cancel, ai_signin_dismiss | ends a waiting attempt (its listener closes), or puts a failed one away |
 | ai_signout | forgets the sign-in on this computer (its keyring record goes) |
 
-What a request sends is built by the server and masked: the shell's name and the pane's folder (unless
-ai_send_shell_folder is off), the last ai_context_lines lines of the pane through the strict projection agents get,
-or an attached block's masked output instead, the earlier turns, and the question. Terminal text goes inside
-`<terminal_output>` so the model can tell it from the question. A cloud model's key is read from the system keyring
+What a request sends is built by the server and masked: the system text the window composed for the model and
+feature (ai_systems), the tools when the model calls tools, the earlier turns exactly as they were sent, and the new
+turn: the shell's name and the pane's folder in a `<context>` block (unless ai_send_shell_folder is off), the last
+ai_context_lines lines of the pane through the strict projection agents get, or an attached block's masked output
+instead, and the question. Terminal text goes inside `<terminal_output>` so the model can tell it from the question.
+The folder is never in the system text, and earlier turns are never trimmed or rewritten, so each request's tools,
+system text and earlier turns are a byte-for-byte prefix of the next one's and the provider's cache is read: Anthropic
+requests carry a top-level `cache_control` and one on the last system block, xAI requests a `prompt_cache_key` that is
+the conversation's id.
+
+The tools are propose_command (puts one command in the input; nothing runs), read_screen, read_block (by number, 1 the
+latest) and get_cwd, in that order. They only read the pane, masked, at most 16 KiB each; any other name gets
+`error: no such tool`. After ai_tool_turns tool turns the next request sends `tool_choice` none. A 429 or 529 is
+tried again after the reply's `retry-after`, else 1, 2, 4 and 8 seconds, at most ai_retry_max times, each second of a
+wait published as `ai_wait` {tab_id, turn, seconds, retry, status, text}; a wait over 60 seconds is not waited. The
+tokens in use are the provider's count of the last answer plus a token per four bytes of the new question. Before a
+question that takes them to ai_compact_at percent of the model's window, when the saved conversation reached its size
+limit, or when a conversation over ai_compact_idle_share percent is asked again after ai_compact_idle_minutes, the same
+model writes a summary (the same tools and system, the instruction as the last turn, `tool_choice` none), and the
+conversation goes on from the summary and its latest turns (up to ai_compact_keep_tokens). With ai_auto_compact off a
+question that would pass the window is not sent and the window-full notice stands instead. The record is kept with the
+conversation; `ai_compacted` {tab_id, id, turn, trigger, share, window, tokens_before, tokens_after} says it
+happened. A command the model put in the input
+is published as `ai_propose` {tab_id, turn, command, explain}. A cloud model's key is read from the system keyring
 (the provider's item, url `boltty-ai:<provider>@<endpoint>`, else the model's own older item
 `boltty-ai:<name>@<endpoint>`), masked from then on like any secret, and sent only to that endpoint, over https
 unless the server is on this machine. A ChatGPT plan's model uses the sign-in's access token from its keyring record,

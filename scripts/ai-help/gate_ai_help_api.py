@@ -55,9 +55,14 @@ as JSON text; seconds are the longest wait):
   H6  masked block   The same printf run as a block (v1 run, /bin/sh -c) and attached (attach = its command_id): the
                      same three results through the block path. Fault ai-block-unmasked.
   H7  what is sent   ai_context_lines 50; the pane clears, prints line-001 ... line-120 and holds (`exec sleep 600`):
-                     the body holds line-071 to line-120 and no line-0NN below 071. With ai_context_lines 0: no message
-                     but the system prompt holds "<terminal_output>" (the fixed prompt names the section). With ai_send_shell_folder off: the body holds neither the pane's
-                     folder nor "bash"; with it on (the control) it holds both. Fault context-off-by-one.
+                     the newest user turn holds line-071 to line-120 and no line-0NN below 071. With ai_context_lines
+                     0: the newest user turn holds no "<terminal_output>". With ai_send_shell_folder off: the newest
+                     user turn holds neither the pane's folder nor "bash"; with it on (the control) it holds both.
+                     Each request after the first resends the earlier turns verbatim: its messages before the newest
+                     user turn begin with every message of the request before it, byte for byte (2026-12-09, the
+                     sign-in and prompts plan, 6.1: earlier turns are never rewritten, so the provider's prompt cache
+                     holds; the checks above look at the newest user turn because earlier turns are resent as they
+                     were). Fault context-off-by-one.
   H8  one            An ask (feature ask), then one with feature panel: ai_conversation gives 4 turns, in order user
      conversation    ask, assistant ask, user panel, assistant panel; the second request's body holds the first
                      question and the first answer ("COMMAND: true"); a second pane's conversation is empty.
@@ -80,6 +85,7 @@ server in BOLTTY_CONTROL_FAULT (a boltty built with the control-faults feature).
 """
 
 import base64
+import itertools
 import json
 import os
 import re
@@ -225,7 +231,13 @@ class Server:
             env["BOLTTY_CONTROL_FAULT"] = FAULT
         self.errors = (self.work / "server.err").open("wb")
         self.process = subprocess.Popen(
-            [str(Path(APP).with_name("boltty-server")), "--server", "--socket", str(self.sock), *(["--post-ai"] if post_ai else [])],
+            [
+                str(Path(APP).with_name("boltty-server")),
+                "--server",
+                "--socket",
+                str(self.sock),
+                *(["--post-ai"] if post_ai else []),
+            ],
             env=env,
             cwd=self.home,
             stdin=subprocess.DEVNULL,
@@ -499,6 +511,23 @@ def numbered(body):
     return sorted({int(n) for n in re.findall(r"line-(\d{3})", body)})
 
 
+def newest_user(post):
+    """The request's newest user turn, as JSON text."""
+    users = [m for m in (post.get("body") or {}).get("messages", []) if m.get("role") == "user"]
+    return json.dumps(users[-1]) if users else ""
+
+
+def earlier_turns_kept(posts):
+    """Problems where a request's earlier turns are not the previous request's messages, byte for byte."""
+    problems = []
+    for before, after in itertools.pairwise(posts):
+        old = [json.dumps(m) for m in before["body"].get("messages", []) if m.get("role") != "system"]
+        new = [json.dumps(m) for m in after["body"].get("messages", []) if m.get("role") != "system"]
+        if new[: len(old)] != old:
+            problems.append(f"request {after.get('id')} rewrote an earlier turn")
+    return problems
+
+
 def h7():
     wrong = []
     with Server() as server:
@@ -508,27 +537,29 @@ def h7():
         type_in(owner, tab, "clear; seq -f 'line-%03g' 1 120; exec sleep 600\r")
         time.sleep(2)
         ask(owner, tab, "count them")
-        body = (bodies(server) or [""])[-1]
-        got = numbered(body)
+        posts = server.fake.log.completions()
+        got = numbered(newest_user(posts[-1]) if posts else "")
         if got != list(range(71, 121)):
             wrong.append(f"50 lines sent line numbers {got[:3]}...{got[-3:]} ({len(got)})")
         models_set(owner, server, ai_context_lines=0)
         ask(owner, tab, "again")
         posts = server.fake.log.completions()
-        sent = [m for m in (posts[-1]["body"].get("messages", []) if posts else []) if m.get("role") != "system"]
-        if "<terminal_output>" in json.dumps(sent):
-            wrong.append("0 lines still sent a <terminal_output> section (outside the system prompt)")
+        if "<terminal_output>" in (newest_user(posts[-1]) if posts else ""):
+            wrong.append("0 lines still sent a <terminal_output> section in the newest user turn")
         folder = str(server.home)
         models_set(owner, server, ai_context_lines=0, ai_send_shell_folder=True)
         ask(owner, tab, "with folder")
-        with_folder = (bodies(server) or [""])[-1]
+        with_folder = newest_user(server.fake.log.completions()[-1])
         models_set(owner, server, ai_context_lines=0, ai_send_shell_folder=False)
         ask(owner, tab, "without folder")
-        without = (bodies(server) or [""])[-1]
+        without = newest_user(server.fake.log.completions()[-1])
         if not (folder in with_folder and "bash" in with_folder):
-            wrong.append(f"with shell and folder on, the body lacks the folder or bash: {with_folder[:200]!r}")
+            wrong.append(
+                f"with shell and folder on, the newest user turn lacks the folder or bash: {with_folder[:200]!r}"
+            )
         if folder in without or "bash" in without:
-            wrong.append(f"with shell and folder off, the body holds the folder or bash: {without[:200]!r}")
+            wrong.append(f"with shell and folder off, the newest user turn holds the folder or bash: {without[:200]!r}")
+        wrong += earlier_turns_kept(server.fake.log.completions())
     check("H7", not wrong, "; ".join(wrong))
 
 

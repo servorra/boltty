@@ -4,17 +4,21 @@
 //! by the policy that masks every read before any of it leaves this module, never a full-screen program's screen.
 //! Restored text goes back into a new pane as dimmed text with every control character removed, so a saved file can
 //! only ever put text on the screen.
+//!
+//! Each pane also has a restore id, which the restore keeps in its state file and gives the pane that comes back in its
+//! place, so what belongs to a pane on disk (its saved AI conversation, `ai_store`) finds it again after a restart.
 
 use std::{
+    collections::HashMap,
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant},
 };
 
-use super::{CoreError, Engine, error};
+use super::{CoreError, Engine, ai_help::ai_store, error};
 
 /// What the restore keeps of a pane besides its output.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,7 +100,58 @@ pub(super) fn before_stop(engine: &Engine) {
     }
 }
 
+/// Each open pane's restore id, by its pane id (one server per process).
+static RESTORE_IDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// The restore ids of the panes open now.
+pub(crate) fn bound_restore_ids() -> std::collections::HashSet<String> {
+    RESTORE_IDS.lock().unwrap().as_ref().map(|ids| ids.values().cloned().collect()).unwrap_or_default()
+}
+
 impl Engine {
+    /// Pane `tab_id`'s restore id: the one the restore gave it, else a new one made now. None when there is no such
+    /// pane.
+    pub fn pane_restore_id(&self, tab_id: &str) -> Option<String> {
+        let mut ids = RESTORE_IDS.lock().unwrap();
+        let ids = ids.get_or_insert_with(HashMap::new);
+        if let Some(id) = ids.get(tab_id) {
+            return Some(id.clone());
+        }
+        self.tab(tab_id, true).ok()?;
+        let id = ai_store::new_id();
+        ids.insert(tab_id.to_owned(), id.clone());
+        Some(id)
+    }
+
+    /// Gives pane `tab_id` the restore id `id` its pane had before a restart; false for an id this build never makes
+    /// (32 lowercase hex digits) or a pane that does not exist.
+    pub fn set_pane_restore_id(&self, tab_id: &str, id: &str) -> bool {
+        if !ai_store::valid_id(id) || self.tab(tab_id, true).is_err() {
+            return false;
+        }
+        RESTORE_IDS.lock().unwrap().get_or_insert_with(HashMap::new).insert(tab_id.to_owned(), id.to_owned());
+        true
+    }
+
+    /// Pane `tab_id` was closed by the user (not ended by an update or the server stopping): what it kept on disk
+    /// cannot come back, so its saved AI conversation goes.
+    pub fn pane_closed(&self, tab_id: &str) {
+        let id = RESTORE_IDS.lock().unwrap().as_mut().and_then(|ids| ids.remove(tab_id));
+        if let Some(id) = id {
+            ai_store::closed(self, &id);
+        }
+    }
+
+    /// The limits of the saved AI conversations, from the server's config: days unused and MiB in all.
+    pub fn configure_conversations(&self, days: u32, mib: u32) {
+        ai_store::configure(days, mib);
+    }
+
+    /// The server started: the saved AI conversations' leftovers and limits are seen to (not with AI features off).
+    pub fn conversations_at_start(&self) {
+        ai_store::at_start(self);
+    }
+
     /// The facts the restore keeps of pane `tab_id`.
     pub fn pane_facts(&self, tab_id: &str) -> Result<PaneFacts, CoreError> {
         let tab = self.tab(tab_id, true)?;

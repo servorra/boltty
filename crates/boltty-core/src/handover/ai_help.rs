@@ -29,7 +29,9 @@ fn state_from(text: &str) -> Result<&'static str> {
 
 impl Conversation {
     pub(crate) fn save(&self, w: &mut Writer) {
-        let Conversation { turns, stream: _ } = self;
+        // The conversation as the provider sees it is not carried: it is on disk (ai_store) and read again when
+        // the pane is next asked something. A Compact now under way ends with the old build, as a stream does.
+        let Conversation { turns, stream: _, log: _, compact_cancel: _ } = self;
         w.seq(turns.iter(), |w, turn| {
             let Turn { user, feature, text, sent, model, state, error } = turn;
             w.bool(*user);
@@ -37,7 +39,7 @@ impl Conversation {
             w.str(text);
             save_json(w, sent);
             save_string_opt(w, model.as_deref());
-            w.str(if *state == "streaming" { "cancelled" } else { state });
+            w.str(if matches!(*state, "streaming" | "waiting") { "cancelled" } else { state });
             save_string_opt(w, error.as_deref());
         });
     }
@@ -57,13 +59,14 @@ impl Conversation {
         if turns.len() > MAX_TURNS {
             return Err(error("too many AI help turns"));
         }
-        Ok(Conversation { turns, stream: None })
+        Ok(Conversation { turns, stream: None, log: Default::default(), compact_cancel: None })
     }
 }
 
 impl Settings {
     pub(crate) fn save(&self, w: &mut Writer) {
-        let Settings { models, default, ask, panel, send_shell_folder, numbers, registered } = self;
+        // `context` (prompts, tools, window, compaction) is not carried: the window sends it again as it reconnects.
+        let Settings { models, default, ask, panel, send_shell_folder, numbers, registered, context: _ } = self;
         // A sign-in's models (ChatGPT, Anthropic, xAI) are not carried (the format has no route for them): the window
         // sends its AI settings again as it reconnects (server_control's `use_client`).
         let carried: Vec<&Entry> = models
@@ -119,6 +122,6 @@ impl Settings {
             *number = r.u32()?;
         }
         let registered = r.seq(8, Reader::string)?;
-        Ok(Settings { models, default, ask, panel, send_shell_folder, numbers, registered })
+        Ok(Settings { models, default, ask, panel, send_shell_folder, numbers, registered, context: Default::default() })
     }
 }
