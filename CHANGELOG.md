@@ -6,6 +6,8 @@
 
 - A documentation page, [Sessions and remote machines](docs/sessions.md): the session server, sessions used like
   tmux, updates and restore, and running the server on another machine.
+- The README opens with a section on the session server: shells that outlive the window, updates and reboots,
+  sessions used like tmux, and a server on another machine, each with its command.
 
 ### Fixed
 

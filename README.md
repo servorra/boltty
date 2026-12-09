@@ -23,13 +23,48 @@
   <a href="#agents-in-panes">Agents</a> ·
   <a href="#your-secrets-stay-hidden">Secrets</a> ·
   <a href="#every-project-in-view">Projects</a> ·
-  <a href="#sessions-that-survive">Sessions</a> ·
+  <a href="#your-shells-live-on-a-server">Sessions</a> ·
   <a href="#learn-more">Docs</a>
 </p>
 
 <p align="center">
   <img src="docs/media/demo.gif" alt="A 20 second recording of Boltty. In the right pane, cat .env prints a token as stars. An agent starts in the left pane, searches, reads and tests, shows its edit as a diff and asks to apply it. A card says an agent in another project wants to push. The edit is accepted and the agent says it is done, while the side tabs show each project's state.">
 </p>
+
+## Your shells live on a server
+
+A session server, `boltty-server`, owns every shell and agent, and the window only shows them. Close the window and
+they keep running. There is nothing to set up: a window starts the server when none is running. It does the work you
+would give `tmux`, on this machine or on one you reach over `ssh`.
+
+- **They outlive the window, updates and reboots.** `boltty-cli update-server` moves the running server to a newly
+  installed version and keeps your shells and what runs in them. After a reboot, tabs and splits come back in their
+  folders with their last 2,000 lines of output, secrets masked. Running programs end with the machine: only those you
+  list, and agents with a resume command, are started again. [More](docs/sessions.md#updates-keep-your-shells).
+- **Sessions, as in tmux.** A tab with a name is a session. Start one from any terminal, and come back to it from
+  another terminal or an `ssh` login:
+
+  ```sh
+  boltty-cli new -s work       # Ctrl+Space, then d, detaches
+  boltty-cli attach work
+  ```
+
+  `ls`, `send`, `capture` and `wait` script sessions, and copy mode is **Ctrl+Shift+X** in the window and the prefix
+  then `[` in an attached terminal. [For people who know tmux](docs/sessions.md#sessions-as-in-tmux).
+- **A server on another machine.** A VPS or a build machine needs only `boltty-server` and `boltty-cli`, which the
+  release ships as static programs for any x86_64 Linux. They go in `~/.local/bin`, so you need no root there. Then
+  choose **Connect to host…** in the window, or run:
+
+  ```sh
+  boltty-cli connect HOST work
+  ```
+
+  It goes over your own `ssh`, with your keys and config, and attaches the session in this terminal when there is no
+  display. If a window's link drops, its panes stay on screen and it reconnects by itself.
+  [Step by step](docs/sessions.md#a-server-on-another-machine).
+
+All of it is in [Sessions and remote machines](docs/sessions.md), also on
+[boltty.org](https://boltty.org/docs/sessions/).
 
 ## Install
 
@@ -115,17 +150,11 @@ pane. [More](docs/terminal.md#compose-box).
   <img src="docs/media/palette.png" width="49%" alt="The command palette: typing split offers Split right, Split down, and running split in the focused pane">
 </p>
 
-## Sessions that survive
-
-A background server owns your shells, so closing the window leaves them running. `boltty-cli attach NAME` shows a
-session in any terminal, as `tmux attach` does, and `boltty-cli connect HOST` reaches the server on another machine
-over your own `ssh`. After a reboot your tabs and splits come back in their folders, each with its last 2,000 lines
-of output, masked. Running programs end with the machine: only those you listed, and agents with a resume command,
-are started again. `boltty-cli update-server` moves the running server to a newly installed version and keeps your
-shells. [Sessions and remote machines](docs/sessions.md).
+## A light server
 
 The server is far lighter on busy panes since 2.2: it reads each pane's output once and sends screens to the window as
-compact rows. Under the same heavy redraw load it went from about 180% of a core to between 28% and 42%.
+compact rows. Under the same heavy redraw load it went from about 180% of a core to between 28% and 42%. How sessions
+behave is set on **Settings > Sessions**. [More](docs/sessions.md).
 
 <p align="center">
   <img src="docs/media/settings-sessions.png" width="80%" alt="Settings, Sessions page: what a session name may be, what session lists show, which client sets a pane's size, the most terminals, what a detached window does, and what commands typed in a pane may do">
