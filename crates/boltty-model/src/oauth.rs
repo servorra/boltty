@@ -1,6 +1,7 @@
-//! The ChatGPT sign-in's client side (OpenAI's "Sign in with ChatGPT" for open-source apps, read 2026-12-06):
+//! The sign-ins' client side. ChatGPT (OpenAI's "Sign in with ChatGPT" for open-source apps, read 2026-12-06):
 //! OAuth's authorization code with PKCE as a public client, a loopback redirect, the token exchange and refresh, and
-//! the ID token checked against the issuer's published keys.
+//! the ID token checked against the issuer's published keys. Anthropic: the same authorization code with PKCE as its
+//! command-line client does it, with JSON token requests and no ID token. xAI's device code is in [`crate::device`].
 //!
 //! Nothing here keeps a token: the caller stores the result (in the system keyring) and hands the tokens back. The
 //! tokens travel only to the token endpoint and, as a bearer, to the API they were issued for.
@@ -245,6 +246,166 @@ fn request(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&[u8]
     Ok((status, body))
 }
 
+/// A POST to a token endpoint and its JSON reply, or the endpoint's refusal with OAuth's error code.
+pub(crate) fn post_token(url: &str, content_type: &str, body: &str) -> Result<Value, TokenError> {
+    let headers = [("Content-Type", content_type), ("Accept", "application/json")];
+    let (status, reply) =
+        request("POST", url, &headers, Some(body.as_bytes())).map_err(|text| TokenError { code: None, text })?;
+    let value: Value = serde_json::from_slice(&reply).unwrap_or(Value::Null);
+    if !(200..300).contains(&status) {
+        let code = value["error"].as_str().map(str::to_owned);
+        return Err(TokenError {
+            text: format!(
+                "The sign-in service refused ({status}{})",
+                code.as_deref().map_or(String::new(), |c| format!(", {c}"))
+            ),
+            code,
+        });
+    }
+    Ok(value)
+}
+
+/// A form body (`a=1&b=2`), percent-encoded.
+pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
+    pairs.iter().map(|(key, value)| format!("{key}={}", encode(value))).collect::<Vec<_>>().join("&")
+}
+
+/// The tokens an Anthropic or xAI token request returned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignInTokens {
+    pub access_token: String,
+    /// None when the endpoint sent no new one (xAI may not): the old one is kept.
+    pub refresh_token: Option<String>,
+    /// Unix seconds when a refresh is due: the token's expiry minus 5 minutes.
+    pub expires_at: u64,
+    /// The account's email, when the reply names one.
+    pub email: Option<String>,
+}
+
+/// How long before a token's expiry it is refreshed.
+const REFRESH_EARLY: u64 = 300;
+
+/// A token reply read as [`SignInTokens`].
+pub(crate) fn sign_in_tokens(value: &Value) -> Result<SignInTokens, TokenError> {
+    let access_token = value["access_token"]
+        .as_str()
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| TokenError { code: None, text: "The sign-in service sent tokens Boltty cannot read".into() })?;
+    let email = value["account"]["email_address"]
+        .as_str()
+        .or_else(|| value["email"].as_str())
+        .filter(|email| !email.is_empty())
+        .map(str::to_owned);
+    Ok(SignInTokens {
+        access_token: access_token.to_owned(),
+        refresh_token: value["refresh_token"].as_str().filter(|token| !token.is_empty()).map(str::to_owned),
+        expires_at: now() + value["expires_in"].as_u64().unwrap_or(3600).saturating_sub(REFRESH_EARLY),
+        email,
+    })
+}
+
+/// Anthropic's public client id for its command-line client's sign-in.
+pub const ANTHROPIC_CLIENT: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+/// What an Anthropic sign-in asks for.
+pub const ANTHROPIC_SCOPES: &str =
+    "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
+/// The loopback port Anthropic's redirect uses when it is free.
+pub const ANTHROPIC_PORT: u16 = 53692;
+
+/// Where the Anthropic sign-in's parts live: Anthropic's, or a test fake's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnthropicEndpoints {
+    pub authorize: String,
+    pub token: String,
+    /// The API the token is for.
+    pub api: String,
+}
+
+impl Default for AnthropicEndpoints {
+    fn default() -> Self {
+        Self {
+            authorize: "https://claude.ai/oauth/authorize".into(),
+            token: "https://platform.claude.com/v1/oauth/token".into(),
+            api: "https://api.anthropic.com".into(),
+        }
+    }
+}
+
+/// An Anthropic PKCE pair from 32 random bytes; the verifier is also the attempt's `state`.
+pub fn anthropic_pkce() -> Result<(String, String), String> {
+    let verifier = random_text(32)?;
+    let challenge = base64url(digest::digest(&digest::SHA256, verifier.as_bytes()).as_ref());
+    Ok((verifier, challenge))
+}
+
+/// The browser's address for an Anthropic sign-in.
+pub fn anthropic_authorize_url(endpoints: &AnthropicEndpoints, redirect_uri: &str, challenge: &str, state: &str) -> String {
+    let pairs = [
+        ("code", "true"),
+        ("client_id", ANTHROPIC_CLIENT),
+        ("response_type", "code"),
+        ("redirect_uri", redirect_uri),
+        ("scope", ANTHROPIC_SCOPES),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256"),
+        ("state", state),
+    ];
+    format!("{}?{}", endpoints.authorize, form(&pairs))
+}
+
+/// The code from the browser exchanged for tokens (JSON, as Anthropic's endpoint takes it).
+pub fn anthropic_exchange(
+    endpoints: &AnthropicEndpoints,
+    code: &str,
+    state: &str,
+    verifier: &str,
+    redirect_uri: &str,
+) -> Result<SignInTokens, TokenError> {
+    let body = json!({
+        "grant_type": "authorization_code",
+        "client_id": ANTHROPIC_CLIENT,
+        "code": code,
+        "state": state,
+        "redirect_uri": redirect_uri,
+        "code_verifier": verifier,
+    });
+    sign_in_tokens(&post_token(&endpoints.token, "application/json", &body.to_string())?)
+}
+
+/// New Anthropic tokens for a refresh token.
+pub fn anthropic_refresh(endpoints: &AnthropicEndpoints, refresh_token: &str) -> Result<SignInTokens, TokenError> {
+    let body = json!({"grant_type": "refresh_token", "client_id": ANTHROPIC_CLIENT, "refresh_token": refresh_token});
+    sign_in_tokens(&post_token(&endpoints.token, "application/json", &body.to_string())?)
+}
+
+/// What the user pasted into the sign-in dialog: the address the browser landed on (`...?code=C&state=S`), `C#S`, or
+/// `C` alone. None when it holds no code.
+pub fn read_pasted(text: &str) -> Option<(String, Option<String>)> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text.contains("://") || text.starts_with('?') || text.contains("code=") {
+        let query = text.split_once('?').map_or(text, |(_, query)| query);
+        let mut code = None;
+        let mut state = None;
+        for (key, value) in query_pairs(&query.replace('#', "&")) {
+            match key.as_str() {
+                "code" if !value.is_empty() => code = Some(value),
+                "state" if !value.is_empty() => state = Some(value),
+                _ => {}
+            }
+        }
+        return code.map(|code| (code, state));
+    }
+    match text.split_once('#') {
+        Some((code, state)) => {
+            (!code.is_empty()).then(|| (code.to_owned(), (!state.is_empty()).then(|| state.to_owned())))
+        }
+        None => Some((text.to_owned(), None)),
+    }
+}
+
 /// A form POST to the token endpoint, read as tokens. `nonce`, when given, must be the ID token's.
 fn token_request(endpoints: &Endpoints, form: &[(&str, &str)]) -> Result<Tokens, TokenError> {
     let body: Vec<String> = form.iter().map(|(key, value)| format!("{key}={}", encode(value))).collect();
@@ -426,6 +587,38 @@ mod tests {
         let text = "openid profile&x=http://127.0.0.1:1/auth/callback";
         assert_eq!(decode(&encode(text)).as_deref(), Some(text));
         assert_eq!(query_pairs("code=a%20b&state=s"), vec![("code".into(), "a b".into()), ("state".into(), "s".into())]);
+    }
+
+    #[test]
+    fn a_pasted_code_is_read_in_each_form() {
+        let pair = |code: &str, state: Option<&str>| Some((code.to_owned(), state.map(str::to_owned)));
+        assert_eq!(read_pasted("http://localhost:53692/callback?code=C1&state=S1"), pair("C1", Some("S1")));
+        assert_eq!(read_pasted("  C2#S2 "), pair("C2", Some("S2")));
+        assert_eq!(read_pasted("C3"), pair("C3", None));
+        assert_eq!(read_pasted("   "), None);
+        assert_eq!(read_pasted("http://localhost/callback?state=S"), None);
+    }
+
+    #[test]
+    fn the_anthropic_address_names_the_client_and_the_challenge() {
+        let url = anthropic_authorize_url(&AnthropicEndpoints::default(), "http://localhost:53692/callback", "CH", "ST");
+        let (base, query) = url.split_once('?').unwrap();
+        assert_eq!(base, AnthropicEndpoints::default().authorize);
+        let pairs: std::collections::HashMap<_, _> = query_pairs(query).into_iter().collect();
+        assert_eq!(pairs["client_id"], ANTHROPIC_CLIENT);
+        assert_eq!(pairs["code_challenge_method"], "S256");
+        assert_eq!(pairs["code_challenge"], "CH");
+        assert_eq!(pairs["state"], "ST");
+        assert_eq!(pairs["scope"], ANTHROPIC_SCOPES);
+        assert_eq!(pairs["redirect_uri"], "http://localhost:53692/callback");
+    }
+
+    #[test]
+    fn a_token_reply_is_due_five_minutes_early() {
+        let tokens = sign_in_tokens(&json!({"access_token": "a", "expires_in": 310, "account": {"email_address": "e@x"}})).unwrap();
+        assert_eq!(tokens.refresh_token, None);
+        assert_eq!(tokens.email.as_deref(), Some("e@x"));
+        assert!((now() + 9..=now() + 10).contains(&tokens.expires_at));
     }
 
     #[test]

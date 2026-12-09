@@ -61,6 +61,8 @@ struct Entry {
     protocol: model::Protocol,
     url: String,
     model: String,
+    /// The sign-in the model is reached through (`chatgpt`, `anthropic`, `xai`); None for a key.
+    auth: Option<String>,
 }
 
 /// The window's AI help settings (`ai_models_set`).
@@ -429,7 +431,7 @@ impl Engine {
                 remove_items(&format!("boltty-ai:{owner}@{url}")).map_err(|e| error("keyring_failed", e))?;
                 Ok(json!({}))
             }
-            "ai_signin_start" | "ai_signin_status" | "ai_signin_cancel" | "ai_signin_dismiss" | "ai_signout" => {
+            "ai_signin_start" | "ai_signin_code" | "ai_signin_status" | "ai_signin_cancel" | "ai_signin_dismiss" | "ai_signout" => {
                 self.ai_signin_request(op, args)
             }
             "ai_provider_test" => self.ai_provider_test(args),
@@ -461,7 +463,11 @@ impl Engine {
                         }
                         let cloud = text("kind").as_deref() == Some("cloud");
                         let provider = text("provider");
-                        settings.models.push(Entry { name, cloud, provider, protocol, url, model: id });
+                        let auth = text("auth");
+                        if auth.as_deref().is_some_and(|auth| !["chatgpt", "anthropic", "xai"].contains(&auth)) {
+                            return Err(invalid("ai_models: auth must be chatgpt, anthropic or xai"));
+                        }
+                        settings.models.push(Entry { name, cloud, provider, protocol, url, model: id, auth });
                     }
                 }
                 "ai_default" | "ai_ask_model" | "ai_panel_model" => {
@@ -498,17 +504,20 @@ impl Engine {
         let owners: Vec<(String, String)> = settings
             .models
             .iter()
-            .filter(|entry| entry.protocol != model::Protocol::Responses)
+            .filter(|entry| entry.protocol != model::Protocol::Responses && entry.auth.is_none())
             .filter_map(|entry| owner_of(entry).map(|owner| (owner, entry.url.clone())))
             .collect();
-        let plan = settings.models.iter().any(|entry| entry.protocol == model::Protocol::Responses);
+        let plan = settings
+            .models
+            .iter()
+            .any(|entry| entry.protocol == model::Protocol::Responses || entry.auth.is_some());
         for (owner, url) in owners {
             if let Lookup::Key(key) = lookup_item(&format!("boltty-ai:{owner}@{url}"), &owner) {
                 self.register_secret(&key);
             }
         }
         if plan {
-            self.register_signin_tokens();
+            self.register_all_signin_tokens();
         }
         let mut current = self.0.1.ai.lock().unwrap();
         settings.registered = std::mem::take(&mut current.registered);
@@ -519,6 +528,10 @@ impl Engine {
     /// The model as the client crate takes it, with its key from the keyring when it is a cloud model.
     fn ai_target(&self, entry: &Entry) -> Result<(model::Model, model::Limits), CoreError> {
         let limits = self.0.1.ai.lock().unwrap().limits();
+        // An Anthropic or xAI sign-in's model: its token, sent only to the API it was issued for.
+        if let Some(target) = self.signin_target(entry.auth.as_deref(), &entry.name, &entry.model, entry.protocol)? {
+            return Ok((target, limits));
+        }
         // A ChatGPT plan's model: the sign-in's access token, sent only to the API it was issued for.
         if entry.protocol == model::Protocol::Responses {
             let (token, api) = self.chatgpt_token(None)?;
@@ -529,6 +542,7 @@ impl Engine {
                 model: entry.model.clone(),
                 cloud: true,
                 key: Some(token),
+                route: model::routes::Route::ChatGpt,
             };
             return Ok((target, limits));
         }
@@ -570,6 +584,7 @@ impl Engine {
             model: entry.model.clone(),
             cloud: entry.cloud,
             key,
+            route: model::routes::Route::Key,
         };
         Ok((target, limits))
     }
@@ -629,6 +644,11 @@ impl Engine {
     fn ai_provider_test(&self, args: &Value) -> Result<Value, CoreError> {
         fields(args, &["owner", "url", "kind", "model"])?;
         let (owner, url) = (string(args, "owner")?, string(args, "url")?);
+        // An Anthropic or xAI sign-in's models: listed with its token from the API it was issued for.
+        let signin_limits = self.0.1.ai.lock().unwrap().limits();
+        if let Some(answer) = self.signin_provider_test(owner, &signin_limits)? {
+            return Ok(answer);
+        }
         // The ChatGPT plan's models: listed with the sign-in's token from the API it was issued for.
         if owner == "chatgpt" {
             let (token, api) = self.chatgpt_token(None)?;
@@ -639,6 +659,7 @@ impl Engine {
                 model: String::new(),
                 cloud: true,
                 key: Some(token),
+                route: model::routes::Route::ChatGpt,
             };
             let limits = self.0.1.ai.lock().unwrap().limits();
             let started = Instant::now();
@@ -685,6 +706,7 @@ impl Engine {
             model: String::new(),
             cloud: !local,
             key,
+            route: model::routes::Route::Key,
         };
         // A Test waits no longer than the connect limit for the server's first word, and says so in those seconds.
         let mut limits = self.0.1.ai.lock().unwrap().limits();
@@ -941,17 +963,15 @@ impl Engine {
                     }
                 };
                 let mut answer = model::ask(&target, &request, &limits, &cancel, &mut on_text);
-                // A ChatGPT plan's token the API no longer takes: one refresh (shared with any other asker), then
-                // the question once more.
-                if target.protocol == model::Protocol::Responses
-                    && answer.status == Some(401)
-                    && answer.text.is_empty()
-                {
-                    match engine.chatgpt_token(target.key.as_deref()) {
-                        Ok((token, _)) => {
+                // A sign-in's token the API no longer takes: one refresh (shared with any other asker), then the
+                // question once more. An xAI 403 is not retried.
+                if target.route.signed_in() && answer.text.is_empty() {
+                    match engine.signin_retry(&target, answer.status) {
+                        Ok(Some(token)) => {
                             let retry = model::Model { key: Some(token), ..target.clone() };
                             answer = model::ask(&retry, &request, &limits, &cancel, &mut on_text);
                         }
+                        Ok(None) => {}
                         Err(failure) => {
                             answer.error = Some(failure.message);
                         }

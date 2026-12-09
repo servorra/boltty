@@ -79,6 +79,7 @@ fn options() -> Result<Options, String> {
         model: id.ok_or("--model is needed")?,
         cloud,
         key,
+        route: boltty_model::routes::Route::Key,
     };
     Ok(Options { model, system, prompt, limits, cancel_after, list })
 }

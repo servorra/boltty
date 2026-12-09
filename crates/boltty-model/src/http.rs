@@ -257,10 +257,12 @@ pub(crate) fn send(
     headers: &[(&str, &str)],
     body: Option<&[u8]>,
 ) -> Result<(), Stop> {
-    let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {}:{}\r\nUser-Agent: boltty\r\nConnection: close\r\n",
-        endpoint.host, endpoint.port
-    );
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {}:{}\r\n", endpoint.host, endpoint.port);
+    // Boltty's own user agent, unless the route names one (a sign-in that must look like its provider's client).
+    if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("user-agent")) {
+        head.push_str("User-Agent: boltty\r\n");
+    }
+    head.push_str("Connection: close\r\n");
     for (name, value) in headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -288,6 +290,9 @@ enum Framing {
 /// A reply: its status and its body, read in slices.
 pub(crate) struct Reply {
     pub status: u16,
+    /// The `retry-after` header as the server sent it (seconds or an HTTP date), trimmed, for the retry rules.
+    #[allow(dead_code)]
+    pub retry_after: Option<String>,
     conn: Conn,
     buf: Vec<u8>,
     framing: Framing,
@@ -321,7 +326,7 @@ pub(crate) fn reply(mut conn: Conn, watch: &Watch) -> Result<Reply, Stop> {
     let lax = faults::planted("model-no-header-limit");
     let (head_limit, count) = if lax { (16 * HEAD_LIMIT, 4 * HEADER_COUNT) } else { (HEAD_LIMIT, HEADER_COUNT) };
     let mut buf = Vec::new();
-    let (status, framing, used) = loop {
+    let (status, retry_after, framing, used) = loop {
         if buf.len() >= 5 && !buf.starts_with(b"HTTP/") {
             return Err(Stop::Failed(NO_STATUS.into()));
         }
@@ -330,7 +335,13 @@ pub(crate) fn reply(mut conn: Conn, watch: &Watch) -> Result<Reply, Stop> {
         match parsed.parse(&buf) {
             Ok(httparse::Status::Complete(used)) => {
                 let status = parsed.code.ok_or_else(|| Stop::Failed(BAD_HEADERS.into()))?;
-                break (status, framing_of(parsed.headers)?, used);
+                let retry_after = parsed
+                    .headers
+                    .iter()
+                    .find(|header| header.name.eq_ignore_ascii_case("retry-after"))
+                    .and_then(|header| std::str::from_utf8(header.value).ok())
+                    .map(|value| value.trim().to_owned());
+                break (status, retry_after, framing_of(parsed.headers)?, used);
             }
             Ok(httparse::Status::Partial) => {}
             Err(httparse::Error::TooManyHeaders) => return Err(Stop::Failed(MANY_HEADERS.into())),
@@ -350,7 +361,7 @@ pub(crate) fn reply(mut conn: Conn, watch: &Watch) -> Result<Reply, Stop> {
         return Err(Stop::Failed(BAD_LENGTH.into()));
     }
     buf.drain(..used);
-    Ok(Reply { status, conn, buf, framing, ended: false })
+    Ok(Reply { status, retry_after, conn, buf, framing, ended: false })
 }
 
 /// The body's framing from the headers: chunked wins over a length, and no length means it ends with the connection.

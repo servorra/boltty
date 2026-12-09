@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.2 - Unreleased
+## 2.3.0 - Unreleased
 
 ### Added
 
@@ -8,6 +8,10 @@
   tmux, updates and restore, and running the server on another machine.
 - The README opens with a section on the session server: shells that outlive the window, updates and reboots,
   sessions used like tmux, and a server on another machine, each with its command.
+- The session server signs in to Anthropic and xAI itself, for Ask and the help panel only: Anthropic through the
+  browser (or a pasted code), xAI with a code entered on its page. The tokens stay in the system keyring, are
+  refreshed five minutes before they expire and are masked like keys. A model reached through a sign-in is sent to
+  the provider's API with its token; xAI's 403 for an account it does not let sign in says so and points to the key.
 
 ### Fixed
 

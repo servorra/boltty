@@ -10,9 +10,11 @@
 //! A key is sent only in its protocol's header, only over https unless the server is on this machine, and never
 //! appears in an error.
 
+pub mod device;
 mod faults;
 mod http;
 pub mod oauth;
+pub mod routes;
 mod sse;
 
 use std::{
@@ -33,8 +35,6 @@ use http::Stop;
 const ERROR_BODY_LIMIT: usize = 64 * 1024;
 /// The most a model list may take.
 const LIST_LIMIT: usize = 4 * 1024 * 1024;
-/// Anthropic's API version this client speaks.
-const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 /// The protocol a model's server speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +57,10 @@ pub struct Model {
     pub model: String,
     /// A cloud provider's model, as opposed to a local server's: it may only be reached over https off this machine.
     pub cloud: bool,
+    /// The key, or a sign-in's access token on a sign-in route.
     pub key: Option<String>,
+    /// How the request carries `key`: in the protocol's key header, or as a sign-in's bearer.
+    pub route: routes::Route,
 }
 
 impl fmt::Debug for Model {
@@ -69,6 +72,7 @@ impl fmt::Debug for Model {
             .field("model", &self.model)
             .field("cloud", &self.cloud)
             .field("key", &self.key.as_ref().map(|_| "(set)"))
+            .field("route", &self.route)
             .finish()
     }
 }
@@ -231,26 +235,12 @@ fn open(
         )));
     }
     let key = model.key.as_deref();
-    let bearer = key.map(|key| format!("Bearer {key}"));
     let mut headers: Vec<(&str, &str)> = vec![("Accept", "application/json, text/event-stream")];
     if body.is_some() {
         headers.push(("Content-Type", "application/json"));
     }
-    match model.protocol {
-        Protocol::OpenAi | Protocol::Responses => {
-            if let Some(bearer) = &bearer {
-                headers.push(("Authorization", bearer));
-            }
-        }
-        Protocol::Anthropic => {
-            if let Some(key) = key {
-                headers.push(("x-api-key", key));
-            }
-            if !faults::planted("anthropic-no-version") {
-                headers.push(("anthropic-version", ANTHROPIC_VERSION));
-            }
-        }
-    }
+    let route_headers = routes::headers(model);
+    headers.extend(route_headers.iter().map(|(name, value)| (*name, value.as_str())));
     let mut path = format!("{}{path}", endpoint.path);
     // The planted `key-in-query` puts the key in the address too.
     if faults::planted("key-in-query")
@@ -276,6 +266,9 @@ fn open(
 
 /// The message for a reply that is not a success.
 fn status_error(model: &Model, status: u16) -> String {
+    if let Some(text) = routes::status_error(model, status) {
+        return text;
+    }
     match status {
         401 | 403 => format!("{} refused the key ({status}): change it in Accounts & models", model.name),
         404 => format!("Model {} was not found at {}", model.model, model.url),
@@ -299,11 +292,20 @@ fn request_body(model: &Model, question: &Question, limits: &Limits) -> Vec<u8> 
                 .chain(turns)
                 .collect::<Vec<_>>(),
         }),
+        // A key sends the system text as one string; a sign-in as text blocks, the fixed line first.
         Protocol::Anthropic => json!({
             "model": model.model,
             "stream": true,
             "max_tokens": limits.max_tokens,
-            "system": question.system,
+            "system": if model.route.signed_in() {
+                routes::system_blocks(model.route, &question.system)
+                    .into_iter()
+                    .map(|text| json!({"type": "text", "text": text}))
+                    .collect::<Vec<_>>()
+                    .into()
+            } else {
+                json!(question.system)
+            },
             "messages": turns.collect::<Vec<_>>(),
         }),
         // A ChatGPT plan's limits: no stored response, a stream, the instructions in their own field (no system
@@ -516,6 +518,7 @@ mod tests {
             model: "m".into(),
             cloud: true,
             key: Some("fixture-key-value".into()),
+            route: routes::Route::Key,
         };
         assert!(!format!("{model:?}").contains("fixture-key-value"));
     }
