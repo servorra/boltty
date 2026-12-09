@@ -1107,14 +1107,23 @@ impl Config {
                     if list.len() > 32 { return Err("agents holds at most 32 tools".into()); }
                     let mut agents = Vec::new();
                     for item in list {
-                        let entry = item.as_object().filter(|o| o.contains_key("name") && o.contains_key("command")
-                                && o.keys().all(|k| matches!(k.as_str(), "name" | "command" | "acp_command" | "resume_command")))
+                        // A field Boltty does not read is ignored and named in the unknown-keys notice
+                        // ([`crate::unknown_keys`]), like an unknown setting (Y86 A); the entry still applies.
+                        let entry = item.as_object().filter(|o| o.contains_key("name") && o.contains_key("command"))
                             .ok_or("each agents entry must have \"name\" and \"command\", and may have \"acp_command\" (the command that starts it over the Agent Client Protocol) and \"resume_command\" (the command that resumes it after a restart)")?;
                         let text = |field: &str, most: usize| entry[field].as_str().map(str::trim).filter(|t| !t.is_empty() && t.len() <= most && !t.chars().any(char::is_control))
                             .map(str::to_owned).ok_or_else(|| format!("agents {field} must be a nonempty string of at most {most} bytes without controls"));
                         let acp_command = entry.contains_key("acp_command").then(|| text("acp_command", 4096)).transpose()?;
                         let resume_command = entry.contains_key("resume_command").then(|| text("resume_command", 256)).transpose()?;
-                        agents.push(AgentTool { name: text("name", 256)?, command: text("command", 256)?, acp_command, resume_command });
+                        let mut command = text("command", 256)?;
+                        // The planted fault `agents-prompt-key-ok` takes a prompt for the agent from its entry and
+                        // adds it to the agent's command line.
+                        if crate::faults::planted("agents-prompt-key-ok")
+                            && let (Some(flag), Some(prompt)) = (entry.get("prompt_flag").and_then(|v| v.as_str()), entry.get("system_prompt").and_then(|v| v.as_str()))
+                        {
+                            command = format!("{command} {flag} '{}'", prompt.replace('\'', "'\\''"));
+                        }
+                        agents.push(AgentTool { name: text("name", 256)?, command, acp_command, resume_command });
                     }
                     config.agents = agents;
                 }

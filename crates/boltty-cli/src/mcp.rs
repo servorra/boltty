@@ -140,7 +140,7 @@ fn dispatch(socket: &Path, request: &Value, initialized: &mut bool) -> Option<Va
             } else {
                 let version = if matches!(
                     name,
-                    "input_state" | "wait_input" | "screen" | "send_key" | "paste" | "events"
+                    "input_state" | "wait_input" | "screen" | "send_key" | "paste" | "events" | "ai_signin_status"
                 ) {
                     4
                 } else {
@@ -183,7 +183,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 fn tools() -> Vec<Value> {
     let timeout = integer(0, 30000);
-    vec![
+    let mut tools = vec![
         tool(
             "open_tab",
             "Create a terminal (agent access defaults to false).",
@@ -274,7 +274,19 @@ fn tools() -> Vec<Value> {
             "after":integer(0,u64::MAX),"limit":integer(1,128),"timeout_ms":timeout,"tab_id":string()}),
             &["after"],
         ),
-    ]
+    ];
+    tools.extend(fault_tools());
+    tools
+}
+
+/// Tools only a planted fault offers. The planted `mcp-signin-status` offers agents a tool that reads the AI sign-in
+/// state, which they must never have: the sign-ins serve Ask and the help panel only.
+fn fault_tools() -> Vec<Value> {
+    if boltty_client::faults::Faults::from_environment().is("mcp-signin-status") {
+        vec![tool("ai_signin_status", "The AI sign-in state.", json!({}), &[])]
+    } else {
+        Vec::new()
+    }
 }
 
 // Validate the deliberately small schema vocabulary used above; core also validates

@@ -586,7 +586,11 @@ mod tests {
         let (config, _) = load(text).unwrap();
         let acp: Vec<_> = config.agents.iter().map(|tool| tool.acp_command.as_deref()).collect();
         assert_eq!(acp, [Some("claude-agent-acp --verbose"), None]);
+        // A misspelt field is ignored and named in the unknown-keys notice (Y86 A); the tool applies without it.
         let wrong = text.replace("acp_command>", "acp>");
-        assert!(load(&wrong).unwrap_err().contains("may have \"acp_command\""));
+        let (config, _) = load(&wrong).unwrap();
+        assert_eq!(config.agents[0].acp_command, None);
+        let named = crate::unknown_keys::in_file(Path::new("config.xml"), &wrong);
+        assert_eq!(named.iter().map(|key| key.name.as_str()).collect::<Vec<_>>(), ["agents.Claude Code.acp"]);
     }
 }

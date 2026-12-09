@@ -21,6 +21,9 @@
 
 ### Fixed
 
+- A field Boltty does not read in an agent tool's entry (`agents`) made the window refuse the whole config file and
+  start with the defaults. The field is now ignored and named in the unknown-settings notice, and the tool and the
+  rest of the file apply. A tool without a name or command is still an error.
 - The command line page said your own **Pass copies to the outer terminal** decides over `boltty-cli connect`; the
   host's does. The configuration page left `[` out of the fewer keys after the prefix.
 - A remote window's "There is no boltty-server" dialog showed install commands that could not work: a `.tar.gz` no

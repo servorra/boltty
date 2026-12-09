@@ -1,7 +1,7 @@
 //! Keys in the config file that Boltty does not read. They are ignored, never a config error, and named in one
 //! sentence for the window's status line and the error output, so a misspelt setting does not go unnoticed. Only
-//! top-level keys count: a field Boltty does not read inside an entry of `agents`, `ai_models` or `language_servers`
-//! keeps that entry's error.
+//! top-level keys count, and the fields of an `agents` entry (named `agents.<tool>.<field>`): a field Boltty does not
+//! read inside an entry of `ai_models` or `language_servers` keeps that entry's error.
 use std::path::Path;
 
 /// How many keys the sentence names; the rest are counted.
@@ -32,7 +32,7 @@ pub fn in_file(path: &Path, text: &str) -> Vec<UnknownKey> {
     let named = |key: &str| {
         is_unknown(key) && if crate::retired::is_retired(&[key]) { name_retired } else { name_others }
     };
-    if crate::config::is_json_path(path) {
+    let mut unknown: Vec<UnknownKey> = if crate::config::is_json_path(path) {
         let Ok(serde_json::Value::Object(object)) = serde_json::from_str(text) else {
             return Vec::new();
         };
@@ -50,7 +50,49 @@ pub fn in_file(path: &Path, text: &str) -> Vec<UnknownKey> {
             .filter(|entry| named(&entry.key))
             .map(|entry| UnknownKey { name: entry.key, line: Some(entry.line) })
             .collect()
+    };
+    if name_others {
+        unknown.extend(agent_fields(path, text));
     }
+    unknown
+}
+
+/// The fields an `agents` entry may hold.
+const AGENT_FIELDS: [&str; 4] = ["name", "command", "acp_command", "resume_command"];
+
+/// The fields of the `agents` entries that Boltty does not read, in file order, each named `agents.<tool>.<field>`
+/// (the tool's name, or its place from 1 when it has none). The planted fault `agents-prompt-key-ok` names none.
+fn agent_fields(path: &Path, text: &str) -> Vec<UnknownKey> {
+    if crate::faults::planted("agents-prompt-key-ok") {
+        return Vec::new();
+    }
+    let name = |tool: Option<&str>, place: usize, field: &str| {
+        format!("agents.{}.{field}", tool.map_or_else(|| (place + 1).to_string(), str::to_owned))
+    };
+    let mut out = Vec::new();
+    if crate::config::is_json_path(path) {
+        let Ok(serde_json::Value::Object(object)) = serde_json::from_str::<serde_json::Value>(text) else { return out };
+        for (place, entry) in object.get("agents").and_then(|v| v.as_array()).into_iter().flatten().enumerate() {
+            let Some(entry) = entry.as_object() else { continue };
+            let tool = entry.get("name").and_then(|v| v.as_str());
+            for field in entry.keys().filter(|field| !AGENT_FIELDS.contains(&field.as_str())) {
+                out.push(UnknownKey { name: name(tool, place, field), line: None });
+            }
+        }
+    } else {
+        let Ok(document) = roxmltree::Document::parse(text) else { return out };
+        for agents in document.root_element().children().filter(|node| node.has_tag_name("agents")) {
+            for (place, entry) in agents.children().filter(roxmltree::Node::is_element).enumerate() {
+                let fields: Vec<_> = entry.children().filter(roxmltree::Node::is_element).collect();
+                let tool = fields.iter().find(|field| field.has_tag_name("name")).and_then(|field| field.text()).map(str::trim);
+                for field in fields.iter().filter(|field| !AGENT_FIELDS.contains(&field.tag_name().name())) {
+                    let line = document.text_pos_at(field.range().start).row;
+                    out.push(UnknownKey { name: name(tool, place, field.tag_name().name()), line: Some(line) });
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The planted fault `server-unknown-key-fails`: in the session server (`--server`) a file with an unknown key is a
@@ -126,4 +168,23 @@ fn unsafe_to_show(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}')
         || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+#[cfg(test)]
+mod agent_field_tests {
+    use super::*;
+
+    #[test]
+    fn an_agents_entry_keeps_its_tool_and_names_its_unknown_fields() {
+        let json = r#"{"agents":[{"name":"Alpha","command":"alpha","system_prompt":"Be brief.","system_prompt_mode":"replace","prompt_flag":"--system-prompt"},{"name":"Beta","command":"beta"}]}"#;
+        let config = crate::config::Config::window_from_json(json).expect("the file applies");
+        assert_eq!(config.agents.iter().map(|a| (a.name.as_str(), a.command.as_str())).collect::<Vec<_>>(), [("Alpha", "alpha"), ("Beta", "beta")]);
+        let names: Vec<String> = in_file(Path::new("config.json"), json).into_iter().map(|key| key.name).collect();
+        assert_eq!(names, ["agents.Alpha.system_prompt", "agents.Alpha.system_prompt_mode", "agents.Alpha.prompt_flag"]);
+        let xml = "<boltty version=\"1\">\n<agents>\n<agent><name>Alpha</name><command>alpha</command>\n<prompt_flag>-p</prompt_flag></agent>\n</agents>\n</boltty>\n";
+        assert!(crate::config_xml::load(xml).is_ok());
+        assert_eq!(in_file(Path::new("config.xml"), xml), [UnknownKey { name: "agents.Alpha.prompt_flag".into(), line: Some(4) }]);
+        let missing = r#"{"agents":[{"name":"Alpha","system_prompt":"x"}]}"#;
+        assert!(crate::config::Config::window_from_json(missing).unwrap_err().starts_with("each agents entry must have"));
+    }
 }

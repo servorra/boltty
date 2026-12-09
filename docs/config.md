@@ -59,7 +59,9 @@ example `Unknown setting "frobnicate" (line 5) in the config file is ignored; re
 it or check its spelling`. The first three of several are named, then how many more.
 A long name is cut, and control characters in it are not shown. Saving from Settings
 keeps an unknown element as you wrote it. A field Boltty does not read inside an
-entry of `agents`, `ai_models` or `language_servers` is still an error.
+`agents` entry is ignored the same way, and named as `agents.<tool>.<field>`
+(`Unknown setting "agents.Alpha.prompt_flag" (line 9) ...`); the tool still applies.
+Inside an entry of `ai_models` or `language_servers` it is still an error.
 
 **A bad file does not stop Boltty.** When `config.xml` is not well-formed, or a
 setting holds a bad value, the window opens with the last good settings (the defaults
