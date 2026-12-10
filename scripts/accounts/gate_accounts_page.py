@@ -59,7 +59,9 @@ CAP = "Boltty's lists hold at most 32 models. Switch one off first."
 CHATGPT = "Continue with ChatGPT"
 NO_KEYRING = "No system keyring was found. Cloud keys and the ChatGPT sign-in need one, so they are off. Local models work without it."
 REMOTE = "This window is connected to {host}. AI help is off in remote windows for now, so these are greyed. Keys and sign-ins stay on this computer; they are never copied to a host."
-ADDR_BAD = "The address must start with http:// or https:// and have no spaces."
+KEY_FIELD_MIN = 280  # logical px a key field keeps beside a long description
+SCALE = 1  # the gate's windows run at scale 1 (no GPUI_X11_SCALE_FACTOR), so a record box's px are logical px
+ADDR_BAD ="The address must start with http:// or https:// and have no spaces."
 ADDR_CRED = "Leave the user name and password out of the address; use the token field."
 ADDR_TOKEN = "A token is sent only over https, or to an address on this computer. Use https:// or remove the token."
 HINTS = {
@@ -277,6 +279,9 @@ def ap5(g, app, fault, keep):
             focused = aset.find(win, "provider:anthropic", field, "field")
             if not focused or (win.screen(aset.SCREEN) or {}).get("focus") != focused.get("id"):
                 wrong.append("the field has no keyboard focus")
+            # The field shares its row with the card's description and must keep room to type in.
+            if focused and focused["box"][2] < KEY_FIELD_MIN * SCALE:
+                wrong.append(f"the field is {focused['box'][2]} px wide, under {KEY_FIELD_MIN} logical px")
             ak.type_in(win, "anthropic", field, "typed-text-1234")
             ak.press(win, "anthropic", "Show")
             if (ak.lines(win, "provider-key-row") or [{}])[0].get("masked") is not False or (ak.lines(win, "provider-key-row") or [{}])[0].get("text") != "typed-text-1234":

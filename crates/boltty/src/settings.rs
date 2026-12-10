@@ -3299,6 +3299,15 @@ impl SettingsWindow {
                         .into_any_element();
                 }
                 if row.swatch.is_none() && row.reset.is_none() {
+                    // A field that fills its row takes what its words leave, but never less than a model field's
+                    // width: beside long words it goes to a line of its own instead of shrinking to a sliver.
+                    if row.fill {
+                        return div()
+                            .flex_1()
+                            .min_w(px(t::AI_MODEL_FIELD_WIDTH))
+                            .child(field)
+                            .into_any_element();
+                    }
                     return field;
                 }
                 // A colour token: its swatch, its hex field, and Reset while it differs from the theme's.

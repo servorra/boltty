@@ -165,12 +165,21 @@ behave is set on **Settings > Sessions**. [More](docs/sessions.md).
 **Ask** (Ctrl+Shift+K) turns a sentence into a command and puts it in your input; nothing runs until you press Enter.
 The **help panel** (Ctrl+Shift+H) explains why a command failed and offers a fix to put in the input or copy. It
 never runs anything. Both use a model you set up in **Settings > Accounts & models**: one on your own machine
-through LM Studio, Ollama or another OpenAI-compatible server, or a cloud provider, with its key or sign-in kept in
-your system keyring. Secrets are masked before anything is sent. One switch in Settings turns AI features off: then
-Boltty is a plain terminal, agents are refused and every agent control is gone. [More](docs/ai-features.md).
+through LM Studio, Ollama or another OpenAI-compatible server, or a cloud provider. Sign in to your Anthropic, xAI or
+ChatGPT account, use an API key, or both; models are named by how they are reached (`signin/xai/<model>`,
+`key/anthropic/<model>`, `local/<model>`), and keys and sign-ins stay in your system keyring. Secrets are masked
+before anything is sent.
+
+Boltty treats the providers the way they want to be treated: the conversation is only ever added to, so the prompt
+cache keeps working; each model's context window is read from the provider or set by you; and a long conversation
+is compacted into a summary instead of trimmed, by itself or when you press Compact now. Conversations survive a
+restart of the server and a reboot. Boltty's own short system prompt is yours to change, globally, per provider,
+per model, and for Ask and the panel apart. Your coding agents keep their own models, prompts and sign-ins: Boltty
+never touches them. One switch in Settings turns AI features off: then Boltty is a plain terminal, agents are
+refused and every agent control is gone. [More](docs/ai-features.md).
 
 <p align="center">
-  <img src="docs/media/settings-accounts.png" width="80%" alt="Settings, Accounts & models page: a row for each cloud provider and one for local endpoints, none set up yet, each with a button to set it up, and a line saying that opening the page sends nothing">
+  <img src="docs/media/settings-accounts.png" width="80%" alt="Settings, Accounts & models page with the Anthropic card open: Sign in with Claude, a field for an API key with Show and Save key, and the system prompt for Anthropic models">
 </p>
 
 ## 18 themes, and your own

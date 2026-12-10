@@ -12,6 +12,8 @@
   them come with the features.
 - A documentation page, [Sessions and remote machines](docs/sessions.md): the session server, sessions used like
   tmux, updates and restore, and running the server on another machine.
+- The README's section on your own models covers sign-ins, model names, the system prompts, the context window,
+  compaction and saved conversations, with a new picture of an open Anthropic card.
 - The README opens with a section on the session server: shells that outlive the window, updates and reboots,
   sessions used like tmux, and a server on another machine, each with its command.
 - The session server signs in to Anthropic and xAI itself, for Ask and the help panel only: Anthropic through the
@@ -33,6 +35,9 @@
 
 ### Fixed
 
+- On Accounts & models, a provider's API key field next to its long description was drawn a few pixels wide, with
+  no room to see what was pasted. A field there now keeps a usable width and moves under its words when the row is
+  too narrow.
 - A field Boltty does not read in an agent tool's entry (`agents`) made the window refuse the whole config file and
   start with the defaults. The field is now ignored and named in the unknown-settings notice, and the tool and the
   rest of the file apply. A tool without a name or command is still an error.
