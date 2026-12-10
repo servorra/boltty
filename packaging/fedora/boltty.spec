@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.3.0~dev.6
+Version:        2.3.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -62,8 +62,10 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
-* Thu Dec 10 2026 Marc Mironescu <marcm@servorra.com> - 2.3.0~dev.6-1
-- Development build.
+* Thu Dec 10 2026 Marc Mironescu <marcm@servorra.com> - 2.3.0-1
+- Ask and the help panel sign in to Anthropic and xAI as well as take a key.
+- System prompts globally, per provider, per model and for Ask and the panel.
+- Prompt caching, context windows, compaction and saved conversations.
 
 * Tue Dec 08 2026 Marc Mironescu <marcm@servorra.com> - 2.2.1-1
 - Moving between splits no longer shows the tab under Other for a moment.
