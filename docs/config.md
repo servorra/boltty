@@ -372,8 +372,6 @@ must name a model in the list, or be left out (null). Not set means no model for
 | `ai_send_shell_folder` | boolean | `true` | Shell and folder | Send the shell's name, the current folder and its git branch |
 | `ai_context_lines` | integer | `50` | Recent output | 0 to 2000. `0` sends none. Secrets are masked before anything is sent. That is not a setting |
 | `ai_block_lines` | integer | `400` | Attached block | 10 to 5000 |
-| `ai_history_turns` | integer | `20` | Earlier messages | 0 to 200 |
-| `ai_history_kib` | integer | `64` | Earlier messages size | 4 to 1024 |
 | `ai_connect_timeout_s` | integer | `5` | Connect | 1 to 60 |
 | `ai_first_word_timeout_s` | integer | `60` | First word | 5 to 600 |
 | `ai_idle_timeout_s` | integer | `30` | Between words | 5 to 600 |

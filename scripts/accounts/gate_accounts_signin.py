@@ -79,9 +79,14 @@ SIGN_OUT = "Sign out? Boltty forgets the sign-in on this computer."
 # ---------------------------------------------------------------- helpers
 
 
-def chatgpt_model(base, name="plan-model-a"):
-    """A ChatGPT-plan entry as the config holds it (D7): provider openai, protocol responses, auth chatgpt."""
-    entry = kit.model_entry(name, "cloud", "responses", base + "/v1", name, provider="openai")
+# The ChatGPT plan's first model under its full name, `signin/openai/<model>`, as the config and the cards name it.
+PLAN_A = "signin/openai/plan-model-a"
+
+
+def chatgpt_model(base, model="plan-model-a"):
+    """A ChatGPT-plan entry as the config holds it (D7): provider openai, protocol responses, auth chatgpt, under its
+    full name."""
+    entry = kit.model_entry(f"signin/openai/{model}", "cloud", "responses", base + "/v1", model, provider="openai")
     entry["auth"] = "chatgpt"
     return entry
 
@@ -489,14 +494,14 @@ def ao6(g, app, fault, keep):
     wrong = []
     try:
         with kit.PrivateKeyring() as keyring, ak.oauth(work / "o") as oauth:
-            with window(app, oauth, keyring, fault, keep, models=[chatgpt_model(oauth.base)], default="plan-model-a") as win:
+            with window(app, oauth, keyring, fault, keep, models=[chatgpt_model(oauth.base)], default=PLAN_A) as win:
                 sign_in(win, oauth)
                 tokens = tokens_of(keyring)
                 if len(tokens) != 3:
                     raise ak.Fail("no sign-in record to look for")
                 tab = tab_of(win)
-                api.ask(win.owner, tab, "hello", model="plan-model-a")
-                win.owner.call(4, "ai_key_status", model="plan-model-a")
+                api.ask(win.owner, tab, "hello", model=PLAN_A)
+                win.owner.call(4, "ai_key_status", model=PLAN_A)
                 surfaces = ak.record_text(win) + ak.config_text(win) + "".join(getattr(win.owner, "replies", []))
                 for token in tokens:
                     if ak.leaks(surfaces, token):
@@ -507,10 +512,10 @@ def ao6(g, app, fault, keep):
             with api.Server(keyring=keyring) as server:
                 agent = server.agent()
                 for op, args in (
-                    ("ai_models_set", {"ai_models": [chatgpt_model(oauth.base)], "ai_default": "plan-model-a", "ai_ask_model": None, "ai_panel_model": None}),
-                    ("ai_test", {"model": "plan-model-a"}),
-                    ("ai_key_status", {"model": "plan-model-a"}),
-                    ("ai_ask", {"tab_id": "t0", "feature": "ask", "text": "hi", "attach": None, "branch": "main", "model": "plan-model-a"}),
+                    ("ai_models_set", {"ai_models": [chatgpt_model(oauth.base)], "ai_default": PLAN_A, "ai_ask_model": None, "ai_panel_model": None}),
+                    ("ai_test", {"model": PLAN_A}),
+                    ("ai_key_status", {"model": PLAN_A}),
+                    ("ai_ask", {"tab_id": "t0", "feature": "ask", "text": "hi", "attach": None, "branch": "main", "model": PLAN_A}),
                     ("ai_conversation", {"tab_id": "t0"}),
                 ):
                     reply = agent.ask(4, op, **args)
@@ -540,15 +545,15 @@ def ao13(g, app, fault, keep):
     work = ak.scratch("boltty-ao13-")
     wrong = []
     try:
-        with kit.PrivateKeyring() as keyring, ak.oauth(work / "o") as oauth, window(app, oauth, keyring, fault, keep, models=[chatgpt_model(oauth.base)], default="plan-model-a") as win:
+        with kit.PrivateKeyring() as keyring, ak.oauth(work / "o") as oauth, window(app, oauth, keyring, fault, keep, models=[chatgpt_model(oauth.base)], default=PLAN_A) as win:
             sign_in(win, oauth)
             first = tokens_of(keyring)
             if len(first) != 3:
                 raise ak.Fail("the keyring record does not hold the three tokens")
             tab = tab_of(win)
-            api.ask(win.owner, tab, "hello", model="plan-model-a")
+            api.ask(win.owner, tab, "hello", model=PLAN_A)
             oauth.scenario("expire")
-            api.ask(win.owner, tab, "again", model="plan-model-a")
+            api.ask(win.owner, tab, "again", model=PLAN_A)
             second = tokens_of(keyring)
             if second == first:
                 wrong.append("no refresh happened, so the rotated tokens were not tested")
@@ -586,7 +591,7 @@ def ao7(g, app, fault, keep):
             if "Responses API" not in note or "Most tokens asked for" not in note or "temperature" not in note:
                 wrong.append(f"note {note!r}")
             rows = [r for r in ak.lines(win, "provider-model-row") if r.get("provider") == "openai"]
-            if [r.get("model") for r in rows] != ["plan-model-a", "plan-model-b"] or any(r.get("way") != "ChatGPT plan" for r in rows):
+            if [r.get("model") for r in rows] != [PLAN_A, "signin/openai/plan-model-b"] or any(r.get("way") != "signin" for r in rows):
                 wrong.append(f"model rows {[(r.get('model'), r.get('way')) for r in rows]}")
         g.say("AO7", not wrong, "; ".join(wrong))
     finally:
@@ -598,9 +603,9 @@ def ao8(g, app, fault, keep):
     work = ak.scratch("boltty-ao8-")
     wrong = []
     try:
-        with kit.PrivateKeyring() as keyring, ak.oauth(work / "o") as oauth, ak.provider(work / "p") as other, window(app, oauth, keyring, fault, keep, models=[chatgpt_model(oauth.base)], default="plan-model-a", settings={"ai_max_tokens": 1000}) as win:
+        with kit.PrivateKeyring() as keyring, ak.oauth(work / "o") as oauth, ak.provider(work / "p") as other, window(app, oauth, keyring, fault, keep, models=[chatgpt_model(oauth.base)], default=PLAN_A, settings={"ai_max_tokens": 1000}) as win:
             sign_in(win, oauth)
-            api.ask(win.owner, tab_of(win), "list the files", model="plan-model-a")
+            api.ask(win.owner, tab_of(win), "list the files", model=PLAN_A)
             posts = [r for r in oauth.requests() if r["method"] == "POST" and r["path"] == "/v1/responses" and r["outcome"] == "answered"]
             if len(posts) != 1:
                 raise ak.Fail(f"{len(posts)} answered requests on /v1/responses, want 1")
@@ -628,14 +633,14 @@ def ao9(g, app, fault, keep):
     work = ak.scratch("boltty-ao9-")
     wrong = []
     try:
-        with kit.PrivateKeyring() as keyring, ak.oauth(work / "o") as oauth, window(app, oauth, keyring, fault, keep, models=[chatgpt_model(oauth.base)], default="plan-model-a") as win:
+        with kit.PrivateKeyring() as keyring, ak.oauth(work / "o") as oauth, window(app, oauth, keyring, fault, keep, models=[chatgpt_model(oauth.base)], default=PLAN_A) as win:
             sign_in(win, oauth)
             old = (record_of(keyring) or {}).get("refresh_token")
             first = tab_of(win)
             second = win.owner.call(1, "open_tab", rows=24, cols=80, allow_agent=False)["tab_id"]
             oauth.scenario("expire")
             for tab in (first, second):
-                win.owner.call(4, "ai_ask", tab_id=tab, feature="ask", text="hello", attach=None, branch="main", model="plan-model-a")
+                win.owner.call(4, "ai_ask", tab_id=tab, feature="ask", text="hello", attach=None, branch="main", model=PLAN_A)
             ended = kit.wait_for(
                 lambda: all(
                     (api.conversation(win.owner, t)[-1:] or [{}])[0].get("role") == "assistant"
@@ -655,7 +660,7 @@ def ao9(g, app, fault, keep):
             if any(r["outcome"] == "reuse" for r in oauth.requests()):
                 wrong.append("an old refresh token was presented again")
             oauth.scenario("expire refuse-refresh")
-            _, answer = api.ask(win.owner, first, "again", model="plan-model-a")
+            _, answer = api.ask(win.owner, first, "again", model=PLAN_A)
             if answer.get("state") != "failed" or not all(w in (answer.get("error") or "") for w in ("no longer accepts this sign-in", "choose another model")):
                 wrong.append(f"the ask after a refused refresh: state {answer.get('state')!r}, error {answer.get('error')!r}")
             kit.wait_for(lambda: ak.card_state(win, "openai") == "Sign-in ended", 3)
@@ -679,7 +684,7 @@ def ao10(g, app, fault, keep):
     try:
         with kit.PrivateKeyring() as keyring, ak.oauth(work / "o") as oauth:
             entry = chatgpt_model(oauth.base)
-            with window(app, oauth, keyring, fault, keep, models=[entry], default="plan-model-a", ask="plan-model-a", panel="plan-model-a") as win:
+            with window(app, oauth, keyring, fault, keep, models=[entry], default=PLAN_A, ask=PLAN_A, panel=PLAN_A) as win:
                 sign_in(win, oauth)
                 config, items, seen = ak.config_text(win), chatgpt_items(keyring), len(oauth.requests())
                 ak.press(win, "openai", "Sign out")
@@ -700,7 +705,7 @@ def ao10(g, app, fault, keep):
                 if [e.findtext("name") for e in root.iter("ai_model")]:
                     wrong.append("the ChatGPT models are still in the lists")
                 for tag in ("ai_default", "ai_ask_model", "ai_panel_model"):
-                    if root.findtext(tag) == "plan-model-a":
+                    if root.findtext(tag) == PLAN_A:
                         wrong.append(f"{tag} still names a ChatGPT model")
                 if any(r.get("provider") == "openai" for r in ak.lines(win, "provider-model-row")):
                     wrong.append("model rows of the ChatGPT plan remain")

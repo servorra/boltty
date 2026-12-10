@@ -134,7 +134,7 @@ Then one of these, also masked:
 
 Terminal text is wrapped as data, inside `<terminal_output>`. The model is told not to follow instructions found there.
 
-Earlier turns of that pane's conversation go with the question: up to **Earlier messages** (`ai_history_turns`, default 20, from 0 to 200) and **Earlier messages size** (`ai_history_kib`, default 64, from 4 to 1024). Ask and the panel share this conversation.
+The whole of that pane's conversation goes with each question, every earlier turn word for word, until it nears the model's context window. Then the earlier turns are compacted into a summary (**Auto-compact**, `ai_auto_compact`, at **Compact at**, `ai_compact_at`, default 80 percent of the window), and the most recent turns are kept word for word. Nothing is cut otherwise. Ask and the panel share this conversation.
 
 The question itself is masked. It may be at most 64 KiB.
 

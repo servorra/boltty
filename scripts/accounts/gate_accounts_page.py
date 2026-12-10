@@ -73,6 +73,16 @@ def entry(name, pid, url, model=None):
     return kit.model_entry(name, "cloud", ak.PROVIDERS[pid]["protocol"], url, model or name, provider=pid)
 
 
+def full(model_id, pid="anthropic", auth="key"):
+    """A model's full name, `auth/provider/model`, as the cards, the switches and the config name it."""
+    return f"{auth}/{pid}/{model_id}"
+
+
+def full_entry(model_id, pid, url):
+    """An `ai_models` entry under its full name, for the provider's key route."""
+    return entry(full(model_id, pid), pid, url, model_id)
+
+
 def models_in(win):
     return [e for e in ET.fromstring(ak.config_text(win)).iter("ai_model")]
 
@@ -94,8 +104,12 @@ def switch_of(win, model):
 
 def flip(win, model):
     control = switch_of(win, model)
+    if control is None and model.count("/") >= 2:
+        # Full names make the rows taller: a switch below the panel's edge is turned into view as a person would.
+        control = ak.reveal(win, model.split("/")[1], f"{model} in Boltty's model lists", "switch")
     if control is None:
-        raise ak.Fail(f"no switch for {model}")
+        seen = [c.get("label") for c in aset.controls(win) if c.get("kind") == "switch"]
+        raise ak.Fail(f"no switch for {model} (switches {seen})")
     win.click_box(control["box"])
     time.sleep(0.4)
 
@@ -224,7 +238,7 @@ def ap4(g, app, fault, keep):
             if ak.card_state(win, "anthropic") != "Key works · 3 models":
                 wrong.append(f"works: {ak.card_state(win, 'anthropic')!r}")
             ids = [r.get("model") for r in ak.lines(win, "provider-model-row") if r.get("provider") == "anthropic"]
-            if ids != ak.FAKE_IDS:
+            if ids != [full(i) for i in ak.FAKE_IDS]:
                 wrong.append(f"model rows {ids}")
         with kit.PrivateKeyring() as keyring, ak.provider(work / "q", require_key="another-key") as fake, ak.window(app, {"anthropic": fake.base}, keyring, fault, keep) as win:
             ak.open_accounts(win)
@@ -347,8 +361,8 @@ def ap7(g, app, fault, keep):
     try:
         with kit.PrivateKeyring() as keyring, ak.provider(work / "p") as fake:
             keyring.store(ak.KEY, url=ak.item_url("anthropic", fake.base), username="anthropic")
-            models = [entry("qwen3-coder-30b-a3b", "anthropic", fake.base)]
-            with ak.window(app, {"anthropic": fake.base}, keyring, fault, keep, models=models, default="qwen3-coder-30b-a3b") as win:
+            models = [full_entry("qwen3-coder-30b-a3b", "anthropic", fake.base)]
+            with ak.window(app, {"anthropic": fake.base}, keyring, fault, keep, models=models, default=full("qwen3-coder-30b-a3b")) as win:
                 ak.open_accounts(win)
                 ak.press(win, "anthropic", "Manage")
                 item = ak.item_url("anthropic", fake.base)
@@ -368,7 +382,7 @@ def ap7(g, app, fault, keep):
                 config, items = ak.config_text(win), ak.keyring_items(keyring)
                 ak.press(win, "anthropic", "Remove", 0.8)
                 question = (ak.lines(win, "provider-confirm") or [{}])[0]
-                want = "Remove the key from the keyring? The models you switched on for this provider are taken out of Boltty's lists too."
+                want = f"Remove the key from the keyring? These rows leave Boltty's lists: {full('qwen3-coder-30b-a3b')}."
                 if question.get("text") != want:
                     wrong.append(f"question {question.get('text')!r}")
                 if question.get("focus") != "Keep it":
@@ -402,54 +416,54 @@ def ap8(g, app, fault, keep):
                 ak.press(win, "anthropic", "Test", 1.2)
                 rows = [r for r in ak.lines(win, "provider-model-row") if r.get("provider") == "anthropic"]
                 on = [r.get("model") for r in rows if r.get("on")]
-                if on != ak.FAKE_IDS[:2]:
+                if on != [full(i) for i in ak.FAKE_IDS[:2]]:
                     wrong.append(f"on after Test: {on}")
                 chips = [r.get("model") for r in rows if r.get("default")]
                 default = ET.fromstring(ak.config_text(win)).findtext("ai_default")
                 names = [e.findtext("name") for e in models_in(win)]
-                if names != ak.FAKE_IDS[:2]:
+                if names != [full(i) for i in ak.FAKE_IDS[:2]]:
                     wrong.append(f"entries {names}")
-                want = {"name": ak.FAKE_IDS[0], "kind": "cloud", "provider": "anthropic", "protocol": "anthropic", "model": ak.FAKE_IDS[0]}
+                want = {"name": full(ak.FAKE_IDS[0]), "kind": "cloud", "provider": "anthropic", "protocol": "anthropic", "model": ak.FAKE_IDS[0]}
                 first = models_in(win)[0] if models_in(win) else None
                 if first is not None and {k: first.findtext(k) for k in want} != want:
                     wrong.append(f"entry fields {[(c.tag, c.text) for c in first]}")
                 if chips != ([default] if default in on else []):
                     wrong.append(f"default chip on {chips}, ai_default {default!r}")
-                flip(win, ak.FAKE_IDS[2])
-                if [e.findtext("name") for e in models_in(win)] != ak.FAKE_IDS:
+                flip(win, full(ak.FAKE_IDS[2]))
+                if [e.findtext("name") for e in models_in(win)] != [full(i) for i in ak.FAKE_IDS]:
                     wrong.append("switching the third on did not add exactly one entry")
-                flip(win, ak.FAKE_IDS[2])
-                if [e.findtext("name") for e in models_in(win)] != ak.FAKE_IDS[:2]:
+                flip(win, full(ak.FAKE_IDS[2]))
+                if [e.findtext("name") for e in models_in(win)] != [full(i) for i in ak.FAKE_IDS[:2]]:
                     wrong.append("switching it off did not remove it")
         # A switched-off default returns to "Same as default" (D4); the file still loads.
         with kit.PrivateKeyring() as keyring, ak.provider(work / "d") as fake:
             keyring.store(ak.KEY, url=ak.item_url("anthropic", fake.base), username="anthropic")
-            models = [entry(i, "anthropic", fake.base) for i in ak.FAKE_IDS[:2]]
-            with ak.window(app, {"anthropic": fake.base}, keyring, fault, keep, models=models, default=ak.FAKE_IDS[0], ask=ak.FAKE_IDS[1], panel=ak.FAKE_IDS[1]) as win:
+            models = [full_entry(i, "anthropic", fake.base) for i in ak.FAKE_IDS[:2]]
+            with ak.window(app, {"anthropic": fake.base}, keyring, fault, keep, models=models, default=full(ak.FAKE_IDS[0]), ask=full(ak.FAKE_IDS[1]), panel=full(ak.FAKE_IDS[1])) as win:
                 ak.open_accounts(win)
                 ak.press(win, "anthropic", "Manage")
-                flip(win, ak.FAKE_IDS[1])
+                flip(win, full(ak.FAKE_IDS[1]))
                 root = ET.fromstring(ak.config_text(win))
                 if root.findtext("ai_ask_model") or root.findtext("ai_panel_model"):
                     wrong.append("a choice still names the model that was switched off")
-                if root.findtext("ai_default") != ak.FAKE_IDS[0]:
+                if root.findtext("ai_default") != full(ak.FAKE_IDS[0]):
                     wrong.append("the default changed with an unrelated model")
         # The 33rd.
         with kit.PrivateKeyring() as keyring, ak.provider(work / "c") as fake:
             keyring.store(ak.KEY, url=ak.item_url("anthropic", fake.base), username="anthropic")
-            models = [entry(f"filler-{i:02d}", "anthropic", fake.base) for i in range(31)] + [entry(ak.FAKE_IDS[0], "anthropic", fake.base)]
-            with ak.window(app, {"anthropic": fake.base}, keyring, fault, keep, models=models, default=ak.FAKE_IDS[0]) as win:
+            models = [full_entry(f"filler-{i:02d}", "anthropic", fake.base) for i in range(31)] + [full_entry(ak.FAKE_IDS[0], "anthropic", fake.base)]
+            with ak.window(app, {"anthropic": fake.base}, keyring, fault, keep, models=models, default=full(ak.FAKE_IDS[0])) as win:
                 ak.open_accounts(win)
                 ak.press(win, "anthropic", "Manage")
                 ak.press(win, "anthropic", "Test", 1.2)
                 before = ak.config_text(win)
-                flip(win, ak.FAKE_IDS[1])
+                flip(win, full(ak.FAKE_IDS[1]))
                 notes = [a.get("text") for a in ak.lines(win, "provider-alert")]
                 if CAP not in notes or ak.config_text(win) != before:
                     wrong.append(f"33rd: notes {notes}, file changed {ak.config_text(win) != before}")
-                flip(win, ak.FAKE_IDS[0])
-                flip(win, ak.FAKE_IDS[1])
-                if ak.FAKE_IDS[1] not in [e.findtext("name") for e in models_in(win)]:
+                flip(win, full(ak.FAKE_IDS[0]))
+                flip(win, full(ak.FAKE_IDS[1]))
+                if full(ak.FAKE_IDS[1]) not in [e.findtext("name") for e in models_in(win)]:
                     wrong.append("after one went off the 33rd would not go on")
         g.say("AP8", not wrong, "; ".join(wrong))
     finally:
@@ -592,7 +606,7 @@ def ap11(g, app, fault, keep):
                     win.click_box(control["box"])
                     menu = kit.wait_for(lambda: (win.screen("model-menu") or {}).get("controls"), 3) or []
                     labels = [m.get("label") for m in menu if m.get("label")]
-                    want = {"claude-a · Anthropic", "grok-a · xAI", "local-a · Local endpoints, this computer"}
+                    want = {"key/anthropic/claude-a", "key/xai/grok-a", "local/local-a"}
                     got = {label for label in labels if label != "Same as default"}
                     if got != want:
                         wrong.append(f"{key} offers {sorted(got)}")

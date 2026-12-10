@@ -1515,8 +1515,6 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("ai_send_shell_folder", Bool(true), Free),
         setting("ai_context_lines", Whole(50), Range::Whole(0, 2000)),
         setting("ai_block_lines", Whole(400), Range::Whole(10, 5000)),
-        setting("ai_history_turns", Whole(20), Range::Whole(0, 200)),
-        setting("ai_history_kib", Whole(64), Range::Whole(4, 1024)),
         setting("ai_connect_timeout_s", Whole(5), Range::Whole(1, 60)),
         setting("ai_first_word_timeout_s", Whole(60), Range::Whole(5, 600)),
         setting("ai_idle_timeout_s", Whole(30), Range::Whole(5, 600)),

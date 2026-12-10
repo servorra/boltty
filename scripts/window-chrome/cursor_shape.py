@@ -40,7 +40,7 @@ NAMES = {
 
 # The expected shape per control kind of the control record (RECORD.md, "Cursor shapes"): a field takes text, every
 # other kind is clicked; a disabled control of any kind shows that it cannot be used.
-TEXT_KINDS = {"field"}
+TEXT_KINDS = {"field", "text-area"}
 
 
 def control_shape(control):

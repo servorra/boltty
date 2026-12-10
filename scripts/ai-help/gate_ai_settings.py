@@ -34,16 +34,16 @@ Expected results, fixed before the run (P the fake's port; KEY gate_ai_help.FIXT
   S1 layout     AI help sits between Agents and History in the section list; on the page every settings-row (as the
                 page is scrolled through) is at least 64 high; the model openers and the fields are 32 high (+-1); the
                 row ai_accounts has its "Accounts & models" button; the page has no Add model button, no model row and
-                no editor field. Fault ai-field-120.
+                no editor field. No fault (2026-12-09: ai-field-120 is gone; see FAULTS).
   S2 round trip Default model -> cloud-large, Ask in the input -> cloud-large, Help panel -> local-fast; Shell and
                 folder off; Recent output + + (70); and each field typed a value inside its range: Attached block 600,
-                Earlier messages 30, Earlier messages size 128, Connect 10, First word 90, Between words 45, Whole
+                Connect 10 (Earlier messages and its size were retired on 2026-12-09), First word 90, Between words 45, Whole
                 answer 600, Longest answer 128, Most tokens asked for 2048. config.xml then holds exactly those values
                 (ai_default, ai_ask_model, ai_panel_model, and each key). Bounds: Recent output at 2000 (written in the
                 file) and + stays 2000; Connect typed 61 leaves the file's value (10). Fault ai-setting-not-written.
   S5 Post-AI    post_ai on: the section list has no AI help; from Agents, Ctrl+Page_Down opens History; Tab through the
                 section list never shows the AI help page. Fault postai-ai-page.
-  S6 Reset to   A fresh config: no row of the eleven holds "Reset to default". Recent output + x7 (120): that row
+  S6 Reset to   A fresh config: no row of SETTING_ROWS holds "Reset to default". Recent output + x7 (120): that row
      default    holds it, no other does, config.xml has <ai_context_lines>120</ai_context_lines>. Its Reset to default:
                 the row's value is "50", it holds no Reset, and config.xml has no ai_context_lines element.
                 Faults reset-keeps-value, reset-shown-at-default.
@@ -88,12 +88,10 @@ ONLY = arg("--only")
 KEEP = "--keep" in ARGS
 SCREEN = "settings"
 KEY = kit.FIXTURE_KEY
-ELEVEN = (
+SETTING_ROWS = (
     "ai_send_shell_folder",
     "ai_context_lines",
     "ai_block_lines",
-    "ai_history_turns",
-    "ai_history_kib",
     "ai_connect_timeout_s",
     "ai_first_word_timeout_s",
     "ai_idle_timeout_s",
@@ -103,8 +101,6 @@ ELEVEN = (
 )
 FIELDS = {
     "ai_block_lines": "600",
-    "ai_history_turns": "30",
-    "ai_history_kib": "128",
     "ai_connect_timeout_s": "10",
     "ai_first_word_timeout_s": "90",
     "ai_idle_timeout_s": "45",
@@ -122,7 +118,8 @@ NAMES = {
     "S8": "settings-reach-requests",
 }
 FAULTS = {
-    "ai-field-120": "S1",
+    # ai-field-120 (S1) removed 2026-12-09: the 120 px model editor field it widened left AI help with the model editor
+    # when Accounts & models took the models over; no AI help field has a width of its own, so it cannot be planted.
     "ai-setting-not-written": "S2",
     "postai-ai-page": "S5",
     "reset-keeps-value": "S6",

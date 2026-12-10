@@ -12,6 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use boltty_state::{
     accounts::{self, Owner, Provider, PROVIDERS},
     ai_config::{AiConfig, AiModel},
+    prompt_stack::{self, Mode},
 };
 use serde_json::{Map, Value, json};
 
@@ -41,6 +42,131 @@ pub const ENDPOINT_TOKEN_FIELDS: [&str; accounts::ENDPOINTS_MAX] = [
     "account.etoken.14",
     "account.etoken.15",
 ];
+/// The text the sign-in dialog's paste field keeps under.
+pub const PASTE_FIELD: &str = "account.paste";
+/// The most models Boltty's lists hold: each has a context window, a prompt and its mode under these keys, by its place
+/// in `ai_models`. (Fixed names, since a field's key is a static string.)
+pub const MODEL_WINDOW_FIELDS: [&str; 32] = [
+    "ai_model_window.0",
+    "ai_model_window.1",
+    "ai_model_window.2",
+    "ai_model_window.3",
+    "ai_model_window.4",
+    "ai_model_window.5",
+    "ai_model_window.6",
+    "ai_model_window.7",
+    "ai_model_window.8",
+    "ai_model_window.9",
+    "ai_model_window.10",
+    "ai_model_window.11",
+    "ai_model_window.12",
+    "ai_model_window.13",
+    "ai_model_window.14",
+    "ai_model_window.15",
+    "ai_model_window.16",
+    "ai_model_window.17",
+    "ai_model_window.18",
+    "ai_model_window.19",
+    "ai_model_window.20",
+    "ai_model_window.21",
+    "ai_model_window.22",
+    "ai_model_window.23",
+    "ai_model_window.24",
+    "ai_model_window.25",
+    "ai_model_window.26",
+    "ai_model_window.27",
+    "ai_model_window.28",
+    "ai_model_window.29",
+    "ai_model_window.30",
+    "ai_model_window.31",
+];
+pub const MODEL_PROMPT_FIELDS: [&str; 32] = [
+    "ai_model_prompt.0",
+    "ai_model_prompt.1",
+    "ai_model_prompt.2",
+    "ai_model_prompt.3",
+    "ai_model_prompt.4",
+    "ai_model_prompt.5",
+    "ai_model_prompt.6",
+    "ai_model_prompt.7",
+    "ai_model_prompt.8",
+    "ai_model_prompt.9",
+    "ai_model_prompt.10",
+    "ai_model_prompt.11",
+    "ai_model_prompt.12",
+    "ai_model_prompt.13",
+    "ai_model_prompt.14",
+    "ai_model_prompt.15",
+    "ai_model_prompt.16",
+    "ai_model_prompt.17",
+    "ai_model_prompt.18",
+    "ai_model_prompt.19",
+    "ai_model_prompt.20",
+    "ai_model_prompt.21",
+    "ai_model_prompt.22",
+    "ai_model_prompt.23",
+    "ai_model_prompt.24",
+    "ai_model_prompt.25",
+    "ai_model_prompt.26",
+    "ai_model_prompt.27",
+    "ai_model_prompt.28",
+    "ai_model_prompt.29",
+    "ai_model_prompt.30",
+    "ai_model_prompt.31",
+];
+pub const MODEL_MODE_FIELDS: [&str; 32] = [
+    "ai_model_prompt_mode.0",
+    "ai_model_prompt_mode.1",
+    "ai_model_prompt_mode.2",
+    "ai_model_prompt_mode.3",
+    "ai_model_prompt_mode.4",
+    "ai_model_prompt_mode.5",
+    "ai_model_prompt_mode.6",
+    "ai_model_prompt_mode.7",
+    "ai_model_prompt_mode.8",
+    "ai_model_prompt_mode.9",
+    "ai_model_prompt_mode.10",
+    "ai_model_prompt_mode.11",
+    "ai_model_prompt_mode.12",
+    "ai_model_prompt_mode.13",
+    "ai_model_prompt_mode.14",
+    "ai_model_prompt_mode.15",
+    "ai_model_prompt_mode.16",
+    "ai_model_prompt_mode.17",
+    "ai_model_prompt_mode.18",
+    "ai_model_prompt_mode.19",
+    "ai_model_prompt_mode.20",
+    "ai_model_prompt_mode.21",
+    "ai_model_prompt_mode.22",
+    "ai_model_prompt_mode.23",
+    "ai_model_prompt_mode.24",
+    "ai_model_prompt_mode.25",
+    "ai_model_prompt_mode.26",
+    "ai_model_prompt_mode.27",
+    "ai_model_prompt_mode.28",
+    "ai_model_prompt_mode.29",
+    "ai_model_prompt_mode.30",
+    "ai_model_prompt_mode.31",
+];
+/// A provider card's prompt and mode, by the card's place in [`CARDS`] (the local endpoints' included).
+pub const PROVIDER_PROMPT_FIELDS: [&str; 5] = [
+    "ai_provider_prompt.anthropic",
+    "ai_provider_prompt.openai",
+    "ai_provider_prompt.xai",
+    "ai_provider_prompt.google",
+    "ai_provider_prompt.local",
+];
+pub const PROVIDER_MODE_FIELDS: [&str; 5] = [
+    "ai_provider_prompt_mode.anthropic",
+    "ai_provider_prompt_mode.openai",
+    "ai_provider_prompt_mode.xai",
+    "ai_provider_prompt_mode.google",
+    "ai_provider_prompt_mode.local",
+];
+/// The context window a model has when the user set none and the provider reported none: for an API or sign-in model,
+/// and for a local one.
+pub const WINDOW_DEFAULT: u64 = 256_000;
+pub const WINDOW_LOCAL: u64 = 32_768;
 /// The cards in the page's order: the four providers, then the local endpoints.
 pub const CARDS: [&str; 5] = ["anthropic", "openai", "xai", "google", "local"];
 /// The local endpoints' card id.
@@ -50,8 +176,6 @@ const PAGE_NOTE: &str = "Opening this page sends nothing. A key is tried only wh
 const KEYRING_NOTICE: &str =
     "No system keyring was found. Cloud keys and the ChatGPT sign-in need one, so they are off. Local models work without it.";
 const STORED: &str = "In the system keyring. Boltty cannot show it again.";
-const REMOVE_QUESTION: &str =
-    "Remove the key from the keyring? The models you switched on for this provider are taken out of Boltty's lists too.";
 const MODELS_NOTE: &str =
     "Switch on the models that belong in Boltty's lists. The default is chosen on Settings > AI help.";
 
@@ -64,6 +188,27 @@ pub enum Action {
     UseKey,
     /// "Continue with ChatGPT".
     ChatGpt,
+    /// "Sign in" on an Anthropic or xAI card: the consent dialog of that provider.
+    SignIn(&'static str),
+    /// The Anthropic waiting dialog's "Use this code": the pasted code or address goes to the server.
+    UseCode,
+    /// The xAI dialog's "Copy code" and "Open page".
+    CopyCode,
+    OpenPage,
+    /// Sign out on a provider's row: asks first.
+    AskSignOutOf(&'static str),
+    /// A model's "Prompt" button: opens or closes its prompt box, by the model's place in the lists.
+    ModelPrompt(usize),
+    /// Preview of the prompt a model gets (the place in the lists), a provider's models get, or Ask's or the panel's.
+    PreviewModel(usize),
+    PreviewProvider(&'static str),
+    PreviewGlobal,
+    PreviewAsk,
+    PreviewPanel,
+    /// The preview dialog's switch between Ask's text and the help panel's: whether it is the panel's.
+    PreviewFor(bool),
+    /// The preview dialog's Close.
+    ClosePreview,
     /// Show or Hide on a key field.
     Show,
     SaveKey(&'static str),
@@ -112,8 +257,11 @@ impl Action {
     pub fn primary(self) -> bool {
         matches!(
             self,
-            Action::ChatGpt | Action::SaveKey(_) | Action::AddEndpoint | Action::SaveToken(_) | Action::Kind(_, true)
+            Action::ChatGpt | Action::SignIn(_) | Action::SaveKey(_) | Action::AddEndpoint | Action::SaveToken(_)
+                | Action::Kind(_, true)
                 | Action::OpenBrowser
+                | Action::UseCode
+                | Action::OpenPage
         )
     }
 }
@@ -150,12 +298,25 @@ pub struct EndpointView {
 /// A sign-in dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dialog {
-    /// "Use your ChatGPT plan in Boltty?"
-    Consent,
-    /// "Finish signing in in your browser", with the address the browser was sent to.
-    Waiting(String),
-    /// "ChatGPT sign-in did not finish", and why.
-    Failed(String),
+    /// "Use your ChatGPT plan in Boltty?" (or Claude plan, or xAI account): the provider's id.
+    Consent(&'static str),
+    /// "Finish signing in in your browser", with the provider and the address the browser was sent to.
+    Waiting(&'static str, String),
+    /// xAI's "Enter this code at xAI": the code, and the page it is entered at (the one with the code in it when xAI
+    /// gave one).
+    Device { code: String, page: String },
+    /// "<Provider> sign-in did not finish", and why.
+    Failed(&'static str, String),
+}
+
+impl Dialog {
+    /// The provider the dialog is about.
+    pub fn provider(&self) -> &'static str {
+        match self {
+            Dialog::Consent(id) | Dialog::Waiting(id, _) | Dialog::Failed(id, _) => id,
+            Dialog::Device { .. } => "xai",
+        }
+    }
 }
 
 /// The ChatGPT sign-in as the session server last said.
@@ -165,6 +326,29 @@ pub enum Plan {
     None,
     SignedIn(String),
     Ended(String),
+    /// xAI answered 403 to a request made with the sign-in: its words (the sign-in is kept, to sign out of).
+    Refused(String),
+}
+
+/// What the prompt preview shows the prompt of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Preview {
+    /// A model's: its place in the lists.
+    Model(usize),
+    /// A provider's, with the first of its models in the lists (or none).
+    Provider(&'static str),
+    /// The global prompt, Ask's or the help panel's, with the model that feature uses.
+    Global,
+    Ask,
+    Panel,
+}
+
+impl AccountsPage {
+    /// A provider's sign-in as last said.
+    pub fn plan_of(&self, id: &str) -> &Plan {
+        static NONE: Plan = Plan::None;
+        self.plans.get(id).unwrap_or(&NONE)
+    }
 }
 
 /// Accounts & models' state beside the settings.
@@ -182,6 +366,8 @@ pub struct AccountsPage {
     pub confirm: Option<&'static str>,
     /// Each card's alert (`role=alert`).
     pub alerts: HashMap<&'static str, String>,
+    /// What the last rejected entry in a field said, by the field's key, until that field takes a good one.
+    pub row_errors: HashMap<&'static str, String>,
     pub tested: HashMap<&'static str, Tested>,
     /// The key status by `<owner>@<address>`.
     pub keys: HashMap<String, KeyStatus>,
@@ -213,10 +399,24 @@ pub struct AccountsPage {
     pub dialog_focus: Vec<gpui::FocusHandle>,
     /// The dialog's first button takes the keyboard when it next draws.
     pub focus_dialog: bool,
-    /// The ChatGPT sign-in.
-    pub plan: Plan,
-    /// The sign-out question is open.
+    /// Each model's context window as the server last said (`ai_windows`), by full name: tokens, where the number
+    /// came from (`user`, `detected` or `default`) and the provider that reported it.
+    pub windows: HashMap<String, (u64, String, String)>,
+    /// Each provider's sign-in as the session server last said (ChatGPT's is `openai`).
+    pub plans: HashMap<&'static str, Plan>,
+    /// The sign-out question is open, for this provider.
     pub confirm_sign_out: bool,
+    pub sign_out_provider: &'static str,
+    /// The pasted code or address of an Anthropic sign-in, its focus, and whether Enter asked for it to be used.
+    pub paste_focus: Option<gpui::FocusHandle>,
+    pub submit_paste: bool,
+    pub paste_error: Option<String>,
+    /// The models whose prompt box is open, by name.
+    pub prompt_open: BTreeSet<String>,
+    /// The prompt preview shown over the page, if any, and the model it is for.
+    pub preview: Option<Preview>,
+    /// The preview shows the help panel's text rather than Ask's.
+    pub preview_panel: bool,
     /// When the window last asked whether the sign-in still stands.
     pub plan_checked: Option<std::time::Instant>,
     /// When a key or token was last saved or removed, by `<owner>@<address>`: a key-status answer asked for before
@@ -235,6 +435,7 @@ impl Default for AccountsPage {
             replacing: BTreeSet::new(),
             confirm: None,
             alerts: HashMap::new(),
+            row_errors: HashMap::new(),
             tested: HashMap::new(),
             keys: HashMap::new(),
             listed: HashMap::new(),
@@ -251,8 +452,16 @@ impl Default for AccountsPage {
             dialog: None,
             dialog_focus: Vec::new(),
             focus_dialog: false,
-            plan: Plan::None,
+            windows: HashMap::new(),
+            plans: HashMap::new(),
             confirm_sign_out: false,
+            sign_out_provider: "openai",
+            paste_focus: None,
+            submit_paste: false,
+            paste_error: None,
+            prompt_open: BTreeSet::new(),
+            preview: None,
+            preview_panel: false,
             plan_checked: None,
             changed_at: HashMap::new(),
             signin_url: None,
@@ -314,10 +523,6 @@ fn key_page(provider: &Provider) -> &'static str {
 /// Why a provider takes a key and no sign-in, under its header.
 fn why_key(provider: &Provider) -> Option<&'static str> {
     match provider.id {
-        "anthropic" => Some(
-            "Anthropic's subscription sign-in is only for its own apps, so Boltty takes a key. Claude Code in a pane keeps its own sign-in.",
-        ),
-        "xai" => Some("xAI has no sign-in for apps like Boltty, so it takes a key."),
         "google" => Some("Google's sign-in needs a Cloud project of your own, so Boltty takes a key."),
         _ => None,
     }
@@ -327,6 +532,14 @@ fn why_key(provider: &Provider) -> Option<&'static str> {
 fn dead(page: &AccountsPage, card: &str) -> Option<&'static str> {
     // The planted `signin-in-remote-window` keeps OpenAI's card (and its sign-in) usable in a remote window.
     if page.remote.is_some() && card == "openai" && control_fault("signin-in-remote-window") {
+        return None;
+    }
+    // The planted `signin-remote-enabled` does the same for every provider with a sign-in.
+    if page.remote.is_some() && accounts::signin_of(card).is_some() && control_fault("signin-remote-enabled") {
+        return None;
+    }
+    // The planted `signin-card-alive-without-keyring` keeps the Anthropic and xAI cards usable with no keyring.
+    if !page.keyring && accounts::signin_of(card).is_some() && control_fault("signin-card-alive-without-keyring") {
         return None;
     }
     if page.remote.is_some() {
@@ -362,7 +575,30 @@ pub fn card_models<'a>(ai: &'a AiConfig, page: &AccountsPage, owner: &Owner<'_>,
         .collect()
 }
 
-/// The switches of a card's models, with the note above them and the cap's notice when it was reached.
+/// A model's full name as the lists show it: the entry's own name when it is on, else the name it would get.
+fn shown_name(entry: Option<&AiModel>, owner: &Owner<'_>, id: &str) -> String {
+    if let Some(entry) = entry {
+        return entry.name.clone();
+    }
+    match owner {
+        Owner::Cloud { provider, .. } => format!("key/{}/{id}", provider.id),
+        Owner::SignIn(provider) => format!("signin/{provider}/{id}"),
+        Owner::ChatGpt => format!("signin/openai/{id}"),
+        Owner::Local(_) => format!("local/{id}"),
+    }
+}
+
+/// The slot a provider's sign-in model list is kept under (OpenAI's is the ChatGPT plan's, as before).
+pub fn signin_slot(card: &str) -> String {
+    match accounts::signin_of(card) {
+        Some((_, _, url)) if card == "openai" => slot("chatgpt", url),
+        Some((_, _, url)) => slot(&format!("signin:{card}"), url),
+        None => slot(card, ""),
+    }
+}
+
+/// The switches of a card's models, with the note above them and the cap's notice when it was reached. Each model that
+/// is on has its context window under it, and its prompt (shown by its Prompt button).
 fn model_rows(context: &PageContext<'_>, card: &'static str, place: usize, owner: &Owner<'_>, slot_key: &str, enabled: bool) -> Vec<Row> {
     let ai = &context.config.ai;
     let page = context.accounts;
@@ -371,8 +607,12 @@ fn model_rows(context: &PageContext<'_>, card: &'static str, place: usize, owner
         return Vec::new();
     }
     let group = card_group(card);
-    let mut rows = vec![Row::buttons("Models", MODELS_NOTE, Vec::new()).record_group(group).user_data()];
-    if page.cap == Some(card) {
+    let mut rows = Vec::new();
+    // The note and the cap's notice start the card's list once, not again for its second route.
+    if place == 0 || card == LOCAL {
+        rows.push(Row::buttons("Models", MODELS_NOTE, Vec::new()).record_group(group).user_data());
+    }
+    if page.cap == Some(card) && place == 0 {
         let mut fields = Map::new();
         fields.insert("provider".into(), json!(card));
         rows.push(note(accounts::MODEL_CAP, "provider-alert", fields));
@@ -380,32 +620,296 @@ fn model_rows(context: &PageContext<'_>, card: &'static str, place: usize, owner
     for (index, (id, entry)) in models.into_iter().enumerate() {
         let on = entry.is_some();
         let default = entry.is_some_and(|entry| ai.default.as_deref() == Some(entry.name.as_str()));
-        let way = entry.and_then(|entry| entry.auth.as_ref()).map(|_| "ChatGPT plan");
+        let name = shown_name(entry, owner, &id);
         let mut chips = Vec::new();
-        if let Some(way) = way {
-            chips.push(way);
-        }
         if default {
             chips.push("default");
         }
         let mut fields = Map::new();
         fields.insert("provider".into(), json!(card));
-        fields.insert("model".into(), json!(id));
+        // `model` is the full name (`key/anthropic/claude-sonnet-5-5`); the provider's own id is `id`.
+        fields.insert("model".into(), json!(name));
+        fields.insert("id".into(), json!(id));
+        fields.insert("way".into(), json!(if matches!(owner, Owner::SignIn(_) | Owner::ChatGpt) { "signin" } else { "key" }));
         fields.insert("on".into(), json!(on));
         fields.insert("default".into(), json!(default));
-        fields.insert("way".into(), json!(way.unwrap_or_default()));
         let slot_own = page.keys.get(slot_key).is_some_and(|key| entry.is_some_and(|entry| key.own.contains(&entry.name)));
         fields.insert("own".into(), json!(slot_own));
-        let mut row = Row::switch("", id.clone(), chips.join(" \u{b7} "), on)
+        let mut row = Row::switch("", name.clone(), chips.join(" \u{b7} "), on)
             .record_group(group)
             .landmark("provider-model-row", (place * 64 + index) as u32, fields)
             .user_data();
         row.action = Some(ButtonAction::Account(Action::Model(card, place, index)));
-        row.control_label = Some(format!("{id} in Boltty's model lists").into());
+        row.control_label = Some(format!("{name} in Boltty's model lists").into());
         row.enabled = enabled;
         rows.push(row);
+        if let Some(entry) = entry
+            && let Some(at) = ai.models.iter().position(|model| model.name == entry.name)
+            && at < MODEL_WINDOW_FIELDS.len()
+        {
+            // The planted `window-row-missing` leaves a local model without its context window row.
+            if !(entry.kind == boltty_state::ai_config::Kind::Local && context.faults.is("window-row-missing")) {
+                rows.extend(window_row(context, at, entry, group));
+            }
+            rows.extend(model_prompt_rows(context, at, entry, group));
+        }
     }
     rows
+}
+
+/// A model entry's context window row: the number in force, where it came from, and Reset when the user set it.
+fn window_row(context: &PageContext<'_>, at: usize, entry: &AiModel, group: &'static str) -> Vec<Row> {
+    let ai = &context.config.ai;
+    let local = entry.kind == boltty_state::ai_config::Kind::Local;
+    let default = if local { WINDOW_LOCAL } else { WINDOW_DEFAULT };
+    let (tokens, source, word) = match (entry.context_window, context.accounts.windows.get(&entry.name)) {
+        (Some(set), _) => (u64::from(set), "set by you".to_owned(), "user"),
+        (None, Some((tokens, source, provider))) if source == "detected" => {
+            (*tokens, format!("detected from {provider}"), "detected")
+        }
+        (None, _) if local => (default, "default for local models: the server did not report one".to_owned(), "default"),
+        (None, _) => (default, "default: the provider did not report one".to_owned(), "default"),
+    };
+    let models = ai.models.clone();
+    let reset = {
+        let mut models = models.clone();
+        models[at].context_window = None;
+        vec![models_write(&models)]
+    };
+    let error = context.accounts.row_errors.get(MODEL_WINDOW_FIELDS[at]).cloned().unwrap_or_default();
+    let row = Row::field(
+        MODEL_WINDOW_FIELDS[at],
+        "Context window",
+        if error.is_empty() { format!("Tokens \u{b7} {source}") } else { error.clone() },
+        group_number(tokens),
+        window_text,
+    )
+    .own_reset(entry.context_window.is_some(), group_number(default), reset)
+    .writes(move |value| {
+        let mut models = models.clone();
+        models[at].context_window = value.as_u64().and_then(|tokens| u32::try_from(tokens).ok());
+        vec![models_write(&models)]
+    })
+    .record_group(group)
+    .user_data();
+    let mut row = row;
+    row.field_width = Some(160.0);
+    row.control_label = Some(format!("Context window of {}, in tokens", entry.name).into());
+    let mut fields = Map::new();
+    fields.insert("model".into(), json!(entry.name));
+    fields.insert("value".into(), json!(tokens));
+    // The planted `window-source-wrong` says a detected value was set by the person.
+    let word = if word == "detected" && context.faults.is("window-source-wrong") { "user" } else { word };
+    fields.insert("source".into(), json!(word));
+    fields.insert("error".into(), json!(error));
+    vec![row.landmark("model-window-row", at as u32, fields)]
+}
+
+/// The models list as the config file holds it, for a write.
+pub fn models_write(models: &[AiModel]) -> (&'static str, Option<Value>) {
+    ("ai_models", Some(Value::Array(models.iter().map(AiModel::to_json).collect())))
+}
+
+/// A number with commas between its thousands (`256,000`).
+pub fn group_number(number: u64) -> String {
+    crate::settings::group_digits(number as usize)
+}
+
+/// A context window as typed: a whole number of tokens from 4,096 to 10,000,000, commas and spaces allowed.
+pub fn window_text(typed: &str) -> Result<Value, String> {
+    let bare: String = typed.chars().filter(|c| !matches!(c, ',' | ' ' | '\u{a0}' | '_')).collect();
+    // The planted `field-accepts-bad` takes 4,095 and `field-rejects-edge` refuses 4,096.
+    let least = if control_fault("field-accepts-bad") {
+        boltty_state::ai_config::WINDOW_LEAST - 1
+    } else if control_fault("field-rejects-edge") {
+        boltty_state::ai_config::WINDOW_LEAST + 1
+    } else {
+        boltty_state::ai_config::WINDOW_LEAST
+    };
+    match bare.parse::<u64>() {
+        Ok(tokens) if (least..=boltty_state::ai_config::WINDOW_MOST).contains(&tokens) => Ok(json!(tokens)),
+        _ => Err("A whole number of tokens from 4,096 to 10,000,000, for example 200,000.".to_owned()),
+    }
+}
+
+/// A prompt as typed: at most 4,000 characters, line breaks allowed, no other control character.
+pub fn prompt_text(typed: &str) -> Result<Value, String> {
+    prompt_stack::check_text("Prompt", typed)?;
+    Ok(json!(typed))
+}
+
+/// What a prompt box writes for its text and its mode.
+pub type PromptApply = std::rc::Rc<dyn Fn(Option<String>, Mode) -> Vec<(&'static str, Option<Value>)>>;
+
+/// One prompt: its text area, its Add to or Replace, its count (the area draws it), Preview and Reset.
+pub struct PromptBox {
+    pub key: &'static str,
+    /// None for Boltty's default prompt, which has no mode.
+    pub mode_key: Option<&'static str>,
+    pub label: String,
+    pub description: String,
+    pub text: String,
+    pub mode: Mode,
+    pub group: &'static str,
+    /// The words of the Reset button's tip: "Reset" or "Reset to default".
+    pub apply: PromptApply,
+    pub preview: Option<Action>,
+    /// What the area holds when nothing is changed from Boltty's own (only the default prompt has one).
+    pub default: Option<String>,
+    /// Reset page to defaults takes this prompt too, listing it by this name (the default and global prompts, which
+    /// are settings with defaults of their own; the other levels are the user's data and are left alone).
+    pub page_name: Option<&'static str>,
+}
+
+/// The rows of a prompt box.
+pub fn prompt_rows(prompt: PromptBox) -> Vec<Row> {
+    let PromptBox { key, mode_key, label, description, text, mode, group, apply, preview, default, page_name } = prompt;
+    let changed = match &default {
+        Some(default) => &text != default,
+        None => !text.is_empty() || mode == Mode::Replace,
+    };
+    let reset = apply(None, Mode::Add);
+    let write_text = {
+        let apply = std::rc::Rc::clone(&apply);
+        move |value: &Value| {
+            let text = value.as_str().map(str::to_owned).filter(|text| !text.is_empty());
+            apply(text, mode)
+        }
+    };
+    let mut area = Row::field(key, label, description, text.clone(), prompt_text)
+        .text_area(prompt_stack::PROMPT_MAX)
+        .own_reset(changed, default.map_or_else(|| "empty".to_owned(), |_| "Boltty's own text".to_owned()), reset)
+        .writes(write_text)
+        .record_group(group)
+        .user_data();
+    if let Some(name) = page_name {
+        area = area.reset_with_page(name, if text.is_empty() { "empty".to_owned() } else { "changed".to_owned() });
+    }
+    let mut rows = vec![area];
+    if let Some(mode_key) = mode_key {
+        let write_mode = {
+            let apply = std::rc::Rc::clone(&apply);
+            let text = Some(text.clone()).filter(|text| !text.is_empty());
+            move |value: &Value| apply(text.clone(), value.as_str().and_then(Mode::named).unwrap_or_default())
+        };
+        rows.push(
+            Row::segments(
+                mode_key,
+                "How it combines",
+                "Add to keeps everything above it. Replace drops Boltty's default prompt and every level above it; the locked part always stays.",
+                &[("Add to", json!("add")), ("Replace", json!("replace"))],
+                &json!(mode.name()),
+            )
+            .writes(write_mode)
+            .record_group(group)
+            .user_data(),
+        );
+    }
+    if let Some(preview) = preview {
+        rows.push(
+            Row::buttons(
+                "Preview the prompt",
+                "Exactly the system text Boltty sends, with this level's text in place.",
+                vec![("Preview".into(), ButtonAction::Account(preview))],
+            )
+                .record_group(group)
+                .user_data(),
+        );
+    }
+    rows
+}
+
+/// A model's Prompt button, and its prompt box when open.
+fn model_prompt_rows(context: &PageContext<'_>, at: usize, entry: &AiModel, group: &'static str) -> Vec<Row> {
+    let ai = &context.config.ai;
+    let open = context.accounts.prompt_open.contains(&entry.name);
+    let mut rows = vec![
+        Row::buttons(
+            "Prompt for this model",
+            match entry.prompt.as_deref().map(|text| text.chars().count()).filter(|&count| count > 0) {
+                Some(count) if entry.prompt_mode == Some(Mode::Replace) => {
+                    format!("Replaces Boltty's default, {} characters", crate::settings::group_digits(count))
+                }
+                Some(count) => format!("Adds {} characters", crate::settings::group_digits(count)),
+                None => "Adds nothing".to_owned(),
+            },
+            vec![
+                (if open { "Hide prompt".into() } else { "Prompt".into() }, ButtonAction::Account(Action::ModelPrompt(at))),
+                ("Preview".into(), ButtonAction::Account(Action::PreviewModel(at))),
+            ],
+        )
+        .record_group(group)
+        .user_data(),
+    ];
+    if open && at < MODEL_PROMPT_FIELDS.len() {
+        let models = ai.models.clone();
+        let apply: PromptApply = std::rc::Rc::new(move |text, mode| {
+            let mut models = models.clone();
+            models[at].prompt = text;
+            models[at].prompt_mode = (mode == Mode::Replace).then_some(mode);
+            vec![models_write(&models)]
+        });
+        let reset_all = context.faults.is("page-reset-clears-prompts");
+        let made = prompt_rows(PromptBox {
+            key: MODEL_PROMPT_FIELDS[at],
+            mode_key: Some(MODEL_MODE_FIELDS[at]),
+            label: format!("System prompt for {}", entry.name),
+            description: "Added for this model only.".into(),
+            text: entry.prompt.clone().unwrap_or_default(),
+            mode: entry.prompt_mode.unwrap_or_default(),
+            group,
+            apply,
+            preview: None,
+            default: None,
+            page_name: None,
+        });
+        rows.extend(with_page_reset(made, reset_all, MODEL_PROMPT_FIELDS[at]));
+    }
+    rows
+}
+
+/// The planted `page-reset-clears-prompts` makes Reset page to defaults take a model's or provider's own prompt too,
+/// which it must leave alone (they are the user's data).
+fn with_page_reset(rows: Vec<Row>, planted: bool, name: &'static str) -> Vec<Row> {
+    if !planted {
+        return rows;
+    }
+    rows.into_iter().map(|row| if row.own_reset.is_some() { row.reset_with_page(name, "") } else { row }).collect()
+}
+
+/// A provider card's own prompt, under its models.
+fn provider_prompt_rows(context: &PageContext<'_>, card: &'static str) -> Vec<Row> {
+    let ai = &context.config.ai;
+    let Some(place) = CARDS.iter().position(|known| *known == card) else { return Vec::new() };
+    let level = ai.provider_prompt(card);
+    let name = accounts::provider(card).map_or(accounts::LOCAL_NAME, |provider| provider.name);
+    let id = card;
+    let prompts = ai.provider_prompts.clone();
+    let apply: PromptApply = std::rc::Rc::new(move |text, mode| {
+        let mut prompts = prompts.clone();
+        prompts.retain(|(known, _)| known != id);
+        if text.is_some() || mode == Mode::Replace {
+            prompts.push((id.to_owned(), prompt_stack::Level { text, mode }));
+        }
+        vec![(
+            "ai_provider_prompts",
+            (!prompts.is_empty()).then(|| boltty_state::ai_config::provider_prompts_json(&prompts)),
+        )]
+    });
+    let made = prompt_rows(PromptBox {
+        key: PROVIDER_PROMPT_FIELDS[place],
+        mode_key: Some(PROVIDER_MODE_FIELDS[place]),
+        label: format!("System prompt for {name}"),
+        description: format!("Added for every {name} model that answers Ask or the help panel."),
+        text: level.text.unwrap_or_default(),
+        mode: level.mode,
+        group: card_group(card),
+        apply,
+        preview: Some(Action::PreviewProvider(card)),
+        default: None,
+        page_name: None,
+    });
+    with_page_reset(made, context.faults.is("page-reset-clears-prompts"), PROVIDER_PROMPT_FIELDS[place.min(PROVIDER_PROMPT_FIELDS.len() - 1)])
 }
 
 /// A cloud provider's state text and dot.
@@ -415,10 +919,12 @@ fn cloud_state(page: &AccountsPage, provider: &Provider, url: &str, listed: usiz
     }
     let key = page.keys.get(&slot(provider.id, url));
     let stored = key.is_some_and(|key| key.stored || !key.own.is_empty());
-    if provider.id == "openai" {
-        match &page.plan {
+    if accounts::signin_of(provider.id).is_some() {
+        match page.plan_of(provider.id) {
+            Plan::SignedIn(email) if email.is_empty() => return (Dot::Green, "Signed in".to_owned()),
             Plan::SignedIn(email) => return (Dot::Green, format!("Signed in \u{b7} {email}")),
             Plan::Ended(_) => return (Dot::Yellow, "Sign-in ended".to_owned()),
+            Plan::Refused(_) => return (Dot::Red, "Sign-in refused (403)".to_owned()),
             Plan::None => {}
         }
     }
@@ -511,7 +1017,7 @@ fn dot_only() -> bool {
 }
 
 /// Whether the gates planted fault `name` (only while the control record is on).
-fn control_fault(name: &str) -> bool {
+pub(super) fn control_fault(name: &str) -> bool {
     std::env::var("BOLTTY_CONTROL_RECORD").is_ok() && std::env::var("BOLTTY_CONTROL_FAULT").is_ok_and(|fault| fault == name)
 }
 
@@ -566,6 +1072,8 @@ fn cloud_rows(context: &PageContext<'_>, card: &'static str) -> Vec<Row> {
         let group = card_group(card);
         if card == "openai" {
             body.extend(chatgpt_rows(context));
+        } else if accounts::signin_of(card).is_some() {
+            body.extend(oauth_rows(context, card));
         } else if let Some(why) = why_key(provider) {
             body.push(Row::buttons("", why, Vec::new()).record_group(group).user_data());
         }
@@ -579,9 +1087,15 @@ fn cloud_rows(context: &PageContext<'_>, card: &'static str) -> Vec<Row> {
             body.push(note(&alert, "provider-alert", fields));
         }
         body.extend(model_rows(context, card, 0, &owner, &slot_key, true));
-        if card == "openai" && matches!(page.plan, Plan::SignedIn(_)) {
-            body.extend(model_rows(context, card, 1, &Owner::ChatGpt, &slot("chatgpt", accounts::CHATGPT_URL), true));
+        // A provider with a sign-in lists each model again for it, as its own row with its own switch.
+        if accounts::signin_of(card).is_some() {
+            let listed_in = matches!(page.plan_of(card), Plan::SignedIn(_))
+                || context.config.ai.models.iter().any(|entry| Owner::SignIn(card_static(card)).owns(entry));
+            if listed_in && !context.faults.is("model-rows-merged") {
+                body.extend(model_rows(context, card, 1, &Owner::SignIn(card_static(card)), &signin_slot(card), true));
+            }
         }
+        body.extend(provider_prompt_rows(context, card));
     }
     let mut text_rows = Vec::new();
     let head = header(card, provider.name, provider.sub, state.clone(), buttons.clone(), open, dead, String::new());
@@ -595,6 +1109,106 @@ fn cloud_rows(context: &PageContext<'_>, card: &'static str) -> Vec<Row> {
     all
 }
 
+/// The card's id as a static string (the cards are the page's fixed ones).
+pub fn card_static(card: &str) -> &'static str {
+    CARDS.iter().find(|known| **known == card).copied().unwrap_or(LOCAL)
+}
+
+/// The question that opens when Remove is pressed on a key: what leaves Boltty's lists with it.
+fn remove_question(ai: &AiConfig, provider: &Provider, url: &str) -> String {
+    let rows = accounts::remove_provider_rows(ai, provider, url);
+    if rows.is_empty() {
+        return "Remove the key from the keyring?".to_owned();
+    }
+    format!("Remove the key from the keyring? These rows leave Boltty's lists: {}.", rows.join(", "))
+}
+
+/// The sign-in row of an Anthropic or xAI card: the offer, the signed-in account with Sign out and its question, a
+/// sign-in that ended, or one the provider does not accept.
+fn oauth_rows(context: &PageContext<'_>, id: &'static str) -> Vec<Row> {
+    let page = context.accounts;
+    let ai = &context.config.ai;
+    let group = card_group(id);
+    let provider_name = accounts::provider(id).map_or(id, |provider| provider.name);
+    // The sign-in is named for the plan: Claude, not the company.
+    let name = if id == "anthropic" { "Claude" } else { provider_name };
+    let (what, how) = if id == "anthropic" {
+        ("your Claude plan", "You sign in in your browser")
+    } else {
+        ("your xAI account", "You sign in with a code you enter on xAI's page")
+    };
+    let mut fields = Map::new();
+    fields.insert("provider".into(), json!(id));
+    if page.confirm_sign_out && page.sign_out_provider == id {
+        let leaving = accounts::sign_out_rows(ai, id);
+        let mut question = format!(
+            "Sign out? Boltty forgets the sign-in on this computer. To end it at {provider_name} too, disconnect Boltty \
+             in your {provider_name} account."
+        );
+        if !leaving.is_empty() {
+            question.push_str(&format!(" These rows leave Boltty's lists: {}.", leaving.join(", ")));
+        }
+        let mut confirm = Map::new();
+        confirm.insert("provider".into(), json!(id));
+        confirm.insert("text".into(), json!(question));
+        confirm.insert("focus".into(), json!("Keep it"));
+        confirm.insert("removes".into(), json!(leaving));
+        return vec![
+            Row::buttons(
+                format!("Signed in with {name}"),
+                question,
+                vec![
+                    ("Sign out".into(), ButtonAction::Account(Action::SignOut)),
+                    ("Keep it".into(), ButtonAction::Account(Action::KeepSignIn)),
+                ],
+            )
+            .record_group(group)
+            .landmark("provider-confirm", 0, confirm)
+            .user_data(),
+        ];
+    }
+    let (title, text, buttons): (String, String, Vec<(&str, Action)>) = match page.plan_of(id) {
+        Plan::SignedIn(email) => (
+            format!("Signed in with {name}"),
+            if email.is_empty() {
+                "For Ask and the help panel only.".to_owned()
+            } else {
+                format!("{email}. For Ask and the help panel only.")
+            },
+            vec![("Sign out", Action::AskSignOutOf(id))],
+        ),
+        Plan::Ended(_) => (
+            "Sign-in ended".to_owned(),
+            format!("{provider_name} no longer accepts this sign-in. Sign in again, or choose another model."),
+            vec![("Sign in again", Action::SignIn(id)), ("Sign out", Action::AskSignOutOf(id))],
+        ),
+        Plan::Refused(why) => (
+            format!("{provider_name} did not accept this account"),
+            why.clone(),
+            vec![("Sign out", Action::AskSignOutOf(id))],
+        ),
+        Plan::None => (
+            format!("Sign in with {name}"),
+            format!(
+                "Use {what} for Ask and the help panel. {how}; the sign-in is kept in your system keyring."
+            ),
+            vec![("Sign in", Action::SignIn(id))],
+        ),
+    };
+    fields.insert("title".into(), json!(title));
+    fields.insert("text".into(), json!(text));
+    vec![
+        Row::buttons(
+            title,
+            text,
+            buttons.into_iter().map(|(label, action)| (label.into(), ButtonAction::Account(action))).collect(),
+        )
+        .record_group(group)
+        .landmark("signin-row", if id == "anthropic" { 0 } else { 1 }, fields)
+        .user_data(),
+    ]
+}
+
 /// The ChatGPT sign-in's row on OpenAI's card: the offer, the signed-in account (with Sign out and its question),
 /// or a sign-in that ended.
 fn chatgpt_rows(context: &PageContext<'_>) -> Vec<Row> {
@@ -603,8 +1217,8 @@ fn chatgpt_rows(context: &PageContext<'_>) -> Vec<Row> {
     let note_text = "A ChatGPT sign-in can use only OpenAI's Responses API, so \u{201c}Most tokens asked for\u{201d} and \
          temperature do not apply to its models.";
     let mut fields = Map::new();
-    let row = match &page.plan {
-        Plan::None => {
+    let row = match page.plan_of("openai") {
+        Plan::None | Plan::Refused(_) => {
             return vec![
                 Row::buttons(
                     "Sign in with ChatGPT",
@@ -625,6 +1239,7 @@ fn chatgpt_rows(context: &PageContext<'_>) -> Vec<Row> {
                     too, disconnect Boltty in ChatGPT's settings.";
                 let mut confirm = Map::new();
                 confirm.insert("provider".into(), json!("openai"));
+                confirm.insert("removes".into(), json!(accounts::sign_out_rows(&context.config.ai, "openai")));
                 confirm.insert("text".into(), json!(question));
                 confirm.insert("focus".into(), json!("Keep it"));
                 return vec![
@@ -683,9 +1298,11 @@ fn key_rows(context: &PageContext<'_>, provider: &Provider, url: &str, key: &Key
     key_fields.insert("stored".into(), json!(key.stored));
     key_fields.insert("own".into(), json!(!key.own.is_empty()));
     if page.confirm == Some(card) {
+        let question = remove_question(&context.config.ai, provider, url);
         let mut fields = Map::new();
         fields.insert("provider".into(), json!(card));
-        fields.insert("text".into(), json!(REMOVE_QUESTION));
+        fields.insert("text".into(), json!(question));
+        fields.insert("removes".into(), json!(accounts::remove_provider_rows(&context.config.ai, provider, url)));
         fields.insert(
             "focus".into(),
             json!(if context.faults.is("remove-focus-on-remove") { "Remove key" } else { "Keep it" }),
@@ -693,7 +1310,7 @@ fn key_rows(context: &PageContext<'_>, provider: &Provider, url: &str, key: &Key
         return vec![
             Row::buttons(
                 "API key",
-                REMOVE_QUESTION,
+                question,
                 vec![
                     ("Remove key".into(), ButtonAction::Account(Action::RemoveKey(card))),
                     ("Keep it".into(), ButtonAction::Account(Action::Keep(card))),
@@ -731,7 +1348,12 @@ fn key_rows(context: &PageContext<'_>, provider: &Provider, url: &str, key: &Key
         if page.replacing.contains(card) {
             buttons.push(("Cancel".into(), ButtonAction::Account(Action::CancelKey(card))));
         }
-        return vec![field, Row::buttons("", "", buttons).record_group(group).user_data()];
+        return vec![
+            field,
+            Row::buttons("Store the key", "The key goes to your system keyring, not to the config file.", buttons)
+                .record_group(group)
+                .user_data(),
+        ];
     }
     // A model's own key from before this page: shown as such, with Test (Replace stores the provider's key).
     if own {
@@ -796,6 +1418,7 @@ fn local_rows(context: &PageContext<'_>) -> Vec<Row> {
     let mut body = Vec::new();
     if open {
         body.extend(endpoint_rows(context));
+        body.extend(provider_prompt_rows(context, LOCAL));
     }
     let head = header(LOCAL, accounts::LOCAL_NAME, accounts::LOCAL_SUB, state.clone(), buttons.clone(), open, dead, String::new());
     let mut all = vec![head];
@@ -865,7 +1488,11 @@ fn endpoint_rows(context: &PageContext<'_>) -> Vec<Row> {
             field.enabled = page.keyring;
             rows.push(field);
             rows.push(
-                Row::buttons("", "", vec![("Save token".into(), ButtonAction::Account(Action::SaveToken(place)))])
+                Row::buttons(
+                    "Store the token",
+                    "The token goes to your system keyring, not to the config file.",
+                    vec![("Save token".into(), ButtonAction::Account(Action::SaveToken(place)))],
+                )
                     .record_group(group)
                     .user_data(),
             );
@@ -917,8 +1544,8 @@ fn endpoint_rows(context: &PageContext<'_>) -> Vec<Row> {
             }
             rows.push(
                 Row::buttons(
-                    "",
-                    "",
+                    "Add the endpoint",
+                    "Boltty reads a model list from the address once you press Test.",
                     vec![
                         ("Add endpoint".into(), ButtonAction::Account(Action::AddEndpoint)),
                         ("Cancel".into(), ButtonAction::Account(Action::CancelEndpoint)),
@@ -936,7 +1563,7 @@ fn endpoint_rows(context: &PageContext<'_>) -> Vec<Row> {
             }
             rows.push(
                 Row::buttons(
-                    "",
+                    "Endpoint",
                     "Boltty reads a model list from the address once you press Test.",
                     vec![("Add endpoint".into(), ButtonAction::Account(Action::NewEndpoint))],
                 )
@@ -949,10 +1576,12 @@ fn endpoint_rows(context: &PageContext<'_>) -> Vec<Row> {
 }
 
 /// A dialog's record name, title, list lines, text and buttons.
-type DialogWords = (&'static str, &'static str, Vec<String>, String, Vec<(&'static str, Action)>);
+type DialogWords = (&'static str, String, Vec<String>, String, Vec<(&'static str, Action)>);
 
 /// The dialog's first control id in the record (clear of the page's rows and options).
 const DIALOG_FIRST_ID: u32 = 95_000;
+/// The paste field's control id, after the buttons'.
+const PASTE_ID: u32 = 95_050;
 /// The most a dialog is wide, and its space to the panel's edges.
 const DIALOG_WIDTH: f32 = 440.0;
 
@@ -977,6 +1606,39 @@ const CONSENT: [(&str, &str); 4] = [
     ),
 ];
 
+/// The consent dialog's lines for a provider: bold words, then the rest.
+fn consent_lines(id: &str) -> Vec<(String, String)> {
+    if id == "openai" {
+        return CONSENT.iter().map(|(bold, rest)| ((*bold).to_owned(), (*rest).to_owned())).collect();
+    }
+    let name = accounts::provider(id).map_or(id, |provider| provider.name);
+    let mut lines = vec![
+        (
+            "Ask and the help panel".to_owned(),
+            format!(" will send your questions to {name} through your plan, with secrets masked first."),
+        ),
+        (
+            "Boltty signs you in itself.".to_owned(),
+            format!(
+                " {}. Boltty never sees your password. The tokens are kept in this computer's keyring.",
+                if id == "xai" { "It shows a code and xAI's page, and you approve there" } else { "It opens your browser at claude.ai" }
+            ),
+        ),
+    ];
+    if id == "anthropic" {
+        lines.push((
+            "What Anthropic requires.".to_owned(),
+            " Requests made with a plan sign-in carry Claude Code's identity headers and start with a fixed system line. Boltty sends them.".to_owned(),
+        ));
+    }
+    lines.push((
+        "Only those two.".to_owned(),
+        " Coding agents in your panes, boltty mcp and the socket API never get the sign-in or a way to use it, and Boltty changes nothing about them.".to_owned(),
+    ));
+    lines.push(("Your plan's limits count.".to_owned(), " You can sign out at any time.".to_owned()));
+    lines
+}
+
 /// The sign-in dialog over the Settings panel, when one is open: its words, its buttons (the first has the keyboard
 /// as it opens), and its landmark `account-dialog`.
 #[allow(clippy::too_many_arguments)]
@@ -999,25 +1661,61 @@ pub fn dialog(
     };
 
     let shown = page.dialog.clone()?;
+    let name_of = |id: &str| accounts::provider(id).map_or("ChatGPT", |provider| provider.name);
     let (which, title, lines, text, buttons): DialogWords = match &shown {
-        Dialog::Consent => (
+        Dialog::Consent(id) => (
             "consent",
-            "Use your ChatGPT plan in Boltty?",
-            CONSENT.iter().map(|(bold, rest)| format!("{bold}{rest}")).collect(),
+            match *id {
+                "openai" => "Use your ChatGPT plan in Boltty?".to_owned(),
+                "anthropic" => "Use your Claude plan in Boltty?".to_owned(),
+                _ => "Use your xAI account in Boltty?".to_owned(),
+            },
+            consent_lines(id).into_iter().map(|(bold, rest)| format!("{bold}{rest}")).collect(),
             String::new(),
-            vec![("Cancel", Action::DialogClose), ("Open browser to sign in", Action::OpenBrowser)],
+            vec![
+                ("Cancel", Action::DialogClose),
+                (
+                    match *id {
+                        "xai" => "Get a code",
+                        _ => "Open browser to sign in",
+                    },
+                    Action::OpenBrowser,
+                ),
+            ],
         ),
-        Dialog::Waiting(_) => (
+        Dialog::Waiting(id, _) => (
             "waiting",
-            "Finish signing in in your browser",
+            "Finish signing in in your browser".to_owned(),
             Vec::new(),
-            "Waiting for ChatGPT\u{2026} Boltty listens on this computer only (127.0.0.1) until you sign in or cancel."
-                .to_owned(),
-            vec![("Cancel", Action::DialogClose), ("Copy link", Action::CopyLink), ("Open again", Action::OpenAgain)],
+            format!(
+                "Waiting for {}\u{2026} Boltty listens on this computer only (127.0.0.1) until you sign in or cancel.",
+                if *id == "openai" { "ChatGPT" } else { name_of(id) }
+            ),
+            if *id == "anthropic" {
+                vec![
+                    ("Cancel", Action::DialogClose),
+                    ("Copy link", Action::CopyLink),
+                    ("Open again", Action::OpenAgain),
+                    ("Continue", Action::UseCode),
+                ]
+            } else {
+                vec![("Cancel", Action::DialogClose), ("Copy link", Action::CopyLink), ("Open again", Action::OpenAgain)]
+            },
         ),
-        Dialog::Failed(why) => (
+        Dialog::Device { page: address, .. } => (
+            "device",
+            "Enter this code at xAI".to_owned(),
+            Vec::new(),
+            format!(
+                "Open {} (xAI shows the exact address), sign in and enter the code. Nothing is needed on this computer. \
+                 Waiting for you to approve at xAI\u{2026} Boltty asks xAI every few seconds, until the code expires.",
+                address.split_once("://").map_or(address.as_str(), |(_, rest)| rest)
+            ),
+            vec![("Cancel", Action::DialogClose), ("Copy code", Action::CopyCode), ("Open the page", Action::OpenPage)],
+        ),
+        Dialog::Failed(id, why) => (
             "failed",
-            "ChatGPT sign-in did not finish",
+            format!("{} sign-in did not finish", if *id == "openai" { "ChatGPT" } else { name_of(id) }),
             Vec::new(),
             why.clone(),
             vec![("Close", Action::DialogClose), ("Try again", Action::OpenBrowser)],
@@ -1025,6 +1723,10 @@ pub fn dialog(
     };
     while page.dialog_focus.len() < buttons.len() {
         page.dialog_focus.push(cx.focus_handle());
+    }
+    let paste_field = matches!(&shown, Dialog::Waiting("anthropic", _));
+    if paste_field && page.paste_focus.is_none() {
+        page.paste_focus = Some(cx.focus_handle());
     }
     // The first button (Cancel or Close) has the keyboard as the dialog opens; the planted `consent-default-open`
     // gives it to Open browser instead.
@@ -1044,7 +1746,14 @@ pub fn dialog(
     fields.insert("text".into(), json!(text));
     fields.insert("focus".into(), json!(focused));
     fields.insert("images".into(), json!(0));
-    let mut tray = div().flex().flex_none().justify_end().gap(px(t::SPACE_8)).mt(px(t::SPACE_16));
+    fields.insert("provider".into(), json!(shown.provider()));
+    // The alert text of the paste field, else nothing.
+    fields.insert("error".into(), json!(page.paste_error.clone().unwrap_or_default()));
+    if let Dialog::Device { code, page: address } = &shown {
+        fields.insert("code".into(), json!(code));
+        fields.insert("address".into(), json!(address));
+    }
+    let mut tray = div().flex().flex_none().flex_wrap().justify_end().gap(px(t::SPACE_8)).mt(px(t::SPACE_16));
     for (place, (label, action)) in buttons.iter().enumerate() {
         let host = std::rc::Rc::clone(host);
         let action = *action;
@@ -1057,18 +1766,52 @@ pub fn dialog(
         }
         tray = tray.child(kit.build(SCREEN, button, window, cx));
     }
-    let body = div()
+    let bold_lines: Vec<(String, String)> = match &shown {
+        Dialog::Consent(id) => consent_lines(id),
+        _ => Vec::new(),
+    };
+    let mut body = div()
         .flex()
         .flex_col()
         .gap(px(t::SPACE_8))
         .text_size(px(t::TEXT_DESCRIPTION))
         .text_color(paint(colors.muted_foreground, 1.0))
-        .children(CONSENT.iter().filter(|_| which == "consent").map(|(bold, rest)| {
+        .children(bold_lines.into_iter().map(|(bold, rest)| {
             div()
-                .child(div().font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM))).text_color(paint(colors.foreground, 1.0)).child(*bold))
-                .child(*rest)
-        }))
-        .children((!text.is_empty()).then(|| div().child(text.clone())));
+                .child(div().font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM))).text_color(paint(colors.foreground, 1.0)).child(bold))
+                .child(rest)
+        }));
+    // xAI's code, large, before the words about it.
+    if let Dialog::Device { code, .. } = &shown {
+        body = body.child(
+            div()
+                .font_family(t::TERMINAL_FONT_FAMILY)
+                .text_size(px(t::TEXT_TITLE * 1.6))
+                .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
+                .text_color(paint(colors.foreground, 1.0))
+                .child(code.clone()),
+        );
+    }
+    body = body.children((!text.is_empty()).then(|| div().child(text.clone())));
+    // Anthropic's paste field, for a browser on another computer.
+    if paste_field && let Some(handle) = page.paste_focus.clone() {
+        let typed = page.typed.get(PASTE_FIELD).cloned().unwrap_or_default();
+        let focused = handle.is_focused(window);
+        let inside = crate::settings::field_text(&typed, false, focused, colors, window);
+        let click_handle = handle.clone();
+        let field = Control::new(Kind::Field, PASTE_ID, "Paste the code or the address you land on")
+            .focus(handle)
+            .field_text(typed)
+            .content(inside)
+            .group(Group::horizontal("account-dialog"))
+            .on_click(move |window, cx| window.focus(&click_handle, cx));
+        body = body
+            .child(div().child("Browser on another computer?"))
+            .child(kit.build(SCREEN, field, window, cx));
+        if let Some(error) = &page.paste_error {
+            body = body.child(div().text_color(paint(colors.err, 1.0)).child(error.clone()));
+        }
+    }
     let width = if faults.is("dialog-wider-than-window") { 900.0 } else { DIALOG_WIDTH };
     let card = div()
         .relative()

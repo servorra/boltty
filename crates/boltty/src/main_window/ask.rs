@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use boltty_state::{
     ai_config::AiConfig,
-    ai_help_view::{CODING_NOTICE, NO_COMMAND, Parsed, parse_ask},
+    ai_help_view::{CODING_NOTICE, NO_COMMAND, Parsed, parse_ask, parse_proposed},
 };
 use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, Styled, Window, div, px};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{MainWindow, SCREEN, paint};
 use crate::{
@@ -39,6 +39,13 @@ struct Answer {
     state: String,
     text: String,
     error: Option<String>,
+    /// The command (and its explanation) the model put in the input through its propose tool.
+    proposed: Option<(String, Option<String>)>,
+    /// The window-full notice of the conversation (its text), when the question was not sent for it.
+    notice: Option<String>,
+    /// The turns of the conversation as last fetched, to keep what the panel and the line under the input show.
+    turns: Option<Vec<Value>>,
+    cache: Value,
 }
 
 impl MainWindow {
@@ -97,7 +104,13 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let model = self.ask_model(asking).unwrap_or_else(|| "No model".into());
+        let mut model = self.ask_model(asking).unwrap_or_else(|| "No model".into());
+        // The planted `chip-short-name` shows the provider's model id alone, not the full name.
+        if self.kit.record().faults().is("chip-short-name")
+            && let Some(entry) = self.ai().models.iter().find(|m| m.name == model)
+        {
+            model = entry.model.clone();
+        }
         let names: Vec<String> = self.ai().models.iter().map(|m| m.name.clone()).collect();
         let entity = self.panes.get(id).map(|(entity, ..)| entity.clone());
         let current = model.clone();
@@ -158,6 +171,32 @@ impl MainWindow {
                 .child(div().min_w_0().child(text))
         };
         let waiting = asking.waiting && shown.ask;
+        // A rate-limited question waits and says so, with how long.
+        match self.help.ask_waits.get(id).copied().filter(|_| waiting) {
+            Some(seconds) => {
+                let text = super::help_panel::wait_text(seconds);
+                let mut row = line(format!("{text} · Esc cancels"));
+                if speaks {
+                    let mut fields = serde_json::Map::new();
+                    fields.insert("text".into(), json!(text));
+                    fields.insert("seconds".into(), json!(seconds));
+                    fields.insert("feature".into(), json!("ask"));
+                    row = row.child(div().absolute().inset_0().child(record.landmark_with_fields("ai-wait", 0, fields)));
+                }
+                rows.push(row.into_any_element());
+            }
+            None if speaks => record.landmark_absent("ai-wait", 0),
+            None => {}
+        }
+        // What was compacted since the question was asked, as the panel's line says it.
+        // A compaction a help panel question made is that panel's line, not Ask's.
+        match self.help.ask_compacted.get(id).cloned().filter(|(.., feature)| !waiting && feature == "ask") {
+            Some((compaction, text, _)) => {
+                rows.push(self.compaction_line(Some(id.to_owned()), 0, compaction, text, "ask", window, cx));
+            }
+            None if speaks => record.landmark_absent("ai-compaction-line", 0),
+            None => {}
+        }
         if waiting {
             let text = "Working out a command".to_owned();
             let mut row = line(format!("{text} · Esc cancels"));
@@ -207,10 +246,23 @@ impl MainWindow {
                         0,
                         text.clone(),
                     )));
+                    // The window-full notice has its own landmark, the one the panel's has.
+                    if buttons.contains(&NoticeButton::CompactNow) {
+                        let mut fields = serde_json::Map::new();
+                        fields.insert("text".into(), json!(text));
+                        fields.insert("button".into(), json!("Compact now"));
+                        fields.insert("feature".into(), json!("ask"));
+                        row = row.child(div().absolute().inset_0().child(record.landmark_with_fields("ai-notice", 0, fields)));
+                    } else {
+                        record.landmark_absent("ai-notice", 0);
+                    }
                 }
                 rows.push(row.into_any_element());
             }
-            _ if speaks => record.landmark_absent("ask-notice", 0),
+            _ if speaks => {
+                record.landmark_absent("ask-notice", 0);
+                record.landmark_absent("ai-notice", 0);
+            }
             _ => {}
         }
         rows
@@ -267,6 +319,7 @@ impl MainWindow {
                     entity.update(cx, |pane, cx| pane.set_ask_model(Some(name), cx));
                 }
             }
+            NoticeButton::CompactNow => self.compact_now(id.to_owned(), window, cx),
             // Models, keys and sign-ins are on Accounts & models.
             NoticeButton::Settings => self.open_accounts(window, cx),
             NoticeButton::AddAgent => {
@@ -304,6 +357,8 @@ impl MainWindow {
             .and_then(|asking| asking.model.clone());
         let client = self.client.clone();
         let tab = id.to_owned();
+        // A new question starts without the last one's compaction line.
+        self.help.ask_compacted.remove(id);
         let text = if anyway {
             format!("{question}{ANYWAY}")
         } else {
@@ -318,26 +373,47 @@ impl MainWindow {
                         "model": model}),
             );
             let answer = match asked {
-                Err(error) => Answer { state: "failed".into(), text: String::new(), error: Some(error.message) },
+                Err(error) => Answer { state: "failed".into(), text: String::new(), error: Some(error.message), proposed: None, notice: None, turns: None, cache: Value::Null },
                 Ok(reply) => {
                     let turn = reply["turn"].as_u64().unwrap_or(0) as usize;
                     loop {
                         background.timer(POLL).await;
                         let Ok(reply) = client.exchange(4, "ai_conversation", &json!({"tab_id": tab})) else {
-                            break Answer { state: "failed".into(), text: String::new(), error: None };
+                            break Answer { state: "failed".into(), text: String::new(), error: None, proposed: None, notice: None, turns: None, cache: Value::Null };
                         };
                         let item = &reply["turns"][turn];
                         let state = item["state"].as_str().unwrap_or("failed");
-                        if state != "streaming" {
+                        // A rate-limited answer waits: the line under the input says so while it does.
+                        let waiting = (state == "waiting")
+                            .then(|| item["wait"]["seconds_left"].as_u64().unwrap_or(0));
+                        let _ = this.update(cx, |this, cx| {
+                            match waiting {
+                                Some(seconds) => this.help.ask_waits.insert(tab.clone(), seconds),
+                                None => this.help.ask_waits.remove(&tab),
+                            };
+                            cx.notify();
+                        });
+                        if state != "streaming" && state != "waiting" {
                             break Answer {
                                 state: state.to_owned(),
                                 text: item["text"].as_str().unwrap_or_default().to_owned(),
                                 error: item["error"].as_str().map(str::to_owned),
+                                proposed: item["proposed"].as_str().map(|command| (command.to_owned(), None)),
+                                notice: None,
+                                turns: reply["turns"].as_array().cloned(),
+                                cache: reply["cache"].clone(),
                             };
                         }
                     }
                 }
             };
+            // A question the window kept back: the conversation says why (the context window is full).
+            let mut answer = answer;
+            if answer.state == "failed"
+                && let Ok(reply) = client.exchange(4, "ai_compactions", &json!({"tab_id": tab}))
+            {
+                answer.notice = reply["notice"]["text"].as_str().map(str::to_owned);
+            }
             let _ = this.update_in(cx, |this, window, cx| this.answered(&entity, answer, window, cx));
         })
         .detach();
@@ -368,8 +444,18 @@ impl MainWindow {
             // Esc took the question back while the answer was on its way.
             return;
         }
+        let pane = pane_of(self, entity);
+        self.help.ask_waits.remove(&pane);
+        if let Some(turns) = answer.turns.clone() {
+            self.note_conversation(&pane, turns, answer.cache.clone(), None);
+        }
         let outcome = match answer.state.as_str() {
             "cancelled" => Outcome::Cancelled,
+            "failed" if answer.notice.is_some() => Outcome::Notice {
+                text: answer.notice.clone().unwrap_or_default(),
+                buttons: vec![NoticeButton::CompactNow, NoticeButton::ChooseModel],
+                answered: false,
+            },
             "failed" => Outcome::Notice {
                 text: self.failure_text(&asking, answer.error.as_deref()),
                 buttons: vec![
@@ -379,6 +465,17 @@ impl MainWindow {
                 ],
                 answered: false,
             },
+            _ if answer.proposed.is_some() => {
+                let (command, explain) = answer.proposed.clone().unwrap_or_default();
+                match parse_proposed(&command, explain.as_deref()) {
+                    Parsed::Command { command, explain } => Outcome::Command { command, explain },
+                    other => Outcome::Notice {
+                        text: other.message().unwrap_or(NO_COMMAND).to_owned(),
+                        buttons: Vec::new(),
+                        answered: true,
+                    },
+                }
+            }
             _ => match parse_ask(&answer.text) {
                 Parsed::Command { command, explain } => Outcome::Command { command, explain },
                 Parsed::Coding { .. } => {
@@ -471,4 +568,14 @@ impl MainWindow {
             name: tools[tool].name.clone(),
         })
     }
+}
+
+/// The pane a pane entity belongs to is not kept in it; the window maps ids to entities, so look it up.
+fn pane_of(window: &MainWindow, entity: &Entity<TerminalPane>) -> String {
+    window
+        .panes
+        .iter()
+        .find(|(_, (pane, ..))| pane == entity)
+        .map(|(id, _)| id.clone())
+        .unwrap_or_default()
 }

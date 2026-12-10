@@ -407,8 +407,6 @@ switched on there.
 | Shell and folder | `ai_send_shell_folder` | Switch. "The shell's name, the current folder and its git branch." |
 | Recent output | `ai_context_lines` | Stepper, 0 to 2000, step 10. "The last lines of the pane, sent with each question. 0 sends none. Secrets are always hidden first." |
 | Attached block | `ai_block_lines` | Field, 10 to 5000 |
-| Earlier messages | `ai_history_turns` | Field, 0 to 200 |
-| Earlier messages size | `ai_history_kib` | Field, 4 to 1024 |
 
 **Waiting**
 

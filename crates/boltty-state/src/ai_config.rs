@@ -46,11 +46,9 @@ pub const FEATURE_PROMPTS: [(&str, &str); 2] = [("ai_ask_prompt", "ai_ask_prompt
 const KEY_FIELDS: [&str; 3] = ["key", "api_key", "token"];
 
 /// The whole-number settings: key, default, least and most.
-pub const NUMBERS: [(&str, u32, u32, u32); 18] = [
+pub const NUMBERS: [(&str, u32, u32, u32); 16] = [
     ("ai_context_lines", 50, 0, 2000),
     ("ai_block_lines", 400, 10, 5000),
-    ("ai_history_turns", 20, 0, 200),
-    ("ai_history_kib", 64, 4, 1024),
     ("ai_connect_timeout_s", 5, 1, 60),
     ("ai_first_word_timeout_s", 60, 5, 600),
     ("ai_idle_timeout_s", 30, 5, 600),
@@ -857,7 +855,7 @@ mod tests {
     #[test]
     fn a_file_without_the_settings_gets_the_defaults() {
         let config = AiConfig::default();
-        assert_eq!(config.numbers, [50, 400, 20, 64, 5, 60, 30, 300, 64, 4096, 4, 80, 8000, 5, 50, 4, 30, 64]);
+        assert_eq!(config.numbers, [50, 400, 5, 60, 30, 300, 64, 4096, 4, 80, 8000, 5, 50, 4, 30, 64]);
         assert!(config.auto_compact);
         assert!(config.send_shell_folder);
     }
@@ -1001,5 +999,15 @@ mod tests {
         assert!(ai.apply("ai_provider_prompts", &json!({"foo": {"prompt": "x"}})).unwrap_err().contains("unknown provider foo"));
         assert_eq!(ai.apply("ai_default_prompt", &json!(prompt_stack::DEFAULT_PROMPT)), Ok(()));
         assert_eq!(ai.default_prompt, None);
+    }
+
+    #[test]
+    fn the_retired_history_limits_are_ignored_and_not_named() {
+        let json = r#"{"ai_history_turns": 30, "ai_history_kib": 128, "ai_context_lines": 40}"#;
+        let config = crate::config::Config::window_from_json(json).expect("the file applies");
+        assert_eq!(config.ai.number("ai_history_turns"), None);
+        assert_eq!(config.ai.number("ai_context_lines"), Some(40));
+        assert!(crate::unknown_keys::in_file(std::path::Path::new("config.json"), json).is_empty());
+        assert!(crate::config::default_of("ai_history_kib").is_none());
     }
 }

@@ -180,7 +180,7 @@ impl ContextSettings {
                 .then(|| LAST_USER_WINDOWS.lock().unwrap().get(&entry.name).copied())
                 .flatten()
         });
-        let detected = detected(&entry.url, &entry.model);
+        let detected = detected_for(entry);
         if let Some(tokens) = user.filter(|_| !crate::faults::planted("user-window-ignored")) {
             return Window { tokens, source: "user", detected: detected.map(|(tokens, _)| tokens) };
         }
@@ -189,7 +189,7 @@ impl ContextSettings {
 
     /// The window the provider reported, else the default: what applies without the user's value.
     fn window_without_user(&self, entry: &Entry) -> Window {
-        if let Some((tokens, _)) = detected(&entry.url, &entry.model) {
+        if let Some((tokens, _)) = detected_for(entry) {
             return Window { tokens, source: "detected", detected: Some(tokens) };
         }
         let local = if crate::faults::planted("window-local-256k") { CLOUD_WINDOW } else { LOCAL_WINDOW };
@@ -293,6 +293,15 @@ fn detected_map() -> std::sync::MutexGuard<'static, Option<BTreeMap<String, (u64
 
 fn detected(url: &str, model_id: &str) -> Option<(u64, String)> {
     detected_map().as_ref()?.get(&format!("{url} {model_id}")).cloned()
+}
+
+/// The window a Test learned for `entry`: by its address, or for a model reached through an Anthropic or xAI sign-in
+/// by the sign-in's name (`signin/xai`), which is how that sign-in's Test keeps them.
+fn detected_for(entry: &Entry) -> Option<(u64, String)> {
+    match entry.auth.as_deref() {
+        Some(auth @ ("anthropic" | "xai")) => detected(&format!("signin/{auth}"), &entry.model),
+        _ => detected(&entry.url, &entry.model),
+    }
 }
 
 /// Keeps the windows a provider's list at `url` reported, and writes them to `ai/windows.json` (mode 0600, the folder

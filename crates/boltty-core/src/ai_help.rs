@@ -656,7 +656,10 @@ impl Engine {
         let (owner, url) = (string(args, "owner")?, string(args, "url")?);
         // An Anthropic or xAI sign-in's models: listed with its token from the API it was issued for.
         let signin_limits = self.0.1.ai.lock().unwrap().limits();
-        if let Some(answer) = self.signin_provider_test(owner, &signin_limits)? {
+        if let Some((answer, listed)) = self.signin_provider_test(owner, &signin_limits)? {
+            // Its models are reached at the sign-in's API, so their windows are kept under the sign-in's name.
+            let name = providers::find(owner.trim_start_matches("signin/")).map_or(owner, |provider| provider.name);
+            ai_context::remember_windows(owner, name, &listed);
             return Ok(answer);
         }
         // The ChatGPT plan's models: listed with the sign-in's token from the API it was issued for.

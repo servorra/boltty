@@ -6,11 +6,14 @@ Usage: gate_agents_untouched.py [--app PATH] [--fault NAME] [--only 74,75,76] [-
 
 74 and 75 run real windows (scripts/side-tabs/side_window.py: a private Xvfb, HOME, XDG folders and keyring, the
 control record) with a config.json the gate writes, holding two agent tools:
-  "Alpha recorder"  command and acp_command <work>/alpha.sh, which runs record_agent.py --record <work>/alpha.jsonl --
-                    fake_acp_agent.py --scenario echo-prompt --log <work>/fake.log "$@" (an ACP agent in Blocks)
-  "Beta recorder"   command <work>/beta.sh, which runs record_agent.py --record <work>/beta.jsonl -- /bin/sleep 600 "$@"
+  "Alpha recorder"  command and acp_command <work>/alpha.sh, which runs record_agent.py --record <work>/alpha.jsonl --exec 6
+                    /usr/bin/python3 fake_acp_agent.py --scenario echo-prompt --log <work>/fake.log "$@" (an ACP
+                    agent in Blocks)
+  "Beta recorder"   command <work>/beta.sh, which runs record_agent.py --record <work>/beta.jsonl --exec 2 /bin/sleep 600 "$@"
                     (an agent on its own screen)
-Wrapper scripts keep each command under the 256 bytes an agent command may hold, and pass on every argument.
+Wrapper scripts keep each command under the 256 bytes an agent command may hold and pass on every argument; the
+recorder writes down anything a window added and starts the agent without it, so an added option shows as a changed
+command line rather than as an agent that would not start.
 Each is started with Ctrl+Shift+G, its name and Enter. record_agent.py writes the command line, the environment's names
 and the folder it was started with; the fake ACP agent logs the initialize and session/new requests it receives.
 
@@ -106,7 +109,8 @@ def agents(folder, extra_alpha=None):
     for name, program in scripts.items():
         script = folder / f"{name}.sh"
         script.write_text(
-            f'#!/bin/sh\nexec /usr/bin/python3 {RECORDER} --record {folder / (name + ".jsonl")} -- {program} "$@"\n',
+            f"#!/bin/sh\nexec /usr/bin/python3 {RECORDER} --record {folder / (name + '.jsonl')} "
+            f'--exec {len(program.split())} {program} "$@"\n',
             encoding="utf-8",
         )
         script.chmod(0o755)

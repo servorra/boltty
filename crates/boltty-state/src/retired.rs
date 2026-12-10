@@ -5,7 +5,14 @@ use std::{fs::OpenOptions, ops::Range, path::Path};
 
 /// Names Boltty removed; empty it at a major version. Each is the path of an element in config.xml, or of a key in a
 /// JSON file: a setting, or a setting and a name inside it.
-const NAMES: &[&[&str]] = &[&["startup_animation"], &["colors", "robot_paint"]];
+const NAMES: &[&[&str]] = &[
+    &["startup_animation"],
+    &["colors", "robot_paint"],
+    // AI help sends the whole conversation and compacts it near the model's context window, so these two limits
+    // on earlier turns no longer apply.
+    &["ai_history_turns"],
+    &["ai_history_kib"],
+];
 
 /// Whether `path` is a name Boltty removed.
 pub(crate) fn is_retired(path: &[&str]) -> bool {

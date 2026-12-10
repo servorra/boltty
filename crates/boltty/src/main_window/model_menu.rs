@@ -228,11 +228,15 @@ impl MainWindow {
     }
 }
 
-/// A model as the model choices name it: its id and where it runs.
+/// A model as the model choices name it: its full name (`key/anthropic/<model>`); a name the user wrote by
+/// hand is shown as written, with where it runs.
 fn choice_label(model: &boltty_state::ai_config::AiModel) -> String {
     use boltty_state::ai_config::Kind;
+    if model.name.contains('/') {
+        return model.name.clone();
+    }
     match model.kind {
-        Kind::Local => format!("{} \u{b7} Local endpoints, this computer", model.model),
+        Kind::Local => format!("{} \u{b7} Local endpoints, this computer", model.name),
         Kind::Cloud => {
             let provider = model
                 .provider
@@ -240,8 +244,8 @@ fn choice_label(model: &boltty_state::ai_config::AiModel) -> String {
                 .and_then(boltty_state::accounts::provider)
                 .map_or("Cloud", |provider| provider.name);
             match model.auth.as_deref() {
-                Some(_) => format!("{} \u{b7} {provider} (ChatGPT plan)", model.model),
-                None => format!("{} \u{b7} {provider}", model.model),
+                Some(_) => format!("{} \u{b7} {provider} (ChatGPT plan)", model.name),
+                None => format!("{} \u{b7} {provider}", model.name),
             }
         }
     }

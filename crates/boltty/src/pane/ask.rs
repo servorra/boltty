@@ -42,6 +42,8 @@ pub enum NoticeButton {
     /// No agent is configured: Settings > Agents.
     AddAgent,
     AskAnyway,
+    /// Summarise the conversation now, when the context window is full and Auto-compact is off.
+    CompactNow,
 }
 
 impl NoticeButton {
@@ -55,6 +57,7 @@ impl NoticeButton {
             }
             NoticeButton::AddAgent => "Add an agent in Settings > Agents".into(),
             NoticeButton::AskAnyway => "Ask for a command anyway".into(),
+            NoticeButton::CompactNow => "Compact now".into(),
         }
     }
 }

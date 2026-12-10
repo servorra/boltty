@@ -826,7 +826,12 @@ impl Kit {
             (Kind::Slider, None) => body.w(px(t::SETTINGS_SLIDER_WIDTH)),
             (Kind::IconButton | Kind::IconButtonInline, None) => body.w(px(height)),
             (
-                Kind::MenuItem | Kind::ListRow | Kind::AgentRow | Kind::PaletteRow | Kind::Field,
+                Kind::MenuItem
+                | Kind::ListRow
+                | Kind::AgentRow
+                | Kind::PaletteRow
+                | Kind::Field
+                | Kind::TextArea,
                 None,
             ) => body.w_full(),
             _ => body,
@@ -1185,7 +1190,7 @@ impl Kit {
         } else {
             colors.foreground
         };
-        let row_like = kind.is_row() || kind == Kind::Field;
+        let row_like = kind.is_row() || matches!(kind, Kind::Field | Kind::TextArea);
         let mut inner = div()
             .flex()
             .flex_1()
@@ -1203,6 +1208,10 @@ impl Kit {
             }));
         if !row_like {
             inner = inner.justify_center();
+        }
+        // A text area's lines start at its top, inside its padding.
+        if kind == Kind::TextArea {
+            inner = inner.items_start().py(px(t::SPACE_8));
         }
         if let Some((depth, chevron)) = control.tree {
             // The rulebook's list row: 12 px a level of indent (a tree with hierarchy lines gives its own), a 12 px

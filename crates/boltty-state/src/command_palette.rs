@@ -30,6 +30,8 @@ pub enum Command {
     OpenSettings,
     /// Open Settings on Accounts & models.
     OpenAccounts,
+    /// Summarise the focused pane's AI help conversation now (Compact now), keeping its latest messages.
+    CompactConversation,
     /// Show the About Boltty dialog.
     About,
     /// Show the tab at this place in the tab list.
@@ -155,6 +157,7 @@ fn commands(context: &Context) -> Vec<Entry> {
         },
         entry("Settings", Action::ToggleSettings, Command::OpenSettings),
         Entry { label: "Accounts & models\u{2026}".to_owned(), keys: None, command: Command::OpenAccounts },
+        Entry { label: "Compact the conversation".to_owned(), keys: None, command: Command::CompactConversation },
         // Ctrl+R is the command input's key, not a window shortcut, so it is named here.
         Entry {
             label: "Search history".to_owned(),
@@ -175,6 +178,10 @@ fn commands(context: &Context) -> Vec<Entry> {
     // always).
     if context.post_ai || crate::faults::planted("palette-entry-missing") {
         out.retain(|entry| entry.command != Command::OpenAccounts);
+    }
+    // The AI help conversation lives in this computer's session server, and is not there with AI features off.
+    if context.post_ai || context.remote.is_some() {
+        out.retain(|entry| entry.command != Command::CompactConversation);
     }
     // The editor pane's own pair: Ctrl+Shift+W hides it while it has the keyboard, and the palette brings it back.
     let mut at = 4;
@@ -282,6 +289,7 @@ pub fn rank(label: &str, query: &str) -> Option<u8> {
 fn also(command: &Command) -> &'static [&'static str] {
     match command {
         Command::OpenAccounts => &["keys", "api keys", "sign in", "chatgpt", "providers"],
+        Command::CompactConversation => &["compact", "summarise", "summarize", "context window", "ask", "help"],
         _ => &[],
     }
 }
@@ -437,6 +445,7 @@ mod tests {
                 "Switch to side tabs",
                 "Settings",
                 "Accounts & models\u{2026}",
+                "Compact the conversation",
                 "Search history",
                 "New worktree tab",
                 "Start an agent in a new worktree",
@@ -517,6 +526,7 @@ mod tests {
                 "New tab",
                 "Show or hide the tools panel",
                 "Switch to side tabs",
+                "Compact the conversation",
                 "New worktree tab",
                 "Connect to host\u{2026}",
                 "Rename tab",
@@ -670,6 +680,7 @@ mod tests {
                 Some("Ctrl+Shift+B"),
                 None,
                 Some("Ctrl+,"),
+                None,
                 None,
                 Some("Ctrl+R"),
                 None,

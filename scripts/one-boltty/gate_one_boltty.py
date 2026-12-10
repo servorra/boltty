@@ -22,7 +22,8 @@ Expected results, fixed before the build:
   P1 parity     every command in parity.py's COMMANDS, run on its 2.1 program from --bin, gives the exit status,
                 stdout and stderr recorded from the 2.0 programs (parity-2.0.json), after the same normalising, except
                 that `--print-defaults` is compared as JSON: the 2.0 keys keep their values and their order among
-                themselves, and the other keys are exactly parity.ADDED_DEFAULTS (the settings 2.1 adds, by name;
+                themselves, less parity.RETIRED_DEFAULTS, which must be gone (2026-12-09: ai_history_turns and
+                ai_history_kib retired), and the other keys are exactly parity.ADDED_DEFAULTS (the settings 2.1 adds, by name;
                 their values are their own features' gates' to check; a decision changed 2026-12-06, since a
                 whole-text match failed on every new setting); every command in EXCEPTIONS gives its fixed result; `boltty-cli --help` exits 0 and names every HELP_WORDS
                 entry; `boltty-server --stdio --socket S`, with a server on S and {"v":3,"id":"1","op":"hello"} on
@@ -428,7 +429,8 @@ def window(
 
 
 def defaults_differ(got: str, want: str) -> list[str]:
-    """P1's comparison of `--print-defaults`: the 2.0 keys with their values and order, plus exactly the added ones."""
+    """P1's comparison of `--print-defaults`: the 2.0 keys with their values and order (less the retired ones, which must
+    be gone), plus exactly the added ones."""
     try:
         new, old = json.loads(got), json.loads(want)
     except ValueError as error:
@@ -436,10 +438,11 @@ def defaults_differ(got: str, want: str) -> list[str]:
     wrong = [
         f"print-defaults {key}: {new.get(key, 'missing')!r} (2.0: {value!r})"
         for key, value in old.items()
-        if new.get(key, "missing") != value
+        if key not in parity.RETIRED_DEFAULTS and new.get(key, "missing") != value
     ]
+    wrong += [f"print-defaults still holds the retired {key}" for key in parity.RETIRED_DEFAULTS if key in new]
     kept = [key for key in new if key in old]
-    if kept != list(old):
+    if kept != [key for key in old if key not in parity.RETIRED_DEFAULTS]:
         wrong.append("print-defaults: the 2.0 keys are in another order")
     added = {key for key in new if key not in old}
     missing = sorted(set(parity.ADDED_DEFAULTS) - added)

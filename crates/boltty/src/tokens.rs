@@ -258,6 +258,11 @@ pub const BLOCK_TOOLBAR_BUTTON_WIDTH: f32 = 22.0;
 pub const DIALOG_HEADER_HEIGHT: f32 = 44.0;
 /// Text fields, at the default button height.
 pub const FIELD_HEIGHT: f32 = BUTTON_HEIGHT_DEFAULT;
+/// A text area (a system prompt's box): six lines of its own line height inside `SPACE_8` of padding at top and
+/// bottom. The text wraps and scrolls inside it; the box does not grow.
+pub const TEXT_AREA_LINES: f32 = 6.0;
+pub const TEXT_AREA_LINE_HEIGHT: f32 = 18.0;
+pub const TEXT_AREA_HEIGHT: f32 = TEXT_AREA_LINES * TEXT_AREA_LINE_HEIGHT + 2.0 * SPACE_8;
 /// A segment of a segmented switcher: the switcher is a tab-high pill and holds its segments inset by
 /// `SPACE_2` on every side.
 pub const SEGMENT_HEIGHT: f32 = TAB_HEIGHT - 2.0 * SPACE_2;

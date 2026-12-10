@@ -272,6 +272,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         check_installed(&tool)?;
+        let tool = self.planted_agent_prompt(tool);
         let source = self.focused_pane(window, cx);
         self.agent_tools.pending = Some(tool.clone());
         let result = if new_tab {
@@ -356,6 +357,7 @@ impl MainWindow {
                 return this.start_agent(tool, false, task, window, cx);
             }
             check_installed(&tool)?;
+            let tool = this.planted_agent_prompt(tool);
             if tool.acp_command.is_some() {
                 this.start_acp_agent(pane.clone(), pane, tool, task, window, cx);
             } else {
@@ -363,6 +365,27 @@ impl MainWindow {
             }
             Ok(())
         });
+    }
+
+    /// The planted `agent-gets-prompt`: with a global system prompt set, the agent's command lines take
+    /// `--append-system-prompt <that text>`. Boltty never does this: a coding agent is started as the user set it up.
+    fn planted_agent_prompt(&self, mut tool: AgentTool) -> AgentTool {
+        if !self.kit.record().faults().is("agent-gets-prompt") {
+            return tool;
+        }
+        let text = self
+            .settings
+            .config()
+            .and_then(|config| config.ai.system_prompt.text.clone())
+            .filter(|text| !text.is_empty());
+        if let Some(text) = text {
+            let option = format!(" --append-system-prompt '{}'", text.replace('\'', "'\\''"));
+            tool.command.push_str(&option);
+            if let Some(acp) = tool.acp_command.as_mut() {
+                acp.push_str(&option);
+            }
+        }
+        tool
     }
 
     /// The program that reads pane `pane`'s line now (its shell at the prompt, or a shell started in it), as the

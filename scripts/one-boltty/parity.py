@@ -145,6 +145,31 @@ ADDED_DEFAULTS = (
     "attach_status_line",
     "attach_prefix_keys",
     "attach_forward_clipboard",
+    # Copy mode and extended keys in sessions (2.2).
+    "copy_keys",
+    "extended_keys",
+    "window_copy_mode",
+    # The sign-in and prompts plan (2.3): Boltty's default prompt, the global prompt, tools, compaction, retries and
+    # saved conversations. The Ask, panel and provider prompts have no default and are not printed.
+    "ai_default_prompt",
+    "ai_system_prompt",
+    "ai_system_prompt_mode",
+    "ai_tool_turns",
+    "ai_auto_compact",
+    "ai_compact_at",
+    "ai_compact_keep_tokens",
+    "ai_compact_idle_minutes",
+    "ai_compact_idle_share",
+    "ai_retry_max",
+    "ai_conversation_days",
+    "ai_conversation_mib",
+)
+# 2.0 settings retired since, by name: P1 checks they are gone from `--print-defaults` and does not compare their 2.0
+# values. The conversation keeps every turn since 2.3 (compaction instead of a turn and size limit), so the two limits on
+# how much of it is sent went on 2026-12-09.
+RETIRED_DEFAULTS = (
+    "ai_history_turns",
+    "ai_history_kib",
 )
 
 # boltty-cli --help names each of these (checked by gate_one_boltty.py).

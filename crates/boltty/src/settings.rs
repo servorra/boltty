@@ -30,8 +30,8 @@ use boltty_state::{
 };
 use gpui::{
     AnyElement, App, Bounds, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled,
-    Window, canvas, div, point, px,
+    ParentElement, Pixels, ScrollHandle, ScrollWheelEvent, SharedString, StatefulInteractiveElement,
+    Styled, Window, canvas, div, point, px,
 };
 use serde_json::{Value, json};
 
@@ -362,6 +362,9 @@ pub struct Row {
     pub reset: Option<Changes>,
     /// The field is one of the open sheet's, by place: its text is kept for Apply, not written.
     pub sheet_field: Option<usize>,
+    /// A field of several lines (a system prompt): drawn as a text area, Enter adds a line and Ctrl+Enter or leaving
+    /// the field writes it. The most characters it holds, for the count under it.
+    pub multiline: Option<usize>,
     /// An agent tool's row has a Remove button for the tool at this place in `agents`.
     pub remove: Option<(Removes, usize)>,
     /// Landmarks over the row with fields of their own (an agent tool's `agent-tool-row`): name, index, fields.
@@ -494,6 +497,7 @@ impl Row {
             swatch: None,
             reset: None,
             sheet_field: None,
+            multiline: None,
             remove: None,
             landmarks: Vec::new(),
             user_data: false,
@@ -626,6 +630,13 @@ impl Row {
     pub fn within_saying(mut self, least: u64, most: u64, problem: &'static str) -> Self {
         self.range = Some((least, most));
         self.range_problem = Some(problem);
+        self
+    }
+
+    /// The field is a text area holding at most `most` characters.
+    #[must_use]
+    pub fn text_area(mut self, most: usize) -> Self {
+        self.multiline = Some(most);
         self
     }
 
@@ -1098,6 +1109,8 @@ pub struct SettingsWindow {
     give_back: Option<FocusHandle>,
     /// Each field's focus, by its row's place on the page.
     fields: Vec<FocusHandle>,
+    /// A text area's scroll, by its row's place: the text scrolls to its end while it is typed in.
+    areas: Vec<ScrollHandle>,
     /// Each theme card's focus and last drawn box, dark then light, by its place in the list.
     cards: [Vec<FocusHandle>; 2],
     card_boxes: CardBoxes,
@@ -1157,6 +1170,7 @@ impl SettingsWindow {
             focus: cx.focus_handle(),
             give_back: None,
             fields: Vec::new(),
+            areas: Vec::new(),
             cards: Default::default(),
             card_boxes: Rc::default(),
             edit: None,
@@ -2043,10 +2057,12 @@ impl SettingsWindow {
             return None;
         }
         if *text == edit.text {
+            self.accounts.row_errors.remove(row.key);
             return None;
         }
         match parse(&edit.text) {
             Ok(value) => {
+                self.accounts.row_errors.remove(row.key);
                 // Out of range, nothing is stored and the field shows the setting again.
                 if let Some((least, most)) = row.range
                     && !value
@@ -2062,8 +2078,12 @@ impl SettingsWindow {
                 Some(row.changes(value))
             }
             Err(why) => {
-                self.problem =
-                    Some(row.range_problem.map_or_else(|| format!("{}: {why}", row.label), str::to_owned));
+                let problem = row.range_problem.map_or_else(|| format!("{}: {why}", row.label), str::to_owned);
+                // The planted `field-overwrites-on-error` shows no error on the row.
+                if !self.faults.is("field-overwrites-on-error") {
+                    self.accounts.row_errors.insert(row.key, problem.clone());
+                }
+                self.problem = Some(problem);
                 None
             }
         }
@@ -2166,6 +2186,15 @@ impl SettingsWindow {
             }
             _ => {}
         }
+        // The sign-in dialog's paste field keeps what is typed in it for the dialog's Continue.
+        if self
+            .accounts
+            .paste_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))
+        {
+            return self.paste_key(chord, typed);
+        }
         if let Some(row) = self
             .fields
             .iter()
@@ -2212,10 +2241,42 @@ impl SettingsWindow {
         KeyOutcome::Ignored
     }
 
+    /// A key in the sign-in dialog's paste field: Backspace takes a character off, Enter asks for the code to be used,
+    /// typed or pasted text is added without its line breaks.
+    fn paste_key(&mut self, chord: Chord, typed: Option<&str>) -> KeyOutcome {
+        let field = pages::accounts::PASTE_FIELD;
+        match chord.key {
+            Key::Enter => {
+                self.accounts.submit_paste = true;
+                KeyOutcome::Taken
+            }
+            Key::Backspace => {
+                self.accounts.typed.entry(field).or_default().pop();
+                KeyOutcome::Taken
+            }
+            _ => match typed.filter(|_| !chord.mods.ctrl && !chord.mods.alt) {
+                Some(typed) => {
+                    self.accounts
+                        .typed
+                        .entry(field)
+                        .or_default()
+                        .extend(typed.chars().filter(|c| !c.is_control()));
+                    KeyOutcome::Taken
+                }
+                None => KeyOutcome::Ignored,
+            },
+        }
+    }
+
     /// A key in the field of row `row`.
     fn field_key(&mut self, row: usize, chord: Chord, typed: Option<&str>) -> KeyOutcome {
-        if chord.key == Key::Enter && !chord.mods.ctrl && !chord.mods.alt {
+        let area = self.rows().get(row).is_some_and(|row| row.multiline.is_some());
+        // In a text area Enter adds a line; Ctrl+Enter writes it, as Enter does in a one-line field.
+        if chord.key == Key::Enter && !chord.mods.alt && chord.mods.ctrl == area {
             return self.commit().map_or(KeyOutcome::Taken, KeyOutcome::Store);
+        }
+        if area && chord.key == Key::Enter && !chord.mods.ctrl && !chord.mods.alt {
+            return if self.insert(row, "\n") { KeyOutcome::Taken } else { KeyOutcome::Ignored };
         }
         self.begin_edit(row);
         let Some(edit) = self.edit.as_mut() else {
@@ -2243,6 +2304,19 @@ impl SettingsWindow {
     /// Text typed with a key the key table has no chord for (Space, and letters of other layouts), into the field
     /// that has the keyboard. True when a field took it.
     pub fn typed(&mut self, typed: &str, window: &Window) -> bool {
+        if self
+            .accounts
+            .paste_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))
+        {
+            self.accounts
+                .typed
+                .entry(pages::accounts::PASTE_FIELD)
+                .or_default()
+                .extend(typed.chars().filter(|c| !c.is_control()));
+            return true;
+        }
         match self
             .fields
             .iter()
@@ -2255,7 +2329,16 @@ impl SettingsWindow {
 
     /// Adds typed text to the edit of row `row`, replacing it all after Ctrl+A. Control characters are not text.
     fn insert(&mut self, row: usize, typed: &str) -> bool {
-        if typed.is_empty() || typed.chars().any(char::is_control) {
+        // A text area takes line breaks (pasted ones as `\n`); no field takes another control character.
+        let area = self.rows().get(row).is_some_and(|row| row.multiline.is_some());
+        let normal;
+        let typed = if area && typed.contains('\r') {
+            normal = typed.replace("\r\n", "\n").replace('\r', "\n");
+            normal.as_str()
+        } else {
+            typed
+        };
+        if typed.is_empty() || typed.chars().any(|c| c.is_control() && !(area && c == '\n')) {
             return false;
         }
         self.begin_edit(row);
@@ -2521,6 +2604,7 @@ impl SettingsWindow {
                 }
             })
             .child(record.landmark("settings-scrim", 0));
+        let ai = self.config().map(|config| config.ai.clone()).unwrap_or_default();
         // The measuring child is the wrapper's, which has no edge of its own, so it measures the panel's outer box.
         let placed = div()
             .absolute()
@@ -2531,7 +2615,9 @@ impl SettingsWindow {
             .child(panel)
             .child(record.landmark("settings-panel", 0))
             // Accounts & models' sign-in dialog, over the panel.
-            .children(pages::accounts::dialog(&mut self.accounts, kit, colors, host, self.faults, window, cx));
+            .children(pages::accounts::dialog(&mut self.accounts, kit, colors, host, self.faults, window, cx))
+            // The prompt preview, over the panel too.
+            .children(pages::ai_help::preview(&mut self.accounts, &ai, kit, colors, host, window, cx));
         Some(
             div()
                 .absolute()
@@ -2743,6 +2829,9 @@ impl SettingsWindow {
         cx: &mut App,
     ) -> AnyElement {
         let rows = self.rows();
+        while self.areas.len() < rows.len() {
+            self.areas.push(ScrollHandle::new());
+        }
         while self.fields.len() < rows.len() {
             self.fields.push(cx.focus_handle());
         }
@@ -2980,6 +3069,10 @@ impl SettingsWindow {
                     !beside && items.iter().any(|item| item.card.is_some()),
                 )
             }
+            // A text area is as wide as the page and sits under its words.
+            _ if row.multiline.is_some() && !row.record_group.is_some_and(|group| group.starts_with("provider:")) => {
+                (true, false)
+            }
             _ => (false, false),
         };
         // A state before the controls: its dot (the theme's ok, agent and err colours; grey is the muted text's)
@@ -3153,18 +3246,19 @@ impl SettingsWindow {
                 };
                 let selected = editing.is_some_and(|edit| edit.select_all);
                 let typing = focus.is_focused(window);
-                let inside = field_text(shown, selected, typing, colors, window);
-                let field_host = Rc::clone(host);
-                let width = if self.faults.ai_field_120() {
-                    t::SETTINGS_FIELD_WIDTH
+                let area = row.multiline;
+                let inside = if area.is_some() {
+                    area_text(shown, selected, typing, index, &self.areas[index], colors, window)
                 } else {
-                    row.field_width.unwrap_or(t::SETTINGS_FIELD_WIDTH)
+                    field_text(shown, selected, typing, colors, window)
                 };
+                let field_host = Rc::clone(host);
+                let width = row.field_width.unwrap_or(t::SETTINGS_FIELD_WIDTH);
                 // A disabled row's field (Settings > Sessions with Restore layout off) is drawn disabled and takes
                 // no edit.
                 let enabled = row.enabled;
-                let field = Control::new(Kind::Field, id, label);
-                let field = if row.fill { field } else { field.width(width) };
+                let field = Control::new(if area.is_some() { Kind::TextArea } else { Kind::Field }, id, label);
+                let field = if row.fill || area.is_some() { field } else { field.width(width) };
                 let mut field = field
                     .focus(focus)
                     .field_text(recorded)
@@ -3186,6 +3280,24 @@ impl SettingsWindow {
                     field = field.inside(false);
                 }
                 let field = kit.build(SCREEN, field, window, cx);
+                // A text area has the count of its characters under it, at the right.
+                if let Some(most) = area {
+                    return div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .gap(px(t::SPACE_4))
+                        .child(field)
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .text_size(px(t::TEXT_DESCRIPTION))
+                                .text_color(paint(colors.muted_foreground, 1.0))
+                                .child(format!("{} of {}", group_digits(typed.chars().count()), group_digits(most))),
+                        )
+                        .into_any_element();
+                }
                 if row.swatch.is_none() && row.reset.is_none() {
                     return field;
                 }
@@ -3544,9 +3656,59 @@ fn field_text(
         .into_any_element()
 }
 
+/// A text area's inside: its text wrapped, all of it on the selection colour after Ctrl+A, scrolling inside the
+/// box; while it is typed in the text stays scrolled to its end and a bar closes it.
+#[allow(clippy::too_many_arguments)]
+fn area_text(
+    shown: &str,
+    selected: bool,
+    typing: bool,
+    index: usize,
+    scroll: &ScrollHandle,
+    colors: &Colors,
+    _window: &Window,
+) -> AnyElement {
+    let text = if typing { format!("{shown}\u{258F}") } else { shown.to_owned() };
+    let mut words = div().w_full().text_color(paint(colors.foreground, 1.0)).child(text);
+    if selected {
+        words = words.bg(paint(colors.accent, 1.0));
+    }
+    if typing {
+        scroll.scroll_to_bottom();
+    }
+    div()
+        .id(("settings-text-area", index))
+        .w_full()
+        .h_full()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .text_size(px(t::TEXT_UI))
+        .line_height(px(t::TEXT_AREA_LINE_HEIGHT))
+        .child(words)
+        .into_any_element()
+}
+
+/// A count with a comma between thousands (`4,000`).
+pub(crate) fn group_digits(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_read_with_commas() {
+        assert_eq!((group_digits(0), group_digits(999), group_digits(4000), group_digits(1_234_567)), ("0".into(), "999".into(), "4,000".into(), "1,234,567".into()));
+    }
 
     #[test]
     fn typed_numbers_become_the_values_the_config_stores() {

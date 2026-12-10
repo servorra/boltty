@@ -26,6 +26,10 @@
 - Ask and the help panel keep each pane's conversation across a restart of the session server and a reboot: it is
   saved masked, one private file per conversation, and comes back with the pane the restore brings back. Closing
   the pane deletes it; conversations unused for 30 days, or past 64 MiB in all, are removed oldest first.
+- Settings shows all of it. On **Accounts & models**, the Anthropic and xAI cards offer a sign-in and a key side
+  by side, models are listed by their full names, and Test reads the provider's model list once and shows each
+  model's context window, which can be changed there; Preview shows the whole prompt a model gets. **AI help** holds
+  the global, Ask and help panel prompts and Auto-compact, and the help panel has Compact now.
 
 ### Fixed
 
@@ -38,6 +42,12 @@
   release ships and a user unit the static archive does not have. It now shows the steps of
   [Install it there](docs/sessions.md#install-it-there) with the release's own download links; a development build
   names the release it builds on.
+
+### Removed
+
+- The AI help settings **Earlier messages** (`ai_history_turns`) and **Earlier messages size** (`ai_history_kib`) are
+  gone: the whole conversation now goes with each question until it is compacted. A config file that holds them
+  loses them quietly when Boltty starts.
 
 ## 2.2.1 - 2026-12-08
 

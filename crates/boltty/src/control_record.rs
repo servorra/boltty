@@ -141,6 +141,27 @@ pub enum Faults {
     RemoteWindowSendsAiOps,
     ResetPageOffered,
     SigninInRemoteWindow,
+    // Planted faults of the sign-in and system prompt screens.
+    ModelRowsMerged,
+    ChipShortName,
+    KeyRemovalTakesSignin,
+    PreviewOwnComposer,
+    PageResetClearsPrompts,
+    SignoutAsksNothing,
+    SigninRemoteEnabled,
+    PasteErrorHidden,
+    AgentGetsPrompt,
+    SigninCardAliveWithoutKeyring,
+    WindowRowMissing,
+    WindowSourceWrong,
+    FieldOverwritesOnError,
+    ShareWrong,
+    ShareWithoutCounters,
+    NoticeSendsQuestion,
+    NoticeNoButton,
+    CompactNowDead,
+    LineMissing,
+    LineTextWrong,
     TokenRowNo401,
     HitLarger,
     PressFires,
@@ -747,7 +768,6 @@ pub enum Faults {
     CardsDrawLines,
     OffDrawsLines,
     FoldsForgottenOnRestart,
-    AiField120,
     AiSettingNotWritten,
     KeyFieldRecordsText,
     TestConnectionNoList,
@@ -884,6 +904,26 @@ impl Faults {
             "remote-window-sends-ai-ops" => Self::RemoteWindowSendsAiOps,
             "reset-page-offered" => Self::ResetPageOffered,
             "signin-in-remote-window" => Self::SigninInRemoteWindow,
+            "model-rows-merged" => Self::ModelRowsMerged,
+            "chip-short-name" => Self::ChipShortName,
+            "key-removal-takes-signin" => Self::KeyRemovalTakesSignin,
+            "preview-own-composer" => Self::PreviewOwnComposer,
+            "page-reset-clears-prompts" => Self::PageResetClearsPrompts,
+            "signout-asks-nothing" => Self::SignoutAsksNothing,
+            "signin-remote-enabled" => Self::SigninRemoteEnabled,
+            "paste-error-hidden" => Self::PasteErrorHidden,
+            "agent-gets-prompt" => Self::AgentGetsPrompt,
+            "signin-card-alive-without-keyring" => Self::SigninCardAliveWithoutKeyring,
+            "window-row-missing" => Self::WindowRowMissing,
+            "window-source-wrong" => Self::WindowSourceWrong,
+            "field-overwrites-on-error" => Self::FieldOverwritesOnError,
+            "share-wrong" => Self::ShareWrong,
+            "share-without-counters" => Self::ShareWithoutCounters,
+            "notice-sends-question" => Self::NoticeSendsQuestion,
+            "notice-no-button" => Self::NoticeNoButton,
+            "compact-now-dead" => Self::CompactNowDead,
+            "line-missing" => Self::LineMissing,
+            "line-text-wrong" => Self::LineTextWrong,
             "token-row-no-401" => Self::TokenRowNo401,
             "hit-larger" => Self::HitLarger,
             "press-fires" => Self::PressFires,
@@ -1510,7 +1550,6 @@ impl Faults {
             "cards-draw-lines" => Self::CardsDrawLines,
             "off-draws-lines" => Self::OffDrawsLines,
             "folds-forgotten-on-restart" => Self::FoldsForgottenOnRestart,
-            "ai-field-120" => Self::AiField120,
             "ai-setting-not-written" => Self::AiSettingNotWritten,
             "key-field-records-text" => Self::KeyFieldRecordsText,
             "test-connection-no-list" => Self::TestConnectionNoList,
@@ -3872,10 +3911,6 @@ impl Faults {
         self == Self::FoldsForgottenOnRestart
     }
 
-    /// AI help's model editor draws its fields at the Settings field width (120) instead of 280.
-    pub fn ai_field_120(self) -> bool {
-        self == Self::AiField120
-    }
 
     /// AI help's rows write nothing to the settings file.
     pub fn ai_setting_not_written(self) -> bool {

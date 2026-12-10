@@ -65,6 +65,7 @@ import gate_ai_config as cfg
 import gate_ai_help_api as api
 
 kit = ak.kit
+aset = ak.aset
 # Every planted fault and the checks it must fail (gate-final's prove reads this map and runs each with --only).
 FAULTS = {
     "key-per-model": ["AK1"],
@@ -120,10 +121,20 @@ def pre_store(keyring, urls, keys):
         keyring.store(key, url=ak.item_url(pid, urls[pid]), username=pid)
 
 
+def full(model_id, pid, auth="key"):
+    """A model's full name, `auth/provider/model`, as the cards, the switches and the config name it."""
+    return f"{auth}/{pid}/{model_id}"
+
+
 def switch(win, pid, model):
-    control = kit.wait_for(lambda: ak.button(win, pid, f"{model} in Boltty's model lists", "switch"), 3)
+    """Flips the switch of the provider's model `model` (its id), turned into view first: the row names it in full."""
+    label = f"{full(model, pid)} in Boltty's model lists"
+    control = kit.wait_for(lambda: ak.button(win, pid, label, "switch"), 3)
+    if control is not None and not control.get("visible", True):
+        control = ak.reveal(win, pid, label, "switch")
     if control is None:
-        raise ak.Fail(f"no switch for {model} on the {pid} card")
+        seen = [c.get("label") for c in aset.controls(win) if c.get("kind") == "switch"]
+        raise ak.Fail(f"no switch for {full(model, pid)} on the {pid} card (switches {seen})")
     win.click_box(control["box"])
     time.sleep(0.3)
 
@@ -600,20 +611,21 @@ def ak13(g, app, fault, keep):
             urls = provider_urls(fake)
             pre_store(keyring, urls, {"anthropic": ak.KEY, "xai": ak.KEY2})
             keyring.store(ak.LEGACY_KEY, url=f"boltty-ai:legacy@{urls['openai']}", username="legacy")
+            first, second, third = full("qwen3-coder-30b-a3b", "anthropic"), full("gpt-oss-20b", "anthropic"), full("grok-a", "xai")
             models = [
-                entry("qwen3-coder-30b-a3b", "anthropic", urls["anthropic"]),
-                entry("gpt-oss-20b", "anthropic", urls["anthropic"]),
-                entry("grok-a", "xai", urls["xai"]),
+                entry(first, "anthropic", urls["anthropic"], "qwen3-coder-30b-a3b"),
+                entry(second, "anthropic", urls["anthropic"], "gpt-oss-20b"),
+                entry(third, "xai", urls["xai"], "grok-a"),
                 entry("legacy", "openai", urls["openai"], "gpt-x"),
             ]
-            with ak.window(app, urls, keyring, fault, keep, models=models, default="qwen3-coder-30b-a3b", ask="gpt-oss-20b", panel="grok-a") as win:
+            with ak.window(app, urls, keyring, fault, keep, models=models, default=first, ask=second, panel=third) as win:
                 ak.open_accounts(win)
                 ak.press(win, "anthropic", "Manage")
                 items = ak.keyring_items(keyring)
                 config = ak.config_text(win)
                 ak.press(win, "anthropic", "Remove", 0.8)
                 question = (ak.lines(win, "provider-confirm") or [{}])[0].get("text")
-                want = "Remove the key from the keyring? The models you switched on for this provider are taken out of Boltty's lists too."
+                want = f"Remove the key from the keyring? These rows leave Boltty's lists: {first}, {second}."
                 if question != want:
                     wrong.append(f"question {question!r}")
                 focused = (ak.lines(win, "provider-confirm") or [{}])[0].get("focus")
@@ -638,7 +650,7 @@ def ak13(g, app, fault, keep):
                     wrong.append(f"items after Remove {left}")
                 before, after = elements(config), elements(now)
                 names = [e.findtext("name") for e in ET.fromstring(now).iter("ai_model")]
-                if names != ["grok-a", "legacy"]:
+                if names != [third, "legacy"]:
                     wrong.append(f"entries after Remove {names}")
                 for tag in ("ai_default", "ai_ask_model"):
                     if tag in after:

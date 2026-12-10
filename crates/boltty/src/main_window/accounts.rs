@@ -13,8 +13,8 @@ use super::MainWindow;
 use crate::settings::{
     Page,
     pages::accounts::{
-        ADDRESS_FIELD, AccountsPage, Action, Dialog, ENDPOINT_TOKEN_FIELDS, EndpointView, KeyStatus, LOCAL, Plan,
-        TOKEN_FIELD, Tested, card_models, key_field, provider_url, slot,
+        ADDRESS_FIELD, AccountsPage, Action, Dialog, ENDPOINT_TOKEN_FIELDS, EndpointView, KeyStatus, LOCAL, PASTE_FIELD,
+        Plan, Preview, TOKEN_FIELD, Tested, card_models, card_static, key_field, provider_url, signin_slot, slot,
     },
 };
 
@@ -36,8 +36,8 @@ impl MainWindow {
         // the rest of the attempt then show.
         if self.remote_accounts() {
             let shows_only = matches!(action, Action::OpenAccounts | Action::Show | Action::DialogClose | Action::CopyLink);
-            let signin = matches!(action, Action::ChatGpt | Action::OpenBrowser | Action::OpenAgain)
-                && faults.is("signin-in-remote-window");
+            let signin = matches!(action, Action::ChatGpt | Action::SignIn(_) | Action::OpenBrowser | Action::OpenAgain)
+                && (faults.is("signin-in-remote-window") || faults.is("signin-remote-enabled"));
             if !shows_only && !signin {
                 cx.notify();
                 return;
@@ -64,7 +64,8 @@ impl MainWindow {
                 page.open.insert("openai");
                 page.focus_key = Some("openai");
             }
-            Action::ChatGpt => self.chatgpt_consent(window, cx),
+            Action::ChatGpt => self.signin_consent("openai", window, cx),
+            Action::SignIn(id) => self.signin_consent(id, window, cx),
             Action::Show => {
                 let page = self.settings.accounts();
                 page.show = !page.show;
@@ -121,18 +122,57 @@ impl MainWindow {
             Action::OpenBrowser => self.signin_start(window, cx),
             Action::DialogClose => self.close_signin_dialog(cx),
             Action::CopyLink => {
-                if let Some(Dialog::Waiting(url)) = &self.settings.accounts().dialog {
+                if let Some(Dialog::Waiting(_, url)) = &self.settings.accounts().dialog {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
                 }
             }
             Action::OpenAgain => {
-                if let Some(Dialog::Waiting(url)) = self.settings.accounts().dialog.clone() {
+                if let Some(Dialog::Waiting(_, url)) = self.settings.accounts().dialog.clone() {
                     self.send_to_browser(&url, cx);
                 }
             }
-            Action::AskSignOut => self.settings.accounts().confirm_sign_out = true,
+            Action::UseCode => self.signin_code(cx),
+            Action::CopyCode => {
+                if let Some(Dialog::Device { code, .. }) = &self.settings.accounts().dialog {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
+                }
+            }
+            Action::OpenPage => {
+                if let Some(Dialog::Device { page, .. }) = self.settings.accounts().dialog.clone() {
+                    self.send_to_browser(&page, cx);
+                }
+            }
+            Action::AskSignOut => {
+                let page = self.settings.accounts();
+                page.confirm_sign_out = true;
+                page.sign_out_provider = "openai";
+            }
+            Action::AskSignOutOf(id) => {
+                let page = self.settings.accounts();
+                page.confirm_sign_out = true;
+                page.sign_out_provider = id;
+                // The planted `signout-asks-nothing` signs out at once.
+                if self.kit.record().faults().is("signout-asks-nothing") {
+                    self.sign_out(window, cx);
+                }
+            }
             Action::KeepSignIn => self.settings.accounts().confirm_sign_out = false,
             Action::SignOut => self.sign_out(window, cx),
+            Action::ModelPrompt(at) => {
+                if let Some(name) = self.ai_config().models.get(at).map(|model| model.name.clone()) {
+                    let page = self.settings.accounts();
+                    if !page.prompt_open.remove(&name) {
+                        page.prompt_open.insert(name);
+                    }
+                }
+            }
+            Action::PreviewModel(at) => self.show_preview(Preview::Model(at)),
+            Action::PreviewProvider(id) => self.show_preview(Preview::Provider(id)),
+            Action::PreviewGlobal => self.show_preview(Preview::Global),
+            Action::PreviewAsk => self.show_preview(Preview::Ask),
+            Action::PreviewPanel => self.show_preview(Preview::Panel),
+            Action::PreviewFor(panel) => self.settings.accounts().preview_panel = panel,
+            Action::ClosePreview => self.settings.accounts().preview = None,
         }
         // The panel holds the keyboard after anything but Show (whose field keeps it) or a key field that opened.
         let page = self.settings.accounts();
@@ -207,7 +247,13 @@ impl MainWindow {
                 .await;
             let signin = cx
                 .background_executor()
-                .spawn(async move { status_client.exchange(4, "ai_signin_status", &json!({})) })
+                .spawn(async move {
+                    let status: Vec<(&'static str, _)> = SIGNIN_PROVIDERS
+                        .into_iter()
+                        .map(|id| (id, status_client.exchange(4, "ai_signin_status", &signin_args(id))))
+                        .collect();
+                    status
+                })
                 .await;
             // The test seam holds the answers back after they were read, so they arrive saying what the keyring held
             // when the page asked.
@@ -245,9 +291,12 @@ impl MainWindow {
                 if !page.keyring && signin_anyway {
                     page.signin_without_keyring = true;
                 }
-                if let Ok(status) = &signin {
-                    this.apply_signin_status(status, window, cx);
+                for (id, status) in signin {
+                    if let Ok(status) = status {
+                        this.apply_signin_status(id, &status, cx);
+                    }
                 }
+                this.refresh_windows(cx);
                 // The planted `open-tests-keys` tries every stored key as the page opens.
                 if opens_tests {
                     for card in stored_cards {
@@ -341,6 +390,12 @@ impl MainWindow {
         let ai = self.ai_config();
         let mut changes = accounts::remove_provider(&ai, provider, &url);
         // The planted `remove-clears-other-provider` takes another provider's models out too.
+        // The planted `key-removal-takes-signin` takes the provider's sign-in rows out with its key's.
+        if faults.is("key-removal-takes-signin") {
+            changes = accounts::without(&ai, &|entry| {
+                entry.provider.as_deref() == Some(card) || Owner::SignIn(card_static(card)).owns(entry)
+            });
+        }
         if faults.is("remove-clears-other-provider") {
             let other = accounts::PROVIDERS.iter().find(|p| p.id != card).expect("four providers");
             changes = accounts::without(&ai, &|entry| {
@@ -379,10 +434,12 @@ impl MainWindow {
             let _ = this.update_in(cx, |this, _window, cx| {
                 let slot_key = slot(card, &url);
                 let mut changes = Vec::new();
+                let mut this_windows_stale = false;
                 {
                     let page = this.settings.accounts();
                     match looked {
                         Looked::Listed { models, .. } => {
+                            this_windows_stale = true;
                             page.alerts.remove(card);
                             page.tested.insert(card, Tested::Works);
                             let owner = Owner::Cloud { provider, url: &url };
@@ -410,6 +467,9 @@ impl MainWindow {
                 if !changes.is_empty() {
                     this.store_settings(&changes, cx);
                 }
+                if this_windows_stale {
+                    this.refresh_windows(cx);
+                }
                 cx.notify();
             });
         })
@@ -428,14 +488,14 @@ impl MainWindow {
             (card_url(card), None)
         };
         let provider = accounts::provider(card);
-        let plan = card == "openai" && place == 1;
+        let plan = place == 1 && accounts::signin_of(card).is_some();
         let owner = match (&endpoint, provider) {
-            _ if plan => Owner::ChatGpt,
+            _ if plan => Owner::SignIn(card_static(card)),
             (Some(endpoint), _) => Owner::Local(endpoint),
             (None, Some(provider)) => Owner::Cloud { provider, url: &owner_url },
             (None, None) => return,
         };
-        let slot_key = if plan { slot("chatgpt", accounts::CHATGPT_URL) } else { slot(card, &owner_url) };
+        let slot_key = if plan { signin_slot(card) } else { slot(card, &owner_url) };
         let models = card_models(&ai, &page_snapshot.page, &owner, &slot_key);
         let Some((id, entry)) = models.get(index) else { return };
         let changes = if entry.is_some() {
@@ -581,41 +641,59 @@ impl MainWindow {
         let _ = self.client.exchange(4, "ai_key_remove", &json!({"owner": LOCAL, "url": endpoint.url}));
     }
 
-    /// "Continue with ChatGPT" (and "Sign in again"): the consent dialog, with Cancel holding the keyboard. Nothing is
-    /// sent and nothing listens until the user chooses to open the browser (the planted `consent-opens-listener`
-    /// starts the attempt at once).
-    fn chatgpt_consent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// "Continue with ChatGPT" and "Sign in" (and "Sign in again"): the consent dialog, with Cancel holding the keyboard.
+    /// Nothing is sent and nothing listens until the user chooses to open the browser (the planted
+    /// `consent-opens-listener` starts the attempt at once).
+    fn signin_consent(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.settings.accounts();
-        if page.remote.is_some() && !self.kit.record().faults().is("signin-in-remote-window") {
+        if page.remote.is_some() && !(self.kit.record().faults().is("signin-in-remote-window") || self.kit.record().faults().is("signin-remote-enabled")) {
             return;
         }
-        page.dialog = Some(Dialog::Consent);
+        page.dialog = Some(Dialog::Consent(id));
+        page.paste_error = None;
+        page.typed.remove(PASTE_FIELD);
         page.focus_dialog = true;
         if self.kit.record().faults().is("consent-opens-listener") {
             self.signin_start(window, cx);
-            self.settings.accounts().dialog = Some(Dialog::Consent);
+            self.settings.accounts().dialog = Some(Dialog::Consent(id));
         }
     }
 
-    /// "Open browser to sign in": the session server starts the attempt (its listener on 127.0.0.1) and the browser
-    /// opens at the address it gives; the dialog then waits for the attempt to end.
+    /// "Open browser to sign in" (or "Get a code"): the session server starts the attempt (a listener on 127.0.0.1, or
+    /// xAI's device code) and the browser opens at the address it gives; the dialog then waits for the attempt to end.
     fn signin_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.settings.accounts().dialog.as_ref().map_or("openai", Dialog::provider);
         let client = self.client.clone();
+        let args = signin_args(id);
         cx.spawn_in(window, async move |this, cx| {
-            let started = cx.background_executor().spawn(async move { client.exchange(4, "ai_signin_start", &json!({})) }).await;
+            let started = cx.background_executor().spawn(async move { client.exchange(4, "ai_signin_start", &args) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match started {
+                    Ok(reply) if id == "xai" => {
+                        let code = reply["user_code"].as_str().unwrap_or_default().to_owned();
+                        let page_url = reply["verification_uri_complete"]
+                            .as_str()
+                            .or_else(|| reply["verification_uri"].as_str())
+                            .unwrap_or_default()
+                            .to_owned();
+                        let page = this.settings.accounts();
+                        page.dialog = Some(Dialog::Device { code, page: page_url.clone() });
+                        page.focus_dialog = true;
+                        this.send_to_browser(&page_url, cx);
+                        this.watch_signin(id, window, cx);
+                    }
                     Ok(reply) => {
                         let url = reply["url"].as_str().unwrap_or_default().to_owned();
                         let page = this.settings.accounts();
-                        page.dialog = Some(Dialog::Waiting(url.clone()));
+                        page.dialog = Some(Dialog::Waiting(id, url.clone()));
+                        page.paste_error = None;
                         page.focus_dialog = true;
                         this.send_to_browser(&url, cx);
-                        this.watch_signin(window, cx);
+                        this.watch_signin(id, window, cx);
                     }
                     Err(failure) => {
                         let page = this.settings.accounts();
-                        page.dialog = Some(Dialog::Failed(failure.message));
+                        page.dialog = Some(Dialog::Failed(id, failure.message));
                         page.focus_dialog = true;
                     }
                 }
@@ -636,8 +714,8 @@ impl MainWindow {
     }
 
     /// Asks the session server how the attempt stands, a few times a second, until it ends: signed in (the card
-    /// then lists the plan's models), refused (the failed dialog), or gone (cancelled or timed out).
-    fn watch_signin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// then lists the provider's models), refused (the failed dialog), or gone (cancelled or timed out).
+    fn watch_signin(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let client = self.client.clone();
         cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -645,26 +723,28 @@ impl MainWindow {
                 let probe = client.clone();
                 let status = cx
                     .background_executor()
-                    .spawn(async move { probe.exchange(4, "ai_signin_status", &json!({})) })
+                    .spawn(async move { probe.exchange(4, "ai_signin_status", &signin_args(id)) })
                     .await;
                 let Ok(status) = status else { break };
                 let waiting = status["state"] == "waiting";
                 let still_open = this
-                    .update_in(cx, |this, window, cx| {
+                    .update_in(cx, |this, _window, cx| {
                         let page = this.settings.accounts();
-                        if !matches!(page.dialog, Some(Dialog::Waiting(_))) {
+                        if !matches!(page.dialog, Some(Dialog::Waiting(..) | Dialog::Device { .. })) {
                             return false;
                         }
                         if !waiting {
                             page.dialog = match status["state"].as_str() {
                                 Some("failed") => Some(Dialog::Failed(
-                                    status["reason"].as_str().unwrap_or("ChatGPT did not finish the sign-in.").to_owned(),
+                                    id,
+                                    status["reason"].as_str().unwrap_or("The sign-in did not finish.").to_owned(),
                                 )),
                                 _ => None,
                             };
                             page.focus_dialog = page.dialog.is_some();
                             page.signin_url = None;
-                            this.apply_signin_status(&status, window, cx);
+                            page.typed.remove(PASTE_FIELD);
+                            this.apply_signin_status(id, &status, cx);
                         }
                         cx.notify();
                         waiting
@@ -678,43 +758,105 @@ impl MainWindow {
         .detach();
     }
 
-    /// The card follows the sign-in the server reports; once signed in, the plan's models are listed (the first two
-    /// switched on, as with a key's first Test).
-    fn apply_signin_status(&mut self, status: &Value, window: &mut Window, cx: &mut Context<Self>) {
+    /// Anthropic's Continue: the pasted code or address goes to the session server, which finishes the sign-in as the
+    /// browser's own redirect would.
+    fn signin_code(&mut self, cx: &mut Context<Self>) {
+        let page = self.settings.accounts();
+        let typed = page.typed.get(PASTE_FIELD).cloned().unwrap_or_default();
+        if typed.trim().is_empty() {
+            // The planted `paste-error-hidden` leaves the dialog without its error.
+            if !self.kit.record().faults().is("paste-error-hidden") {
+                self.settings.accounts().paste_error = Some("Paste the code or the address first.".to_owned());
+            }
+            cx.notify();
+            return;
+        }
+        page.paste_error = None;
+        match self.client.exchange(4, "ai_signin_code", &json!({"provider": "anthropic", "code": typed.trim()})) {
+            Ok(_) => {
+                let page = self.settings.accounts();
+                page.dialog = None;
+                page.signin_url = None;
+                page.typed.remove(PASTE_FIELD);
+                if let Ok(status) = self.client.exchange(4, "ai_signin_status", &signin_args("anthropic")) {
+                    self.apply_signin_status("anthropic", &status, cx);
+                }
+            }
+            Err(failure) => {
+                if !self.kit.record().faults().is("paste-error-hidden") {
+                    self.settings.accounts().paste_error = Some(failure.message);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Takes the paste field's Enter, which Settings only notes: it is the dialog's Continue.
+    pub(super) fn take_paste_submit(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.settings.accounts().submit_paste) {
+            self.signin_code(cx);
+        }
+    }
+
+    /// The card follows the sign-in the server reports; once signed in, the provider's models are listed (the first
+    /// two switched on, as with a key's first Test).
+    fn apply_signin_status(&mut self, id: &'static str, status: &Value, cx: &mut Context<Self>) {
         let email = status["email"].as_str().unwrap_or_default().to_owned();
         let signed_in = status["state"] == "signed_in";
         let plan = match status["state"].as_str() {
             Some("signed_in") => Plan::SignedIn(email),
             Some("ended") => Plan::Ended(email),
+            Some("refused") => Plan::Refused(status["reason"].as_str().unwrap_or_default().to_owned()),
             _ => Plan::None,
         };
         let page = self.settings.accounts();
-        let was = std::mem::replace(&mut page.plan, plan);
-        if signed_in && !matches!(was, Plan::SignedIn(_)) {
-            self.list_plan_models(window, cx);
+        let was = page.plans.insert(id, plan);
+        if signed_in && !matches!(was, Some(Plan::SignedIn(_))) {
+            self.list_signin_models(id, cx);
         }
     }
 
-    /// While Accounts & models shows a ChatGPT sign-in, asks once a second whether it still stands, so a sign-in
-    /// that ended (a refresh OpenAI refused) shows as ended while the page is open.
+    /// While Accounts & models shows a sign-in, asks once a second whether it still stands, so a sign-in that ended
+    /// (a refresh the provider refused) or one the provider answers 403 shows while the page is open. Also takes the
+    /// paste field's Enter.
     pub(super) fn watch_plan(&mut self, cx: &mut Context<Self>) {
+        self.take_paste_submit(cx);
         if !self.settings.is_open() || self.settings.page() != Page::Accounts {
             return;
         }
         let page = self.settings.accounts();
-        if !matches!(page.plan, Plan::SignedIn(_)) || page.plan_checked.is_some_and(|at| at.elapsed().as_secs() < 1) {
+        let signed: Vec<&'static str> =
+            SIGNIN_PROVIDERS.into_iter().filter(|id| matches!(page.plan_of(id), Plan::SignedIn(_))).collect();
+        if signed.is_empty() || page.plan_checked.is_some_and(|at| at.elapsed().as_secs() < 1) {
             return;
         }
         page.plan_checked = Some(std::time::Instant::now());
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let status = cx.background_executor().spawn(async move { client.exchange(4, "ai_signin_status", &json!({})) }).await;
+            let status = cx
+                .background_executor()
+                .spawn(async move {
+                    signed
+                        .into_iter()
+                        .map(|id| (id, client.exchange(4, "ai_signin_status", &signin_args(id))))
+                        .collect::<Vec<_>>()
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
-                if let Ok(status) = status
-                    && status["state"] == "ended"
-                {
+                for (id, status) in status {
+                    let Ok(status) = status else { continue };
                     let email = status["email"].as_str().unwrap_or_default().to_owned();
-                    this.settings.accounts().plan = Plan::Ended(email);
+                    let page = this.settings.accounts();
+                    match status["state"].as_str() {
+                        Some("ended") => {
+                            page.plans.insert(id, Plan::Ended(email));
+                        }
+                        Some("refused") => {
+                            let why = status["reason"].as_str().unwrap_or_default().to_owned();
+                            page.plans.insert(id, Plan::Refused(why));
+                        }
+                        _ => continue,
+                    }
                     cx.notify();
                 }
             });
@@ -722,21 +864,74 @@ impl MainWindow {
         .detach();
     }
 
-    /// The plan's models, from the API the sign-in is for (through the session server, with the sign-in's token).
-    fn list_plan_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The provider's sign-in models, from the API the sign-in is for (through the session server, with the
+    /// sign-in's token); when it refuses, the names of the key route's list.
+    fn list_signin_models(&mut self, id: &'static str, cx: &mut Context<Self>) {
         let ai = self.ai_config();
         let client = self.client.clone();
-        let args = json!({"owner": "chatgpt", "url": accounts::CHATGPT_URL});
-        cx.spawn_in(window, async move |this, cx| {
+        let args = if id == "openai" {
+            json!({"owner": "chatgpt", "url": accounts::CHATGPT_URL})
+        } else {
+            json!({"owner": format!("signin/{id}"), "url": ""})
+        };
+        cx.spawn(async move |this, cx| {
             let looked = cx.background_executor().spawn(async move { look(&client, &args) }).await;
-            let _ = this.update_in(cx, |this, _window, cx| {
-                if let Looked::Listed { models, .. } = looked {
-                    let changes = accounts::first_models(&ai, &Owner::ChatGpt, &models);
-                    this.settings.accounts().listed.insert(slot("chatgpt", accounts::CHATGPT_URL), models);
+            let _ = this.update(cx, |this, cx| {
+                let owner = Owner::SignIn(id);
+                let models = match looked {
+                    Looked::Listed { models, .. } => Some(models),
+                    Looked::Failed { .. } => {
+                        this.settings.accounts().listed.get(&slot(id, &card_url(id))).cloned()
+                    }
+                };
+                if let Some(models) = models {
+                    let changes = accounts::first_models(&ai, &owner, &models);
+                    this.settings.accounts().listed.insert(signin_slot(id), models);
                     if !changes.is_empty() {
                         this.store_settings(&changes, cx);
                     }
+                    this.refresh_windows(cx);
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks the session server for each listed model's context window and where it came from (`ai_window`; after a
+    /// Test, which is when a provider's number is learned, and when the page opens). The server learns the numbers
+    /// from the one model list a Test reads, so nothing here asks a provider again.
+    pub(super) fn refresh_windows(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let models: Vec<(String, String)> = self
+            .ai_config()
+            .models
+            .iter()
+            .map(|entry| {
+                let provider = accounts::provider_of(entry)
+                    .and_then(accounts::provider)
+                    .map_or_else(|| accounts::LOCAL_NAME.to_owned(), |provider| provider.name.to_owned());
+                (entry.name.clone(), provider)
+            })
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let answers = cx
+                .background_executor()
+                .spawn(async move {
+                    models
+                        .into_iter()
+                        .filter_map(|(name, provider)| {
+                            let reply = client.exchange(4, "ai_window", &json!({"model": name})).ok()?;
+                            Some((
+                                name,
+                                (reply["tokens"].as_u64()?, reply["source"].as_str()?.to_owned(), provider),
+                            ))
+                        })
+                        .collect::<std::collections::HashMap<_, _>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.accounts().windows = answers;
                 cx.notify();
             });
         })
@@ -748,28 +943,47 @@ impl MainWindow {
         let page = self.settings.accounts();
         let shown = page.dialog.take();
         page.signin_url = None;
-        let op = match shown {
-            Some(Dialog::Waiting(_)) => "ai_signin_cancel",
-            Some(Dialog::Failed(_)) => "ai_signin_dismiss",
+        page.typed.remove(PASTE_FIELD);
+        page.paste_error = None;
+        let (op, id) = match &shown {
+            Some(Dialog::Waiting(id, _)) => ("ai_signin_cancel", *id),
+            Some(Dialog::Device { .. }) => ("ai_signin_cancel", "xai"),
+            Some(Dialog::Failed(id, _)) => ("ai_signin_dismiss", *id),
             _ => return,
         };
-        let _ = self.client.exchange(4, op, &json!({}));
+        let _ = self.client.exchange(4, op, &signin_args(id));
     }
 
-    /// Sign out: the session server forgets the sign-in, and the plan's models leave the lists.
+    /// The prompt preview over the page, for what was asked.
+    fn show_preview(&mut self, what: Preview) {
+        let page = self.settings.accounts();
+        page.preview_panel = what == Preview::Panel;
+        page.preview = Some(what);
+    }
+
+    /// Sign out: the session server forgets the sign-in, and the provider's sign-in models leave the lists.
     fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ai = self.ai_config();
+        let id = self.settings.accounts().sign_out_provider;
         self.settings.accounts().confirm_sign_out = false;
-        let _ = self.client.exchange(4, "ai_signout", &json!({}));
-        let changes = accounts::sign_out(&ai);
+        let _ = self.client.exchange(4, "ai_signout", &signin_args(id));
+        let changes = accounts::sign_out_of(&ai, id);
         {
             let page = self.settings.accounts();
-            page.plan = Plan::None;
-            page.listed.remove(&slot("chatgpt", accounts::CHATGPT_URL));
+            page.plans.remove(id);
+            page.listed.remove(&signin_slot(id));
         }
         self.store_settings(&changes, cx);
         self.refresh_accounts(window, cx);
     }
+}
+
+/// The sign-in providers: ChatGPT's (OpenAI), Anthropic's and xAI's.
+const SIGNIN_PROVIDERS: [&str; 3] = ["openai", "anthropic", "xai"];
+
+/// The arguments of a sign-in call for a provider: none for ChatGPT's, as before, else the provider's name.
+fn signin_args(id: &str) -> Value {
+    if id == "openai" { json!({}) } else { json!({"provider": id}) }
 }
 
 /// How long the page's key-status answer is held back after it was read: a test seam for the gates, from

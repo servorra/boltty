@@ -1220,7 +1220,11 @@ impl Engine {
 
     /// `ai_provider_test` for a sign-in's card (`owner` `signin/anthropic` or `signin/xai`): the model list with the
     /// sign-in's token. None for any other owner.
-    pub(super) fn signin_provider_test(&self, owner: &str, limits: &boltty_model::Limits) -> Result<Option<Value>, CoreError> {
+    pub(super) fn signin_provider_test(
+        &self,
+        owner: &str,
+        limits: &boltty_model::Limits,
+    ) -> Result<Option<(Value, Vec<boltty_model::Listed>)>, CoreError> {
         let (provider, protocol) = match owner {
             "signin/anthropic" => (Provider::Anthropic, boltty_model::Protocol::Anthropic),
             "signin/xai" => (Provider::Xai, boltty_model::Protocol::Responses),
@@ -1237,9 +1241,13 @@ impl Engine {
             route: provider.route(),
         };
         let started = Instant::now();
-        let models = boltty_model::list_models(&target, limits, &boltty_model::Cancel::default())
-            .map_err(|e| error("failed", e))?;
-        Ok(Some(json!({"ms": started.elapsed().as_millis() as u64, "models": models})))
+        // The one list a Test reads, with each model's context window, which the caller keeps: nothing asks the
+        // provider again for them.
+        let listed = boltty_model::list_models_sized(&target, limits, &boltty_model::Cancel::default())
+            .map_err(|e| error("failed", e.text()))?;
+        let models: Vec<&str> = listed.iter().map(|item| item.id.as_str()).collect();
+        let answer = json!({"ms": started.elapsed().as_millis() as u64, "models": models});
+        Ok(Some((answer, listed)))
     }
 
     /// Every sign-in's stored tokens into the masker.

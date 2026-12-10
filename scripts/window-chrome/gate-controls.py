@@ -674,6 +674,8 @@ SETTINGS_PAGES = (
     "Agents",
     "History",
     "Keys",
+    "AI help",
+    "Accounts & models",
 )
 SETTINGS_SCREENS = {
     f"settings-{page.lower()}": dict(
@@ -1260,7 +1262,7 @@ def name_of(ctl):
 def border_blend(ctl, fill):
     """The grey the outermost pixel of a control shows: its fill under its border (the border is drawn on the fill)."""
     kind = ctl["kind"]
-    if kind in OUTLINED or kind in ("field", "switch", "slider"):
+    if kind in OUTLINED or kind in ("field", "text-area", "switch", "slider"):
         over, alpha = INPUT_OVER, INPUT_ALPHA
     elif kind == "tab" and ctl.get("checked"):
         over, alpha = FOREGROUND, TAB_RING_ALPHA
@@ -1314,7 +1316,7 @@ def enabled_fill(ctl, state, container):
         return PRESSED if state == "pressed" and ctl["enabled"] else SELECTED_SEGMENT
     elif kind in ROWS and ctl.get("checked"):
         rest = ACCENT  # the selected row of a list (rulebook token table: accent is "hover, selected row")
-    if state == "rest" or not ctl["enabled"] or kind == "field":
+    if state == "rest" or not ctl["enabled"] or kind in ("field", "text-area"):
         return rest
     if state == "hover":
         return ACCENT
@@ -2386,7 +2388,7 @@ class Screen:
                 c
                 for c in self.controls()
                 if c["enabled"]
-                and c["kind"] not in ("field", "menu-item")
+                and c["kind"] not in ("field", "text-area", "menu-item")
                 and c["label"] == self.spec["harmless"]
             ),
             None,

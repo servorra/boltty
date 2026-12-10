@@ -94,6 +94,15 @@ fn first_sentence(prose: &str) -> Option<String> {
     Some(prose[..end].to_owned())
 }
 
+/// A command the model put in the input through its propose tool, checked like any other: one line, no control or
+/// bidirectional characters, within [`COMMAND_MAX`]. The server only passes it on; what Enter would run is decided here.
+pub fn parse_proposed(command: &str, explain: Option<&str>) -> Parsed {
+    if command.trim().contains('\n') || command.trim().contains('\r') {
+        return Parsed::Several;
+    }
+    checked(command, explain.map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned))
+}
+
 /// What Ask makes of a model's whole answer.
 pub fn parse_ask(answer: &str) -> Parsed {
     // The tagged form: the first line that starts with a tag decides.
@@ -183,6 +192,17 @@ mod tests {
         for c in ['\u{1b}', '\t', '\u{7f}', '\u{9b}', '\u{202e}', '\u{2066}'] {
             assert_eq!(parse_ask(&format!("COMMAND: echo a{c}b")), Parsed::Control);
         }
+    }
+
+    #[test]
+    fn a_proposed_command_is_checked_like_a_written_one() {
+        assert_eq!(
+            parse_proposed("ls -la", Some(" Lists the folder. ")),
+            Parsed::Command { command: "ls -la".into(), explain: Some("Lists the folder.".into()) }
+        );
+        assert_eq!(parse_proposed("ls\nrm -rf x", None), Parsed::Several);
+        assert_eq!(parse_proposed("echo a\u{1b}b", None), Parsed::Control);
+        assert_eq!(parse_proposed("   ", None), Parsed::NoCommand);
     }
 
     #[test]

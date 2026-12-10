@@ -16,12 +16,12 @@ The config probe (--probe, else $BOLTTY_AI_CONFIG_PROBE, else target/release/exa
   ai_config_probe --file PATH         reads PATH the way Boltty reads its settings file (config.xml, or the JSON form
                                       for a .json file) and prints one JSON object:
       {"ok": true, "error": null, "ai": {"ai_models": [ENTRY, ...], "ai_default": NAME, "ai_ask_model": null|NAME,
-       "ai_panel_model": null|NAME, "ai_send_shell_folder": BOOL, "ai_context_lines": N, "ai_block_lines": N,
-       "ai_history_turns": N, "ai_history_kib": N, "ai_connect_timeout_s": N, "ai_first_word_timeout_s": N,
-       "ai_idle_timeout_s": N, "ai_answer_timeout_s": N, "ai_answer_kib": N, "ai_max_tokens": N}}
+       "ai_panel_model": null|NAME, "ai_send_shell_folder": BOOL, "ai_endpoints": [...], "ai_context_lines": N,
+       "ai_block_lines": N, "ai_connect_timeout_s": N, "ai_first_word_timeout_s": N, "ai_idle_timeout_s": N,
+       "ai_answer_timeout_s": N, "ai_answer_kib": N, "ai_max_tokens": N, and the sign-in and prompts plan's keys
+       (DEFAULTS and NOT_WRITTEN below)}}
   or {"ok": false, "error": TEXT, "ai": null} when the file is refused. Each ENTRY holds the fields the file gave
-  (name, kind, server or provider, protocol, url, model). The eleven settings not in the file take section 3's
-  defaults. It exits 0 (2 for bad arguments; a panic is 101). Faults reach it as $BOLTTY_STATE_FAULT (a `faults`
+  (name, kind, server or provider, protocol, url, model). The settings not in the file take their defaults. It exits 0 (2 for bad arguments; a panic is 101). Faults reach it as $BOLTTY_STATE_FAULT (a `faults`
   build); --fault NAME sets it.
 
 The K checks run the real window (--app, else $BOLTTY_BIN, else target/release/boltty) through
@@ -34,9 +34,9 @@ stored in the item the window writes (section 5): attributes url = "boltty-ai:<m
 Expected results, fixed before the run:
   C1 config     The JSON example of section 3 parses to exactly its values; the same models and values in the
                 config.xml form (gate_ai_help.ai_config_xml) parse to the same object; a file with only ai_models and
-                ai_default gives ai_ask_model and ai_panel_model null and the eleven defaults (on, 50, 400, 20, 64, 5,
-                60, 30, 300, 64, 4096). Refused, with an error holding the text: "protocol": "grpc" -> "ai_models:
-                protocol must be openai or anthropic"; "ai_ask_model": "nope" -> "ai_ask_model names nope, which is not
+                ai_default gives ai_ask_model and ai_panel_model null and the defaults (DEFAULTS and NOT_WRITTEN).
+                Refused, with an error holding the text: "protocol": "grpc" -> "ai_models: protocol must be openai,
+                anthropic or responses"; "ai_ask_model": "nope" -> "ai_ask_model names nope, which is not
                 in ai_models"; "ai_context_lines": 2001 -> an error naming ai_context_lines and "0 to 2000".
                 Fault config-unknown-model-ok.
   C2 no key     An entry holding "key", "api_key" or "token" (JSON), or <key> (config.xml), is refused with an error
@@ -131,18 +131,39 @@ EXAMPLE_MODELS = [
         "model": "openai/gpt-oss-120b",
     },
 ]
+# The settings' defaults as the probe reads them (2026-12-09, recorded from a probe on bc99b06 with the retirement of
+# ai_history_turns and ai_history_kib; the sign-in and prompts plan added the compaction, retry, tool, conversation and
+# prompt keys). DEFAULTS are written into the example's file; NOT_WRITTEN are the defaults of keys the file leaves out.
 DEFAULTS = {
     "ai_send_shell_folder": True,
     "ai_context_lines": 50,
     "ai_block_lines": 400,
-    "ai_history_turns": 20,
-    "ai_history_kib": 64,
     "ai_connect_timeout_s": 5,
     "ai_first_word_timeout_s": 60,
     "ai_idle_timeout_s": 30,
     "ai_answer_timeout_s": 300,
     "ai_answer_kib": 64,
     "ai_max_tokens": 4096,
+    "ai_tool_turns": 4,
+    "ai_compact_at": 80,
+    "ai_compact_keep_tokens": 8000,
+    "ai_compact_idle_minutes": 5,
+    "ai_compact_idle_share": 50,
+    "ai_retry_max": 4,
+    "ai_conversation_days": 30,
+    "ai_conversation_mib": 64,
+    "ai_auto_compact": True,
+}
+NOT_WRITTEN = {
+    "ai_endpoints": [],
+    "ai_default_prompt": None,
+    "ai_system_prompt": None,
+    "ai_system_prompt_mode": "add",
+    "ai_ask_prompt": None,
+    "ai_ask_prompt_mode": "add",
+    "ai_panel_prompt": None,
+    "ai_panel_prompt_mode": "add",
+    "ai_provider_prompts": {},
 }
 EXAMPLE = {
     "ai_models": EXAMPLE_MODELS,
@@ -151,6 +172,7 @@ EXAMPLE = {
     "ai_panel_model": "cloud-large",
     **DEFAULTS,
 }
+READ = {**EXAMPLE, **NOT_WRITTEN}
 
 NAMES = {
     "C1": "config",
@@ -222,11 +244,11 @@ def refused_with(out, *texts):
 def c1(work):
     wrong = []
     out = parse_json(work, EXAMPLE)
-    if out.get("ok") is not True or out.get("ai") != EXAMPLE:
+    if out.get("ok") is not True or out.get("ai") != READ:
         wrong.append(f"the example gave {out}")
     xml = kit.ai_config_xml(EXAMPLE_MODELS, "local-fast", None, "cloud-large", DEFAULTS)
     out_xml = parse_xml(work, xml)
-    if out_xml.get("ok") is not True or out_xml.get("ai") != EXAMPLE:
+    if out_xml.get("ok") is not True or out_xml.get("ai") != READ:
         wrong.append(f"the config.xml form gave {out_xml}")
     minimal = parse_json(work, {"ai_models": EXAMPLE_MODELS[:1], "ai_default": "local-fast"}, "minimal.json")
     want_minimal = {
@@ -235,11 +257,12 @@ def c1(work):
         "ai_ask_model": None,
         "ai_panel_model": None,
         **DEFAULTS,
+        **NOT_WRITTEN,
     }
     if minimal.get("ai") != want_minimal:
         wrong.append(f"the minimal file gave {minimal}")
     grpc = parse_json(work, {**EXAMPLE, "ai_models": [{**EXAMPLE_MODELS[0], "protocol": "grpc"}]}, "grpc.json")
-    if not refused_with(grpc, "ai_models: protocol must be openai or anthropic"):
+    if not refused_with(grpc, "ai_models: protocol must be openai, anthropic or responses"):
         wrong.append(f"protocol grpc gave {grpc}")
     nope = parse_json(work, {**EXAMPLE, "ai_ask_model": "nope"}, "nope.json")
     if not refused_with(nope, "ai_ask_model names nope, which is not in ai_models"):

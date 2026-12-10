@@ -22,6 +22,8 @@ pub enum Kind {
     Tab,
     Switch,
     Field,
+    /// A field of several lines (a system prompt): the field's look, taller, its text wrapped and scrolling inside.
+    TextArea,
     MenuItem,
     ListRow,
     /// A tool row of an agent's turn (agent-view mockup's `.tool`): a row with its own edge, 30 high.
@@ -64,6 +66,7 @@ impl Kind {
             Kind::Tab => "tab",
             Kind::Switch => "switch",
             Kind::Field => "field",
+            Kind::TextArea => "text-area",
             Kind::MenuItem => "menu-item",
             Kind::ListRow => "list-row",
             Kind::AgentRow => "agent-row",
@@ -79,7 +82,7 @@ impl Kind {
     /// field, the pointing hand over everything else that is clicked.
     pub fn cursor(self) -> CursorStyle {
         match self {
-            Kind::Field => CursorStyle::IBeam,
+            Kind::Field | Kind::TextArea => CursorStyle::IBeam,
             _ => CursorStyle::PointingHand,
         }
     }
@@ -96,6 +99,7 @@ impl Kind {
             Kind::Tab => t::TAB_HEIGHT,
             Kind::Switch => t::SWITCH_CONTROL_HEIGHT,
             Kind::Field => t::FIELD_HEIGHT,
+            Kind::TextArea => t::TEXT_AREA_HEIGHT,
             Kind::MenuItem => t::MENU_ITEM_HEIGHT,
             Kind::ListRow => t::ROW_HEIGHT,
             Kind::AgentRow => t::AGENT_TOOL_ROW_HEIGHT,
@@ -115,7 +119,7 @@ impl Kind {
             | Kind::ButtonLarge
             | Kind::IconButton => t::RADIUS_BUTTON,
             Kind::Tab => t::RADIUS_MEDIUM,
-            Kind::Field => t::RADIUS_FIELD,
+            Kind::Field | Kind::TextArea => t::RADIUS_FIELD,
             Kind::ListRow | Kind::PaletteRow | Kind::AgentRow => t::RADIUS_ROW,
             Kind::ThemeCard => t::RADIUS_MEDIUM,
             Kind::Chip | Kind::MenuItem | Kind::IconButtonInline | Kind::EditorBarItem => {
@@ -176,7 +180,7 @@ impl Kind {
     /// row (inside a popover, which holds the keyboard while open) take it; every other control leaves it with the pane, so a
     /// click on a tab or a bar button never stops typing from reaching the terminal. Tab still reaches them all.
     pub fn takes_focus_on_click(self) -> bool {
-        matches!(self, Kind::Field | Kind::MenuItem | Kind::PaletteRow)
+        matches!(self, Kind::Field | Kind::TextArea | Kind::MenuItem | Kind::PaletteRow)
     }
 
     pub fn is_icon_only(self) -> bool {
@@ -186,7 +190,7 @@ impl Kind {
     fn look(self) -> Look {
         match self {
             Kind::ButtonSmall | Kind::Button | Kind::ButtonLarge | Kind::Chip => Look::Outlined,
-            Kind::Field => Look::Field,
+            Kind::Field | Kind::TextArea => Look::Field,
             Kind::Switch => Look::Switch,
             Kind::Slider => Look::Slider,
             Kind::ThemeCard => Look::Card,
@@ -408,6 +412,7 @@ mod tests {
             (Kind::Tab, "tab", 28.0, 8.0),
             (Kind::Switch, "switch", 24.0, 12.0),
             (Kind::Field, "field", 32.0, 8.0),
+            (Kind::TextArea, "text-area", 124.0, 8.0),
             (Kind::MenuItem, "menu-item", 28.0, 6.0),
             (Kind::ListRow, "list-row", 24.0, 8.0),
             (Kind::AgentRow, "agent-row", 30.0, 8.0),
@@ -554,6 +559,7 @@ mod tests {
             Kind::Tab,
             Kind::Switch,
             Kind::Field,
+            Kind::TextArea,
             Kind::MenuItem,
             Kind::ListRow,
             Kind::PaletteRow,
@@ -565,7 +571,7 @@ mod tests {
             .into_iter()
             .filter(|kind| kind.takes_focus_on_click())
             .collect();
-        assert_eq!(taking, [Kind::Field, Kind::MenuItem, Kind::PaletteRow]);
+        assert_eq!(taking, [Kind::Field, Kind::TextArea, Kind::MenuItem, Kind::PaletteRow]);
     }
 
     #[test]
