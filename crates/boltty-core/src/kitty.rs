@@ -420,7 +420,7 @@ impl Kitty {
             return Err("ENOSPC:too many images");
         }
         let image_key = NEXT_IMAGE_KEY
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |key| key.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |key| key.checked_add(1))
             .map_err(|_| "ENOSPC:image keys exhausted")?;
         let image = Image {
             image_key,
@@ -572,7 +572,7 @@ fn decode(c: &Controls, bytes: &[u8]) -> Result<Image, &'static str> {
         (width, height, rgba)
     };
     let image_key = NEXT_IMAGE_KEY
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |key| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |key| {
             key.checked_add(1)
         })
         .map_err(|_| "ENOSPC:image keys exhausted")?;

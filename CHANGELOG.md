@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.0 - Unreleased
+
+### Changed
+
+- Builds cleanly with Rust 1.100, which renamed the atomic `fetch_update` to `try_update`: the four calls in the
+  session server's image and platform code use the new name.
+
 ## 2.3.0 - 2026-12-10
 
 ### Added

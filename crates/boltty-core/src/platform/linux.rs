@@ -212,7 +212,7 @@ fn desktop_notice(summary: String, body: String) {
 /// `desktop_notice`, with an extra option before "--" when one is given.
 fn desktop_notice_with(summary: String, body: String, option: Option<String>) {
     if NOTIFICATION_WORKERS
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
             (n < 8).then_some(n + 1)
         })
         .is_err()
@@ -843,7 +843,7 @@ impl Process {
     pub fn input(&self, bytes: Vec<u8>) -> io::Result<()> {
         let n = bytes.len();
         self.queued
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |q| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |q| {
                 q.checked_add(n).filter(|v| *v <= 1024 * 1024)
             })
             .map_err(|_| io::Error::other("PTY input exceeds 1 MiB queued"))?;
