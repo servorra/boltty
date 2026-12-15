@@ -12,6 +12,10 @@
   back and agent access stays off until turned on. New panes start Classic while `command_input` is `classic`, and a
   pane's Classic state survives a window restart and a restore after a server restart (docs/terminal.md, "Classic
   panes"). The session server's `pane_classic` request sets and reads a pane's own mode (docs/agent-api.md).
+- The help panel can open in its own window: "Open in its own window" in the panel's header and in the palette moves
+  it out of its column into a separate window with the same conversation, live both ways, and "Put back" docks it
+  again. Ctrl+Shift+H brings the window to the front; closing it loses nothing. The window follows the main window's
+  theme, Corner roundness and Animations setting, and remembers its size (docs/ai-features.md).
 
 ### Changed
 

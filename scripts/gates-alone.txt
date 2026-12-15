@@ -60,6 +60,7 @@ scripts/gate-m11-look.sh # runs gate-m11-look.py
 scripts/gate-m12-calm.py # 0 idle frames
 scripts/gate-m12-calm.sh # runs gate-m12-calm.py, gate-m12-idle.py and check-settings-clicks.py
 scripts/gate-m12-idle.py # 0 idle frames in 2 s, 1 to 3 frames after a key
+scripts/help-window/gate_help_window.py # H14 0 idle frames in 2 s, hover frames counted in 0.4 s
 
 # Umbrella scripts that run one of the above
 scripts/side-tabs/gate_side_tabs.py # part 17 runs gate-c5-panes.sh and gate-floating.sh

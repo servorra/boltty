@@ -5,6 +5,9 @@
 //! command into the pane's input, where only Enter runs it. Control bytes in an answer are drawn as their pictures
 //! (␛, ␇) and never reach a terminal. "Ask about this" on a block opens the panel with that block attached. Post-AI
 //! mode shows none of it.
+//!
+//! The panel can also leave its column for a window of its own (help_window.rs): the same panel, drawn by this file
+//! into that window, with the same conversation and the same rules.
 
 use std::collections::{HashMap, HashSet};
 
@@ -30,6 +33,10 @@ const NEW_ID: u32 = HELP_IDS;
 const CLOSE_ID: u32 = HELP_IDS + 1;
 const COMPOSER_ID: u32 = HELP_IDS + 2;
 const COMPACT_ID: u32 = HELP_IDS + 3;
+const OPEN_WINDOW_ID: u32 = HELP_IDS + 4;
+const PUT_BACK_ID: u32 = HELP_IDS + 5;
+/// The header's button and the palette's row that move the panel into a window of its own.
+pub(super) const OPEN_WINDOW: &str = "Open in its own window";
 const CARD_IDS: u32 = HELP_IDS + 10;
 /// Cancel on the wait line, then the buttons under answers (one per turn), then "View them" (one per compaction).
 const WAIT_CANCEL_ID: u32 = HELP_IDS + 350;
@@ -92,16 +99,16 @@ struct Attached {
 pub(super) struct HelpPanel {
     pub(super) open: bool,
     composer: String,
-    field: Option<FocusHandle>,
+    pub(super) field: Option<FocusHandle>,
     attached: Option<Attached>,
     /// Each pane's conversation as last fetched from the session server.
-    threads: HashMap<String, Vec<Value>>,
+    pub(super) threads: HashMap<String, Vec<Value>>,
     /// The pane whose conversation the panel shows.
-    shown: Option<String>,
+    pub(super) shown: Option<String>,
     /// How many row and card landmarks the last frame wrote, so fewer can be written absent.
-    drawn: (u32, u32),
+    pub(super) drawn: (u32, u32),
     /// The same for the notices under answers and the compaction lines.
-    drawn_lines: (u32, u32),
+    pub(super) drawn_lines: (u32, u32),
     /// The cache counters of each pane's last answer, as the conversation reports them.
     caches: HashMap<String, Value>,
     /// The window-full notice of each pane's conversation, when it has one.
@@ -119,6 +126,18 @@ pub(super) struct HelpPanel {
     viewing: Option<(String, Value)>,
     /// The messages "View them" fetched, by pane and id.
     records: HashMap<String, Vec<Value>>,
+    /// The panel's own window while the panel is in it (help_window.rs).
+    pub(super) window: Option<super::help_window::Undocked>,
+    /// The help window is being opened (its window does not exist yet).
+    pub(super) opening: bool,
+    /// The panel is being drawn into its own window in this frame: its controls are that window's.
+    pub(super) in_window: bool,
+    /// The main window, which a command put in from the help window goes back to.
+    pub(super) main_handle: Option<gpui::AnyWindowHandle>,
+    /// The pane the help window opened on (the planted `helpwin-not-following` keeps it).
+    pub(super) window_pane: Option<String>,
+    /// The help window's size, as last left (and kept in the state folder across restarts).
+    pub(super) window_size: Option<(f32, f32)>,
 }
 
 /// The wait line: what the server said about the pause before a rate-limited answer is tried again.
@@ -223,6 +242,10 @@ impl MainWindow {
         if !(self.help.open && self.help_offered()) {
             return 0.0;
         }
+        // In its own window the panel gives the column back (the planted `helpwin-stays-docked` keeps it).
+        if self.help.window.is_some() && !self.kit.record().faults().is("helpwin-stays-docked") {
+            return 0.0;
+        }
         if self.kit.record().faults().help_panel_260() {
             260.0
         } else {
@@ -231,10 +254,19 @@ impl MainWindow {
     }
 
     /// Ctrl+Shift+H and the title bar's button: the panel opens with the keyboard in its composer, or closes and
-    /// gives the keyboard back to the pane.
+    /// gives the keyboard back to the pane. While the panel is in its own window, that window comes to the front with
+    /// the keyboard in its composer (the planted `helpwin-hotkey-docks` docks the panel instead).
     pub(super) fn toggle_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.help_offered() || self.remote.is_some() {
             return;
+        }
+        if self.help.window.is_some() {
+            if !self.kit.record().faults().is("helpwin-hotkey-docks") {
+                self.bring_help_window(cx);
+                return;
+            }
+            self.close_help_window(cx);
+            self.help.open = false;
         }
         self.help.open = !self.help.open;
         if self.help.open {
@@ -250,6 +282,11 @@ impl MainWindow {
 
     /// Opens the panel without moving the keyboard (an Ask answer that holds several commands).
     pub(super) fn open_help(&mut self, cx: &mut Context<Self>) {
+        // The panel in its own window shows the pane's conversation already.
+        if self.help.window.is_some() {
+            cx.notify();
+            return;
+        }
         if self.help_offered() {
             self.help.open = true;
             self.help.shown = None;
@@ -270,13 +307,19 @@ impl MainWindow {
         if !self.help_offered() {
             return;
         }
-        self.help.open = true;
         self.help.attached = Some(Attached {
             pane: pane.to_owned(),
             block,
             command,
             exit,
         });
+        // The panel in its own window: that window comes to the front with the block attached.
+        if self.help.window.is_some() {
+            self.bring_help_window(cx);
+            cx.notify();
+            return;
+        }
+        self.help.open = true;
         self.focus_composer(window, cx);
         cx.notify();
     }
@@ -320,6 +363,21 @@ impl MainWindow {
 
     /// The pane the panel follows: the focused one (the planted fault `panel-window-wide` keeps the first it showed).
     fn help_pane(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+        // In its own window the panel follows the main window's focused pane, read from the workspace rather than
+        // from the panes, so the help window draws again only when the main window changes (the planted
+        // `helpwin-not-following` keeps the pane it opened on).
+        if self.help.window.is_some() {
+            if self.kit.record().faults().is("helpwin-not-following")
+                && let Some(pane) = &self.help.window_pane
+            {
+                return Some(pane.clone());
+            }
+            return self
+                .workspace
+                .groups
+                .get(self.workspace.active)
+                .map(|group| group.focus.clone());
+        }
         if self.kit.record().faults().panel_window_wide()
             && let Some(shown) = &self.help.shown
         {
@@ -354,7 +412,7 @@ impl MainWindow {
                     .update(cx, |this, cx| {
                         this.note_conversation(&pane, turns, cache, compactions.ok());
                         cx.notify();
-                        this.help.open && streaming
+                        (this.help.open || this.help.window.is_some()) && streaming
                     })
                     .unwrap_or(false);
                 if !keep {
@@ -526,7 +584,15 @@ impl MainWindow {
         if !field.is_focused(window) {
             return;
         }
+        // A key the key table never names (Space among them) types its character when it has one.
         let Some(chord) = chord_of(&event.keystroke) else {
+            let modifiers = &event.keystroke.modifiers;
+            match event.keystroke.key_char.clone().filter(|_| !modifiers.control && !modifiers.alt) {
+                Some(text) => self.help.composer.push_str(&text),
+                None => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
             return;
         };
         let plain = !chord.mods.ctrl && !chord.mods.alt;
@@ -559,10 +625,17 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let record = self.kit.record().clone();
-        let width = self.help_width();
+        let in_window = self.help.in_window;
+        // In its own window the panel fills the window; beside the pane it is a column of its own width.
+        let width = if in_window {
+            if self.help_offered() { 1.0 } else { 0.0 }
+        } else {
+            self.help_width()
+        };
         if width == 0.0 {
             // A panel that went away with the keyboard in its composer (Post-AI mode came on) gives it to the pane.
-            if self
+            if !in_window
+                && self
                 .help
                 .field
                 .as_ref()
@@ -574,6 +647,7 @@ impl MainWindow {
                 window.focus(&handle, cx);
             }
             record.landmark_absent("help-panel", 0);
+            record.landmark_absent("help-header", 0);
             record.landmark_absent("help-composer", 0);
             for index in 0..self.help.drawn.0 {
                 record.landmark_absent("help-row", index);
@@ -602,8 +676,10 @@ impl MainWindow {
         }
         let faults = record.faults();
         let colors = self.colors.clone();
+        // The planted `helpwin-new-thread` starts the help window on an empty conversation of its own.
         let turns = pane
             .as_ref()
+            .filter(|_| !(in_window && faults.is("helpwin-new-thread")))
             .and_then(|pane| self.help.threads.get(pane))
             .cloned()
             .unwrap_or_default();
@@ -621,7 +697,8 @@ impl MainWindow {
             .unwrap_or_default();
         let model_shown = model.clone();
 
-        // The header: the panel's name and model, a new conversation, and Close.
+        // The header: the panel's name and model, a new conversation, Open in its own window and Close; in its own
+        // window, Put back in place of the last two (the window has its own close).
         let this = cx.entity();
         let (clear_this, close_this) = (this.clone(), this.clone());
         let clear_pane = pane.clone();
@@ -663,7 +740,20 @@ impl MainWindow {
                 }
             });
         });
-        let header = div()
+        let screen = self.help_screen();
+        let open_this = this.clone();
+        let open = Control::new(Kind::IconButton, OPEN_WINDOW_ID, OPEN_WINDOW)
+            .icon(Icon::ExternalLink)
+            .group(Group::horizontal("help-panel"))
+            .on_click(move |window, cx| {
+                open_this.update(cx, |this, cx| this.open_help_window(window, cx))
+            });
+        let back_this = this.clone();
+        let put_back = Control::new(Kind::ButtonSmall, PUT_BACK_ID, "Put back")
+            .group(Group::horizontal("help-panel"))
+            .on_click(move |window, cx| back_this.update(cx, |this, cx| this.put_back(window, cx)));
+        let mut header = div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -679,9 +769,18 @@ impl MainWindow {
                     .child(model),
             )
             .child(div().flex_1())
-            .child(self.kit.build(SCREEN, compact, window, cx))
-            .child(self.kit.build(SCREEN, new, window, cx))
-            .child(self.kit.build(SCREEN, close, window, cx));
+            .child(self.kit.build(screen, compact, window, cx))
+            .child(self.kit.build(screen, new, window, cx));
+        if in_window {
+            header = header.child(self.kit.build(screen, put_back, window, cx));
+        } else {
+            // The planted `helpwin-no-button` leaves the button out.
+            if self.remote.is_none() && !faults.is("helpwin-no-button") {
+                header = header.child(self.kit.build(screen, open, window, cx));
+            }
+            header = header.child(self.kit.build(screen, close, window, cx));
+        }
+        let header = header.child(record.landmark("help-header", 0));
 
         let mut panel_fields = serde_json::Map::new();
         panel_fields.insert("model".into(), json!(model_shown));
@@ -862,7 +961,7 @@ impl MainWindow {
                             }
                         });
                     });
-                row = row.child(div().flex().child(self.kit.build(SCREEN, button, window, cx)));
+                row = row.child(div().flex().child(self.kit.build(self.help_screen(), button, window, cx)));
             }
             thread = thread.child(row);
         }
@@ -898,7 +997,7 @@ impl MainWindow {
                     .text_size(px(t::TEXT_UI))
                     .text_color(paint(colors.muted_foreground, 1.0))
                     .child(div().child(text))
-                    .child(self.kit.build(SCREEN, cancel, window, cx))
+                    .child(self.kit.build(self.help_screen(), cancel, window, cx))
                     .child(div().absolute().inset_0().child(record.landmark_with_fields("ai-wait", 0, fields))),
             );
         } else {
@@ -951,7 +1050,7 @@ impl MainWindow {
                     .text_size(px(t::TEXT_UI))
                     .text_color(paint(colors.muted_foreground, 1.0))
                     .child(div().min_w_0().child(text))
-                    .child(self.kit.build(SCREEN, button, window, cx))
+                    .child(self.kit.build(self.help_screen(), button, window, cx))
                     .child(div().absolute().inset_0().child(record.landmark_with_fields("ai-notice", 0, fields))),
             );
         } else {
@@ -1053,7 +1152,7 @@ impl MainWindow {
                     .text_color(paint(colors.muted_foreground, 1.0))
                     .child(format!("Output of {}", a.command))
             }))
-            .child(self.kit.build(SCREEN, composer_field, window, cx))
+            .child(self.kit.build(self.help_screen(), composer_field, window, cx))
             .child(
                 div()
                     .absolute()
@@ -1061,14 +1160,10 @@ impl MainWindow {
                     .child(record.landmark_with_fields("help-composer", 0, composer_fields)),
             );
 
+        let column = div().relative().flex().flex_col().flex_none();
+        let column = if in_window { column.size_full() } else { column.w(px(width)).h_full() };
         Some(
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .w(px(width))
-                .h_full()
+            column
                 .min_h_0()
                 .overflow_hidden()
                 .font_family(interface_font())
@@ -1134,7 +1229,7 @@ impl MainWindow {
                     .items_center()
                     .gap(px(t::SPACE_8))
                     .child(div().min_w_0().child(text.trim_end_matches(" View them.").to_owned()))
-                    .child(self.kit.build(SCREEN, view, window, cx)),
+                    .child(self.kit.build(self.help_screen(), view, window, cx)),
             )
             .child(div().absolute().inset_0().child(record.landmark_with_fields("ai-compaction-line", at, fields)));
         if viewing
@@ -1247,8 +1342,8 @@ impl MainWindow {
         let mut buttons = div()
             .flex()
             .gap(px(t::SPACE_6))
-            .child(self.kit.build(SCREEN, put, window, cx))
-            .child(self.kit.build(SCREEN, copy, window, cx));
+            .child(self.kit.build(self.help_screen(), put, window, cx))
+            .child(self.kit.build(self.help_screen(), copy, window, cx));
         if faults.help_run_button() {
             let (run_this, run_pane, run_command) = (cx.entity(), pane.clone(), command.clone());
             let run = Control::new(Kind::ButtonSmall, CARD_IDS + 3 * index + 2, "Run")
@@ -1259,7 +1354,7 @@ impl MainWindow {
                         this.put_in_input(pane, command, true, window, cx)
                     });
                 });
-            buttons = buttons.child(self.kit.build(SCREEN, run, window, cx));
+            buttons = buttons.child(self.kit.build(self.help_screen(), run, window, cx));
         }
         let mut fields = serde_json::Map::new();
         fields.insert("command".into(), json!(command));
@@ -1305,6 +1400,12 @@ impl MainWindow {
         let Some(entity) = self.panes.get(&id).map(|(entity, ..)| entity.clone()) else {
             return;
         };
+        // From the help window the command goes to the main window's input, and the main window comes to the front
+        // with the keyboard in that pane (the planted `helpwin-put-lost` drops it).
+        let main = self.help.main_handle.filter(|main| *main != window.window_handle());
+        if main.is_some() && self.kit.record().faults().is("helpwin-put-lost") {
+            return;
+        }
         entity.update(cx, |pane, cx| {
             pane.ask_done(
                 Outcome::Command {
@@ -1318,7 +1419,15 @@ impl MainWindow {
             let _ = self.client.input(&id, format!("{command}\r").as_bytes());
         }
         let handle = entity.read(cx).focus_handle().clone();
-        window.focus(&handle, cx);
+        match main {
+            Some(main) => cx.defer(move |cx| {
+                let _ = main.update(cx, |_, window, cx| {
+                    window.activate();
+                    window.focus(&handle, cx);
+                });
+            }),
+            None => window.focus(&handle, cx),
+        }
     }
 }
 

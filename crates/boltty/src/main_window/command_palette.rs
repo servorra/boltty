@@ -6,7 +6,7 @@
 
 use boltty_core::layout::Axis;
 use boltty_state::{
-    command_palette::{Command, Context as PaletteContext, Entry, Query, entries, scroll_to_show},
+    command_palette::{Command, Context as PaletteContext, Entry, Query, entries, rank, scroll_to_show},
     keys::{Action, Chord, Key, action_for, chords_for},
     list_selection::ListKey,
 };
@@ -57,7 +57,7 @@ fn icon_of(command: &Command) -> Icon {
         Command::ToggleToolsPanel | Command::ToggleSideTabs => Icon::Sidebar,
         Command::OpenSettings => Icon::Settings,
         Command::OpenAccounts => Icon::Shield,
-        Command::CompactConversation => Icon::Message,
+        Command::CompactConversation | Command::OpenHelpWindow => Icon::Message,
         Command::About => Icon::Agent,
         Command::ResumeAgents => Icon::Shield,
         Command::RestartServer | Command::UpdateServer => Icon::Reset,
@@ -205,7 +205,20 @@ impl MainWindow {
             editor_hidden: self.editor_hidden(),
             remote: self.remote_host().map(str::to_owned),
         };
-        let mut found = entries(&context, self.palette_state.query.text());
+        let query = self.palette_state.query.text();
+        let mut found = entries(&context, query);
+        // The help panel's own window, with AI features on: after the Help panel row when that is listed, else
+        // before the offer to run the query.
+        if !self.post_ai && rank(super::help_panel::OPEN_WINDOW, query).is_some() {
+            let entry = Entry { label: super::help_panel::OPEN_WINDOW.to_owned(), keys: None, command: Command::OpenHelpWindow };
+            let at = found
+                .iter()
+                .position(|entry| entry.command == Command::Action(Action::ToggleHelp))
+                .map(|at| at + 1)
+                .or_else(|| found.iter().position(|entry| matches!(entry.command, Command::Run(_))))
+                .unwrap_or(found.len());
+            found.insert(at, entry);
+        }
         if self.kit.record().faults().palette_no_run() {
             found.retain(|entry| !matches!(entry.command, Command::Run(_)));
         }
@@ -303,6 +316,7 @@ impl MainWindow {
             Command::OpenSettings => self.open_settings_from_palette(window, cx),
             Command::OpenAccounts => self.open_accounts(window, cx),
             Command::CompactConversation => self.compact_focused(window, cx),
+            Command::OpenHelpWindow => self.open_help_window(window, cx),
             Command::About => self.open_about(window, cx),
             Command::ResumeAgents => self.resume_agents(cx),
             Command::ToggleClassic => match pane {

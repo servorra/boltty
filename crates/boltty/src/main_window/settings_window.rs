@@ -746,6 +746,10 @@ impl MainWindow {
         }
         if post_ai {
             self.reviews_post_ai(cx);
+            // The help panel's own window goes with AI features (the planted `helpwin-survives-postai` keeps it).
+            if !self.kit.record().faults().is("helpwin-survives-postai") {
+                self.close_help_window(cx);
+            }
         }
         // The panel's data was read for the tools offered before; read it again for the tools offered now.
         self.status.tools = ToolsData::default();

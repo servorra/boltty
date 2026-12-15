@@ -226,6 +226,8 @@ impl MainWindow {
         match command {
             Command::Action(Action::ToggleAsk) => Some(ASK_OFF),
             Command::Action(Action::ToggleHelp) => Some(HELP_OFF),
+            // The planted `helpwin-remote-opens` offers the help window in a remote window.
+            Command::OpenHelpWindow if !self.kit.record().faults().is("helpwin-remote-opens") => Some(HELP_OFF),
             Command::Action(Action::OpenFile) => Some(NOT_REMOTE),
             _ => None,
         }

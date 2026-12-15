@@ -63,6 +63,7 @@ mod floating;
 mod font_menu;
 mod give_way;
 mod help_panel;
+mod help_window;
 mod history_panel;
 mod host_picker;
 mod line_style_menu;
@@ -785,8 +786,15 @@ impl MainWindow {
         // The window manager's close stops while an editor holds unsaved files (close_guard.rs).
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            weak.update(cx, |this, cx| this.window_close_requested(window, cx))
-                .unwrap_or(true)
+            weak.update(cx, |this, cx| {
+                let close = this.window_close_requested(window, cx);
+                // The help panel's own window goes with the main window.
+                if close {
+                    this.close_help_window(cx);
+                }
+                close
+            })
+            .unwrap_or(true)
         });
         if setup.ask_ai {
             let faults = this.kit.record().faults();

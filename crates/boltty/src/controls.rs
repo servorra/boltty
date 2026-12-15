@@ -713,9 +713,12 @@ impl Kit {
                 .card
                 .as_ref()
                 .map(|card| card.mark == theme_card::Mark::Saved),
-            radius: control
-                .kind
-                .corner(control.own_height(), control.width, scale),
+            // The planted `helpwin-square-corners` records the help window's controls at Default's radius.
+            radius: if screen == "help-window" && self.record.faults().is("helpwin-square-corners") {
+                control.kind.radius()
+            } else {
+                control.kind.corner(control.own_height(), control.width, scale)
+            },
             shrinks: control.shrinks,
         };
         let mut control = control;

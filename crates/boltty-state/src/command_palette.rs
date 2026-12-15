@@ -32,6 +32,8 @@ pub enum Command {
     OpenAccounts,
     /// Summarise the focused pane's AI help conversation now (Compact now), keeping its latest messages.
     CompactConversation,
+    /// Move the help panel into a window of its own (the window adds this row while AI features are on).
+    OpenHelpWindow,
     /// Show the About Boltty dialog.
     About,
     /// Show the tab at this place in the tab list.

@@ -762,7 +762,8 @@ impl Engine {
     fn ai_recent_lines(&self, tab: &Tab, count: usize) -> Result<(Vec<String>, usize), CoreError> {
         let terminal = tab.terminal.lock().unwrap();
         let raw: Vec<String> = terminal.text_context().2;
-        let masked = if crate::faults::planted("ai-context-unmasked") {
+        // The planted `helpwin-unmasked` (the help window gate's) sends the lines as unmasked as `ai-context-unmasked`.
+        let masked = if crate::faults::planted("ai-context-unmasked") || crate::faults::planted("helpwin-unmasked") {
             raw.clone()
         } else {
             self.0.1.policy.terminal_lines(&terminal)?

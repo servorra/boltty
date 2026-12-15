@@ -544,6 +544,22 @@ pub enum Faults {
     PanelRunsCard,
     HelpPanel260,
     PanelWindowWide,
+    // The help panel in its own window (scripts/help-window).
+    HelpwinNoButton,
+    HelpwinStaysDocked,
+    HelpwinNewThread,
+    HelpwinPutLost,
+    HelpwinNotFollowing,
+    HelpwinHotkeyDocks,
+    HelpwinPutbackLoses,
+    HelpwinCloseClears,
+    HelpwinSurvivesPostai,
+    HelpwinRemoteOpens,
+    HelpwinOwnTheme,
+    HelpwinSquareCorners,
+    HelpwinSizeForgotten,
+    HelpwinRedraws,
+    HelpwinIgnoresAnimations,
     HelpRunButton,
     PutInInputRuns,
     SentLineMissing,
@@ -1379,6 +1395,21 @@ impl Faults {
             "panel-runs-card" => Self::PanelRunsCard,
             "help-panel-260" => Self::HelpPanel260,
             "panel-window-wide" => Self::PanelWindowWide,
+            "helpwin-no-button" => Self::HelpwinNoButton,
+            "helpwin-stays-docked" => Self::HelpwinStaysDocked,
+            "helpwin-new-thread" => Self::HelpwinNewThread,
+            "helpwin-put-lost" => Self::HelpwinPutLost,
+            "helpwin-not-following" => Self::HelpwinNotFollowing,
+            "helpwin-hotkey-docks" => Self::HelpwinHotkeyDocks,
+            "helpwin-putback-loses" => Self::HelpwinPutbackLoses,
+            "helpwin-close-clears" => Self::HelpwinCloseClears,
+            "helpwin-survives-postai" => Self::HelpwinSurvivesPostai,
+            "helpwin-remote-opens" => Self::HelpwinRemoteOpens,
+            "helpwin-own-theme" => Self::HelpwinOwnTheme,
+            "helpwin-square-corners" => Self::HelpwinSquareCorners,
+            "helpwin-size-forgotten" => Self::HelpwinSizeForgotten,
+            "helpwin-redraws" => Self::HelpwinRedraws,
+            "helpwin-ignores-animations" => Self::HelpwinIgnoresAnimations,
             "help-run-button" => Self::HelpRunButton,
             "put-in-input-runs" => Self::PutInInputRuns,
             "sent-line-missing" => Self::SentLineMissing,
@@ -4267,6 +4298,9 @@ struct Writer {
     /// The surfaces the last frame painted after its changes were written: this frame's write leaves them be, since
     /// they may be painted late again; one not painted again is written gone when the next frame begins.
     late_before: BTreeSet<String>,
+    /// The window this writer records when the process has more than one (the help window's is `help`): written as
+    /// `window` on every landmark line. None for the main window, whose lines carry no `window`.
+    window: Option<&'static str>,
 }
 
 /// The record's handle: cheap to clone, and inert when the record is off.
@@ -4310,8 +4344,43 @@ impl ControlRecord {
             pressed: None,
             frame: Frame::default(),
             late_before: BTreeSet::new(),
+            window: None,
         };
         Self(Some(Rc::new(RefCell::new(writer))))
+    }
+
+    /// A record for another window of this process, written to the same file as this one: its landmark lines carry
+    /// `window` (`name`), and it keeps its own frames, so the two windows' lines never mix. Off when this one is off.
+    pub fn for_window(&self, name: &'static str) -> Self {
+        if self.0.is_none() {
+            return Self(None);
+        }
+        match Self::from_environment() {
+            Ok(record) => {
+                if let Some(writer) = &record.0 {
+                    writer.borrow_mut().window = Some(name);
+                }
+                record
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                Self(None)
+            }
+        }
+    }
+
+    /// Writes at once, outside any frame, that these landmarks are gone and that no control of the record's screens
+    /// is drawn: for a window that closes, which draws no further frame to say so.
+    pub fn write_gone_now(&self, landmarks: &[(&'static str, u32)]) {
+        let Some(writer) = &self.0 else { return };
+        self.begin_frame();
+        let mut writer = writer.borrow_mut();
+        for &(name, index) in landmarks {
+            writer.frame.landmarks.insert((name, index), [0, 0, 0, 0]);
+        }
+        if let Err(error) = writer.write_changes() {
+            eprintln!("writing the control record: {error}");
+        }
     }
 
     pub fn enabled(&self) -> bool {
@@ -4848,6 +4917,9 @@ impl Writer {
                     for (key, value) in fields {
                         line[key.as_str()] = value.clone();
                     }
+                }
+                if let Some(window) = self.window {
+                    line["window"] = json!(window);
                 }
                 (format!("landmark {name} {index}"), line)
             })

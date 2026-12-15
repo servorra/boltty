@@ -273,7 +273,7 @@ The tools panel's Files tree, while it has the keyboard: `L` and `Shift+L` step 
 | `Ctrl+Shift+G` | Open the agent picker, or close it. Enter starts the highlighted tool. With AI features off, nothing opens |
 | `Ctrl+Shift+A` | Toggle agent access for the focused terminal. With AI features off, the key goes to the program |
 | `Ctrl+Shift+K` | The focused pane's input to Ask and back |
-| `Ctrl+Shift+H` | Open or close the help panel beside the panes |
+| `Ctrl+Shift+H` | Open or close the help panel beside the panes; while it is in its own window, bring that window to the front |
 | `Ctrl+Shift+Escape` | Stop agents. See the top of this page |
 | `Ctrl+Shift+F6` | The newest block's actions |
 

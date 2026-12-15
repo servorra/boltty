@@ -88,7 +88,7 @@ use crate::{
 };
 
 /// The window's title.
-const TITLE: &str = "Boltty";
+pub(crate) const TITLE: &str = "Boltty";
 const USAGE: &str = "usage: boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec \"CMD\"]
        boltty --connect HOST [--session NAME] [--config FILE] [--size WxH]
        boltty --version
@@ -851,7 +851,7 @@ pub(crate) fn finish(
 }
 
 /// The window's options: its size, title and application id.
-fn window_options(sides: (f32, f32), title: &str) -> WindowOptions {
+pub(crate) fn window_options(sides: (f32, f32), title: &str) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(0.0), px(0.0)),
