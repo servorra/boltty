@@ -1,8 +1,9 @@
 //! The command input under each terminal pane (mockup sections 1 and 2, `.input`): a hairline, a row of chips (folder,
-//! git branch, shell, agent access) with the Shell | Agent switch at its right, then the line being written in the
-//! terminal font with bash colours, the caret and grey ghost text from history; after Tab the completion list opens
-//! above it (`completion_list.rs`). While a command runs, a full-screen program has the keys or the shell sets no
-//! marks, the line says where keys go and the chips dim.
+//! git branch, shell) with the Agent access and Classic switches and the Shell | Agent | Ask switch at its right, then
+//! the line being written in the terminal font with bash colours, the caret and grey ghost text from history; after Tab
+//! the completion list opens above it (`completion_list.rs`). While a command runs, a full-screen program has the keys
+//! or the shell sets no marks, the line says where keys go and the chips dim. A Classic pane (`classic_pane.rs`) keeps
+//! only a slim chip row: folder, branch and the two switches.
 
 use std::{cell::Cell, collections::BTreeMap, ops::Range, path::Path, rc::Rc};
 
@@ -19,7 +20,7 @@ use serde_json::Value;
 
 use super::{
     MainWindow, SCREEN,
-    chip_row::{Facts, Giving, chip_face, facts_side},
+    chip_row::{Facts, Giving, Switches, chip_face, facts_side},
     worktree_tabs,
 };
 use crate::{
@@ -56,6 +57,17 @@ impl Chips {
     pub(super) fn access(&self) -> bool {
         self.access
     }
+}
+
+/// The fields of a pane's `pane-chips` and `pane-editing-line` landmarks: the pane's id and, for the chip row,
+/// whether it is Classic.
+fn pane_fields(id: &str, classic: Option<bool>) -> serde_json::Map<String, Value> {
+    let mut fields = serde_json::Map::new();
+    fields.insert("pane".into(), Value::String(id.to_owned()));
+    if let Some(classic) = classic {
+        fields.insert("classic".into(), Value::Bool(classic));
+    }
+    fields
 }
 
 /// Each pane's chips: its shell's folder and git branch, the shell's name and the pane's agent access. `infos` holds
@@ -104,13 +116,13 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let pane = self.panes.get(id)?.0.clone();
-        let (shown, focused, primary) = {
+        let shown = pane.read(cx).input_shown();
+        let Some(shown) = shown else {
+            return Some(self.classic_bar(id, place, &pane, window, cx));
+        };
+        let (focused, primary) = {
             let read = pane.read(cx);
-            (
-                read.input_shown()?,
-                read.focus_handle().is_focused(window),
-                read.is_primary(),
-            )
+            (read.focus_handle().is_focused(window), read.is_primary())
         };
         // Before any pane has had the keyboard, the first pane's input speaks for the window (its landmarks).
         let speaks = primary
@@ -175,12 +187,18 @@ impl MainWindow {
                 window.focus(&handle, cx);
                 paste_pane.update(cx, |pane, cx| pane.paste_primary(cx));
             })
-            .child(self.chips_row(id, place, &chips, &shown, dim, window, cx))
+            .child(self.chips_row(id, place, &chips, Some(&shown), dim, window, cx))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .items_start()
                     .gap(px(t::SPACE_8))
+                    .child(self.kit.record().landmark_with_fields(
+                        "pane-editing-line",
+                        place,
+                        pane_fields(id, None),
+                    ))
                     .child(
                         // The prompt mark (mockup ❯) as the chevron icon, so it never depends on the terminal
                         // font having the glyph; in the terminal's blue.
@@ -210,6 +228,37 @@ impl MainWindow {
         let listed = shown.view.popup.is_some() && shown.aside.is_none();
         self.follow_completion_list(id, listed, focused, &measured, window, cx);
         Some(bar.into_any_element())
+    }
+
+    /// The slim bar under a Classic pane: its chip row alone (folder, branch, Agent access, Classic), no editing line.
+    fn classic_bar(
+        &self,
+        id: &str,
+        place: u32,
+        pane: &Entity<TerminalPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let record = self.kit.record();
+        record.set_landmark_fields("pane-editing-line", place, pane_fields(id, None));
+        record.landmark_absent("pane-editing-line", place);
+        let chips = self.status.chips.get(id).cloned().unwrap_or_default();
+        let focus_pane = pane.clone();
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .px(px(t::PANE_PADDING))
+            .py(px(t::SPACE_4))
+            .border_t(px(t::hairline(window.scale_factor())))
+            .border_color(paint(self.colors.border, 1.0))
+            // A click on the row gives the pane the keyboard.
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                let handle = focus_pane.read(cx).focus_handle().clone();
+                window.focus(&handle, cx);
+            })
+            .child(self.chips_row(id, place, &chips, None, 1.0, window, cx))
+            .into_any_element()
     }
 
     /// The `command-input` landmark of the pane that last had the keyboard (scripts/window-chrome/RECORD.md): whether
@@ -305,29 +354,38 @@ impl MainWindow {
         self.text.size * self.text.line_height
     }
 
+    /// A pane's chip row: the facts (folder, branch and, under an editing line, the shell and the change chip), then
+    /// the switches Agent access and Classic, outside any chip, then for an editing line (`shown`) the agent chip, Ask's
+    /// model chip and the Shell | Agent | Ask switch. A Classic pane (`shown` None) has only the facts and switches.
     #[allow(clippy::too_many_arguments)]
     fn chips_row(
         &self,
         id: &str,
         place: u32,
         chips: &Chips,
-        shown: &crate::pane::InputShown,
+        shown: Option<&crate::pane::InputShown>,
         dim: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let base = INPUT_IDS + place * 10;
-        let view = &shown.view;
+        let classic = self.is_classic(id);
         let mut row = div()
+            .relative()
             .flex()
             .items_center()
             .gap(px(t::SPACE_6))
             .h(px(t::CHIP_HEIGHT))
             .min_w_0()
             .font_family(interface_font())
-            .text_size(px(t::TEXT_UI));
-        // The left side takes the room the agent and mode controls leave, and its fact chips give way inside it
-        // (`chip_row.rs`), so the agent access switch and the Shell | Agent switch always stay inside the pane.
+            .text_size(px(t::TEXT_UI))
+            .child(self.kit.record().landmark_with_fields(
+                "pane-chips",
+                place,
+                pane_fields(id, Some(classic)),
+            ));
+        // The left side takes the room the switches and the agent and mode controls leave, and its fact chips give way
+        // inside it (`chip_row.rs`), so the switches and the Shell | Agent switch always stay inside the pane.
         // A closed compose box's draft comes first, so it never gives way.
         let lead = self
             .compose_chip(id, place, window, cx)
@@ -338,6 +396,8 @@ impl MainWindow {
         // A folder, branch or program name comes from the disk or a program: none may reorder or break the row.
         let raw = faults.bidi_raw() || faults.is("chips-bidi-raw");
         let shown_text = |text: &str| worktree_tabs::shown(text, raw);
+        // The planted fault `pane-switches-overflow` puts the switches after the facts with no room kept for them.
+        let overflow = faults.is("pane-switches-overflow");
         let facts = Facts {
             texts: [
                 (!chips.folder.is_empty()).then(|| shown_text(&chips.folder)),
@@ -345,13 +405,13 @@ impl MainWindow {
                     .branch
                     .as_ref()
                     .map(|branch| format!("⎇ {}", shown_text(branch))),
-                (!chips.shell.is_empty()).then(|| shown_text(&chips.shell)),
+                (shown.is_some() && !chips.shell.is_empty()).then(|| shown_text(&chips.shell)),
             ],
             colors: self.colors.clone(),
             dim,
             record: self.kit.record().clone(),
             place,
-            giving: if faults.chips_overflow() {
+            giving: if faults.chips_overflow() || overflow {
                 Giving::Never
             } else if faults.chips_stub() {
                 Giving::Together
@@ -362,7 +422,11 @@ impl MainWindow {
         let mut after: Vec<AnyElement> = Vec::new();
         // The change chip: how many files the folder's work tree has changed and by how many lines; a click opens the
         // Changes tool. Written absent for a pane without one.
-        let change_text = self.pane_chip_text(id);
+        let change_text = if shown.is_some() {
+            self.pane_chip_text(id)
+        } else {
+            String::new()
+        };
         if change_text.is_empty() {
             self.kit.record().landmark_absent("change-chip", place);
         } else {
@@ -385,24 +449,15 @@ impl MainWindow {
                     .into_any_element(),
             );
         }
-        if !self.post_ai {
-            let this = cx.entity();
-            let (pane, allowed) = (id.to_owned(), chips.access);
-            let switch = Control::new(Kind::Switch, base, "Agent access")
-                .checked(allowed)
-                .on_click(move |_, cx| {
-                    let pane = pane.clone();
-                    this.update(cx, |this, cx| this.set_access(&pane, !allowed, cx));
-                });
-            after.push(
-                chip_face(&self.colors, dim, self.kit.record())
-                    .gap(px(t::SPACE_8))
-                    .child("Agent access")
-                    .child(self.kit.build(SCREEN, switch, window, cx))
-                    .into_any_element(),
-            );
-        }
-        row = row.child(facts_side(lead, facts, after, view.notice.clone()));
+        let switches = Switches {
+            pairs: self.pane_switches(id, base, chips, classic, dim, window, cx),
+            keep_room: !overflow,
+        };
+        let notice = shown.and_then(|shown| shown.view.notice.clone());
+        row = row.child(facts_side(lead, facts, after, switches, notice));
+        let Some(shown) = shown else {
+            return row.into_any_element();
+        };
         let agent = shown.agent && self.agent_mode_offered();
         if agent && let Some(tool) = self.agent_tool_name(shown.agent_tool) {
             // The agent Enter starts; a click on it takes the next configured tool.
@@ -461,6 +516,75 @@ impl MainWindow {
             row = row.child(self.kit.segmented(SCREEN, &switcher, window, cx));
         }
         row.into_any_element()
+    }
+
+    /// The pane's two switches, each after its words and outside any chip: Agent access (not with AI features off;
+    /// off and greyed in a Classic pane, with the reason as its tooltip) and Classic. The words give way when the row
+    /// is short (`chip_row.rs`), never the switches.
+    #[allow(clippy::too_many_arguments)]
+    fn pane_switches(
+        &self,
+        id: &str,
+        base: u32,
+        chips: &Chips,
+        classic: bool,
+        dim: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<(Option<AnyElement>, AnyElement)> {
+        let faults = self.kit.record().faults();
+        let words = |text: &'static str| {
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .text_color(paint(self.colors.muted_foreground, dim))
+                .child(text)
+                .into_any_element()
+        };
+        let mut pairs = Vec::new();
+        if !self.post_ai {
+            let this = cx.entity();
+            let (pane, allowed) = (id.to_owned(), chips.access);
+            let mut switch = Control::new(Kind::Switch, base, "Agent access")
+                .checked(allowed)
+                .on_click(move |_, cx| {
+                    let pane = pane.clone();
+                    this.update(cx, |this, cx| this.set_access(&pane, !allowed, cx));
+                });
+            // The planted fault `classic-access-enabled` leaves the switch live in a Classic pane.
+            if classic && !faults.is("classic-access-enabled") {
+                switch = switch
+                    .enabled(false)
+                    .tooltip(super::classic_pane::CLASSIC_REASON);
+            }
+            let switch = self.kit.build(SCREEN, switch, window, cx);
+            // The planted fault `switch-in-chip` draws it inside a chip face again.
+            pairs.push(if faults.is("switch-in-chip") {
+                let chip = chip_face(&self.colors, dim, self.kit.record())
+                    .gap(px(t::SPACE_8))
+                    .child("Agent access")
+                    .child(switch);
+                (None, chip.into_any_element())
+            } else {
+                (Some(words("Agent access")), switch)
+            });
+        }
+        // The planted fault `classic-switch-missing` leaves the Classic switch out.
+        if !faults.is("classic-switch-missing") {
+            let this = cx.entity();
+            let pane = id.to_owned();
+            let switch = Control::new(Kind::Switch, base + 7, "Classic")
+                .checked(classic)
+                .on_click(move |_, cx| {
+                    let pane = pane.clone();
+                    this.update(cx, |this, cx| this.set_classic(&pane, !classic, cx));
+                });
+            pairs.push((
+                Some(words("Classic")),
+                self.kit.build(SCREEN, switch, window, cx),
+            ));
+        }
+        pairs
     }
 
     /// The text's lines in the terminal font, coloured by bash role, with the selection, the caret (in the focused

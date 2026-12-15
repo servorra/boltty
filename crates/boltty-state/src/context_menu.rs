@@ -36,6 +36,8 @@ pub enum Item {
     SplitBelow,
     StartAgent,
     AgentAccess,
+    /// The pane's Classic mode: the shell's own prompt, no editing line, no agent support.
+    ClassicMode,
     Reset,
     ResetClear,
     ClosePane,
@@ -60,6 +62,8 @@ pub struct Context {
     pub post_ai: bool,
     /// Agents may use this pane.
     pub access: bool,
+    /// The pane is Classic: no agent is started there and its agent access stays off.
+    pub classic: bool,
 }
 
 /// One row: what it does, its label, the shortcut shown at its right end (empty for none), and whether it can act.
@@ -134,15 +138,21 @@ pub fn sections(context: &Context) -> Vec<Section> {
             Item::StartAgent,
             "Start an agent here…",
             "Ctrl+Shift+G",
-            true,
+            !context.classic,
         ));
         tools.push(row(
             Item::AgentAccess,
             "Agent access",
             if context.access { "On" } else { "Off" },
-            true,
+            !context.classic,
         ));
     }
+    tools.push(row(
+        Item::ClassicMode,
+        "Classic mode",
+        if context.classic { "On" } else { "Off" },
+        true,
+    ));
     sections.push(section(tools));
     sections.push(section(vec![
         row(Item::Reset, "Reset terminal", "", true),
@@ -325,12 +335,13 @@ mod tests {
         });
         let result = press(&mut menu, &[D, D, D, D, D, E]);
         assert_eq!(picked(&menu, result), Some(Item::CopyOutput));
-        // Post-AI: Paste, Select all, Find…, Compose, Split right, Split below, Reset terminal, Reset and clear.
+        // Post-AI: Paste, Select all, Find…, Compose, Split right, Split below, Classic mode, Reset terminal, Reset and
+        // clear.
         let mut menu = Menu::new(Context {
             post_ai: true,
             ..Context::default()
         });
-        let result = press(&mut menu, &[D, D, D, D, D, D, D, D, E]);
+        let result = press(&mut menu, &[D, D, D, D, D, D, D, D, D, E]);
         assert_eq!(picked(&menu, result), Some(Item::ResetClear));
     }
 
@@ -343,10 +354,10 @@ mod tests {
         assert_eq!(menu.selected(), Some(1));
         press(&mut menu, &[Up]);
         assert_eq!(menu.selected(), Some(1));
-        // 12 rows without a link or block; End and Down stop on Close pane (11).
+        // 13 rows without a link or block; End and Down stop on Close pane (12).
         press(&mut menu, &[End, Down]);
-        assert_eq!(menu.selected(), Some(11));
-        assert_eq!(menu.key(Chord::new(Mods::NONE, Enter)), ListKey::Pick(11));
+        assert_eq!(menu.selected(), Some(12));
+        assert_eq!(menu.key(Chord::new(Mods::NONE, Enter)), ListKey::Pick(12));
     }
 
     #[test]
@@ -380,6 +391,7 @@ mod tests {
                 "Split below",
                 "Start an agent here…",
                 "Agent access",
+                "Classic mode",
                 "Reset terminal",
                 "Reset and clear",
                 "Close pane"
@@ -387,6 +399,25 @@ mod tests {
         );
         assert_eq!(menu.sections()[2].heading, Some("This command"));
         assert_eq!(menu.row(14).map(|row| row.keys), Some("On"));
+    }
+
+    #[test]
+    fn a_classic_pane_greys_the_agent_rows_and_its_classic_row_says_on() {
+        let menu = Menu::new(Context { classic: true, ..Context::default() });
+        let rows: Vec<(&str, &str, bool)> = menu
+            .sections()
+            .iter()
+            .flat_map(|section| section.rows.iter().map(|row| (row.label, row.keys, row.enabled)))
+            .filter(|(label, ..)| ["Start an agent here…", "Agent access", "Classic mode"].contains(label))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Start an agent here…", "Ctrl+Shift+G", false),
+                ("Agent access", "Off", false),
+                ("Classic mode", "On", true)
+            ]
+        );
     }
 
     #[test]

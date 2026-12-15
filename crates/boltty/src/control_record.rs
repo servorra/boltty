@@ -869,12 +869,45 @@ pub enum Faults {
     KeepNotWritten,
     /// Settings writes `pane_commands` and sends the server no yes.
     SettingsNoConfirm,
+    /// Classic panes (main_window/classic_pane.rs), each named in its own check there.
+    ClassicSwitchMissing,
+    ClassicLineStays,
+    ClassicRestartsShell,
+    ClassicKeepsAccess,
+    ClassicAccessEnabled,
+    ClassicPaletteEnabled,
+    ClassicWindowWide,
+    ClassicOffAccessOn,
+    ClassicPaletteRowMissing,
+    ClassicMenuFirstPane,
+    ClassicSettingIgnored,
+    ClassicWritesSetting,
+    ClassicNotRestored,
+    ChipsBordered,
+    SwitchInChip,
+    PaneSwitchesOverflow,
 }
 
 impl Faults {
     /// The fault of that name, or none for any other name.
     pub fn from_name(name: &str) -> Self {
         match name {
+            "classic-switch-missing" => Self::ClassicSwitchMissing,
+            "classic-line-stays" => Self::ClassicLineStays,
+            "classic-restarts-shell" => Self::ClassicRestartsShell,
+            "classic-keeps-access" => Self::ClassicKeepsAccess,
+            "classic-access-enabled" => Self::ClassicAccessEnabled,
+            "classic-palette-enabled" => Self::ClassicPaletteEnabled,
+            "classic-window-wide" => Self::ClassicWindowWide,
+            "classic-off-access-on" => Self::ClassicOffAccessOn,
+            "classic-palette-row-missing" => Self::ClassicPaletteRowMissing,
+            "classic-menu-first-pane" => Self::ClassicMenuFirstPane,
+            "classic-setting-ignored" => Self::ClassicSettingIgnored,
+            "classic-writes-setting" => Self::ClassicWritesSetting,
+            "classic-not-restored" => Self::ClassicNotRestored,
+            "chips-bordered" => Self::ChipsBordered,
+            "switch-in-chip" => Self::SwitchInChip,
+            "pane-switches-overflow" => Self::PaneSwitchesOverflow,
             "signin-without-keyring" => Self::SigninWithoutKeyring,
             "late-status-overwrites" => Self::LateStatusOverwrites,
             "accounts-page-last" => Self::AccountsPageLast,

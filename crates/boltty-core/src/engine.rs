@@ -868,6 +868,7 @@ impl Engine {
             "notices" => &["after"],
             "block_events" => &["tab_id", "after", "limit"],
             "permission_set" => &["tab_id", "allow_agent"],
+            "pane_classic" => &["tab_id", "classic"],
             "agent_tool_set" => &["tab_id", "name"],
             "window_search" => &["tab_id", "query", "after", "backwards"],
             "clipboard_events" => &["tab_id", "write", "read"],
@@ -1072,6 +1073,17 @@ impl Engine {
                 process.as_ref().ok_or_else(|| error("not_found", "no active process"))?
                     .input(response).map_err(|_| error("resource_limit", "Clipboard response queue unavailable"))?;
                 Ok(json!({}))
+            }
+            "pane_classic" => {
+                // A window's Classic pane: its shell shows its own prompt whatever every pane's mode is. With
+                // `classic` the pane's own mode is set; the reply says the mode it has and whether that is its own.
+                match args.get("classic") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Bool(classic)) => crate::shell::set_pane_editor(tab_id, !classic),
+                    Some(_) => return Err(invalid("classic must be a boolean")),
+                }
+                let (editor, own) = crate::shell::pane_editor(tab_id);
+                Ok(json!({"classic": !editor, "own": own}))
             }
             "terminal_cwd" => {
                 // Release the terminal guard before touching the PTY or /proc.

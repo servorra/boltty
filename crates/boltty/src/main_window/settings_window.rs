@@ -20,7 +20,6 @@ use crate::{
     editor_pane,
     icons::Icon,
     palette::Palette,
-    pane::SharedInput,
     request_log,
     settings::{
         ButtonAction, Changes, Host, KeyOutcome, Request, Sheet, SheetKind,
@@ -684,24 +683,19 @@ impl MainWindow {
             self.notice = font_notice;
         }
         self.blink = Blink::from_config(config, self.gnome_blink);
-        if self.overrides.editor_mode(config) != self.inputs.is_some() {
-            self.inputs = self
-                .overrides
-                .editor_mode(config)
-                .then(|| SharedInput::new(&config.line_input_programs, config.history_ctrl_r));
+        // The planted fault `line-programs-not-followed` leaves the panes on the programs they had.
+        if !self.kit.record().faults().is("line-programs-not-followed") {
+            self.inputs.set_line_editors(&config.line_input_programs);
         }
-        if let Some(inputs) = &self.inputs {
-            // The planted fault `line-programs-not-followed` leaves the panes on the programs they had.
-            if !self.kit.record().faults().is("line-programs-not-followed") {
-                inputs.set_line_editors(&config.line_input_programs);
-            }
-            inputs.set_history_ctrl_r(config.history_ctrl_r);
-        }
+        self.inputs.set_history_ctrl_r(config.history_ctrl_r);
         self.compose.configure(crate::pane::compose_settings(config));
         self.worktree_template = config.worktree_folder.clone();
-        for (pane, _) in self.panes.values() {
+        // The window-wide Command input changed: every pane follows it, as new panes will.
+        self.follow_command_input(!self.overrides.editor_mode(config), cx);
+        for (id, (pane, _)) in &self.panes {
+            let input = self.pane_input(id);
             pane.update(cx, |pane, cx| {
-                pane.configure(&self.text, self.blink, self.inputs.as_ref(), cx);
+                pane.configure(&self.text, self.blink, input, cx);
             });
         }
         self.retext_editors(cx);

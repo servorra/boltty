@@ -66,7 +66,7 @@ fn icon_of(command: &Command) -> Icon {
         Command::ConnectHost => Icon::Plus,
         Command::SearchHistory => Icon::Search,
         Command::NewWorktree(_) | Command::Worktrees => Icon::Folder,
-        Command::GoToTab(_) | Command::Run(_) => Icon::Terminal,
+        Command::GoToTab(_) | Command::Run(_) | Command::ToggleClassic => Icon::Terminal,
         Command::Action(action) => match action {
             Action::FindInScrollback => Icon::Search,
             Action::OpenFile => Icon::File,
@@ -209,6 +209,9 @@ impl MainWindow {
         if self.kit.record().faults().palette_no_run() {
             found.retain(|entry| !matches!(entry.command, Command::Run(_)));
         }
+        if self.kit.record().faults().is("classic-palette-row-missing") {
+            found.retain(|entry| entry.command != Command::ToggleClassic);
+        }
         if self.kit.record().faults().palette_no_about() {
             found.retain(|entry| entry.command != Command::About);
         }
@@ -302,6 +305,14 @@ impl MainWindow {
             Command::CompactConversation => self.compact_focused(window, cx),
             Command::About => self.open_about(window, cx),
             Command::ResumeAgents => self.resume_agents(cx),
+            Command::ToggleClassic => match pane {
+                Some(pane) => self.toggle_classic(&pane, cx),
+                None => {
+                    self.notice =
+                        Some("No pane had the keyboard to switch its Classic mode".to_owned());
+                    cx.notify();
+                }
+            },
             Command::RestartServer => self.ask_server(true, window, cx),
             Command::MoveProject(up) => self.move_shown_project(up, window, cx),
             Command::StopServer => self.ask_server(false, window, cx),
@@ -332,8 +343,9 @@ impl MainWindow {
             // the same way through the window as the key does, so the command does exactly what its shortcut does
             // and runs once. Deferred, because the press reaches this window, which is being updated now.
             Command::Action(action) => {
-                // What a remote window does not offer yet is greyed in the list; picked anyway, it does nothing.
-                if self.remote_refusal(&Command::Action(action)).is_some() {
+                // What a remote window or a Classic pane does not offer is greyed in the list; picked anyway, it does
+                // nothing.
+                if self.palette_refusal(&Command::Action(action), pane.as_deref()).is_some() {
                     return;
                 }
                 let faults = self.kit.record().faults();
@@ -350,6 +362,15 @@ impl MainWindow {
                 }
             }
         }
+    }
+
+    /// Why a palette command does nothing here: what a remote window does not offer yet, or an agent feature in a
+    /// Classic `pane`.
+    fn palette_refusal(&self, command: &Command, pane: Option<&str>) -> Option<&'static str> {
+        self.remote_refusal(command).or_else(|| match command {
+            Command::Action(action) => self.classic_refuses(*action, pane),
+            _ => None,
+        })
     }
 
     /// How many rows the palette shows: up to `PALETTE_VISIBLE_ROWS`, fewer when the window has less room below the
@@ -399,7 +420,7 @@ impl MainWindow {
             if let Some(keys) = &entry.keys {
                 row = row.keys(keys.clone());
             }
-            if let Some(reason) = self.remote_refusal(&entry.command) {
+            if let Some(reason) = self.palette_refusal(&entry.command, self.palette_state.pane.as_deref()) {
                 row = row.enabled(false).tooltip(reason);
             }
             let mut fields = serde_json::Map::new();

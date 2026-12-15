@@ -55,6 +55,7 @@ fn icon_of(item: Item) -> Icon {
         Item::SplitBelow => Icon::SplitDown,
         Item::StartAgent => Icon::Agent,
         Item::AgentAccess => Icon::Shield,
+        Item::ClassicMode => Icon::Terminal,
         Item::Reset => Icon::Reset,
         Item::ResetClear => Icon::Eraser,
         Item::ClosePane => Icon::Close,
@@ -75,6 +76,7 @@ impl MainWindow {
         };
         let mut context = entity.read(cx).menu_context(at);
         context.post_ai = self.post_ai;
+        context.classic = self.is_classic(pane);
         if !self.post_ai {
             context.access = match self.client.agent_permission(pane) {
                 Ok(allowed) => allowed,
@@ -148,7 +150,11 @@ impl MainWindow {
                         .icon(icon_of(row.item))
                         .group(ROWS)
                         .enabled(row.enabled)
-                        .checked(selected == Some(index))
+                        // Classic mode is also checked while its pane is Classic.
+                        .checked(
+                            selected == Some(index)
+                                || (row.item == Item::ClassicMode && menu.context.classic),
+                        )
                         .on_click(move |window, cx| {
                             this.update(cx, |this, cx| this.pick_menu_row(index, window, cx));
                         });
@@ -251,6 +257,19 @@ impl MainWindow {
             Item::StartAgent => {
                 self.replay(Action::ToggleAgentPicker, "The agent picker", window, cx)
             }
+            Item::ClassicMode => {
+                // The planted fault `classic-menu-first-pane` switches the window's first pane, not the menu's.
+                let target = if self.kit.record().faults().is("classic-menu-first-pane") {
+                    self.workspace
+                        .groups
+                        .get(self.workspace.active)
+                        .and_then(|group| group.layout.leaves().into_iter().next())
+                        .unwrap_or(pane)
+                } else {
+                    pane
+                };
+                self.toggle_classic(&target, cx);
+            }
             _ => {
                 self.notice = self.run_pane_row(item, &pane, menu.context, cx).err();
                 cx.notify();
@@ -344,7 +363,8 @@ impl MainWindow {
             | Item::ClosePane
             | Item::Find
             | Item::Compose
-            | Item::StartAgent => Ok(()),
+            | Item::StartAgent
+            | Item::ClassicMode => Ok(()),
         }
     }
 }

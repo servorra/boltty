@@ -166,7 +166,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.4.0-dev.1","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.4.0-dev.2","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -255,6 +255,7 @@ Request: `{"v":3,"id":"1","op":"notices","after":0}` Response: `{"id":"1","ok":f
 Request: `{"v":3,"id":"1","op":"permission_get","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"permission_set","tab_id":"t0","allow_agent":true}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"agent_tool_set","tab_id":"t0","name":"Claude Code"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"pane_classic","tab_id":"t0","classic":true}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"terminal_cwd","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"close_info","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"terminal_info","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
@@ -310,6 +311,7 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | finished_shells | `tab_ids` of terminals whose process, started by the owner, has exited and been read to the end; the window closes their panes. A process an agent started is never listed, so its result stays readable |
 | reset | The window's Reset terminal: modes off, text kept; `clear: true` is Reset and clear (full reset, screen and history emptied); returns {} |
 | permission_get / permission_set | Read/set allow_agent on one terminal |
+| pane_classic | The window's Classic pane: with `classic` (a boolean) the terminal's shell shows its own prompt (true) or none (false) from its next prompt on, whatever `command_input` says; returns `classic`, the mode it has, and `own`, whether that is its own rather than every pane's. A restore after a restart keeps a pane's own mode |
 | agent_tool_set | Name (1–256 bytes, no controls) of the agent tool the terminal was opened for; shown by the window as the pane title; returns {} |
 | terminal_cwd | Absolute cwd or null; source osc7, proc or null; no guessed directory |
 | close_info | `members`: every process in the terminal's session besides its shell, each `{pid, name, argv, state, foreground, seconds}` (`name` is the kernel's name for it, `argv` its first 8 arguments masked like the screen, `state` R, S, D or T, `foreground` whether it is in the terminal's foreground group); `title` the title a program set, or null; the window asks it before a close |

@@ -1,7 +1,8 @@
 //! The facts side of the input's chip row: a closed compose box's draft, the folder, branch and shell chips, then
-//! the change chip, agent access and a notice, all in the room left of the agent and mode controls. A fact chip is
-//! never a stub: when the room is short the shell chip goes first, then the branch chip is cut at its end and goes,
-//! then the folder chip is cut from its start, so the folder's own name stays, and goes.
+//! the change chip, the Agent access and Classic switches with their words, and a notice, all in the room left of the
+//! agent and mode controls. The switches always keep their room. A fact chip is never a stub: when the room is short
+//! the switches' words go first, then the shell chip, then the branch chip is cut at its end and goes, then the folder
+//! chip is cut from its start, so the folder's own name stays, and goes.
 //!
 //! The room is known only when the row has been laid out, so this side is one canvas that measures its chips, decides
 //! which to draw and places them. Each fact chip is the landmark `input-chip`, index pane place x 4 plus 0 folder,
@@ -60,7 +61,7 @@ enum Drawn {
     Gone,
 }
 
-/// A chip that shows a fact: the chip's rest look, never a control. Its corner follows the corner step, and a chip
+/// A chip that shows a fact: the chip's rest look (no edge, no fill), never a control. Its corner follows the corner step, and a chip
 /// that is painted (not only measured) writes its `fact-chip` surface line.
 pub(super) fn chip_face(colors: &Colors, dim: f32, record: &ControlRecord) -> gpui::Div {
     let corner = LookKind::Chip.corner(LookKind::Chip.height(), None, t::scale_now());
@@ -81,23 +82,44 @@ pub(super) fn chip_face(colors: &Colors, dim: f32, record: &ControlRecord) -> gp
     if let Some(edge) = control_look::border(LookKind::Chip, State::Rest, None, colors) {
         chip = chip.border_color(paint(edge, dim));
     }
+    // The planted fault `chips-bordered` keeps the edge fact chips had before they became borderless.
+    if record.faults().is("chips-bordered") {
+        chip = chip.border_color(paint(colors.input, dim));
+    }
     if let Some(fill) = control_look::fill(LookKind::Chip, State::Rest, false, None, colors) {
         chip = chip.bg(paint(fill, dim));
     }
     chip
 }
 
-/// The side's element, taking the width its row has left: `lead` before the facts, `after` behind them, then the
-/// notice in what remains.
+/// The pane's switches after the facts: each one's words (None when they are drawn with it) and the switch.
+pub(super) struct Switches {
+    pub pairs: Vec<(Option<AnyElement>, AnyElement)>,
+    /// The switches keep their room and their words give way; off (the planted fault `pane-switches-overflow`) they
+    /// are only placed after the facts, which never give way.
+    pub keep_room: bool,
+}
+
+/// The side's element, taking the width its row has left, and never less than its switches need: `lead` before the
+/// facts, `after` and the switches behind them, then the notice in what remains.
 pub(super) fn facts_side(
     lead: Vec<AnyElement>,
     facts: Facts,
     after: Vec<AnyElement>,
+    switches: Switches,
     notice: Option<String>,
 ) -> impl IntoElement {
-    div().flex_1().min_w_0().h(px(t::CHIP_HEIGHT)).child(
+    let count = switches.pairs.len() as f32;
+    let least = if switches.keep_room && count > 0.0 {
+        count * (t::SWITCH_CONTROL_WIDTH + t::SPACE_6)
+    } else {
+        0.0
+    };
+    div().flex_1().min_w(px(least)).h(px(t::CHIP_HEIGHT)).child(
         canvas(
-            move |bounds, window, cx| arrange(bounds, lead, &facts, after, notice, window, cx),
+            move |bounds, window, cx| {
+                arrange(bounds, lead, &facts, after, switches, notice, window, cx)
+            },
             |_, mut placed, window, cx| {
                 for element in &mut placed {
                     element.paint(window, cx);
@@ -108,12 +130,14 @@ pub(super) fn facts_side(
     )
 }
 
-/// Measures the chips, decides which facts fit, and places everything from the left edge of `bounds`.
+/// Measures the chips, decides which facts and words fit, and places everything from the left edge of `bounds`.
+#[allow(clippy::too_many_arguments)]
 fn arrange(
     bounds: Bounds<Pixels>,
     lead: Vec<AnyElement>,
     facts: &Facts,
     after: Vec<AnyElement>,
+    switches: Switches,
     notice: Option<String>,
     window: &mut Window,
     cx: &mut App,
@@ -147,15 +171,16 @@ fn arrange(
             .width;
         (build, width)
     });
-    // The room for the facts: everything else keeps its width, and one gap stays before the controls at the right.
-    let taken = lead
-        .iter()
-        .chain(&after)
-        .map(|(_, measured)| measured.width + gap)
-        .chain(words.iter().map(|(_, width)| *width + gap))
-        .fold(gap, |sum, width| sum + width);
-    let room = (bounds.size.width - taken).max(px(0.0));
-
+    let pairs: Vec<_> = switches
+        .pairs
+        .into_iter()
+        .map(|(said, switch)| {
+            (
+                said.map(|e| measure(e, natural, window, cx)),
+                measure(switch, natural, window, cx),
+            )
+        })
+        .collect();
     let whole: [Option<Pixels>; 3] = std::array::from_fn(|kind| {
         facts.texts[kind].as_ref().map(|text| {
             let chip = chip_face(&facts.colors, facts.dim, &facts.record).child(text.clone());
@@ -164,6 +189,24 @@ fn arrange(
                 .width
         })
     });
+    // The room for the facts: everything else keeps its width, and one gap stays before the controls at the right.
+    let taken = lead
+        .iter()
+        .chain(&after)
+        .chain(pairs.iter().map(|(_, switch)| switch))
+        .map(|(_, measured)| measured.width + gap)
+        .chain(words.iter().map(|(_, width)| *width + gap))
+        .fold(gap, |sum, width| sum + width);
+    let said: Pixels = pairs
+        .iter()
+        .filter_map(|(said, _)| said.as_ref().map(|(_, measured)| measured.width + gap))
+        .fold(px(0.0), |sum, width| sum + width);
+    // The switches' words stay while every fact fits whole beside them.
+    let keep_words =
+        !switches.keep_room || row_width(&whole, gap) <= bounds.size.width - taken - said;
+    let taken = if keep_words { taken + said } else { taken };
+    let room = (bounds.size.width - taken).max(px(0.0));
+
     let drawn = match facts.giving {
         Giving::Rule => give_way(whole, room, gap),
         Giving::Never => whole.map(|width| width.map_or(Drawn::Gone, |_| Drawn::Whole)),
@@ -210,7 +253,12 @@ fn arrange(
     let mut x = bounds.origin.x;
     let middle = |height: Pixels| bounds.origin.y + (bounds.size.height - height) / 2.0;
     let mut placed = Vec::new();
-    for (mut element, measured) in lead.into_iter().chain(chips).chain(after) {
+    let pairs = pairs.into_iter().flat_map(|(said, switch)| {
+        said.filter(|_| keep_words)
+            .into_iter()
+            .chain(std::iter::once(switch))
+    });
+    for (mut element, measured) in lead.into_iter().chain(chips).chain(after).chain(pairs) {
         element.prepaint_at(point(x, middle(measured.height)), window, cx);
         x += measured.width + gap;
         placed.push(element);

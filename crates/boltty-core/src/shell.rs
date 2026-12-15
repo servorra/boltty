@@ -3,9 +3,10 @@
 //! writes its own marks; for it Boltty adds only what the command input needs to know of Ctrl+R.
 //! The user's own rc file is read first. In the command input's editor mode the shell's own
 //! prompt is not printed (the block meta line replaces it); in classic mode it is, marks only.
-//! The mode is a file per pane the shell tests at every prompt, so a change applies at the next one.
+//! The mode is a file per pane the shell tests at every prompt, so a change applies at the next one. Every pane
+//! follows the config's mode unless it was given one of its own (a window's Classic pane).
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
@@ -22,6 +23,9 @@ const FISH: &str = include_str!("shell/boltty.fish");
 static EDITOR: AtomicBool = AtomicBool::new(true);
 static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 static PANES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The panes given a mode of their own (a Classic pane, or an editor pane while every pane is classic), by mode-file
+/// name: true for editor mode.
+static OWN_MODE: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
 /// The shared lock this server holds on its scripts folder's `.in-use` file while it runs, so another server's
 /// cleanup leaves the folder alone.
 static IN_USE: OnceLock<Option<std::fs::File>> = OnceLock::new();
@@ -178,23 +182,44 @@ pub(crate) fn integrate(argv: &[String], tab_id: &str) -> Option<Integration> {
         }
         _ => return None,
     };
-    write_mode(dir, &key, EDITOR.load(Ordering::Acquire));
+    write_mode(dir, &key, mode_of(&key));
     PANES.lock().ok()?.insert(key);
     Some((argv, env))
 }
-/// Forget a closed pane's mode file.
+/// Forget a closed pane's mode file and its own mode.
 pub(crate) fn forget(tab_id: &str) {
     let key = pane_key(tab_id);
+    if let Ok(mut own) = OWN_MODE.lock() { own.remove(&key); }
     if PANES.lock().is_ok_and(|mut panes| panes.remove(&key))
         && let Some(dir) = DIR.get().and_then(|d| d.as_deref()) { write_mode(dir, &key, false); }
 }
-/// Editor mode (no shell prompt) or classic mode (the shell's own prompt) for every pane, now and later.
+/// Whether the pane named `key` runs in editor mode: its own mode when one was set, else every pane's.
+fn mode_of(key: &str) -> bool {
+    OWN_MODE.lock().ok().and_then(|own| own.get(key).copied()).unwrap_or_else(|| EDITOR.load(Ordering::Acquire))
+}
+/// Editor mode (no shell prompt) or classic mode (the shell's own prompt) for every pane, now and later; a pane given
+/// its own mode keeps it.
 pub fn set_editor(editor: bool) {
     if EDITOR.swap(editor, Ordering::AcqRel) == editor { return; }
     let Some(dir) = DIR.get().and_then(|d| d.as_deref()) else { return; };
     if let Ok(panes) = PANES.lock() {
-        for key in panes.iter() { write_mode(dir, key, editor); }
+        for key in panes.iter() { write_mode(dir, key, mode_of(key)); }
     }
+}
+/// Gives pane `tab_id` its own mode, editor or classic, whatever every pane's mode is or becomes: its shell follows
+/// from its next prompt on, and a shell started in it later starts in that mode.
+pub fn set_pane_editor(tab_id: &str, editor: bool) {
+    let key = pane_key(tab_id);
+    if let Ok(mut own) = OWN_MODE.lock() { own.insert(key.clone(), editor); }
+    if PANES.lock().is_ok_and(|panes| panes.contains(&key))
+        && let Some(dir) = DIR.get().and_then(|d| d.as_deref()) { write_mode(dir, &key, editor); }
+}
+/// Pane `tab_id`'s mode: whether it runs in editor mode, and whether that is its own (set by [`set_pane_editor`]) rather
+/// than every pane's.
+pub fn pane_editor(tab_id: &str) -> (bool, bool) {
+    let key = pane_key(tab_id);
+    let own = OWN_MODE.lock().ok().and_then(|own| own.get(&key).copied());
+    (own.unwrap_or_else(|| EDITOR.load(Ordering::Acquire)), own.is_some())
 }
 
 #[cfg(test)]

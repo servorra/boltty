@@ -114,7 +114,7 @@ Ctrl and + or - change the font size for that window (Settings > Appearance, Fon
 | --- | --- | --- | --- | --- |
 | `tools_panel` | string | `on` | Tools panel | `on` or `off`. Ctrl+Shift+B shows or hides it for the session. The side is `tools_panel_side` |
 | `tools` | list | `files`, `changes`, `recent`, `agents` | Files, Changes, Recent, Agents | Distinct ids from those four. Written in that order, not the order you click. An empty list is allowed. With AI features off there is no Agents switch, and the list keeps what it already says about Agents. Reset of the first switch, and Reset page to defaults, turn all four on (the key is removed) |
-| `command_input` | string | `editor` | Command input | `editor` or `classic`. An editor under each pane, or the shell's own prompt |
+| `command_input` | string | `editor` | Command input | `editor` or `classic`. An editor under each pane, or the shell's own prompt; the mode new panes start in, and a change switches every open pane. A single pane is switched with its Classic switch, which never writes this key |
 | `block_style` | string | `quiet` | Blocks | `quiet` or `cards` |
 | `status_line` | string | `show` | Status line | `show` or `hide` |
 | `side_tab_lines` | string | `graph` | Side tab lines | `graph` (Git graph), `quiet`, `trace`, `cards` or `off`. L and Shift+L step through them while the side tabs have the keyboard. Another value is an error (`side_tab_lines must be "graph", "quiet", "trace", "cards" or "off"`) |

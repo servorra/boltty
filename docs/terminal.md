@@ -141,9 +141,25 @@ rows, as VTE does. Ctrl+wheel zooms.
 ## Command input
 
 With `command_input` `editor` (the default) each terminal pane has an input at its bottom, under a
-hairline: chips for the pane's folder, its git branch, the shell and agent access (a switch; a click
-toggles it), then the line you write, with a Shell | Agent switch at the right. In a narrow pane the shell chip
-goes first, then the branch is cut at its end and goes, then the folder is cut from its start.
+hairline: chips for the pane's folder, its git branch and the shell, the Agent access and Classic switches (a click
+toggles each), then the line you write, with a Shell | Agent | Ask switch at the right. The chips have no border and
+no fill; the pointer over one that acts lights it. In a narrow pane the switches' words go first, then the shell
+chip, then the branch is cut at its end and goes, then the folder is cut from its start; the switches stay.
+
+### Classic panes
+
+A pane's **Classic** switch (also **Classic mode** in the pane's menu, and "Pane Classic mode" in the palette, for the
+focused pane) makes that pane a plain terminal: the editing line goes, keys go straight to the shell, and the shell
+shows its own prompt from its next prompt on. The same shell keeps running; nothing restarts. Under a Classic pane a
+slim row stays: folder, branch, Agent access and Classic. A Classic pane has no agent support: its agent access is
+turned off and its switch is greyed ("Not in a Classic pane: turn Classic off first."), and Ask, Agent mode and
+starting an agent are not offered there (their palette rows are greyed with the same reason, and Ctrl+Shift+K,
+Ctrl+Shift+G and Ctrl+Shift+A only say it). Turning Classic off brings the editing line and the Shell | Agent | Ask
+switch back; agent access stays off until you turn it on.
+
+New panes start Classic while `command_input` is `classic`; changing that setting switches every open pane with it.
+Switching one pane never changes the setting. The session server keeps each pane's mode: a window started again on
+it shows the same panes Classic, and so does the restore after a restart (`restore_layout`).
 
 Agent puts the input in Agent mode: it takes a task for an agent instead of a command, and a chip at the left of
 the switch names the agent tool it starts (the first in the config's `agents`; a click on the chip takes the next).

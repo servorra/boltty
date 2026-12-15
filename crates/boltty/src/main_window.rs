@@ -47,6 +47,7 @@ mod ask;
 mod changes_tool;
 mod chip_row;
 mod command_bar;
+mod classic_pane;
 mod close_guard;
 mod compose_box;
 mod close_question;
@@ -378,8 +379,10 @@ pub struct MainWindow {
     /// Compose-mark landmarks drawn this frame and the last one.
     compose_marks: std::cell::Cell<(u32, u32)>,
     tools: Tools,
-    /// What the panes' command inputs share; None with the classic input.
-    inputs: Option<SharedInput>,
+    /// What the panes' command inputs share; a Classic pane has no input.
+    inputs: SharedInput,
+    /// Which panes are Classic, and whether new ones start Classic (classic_pane.rs).
+    classic: classic_pane::ClassicPanes,
     /// The compose settings and spelling every pane's box shares.
     compose: SharedCompose,
     /// The floating screen open above the panes, if any.
@@ -492,11 +495,8 @@ impl MainWindow {
                     (panes, notify_after, program_notices),
                 )) = this.update_in(cx, |this, window, cx| {
                     let focused = this.focused_pane(window, cx);
-                    let inputs: Vec<String> = if this.inputs.is_some() {
-                        this.panes.keys().cloned().collect()
-                    } else {
-                        Vec::new()
-                    };
+                    // Every pane has its chip row, a Classic pane too.
+                    let inputs: Vec<String> = this.panes.keys().cloned().collect();
                     if one_request.is_none() && this.kit.record().faults().status_per_pane() {
                         one_request = Some(false);
                     }
@@ -718,9 +718,8 @@ impl MainWindow {
                 setup.tree_lines,
             ),
             compose: SharedCompose::new(setup.compose.clone()),
-            inputs: setup
-                .command_input
-                .then(|| SharedInput::new(&setup.line_input_programs, setup.history_ctrl_r)),
+            inputs: SharedInput::new(&setup.line_input_programs, setup.history_ctrl_r),
+            classic: classic_pane::ClassicPanes::new(!setup.command_input),
             popover: Popover::default(),
             find: None,
             palette_state: command_palette::PaletteState::default(),
@@ -841,6 +840,7 @@ impl MainWindow {
             .flat_map(|group| group.layout.leaves())
             .collect();
         self.panes.retain(|id, _| leaves.contains(id));
+        self.classic.keep_only(&leaves);
         // Programs in every pane, shown or not, may use the clipboard.
         self.clipboard.set_panes(leaves.clone());
         for id in leaves {
@@ -924,20 +924,21 @@ impl MainWindow {
     }
 
     fn start_pane(
-        &self,
+        &mut self,
         tab: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(Entity<TerminalPane>, Subscription), String> {
         let watch_exit = self.exec_tab.as_deref() != Some(tab.as_str());
         let (link, updates) = Link::start(&self.client, tab.clone(), watch_exit)?;
+        self.start_classic(&tab);
         let setup = PaneSetup {
             client: self.client.clone(),
             tab: tab.clone(),
             palette: self.palette.clone(),
             colors: self.colors.clone(),
             record: self.kit.record().clone(),
-            input: self.inputs.clone(),
+            input: self.pane_input(&tab).cloned(),
             text: self.text.clone(),
             size_sent: (0, 0),
             link,
@@ -1450,6 +1451,15 @@ impl MainWindow {
         if let Some(reason) = chord_of(&event.keystroke)
             .and_then(action_for)
             .and_then(|action| self.remote_refuses_action(action))
+        {
+            self.notice = Some(reason.to_owned());
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // Ask, the agent picker and agent access are not offered in a Classic pane: the key says why instead.
+        if let Some(action) = chord_of(&event.keystroke).and_then(action_for)
+            && let Some(reason) = self.classic_refuses(action, self.focused_pane(window, cx).as_deref())
         {
             self.notice = Some(reason.to_owned());
             cx.stop_propagation();

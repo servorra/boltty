@@ -183,6 +183,9 @@ struct Pane {
     acp: bool,
     /// The pane's restore id: 32 lowercase hex digits.
     restore_id: Option<String>,
+    /// The pane's own mode, when it has one: true for a window's Classic pane (the shell's own prompt), false for an
+    /// editor pane while every pane is classic.
+    classic: Option<bool>,
 }
 
 /// Whether `id` is a restore id the server made: 32 lowercase hex digits.
@@ -249,6 +252,7 @@ fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
             agent: text(&pane["agent"], 256),
             acp: pane["acp"] == true,
             restore_id: restore_id(&pane["restore_id"]),
+            classic: pane["classic"].as_bool(),
         });
     }
     let mut handles = BTreeMap::new();
@@ -544,6 +548,10 @@ impl Restore {
                         }
                     }
                     engine.show_restored(&id, &text, &line, &after).map_err(|e| e.message)?;
+                    // A pane's own mode comes back before its shell starts, so the first prompt already follows it.
+                    if let Some(classic) = pane.classic {
+                        engine.call("v3.pane_classic", json!({"tab_id": id, "classic": classic}))?;
+                    }
                     engine.call("run", json!({"tab_id": id, "argv": defaults["argv"], "cwd": cwd}))?;
                     // The pane's saved AI conversation comes back with it, not when its folder is gone (the planted
                     // `restore-id-dropped` gives every pane a new id).
@@ -652,6 +660,11 @@ impl Restore {
                 }
                 if let Some(restore_id) = engine.pane_restore_id(&id) {
                     pane["restore_id"] = json!(restore_id);
+                }
+                if let Ok(mode) = engine.call("v3.pane_classic", json!({"tab_id": id}))
+                    && mode["own"] == true
+                {
+                    pane["classic"] = mode["classic"].clone();
                 }
                 terminals.insert(id, pane);
             }

@@ -42,6 +42,9 @@ pub enum Command {
     Action(Action),
     /// Let new agents start again after Stop agents; pane access is granted again pane by pane.
     ResumeAgents,
+    /// Switch Classic mode (the shell's own prompt, no editing line, no agent support) for the pane the palette opened
+    /// over.
+    ToggleClassic,
     /// Open the history panel over the pane the palette opened over, whatever its shell binds Ctrl+R to.
     SearchHistory,
     /// The New worktree dialog, with the shell (false) or the first agent (true) chosen.
@@ -219,6 +222,12 @@ fn commands(context: &Context) -> Vec<Entry> {
             command: Command::ResumeAgents,
         });
     }
+    // A pane's Classic mode has no default shortcut.
+    out.push(Entry {
+        label: "Pane Classic mode".to_owned(),
+        keys: None,
+        command: Command::ToggleClassic,
+    });
     // Moving a project has no key of its own: the tab keys move it while its header has the keyboard.
     out.push(Entry {
         label: "Move project up".to_owned(),
@@ -478,6 +487,7 @@ mod tests {
                 "Pane agent access",
                 "Stop agents",
                 "Resume agents",
+                "Pane Classic mode",
                 "Move project up",
                 "Move project down",
                 "Restart session server",
@@ -580,6 +590,7 @@ mod tests {
                 "Pane below",
                 "Help panel",
                 "Pane agent access",
+                "Pane Classic mode",
                 "Run \u{201c}NE\u{201d} in boltty \u{b7} pane 1"
             ]
         );
@@ -713,8 +724,9 @@ mod tests {
                 Some("Ctrl+Shift+H"),
                 Some("Ctrl+Shift+A"),
                 Some("Ctrl+Shift+Escape"),
-                // Resume agents, Move project up and down, Restart session server, Update the session server, Stop
-                // session server, Go to lotus.
+                // Resume agents, Pane Classic mode, Move project up and down, Restart session server, Update the session
+                // server, Stop session server, Go to lotus.
+                None,
                 None,
                 None,
                 None,

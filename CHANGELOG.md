@@ -2,8 +2,22 @@
 
 ## 2.4.0 - Unreleased
 
+### Added
+
+- Classic panes: each terminal pane has a Classic switch beside Agent access (also "Classic mode" in the pane's menu
+  and "Pane Classic mode" in the palette). On, the pane's editing line goes and keys go straight to the shell, which
+  shows its own prompt, live and without restarting the shell or the server; a slim row with the folder, the branch
+  and the two switches stays under the pane. A Classic pane has no agent support: its agent access is turned off and
+  kept off, and Ask, Agent mode and starting an agent are greyed there with the reason. Off, the editing line comes
+  back and agent access stays off until turned on. New panes start Classic while `command_input` is `classic`, and a
+  pane's Classic state survives a window restart and a restore after a server restart (docs/terminal.md, "Classic
+  panes"). The session server's `pane_classic` request sets and reads a pane's own mode (docs/agent-api.md).
+
 ### Changed
 
+- The chips under a pane have no border and no fill, only a plate under the pointer, and the Agent access switch sits
+  outside them, beside the new Classic switch; a window-wide `command_input` of `classic` now keeps this slim row
+  under each pane.
 - Builds cleanly with Rust 1.100, which renamed the atomic `fetch_update` to `try_update`: the four calls in the
   session server's image and platform code use the new name.
 

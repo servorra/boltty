@@ -189,7 +189,8 @@ impl Kind {
 
     fn look(self) -> Look {
         match self {
-            Kind::ButtonSmall | Kind::Button | Kind::ButtonLarge | Kind::Chip => Look::Outlined,
+            Kind::ButtonSmall | Kind::Button | Kind::ButtonLarge => Look::Outlined,
+            // A chip in a pane's chip row has no edge and no fill at rest, only hover's plate.
             Kind::Field | Kind::TextArea => Look::Field,
             Kind::Switch => Look::Switch,
             Kind::Slider => Look::Slider,

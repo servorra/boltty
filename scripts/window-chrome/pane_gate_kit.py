@@ -34,10 +34,9 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "side-tabs"))
 sys.path.insert(0, str(HERE.parent))
 import chrome_harness
+from boltty_gate_app import pin_binaries
 from chrome_harness import Conn, Fail, until
 from side_window import SideWindow
-
-from boltty_gate_app import pin_binaries
 
 SCREEN = "main-window"
 STAND_INS = ("fakeagent", "rawprog", "rawprog2", "otherprog")
@@ -309,15 +308,17 @@ class PaneWindow(SideWindow):
 
     def restart_window(self) -> None:
         """Closes the window process and starts a new one on the same session server, with a record and a frame trace
-        of its own (a window refuses to write over a trace)."""
+        of its own (a window refuses to write over a trace). The n-th restart writes controls-<n+1> and frames-<n+1>."""
         old = self.process
         old.terminate()
         old.wait(timeout=10)
         self.procs.remove(old)
-        self.record_path = self.work / "controls-2.jsonl"
+        self.restarts = getattr(self, "restarts", 0) + 1
+        number = self.restarts + 1
+        self.record_path = self.work / f"controls-{number}.jsonl"
         self._parsed, self._offset, self._partial = [], 0, b""
         env = dict(self.env, BOLTTY_CONTROL_RECORD=str(self.record_path),
-                   BOLTTY_FRAME_TRACE=str(self.work / "frames-2.csv"))
+                   BOLTTY_FRAME_TRACE=str(self.work / f"frames-{number}.csv"))
         sock = self.work / "window.sock"
         window = subprocess.Popen(
             [str(self.app), "--socket", str(sock), "--config", str(self.config_path), "--size",
