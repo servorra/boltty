@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/badge-release.svg" alt="Release 2.3.0">
+  <img src="docs/media/badge-release.svg" alt="Release 2.4.0">
   <img src="docs/media/badge-platform.svg" alt="Platform: Linux, Arch (Omarchy) first">
   <img src="docs/media/badge-license.svg" alt="Licence: MIT or Apache-2.0">
 </p>
@@ -164,7 +164,7 @@ behave is set on **Settings > Sessions**. [More](docs/sessions.md).
 
 **Ask** (Ctrl+Shift+K) turns a sentence into a command and puts it in your input; nothing runs until you press Enter.
 The **help panel** (Ctrl+Shift+H) explains why a command failed and offers a fix to put in the input or copy. It
-never runs anything. Both use a model you set up in **Settings > Accounts & models**: one on your own machine
+never runs anything, and it can open in a window of its own. Both use a model you set up in **Settings > Accounts & models**: one on your own machine
 through LM Studio, Ollama or another OpenAI-compatible server, or a cloud provider. Sign in to your Anthropic, xAI or
 ChatGPT account, use an API key, or both; models are named by how they are reached (`signin/xai/<model>`,
 `key/anthropic/<model>`, `local/<model>`), and keys and sign-ins stay in your system keyring. Secrets are masked
@@ -195,6 +195,10 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
 
 ## Everything else
 
+- **Classic panes.** A pane's Classic switch drops the editing line and agent support, so keys go straight to the
+  shell, as in any terminal. [More](docs/terminal.md#classic-panes).
+- **Smooth and calm.** Switches slide, menus and dialogs fade, and the wheel glides; the terminal still comes to rest
+  on a whole line. Animations and Smooth scrolling are settings, and a window with nothing moving draws nothing.
 - **Tabs and splits.** Ctrl+Shift+T opens a tab; Ctrl+Shift+D and Ctrl+Shift+E split right and down;
   Ctrl+Alt+arrows move between splits.
 - **A git worktree per tab,** with the command it runs shown before it runs.
