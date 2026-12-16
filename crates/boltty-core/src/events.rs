@@ -16,6 +16,48 @@ struct Event {
 struct EventRing {
     next: u64,
     items: VecDeque<Event>,
+    /// For each tab and kind, the newest of its events that has left the ring. A wait that asks for one tab's events
+    /// or for some kinds only has missed events only if one of these is newer than what it has read: other tabs'
+    /// output passing through the ring is no gap for it.
+    dropped: BTreeMap<String, BTreeMap<String, u64>>,
+    /// The marks above were cleared when they grew past `DROPPED_TABS` tabs; events up to this one left the ring
+    /// unmarked, so a wait that has not read up to it gets the plain gap.
+    forgotten: u64,
+}
+
+/// The most tabs whose dropped events the ring remembers before it clears the marks.
+const DROPPED_TABS: usize = 1024;
+
+impl EventRing {
+    /// Drops the oldest events past the ring's size, marking each one's tab and kind.
+    fn trim(&mut self) {
+        while self.items.len() > 1024 {
+            let Some(event) = self.items.pop_front() else { break };
+            if !self.dropped.contains_key(&event.tab_id) && self.dropped.len() >= DROPPED_TABS {
+                self.dropped.clear();
+                self.forgotten = event.seq;
+                continue;
+            }
+            let kind = event.value["kind"].as_str().unwrap_or_default().to_owned();
+            self.dropped.entry(event.tab_id).or_default().insert(kind, event.seq);
+        }
+    }
+
+    /// Whether an event after `passed` that a wait for `tab_id` and `kinds` would have returned has left the ring.
+    fn missed(&self, passed: u64, tab_id: Option<&str>, kinds: Option<&[String]>) -> bool {
+        if passed < self.forgotten {
+            return true;
+        }
+        let newer = |marks: &BTreeMap<String, u64>| {
+            marks.iter().any(|(kind, &seq)| {
+                seq > passed && kinds.is_none_or(|kinds| kinds.iter().any(|wanted| wanted == kind))
+            })
+        };
+        match tab_id {
+            Some(tab_id) => self.dropped.get(tab_id).is_some_and(newer),
+            None => self.dropped.values().any(newer),
+        }
+    }
 }
 struct RecentEvent { recorded:Instant, value:Value }
 #[derive(Default)]
@@ -184,9 +226,7 @@ impl Safety {
             value,
             encoded_len,
         });
-        while ring.items.len() > 1024 {
-            ring.items.pop_front();
-        }
+        ring.trim();
         self.changed.notify_all();
         drop(ring);
         if let Some(signal) = self.event_signals.lock().unwrap().get(tab_id) {
@@ -269,8 +309,13 @@ impl Engine {
                 return Err(error("permission_denied", "agent permission changed"));
             }
             let oldest = ring.items.front().map_or(ring.next + 1, |e| e.seq);
-            // Events this wait already looked at and passed over are no gap when they leave the ring.
-            let gap = passed < oldest.saturating_sub(1) || after > ring.next;
+            // Events this wait already looked at and passed over are no gap when they leave the ring, and neither are
+            // events it does not ask for (another tab's, another kind): a pane waiting for its agent to start sleeps
+            // on while other panes print. The planted `agent-watch-spins` counts every event that left, as before.
+            let filtered = (tab_id.is_some() || kinds.is_some()) && !crate::faults::planted("agent-watch-spins");
+            let gap = after > ring.next
+                || (passed < oldest.saturating_sub(1)
+                    && (!filtered || ring.missed(passed, tab_id, kinds.as_deref())));
             let mut page = Vec::new();
             let mut cursor = after.min(ring.next);
             let mut budget = 512 * 1024;

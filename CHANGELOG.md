@@ -31,6 +31,10 @@
 - The help window no longer draws a frame whenever the main window changes (a command's output, its input, its
   status line): it draws from a copy of what the panel shows, read after each change of the main window, and draws
   again only when that copy changed.
+- With many panes, each pane without an agent asked the session server for events in a loop while other panes
+  printed, hundreds of requests a second per pane: its wait for an agent to start woke at once whenever other panes'
+  output passed through the server's event list. A wait for one pane's events, or for some kinds, now sleeps through other panes' output, so
+  an idle pane asks the server about once in 30 s; an agent starting in it is still seen at once.
 
 ## 2.3.0 - 2026-12-10
 

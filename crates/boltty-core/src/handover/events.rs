@@ -24,7 +24,8 @@ impl Safety {
         self.status.save(w);
         {
             let events = self.events.lock().unwrap();
-            let EventRing { next, items } = &*events;
+            // The dropped marks are not carried: the new server starts with none (see `forgotten` below).
+            let EventRing { next, items, .. } = &*events;
             w.u64(*next);
             w.seq(items.iter(), |w, event| {
                 let Event { seq, recorded, tab_id, allowed: _, value, encoded_len } = event;
@@ -95,7 +96,10 @@ impl Safety {
         if items.len() > MAX_ITEMS {
             return Err(error("too many events"));
         }
-        *self.events.lock().unwrap() = EventRing { next, items: items.into() };
+        // The old server's dropped marks are not carried, so every event before `next` counts as dropped unmarked:
+        // a wait that has not read up to it gets the plain gap, as before the marks.
+        *self.events.lock().unwrap() =
+            EventRing { next, items: items.into(), dropped: std::collections::BTreeMap::new(), forgotten: next };
         let next = r.u64()?;
         let items = r.seq(16, |r| Ok(RecentEvent { recorded: restore_ago(r)?, value: restore_json(r)? }))?;
         if items.len() > MAX_ITEMS {

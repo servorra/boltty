@@ -166,7 +166,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.4.0-dev.6","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.4.0-dev.7","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -430,7 +430,10 @@ An events request probes at entry and timeout; a silent readiness transition wit
 PTY activity is detected on the next request/deadline, not by periodic idle scans.
 The event ring retains 1,024 entries with ordered cursors and kinds such as
 output_appended, command_finished, waiting_for_input, terminal_closed and agent_started.
-A wait that passes over events (another tab's, or kinds not asked for) reports no gap when those leave the ring.
+A request with tab_id or kinds reports a gap only when an event it would have returned (that tab's, of those kinds)
+left the ring before it was read: other tabs' events and kinds not asked for leaving the ring are no gap for it,
+whether they came before the request or during its wait. A request with neither reports a gap when any unread event
+left the ring.
 
 Who reads the terminal's input is looked for in the pane's own process tree (the session leader's descendants),
 not in every process on the machine. The answer is kept for up to 1 s while the terminal's foreground group and the
