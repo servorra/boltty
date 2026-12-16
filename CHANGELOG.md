@@ -58,6 +58,9 @@
 - Busy panes in other tabs no longer make the window draw: a pane that is not shown takes in its new screen without
   asking for a frame, and draws it at once when its tab is shown. With eight hidden tabs printing, the window drew
   about two frames a second that changed nothing, each one in the way of a key.
+- The once-a-second status check no longer draws a frame when a side-tab row would look the same: a tab whose
+  program switches back and forth (a build loop, an agent running its tools) made the window draw about once a second
+  with nothing new on screen.
 - The help window no longer draws a frame whenever the main window changes (a command's output, its input, its
   status line): it draws from a copy of what the panel shows, read after each change of the main window, and draws
   again only when that copy changed.

@@ -18,7 +18,7 @@ use boltty_core::{
     layout::{Axis, Layout, Rect},
 };
 use boltty_state::config::{
-    Config, PanelOrder, PanelSide, StartupOverrides, TabGroups, TabStyle, ToolsSide,
+    AgentTool, Config, PanelOrder, PanelSide, StartupOverrides, TabGroups, TabStyle, ToolsSide,
 };
 use boltty_state::{
     cursor_blink::Blink,
@@ -112,7 +112,7 @@ use agent_picker::AgentTools;
 use command_bar::{Chips, read_chips};
 use drag::{Drag, Places};
 use editors::Editors;
-use side_tabs::{DiskLooks, PaneLook, SideTabs, escape, read_pane_look};
+use side_tabs::{DiskLooks, PaneLook, SideTabs, escape, looks_draw_other, read_pane_look};
 use tools::{Tools, ToolsData, ToolsQuery, read_tools};
 
 /// The main window's name in the control record.
@@ -164,7 +164,9 @@ struct Status {
 impl Status {
     /// Whether `other` shows anything this one does not. Every field counts but `trees`: a work tree only says which
     /// count a pane shows, and a newly learned one draws nothing until its count is read (`trees_change_counts`).
-    fn shows_other_than(&self, other: &Status) -> bool {
+    /// The side tabs' looks count as their rows draw them (`looks_draw_other`), with `agent_programs` giving each
+    /// program its mark.
+    fn shows_other_than(&self, other: &Status, agent_programs: &[AgentTool]) -> bool {
         let Status {
             revision,
             folders,
@@ -189,7 +191,7 @@ impl Status {
             || *agents != other.agents
             || *tools != other.tools
             || *chips != other.chips
-            || *side != other.side
+            || looks_draw_other(side, &other.side, agent_programs)
             || *agent != other.agent
             || *agent_look != other.agent_look
     }
@@ -582,7 +584,10 @@ impl MainWindow {
                         status.tools.keep_files(&this.status.tools);
                     }
                     if status != this.status {
-                        let seen = this.status.shows_other_than(&status)
+                        // The planted fault `tick-raw-look` counts any change of a raw look, the program's name too.
+                        let raw = this.kit.record().faults().is("tick-raw-look") && this.status.side != status.side;
+                        let seen = raw
+                            || this.status.shows_other_than(&status, &this.agent_programs)
                             || this.trees_change_counts(&status.trees)
                             || this.kit.record().faults().redraw_unseen_change();
                         this.status = status;

@@ -307,6 +307,52 @@ impl SideTabs {
     }
 }
 
+/// Whether the column draws `after` other than `before`: a pane looked at or no longer, or a look its row draws
+/// differently. A hidden tab's looks change while nothing on screen does, and a frame for them draws the same rows.
+pub(super) fn looks_draw_other(
+    before: &BTreeMap<String, PaneLook>,
+    after: &BTreeMap<String, PaneLook>,
+    tools: &[AgentTool],
+) -> bool {
+    before.len() != after.len()
+        || before
+            .iter()
+            .zip(after)
+            .any(|((id, look), (other_id, other))| id != other_id || look.draws_other_than(other, tools))
+}
+
+impl PaneLook {
+    /// Whether the row draws `other` differently. Every field counts as it is, except the foreground program: the row
+    /// shows it only through its mark ([`mark_of`]), so a script whose front program flips between itself and `sleep`
+    /// is "working" with the shell mark on every look and draws nothing new.
+    fn draws_other_than(&self, other: &PaneLook, tools: &[AgentTool]) -> bool {
+        let PaneLook {
+            sub,
+            branch,
+            project,
+            project_branch,
+            worktree,
+            program,
+            at_shell,
+            exited,
+            asks,
+            bell,
+            attention,
+        } = self;
+        *sub != other.sub
+            || *branch != other.branch
+            || *project != other.project
+            || *project_branch != other.project_branch
+            || *worktree != other.worktree
+            || mark_of(program.as_deref(), tools) != mark_of(other.program.as_deref(), tools)
+            || *at_shell != other.at_shell
+            || *exited != other.exited
+            || *asks != other.asks
+            || *bell != other.bell
+            || *attention != other.attention
+    }
+}
+
 /// Replaces every control character, and every bidirectional embedding, override or isolate, by U+FFFD: text from a
 /// folder name or a program must not move the cursor, ring the bell or reorder what is drawn around it.
 pub(super) fn escape(text: &str) -> String {
