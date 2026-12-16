@@ -4899,8 +4899,11 @@ impl Writer {
         Ok(())
     }
 
+    /// Writes one line in a single write, so a gate reading the file never meets half of it.
     fn write_line(&mut self, line: &Value) -> io::Result<()> {
-        writeln!(self.out, "{line}")?;
+        let mut text = line.to_string();
+        text.push('\n');
+        self.out.write_all(text.as_bytes())?;
         self.out.flush()
     }
 
@@ -4956,14 +4959,22 @@ impl Writer {
             let line = json!({"record": "surface", "name": name, "index": index, "radius": 0.0, "box": [0, 0, 0, 0]});
             surfaces.push((key.clone(), line));
         }
+        // The frame's changed lines go out in one write: a gate that sees a landmark of this frame also sees the
+        // frame's controls, never the last frame's (the screen lines come last and are the longest).
+        let mut changed = String::new();
         for (key, line) in landmarks.into_iter().chain(surfaces).chain(screens) {
             let text = line.to_string();
             if self.last.get(&key) != Some(&text) {
-                self.write_line(&line)?;
+                changed.push_str(&text);
+                changed.push('\n');
                 self.last.insert(key, text);
             }
         }
-        Ok(())
+        if changed.is_empty() {
+            return Ok(());
+        }
+        self.out.write_all(changed.as_bytes())?;
+        self.out.flush()
     }
 
     /// The screen line: its controls in the frame, the focused control's id, and its popover's place when one is
