@@ -418,6 +418,12 @@ pub enum Faults {
     HiddenPanesFetch,
     GatherAsks,
     HiddenAsks,
+    /// A hidden pane asks for a frame on every new screen, as before hidden output stopped drawing.
+    HiddenOutputRedraws,
+    /// The status tick leaves out its unread check, so a hidden pane's output never marks its side tab.
+    HiddenUnreadLost,
+    /// A shell back at its prompt after a command finished in a tab not shown stays quiet instead of needing you.
+    FinishedNotNeeds,
     /// Read by the API client itself (boltty-api), so attach and connect have them too: a compact row that does not
     /// cover its whole row is taken, and compact rows are asked for whether or not the server's hello offers them.
     SkipRowChecks,
@@ -1275,6 +1281,9 @@ impl Faults {
             "hidden-panes-fetch" => Self::HiddenPanesFetch,
             "gather-asks" => Self::GatherAsks,
             "hidden-asks" => Self::HiddenAsks,
+            "hidden-output-redraws" => Self::HiddenOutputRedraws,
+            "hidden-unread-lost" => Self::HiddenUnreadLost,
+            "finished-not-needs" => Self::FinishedNotNeeds,
             "skip-row-checks" => Self::SkipRowChecks,
             "always-runs" => Self::AlwaysRuns,
             "agent-poll" => Self::AgentPoll,

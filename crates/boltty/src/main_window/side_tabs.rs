@@ -75,6 +75,9 @@ pub(super) struct SideTabs {
     field: FocusHandle,
     /// Each pane's count of output screens when its tab was last the active one.
     seen: HashMap<String, u64>,
+    /// Each pane's newest finished block when its tab was last the active one (or when the window first saw the
+    /// pane): a command that finished after that, in a tab not shown, needs you once its shell is back at the prompt.
+    finished_seen: HashMap<String, Option<String>>,
     /// The tabs drawn with the unread mark, to tell when the next look changes them.
     pub(super) unread_shown: BTreeSet<usize>,
     /// The most row and group landmarks a frame has drawn: the rest are written empty when fewer are drawn.
@@ -172,6 +175,7 @@ impl SideTabs {
             filter_selected: false,
             field,
             seen: HashMap::new(),
+            finished_seen: HashMap::new(),
             unread_shown: BTreeSet::new(),
             most_rows: 0,
             most_groups: 0,
@@ -581,6 +585,8 @@ struct Row {
     mark: String,
     agent: bool,
     state: RowState,
+    /// The tab needs you: its state says so, or a failed or done row's shell is back at its prompt unseen.
+    needs_you: bool,
     unread: bool,
     /// A tab with two or more panes: each pane's id and title, in the tab's order.
     panes: Vec<(String, String)>,
@@ -709,7 +715,7 @@ impl MainWindow {
                 };
                 let needs_you = tabs
                     .iter()
-                    .filter(|&&tab| self.tab_state(tab, cx) == RowState::Waiting)
+                    .filter(|&&tab| self.tab_needs_you(tab, cx))
                     .count();
                 Section {
                     key,
@@ -830,7 +836,53 @@ impl MainWindow {
             }
             _ => look.bell,
         };
-        state_of(look, last.as_ref(), &self.agent_programs, called)
+        let state = state_of(look, last.as_ref(), &self.agent_programs, called);
+        // A quiet shell after an unseen finished command shows as needing you; a failed one keeps its own mark and
+        // still counts ([`Self::tab_needs_you`]).
+        if state == RowState::Quiet && self.finished_unseen(id, cx) {
+            return RowState::Waiting;
+        }
+        state
+    }
+
+    /// Whether a shell is back at its prompt after a command that finished while its tab was not shown, failed or not
+    /// (Y32), until the tab is shown. The planted fault `finished-not-needs` never counts it.
+    fn finished_unseen(&self, id: &str, cx: &App) -> bool {
+        if self.kit.record().faults().is("finished-not-needs") || self.acp_session(id).is_some() {
+            return false;
+        }
+        let Some(look) = self.status.side.get(id) else {
+            return false;
+        };
+        let shown = self
+            .workspace
+            .groups
+            .get(self.workspace.active)
+            .is_some_and(|group| group.layout.contains(id));
+        let finished = self
+            .panes
+            .get(id)
+            .and_then(|pane| pane.0.read(cx).last_finished_id());
+        look.at_shell
+            && !look.exited
+            && !shown
+            && finished.is_some()
+            && self
+                .side
+                .finished_seen
+                .get(id)
+                .is_some_and(|seen| *seen != finished)
+    }
+
+    /// Whether tab `index` needs you: its row shows so, or its focused pane's shell is back at its prompt after an
+    /// unseen finished command whose row keeps the failed or done mark.
+    pub(super) fn tab_needs_you(&self, index: usize, cx: &App) -> bool {
+        self.tab_state(index, cx) == RowState::Waiting
+            || self
+                .workspace
+                .groups
+                .get(index)
+                .is_some_and(|group| self.finished_unseen(&group.focus, cx))
     }
 
     /// The tabs with output the user has not seen: not the active one, and a pane of it has shown new screens since
@@ -864,7 +916,17 @@ impl MainWindow {
             .map(|group| group.layout.leaves())
             .unwrap_or_default();
         for (id, pane) in &self.panes {
-            pane.0.read(cx).set_shown(shown.contains(id));
+            let pane = pane.0.read(cx);
+            pane.set_shown(shown.contains(id));
+            let finished = pane.last_finished_id();
+            if shown.contains(id) {
+                self.side.finished_seen.insert(id.clone(), finished);
+            } else {
+                self.side
+                    .finished_seen
+                    .entry(id.clone())
+                    .or_insert(finished);
+            }
         }
         if let Some(group) = self.workspace.groups.get(self.workspace.active) {
             for id in group.layout.leaves() {
@@ -1117,6 +1179,7 @@ impl MainWindow {
                     mark,
                     agent,
                     state: self.tab_state(index, cx),
+                    needs_you: self.tab_needs_you(index, cx),
                     unread: self.side.unread_shown.contains(&index),
                 }
             })
@@ -1174,7 +1237,7 @@ impl MainWindow {
                                 || if filtering {
                                     matches.contains(&tab)
                                 } else {
-                                    open || (rows[tab].state == RowState::Waiting && !faults.folded_hides_waiting())
+                                    open || (rows[tab].needs_you && !faults.folded_hides_waiting())
                                 }
                         })
                         .collect();
@@ -2598,6 +2661,7 @@ mod tests {
             mark: SHELL_MARK.into(),
             agent: false,
             state: RowState::Quiet,
+            needs_you: false,
             unread: false,
             panes: Vec::new(),
         }

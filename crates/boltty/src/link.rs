@@ -147,6 +147,13 @@ impl Link {
     }
 }
 
+impl Link {
+    /// Whether the pane is on the tab shown now, as the window last said (always true under `hidden-panes-fetch`).
+    pub fn is_shown(&self) -> bool {
+        self.shown.load(Ordering::Acquire)
+    }
+}
+
 impl Drop for Link {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);

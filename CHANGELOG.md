@@ -28,6 +28,12 @@
 
 ### Fixed
 
+- A tab whose command finished while it was not shown now needs you, as a bell does, until the tab is shown; a
+  failed or done row keeps its own mark and counts in the project's needs-you number (docs/projects.md, "Needs
+  you").
+- Busy panes in other tabs no longer make the window draw: a pane that is not shown takes in its new screen without
+  asking for a frame, and draws it at once when its tab is shown. With eight hidden tabs printing, the window drew
+  about two frames a second that changed nothing, each one in the way of a key.
 - The help window no longer draws a frame whenever the main window changes (a command's output, its input, its
   status line): it draws from a copy of what the panel shows, read after each change of the main window, and draws
   again only when that copy changed.

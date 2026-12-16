@@ -323,11 +323,22 @@ impl TerminalPane {
                             if pane.snapshot.is_some() {
                                 pane.outputs += 1;
                             }
+                            let finished_before = pane.last_finished_id();
                             pane.snapshot = Some(snapshot);
                             pane.blocks = blocks;
                             pane.learn_commands();
                             if pane.copy_active() {
                                 pane.copy_refresh();
+                            }
+                            // A pane on a tab that is not shown draws nothing, so its new screen asks for no frame:
+                            // showing the tab draws it, and the side tab's unread mark comes from the window's status
+                            // tick. A command that finished changes the side tab's state, so that screen still asks.
+                            // The planted fault `hidden-output-redraws` asks for a frame on every screen.
+                            if !pane._link.is_shown()
+                                && pane.last_finished_id() == finished_before
+                                && !pane.kit.record().faults().is("hidden-output-redraws")
+                            {
+                                return;
                             }
                         }
                         Update::Line(line, asked) => {
@@ -532,6 +543,16 @@ impl TerminalPane {
     /// Says whether the pane is on the tab shown now, so a hidden pane fetches its screen only now and then.
     pub fn set_shown(&self, shown: bool) {
         self._link.set_shown(shown);
+    }
+
+    /// The server's id of the newest finished block on the screen, if any has finished.
+    pub fn last_finished_id(&self) -> Option<String> {
+        self.blocks["blocks"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|block| block["complete"] == true)
+            .and_then(|block| block["block_id"].as_str().map(str::to_owned))
     }
 
     /// The newest finished block's command and exit code, if any block on the screen has finished.

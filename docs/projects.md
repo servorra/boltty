@@ -44,7 +44,7 @@ The filter field at the head of the side column says **Filter tabs**. It narrows
 
 ## Needs you
 
-A tab needs you when its program is waiting for input. A full-screen program waiting on the alternate screen does not count: that wait is idle. A bell or a notification also marks the tab. The header says `1 needs you` or `2 need you`.
+A tab needs you when its program is waiting for input. A full-screen program waiting on the alternate screen does not count: that wait is idle. A bell or a notification also marks the tab, and so does a shell back at its prompt after a command that finished, with or without an error, while its tab was not shown: that mark holds until the tab is shown, and a failed or done row keeps its own mark beside it. The header says `1 needs you` or `2 need you`.
 
 The mark holds for two looks after the program stops waiting, so a program that reads again after each key does not flicker. It clears at once when the program exits, another program comes to the front, or the shell is back.
 

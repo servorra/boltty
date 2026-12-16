@@ -584,7 +584,11 @@ impl MainWindow {
                         }
                     }
                     // New output in a tab not on screen draws the frame that marks it unread.
-                    if this.unread_tabs(cx) != this.side.unread_shown {
+                    // A hidden pane's output asks for no frame of its own (pane.rs), so this is where its tab's
+                    // unread mark gets drawn. The planted fault `hidden-unread-lost` leaves the check out.
+                    if !this.kit.record().faults().is("hidden-unread-lost")
+                        && this.unread_tabs(cx) != this.side.unread_shown
+                    {
                         cx.notify();
                     }
                     if moved {
