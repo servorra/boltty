@@ -20,8 +20,8 @@ judged by what they do, not by how they are drawn.
 
 Interface fixed by this gate:
   Rows, top to bottom (the mockup): [Open link, Copy link] only over a link; Copy, Paste, Select all;
-  [Copy command, Copy output, Run again] only over a finished command block; Find…, Split right, Split below,
-  Start an agent here…, Agent access; Reset terminal, Reset and clear; Close pane.
+  [Copy command, Copy output, Run again] only over a finished command block; Find…, Compose, Split right,
+  Split below, Start an agent here…, Agent access, Classic mode; Reset terminal, Reset and clear; Close pane.
   Post-AI mode leaves out Start an agent here… and Agent access.
   Keys: the menu opens with no row highlighted. Down highlights the next row, Up the previous one; from no
   highlight, Down goes to the first row and Up to the last. Greyed rows (Copy with no selection) are skipped.
@@ -34,8 +34,8 @@ Expected results, fixed before the work:
   K1 a right-click opens the menu next to the pointer (the first changed pixel is within 40 px right of and below
      it) and keeps the selection: PRIMARY stays "beta" and its highlight is unchanged. From the record: the opener
      is the pointer (a zero-size box within 1 px of it), the menu's top-left is 0 to 40 px right of and below it and
-     the menu does not hold the pointer, and its rows are Copy, Paste, Select all, Find…, Split right, Split below,
-     Start an agent here…, Agent access, Reset terminal, Reset and clear, Close pane. That window's menu casts the
+     the menu does not hold the pointer, and its rows are Copy, Paste, Select all, Find…, Compose, Split right,
+     Split below, Start an agent here…, Agent access, Classic mode, Reset terminal, Reset and clear, Close pane. That window's menu casts the
      rulebook's floating shadow (0 12 32, black at 35 %), which reaches the "beta" row above it, so there the
      highlight's fill must equal the earlier fill darkened by that shadow (scripts/floating/expected_floating.py's
      model, within its 3 grey levels) instead of being unchanged.
@@ -54,16 +54,16 @@ Expected results, fixed before the work:
   K13 over a finished OSC 133 block whose command is "echo menu-block-ok": Copy command (Down x3, Enter; Copy is
       greyed) copies "echo menu-block-ok"; Copy output (Down x4) copies "menu-block-ok" (one trailing newline
       allowed); Run again (Down x5) shows "menu-block-ok" on one more row.
-  K14 after `printf '\033[?1000;1006h'` at the shell, Shift+right-click, Reset terminal (Down x8, Enter) turns
+  K14 after `printf '\033[?1000;1006h'` at the shell, Shift+right-click, Reset terminal (Down x10, Enter) turns
       mouse reporting off: a double-click on "resetword" selects it.
-  K15 Reset and clear (Down x9, Enter) leaves no "resetword" on screen.
-  K16 Split right (Down x4) and Split below (Down x5) each add one pane.
-  K17 Agent access (Down x7) flips the pane's allow_agent from false to true, and again back to false.
+  K15 Reset and clear (Down x11, Enter) leaves no "resetword" on screen.
+  K16 Split right (Down x5) and Split below (Down x6) each add one pane.
+  K17 Agent access (Down x8) flips the pane's allow_agent from false to true, and again back to false.
   K18 Close pane (Up, Enter) removes the pane it was opened on.
   K19 opened at the window's bottom-right corner (rails hidden with Ctrl+Shift+B, bottom-right cell of the bottom
       pane), the menu flips to stay in the window: every changed pixel is left of and above the pointer (+2 px).
       From the record: the menu's box ends at most 2 px right of and below the pointer and starts inside the window.
-  K20 Post-AI window: Down x7, Enter is Reset and clear (the agent rows are gone), so the screen is cleared. From
+  K20 Post-AI window: Down x9, Enter is Reset and clear (the agent rows are gone), so the screen is cleared. From
       the record, its rows are those of K1 without Start an agent here… and Agent access (Copy greyed, no selection).
 """
 import importlib.util, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
@@ -110,8 +110,8 @@ Window.shot = _shot
 
 
 PANE = {}
-ROWS = ['Copy', 'Paste', 'Select all', 'Find…', 'Split right', 'Split below', 'Start an agent here…', 'Agent access',
-        'Reset terminal', 'Reset and clear', 'Close pane']
+ROWS = ['Copy', 'Paste', 'Select all', 'Find…', 'Compose', 'Split right', 'Split below', 'Start an agent here…',
+        'Agent access', 'Classic mode', 'Reset terminal', 'Reset and clear', 'Close pane']
 POST_AI_ROWS = [row for row in ROWS if row not in ('Start an agent here…', 'Agent access')]
 
 
@@ -351,13 +351,13 @@ def reset_story(win, p):
     time.sleep(.5)
     if FAULT != 'reset':
         menu(win, p, col + 2, row, shift=True)
-        choose(win, 8)
+        choose(win, 10)
     set_clip(win, 'none', 'primary')
     p.click(col + 2, row, repeat=2)
     require(primary(win) == 'resetword', f'K14 Reset terminal turns mouse reporting off: PRIMARY {primary(win)!r}')
     p.click(col + 20, row + 3)
     menu(win, p, col + 2, row)
-    choose(win, 9)
+    choose(win, 11)
     until(lambda: not any('resetword' in l for l in screen_rows(win)), 'K15 Reset and clear empties the screen', 5)
 
 
@@ -409,15 +409,15 @@ def layout_story(win, p):
     require(win.o.call(3, 'permission_get', tab_id=tab)['allow_agent'] is False, 'setup: agent access starts off')
     for want in (True, False):
         menu(win, p, 20, 4)
-        choose(win, 7)
+        choose(win, 8)
         got = win.o.call(3, 'permission_get', tab_id=tab)['allow_agent']
         require(got is want, f'K17 Agent access flips to {want}: {got}')
     n = panes(win)
     menu(win, p, 20, 4)
-    choose(win, 4)
+    choose(win, 5)
     until(lambda: panes(win) == n + 1, f'K16 Split right adds a pane ({n} -> {panes(win)})', 6)
     menu(win, p, 3, 2)
-    choose(win, 5)
+    choose(win, 6)
     until(lambda: panes(win) == n + 2, f'K16 Split below adds a pane ({n + 1} -> {panes(win)})', 6)
     menu(win, p, 3, 2)
     choose(win, up=True)
@@ -436,8 +436,8 @@ def post_ai_story():
         if WINDOW_BIN:
             got = labels(open_menu_record(win, 'K20'))
             require(got == POST_AI_ROWS, f'K20 Post-AI menu rows: {got}')
-        choose(win, 7)
-        until(lambda: not any('postai-2marker' in l for l in screen_rows(win)), 'K20 Post-AI: Down x7 is Reset and clear', 5)
+        choose(win, 9)
+        until(lambda: not any('postai-2marker' in l for l in screen_rows(win)), 'K20 Post-AI: Down x9 is Reset and clear', 5)
         win.key('Escape')
     finally:
         win.close()

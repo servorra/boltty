@@ -21,7 +21,8 @@
 
 - The chips under a pane have no border and no fill, only a plate under the pointer, and the Agent access switch sits
   outside them, beside the new Classic switch; a window-wide `command_input` of `classic` now keeps this slim row
-  under each pane.
+  under each pane. In a narrow pane the folder, branch and program chips shorten with "…" first, and the switches
+  keep their words.
 - Builds cleanly with Rust 1.100, which renamed the atomic `fetch_update` to `try_update`: the four calls in the
   session server's image and platform code use the new name.
 

@@ -1,8 +1,9 @@
 //! The facts side of the input's chip row: a closed compose box's draft, the folder, branch and shell chips, then
 //! the change chip, the Agent access and Classic switches with their words, and a notice, all in the room left of the
-//! agent and mode controls. The switches always keep their room. A fact chip is never a stub: when the room is short
-//! the switches' words go first, then the shell chip, then the branch chip is cut at its end and goes, then the folder
-//! chip is cut from its start, so the folder's own name stays, and goes.
+//! agent and mode controls. The switches always keep their room, and their words stay while there is room for them
+//! beside the switches. A fact chip is never a stub: when the room is short the facts give way first, the shell chip
+//! goes, then the branch chip is cut at its end and goes, then the folder chip is cut from its start, so the folder's
+//! own name stays, and goes. Only when even the words do not fit beside the switches do the words go too.
 //!
 //! The room is known only when the row has been laid out, so this side is one canvas that measures its chips, decides
 //! which to draw and places them. Each fact chip is the landmark `input-chip`, index pane place x 4 plus 0 folder,
@@ -98,6 +99,9 @@ pub(super) struct Switches {
     /// The switches keep their room and their words give way; off (the planted fault `pane-switches-overflow`) they
     /// are only placed after the facts, which never give way.
     pub keep_room: bool,
+    /// The planted fault `chip-words-go-first`: the switches' words go as soon as the facts do not all fit whole,
+    /// before any fact gives way.
+    pub words_go_first: bool,
 }
 
 /// The side's element, taking the width its row has left, and never less than its switches need: `lead` before the
@@ -201,9 +205,13 @@ fn arrange(
         .iter()
         .filter_map(|(said, _)| said.as_ref().map(|(_, measured)| measured.width + gap))
         .fold(px(0.0), |sum, width| sum + width);
-    // The switches' words stay while every fact fits whole beside them.
-    let keep_words =
-        !switches.keep_room || row_width(&whole, gap) <= bounds.size.width - taken - said;
+    // The switches' words stay while they fit beside the switches; the facts give way to them.
+    let keep_words = !switches.keep_room
+        || if switches.words_go_first {
+            row_width(&whole, gap) <= bounds.size.width - taken - said
+        } else {
+            said <= bounds.size.width - taken
+        };
     let taken = if keep_words { taken + said } else { taken };
     let room = (bounds.size.width - taken).max(px(0.0));
 

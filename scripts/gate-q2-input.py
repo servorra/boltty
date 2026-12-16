@@ -93,7 +93,10 @@ Expected results, fixed before the work:
      so (31,31,31) +-6, at rest (no hover border). It is 32 px tall (+-2) [Marc's R1 2026-11-14: chips >= 32 px,
      Ptyxis's chips 32, as in A2; was the mockup's 21], its top 9 px (+-3) below
      the input hairline [M 1 px border + 8 px padding], its left edge at x 258 (+-3) [Marc's R1 2026-11-14: tools
-     panel 236 + gap between panes 8 + padding inside the pane 14 = 258]. After `git switch kiwi` the input reads
+     panel 236 + gap between panes 8 + padding inside the pane 14 = 258]. In the gpui-ce window the chips have no
+     border or fill at rest (finding 12 of the 2.4 refinement list), so the folder chip's box is read from the record
+     (landmark input-chip, index 0, kind folder) and its height is the rulebook's chip height h_chip (+-2), with the
+     same top and left edge. After `git switch kiwi` the input reads
      "kiwi" within 3 s; after `cd ~/bravo` (no repository) it reads "bravo" and neither "kiwi" nor "papaya".
   K2 a click on the agent access switch (15 px right of the word "access" [M gap 6 + switch 18 / 2]) makes
      permission_get allow_agent true within 2 s; a second click makes it false.
@@ -192,7 +195,6 @@ if GPUI:
     _input = 1 + 8 + CHIP_H + 8 + _cell_h + _px('pane', 'padding')
     _hair = _inside_bottom - round(_input)
     HAIR_RANGE = (_hair - 3, _hair + 3)
-    CHIP_BORDER = _white(_tokens['themes']['graphite-dark']['input']['alpha'])
     CHIP_LEFT = _tokens['pane']['side_column_width']['px'] + _px('pane', 'margin') + 1 + _px('pane', 'padding')
     _back = (_input - _px('pane', 'padding'), _input)
     CLASSIC_ROWS = tuple(range(int(_back[0] // _cell_h), int(-(-_back[1] // _cell_h)) + 1))
@@ -589,18 +591,15 @@ def filled_chip(im, folder, yc, hair):
     return left, above and above + 1, below and below - 1
 
 
-def outlined_chip(im, folder, yc, hair):
-    """boltty's chip, found by its border with the background inside: its left edge, top and bottom rows."""
-    px = im.load()
-    start = int(folder[1]) - 2
-    left = next((x for x in range(start, 237, -1) if near(px[x, yc], CHIP_BORDER, 6)), None)
-    inside = left is not None and all(near(px[x, yc], BG, 6) for x in range(left + 1, start))
-    require(left and inside and abs(left - CHIP_LEFT) <= 3,
-            f'K1 the folder chip\'s left edge {CHIP_BORDER} at x {CHIP_LEFT}, background inside (observed {left})')
-    x = left + 14  # clear of the 6 px corner
-    top = next((y for y in range(yc, hair, -1) if near(px[x, y], CHIP_BORDER, 6)), None)
-    bot = next((y for y in range(yc, STATUS_TOP) if near(px[x, y], CHIP_BORDER, 6)), None)
-    return left, top, bot
+def recorded_chip(win):
+    """boltty's folder chip, from the record (landmark input-chip, index 0: the first pane's folder chip): its left
+    edge, top and bottom rows. The chips have no border (finding 12 of the 2.4 refinement list), so the box comes
+    from the record, not from the pixels; scripts/classic-pane/gate_classic_pane.py C11 checks how they are drawn."""
+    chip = record_landmark(win, 'input-chip', 0) or {}
+    box = chip.get('box') or [0, 0, 0, 0]
+    require(chip.get('kind') == 'folder' and box[2] > 0 and abs(box[0] - CHIP_LEFT) <= 3,
+            f'K1 the folder chip\'s left edge is at x {CHIP_LEFT} (record: kind {chip.get("kind")!r}, box {box})')
+    return box[0], box[1], box[1] + box[3] - 1
 
 
 def chips_step(win):
@@ -611,7 +610,7 @@ def chips_step(win):
         require(want in text, f'K1 the input reads {want!r} (read {text!r})')
     folder = find_word(words, lambda t: 'alpha' in t)
     yc = int(centre(folder)[1])
-    left, top, bot = (outlined_chip if GPUI else filled_chip)(im, folder, yc, win.hair)
+    left, top, bot = recorded_chip(win) if GPUI else filled_chip(im, folder, yc, win.hair)
     require(top and bot and abs((bot - top + 1) - CHIP_H) <= 2,
             f'K1 the folder chip is {CHIP_H} px tall (edges {top}, {bot})')
     require(abs(top - win.hair - 9) <= 3, f'K1 the chip top is 9 px below the input hairline ({top} vs {win.hair})')

@@ -143,8 +143,9 @@ rows, as VTE does. Ctrl+wheel zooms.
 With `command_input` `editor` (the default) each terminal pane has an input at its bottom, under a
 hairline: chips for the pane's folder, its git branch and the shell, the Agent access and Classic switches (a click
 toggles each), then the line you write, with a Shell | Agent | Ask switch at the right. The chips have no border and
-no fill; the pointer over one that acts lights it. In a narrow pane the switches' words go first, then the shell
-chip, then the branch is cut at its end and goes, then the folder is cut from its start; the switches stay.
+no fill; the pointer over one that acts lights it. In a narrow pane the facts give way first: the shell chip goes,
+then the branch is cut at its end with "…" and goes, then the folder is cut from its start and goes. The switches and
+their words stay; the words go only when not even they fit beside the switches.
 
 ### Classic panes
 

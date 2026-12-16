@@ -69,7 +69,9 @@ Checks (expected values fixed before the build):
                    than 6 in some channel while its top edge matches its inside within 4 (a plate, no border).
   C12 narrow       Three panes side by side in a 1200 px window, each in a folder with a 60-character name in ~/alpha:
                    in each pane both switches lie inside the pane's box and overlap neither each other nor any other
-                   control of the chip row.
+                   control of the chip row. Then two Editor panes side by side in a 1400 px window, each in that
+                   long folder: the switches keep their words and the facts give way first, so the text read
+                   (tesseract) in each pane's pane-chips box holds "access" and "classic".
 
 Planted faults (BOLTTY_CONTROL_FAULT; the run ends with "fault run: failed checks [...]", the check named must be
 among them):
@@ -77,7 +79,8 @@ among them):
   classic-switch-missing C1, classic-line-stays C2, classic-restarts-shell C3, classic-keeps-access C4,
   classic-access-enabled C4, classic-palette-enabled C5, classic-window-wide C6, classic-off-access-on C7,
   classic-palette-row-missing C8, classic-menu-first-pane C8, classic-setting-ignored C9, classic-writes-setting C9,
-  classic-not-restored C10, chips-bordered C11, switch-in-chip C11, pane-switches-overflow C12.
+  classic-not-restored C10, chips-bordered C11, switch-in-chip C11, pane-switches-overflow C12,
+  chip-words-go-first C12.
 
 Prints one PASS or FAIL line per check, then "gate-classic-pane: PASS" (exit 0) or "gate-classic-pane: FAIL ..."
 (exit 1). Takes the window-gate lock unless the caller holds it.
@@ -86,12 +89,14 @@ Prints one PASS or FAIL line per check, then "gate-classic-pane: PASS" (exit 0) 
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from PIL import Image, ImageOps
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
@@ -108,6 +113,8 @@ PALETTE_ACTION = "Pane Classic mode"
 MENU_ITEM = "Classic mode"
 CHIP_HEIGHT = 28
 LONG_FOLDER = "classic-narrow-" + "n" * 45
+WIDE_WINDOW = 1400
+SWITCH_WORDS = ("access", "classic")
 FILES = {"bashrc-extra": PS1}
 
 
@@ -564,6 +571,50 @@ def c12(suite: Suite, expect: Expect) -> None:
                 for other in controls:
                     if other is not control and overlaps(other["box"], control["box"]):
                         expect.that(False, f"{pane}: {control['label']} overlaps {other.get('label')!r}")
+    switch_words(suite, expect)
+
+
+def read_text(win: PaneWindow, image: np.ndarray, box: list[int], name: str) -> str:
+    """The words tesseract reads in `box` of the screenshot: grey, stretched to full contrast, dark text on light,
+    four times the size."""
+    x, y, w, h = box
+    crop = Image.fromarray(image[y : y + h, x : x + w].astype("uint8")).convert("L")
+    crop = ImageOps.autocontrast(crop, cutoff=1)
+    if np.asarray(crop).mean() < 128:
+        crop = ImageOps.invert(crop)
+    crop = crop.resize((crop.width * 4, crop.height * 4), Image.LANCZOS)
+    path = win.work / f"{name}.png"
+    crop.save(path)
+    reply = subprocess.run(["tesseract", str(path), "-", "--psm", "7"], capture_output=True, text=True, timeout=60,
+                           check=False)
+    return reply.stdout.strip().lower()
+
+
+def switch_words(suite: Suite, expect: Expect) -> None:
+    """Two Editor panes side by side in a 1400 px window, in the long folder: each chip row reads both words."""
+    with suite.window(files=FILES) as win:
+        folder = win.home / "alpha" / LONG_FOLDER
+        folder.mkdir(parents=True)
+        (win.home / "start-dir").write_text(str(folder), encoding="utf-8")
+        win.input_to(win.pane_of(0), f"cd ~/alpha/{LONG_FOLDER}\r")
+        time.sleep(1.0)
+        win.pw = WIDE_WINDOW
+        win.x("windowsize", "--sync", win.wid, str(win.pw), str(win.ph))
+        time.sleep(1.0)
+        split(win)
+        win.away()
+        time.sleep(1.5)
+        panes = win.panes()
+        expect.that(len(panes) == 2, f"two panes in the {WIDE_WINDOW} px window: {panes}")
+        image = win.shot("switch-words")
+        for pane in panes:
+            chips = by_pane(win, "pane-chips", pane)
+            if not expect.that(chips is not None and chips["box"][2] > 0, f"{pane}: no pane-chips box"):
+                continue
+            text = read_text(win, image, chips["box"], f"switch-words-{pane}")
+            missing = [word for word in SWITCH_WORDS if word not in text]
+            expect.that(not missing, f"{pane} in a {WIDE_WINDOW} px window: the chip row reads {text!r}, "
+                                     f"without {missing}")
 
 
 CHECKS = [

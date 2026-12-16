@@ -452,6 +452,7 @@ impl MainWindow {
         let switches = Switches {
             pairs: self.pane_switches(id, base, chips, classic, dim, window, cx),
             keep_room: !overflow,
+            words_go_first: faults.is("chip-words-go-first"),
         };
         let notice = shown.and_then(|shown| shown.view.notice.clone());
         row = row.child(facts_side(lead, facts, after, switches, notice));

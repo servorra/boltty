@@ -902,6 +902,8 @@ pub enum Faults {
     ChipsBordered,
     SwitchInChip,
     PaneSwitchesOverflow,
+    /// The chip row's switch words go before the folder, branch and program chips give way.
+    ChipWordsGoFirst,
 }
 
 impl Faults {
@@ -924,6 +926,7 @@ impl Faults {
             "chips-bordered" => Self::ChipsBordered,
             "switch-in-chip" => Self::SwitchInChip,
             "pane-switches-overflow" => Self::PaneSwitchesOverflow,
+            "chip-words-go-first" => Self::ChipWordsGoFirst,
             "signin-without-keyring" => Self::SigninWithoutKeyring,
             "late-status-overwrites" => Self::LateStatusOverwrites,
             "accounts-page-last" => Self::AccountsPageLast,
