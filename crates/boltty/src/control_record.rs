@@ -471,6 +471,8 @@ pub enum Faults {
     WorkspacePoll,
     FollowSleepsWhenAhead,
     SplitTargetStale,
+    /// A key's catch-up reads the workspace on the window's main connection and waits for it, as before its lane.
+    CatchUpWaits,
     LaneEndsOnError,
     StatusPerPane,
     SplitLookFocusOnly,
@@ -1365,6 +1367,7 @@ impl Faults {
             "workspace-poll" => Self::WorkspacePoll,
             "follow-sleeps-when-ahead" => Self::FollowSleepsWhenAhead,
             "split-target-stale" => Self::SplitTargetStale,
+            "catch-up-waits" => Self::CatchUpWaits,
             "lane-ends-on-error" => Self::LaneEndsOnError,
             "status-per-pane" => Self::StatusPerPane,
             "split-look-focus-only" => Self::SplitLookFocusOnly,

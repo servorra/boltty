@@ -111,7 +111,8 @@ behaviour other checks rest on (running-closes, key-unasked) fails those too.
   Q7 enter-closes repeat-closes second-press-ignored early-press-closes
   Q8 keys-pass-through mouse-passes-through      Q9 trusts-prompt-marks
   Q10 closes-when-finished closes-focused-instead question-outlives-pane
-  Q11 stale-view silent-server-closes     Q12 stop-held-by-question      Q13 window-close-asks window-close-kills
+  Q11 stale-view silent-server-closes catch-up-waits
+  Q12 stop-held-by-question      Q13 window-close-asks window-close-kills
   Q14 exit-asks socket-close-asks         Q15 last-pane-kept-running
   Q16 setting-ignored list-ignored answer-remembered                     Q17 label-raw buttons-pushed-out
   D1 draft-ignored empty-draft-asks draft-ignores-setting
@@ -256,6 +257,7 @@ FAULTS = {
     "question-outlives-pane": "Q10",
     "stale-view": "Q11",
     "silent-server-closes": "Q11",
+    "catch-up-waits": "Q11",
     "stop-held-by-question": "Q12",
     "window-close-asks": "Q13",
     "window-close-kills": "Q13",

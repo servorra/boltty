@@ -35,6 +35,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 mod about;
+mod catch_up;
 mod accounts;
 mod agent_blocks;
 mod agent_cards;
@@ -441,6 +442,8 @@ pub struct MainWindow {
     _server_watch: Task<()>,
     /// Waits for the server's workspace to change (a tab switched or opened by another owner) and applies it at once.
     _workspace_follow: Task<()>,
+    /// The lane a key reads the server's workspace on before it acts (catch_up.rs).
+    catch_up_lane: catch_up::CatchUpLane,
     /// Reads the changes of the work trees on screen, one at a time, off the window's thread.
     _changes_poll: Task<()>,
     /// Looks at the settings file for changes made outside the window.
@@ -628,6 +631,8 @@ impl MainWindow {
             }
         });
         let workspace_follow = Self::follow_workspace(window, cx);
+        let catch_up_lane = catch_up::CatchUpLane::default();
+        catch_up_lane.prepare(&setup.client);
         let server_watch = Self::watch_server(window, cx);
         let changes_poll = cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -776,6 +781,7 @@ impl MainWindow {
             server_ask: None,
             _server_watch: server_watch,
             _workspace_follow: workspace_follow,
+            catch_up_lane,
             _settings_poll: settings_poll,
             _motion_clock: crate::motion::watch_clock(window, cx),
             _changes_poll: changes_poll,

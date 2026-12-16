@@ -47,6 +47,11 @@
 
 ### Fixed
 
+- A session server that stopped answering froze the window for 10 s when you closed a pane, and then dropped its
+  connection: Ctrl+Shift+W first asked the server for the window's tabs on the window's own thread. It now asks on
+  a lane of its own and waits at most 200 ms, then goes by the window's own copy, so the close question ("the
+  server did not answer") shows at once. A key right after a pane's `boltty-cli switch` still lands in the tab it
+  switched to.
 - A tab whose command finished while it was not shown now needs you, as a bell does, until the tab is shown; a
   failed or done row keeps its own mark and counts in the project's needs-you number (docs/projects.md, "Needs
   you").

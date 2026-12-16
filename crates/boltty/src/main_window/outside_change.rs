@@ -6,7 +6,7 @@
 use gpui::{App, Context, Window};
 
 use super::{
-    MainWindow, command_palette, completion_list, context_menu, find_bar, history_panel,
+    MainWindow, catch_up, command_palette, completion_list, context_menu, find_bar, history_panel,
     project_switcher,
 };
 
@@ -41,13 +41,23 @@ impl MainWindow {
     /// Before a key acts on a tab or a pane: a change made elsewhere that the window has not taken yet is taken now,
     /// as the follow loop would have taken it, so the key picks its target from the server's workspace and never from
     /// an older copy (a split right after another owner switched tabs splits the tab now shown, and does not switch
-    /// back). Costs one `workspace_get` per such key. The planted fault `split-target-stale` skips it.
+    /// back). Costs one `workspace_get` per such key, on a lane of its own and waited for at most
+    /// [`catch_up::CATCH_UP_WAIT`]: a server that does not answer in time leaves the key to act on the window's copy,
+    /// never to wait on the server. The planted fault `split-target-stale` skips it; `catch-up-waits` reads on the
+    /// window's main connection and waits for the answer, as before the lane.
     pub(super) fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.kit.record().faults().split_target_stale() {
+        let faults = self.kit.record().faults();
+        if faults.split_target_stale() {
             return;
         }
-        let Ok(server) = self.client.workspace_get() else {
-            // The action reads the workspace itself and says what failed.
+        let server = if faults.is("catch-up-waits") {
+            self.client.workspace_get().ok()
+        } else {
+            self.catch_up_lane
+                .read(&self.client, catch_up::CATCH_UP_WAIT)
+        };
+        // Without an answer the action reads the workspace itself and says what failed.
+        let Some(server) = server else {
             return;
         };
         if server.revision == self.workspace.revision {

@@ -273,6 +273,8 @@ impl MainWindow {
     /// Talks to the server through `client` from now on: the window's requests, and the clipboard bridge's.
     pub(super) fn use_client(&mut self, client: Client, cx: &mut Context<Self>) {
         self.client = client;
+        self.catch_up_lane.reset();
+        self.catch_up_lane.prepare(&self.client);
         self.restart_clipboard(cx);
         // The server may be a new one, or one that took over and kept only part of the AI settings: send them again.
         if let Some(config) = self.settings.config() {
