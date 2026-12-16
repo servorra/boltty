@@ -163,6 +163,8 @@ ADDED_DEFAULTS = (
     "ai_retry_max",
     "ai_conversation_days",
     "ai_conversation_mib",
+    # Smooth scrolling (2.4, Settings > General).
+    "smooth_scrolling",
 )
 # 2.0 settings retired since, by name: P1 checks they are gone from `--print-defaults` and does not compare their 2.0
 # values. The conversation keeps every turn since 2.3 (compaction instead of a turn and size limit), so the two limits on

@@ -16,6 +16,12 @@
   it out of its column into a separate window with the same conversation, live both ways, and "Put back" docks it
   again. Ctrl+Shift+H brings the window to the front; closing it loses nothing. The window follows the main window's
   theme, Corner roundness and Animations setting, and remembers its size (docs/ai-features.md).
+- Smooth scrolling (Settings > General, `smooth_scrolling`, on by default): a wheel notch glides Settings, the side
+  tabs and the editor to where it used to jump, in 160 ms on the window's one curve, and Page Up and Page Down glide
+  the editor the same way. The terminal's history scrolls by pixels and settles on the same whole line as before, so
+  selection, links and copy see the same rows. A touchpad scrolls by its own pixels and stays direct; in the
+  terminal it settles on a whole line once it rests. Output arriving at the bottom never glides. With Animations
+  off, or in a window without the focus, every scroll jumps as before (docs/settings.md, "General").
 
 ### Changed
 

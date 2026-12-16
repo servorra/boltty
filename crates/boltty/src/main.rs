@@ -57,6 +57,7 @@ mod popover;
 mod recent;
 mod request_log;
 mod settings;
+mod smooth_scroll;
 mod spelling;
 mod theme_card;
 // The controls and the window chrome use the rest of the table.
@@ -813,6 +814,7 @@ pub(crate) fn finish(
     let colors = theme.colors.clone();
     let gnome_blink = boltty_state::platform::gnome_cursor_blink();
     let live = LiveSettings::from_config(&config);
+    smooth_scroll::configure(config.smooth_scrolling, config.animations);
     Ok(WindowSetup {
         client,
         palette: Palette::from_config(&config, &theme),

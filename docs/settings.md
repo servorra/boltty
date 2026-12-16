@@ -62,6 +62,7 @@ Layout, then Startup.
 | AI features | `post_ai` | An inverted switch: on while `post_ai` is false. "Agents, Ask and the help panel. Off gives a plain terminal with tabs and splits." On is the default, so Reset shows only while they are off, and Reset takes `post_ai` out and keeps `ai_features_asked`. A server started with `--post-ai` shows the switch off and locked: "Restart the server without --post-ai to turn AI features on: run boltty-cli server restart." |
 | New windows open with | `new_window_panes` | One pane (`1`) or Two panes (`2`). "Applies to the next new window. A restored layout keeps its own panes." |
 | Animations | `animations` | Switch. "Motion in the window." |
+| Smooth scrolling | `smooth_scrolling` | Switch. "The wheel glides lists and the terminal's history. Needs Animations on." |
 | Logo at first start | `first_start_logo` | Switch. "Shows Boltty's logo above the prompt in the first tab." |
 | Notify after | `notify_after_seconds` | Field, seconds. "A notice when a command runs this long, in seconds." |
 | Columns | `columns` | Field. "Width of a new window in characters. Applies to new windows." |
@@ -92,6 +93,14 @@ A setting changes at once, when you click; only the drawing eases, and a click d
 is drawn. Nothing that holds text is ever scaled. With Animations off, or while the window does not have the focus,
 every change is drawn in its final place at once and the caret's blink cuts on and off as before. Nothing moves, and
 no frames are drawn, once a motion has ended.
+
+With Smooth scrolling on, a wheel notch over Settings, the side tabs or the editor glides the list in 160 ms to the
+place it used to jump to, and Page Up and Page Down glide the editor. Another notch during a glide carries on from
+where the list is drawn. Over the terminal a notch still moves the history three lines, gliding by pixels and coming
+to rest on a whole line, so a selection, a link or a copy takes the same rows as without smooth scrolling. A
+touchpad moves the view by its own pixels at once; in the terminal the view settles on the nearest whole line when
+the touchpad rests. New output arriving while the view is at the bottom never glides. Smooth scrolling does nothing
+while Animations is off, and a window without the focus does not glide.
 
 ### Accounts & models
 

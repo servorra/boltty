@@ -1050,8 +1050,8 @@ pub enum Request {
     Edit(usize),
     /// A click on the slider of row `index`, at the pointer.
     Slide(usize),
-    /// The wheel over the body, in logical px down.
-    Scroll(f32),
+    /// The wheel over the body, in logical px down, and whether it was a wheel notch (which glides).
+    Scroll(f32, bool),
     /// A click on item `item` of the list of row `row`.
     Choose(usize, usize),
     /// A click on a button of a row of buttons.
@@ -1098,8 +1098,14 @@ pub struct SettingsWindow {
     store: Result<Settings, String>,
     open: bool,
     page: Page,
-    /// How far the body is scrolled, in logical px.
+    /// How far the body is scrolled, in logical px: where it rests once a glide has ended.
     scroll: f32,
+    /// The body's scroll as drawn, in device px, gliding to `scroll` after a wheel notch.
+    glide: crate::smooth_scroll::Glide,
+    /// A wheel notch moved `scroll` since the last frame: the next frame glides to it.
+    wheel_glides: bool,
+    /// The scroll the frame draws, in logical px on whole device px.
+    drawn_scroll: f32,
     /// The body's box and the page's height as last laid out, for the most the body scrolls.
     body: Rc<Cell<Option<Bounds<Pixels>>>>,
     content_height: Rc<Cell<f32>>,
@@ -1170,6 +1176,9 @@ impl SettingsWindow {
             open: false,
             page: Page::General,
             scroll: 0.0,
+            glide: crate::smooth_scroll::Glide::default(),
+            wheel_glides: false,
+            drawn_scroll: 0.0,
             body: Rc::default(),
             content_height: Rc::default(),
             row_boxes: Rc::default(),
@@ -1300,6 +1309,17 @@ impl SettingsWindow {
         if key == "font_ligatures" && self.faults.ligatures_default_on() {
             return Some(&LIGATURES_ON);
         }
+        // The planted `smooth-row-default-off` gives Smooth scrolling a default of off.
+        static SMOOTH_OFF: SettingDefault = SettingDefault {
+            key: "smooth_scrolling",
+            default: DefaultValue::Bool(false),
+            range: boltty_state::config::Range::Free,
+            also: &[],
+            window: false,
+        };
+        if key == "smooth_scrolling" && self.faults.is("smooth-row-default-off") {
+            return Some(&SMOOTH_OFF);
+        }
         default_of(key)
     }
 
@@ -1346,6 +1366,10 @@ impl SettingsWindow {
         }
         // The planted fault `logo-reset-writes-default` writes true instead of taking first_start_logo out.
         if row.key == "first_start_logo" && self.faults.is("logo-reset-writes-default") {
+            return Some(vec![(row.key, Some(json!(true)))]);
+        }
+        // The planted fault `smooth-reset-writes-default` writes true instead of taking smooth_scrolling out.
+        if row.key == "smooth_scrolling" && self.faults.is("smooth-reset-writes-default") {
             return Some(vec![(row.key, Some(json!(true)))]);
         }
         if row.key == "theme" && self.reset_must_write_omarchy() {
@@ -1986,9 +2010,17 @@ impl SettingsWindow {
         }
     }
 
-    /// The wheel over the body: scrolled by `delta` logical px, kept within the page and on whole device px.
-    pub fn scroll_by(&mut self, delta: f32, scale: f32) {
+    /// The wheel over the body: scrolled by `delta` logical px, kept within the page and on whole device px. A wheel
+    /// notch (`notch`) glides there, a touchpad's pixels move it at once. The planted `list-step-differs` makes a
+    /// notch go twice as far.
+    pub fn scroll_by(&mut self, delta: f32, notch: bool, scale: f32) {
+        let delta = if notch && self.faults.is("list-step-differs") {
+            2.0 * delta
+        } else {
+            delta
+        };
         self.scroll = self.clamped(self.scroll + delta, scale);
+        self.wheel_glides = notch;
     }
 
     /// The most the body scrolls, from the last layout.
@@ -2541,12 +2573,25 @@ impl SettingsWindow {
         }
         let scale = window.scale_factor();
         self.scroll = self.clamped(self.scroll, scale);
+        // A wheel notch glides to the new scroll; anything else (a touchpad, a page change, the keyboard bringing a
+        // control into view) moves it at once.
+        let notch = std::mem::take(&mut self.wheel_glides);
+        let glides = notch && crate::smooth_scroll::list_glides(self.faults, window);
+        self.glide.to(self.scroll * scale, glides);
+        let drawn = self.glide.frame(
+            &record,
+            "settings",
+            self.faults,
+            window,
+            serde_json::Map::new(),
+        );
+        self.drawn_scroll = drawn.round() / scale;
         let mut fields = serde_json::Map::new();
         fields.insert("page".into(), json!(self.page.label()));
         fields.insert(
             "scroll".into(),
             json!({
-                "top": (self.scroll * scale).round() as i64,
+                "top": (self.drawn_scroll * scale).round() as i64,
                 "max": (self.max_scroll() * scale).round() as i64,
             }),
         );
@@ -2916,7 +2961,7 @@ impl SettingsWindow {
         *self.card_boxes.borrow_mut() = lengths.map(|length| vec![None; length]);
         let mut column = div()
             .relative()
-            .top(px(-self.scroll))
+            .top(px(-self.drawn_scroll))
             .flex()
             .flex_col()
             .w_full()
@@ -2999,8 +3044,10 @@ impl SettingsWindow {
             .min_h_0()
             .overflow_hidden()
             .on_scroll_wheel(move |event: &ScrollWheelEvent, window, cx| {
-                let delta = event.delta.pixel_delta(px(t::SETTINGS_SCROLL_LINE));
-                wheel(Request::Scroll(-f32::from(delta.y)), window, cx);
+                let delta = crate::smooth_scroll::delta(event);
+                let notch = matches!(delta, gpui::ScrollDelta::Lines(_));
+                let delta = delta.pixel_delta(px(t::SETTINGS_SCROLL_LINE));
+                wheel(Request::Scroll(-f32::from(delta.y), notch), window, cx);
             })
             .child(column)
             .child(

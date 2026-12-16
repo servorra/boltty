@@ -55,6 +55,9 @@ pub struct Config {
     pub keep_shells_on_upgrade: bool,
     pub opacity: f32,
     pub animations: bool,
+    /// A wheel notch or a Page key glides lists and the scrollback to their place instead of jumping; no effect
+    /// while `animations` is off.
+    pub smooth_scrolling: bool,
     /// Boltty's logo above the first prompt in the first tab, once, the first time Boltty runs.
     pub first_start_logo: bool,
     /// The uncommitted changes of a folder's git work tree show as counts on the side tabs and in the input.
@@ -485,6 +488,7 @@ impl Default for Config {
             keep_shells_on_upgrade: true,
             opacity: 0.94,
             animations: true,
+            smooth_scrolling: true,
             first_start_logo: true,
             change_counts: true,
             tools_panel: true,
@@ -945,6 +949,9 @@ impl Config {
                 }
                 "first_start_logo" => {
                     config.first_start_logo = value.as_bool().ok_or("first_start_logo must be boolean")?;
+                }
+                "smooth_scrolling" => {
+                    config.smooth_scrolling = value.as_bool().ok_or("smooth_scrolling must be boolean")?;
                 }
                 "animations" | "rails" => {
                     let enabled = value.as_bool().ok_or_else(|| format!("{key} must be a boolean"))?;
@@ -1413,6 +1420,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("restore_layout", Bool(true), Free),
         setting("post_ai", Bool(false), Free),
         setting("animations", Bool(true), Free),
+        setting("smooth_scrolling", Bool(true), Free),
         setting("first_start_logo", Bool(true), Free),
         setting("notify_after_seconds", Whole(10), Free),
         setting("columns", Whole(80), Free),

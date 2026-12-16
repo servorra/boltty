@@ -395,3 +395,12 @@ joins it when it is loaded, and a per-character fallback never adds a bundled co
   nothing of it.
 - `hover`: key `id:<control id>` of a control with a hover fill (buttons, list rows, tabs); field `fill` (the hover
   fill's share, 0 away from the pointer); 160 ms on the curve as the pointer comes over it.
+- `scroll`: one line per scrolled view, with `offset` (device px the view is scrolled as drawn) and `target` (where
+  it is heading); at rest the two are equal. Keys: `settings` (the Settings body), `side-tabs`, `editor:<slot>`, and
+  `terminal:<pane id>`, whose `offset` counts back from the newest row and which adds `line_px` (one terminal line in
+  device px). A wheel notch or a Page key glides 160 ms on the curve to where the same input jumps without smooth
+  scrolling; a touchpad's pixels and any other move are written final in their own frame. With `smooth_scrolling`
+  or `animations` false every scroll is written final (`animated` false). The terminal rests on a whole line:
+  `offset` is the server's `display_offset` times `line_px`.
+- `BOLTTY_TEST_WHEEL_PIXELS=<px>` (a build with `control-faults` only): each wheel notch over Settings, the editor and
+  the terminal reaches them as a touchpad's scroll of that many logical px.

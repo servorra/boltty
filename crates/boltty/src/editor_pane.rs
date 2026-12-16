@@ -556,6 +556,11 @@ pub struct EditorView {
     /// How many keys and committed texts the pane has taken; the record carries it so a gate can find the first
     /// frame drawn after a key reached the pane.
     keys: u64,
+    /// The code's scroll as drawn, in device px down from the first line: it glides to the top line after a wheel
+    /// notch or a Page key.
+    glide: crate::smooth_scroll::Glide,
+    /// A wheel notch or a Page key moved the top line since the last frame: the next frame glides there.
+    glide_next: bool,
     find: FindBar,
     /// The find widget's two fields' keyboard handles.
     find_focus: FocusHandle,
@@ -612,6 +617,8 @@ impl EditorView {
             drag_anchor: None,
             frames: 0,
             keys: 0,
+            glide: crate::smooth_scroll::Glide::default(),
+            glide_next: false,
             find: FindBar::default(),
             find_focus: cx.focus_handle(),
             replace_focus: cx.focus_handle(),
@@ -1151,6 +1158,13 @@ impl EditorView {
                 {
                     self.skip_folded(matches!(key, "down" | "pagedown"));
                 }
+                // Page Up and Page Down glide to the page they bring (the planted `page-key-jumps` jumps).
+                if taken
+                    && matches!(key, "pageup" | "pagedown")
+                    && !self.faults.is("page-key-jumps")
+                {
+                    self.glide_next = true;
+                }
                 taken
             }
         };
@@ -1325,13 +1339,21 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let layout = self.layout.get();
-        let notches = match event.delta {
+        let delta = crate::smooth_scroll::delta(event);
+        let notch = matches!(delta, ScrollDelta::Lines(_));
+        let notches = match delta {
             ScrollDelta::Lines(delta) => delta.y / GPUI_LINES_PER_NOTCH,
             ScrollDelta::Pixels(delta) => f32::from(delta.y) / layout.line.max(1.0) / WHEEL_LINES,
         };
         // The wheel scrolls whole lines; a touchpad's fraction of a line waits for the rest.
-        let lines = (-notches * WHEEL_LINES).round() as i64;
+        let mut lines = (-notches * WHEEL_LINES).round() as i64;
+        // The planted `list-step-differs` makes a notch go twice as far.
+        if notch && self.faults.is("list-step-differs") {
+            lines *= 2;
+        }
         if lines != 0 {
+            // A wheel notch glides to the new top line; a touchpad's lines are drawn at once.
+            self.glide_next = notch;
             self.scroll_by(lines, cx);
         }
     }
@@ -2158,13 +2180,42 @@ impl EditorView {
                 ..previous
             });
         }
+        // The scroll as drawn: a wheel notch or a Page key glides to the new top line, any other move (the cursor
+        // kept in view, another tab) is drawn at once. Counted in drawn lines, so folded ones take no room.
+        let line_device = (line * scale).round().max(1.0);
+        let target = {
+            let tab = &self.tabs[self.active];
+            tab.folding.visible_index(tab.top) as f32 * line_device
+        };
+        let glides = std::mem::take(&mut self.glide_next)
+            && crate::smooth_scroll::list_glides(faults, window);
+        self.glide.to(target, glides);
+        let scrolled = self.glide.frame(
+            record,
+            &format!("editor:{slot}"),
+            faults,
+            window,
+            serde_json::Map::new(),
+        );
+        let drawn_index = (scrolled / line_device).floor().max(0.0);
+        // What is left over of a part-line: the rows are drawn that much higher, on whole device px.
+        let part = if self.glide.moving() {
+            ((scrolled - drawn_index * line_device).round() / scale).max(0.0)
+        } else {
+            0.0
+        };
         let tab = &mut self.tabs[self.active];
         let doc = tab.editor.document();
         let rope = doc.rope();
         let count = doc.line_count();
+        let drawn_top = if self.glide.moving() {
+            tab.folding.line_at(drawn_index as usize, count)
+        } else {
+            tab.top
+        };
         let top = tab
             .folding
-            .drawn_from(tab.top.min(count.saturating_sub(1)), false, count);
+            .drawn_from(drawn_top.min(count.saturating_sub(1)), false, count);
         // Draw a line more than fits, so a part-line at the bottom is not blank. Before the first layout, as many as
         // the whole window could hold, so the first frame needs no second one.
         let shown_rows = if rows == 0 {
@@ -2544,7 +2595,7 @@ impl EditorView {
                 // in the window less the box's, both rounded as drawn.
                 text_bounds.map_or(0, |bounds| {
                     let top = f32::from(bounds.origin.y);
-                    ((top + t::EDITOR_CODE_TOP + row as f32 * line) * scale).round() as i64
+                    ((top + t::EDITOR_CODE_TOP + row as f32 * line - part) * scale).round() as i64
                         - (top * scale).round() as i64
                 })
             })
@@ -2739,8 +2790,13 @@ impl EditorView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
-            .children(rows_el)
-            .children(caret)
+            .child(
+                div()
+                    .relative()
+                    .top(px(-part))
+                    .children(rows_el)
+                    .children(caret),
+            )
             .child(gutter_mark)
             .child(text_area)
             .child(marks)

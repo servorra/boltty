@@ -181,6 +181,13 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
     }
     rows.extend([
         Row::switch("animations", "Animations", "Motion in the window.", config.animations),
+        // The planted fault `smooth-row-default-off` shows the row off while the file leaves the key out.
+        Row::switch(
+            "smooth_scrolling",
+            "Smooth scrolling",
+            "The wheel glides lists and the terminal's history. Needs Animations on.",
+            config.smooth_scrolling && !context.faults.is("smooth-row-default-off"),
+        ),
         Row::switch(
             "first_start_logo",
             "Logo at first start",

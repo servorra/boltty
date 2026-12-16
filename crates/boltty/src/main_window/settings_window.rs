@@ -269,7 +269,9 @@ impl MainWindow {
                     self.store_settings(&changes, cx);
                 }
             }
-            Request::Scroll(delta) => self.settings.scroll_by(delta, window.scale_factor()),
+            Request::Scroll(delta, notch) => {
+                self.settings.scroll_by(delta, notch, window.scale_factor());
+            }
             Request::Choose(row, item) => {
                 if let Some(changes) = self.settings.choose(row, item) {
                     self.settings.follow_choice(window, cx);
@@ -467,6 +469,7 @@ impl MainWindow {
         if after.animations != before.animations {
             self.kit.set_motion(after.animations);
         }
+        crate::smooth_scroll::configure(after.smooth_scrolling, after.animations);
         // The planted fault `corner-not-live` keeps the corners the window started with.
         if !faults.is("corner-not-live") {
             self.apply_corners(after);

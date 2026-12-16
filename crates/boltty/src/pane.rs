@@ -35,6 +35,7 @@ mod command;
 pub mod compose;
 pub mod copy;
 mod find;
+mod history_scroll;
 pub use compose::{
     ComposeShown, FindShown, Settings as ComposeSettings, SharedCompose, compose_settings,
 };
@@ -112,6 +113,8 @@ pub struct TerminalPane {
     /// The cell last reported for motion with no button held (mode 1003).
     motion_cell: Option<(usize, usize)>,
     wheel_rest: f32,
+    /// The history's scroll and how it moves smoothly (pane/history_scroll.rs).
+    history_scroll: history_scroll::Scrollback,
     /// Text the input method is composing; it is shown nowhere yet and sent only when committed.
     marked: Option<String>,
     /// The pane got the keyboard (it opened, or a click went into it) and no text was typed since; the planted
@@ -276,6 +279,7 @@ impl TerminalPane {
             reporting_button: None,
             motion_cell: None,
             wheel_rest: 0.0,
+            history_scroll: history_scroll::Scrollback::default(),
             marked: None,
             keys_fresh: true,
             blocked: false,
@@ -640,6 +644,7 @@ impl TerminalPane {
     /// does for every key typed into the pane, the command input's included.
     fn return_to_newest(&mut self) {
         self.lift = 0.0;
+        self.history_follow_server();
         let back = self.snapshot.as_ref().map_or(0, |s| s.display_offset);
         if back > 0
             && let Err(error) = self
@@ -821,6 +826,7 @@ impl TerminalPane {
                 -back
             }
         };
+        self.history_follow_server();
         if delta != 0
             && let Err(error) = self.client.scroll(&self.tab, delta)
         {
@@ -837,10 +843,13 @@ impl TerminalPane {
 
     fn pos_at(&self, x: Pixels, y: Pixels) -> (Pos, usize, usize) {
         let m = self.metrics.get();
+        // While the history glides the rows are drawn `shift` lower than their places on the grid.
+        let y = y - self.history_shift_logical();
         let (row, col, right) = m.cell_at(x, y);
         let row = self
             .row_at(f32::from(y) * m.scale - m.origin_y)
             .unwrap_or(row);
+        let row = self.history_row(row);
         (
             Pos {
                 line: self.top_line() + row as i64,
@@ -1128,15 +1137,11 @@ impl TerminalPane {
         }
     }
 
-    fn on_scroll(
-        &mut self,
-        event: &ScrollWheelEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_scroll(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let wheel = crate::smooth_scroll::delta(event);
         // Ctrl+wheel zooms, as in Ptyxis with enable-zoom-scroll-ctrl: one step per event.
         if event.modifiers.control {
-            let lines = match event.delta {
+            let lines = match wheel {
                 ScrollDelta::Lines(delta) => delta.y,
                 ScrollDelta::Pixels(delta) => f32::from(delta.y),
             };
@@ -1146,7 +1151,18 @@ impl TerminalPane {
             return;
         }
         let m = self.metrics.get();
-        self.wheel_rest += wheel_notches(event.delta, m.scale, m.line_height);
+        let smooth = self.history_glides(window);
+        // With smooth scrolling a touchpad moves the history by its own pixels; it settles on a whole line once it
+        // rests. A program that takes the wheel still gets whole notches.
+        if smooth
+            && let ScrollDelta::Pixels(pixels) = wheel
+            && self.history_takes_wheel(event.modifiers, f32::from(pixels.y) > 0.0)
+        {
+            self.touch_history(f32::from(pixels.y) * m.scale);
+            cx.notify();
+            return;
+        }
+        self.wheel_rest += wheel_notches(wheel, m.scale, m.line_height);
         let notches = self.wheel_rest.trunc();
         self.wheel_rest -= notches;
         if notches == 0.0 {
@@ -1177,8 +1193,14 @@ impl TerminalPane {
                 } else {
                     -(WHEEL_LINES as i32)
                 };
-                if let Err(error) = self.client.scroll(&self.tab, delta) {
-                    self.notice = Some(format!("scrolling: {}", error.message));
+                if smooth {
+                    // The next frame glides there, telling the server each whole line it passes.
+                    self.wheel_history(i64::from(delta));
+                } else {
+                    if let Err(error) = self.client.scroll(&self.tab, delta) {
+                        self.notice = Some(format!("scrolling: {}", error.message));
+                    }
+                    self.jumped_history(delta);
                 }
             }
         }
@@ -1224,13 +1246,18 @@ impl Render for TerminalPane {
             }
             _ => Vec::new(),
         };
+        self.history_frame(window);
         let drawn = self.blocks_drawn(window, cx);
+        // While the history glides, the rows and what is drawn with them sit `shift` device px lower.
+        let tops = self.shifted_tops(drawn.tops, drawn.snapshot.as_deref());
+        let underlay = drawn.underlay.map(|layer| self.shifted_layer(layer));
+        let overlay = drawn.overlay.map(|layer| self.shifted_layer(layer));
         // Asked every frame: it also wakes the pane for the next blink, for the cursor and the input's caret alike.
         let blink_on = self.caret_on(cx);
         let mut grid = GridElement {
             pane: cx.entity(),
             snapshot: drawn.snapshot,
-            tops: drawn.tops,
+            tops,
             images: Some(self.image_look()),
             palette: self.palette.clone(),
             text: self.text.clone(),
@@ -1322,11 +1349,17 @@ impl Render for TerminalPane {
             }))
             .relative()
             // Card header bands go under the grid's text (and its images); frames and badges over it.
-            .children(drawn.underlay)
+            .children(underlay)
             .child(grid)
-            .children(drawn.overlay)
-            .children(self.actions_bar(window, cx))
-            .children(self.text_landmark(window))
+            .children(overlay)
+            .children(
+                self.actions_bar(window, cx)
+                    .map(|bar| self.shifted_layer(bar)),
+            )
+            .children(
+                self.text_landmark(window)
+                    .map(|mark| self.shifted_layer(mark)),
+            )
             .children(self.found_landmark())
             .children(copy_overlay)
             .children(self.notice.clone().map(|notice| {

@@ -27,6 +27,13 @@ FLOATING=scripts/floating
 # Scratch folders and the lock go in the system temp folder unless BOLTTY_GATE_TMP names another.
 GATE_TMP=${BOLTTY_GATE_TMP:-${TMPDIR:-/tmp}}
 GATE_LOCK=${BOLTTY_GATE_LOCK:-$GATE_TMP/boltty-gate.lock}
+# The gate lock, taken around each gate run here unless the caller already holds it (BOLTTY_GATE_LOCK_HELD=1, set by
+# bin/gate-slot and gate-final.sh): taking it again would wait for our own caller forever.
+if [[ ${BOLTTY_GATE_LOCK_HELD:-} == 1 ]]; then
+  LOCKED=()
+else
+  LOCKED=(flock "$GATE_LOCK")
+fi
 SCALES=1,1.5
 THEMES=(graphite-dark graphite-light)
 SCREENS=main-window,context-menu,palette,agent-picker,completion-list,find-bar
@@ -138,7 +145,7 @@ if [[ ${1:-} == --popover ]]; then
   # run_real ARGS...: the controls gate on the real window's test popover; sets output and status.
   run_real() {
     status=0
-    output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS flock "$GATE_LOCK" python3 "$CHROME/gate-controls.py" --test-popover --app "$binary" --scales "$SCALES" "$@" 2>&1) || status=$?
+    output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS "${LOCKED[@]}" python3 "$CHROME/gate-controls.py" --test-popover --app "$binary" --scales "$SCALES" "$@" 2>&1) || status=$?
   }
   run_real --screens test-popover,test-popover-corner
   grep -E '^(ok|FAIL):' <<<"$output" || true
@@ -165,7 +172,7 @@ fi
 if [[ ${1:-} == --palette ]]; then
   binary=${BOLTTY_BIN:-target/release/boltty}
   # in_lock CMD...: a window run under the gate lock, with no desktop session reachable.
-  in_lock() { env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS flock "$GATE_LOCK" "$@"; }
+  in_lock() { env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS "${LOCKED[@]}" "$@"; }
   status=0
   output=$(in_lock python3 "$CHROME/gate-controls.py" --floating --app "$binary" --scales "$SCALES" --screens palette 2>&1) || status=$?
   if ((status == 0)) && [[ $output == *"PASS: controls"* ]]; then ok "controls gate passes the palette"; else fail "controls gate on the palette: $(grep '^FAIL' <<<"$output" | head -n 3 | tr '\n' ';')"; fi
@@ -201,12 +208,12 @@ for gate in gate-controls.py gate-design-tokens.py; do
   status=0
   args=(--floating --app "$binary")
   [[ $gate != gate-controls.py ]] || args+=(--screens "$SCREENS")
-  output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS flock "$GATE_LOCK" python3 "$CHROME/$gate" "${args[@]}" 2>&1) || status=$?
+  output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS "${LOCKED[@]}" python3 "$CHROME/$gate" "${args[@]}" 2>&1) || status=$?
   if ((status == 0)); then ok "$gate: $(tail -n 1 <<<"$output")"; else fail "$gate: $(grep '^FAIL' <<<"$output" | head -n 3 | tr '\n' ';')"; fi
 done
 # Check 4, the palette's part: today's q1 T3 and q2 K3 steps on the control record.
 status=0
-output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS flock "$GATE_LOCK" python3 "$FLOATING/palette_steps.py" --app "$binary" 2>&1) || status=$?
+output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS "${LOCKED[@]}" python3 "$FLOATING/palette_steps.py" --app "$binary" 2>&1) || status=$?
 if ((status == 0)); then ok "palette steps: $(tail -n 1 <<<"$output")"; else fail "palette steps: $(grep '^FAIL' <<<"$output" | head -n 3 | tr '\n' ';')"; fi
 # Check 5: speed with two tabs, four panes and the palette open (the old window's numbers are in baseline.json).
 # BOLTTY_GATE_SPEED_PENDING=1 leaves it out when the machine is too busy to measure, as G1's gate does; the gate then

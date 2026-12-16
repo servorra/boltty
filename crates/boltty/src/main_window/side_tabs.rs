@@ -126,6 +126,12 @@ pub(super) struct SideTabs {
     pub(super) laid: Vec<super::side_drag::Laid>,
     /// The list's scrolling, which a drag held at an edge moves.
     pub(super) scroll: gpui::ScrollHandle,
+    /// The list's scroll as drawn, in device px: it glides to where a wheel notch took it.
+    glide: crate::smooth_scroll::Glide,
+    /// The kind of the last wheel event over the list since the last frame: a notch (true) or a touchpad's pixels.
+    wheel: std::rc::Rc<std::cell::Cell<Option<bool>>>,
+    /// The list's scroll after the last frame's layout, in logical px down.
+    scroll_laid: std::rc::Rc<std::cell::Cell<Option<f32>>>,
     /// The projects whose headers the last frame drew, by their control's place (FIRST_HEAD_ID + place).
     pub(super) head_keys: Vec<Option<PathBuf>>,
     /// The row or header that takes the keyboard at the next frame, after a key moved it.
@@ -205,6 +211,9 @@ impl SideTabs {
             most_nodes: 0,
             laid: Vec::new(),
             scroll: gpui::ScrollHandle::new(),
+            glide: crate::smooth_scroll::Glide::default(),
+            wheel: std::rc::Rc::default(),
+            scroll_laid: std::rc::Rc::default(),
             head_keys: Vec::new(),
             refocus: None,
         }
@@ -1693,6 +1702,7 @@ impl MainWindow {
             .p(px(t::FOCUS_RING_WIDTH))
             .overflow_y_scroll()
             .track_scroll(&self.side.scroll);
+        list = self.side_list_glide(list, window);
         // What the list holds, for the drags and keys that move tabs.
         self.side.laid = plan
             .iter()
@@ -2696,6 +2706,71 @@ impl MainWindow {
                 .bg(paint(colour, 1.0))
                 .child(record.landmark_with_fields("tab-dot", index as u32, fields))
                 .into_any_element(),
+        )
+    }
+}
+
+impl MainWindow {
+    /// The list's scroll for this frame. gpui moves the list's offset for each wheel event; a wheel notch's move
+    /// becomes a glide from where the list is drawn to where the notch took it, a touchpad's pixels and every other
+    /// move (a drag held at an edge, a list that got shorter) are drawn at once. The offset the frame draws is put
+    /// back into the list's handle, and the `scroll` line `side-tabs` is written.
+    fn side_list_glide(
+        &mut self,
+        list: gpui::Stateful<gpui::Div>,
+        window: &mut Window,
+    ) -> gpui::Stateful<gpui::Div> {
+        let scale = window.scale_factor();
+        let record = self.kit.record().clone();
+        let faults = record.faults();
+        let handle = self.side.scroll.clone();
+        let max = f32::from(handle.max_offset().y).max(0.0);
+        let now = -f32::from(handle.offset().y);
+        let laid = self.side.scroll_laid.get().unwrap_or(now);
+        let wheel = self.side.wheel.take();
+        let glide = &mut self.side.glide;
+        if glide.target().is_none() {
+            glide.jump(laid * scale);
+        }
+        let moved = now - laid;
+        if moved.abs() > 0.01 {
+            let notch = wheel == Some(true);
+            // The planted `list-step-differs` makes a notch go twice as far.
+            let step = if notch && faults.is("list-step-differs") {
+                2.0 * moved
+            } else {
+                moved
+            };
+            let from = if glide.moving() {
+                glide.target().unwrap_or(laid * scale) / scale
+            } else {
+                laid
+            };
+            let target = ((from + step).clamp(0.0, max) * scale).round();
+            glide.to(
+                target,
+                notch && crate::smooth_scroll::list_glides(faults, window),
+            );
+        } else if glide
+            .target()
+            .is_some_and(|target| target > (max * scale).round() + 0.5)
+        {
+            glide.jump((max * scale).round());
+        }
+        let drawn = glide.frame(&record, "side-tabs", faults, window, Map::new());
+        handle.set_offset(gpui::point(handle.offset().x, px(-(drawn.round() / scale))));
+        let kind = self.side.wheel.clone();
+        let laid_after = self.side.scroll_laid.clone();
+        list.on_scroll_wheel(move |event, _, _| {
+            kind.set(Some(matches!(event.delta, gpui::ScrollDelta::Lines(_))));
+        })
+        .child(
+            gpui::canvas(
+                move |_, _, _| laid_after.set(Some(-f32::from(handle.offset().y))),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size(px(0.0)),
         )
     }
 }

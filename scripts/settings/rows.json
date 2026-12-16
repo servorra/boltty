@@ -97,6 +97,17 @@
   },
   {
    "page": "General",
+   "label": "Smooth scrolling",
+   "description": "The wheel glides lists and the terminal's history. Needs Animations on.",
+   "key": "smooth_scrolling",
+   "control": "switch",
+   "initial": true,
+   "set": false,
+   "expect": false,
+   "options": null
+  },
+  {
+   "page": "General",
    "label": "Notify after",
    "description": "A notice when a command runs this long, in seconds.",
    "key": "notify_after_seconds",
