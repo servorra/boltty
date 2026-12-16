@@ -87,6 +87,11 @@ Checks (each prints "PASS Mn name" or "FAIL Mn name: why"):
                  whole in the pane): after Home and 20 Rights and at the end, the caret stands 20 and 40 drawn steps
                  right of its place at Home within 1 px, the step being the distance between the first and the last
                  bar's centre over 39.
+  M20 rows       the real clock: a file of 80 lines in the editor. The caret's recorded top (its motion line's y, the
+                 place it is drawn) lies within 1 px of its row's drawn top (the editor-text landmark's top plus that
+                 row's entry in row_tops), with the caret at rest 0.6 s after the key: at line 1 (Ctrl+Home), at line 6
+                 (five Downs), and after the text was scrolled down three wheel notches and the scroll ended, on the
+                 row clicked fourth from the top of the view.
 
 Planted faults (a boltty built with the control-faults feature; the run ends with "fault run: failed checks [...]";
 the check named must be among them):
@@ -118,6 +123,7 @@ the check named must be among them):
                                 writes no done line until something else draws
   caret-cell-drift         M19  the caret is placed by the raw cell width (column x advance) while the text cells are
                                 snapped to device px, so it drifts along a line
+  editor-caret-off-row     M20  the editor's caret is drawn lower than its row by the code's top padding
 """
 
 from __future__ import annotations
@@ -989,8 +995,23 @@ def caret_at(cw: ClockedWindow, key: str) -> dict[str, Any]:
 
 def cell_edges(cw: ClockedWindow, expect: Expect, label: str, key: str, tolerance: float,
                append: Callable[[int], None]) -> None:
-    """`append(n)` adds n blocks at the caret; the caret goes Home and End with the keys."""
+    """`append(n)` adds n blocks at the caret; the caret goes Home and End with the keys. Each step makes sure the
+    input holds all the blocks typed so far before it measures: xdotool now and then drops a key while it types a
+    character outside the keymap, so the missing blocks are typed again (at the end, where the caret is)."""
+
+    def holds(total: int) -> None:
+        for _ in range(4):
+            if wait(lambda: cw.input_text().count(BLOCK) == total, 2):
+                return
+            missing = total - cw.input_text().count(BLOCK)
+            if missing <= 0:
+                break
+            append(missing)
+        need(cw.input_text().count(BLOCK) == total,
+             f"{label}: the input holds {cw.input_text().count(BLOCK)} blocks, want {total}")
+
     append(30)
+    holds(30)
     end30 = caret_at(cw, key)
     cw.key("Home")
     home = caret_at(cw, key)
@@ -1000,6 +1021,7 @@ def cell_edges(cw: ClockedWindow, expect: Expect, label: str, key: str, toleranc
     edge30 = run_end(shot, row, left + 2, left + 2000)
     cw.key("End")
     append(30)
+    holds(60)
     end60 = caret_at(cw, key)
     cw.key("Home")
     caret_at(cw, key)
@@ -1080,6 +1102,69 @@ def m19(suite: Suite, expect: Expect) -> None:
         editor_edges(cw, expect, editor)
 
 
+# ---------------------------------------------------------------- M20: the editor caret on its row
+
+
+ROW_TOLERANCE = 1.0
+
+
+def caret_on_row(cw: ClockedWindow, expect: Expect, label: str, key: str) -> None:
+    """The caret at rest: its recorded top against the drawn top of the row its cursor is on."""
+    time.sleep(0.6)
+    caret = latest_motion(cw, "caret", key)
+    text = cw.landmark_lines("editor-text").get(0)
+    if not caret or not shown(text):
+        expect.problems.append(f"{label}: no caret line ({caret}) or no editor text")
+        return
+    assert text is not None
+    cursors = text.get("cursors") or []
+    tops = text.get("row_tops") or []
+    if not cursors:
+        expect.problems.append(f"{label}: the editor text records no cursor")
+        return
+    row = int(cursors[-1][0]) - int(text.get("first") or 0)
+    if not 0 <= row < len(tops):
+        expect.problems.append(f"{label}: the cursor's line {cursors[-1][0]} is not drawn (first {text.get('first')}, "
+                               f"{len(tops)} rows)")
+        return
+    want = text["box"][1] + tops[row]
+    y = number(caret, "y")
+    expect.that(y is not None and abs(y - want) <= ROW_TOLERANCE,
+                f"{label}: caret top {y}, its row (drawn row {row}) starts at {want} (within {ROW_TOLERANCE:g} px)")
+
+
+def m20(suite: Suite, expect: Expect) -> None:
+    text = "".join(f"line {n}\n" for n in range(1, 81))
+    config = {"tools_panel": "on", "tab_groups": "none"}
+    with clocked_window(suite, config, clock=False, files={"HIH/rows.txt": text}) as cw:
+        row = wait(lambda: next((c for c in cw.buttons(group="files") if c.get("label") == "rows.txt"), None), 10)
+        need(row, "rows.txt in the Files tree")
+        cw.click_box(row["box"])
+        need(wait(lambda: shown(cw.landmark_lines("editor-text").get(0)), 8), "rows.txt in the editor")
+        time.sleep(0.5)
+        cw.key("ctrl+Home")
+        key = need(wait(lambda: caret_key(cw, "editor:"), 3), "no caret line for the editor")
+        caret_on_row(cw, expect, "line 1", key)
+        cw.key(*(["Down"] * 5))
+        caret_on_row(cw, expect, "line 6", key)
+        before = need(cw.landmark_lines("editor-text").get(0), "the editor text")
+        box = before["box"]
+        x, y = box[0] + box[2] // 3, box[1] + box[3] // 2
+        cw.wheel(x, y, 3, down=True)
+        time.sleep(1.0)
+        after = cw.landmark_lines("editor-text").get(0) or {}
+        first = int(before.get("first") or 0)
+        expect.that(int(after.get("first") or 0) > first,
+                    f"the wheel did not scroll the editor (first {first}, then {after.get('first')})")
+        tops = after.get("row_tops") or []
+        if len(tops) > 3:
+            middle = after["box"][1] + tops[3] + float(after.get("line_height") or 20) / 2
+            cw.click_box([x - 1, middle - 1, 2, 2])
+            caret_on_row(cw, expect, "after a scroll", key)
+        else:
+            expect.problems.append(f"after a scroll: {len(tops)} rows drawn")
+
+
 CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "M1": ("switch", m1), "M2": ("reverse", m2), "M3": ("segment", m3), "M4": ("ring", m4), "M5": ("mark", m5),
     "M6": ("glide", m6), "M7": ("blink", m7), "M8": ("menus", m8), "M9": ("dialogs", m9), "M10": ("folds", m10),
@@ -1087,6 +1172,7 @@ CHECKS: dict[str, tuple[str, Callable[[Suite, Expect], None]]] = {
     "M15": ("idle", m15), "M16": ("unfocused", m16), "M17": ("closed", m17),
     "M18": ("ends", m18),
     "M19": ("cells", m19),
+    "M20": ("rows", m20),
 }
 
 

@@ -2720,7 +2720,14 @@ impl EditorView {
         // The primary cursor glides to a new place after a click or a jump.
         let caret = primary_place.map(|(row, column)| {
             let x = gutter_width + t::EDITOR_TEXT_INSET + column as f32 * advance;
-            let y = t::EDITOR_CODE_TOP + row as f32 * line;
+            // The caret is placed in the rows' own box, which starts below the code's top padding and moves with
+            // the rows while they glide, so its top is the row's alone. The planted `editor-caret-off-row` adds the
+            // padding again, drawing the caret that much below its row.
+            let y = if self.faults.is("editor-caret-off-row") {
+                t::EDITOR_CODE_TOP + row as f32 * line
+            } else {
+                row as f32 * line
+            };
             let key = format!("editor:{slot}");
             let ((x, y), _) = self.kit.caret(&key, ((x, y), advance), None, window);
             let whole = |value: f32| (value * scale).round() / scale;
