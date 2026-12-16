@@ -44,7 +44,7 @@ Settings > Appearance > **Follow the system** is **On** or **Off**. On writes `t
 
 On Omarchy, while the window follows Omarchy, Follow the system shows Off. Choosing Off keeps Omarchy's mode. Following Omarchy is that row's default there: **Reset to default** shows only while the window does not follow, and the reset leads back to following.
 
-The cards are the theme in miniature. The chosen card has a ring and a check. While the window follows Omarchy, the saved dark and light themes keep a faint check, and only the Omarchy card has the ring. A click on a card saves it. The Dark theme and Light theme rows say that the arrows preview a theme, Enter keeps it, and Escape puts the saved one back. Closing Settings drops an unsaved preview.
+The cards are the theme in miniature. Each name takes one line, so every card of a set is as tall as the others: a name too long for its card ends in "…", and the pointer on the card shows it whole. The chosen card has a ring and a check. While the window follows Omarchy, the saved dark and light themes keep a faint check, and only the Omarchy card has the ring. A click on a card saves it. The Dark theme and Light theme rows say that the arrows preview a theme, Enter keeps it, and Escape puts the saved one back. Closing Settings drops an unsaved preview.
 
 ## Omarchy
 

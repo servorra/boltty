@@ -628,17 +628,23 @@ impl MainWindow {
         }
     }
 
-    /// The status bar's two ends in a remote window: the host first, the link's state last.
-    pub(super) fn host_status(&self) -> Option<(AnyElement, AnyElement)> {
-        let record = self.kit.record();
-        let Some(link) = &self.remote else {
-            record.landmark_absent("host-status", 0);
-            return None;
-        };
+    /// The words of the status bar's two ends in a remote window: the host and the link's state.
+    pub(super) fn host_words(&self) -> Option<(String, &'static str)> {
+        let link = self.remote.as_ref()?;
         let state = if self.link_down() {
             "not connected"
         } else {
             "connected over ssh"
+        };
+        Some((link.host.clone(), state))
+    }
+
+    /// The status bar's two ends in a remote window: the host first, the link's state last.
+    pub(super) fn host_status(&self) -> Option<(AnyElement, AnyElement)> {
+        let record = self.kit.record();
+        let (Some(link), Some((_, state))) = (&self.remote, self.host_words()) else {
+            record.landmark_absent("host-status", 0);
+            return None;
         };
         let fields = json!({"host": link.host, "state": state})
             .as_object()

@@ -85,8 +85,8 @@ Terminal colour schemes (docs/terminal.md, Colour schemes)
 
 Theme cards (the mockup's Rules). T17 to T23 run in a window of their own, once with theme dark (Graphite dark) and
 once with theme light (Graphite light); sizes in px at scale 1.
-  T17 card-size          every card is 87 wide and 69 to 85 high (a 79 x 40 preview, 6, a name of one or two lines of
-                         15, 4 round it); "Catppuccin Macchiato" takes two lines (82 high or more).
+  T17 card-size          every card is 87 wide and 69 high (a 79 x 40 preview, 6, a name of one line of 15, 4 round
+                         it); a name too long for the line, "Catppuccin Macchiato" too, is cut, not wrapped.
   T18 grid               six across, 89 from one card to the next (10 between the 79 px previews); the 12 dark cards
                          are two rows of six, the 7 light ones six and one, each row under the one before by the
                          tallest card's height in it (8 between), none overlapping.
@@ -768,12 +768,16 @@ def differ(a, b):
     return max(abs(p - q) for p, q in zip(a, b))
 
 
+# Every card's height: a 79 x 40 preview, 6, a one-line name of 15, 4 round it.
+CARD_HEIGHT = 69
+
+
 def card_size(win, wrong, theme):
     for group in ("theme-dark", "theme-light"):
         for card in cards(win, group):
             _, _, w, h = card["box"]
             name = card.get("label")
-            if abs(w - CARD_WIDTH) > 1 or not 68 <= h <= 85 or (name == "Catppuccin Macchiato" and h < 82):
+            if abs(w - CARD_WIDTH) > 1 or abs(h - CARD_HEIGHT) > 1:
                 wrong.append(f"{theme} {name}: card {w}x{h}")
             if card.get("tooltip") != name:
                 wrong.append(f"{theme} {name}: tooltip {card.get('tooltip')!r}")

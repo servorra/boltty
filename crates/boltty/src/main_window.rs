@@ -2045,8 +2045,20 @@ impl MainWindow {
                     .child(if tabs == 1 { "tab" } else { "tabs" }),
             )
             .child(word(self.status.uptime.clone()));
+        // Every item's words, left to right, for the `status-line` landmark's `items`.
+        let mut items: Vec<String> = Vec::new();
+        if let Some((host, _)) = self.host_words() {
+            items.push(host);
+        }
+        items.push("Session 1".into());
+        items.push(format!(
+            "{tabs} {}",
+            if tabs == 1 { "tab" } else { "tabs" }
+        ));
+        items.push(self.status.uptime.clone());
         // The focused pane's change count while it shows no input (a full-screen program), as the chip would say it.
         if !self.changes.status_text.is_empty() {
+            items.push(self.changes.status_text.clone());
             left = left.child(
                 div()
                     .relative()
@@ -2076,6 +2088,7 @@ impl MainWindow {
                     .map(|finished| (finished, colors.foreground))
             });
         if let Some((notice, ink)) = shown {
+            items.push(notice.clone());
             // A notice slides up into the line as it fades in.
             let look = self.card_motion("window-notice", true, window);
             let (opacity, offset) = look.map_or((1.0, 0.0), |look| (look.opacity, look.offset));
@@ -2117,22 +2130,41 @@ impl MainWindow {
             // Gone with its words: the next notice slides in afresh.
             crate::motion::forget("card", "window-notice");
         }
-        let mut right = div().flex().flex_none().gap(px(t::SPACE_16)).child(word(
-            if self.status.masking_ready {
-                "masking on"
-            } else {
-                "checking masking"
-            }
-            .into(),
-        ));
-        if !self.post_ai {
+        let masking = if self.status.masking_ready {
+            "masking on"
+        } else {
+            "checking masking"
+        };
+        items.push(masking.into());
+        let mut right = div()
+            .flex()
+            .flex_none()
+            .gap(px(t::SPACE_16))
+            .child(word(masking.into()));
+        // The planted fault `status-agents-two-items`: 2.3.0's separate "N agents" item beside the agent item.
+        if !self.post_ai && self.kit.record().faults().status_agents_two_items() {
             let agents = self.status.agents;
-            right = right.child(word(format!(
+            let text = format!(
                 "{agents} {}",
                 if agents == 1 { "agent" } else { "agents" }
-            )));
+            );
+            items.push(text.clone());
+            right = right.child(word(text));
         }
-        right = right.children(self.status_agents()).children(host_last);
+        if let Some((agents, text)) = self.status_agents(self.status.agents) {
+            items.push(text);
+            right = right.child(agents);
+        }
+        if let Some((_, state)) = self.host_words() {
+            items.push(state.into());
+        }
+        right = right.children(host_last);
+        // An item with no words yet (the uptime before the first status tick) draws nothing.
+        items.retain(|item| !item.is_empty());
+        let fields = json!({ "items": items })
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
         // The landmark measures the whole line, its top line included, so the line is the inner element's border.
         div()
             .relative()
@@ -2152,7 +2184,11 @@ impl MainWindow {
                     .child(left)
                     .child(right),
             )
-            .child(self.kit.record().landmark("status-line", 0))
+            .child(
+                self.kit
+                    .record()
+                    .landmark_with_fields("status-line", 0, fields),
+            )
             .into_any_element()
             .into()
     }

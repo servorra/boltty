@@ -26,7 +26,7 @@ The Boltty icon at the left of the title bar opens a menu with Settings, About B
 
 The tools panel is on by default. With tabs at the top it sits on the left. `Ctrl+Shift+B` hides it or shows it. Settings > General chooses top or side tabs, which edge each panel uses, and grouping by project (on by default). Settings > Appearance > **Tools panel** turns the panel off.
 
-The status line at the bottom shows the session, the server and masking. Settings > Appearance > **Status line** hides it.
+The status line at the bottom shows the session, the server and masking. With AI features on it also has one agent item: how many agents in panes need you and how many work (the counts that are not zero), then how many agent programs have access to the window's socket, for example `Agents: 1 working · 0 with access`. Settings > Appearance > **Status line** hides it.
 
 On Omarchy, if the settings file has not chosen a theme and Omarchy's current theme file is present, the window follows that theme. Otherwise it follows the system's light or dark setting, with Graphite as the window's theme where the file names none. See [Themes](themes.md).
 

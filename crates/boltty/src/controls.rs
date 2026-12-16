@@ -63,6 +63,10 @@ impl Render for Tip {
                     .child(self.text.clone()),
             )
             .child(self.record.surface("tooltip", radius))
+            .child(
+                self.record
+                    .late_landmark("tooltip", 0, self.text.to_string()),
+            )
     }
 }
 
@@ -209,6 +213,10 @@ pub struct Control {
     knob: Option<(f32, String)>,
     /// What this frame's other motions give the control to draw.
     drawn: Drawn,
+    /// A theme card's name as drawn, worked out while the control is built.
+    card_name: Option<SharedString>,
+    /// Further fields the record writes in the control's line.
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// What a frame's motions give a control to draw besides a switch's knob.
@@ -289,6 +297,8 @@ impl Control {
             tab_stop: true,
             knob: None,
             drawn: Drawn::default(),
+            card_name: None,
+            extra: serde_json::Map::new(),
         }
     }
 
@@ -296,6 +306,13 @@ impl Control {
     #[must_use]
     pub fn chevron_turn(mut self, degrees: f32) -> Self {
         self.drawn.turn = Some(degrees);
+        self
+    }
+
+    /// A further field of the control's record line (a text area's `placeholder`).
+    #[must_use]
+    pub fn record_field(mut self, key: &str, value: serde_json::Value) -> Self {
+        self.extra.insert(key.to_owned(), value);
         self
     }
 
@@ -792,6 +809,14 @@ impl Kit {
         }
         let scale = window.scale_factor();
         let cursor = self.cursor_of(&control);
+        let mut control = control;
+        let mut extra = std::mem::take(&mut control.extra);
+        if control.card.is_some() {
+            let (shown, lines) = theme_card::fit_name(window, &control.label, &self.record);
+            extra.insert("name_shown".into(), serde_json::json!(shown.to_string()));
+            extra.insert("name_lines".into(), serde_json::json!(lines));
+            control.card_name = Some(shown);
+        }
         let spec = ControlSpec {
             screen,
             id: control.id,
@@ -824,6 +849,7 @@ impl Kit {
                     .corner(control.own_height(), control.width, scale)
             },
             shrinks: control.shrinks,
+            extra,
         };
         let field_content = Inside {
             content: control.content.take(),
@@ -1385,7 +1411,7 @@ impl Kit {
         }
         body.child(theme_card::draw(
             card,
-            &control.label,
+            control.card_name.as_ref().unwrap_or(&control.label),
             (screen, control.id),
             (state, control.drawn.check),
             scale,

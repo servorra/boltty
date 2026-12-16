@@ -258,9 +258,11 @@ pub const BLOCK_TOOLBAR_BUTTON_WIDTH: f32 = 22.0;
 pub const DIALOG_HEADER_HEIGHT: f32 = 44.0;
 /// Text fields, at the default button height.
 pub const FIELD_HEIGHT: f32 = BUTTON_HEIGHT_DEFAULT;
-/// A text area (a system prompt's box): six lines of its own line height inside `SPACE_8` of padding at top and
-/// bottom. The text wraps and scrolls inside it; the box does not grow.
+/// A text area (a system prompt's box) at its tallest: six lines of its own line height inside `SPACE_8` of padding
+/// at top and bottom. The text wraps and scrolls inside it.
 pub const TEXT_AREA_LINES: f32 = 6.0;
+/// The lines an empty text area shows; it grows a line at a time with its text up to `TEXT_AREA_LINES`.
+pub const TEXT_AREA_MIN_LINES: f32 = 4.0;
 pub const TEXT_AREA_LINE_HEIGHT: f32 = 18.0;
 pub const TEXT_AREA_HEIGHT: f32 = TEXT_AREA_LINES * TEXT_AREA_LINE_HEIGHT + 2.0 * SPACE_8;
 /// A segment of a segmented switcher: the switcher is a tab-high pill and holds its segments inset by
@@ -519,9 +521,10 @@ pub const THEME_RING_WIDTH: f32 = 2.0;
 /// follows Omarchy).
 pub const THEME_NAME_GAP: f32 = SPACE_6;
 pub const THEME_NAME_LINE: f32 = 15.0;
+/// The name's size: a step under the interface's, so most names fit their one line whole.
+pub const THEME_NAME_TEXT: f32 = TEXT_TAB_SWITCH;
 pub const THEME_CHECK_SIZE: f32 = 12.0;
-/// A card's name: all of the card but the check. A gap would leave "Catppuccin" (66 px) no room on a line, and a
-/// word wider than the line cuts the name short.
+/// A card's name: all of the card but the check. A name wider than this is cut with an ellipsis.
 pub const THEME_NAME_WIDTH: f32 = THEME_CARD_WIDTH - 2.0 * THEME_CARD_PADDING - THEME_CHECK_SIZE;
 pub const THEME_SAVED_CHECK_STRENGTH: f32 = 0.55;
 /// A card grid's row: the room between the description and the cards, and under the cards.

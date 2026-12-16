@@ -4,8 +4,8 @@
 
 use boltty_state::themes::{Color, Colors};
 use gpui::{
-    AnyElement, Div, FontWeight, IntoElement, ParentElement, Pixels, SharedString, Styled, div,
-    linear_color_stop, linear_gradient, px, relative, svg,
+    AnyElement, Div, FontWeight, IntoElement, ParentElement, Pixels, SharedString, Styled, Window,
+    div, linear_color_stop, linear_gradient, px, relative, svg,
 };
 
 use crate::{
@@ -52,11 +52,70 @@ pub struct Face {
     pub mark: Mark,
 }
 
-/// The inside of the card `id` of `screen`: the miniature, with the ring when chosen, over the name and the check.
-/// The miniature's edge brightens under the pointer.
+/// A card's name as drawn, and the lines it takes: the whole name when it fits the room beside the check on one
+/// line, else its start and "…". The planted `theme-name-no-ellipsis` keeps the whole name (clipped where the room
+/// ends); `theme-name-wraps` keeps it whole on as many lines as 2.3.0's wrapping gave it.
+pub fn fit_name(
+    window: &Window,
+    name: &SharedString,
+    record: &ControlRecord,
+) -> (SharedString, u32) {
+    let faults = record.faults();
+    let family = interface_font();
+    if faults.theme_name_wraps() {
+        let lines = if name_width(window, &family, t::TEXT_UI, name) > t::THEME_NAME_WIDTH {
+            2
+        } else {
+            1
+        };
+        return (name.clone(), lines);
+    }
+    let room = t::THEME_NAME_WIDTH;
+    if faults.theme_name_no_ellipsis()
+        || name_width(window, &family, t::THEME_NAME_TEXT, name) <= room
+    {
+        return (name.clone(), 1);
+    }
+    let chars: Vec<char> = name.chars().collect();
+    for keep in (1..chars.len()).rev() {
+        let start: String = chars[..keep].iter().collect();
+        let cut = format!("{}\u{2026}", start.trim_end());
+        if name_width(window, &family, t::THEME_NAME_TEXT, &cut) <= room {
+            return (cut.into(), 1);
+        }
+    }
+    ("\u{2026}".into(), 1)
+}
+
+/// The width of `text` in logical pixels, set in `family` at `size` in the name's weight.
+fn name_width(window: &Window, family: &SharedString, size: f32, text: &str) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let mut font = gpui::font(family.clone());
+    font.weight = FontWeight(f32::from(t::WEIGHT_MEDIUM));
+    let runs = [gpui::TextRun {
+        len: text.len(),
+        font,
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+        letter_spacing: None,
+    }];
+    f32::from(
+        window
+            .text_system()
+            .shape_line(SharedString::from(text.to_owned()), px(size), &runs)
+            .width,
+    )
+}
+
+/// The inside of the card `id` of `screen`: the miniature, with the ring when chosen, over the name as drawn
+/// (`shown`, from [`fit_name`]) and the check. The miniature's edge brightens under the pointer.
 pub fn draw(
     face: &Face,
-    name: &SharedString,
+    shown: &SharedString,
     (screen, id): (&'static str, u32),
     (state, check): (State, Option<f32>),
     scale: f32,
@@ -98,22 +157,29 @@ pub fn draw(
         .child(preview(&miniature, edge, scale, record))
         .children(ring);
 
-    // The name has the room the check leaves, as a width of its own: a long name's height is then measured with
-    // it wrapped.
+    // The name has the room the check leaves, on one line: cut to fit with an ellipsis (`fit_name`), so every card
+    // of a set has the same height. The planted `theme-name-wraps` wraps it to two lines in the larger size.
+    let wraps = faults.theme_name_wraps();
     let words = div()
         .relative()
         .flex_none()
         .w(px(t::THEME_NAME_WIDTH))
-        .whitespace_normal()
         .overflow_hidden()
-        .line_clamp(2)
-        .text_ellipsis()
         .font_family(interface_font())
-        .text_size(px(t::TEXT_UI))
         .line_height(px(t::THEME_NAME_LINE))
         .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
-        .text_color(paint(colors.foreground, 1.0))
-        .child(name.clone())
+        .text_color(paint(colors.foreground, 1.0));
+    let words = if wraps {
+        words
+            .whitespace_normal()
+            .line_clamp(2)
+            .text_ellipsis()
+            .text_size(px(t::TEXT_UI))
+    } else {
+        words.whitespace_nowrap().text_size(px(t::THEME_NAME_TEXT))
+    };
+    let words = words
+        .child(shown.clone())
         .child(record.part(screen, id, Part::Label));
     // The check keeps its room on every card, so a name wraps the same whether or not it is chosen. Its strength is
     // the mark's, or as far as its fade has come (`check`).

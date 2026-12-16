@@ -44,6 +44,15 @@
   slide open (projects shut too) while the chevron turns; the AI features card and the status line's notices slide
   up 8 px as they fade in, and the card fades out; the tools panel and the help panel slide in over the panes, which
   are laid out again once, when the slide ends; list rows and tabs fade their hover fill in, as buttons did.
+- The status line has one agent item instead of two that disagreed ("0 agents" beside "Agents: 1 working"): the
+  panes' agents that need you and work, then how many agent programs have access to the socket, as in
+  `Agents: 1 working · 0 with access`. With AI features off there is none.
+- Theme card names take one line in a slightly smaller size, so every card of a set is as tall as the others; a
+  name too long for its card ends in "…" and shows whole under the pointer.
+- Accounts & models: a provider's key field sits under its description at the card's full width, with **Show** and
+  **Save key** at its end; the separate "Store the key" row is gone. A card's header folds with a chevron instead of
+  a **Hide** button. A system prompt box starts four lines high with a placeholder saying what goes there, and
+  grows with its text up to six lines.
 
 ### Fixed
 

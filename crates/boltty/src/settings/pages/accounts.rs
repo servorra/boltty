@@ -761,6 +761,10 @@ pub struct PromptBox {
     pub page_name: Option<&'static str>,
 }
 
+/// What an empty prompt box says goes there.
+const PROMPT_PLACEHOLDER: &str =
+    "Instructions for the model, such as how short its answers should be or which tools you use.";
+
 /// The rows of a prompt box.
 pub fn prompt_rows(prompt: PromptBox) -> Vec<Row> {
     let PromptBox { key, mode_key, label, description, text, mode, group, apply, preview, default, page_name } = prompt;
@@ -781,6 +785,7 @@ pub fn prompt_rows(prompt: PromptBox) -> Vec<Row> {
         .own_reset(changed, default.map_or_else(|| "empty".to_owned(), |_| "Boltty's own text".to_owned()), reset)
         .writes(write_text)
         .record_group(group)
+        .placeholder(PROMPT_PLACEHOLDER)
         .user_data();
     if let Some(name) = page_name {
         area = area.reset_with_page(name, if text.is_empty() { "empty".to_owned() } else { "changed".to_owned() });
@@ -1029,6 +1034,7 @@ fn words(rows: &[Row]) -> String {
             if let crate::settings::RowControl::Buttons(buttons) = &row.control {
                 parts.extend(buttons.iter().map(|(label, _)| label.to_string()));
             }
+            parts.extend(row.field_buttons.iter().map(|(label, _)| label.to_string()));
             parts
         })
         .filter(|part| !part.is_empty())
@@ -1056,14 +1062,7 @@ fn cloud_rows(context: &PageContext<'_>, card: &'static str) -> Vec<Row> {
         if chatgpt_here && !stored && !open && state.1 == "Not set up" {
             buttons.push(("Continue with ChatGPT".into(), Action::ChatGpt));
             buttons.push(("Use a key".into(), Action::UseKey));
-        } else {
-            let label = if open {
-                "Hide"
-            } else if state.1 == "Not set up" {
-                "Set up"
-            } else {
-                "Manage"
-            };
+        } else if let Some(label) = toggle_label(open, state.1 == "Not set up", faults.is("card-hide-button")) {
             buttons.push((label.into(), Action::Toggle(card)));
         }
     }
@@ -1105,8 +1104,30 @@ fn cloud_rows(context: &PageContext<'_>, card: &'static str) -> Vec<Row> {
     let text = format!("{} {}", words(&all), state.1);
     let mut first = header(card, provider.name, provider.sub, state, buttons, open, dead, text);
     first.enabled = dead.is_none();
-    all[0] = first;
+    all[0] = with_fold(first, card, provider.name, open, dead.is_none() && !faults.is("card-hide-button"));
     all
+}
+
+/// The header's button that opens and closes a card: Set up or Manage while it is folded, none while it is open
+/// (the fold chevron closes it). The planted `card-hide-button` brings back the "Hide" an open card had in 2.3.0.
+fn toggle_label(open: bool, not_set_up: bool, hide_button: bool) -> Option<&'static str> {
+    if open {
+        hide_button.then_some("Hide")
+    } else if not_set_up {
+        Some("Set up")
+    } else {
+        Some("Manage")
+    }
+}
+
+/// A card header with its fold chevron at the right end, "Fold <name>" while the card is open and "Unfold <name>"
+/// while it is folded, as the side tabs' headers fold; none on a card that cannot open (`shown` false).
+fn with_fold(header: Row, card: &'static str, name: &str, open: bool, shown: bool) -> Row {
+    if !shown {
+        return header;
+    }
+    let label = if open { format!("Fold {name}") } else { format!("Unfold {name}") };
+    header.chevron(label, open, ButtonAction::Account(Action::Toggle(card)))
 }
 
 /// The card's id as a static string (the cards are the page's fixed ones).
@@ -1348,12 +1369,17 @@ fn key_rows(context: &PageContext<'_>, provider: &Provider, url: &str, key: &Key
         if page.replacing.contains(card) {
             buttons.push(("Cancel".into(), ButtonAction::Account(Action::CancelKey(card))));
         }
-        return vec![
-            field,
-            Row::buttons("Store the key", "The key goes to your system keyring, not to the config file.", buttons)
-                .record_group(group)
-                .user_data(),
-        ];
+        // The planted `key-field-beside-text`: the field beside its words, with its buttons on a row of their own.
+        if context.faults.is("key-field-beside-text") {
+            return vec![
+                field,
+                Row::buttons("Store the key", "The key goes to your system keyring, not to the config file.", buttons)
+                    .record_group(group)
+                    .user_data(),
+            ];
+        }
+        // The field sits under its words, with Show and Save key at its end.
+        return vec![field.field_buttons(buttons)];
     }
     // A model's own key from before this page: shown as such, with Test (Replace stores the provider's key).
     if own {
@@ -1405,14 +1431,10 @@ fn local_rows(context: &PageContext<'_>) -> Vec<Row> {
         None => (Dot::Green, format!("{count} endpoint{}", if count == 1 { "" } else { "s" })),
     };
     let mut buttons = Vec::new();
-    if dead.is_none() {
-        let label = if open {
-            "Hide"
-        } else if count == 0 {
-            "Set up"
-        } else {
-            "Manage"
-        };
+    let hide_button = context.faults.is("card-hide-button");
+    if dead.is_none()
+        && let Some(label) = toggle_label(open, count == 0, hide_button)
+    {
         buttons.push((label.to_owned(), Action::Toggle(LOCAL)));
     }
     let mut body = Vec::new();
@@ -1424,8 +1446,9 @@ fn local_rows(context: &PageContext<'_>) -> Vec<Row> {
     let mut all = vec![head];
     all.extend(body);
     let text = format!("{} {}", words(&all), state.1);
-    all[0] = header(LOCAL, accounts::LOCAL_NAME, accounts::LOCAL_SUB, state, buttons, open, dead, text);
-    all[0].enabled = dead.is_none();
+    let mut first = header(LOCAL, accounts::LOCAL_NAME, accounts::LOCAL_SUB, state, buttons, open, dead, text);
+    first.enabled = dead.is_none();
+    all[0] = with_fold(first, LOCAL, accounts::LOCAL_NAME, open, dead.is_none() && !hide_button);
     all
 }
 

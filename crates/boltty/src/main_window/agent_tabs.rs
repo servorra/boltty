@@ -275,9 +275,23 @@ impl MainWindow {
     }
 
     /// The status line's agent counts, "Agents: N need you · N working" (the parts that are not 0; "1 needs you"
-    /// for one), over every pane of the window; None while no agent needs you or works. The planted fault `status-agents-miscounted`
-    /// counts an agent that needs you as working too.
+    /// for one), over every pane of the window; None while no agent needs you or works. The planted fault
+    /// `status-agents-miscounted` counts an agent that needs you as working too.
     fn status_agents_text(&self) -> Option<String> {
+        let (needs, working) = self.pane_agent_counts();
+        let singular = self.kit.record().faults().status_needs_singular();
+        let parts: Vec<String> = [
+            (needs > 0).then(|| needs_you_words(needs, singular)),
+            (working > 0).then(|| format!("{working} working")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| format!("Agents: {}", parts.join(" \u{b7} ")))
+    }
+
+    /// How many agents in the window's panes need you and how many work.
+    fn pane_agent_counts(&self) -> (usize, usize) {
         let miscounted = self.kit.record().faults().status_agents_miscounted();
         let (mut needs, mut working) = (0, 0);
         for group in &self.workspace.groups {
@@ -294,34 +308,53 @@ impl MainWindow {
                 }
             }
         }
-        let singular = self.kit.record().faults().status_needs_singular();
-        let parts: Vec<String> = [
-            (needs > 0).then(|| needs_you_words(needs, singular)),
-            (working > 0).then(|| format!("{working} working")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        (!parts.is_empty()).then(|| format!("Agents: {}", parts.join(" \u{b7} ")))
+        (needs, working)
     }
 
-    /// The status line's agent counts as drawn, with the `status-agents` landmark; written absent when there are
-    /// none.
-    pub(super) fn status_agents(&self) -> Option<AnyElement> {
+    /// The status line's one agent item and its words: "Agents: ", the counts of the panes' agents that need you and
+    /// work (the parts that are not 0, in the agent colour, measured by the `status-agents` landmark), then always
+    /// "N with access", the agent programs connected to the window's socket. None with AI features off, when the
+    /// `status-agents` landmark is written absent. The planted fault `status-access-miscounted` counts the panes'
+    /// agents as having access too; `status-agents-in-post-ai` draws the item with AI features off.
+    pub(super) fn status_agents(&self, access: usize) -> Option<(AnyElement, String)> {
         let record = self.kit.record();
-        let Some(text) = self.status_agents_text() else {
+        let faults = record.faults();
+        let counts = self.status_agents_text();
+        if self.post_ai && !faults.status_agents_in_post_ai() {
             record.landmark_absent("status-agents", 0);
             return None;
+        }
+        let access = if faults.status_access_miscounted() {
+            let (needs, working) = self.pane_agent_counts();
+            access + needs + working
+        } else {
+            access
         };
-        Some(
-            div()
-                .relative()
+        let with_access = format!("{access} with access");
+        let item = match &counts {
+            Some(counts) => format!("{counts} \u{b7} {with_access}"),
+            None => format!("Agents: {with_access}"),
+        };
+        let element = match counts {
+            Some(counts) => div()
+                .flex()
                 .flex_none()
-                .text_color(paint(self.colors.agent, 1.0))
-                .child(text.clone())
-                .child(record.landmark_with_text("status-agents", 0, text))
-                .into_any_element(),
-        )
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .text_color(paint(self.colors.agent, 1.0))
+                        .child(counts.clone())
+                        .child(record.landmark_with_text("status-agents", 0, counts)),
+                )
+                .child(format!("\u{a0}\u{b7} {with_access}")),
+            None => {
+                record.landmark_absent("status-agents", 0);
+                div().flex_none().child(item.clone())
+            }
+        };
+        Some((element.into_any_element(), item))
     }
 
     /// The Agents tool's part for the focused pane's agent: its name and state ("This pane's agent"), then its edits

@@ -110,9 +110,15 @@ Opening it sends nothing. See [AI features](ai-features.md).
 
 | Card | What it holds |
 | --- | --- |
-| Anthropic, OpenAI, xAI, Google | **Set up** or **Manage**. The key field, masked, with **Show** and **Save key**; once stored, "In the system keyring. Boltty cannot show it again." with **Test**, **Replace** and **Remove** (which asks first and takes the provider's models out). The models a Test listed, each with a switch for Boltty's lists (`ai_models`, at most 32) |
+| Anthropic, OpenAI, xAI, Google | **Set up** or **Manage**. The key field, masked, under its description at the card's full width, with **Show** and **Save key** at its end; once stored, "In the system keyring. Boltty cannot show it again." with **Test**, **Replace** and **Remove** (which asks first and takes the provider's models out). The models a Test listed, each with a switch for Boltty's lists (`ai_models`, at most 32) |
 | OpenAI | Also **Continue with ChatGPT** (asks first, then signs in through the browser), the signed-in account with **Sign out**, and the ChatGPT plan's models |
 | Local endpoints | **Add endpoint**: Server (LM Studio, Ollama, Other), Address, Token (optional). Each endpoint with **Test** and **Remove**, its models with their switches, and a token field when the server asks for one. Kept in `ai_endpoints` |
+
+The chevron at the right end of a card's header folds the card ("Fold Anthropic") and
+unfolds it again ("Unfold Anthropic"), as the side tabs' headers fold. A folded card
+keeps **Set up** or **Manage** in its header. A system prompt box starts four lines high
+with a placeholder that says what goes there, and grows a line at a time with its text
+up to six lines, then scrolls.
 
 Without a system keyring the four provider cards are off. In a window for another
 machine the page is greyed.

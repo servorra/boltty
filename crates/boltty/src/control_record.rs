@@ -533,6 +533,15 @@ pub enum Faults {
     CrashNotFailed,
     StatusAgentsMiscounted,
     StatusNeedsSingular,
+    StatusAgentsTwoItems,
+    StatusAccessMiscounted,
+    StatusAgentsInPostAi,
+    ThemeNameWraps,
+    ThemeNameNoEllipsis,
+    KeyFieldBesideText,
+    PromptNoPlaceholder,
+    PromptBoxFixed,
+    CardHideButton,
     ChangesMiscounted,
     ToolsAgentStateStale,
     AccessSwitchNoop,
@@ -1429,6 +1438,15 @@ impl Faults {
             "crash-not-failed" => Self::CrashNotFailed,
             "status-agents-miscounted" => Self::StatusAgentsMiscounted,
             "status-needs-singular" => Self::StatusNeedsSingular,
+            "status-agents-two-items" => Self::StatusAgentsTwoItems,
+            "status-access-miscounted" => Self::StatusAccessMiscounted,
+            "status-agents-in-post-ai" => Self::StatusAgentsInPostAi,
+            "theme-name-wraps" => Self::ThemeNameWraps,
+            "theme-name-no-ellipsis" => Self::ThemeNameNoEllipsis,
+            "key-field-beside-text" => Self::KeyFieldBesideText,
+            "prompt-no-placeholder" => Self::PromptNoPlaceholder,
+            "prompt-box-fixed" => Self::PromptBoxFixed,
+            "card-hide-button" => Self::CardHideButton,
             "changes-miscounted" => Self::ChangesMiscounted,
             "tools-agent-state-stale" => Self::ToolsAgentStateStale,
             "access-switch-noop" => Self::AccessSwitchNoop,
@@ -3105,6 +3123,51 @@ impl Faults {
         self == Self::StatusNeedsSingular
     }
 
+    /// The status line draws 2.3.0's separate "N agents" item beside the agent item.
+    pub fn status_agents_two_items(self) -> bool {
+        self == Self::StatusAgentsTwoItems
+    }
+
+    /// The status line's "N with access" also counts the agents running in panes.
+    pub fn status_access_miscounted(self) -> bool {
+        self == Self::StatusAccessMiscounted
+    }
+
+    /// The status line's agent item shows with AI features off.
+    pub fn status_agents_in_post_ai(self) -> bool {
+        self == Self::StatusAgentsInPostAi
+    }
+
+    /// A theme card's name wraps to two lines.
+    pub fn theme_name_wraps(self) -> bool {
+        self == Self::ThemeNameWraps
+    }
+
+    /// A theme card's long name is clipped with no ellipsis.
+    pub fn theme_name_no_ellipsis(self) -> bool {
+        self == Self::ThemeNameNoEllipsis
+    }
+
+    /// A provider's key field sits beside its text, with Show and Save key on a row of their own.
+    pub fn key_field_beside_text(self) -> bool {
+        self == Self::KeyFieldBesideText
+    }
+
+    /// An empty system prompt box draws no placeholder.
+    pub fn prompt_no_placeholder(self) -> bool {
+        self == Self::PromptNoPlaceholder
+    }
+
+    /// The system prompt box keeps one fixed height whatever its text.
+    pub fn prompt_box_fixed(self) -> bool {
+        self == Self::PromptBoxFixed
+    }
+
+    /// A provider card's header has a "Hide" button instead of the fold chevron.
+    pub fn card_hide_button(self) -> bool {
+        self == Self::CardHideButton
+    }
+
     /// The Agents tool's Changes rows show one line too few added.
     pub fn changes_miscounted(self) -> bool {
         self == Self::ChangesMiscounted
@@ -4326,6 +4389,9 @@ pub struct ControlSpec {
     pub radius: f32,
     /// The control may be narrower than its content (`Control::shrinks`): its box gives way to a narrow column.
     pub shrinks: bool,
+    /// Further fields of the control's line, each written as it is (a theme card's `name_shown` and `name_lines`,
+    /// a text area's `placeholder`).
+    pub extra: serde_json::Map<String, Value>,
 }
 
 /// A cursor's name in the record: the CSS cursor value gpui's [`CursorStyle`] corresponds to.
@@ -4684,6 +4750,42 @@ impl ControlRecord {
             .into_any_element()
     }
 
+    /// A measuring child that writes into `field` of landmark (`name`, `index`)'s line how many lines of
+    /// `line_height` logical px the element it is placed in takes (a description's). Place it, absolute and full size,
+    /// inside the element.
+    pub fn landmark_lines_field(
+        &self,
+        name: &'static str,
+        index: u32,
+        field: &'static str,
+        line_height: f32,
+    ) -> AnyElement {
+        let Some(writer) = self.0.clone() else {
+            return div().into_any_element();
+        };
+        let overlay = canvas(
+            |_, _, _| (),
+            move |bounds, (), _, _| {
+                let lines = (f32::from(bounds.size.height) / line_height).round() as u32;
+                writer
+                    .borrow_mut()
+                    .frame
+                    .landmark_fields
+                    .entry((name, index))
+                    .or_default()
+                    .insert(field.into(), json!(lines));
+            },
+        )
+        .size_full();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(overlay)
+            .into_any_element()
+    }
+
     /// A measuring child for a rounded surface (a popover, a dialog, a card): place it inside the surface's own
     /// element, one without a border (a bordered element measures the box inside its border). Its line gives the
     /// surface's box and the `radius` it is painted with (logical px, at most half the box's shorter side, as a
@@ -4708,6 +4810,40 @@ impl ControlRecord {
                     if let Err(error) = writer.write_changes() {
                         eprintln!("writing the control record: {error}");
                     }
+                }
+            },
+        )
+        .size_full();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(overlay)
+            .into_any_element()
+    }
+
+    /// A landmark with its words (`text`) for something gpui may paint after the frame's changes were written, such
+    /// as a tooltip: it writes its own line then, and once a frame no longer paints it, it is written absent.
+    pub fn late_landmark(&self, name: &'static str, index: u32, text: String) -> AnyElement {
+        let Some(writer) = self.0.clone() else {
+            return div().into_any_element();
+        };
+        let overlay = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let measured = device_box(logical_of(bounds), window.scale_factor());
+                let mut writer = writer.borrow_mut();
+                writer.frame.landmarks.insert((name, index), measured);
+                writer
+                    .frame
+                    .landmark_texts
+                    .insert((name, index), text.clone());
+                writer.frame.late.insert(format!("landmark {name} {index}"));
+                if writer.frame.flushed
+                    && let Err(error) = writer.write_changes()
+                {
+                    eprintln!("writing the control record: {error}");
                 }
             },
         )
@@ -5154,16 +5290,22 @@ fn opt_box(measured: Option<&DeviceBox>) -> Value {
 }
 
 impl Writer {
-    /// Writes surface `key` ("surface NAME INDEX") gone, with an empty box, unless its last line already says so.
+    /// Writes surface or landmark `key` ("surface NAME INDEX", "landmark NAME INDEX") gone, with an empty box, unless
+    /// its last line already says so.
     fn write_gone(&mut self, key: &str) -> io::Result<()> {
-        let mut words = key.splitn(3, ' ').skip(1);
-        let (Some(name), Some(index)) = (
+        let mut words = key.splitn(3, ' ');
+        let (Some(record), Some(name), Some(index)) = (
+            words.next(),
             words.next(),
             words.next().and_then(|n| n.parse::<u32>().ok()),
         ) else {
             return Ok(());
         };
-        let line = json!({"record": "surface", "name": name, "index": index, "radius": 0.0, "box": [0, 0, 0, 0]});
+        let line = if record == "landmark" {
+            json!({"record": "landmark", "name": name, "index": index, "box": [0, 0, 0, 0]})
+        } else {
+            json!({"record": "surface", "name": name, "index": index, "radius": 0.0, "box": [0, 0, 0, 0]})
+        };
         let text = line.to_string();
         if self.last.get(key) != Some(&text) {
             self.write_line(&line)?;
@@ -5317,6 +5459,9 @@ impl Writer {
                 }
                 if let Some(body) = frame.bodies.get(screen) {
                     line["visible"] = json!(!spec.scrolls || inside(entry.painted, *body));
+                }
+                for (key, value) in &spec.extra {
+                    line[key.as_str()] = value.clone();
                 }
                 line
             })
@@ -5474,6 +5619,7 @@ mod tests {
             saved: None,
             radius: 8.0,
             shrinks: false,
+            extra: serde_json::Map::new(),
         }
     }
 

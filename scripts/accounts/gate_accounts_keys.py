@@ -361,7 +361,8 @@ def ak6(g, app, fault, keep):
                 ak.open_accounts(win)
                 for pid in ak.ORDER[:4]:
                     ak.press(win, pid, "Manage")
-                    ak.press(win, pid, "Hide")
+                    # The header's fold chevron closes the card (it was a "Hide" button before 2.4).
+                    ak.press(win, pid, f"Fold {ak.EM[pid]}")
                 aset_pages = ["Appearance", "AI help", "Accounts & models"]
                 for page in aset_pages:
                     ak.aset.open_ai_page(win, page)

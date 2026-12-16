@@ -58,6 +58,8 @@ pub const RESET_PAGE_ID: u32 = 4;
 const PAGE_GROUP: Group = Group::horizontal("settings-page");
 /// A row's Reset to default takes this place among the row's option ids.
 const RESET_PLACE: u32 = 9;
+/// A row's fold chevron takes this place among the row's option ids.
+const CHEVRON_PLACE: u32 = 8;
 
 /// The record id of the control of row `row` on the page shown (a menu button opens its menu under it).
 pub fn row_control_id(row: usize) -> u32 {
@@ -410,6 +412,14 @@ pub struct Row {
     /// A field that fills its row's width instead of the Settings field width (Accounts & models' fields, which
     /// take a line of their own in a narrow window).
     pub fill: bool,
+    /// What an empty text area says it is for, drawn in the muted colour inside it.
+    pub placeholder: Option<SharedString>,
+    /// Buttons that act on the row's field (a provider key's Show and Save key): the field then sits under the
+    /// row's words at their full width, with these at its end on the same line.
+    pub field_buttons: Vec<(SharedString, ButtonAction)>,
+    /// A fold chevron at the row's right end (a provider card's header): its label, whether what it folds is open
+    /// (the chevron points down) or folded (right), and what pressing it does.
+    pub chevron: Option<(SharedString, bool, ButtonAction)>,
 }
 
 /// The colour of a state's dot.
@@ -516,7 +526,31 @@ impl Row {
             action: None,
             control_label: None,
             fill: false,
+            placeholder: None,
+            field_buttons: Vec::new(),
+            chevron: None,
         }
+    }
+
+    /// What the row's text area says while it is empty.
+    #[must_use]
+    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(text.into());
+        self
+    }
+
+    /// Buttons at the end of the row's field, which then sits under the row's words at their full width.
+    #[must_use]
+    pub fn field_buttons(mut self, buttons: Vec<(SharedString, ButtonAction)>) -> Self {
+        self.field_buttons = buttons;
+        self
+    }
+
+    /// A fold chevron at the row's right end: `label`, whether it is open, and its action.
+    #[must_use]
+    pub fn chevron(mut self, label: impl Into<SharedString>, open: bool, action: ButtonAction) -> Self {
+        self.chevron = Some((label.into(), open, action));
+        self
     }
 
     /// A switch for a true-or-false key that it shows the opposite of: `on` is what the switch shows (true while the
@@ -3163,6 +3197,29 @@ impl SettingsWindow {
         } else {
             description
         };
+        // A field under its words: the row's landmarks carry the words' box (`text_box`) and the lines the
+        // description takes (`description_lines`).
+        let under = !row.field_buttons.is_empty();
+        let description = if under {
+            description.children(row.landmarks.iter().map(|(name, index, _)| {
+                record.landmark_lines_field(
+                    name,
+                    *index,
+                    "description_lines",
+                    t::TEXT_DESCRIPTION * t::INTER_LINE_SPAN,
+                )
+            }))
+        } else {
+            description
+        };
+        let text_boxes: Vec<AnyElement> = if under {
+            row.landmarks
+                .iter()
+                .map(|(name, index, _)| record.landmark_box_field(name, *index, "text_box"))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let words = div()
             .relative()
             .flex()
@@ -3187,7 +3244,8 @@ impl SettingsWindow {
                     )),
             )
             .child(description)
-            .children(dot);
+            .children(dot)
+            .children(text_boxes);
         // A list sits under its words, except Omarchy's single card, which sits beside them. A grid of theme
         // cards sits closer to its words and ends lower than other rows.
         let (stacked, grid) = match &row.control {
@@ -3247,17 +3305,49 @@ impl SettingsWindow {
             .record_group
             .is_some_and(|group| group.starts_with("provider:"));
         let face = div().relative().flex();
-        let face = if wraps { face.flex_wrap() } else { face };
+        let face = if wraps && !under {
+            face.flex_wrap()
+        } else {
+            face
+        };
         let words = if wraps {
             words.min_w(px(t::ACCOUNT_WORDS_MIN_WIDTH))
         } else {
             words
         };
-        let face = if stacked {
+        // A field under its words stretches across the row, as the words do.
+        let face = if under {
+            face.flex_col()
+        } else if stacked {
             face.flex_col().items_start()
         } else {
             face.items_center()
         };
+        // The fold chevron at the row's right end, pointing down while open and right while folded.
+        let chevron = row.chevron.as_ref().map(|(label, open, action)| {
+            let host = Rc::clone(host);
+            let action = *action;
+            let mut button = Control::new(
+                Kind::IconButton,
+                FIRST_OPTION_ID + OPTIONS_PER_ROW * place + CHEVRON_PLACE,
+                label.clone(),
+            )
+            .icon(if *open { Icon::ChevronDown } else { Icon::ChevronRight })
+            .enabled(row.enabled)
+            .scrolls()
+            .on_click(move |window, cx| host(Request::Button(action), window, cx));
+            if let Some(group) = row.record_group {
+                button = button.group(Group::horizontal(group));
+            }
+            kit.build(SCREEN, button, window, cx)
+        });
+        // A provider card's header band, for the record.
+        let header_boxes: Vec<AnyElement> = row
+            .landmarks
+            .iter()
+            .filter(|(name, _, _)| *name == "provider-card")
+            .map(|(name, index, _)| record.landmark_box_field(name, *index, "header"))
+            .collect();
         let (gap, below) = if grid {
             (t::THEME_GRID_GAP, t::THEME_GRID_PADDING_BOTTOM)
         } else {
@@ -3275,6 +3365,7 @@ impl SettingsWindow {
             .children(reset)
             .children(remove)
             .child(self.control(index, row, kit, colors, host, window, cx))
+            .children(chevron)
             .child(record.landmark_with_fields("settings-row", place, fields))
             .children(
                 row.landmarks
@@ -3282,6 +3373,7 @@ impl SettingsWindow {
                     .cloned()
                     .map(|(name, index, fields)| record.landmark_with_fields(name, index, fields)),
             )
+            .children(header_boxes)
             .child({
                 let boxes = Rc::clone(&self.row_boxes);
                 canvas(
@@ -3395,15 +3487,21 @@ impl SettingsWindow {
                 let selected = editing.is_some_and(|edit| edit.select_all);
                 let typing = focus.is_focused(window);
                 let area = row.multiline;
+                // A text area's placeholder, none under the planted `prompt-no-placeholder`.
+                let placeholder = row
+                    .placeholder
+                    .as_ref()
+                    .filter(|_| !self.faults.prompt_no_placeholder())
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
                 let inside = if area.is_some() {
                     area_text(
-                        shown,
+                        (shown, &placeholder),
                         selected,
                         typing,
                         index,
                         &self.areas[index],
                         colors,
-                        window,
                     )
                 } else {
                     field_text(shown, selected, typing, colors, window)
@@ -3426,6 +3524,21 @@ impl SettingsWindow {
                     field
                 } else {
                     field.width(width)
+                };
+                // A text area starts at four lines and grows a line at a time with its text, to six (then it
+                // scrolls); the planted `prompt-box-fixed` keeps it at six.
+                let field = if area.is_some() {
+                    let lines = if self.faults.prompt_box_fixed() {
+                        t::TEXT_AREA_LINES
+                    } else {
+                        (typed.split('\n').count() as f32)
+                            .clamp(t::TEXT_AREA_MIN_LINES, t::TEXT_AREA_LINES)
+                    };
+                    field
+                        .height(lines * t::TEXT_AREA_LINE_HEIGHT + 2.0 * t::SPACE_8)
+                        .record_field("placeholder", json!(placeholder))
+                } else {
+                    field
                 };
                 let mut field = field
                     .focus(focus)
@@ -3468,6 +3581,24 @@ impl SettingsWindow {
                                     group_digits(most)
                                 )),
                         )
+                        .into_any_element();
+                }
+                // A field under its words: across their full width, never narrower than a model field, with the
+                // buttons that act on it at its end on the same line.
+                if !row.field_buttons.is_empty() {
+                    let buttons = self.button_tray(index, row, &row.field_buttons, kit, host, window, cx);
+                    return div()
+                        .flex()
+                        .items_center()
+                        .w_full()
+                        .gap(px(t::SPACE_8))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(t::AI_MODEL_FIELD_WIDTH))
+                                .child(field),
+                        )
+                        .child(buttons)
                         .into_any_element();
                 }
                 if row.swatch.is_none() && row.reset.is_none() {
@@ -3537,51 +3668,7 @@ impl SettingsWindow {
                 list.into_any_element()
             }
             RowControl::Buttons(buttons) => {
-                let mut tray = div().flex().flex_none().items_center().gap(px(t::SPACE_8));
-                // Accounts & models' buttons wrap within the panel's width in a narrow window.
-                if row
-                    .record_group
-                    .is_some_and(|group| group.starts_with("provider:"))
-                {
-                    tray = tray.flex_wrap().max_w_full();
-                }
-                for (place, (text, action)) in buttons.iter().enumerate() {
-                    let host = Rc::clone(host);
-                    let action = *action;
-                    let button_id = FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32 + place as u32;
-                    let enabled = row.enabled;
-                    // Accounts & models' buttons are the small ones of its cards (24 high).
-                    let kind = if matches!(action, ButtonAction::Account(_)) {
-                        Kind::ButtonSmall
-                    } else {
-                        Kind::Button
-                    };
-                    let mut button = Control::new(kind, button_id, text.clone())
-                        .scrolls()
-                        .enabled(enabled)
-                        .on_click(move |window, cx| {
-                            if enabled {
-                                host(Request::Button(action), window, cx);
-                            }
-                        });
-                    let primary = match action {
-                        ButtonAction::Apply => true,
-                        ButtonAction::Account(account) => account.primary(),
-                        _ => false,
-                    };
-                    if primary {
-                        button = button.primary();
-                    }
-                    // Accounts & models' buttons give way in a narrow window rather than leave the panel.
-                    if matches!(action, ButtonAction::Account(_)) {
-                        button = button.shrinks();
-                    }
-                    if let Some(group) = row.record_group {
-                        button = button.group(Group::horizontal(group));
-                    }
-                    tray = tray.child(kit.build(SCREEN, button, window, cx));
-                }
-                tray.into_any_element()
+                self.button_tray(index, row, buttons, kit, host, window, cx)
             }
             RowControl::Menu { text } => {
                 let host = Rc::clone(host);
@@ -3671,6 +3758,62 @@ impl SettingsWindow {
                 .child(keys.clone())
                 .into_any_element(),
         }
+    }
+
+    /// Row `index`'s buttons side by side: a row of buttons, or the buttons at the end of a field.
+    #[allow(clippy::too_many_arguments)]
+    fn button_tray(
+        &self,
+        index: usize,
+        row: &Row,
+        buttons: &[(SharedString, ButtonAction)],
+        kit: &Kit,
+        host: &Host,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let mut tray = div().flex().flex_none().items_center().gap(px(t::SPACE_8));
+        // Accounts & models' buttons wrap within the panel's width in a narrow window.
+        if row.record_group.is_some_and(|group| group.starts_with("provider:")) {
+            tray = tray.flex_wrap().max_w_full();
+        }
+        for (place, (text, action)) in buttons.iter().enumerate() {
+            let host = Rc::clone(host);
+            let action = *action;
+            let button_id = FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32 + place as u32;
+            let enabled = row.enabled;
+            // Accounts & models' buttons are the small ones of its cards (24 high).
+            let kind = if matches!(action, ButtonAction::Account(_)) {
+                Kind::ButtonSmall
+            } else {
+                Kind::Button
+            };
+            let mut button = Control::new(kind, button_id, text.clone())
+                .scrolls()
+                .enabled(enabled)
+                .on_click(move |window, cx| {
+                    if enabled {
+                        host(Request::Button(action), window, cx);
+                    }
+                });
+            let primary = match action {
+                ButtonAction::Apply => true,
+                ButtonAction::Account(account) => account.primary(),
+                _ => false,
+            };
+            if primary {
+                button = button.primary();
+            }
+            // Accounts & models' buttons give way in a narrow window rather than leave the panel.
+            if matches!(action, ButtonAction::Account(_)) {
+                button = button.shrinks();
+            }
+            if let Some(group) = row.record_group {
+                button = button.group(Group::horizontal(group));
+            }
+            tray = tray.child(kit.build(SCREEN, button, window, cx));
+        }
+        tray.into_any_element()
     }
 
     /// A list of theme cards, as many beside each other as the panel holds. The dark and the light set are each one
@@ -3845,26 +3988,35 @@ fn field_text(
 }
 
 /// A text area's inside: its text wrapped, all of it on the selection colour after Ctrl+A, scrolling inside the
-/// box; while it is typed in the text stays scrolled to its end and a bar closes it.
-#[allow(clippy::too_many_arguments)]
+/// box; while it is typed in the text stays scrolled to its end and a bar closes it. While it is empty it shows its
+/// placeholder in the muted colour, after the bar.
 fn area_text(
-    shown: &str,
+    (shown, placeholder): (&str, &str),
     selected: bool,
     typing: bool,
     index: usize,
     scroll: &ScrollHandle,
     colors: &Colors,
-    _window: &Window,
 ) -> AnyElement {
     let text = if typing {
         format!("{shown}\u{258F}")
     } else {
         shown.to_owned()
     };
-    let mut words = div()
-        .w_full()
-        .text_color(paint(colors.foreground, 1.0))
-        .child(text);
+    let mut words = div().w_full().text_color(paint(colors.foreground, 1.0));
+    if shown.is_empty() && !placeholder.is_empty() {
+        words = words
+            .flex()
+            .children(typing.then_some(text))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(placeholder.to_owned()),
+            );
+    } else {
+        words = words.child(text);
+    }
     if selected {
         words = words.bg(paint(colors.accent, 1.0));
     }
