@@ -368,6 +368,10 @@ pub const SIDE_LINE_ROW_HEIGHT: f32 = 28.0;
 pub const PANE_PADDING: f32 = SPACE_12;
 /// The agent strip over a pane that runs an agent tool (agent-view mockup: "Strip 40 high").
 pub const AGENT_STRIP_HEIGHT: f32 = 40.0;
+/// The strip's "Needs you" chip: lower than the strip's 28 high switcher it sits beside, on a plate of the agent
+/// colour at this opacity.
+pub const AGENT_STATE_CHIP_HEIGHT: f32 = 20.0;
+pub const AGENT_STATE_CHIP_FILL: f32 = 0.16;
 /// An ACP agent's tool row in the Blocks view (agent-view mockup: "Tool blocks 30 high, radius 8").
 pub const AGENT_TOOL_ROW_HEIGHT: f32 = 30.0;
 /// An item of the editor's bar (line and column, indentation, the language): the minimum hit box, 24 high in the

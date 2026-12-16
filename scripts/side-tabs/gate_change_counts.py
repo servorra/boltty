@@ -81,7 +81,9 @@ Expected results, fixed before the run (a count shows within 3 s of a change on 
                  "1 file", the file "binary".
   D16 huge       a FIFO is not listed and blocks nothing; a symlink to /dev/zero is U "+1"; a 128 MiB untracked file of
                  2,097,152 lines reads "+2097k" within 15 s; while it is read every key typed into another tab draws
-                 a frame within 0.5 s, and the window's RSS grows less than 64 MiB.
+                 a frame within 0.5 s, the window's own thread (the one that draws) reads less than 32 MiB with
+                 read() in those 6 s (/proc rchar of its main thread; the file is 128 MiB), and the window's RSS
+                 grows less than 64 MiB.
 
   D17 rows       the Changes tool's rows, light and dark, with README.md, src/limits.rs and tests/routes.rs changed:
                  every change-file box is 40 high (the mockup's .cf), no two overlap, and every row keeps its text to
@@ -100,6 +102,9 @@ Prints one "PASS Dn name" or "FAIL Dn name: why" line per check, then PASS (exit
   broken-keeps-old-count D13   raw-file-names D14      run-repo-programs D15   read-on-draw-thread D16
   change-rows-short D17 (the rows keep 28 px, their two lines running into the next)
   tool-tabs-wide D18 (the switcher is wider than the panel allows)
+A known weak plant (measured 2026-12-15 on the workstation; it passes its check while planted):
+  blank-while-reading D8: blanks the tree's count when a read starts but asks for no frame, and a small tree's read
+      ends within the same frame, so the blank is almost never drawn while D8 samples.
 """
 
 import hashlib
@@ -433,16 +438,32 @@ class Counts:
         self.cd(tab, folder)
 
     def focus(self, index):
-        space = self.win.workspace()
-        self.win.owner.call(
-            3,
-            "workspace_set",
-            revision=space["revision"],
-            groups=space["groups"],
-            active=index,
-        )
+        """Shows tab `index` as a person does, with a click on its row in the side tabs. A change of the active tab
+        made from outside (workspace_set) does not move what this window shows, so a key sent after one would reach
+        the tab still on screen."""
+        if self.shown_tab() != index:
+            box = (self.win.rows_by_tab().get(index) or {}).get("box")
+            if not box or box == [0, 0, 0, 0]:
+                raise Fail(f"tab {index} has no row in the side tabs to click")
+            self.win.click_box(box)
+        until(lambda: self.shown_tab() == index, f"the window shows tab {index}", 5)
         until(lambda: self.win.workspace()["active"] == index, f"tab {index} active", 5)
         time.sleep(0.5)
+        # The click left the keyboard in the side tabs; keys meant for the tab go to its pane, so click that.
+        pane = self.win.landmark_box("pane", 0)
+        if pane and pane != [0, 0, 0, 0]:
+            self.win.click_box(pane)
+            time.sleep(0.3)
+
+    def shown_tab(self):
+        """The tab the window shows: the side-tab-row whose box is the checked side-tabs row's."""
+        checked = [c for c in self.win.controls() if c.get("group") == "side-tabs" and c.get("checked")]
+        if len(checked) != 1:
+            return None
+        return next(
+            (tab for tab, line in self.win.rows_by_tab().items() if line.get("box") == checked[0].get("box")),
+            None,
+        )
 
     # the record
 
@@ -1129,6 +1150,14 @@ def d7_d8(s, numbers):
         check("D8", not wrong8, "; ".join(wrong8))
 
 
+def thread_read(pid):
+    """Bytes the process's main thread (the window's drawing thread) has passed through read() and its kin."""
+    for line in Path(f"/proc/{pid}/task/{pid}/io").read_text().splitlines():
+        if line.startswith("rchar:"):
+            return int(line.split()[1])
+    raise Fail(f"no rchar in /proc/{pid}/task/{pid}/io")
+
+
 def rss(pid):
     for raw in Path(f"/proc/{pid}/status").read_text().splitlines():
         if raw.startswith("VmRSS:"):
@@ -1156,6 +1185,7 @@ def d16(s):
     pid = s.win.process.pid
     base = rss(pid)
     peak = base
+    drawn_read = thread_read(pid)
     staging.replace(s.hih / "huge/huge.txt")
     slow = []
     start = time.monotonic()
@@ -1171,6 +1201,10 @@ def d16(s):
         wrong.append(
             f"{len(slow)} keys drew no frame within 0.5 s while the huge file was read"
         )
+    drawn_read = thread_read(pid) - drawn_read
+    print(f"note: D16 the drawing thread read {drawn_read >> 10} KiB in 6 s", file=sys.stderr)
+    if drawn_read >= 32 << 20:
+        wrong.append(f"the window's drawing thread read {drawn_read >> 20} MiB while the huge file was read, want under 32")
     deadline = start + 15
     while time.monotonic() < deadline and s.count(2) != "+2097k":
         peak = max(peak, rss(pid))
@@ -1267,7 +1301,7 @@ def d14(s):
     s.tool("Changes")
     want = sorted(escaped(name) for name in WEIRD_NAMES)
     if not wait(lambda: sorted(f.get("file_name") for f in s.files()) == want, SEEN):
-        wrong.append(f"names {[f.get('name') for f in s.files()]}, want {want}")
+        wrong.append(f"names {[f.get('file_name') for f in s.files()]}, want {want}")
     if s.head().get("total") != "+5":
         wrong.append(f"total {s.head().get('total')!r}, want '+5'")
     raw = [

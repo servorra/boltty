@@ -26,17 +26,18 @@ use boltty_state::{
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 use serde_json::json;
 
 use super::TerminalPane;
-use crate::control_record::RoundedSurface;
+use crate::control_record::{Part, RoundedSurface};
 use crate::{
     agent_link::AgentUpdate,
     control_look::paint,
     controls::{Control, Group, Kind, interface_font},
     grid_element::colour,
+    icons::Icon,
     tokens as t,
 };
 
@@ -791,15 +792,27 @@ impl TerminalPane {
                 }
             });
         }
-        let prompt = self.agent_prompt(takes_keys, window, cx);
+        // While the compose box is open under the pane it is the one input: it sends to the same agent, so the
+        // message field steps aside until it closes. The planted `message-field-with-compose` keeps both.
+        let prompt = if self.compose_open() && !faults.is("message-field-with-compose") {
+            if primary {
+                record.landmark_absent("agent-prompt", 0);
+            }
+            None
+        } else {
+            Some(self.agent_prompt(takes_keys, window, cx))
+        };
         let review = self.review_button(ids, window, cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
+        // The message field holds the pane's focus on the Blocks side; while it steps aside the column holds it, so the
+        // pane's keys (the compose box's typing among them) still have an element to reach.
+        let mut column = div().size_full().flex().flex_col();
+        if prompt.is_none() {
+            column = column.track_focus(&self.focus);
+        }
+        column
             .child(list)
             .children(review)
-            .child(prompt)
+            .children(prompt)
             .into_any_element()
     }
 
@@ -942,8 +955,72 @@ impl TerminalPane {
                     ToolStatus::Completed => "",
                     ToolStatus::Failed => "failed",
                 };
-                let control = Control::new(Kind::AgentRow, ids + FIRST_TOOL_ID + place, label)
-                    .group(TURN_GROUP)
+                let id_of_row = ids + FIRST_TOOL_ID + place;
+                let mut control = Control::new(Kind::AgentRow, id_of_row, label).group(TURN_GROUP);
+                // A quiet row: the kind's icon, the verb muted, the target in the terminal's face, and a hairline
+                // under it instead of a box. The planted `tool-rows-boxed` keeps the bordered box with its plain label.
+                let boxed = self.record.faults().is("tool-rows-boxed");
+                if !boxed {
+                    let (icon, icon_name) = tool_icon(*tool);
+                    let family = self.text.family.clone();
+                    let mut fields = serde_json::Map::new();
+                    fields.insert("tool_kind".into(), json!(tool_kind_name(*tool)));
+                    fields.insert("icon_name".into(), json!(icon_name));
+                    fields.insert("verb".into(), json!(tool_verb(*tool)));
+                    fields.insert("target".into(), json!(title));
+                    fields.insert("target_family".into(), json!(family.to_string()));
+                    let line = t::AGENT_TOOL_ROW_HEIGHT;
+                    let content = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(t::SPACE_6))
+                        .min_w_0()
+                        .h(px(line))
+                        .line_height(px(line))
+                        .whitespace_nowrap()
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .size(px(t::ICON_SIZE_BAR))
+                                .child(
+                                    svg()
+                                        .data(icon.svg())
+                                        .size(px(t::ICON_SIZE_BAR))
+                                        .text_color(muted),
+                                )
+                                .child(self.record.part(SCREEN, id_of_row, Part::Icon)),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .text_color(muted)
+                                .child(tool_verb(*tool))
+                                .child(self.record.part(
+                                    SCREEN,
+                                    id_of_row,
+                                    Part::Named("verb_box"),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .font_family(family)
+                                .text_color(paint(colors.foreground, 1.0))
+                                .child(title.clone())
+                                .child(self.record.part(
+                                    SCREEN,
+                                    id_of_row,
+                                    Part::Named("target_box"),
+                                )),
+                        );
+                    control = control.content(content).fields(fields);
+                }
+                let control = control
                     .checked(*open)
                     .trailing(
                         div()
@@ -960,10 +1037,13 @@ impl TerminalPane {
                             }
                         });
                     });
-                let mut holder = div()
-                    .flex()
-                    .flex_col()
+                let mut built = div()
+                    .relative()
                     .child(self.kit.build(SCREEN, control, window, cx));
+                if !boxed {
+                    built = built.child(rule(hair, colors.border));
+                }
+                let mut holder = div().flex().flex_col().child(built);
                 let output = if *open && !output.is_empty() {
                     self.tool_output(row, id, row_index, place, window)
                 } else {
@@ -1388,6 +1468,8 @@ impl TerminalPane {
         let mut fields = serde_json::Map::new();
         fields.insert("text".into(), json!(text));
         fields.insert("takes_keys".into(), json!(takes_keys));
+        // The field is the prompt's only frame: the box around it keeps its place and size but draws nothing. The
+        // planted `message-field-double-ring` draws the box's own plate and ring around the field again.
         let mut boxed = div()
             .relative()
             .flex_none()
@@ -1395,11 +1477,9 @@ impl TerminalPane {
             .mb(px(t::AGENT_PROMPT_INSET))
             .p(px(t::SPACE_4))
             .rounded_surface(&self.record, "agent-prompt", t::RADIUS_LARGE)
-            .bg(paint(colors.card, 1.0))
-            .child(self.kit.build(SCREEN, field, window, cx))
-            // The edge is drawn over the box, so the box (and its landmark) keeps its full size and radius: a border
-            // of the box itself would shrink the measured box by its width.
-            .child(
+            .child(self.kit.build(SCREEN, field, window, cx));
+        if self.record.faults().is("message-field-double-ring") {
+            boxed = boxed.bg(paint(colors.card, 1.0)).child(
                 div()
                     .absolute()
                     .inset_0()
@@ -1407,6 +1487,7 @@ impl TerminalPane {
                     .border(px(t::hairline(window.scale_factor())))
                     .border_color(paint(colors.input, 1.0)),
             );
+        }
         if self.primary {
             boxed = boxed.child(self.record.landmark_with_fields("agent-prompt", 0, fields));
         }
@@ -1640,6 +1721,36 @@ fn tool_verb(tool: ToolKind) -> &'static str {
         ToolKind::Think => "Thought",
         ToolKind::Fetch => "Fetched",
         ToolKind::Other => "Used",
+    }
+}
+
+/// The tool's kind as the Agent Client Protocol names it.
+fn tool_kind_name(tool: ToolKind) -> &'static str {
+    match tool {
+        ToolKind::Read => "read",
+        ToolKind::Edit => "edit",
+        ToolKind::Delete => "delete",
+        ToolKind::Move => "move",
+        ToolKind::Search => "search",
+        ToolKind::Execute => "execute",
+        ToolKind::Think => "think",
+        ToolKind::Fetch => "fetch",
+        ToolKind::Other => "other",
+    }
+}
+
+/// The icon a tool row draws for the tool's kind, and its Lucide name for the record; each kind has its own.
+fn tool_icon(tool: ToolKind) -> (Icon, &'static str) {
+    match tool {
+        ToolKind::Read => (Icon::File, "file"),
+        ToolKind::Edit => (Icon::Edit, "square-pen"),
+        ToolKind::Delete => (Icon::Eraser, "eraser"),
+        ToolKind::Move => (Icon::ExternalLink, "external-link"),
+        ToolKind::Search => (Icon::Search, "search"),
+        ToolKind::Execute => (Icon::Terminal, "square-terminal"),
+        ToolKind::Think => (Icon::Message, "message-square"),
+        ToolKind::Fetch => (Icon::Link, "link"),
+        ToolKind::Other => (Icon::More, "ellipsis"),
     }
 }
 

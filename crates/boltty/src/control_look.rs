@@ -318,9 +318,6 @@ pub fn border(kind: Kind, state: State, checked: Option<bool>, colors: &Colors) 
         Some(colors.ring)
     } else if kind == Kind::Tab && checked == Some(true) {
         Some(with_alpha(colors.foreground, t::ACTIVE_TAB_RING))
-    } else if kind == Kind::AgentRow {
-        // An agent's tool row keeps its edge in every state, in the border role.
-        Some(colors.border)
     } else if matches!(
         kind.look(),
         Look::Outlined | Look::Field | Look::Switch | Look::Slider

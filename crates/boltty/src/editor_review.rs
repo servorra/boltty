@@ -12,13 +12,13 @@ use std::{cell::RefCell, collections::HashMap, time::Duration};
 
 use boltty_edit::{HunkState, NonUtf8, Open};
 use boltty_state::agent_review::{Decision, bar_text, position_text};
-use gpui::Task;
+use gpui::{ElementId, StatefulInteractiveElement, Task};
 
 use super::*;
 use crate::controls::Group;
 
 /// Control ids: 100 per pane: the bar's two buttons, the file-changed bar's two, then two per hunk band.
-const REVIEW_IDS: u32 = 26_000;
+const REVIEW_IDS: u32 = 28_000;
 const MAX_BANDS: usize = 44;
 /// How often the open files are compared with the disk.
 const DISK_POLL: Duration = Duration::from_millis(500);
@@ -433,23 +433,70 @@ impl EditorView {
         } else {
             position_text(&states, current)
         };
+        // When the bar is narrow the position words give way first, to their numbers form with the whole words as a
+        // tooltip; only then is the text cut. The room is the last drawn one: a change of it draws again at once.
+        let drawn_text = escaped(&text);
+        let (shrunk, room) = (
+            review_position_shrinks(&self.faults, window, &drawn_text, &position, self.review_room.get()),
+            self.review_room.clone(),
+        );
+        let position_shown = if shrunk { position_numbers(&position) } else { position.clone() };
+        let tooltip = (shrunk && !self.faults.is("review-position-no-tooltip")).then(|| position.clone());
         let mut fields = serde_json::Map::new();
         fields.insert("position".into(), json!(position));
+        fields.insert("position_shown".into(), json!(position_shown));
+        fields.insert("position_tooltip".into(), json!(tooltip.clone().unwrap_or_default()));
         record.set_landmark_fields("editor-review-bar", self.slot, fields);
+        let lose_labels = self.faults.is("review-buttons-lose-labels");
         let accept_label = if stale {
             "Accept all others"
         } else {
             "Accept all"
         };
         let entity = cx.entity();
-        let reject_all = Control::new(Kind::Button, ids, "Reject all")
+        let mut reject_all = Control::new(Kind::Button, ids, "Reject all")
             .group(Group::horizontal("editor-review-bar"))
             .on_click(move |_, cx| entity.update(cx, |this, cx| this.decide_all(false, cx)));
         let entity = cx.entity();
-        let accept_all = Control::new(Kind::Button, ids + 1, accept_label)
+        let mut accept_all = Control::new(Kind::Button, ids + 1, accept_label)
             .primary()
             .group(Group::horizontal("editor-review-bar"))
             .on_click(move |_, cx| entity.update(cx, |this, cx| this.decide_all(true, cx)));
+        // The planted `review-buttons-lose-labels` lets the buttons give way with the text, their labels cut.
+        if lose_labels {
+            reject_all = reject_all.shrinks();
+            accept_all = accept_all.shrinks();
+        }
+        let mut position_words = div()
+            .id(ElementId::NamedInteger("editor-review-position".into(), u64::from(self.slot)))
+            .relative()
+            .flex_none()
+            .text_color(paint(self.colors.muted_foreground, 1.0))
+            .child(position_shown)
+            .child(record.landmark_box_field("editor-review-bar", self.slot, "position_box"));
+        if let Some(words) = tooltip {
+            position_words = position_words.tooltip(crate::controls::tip_for(words.into(), &self.colors, record.clone()));
+        }
+        let mut words = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(t::SPACE_8))
+            .child(review_text(
+                drawn_text.clone(),
+                record.clone(),
+                self.slot,
+                paint(self.colors.foreground, 1.0),
+                self.faults.is("review-text-mid-word"),
+            ))
+            .child(position_words)
+            .child(room_measure(room, cx.entity().downgrade()));
+        if lose_labels {
+            words = words.flex_basis(px(words_width(window, &drawn_text) + t::SPACE_8 + words_width(window, &position)));
+        }
         let bar = div()
             .relative()
             .flex_none()
@@ -462,20 +509,7 @@ impl EditorView {
             .font_family(crate::controls::interface_font())
             .text_size(px(t::EDITOR_BREADCRUMB_TEXT))
             .text_color(paint(self.colors.foreground, 1.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(escaped(&text)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(paint(self.colors.muted_foreground, 1.0))
-                    .child(position.clone()),
-            )
+            .child(words)
             .children((!uncommitted).then(|| self.kit.build(SCREEN, reject_all, window, cx)))
             .children((!uncommitted).then(|| self.kit.build(SCREEN, accept_all, window, cx)))
             .child(edge(
@@ -744,6 +778,165 @@ impl Tab {
             .flatten()
             .map(|language| Syntax::open(language, self.editor.text()));
     }
+}
+
+/// The review bar's text in the room the bar leaves it beside the position words and the buttons (the buttons never
+/// give way, the position words shrink first): the whole text when it fits, else the most whole words that fit with
+/// "…" after them, never a cut word. The
+/// line is shaped and fitted while the bar is laid out, so the cut follows the bar's width on every frame. The words
+/// drawn and their box are written as the `shown` and `text_box` fields of landmark `editor-review-bar`. With
+/// `mid_word` (the planted `review-text-mid-word`) the text is cut at the last character that fits instead.
+fn review_text(
+    text: String,
+    record: ControlRecord,
+    slot: u32,
+    ink: gpui::Hsla,
+    mid_word: bool,
+) -> AnyElement {
+    gpui::canvas(
+        move |bounds, window, _| {
+            let system = window.text_system().clone();
+            let size = px(t::EDITOR_BREADCRUMB_TEXT);
+            let shape = |words: &str| {
+                let run = gpui::TextRun {
+                    len: words.len(),
+                    font: gpui::font(crate::controls::interface_font()),
+                    color: ink,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                    letter_spacing: None,
+                };
+                system.shape_line(gpui::SharedString::from(words.to_owned()), size, &[run])
+            };
+            let room = f32::from(bounds.size.width);
+            let shown = fit_words(&text, room, |words| f32::from(shape(words).width), mid_word);
+            (shape(&shown), shown)
+        },
+        move |bounds, (line, shown), window, cx| {
+            let height = bounds.size.height;
+            let _ = line.paint(
+                bounds.origin,
+                height,
+                gpui::TextAlign::Start,
+                None,
+                window,
+                cx,
+            );
+            let drawn = gpui::Bounds::new(
+                bounds.origin,
+                gpui::size(line.width.min(bounds.size.width), height),
+            );
+            let measured = crate::control_record::device_box_of(drawn, window.scale_factor());
+            record.set_landmark_field("editor-review-bar", slot, "shown", json!(shown));
+            record.set_landmark_field("editor-review-bar", slot, "text_box", json!(measured));
+        },
+    )
+    .flex_1()
+    .min_w_0()
+    .h_full()
+    .into_any_element()
+}
+
+/// Whether the review bar draws its position words in their numbers form: only when the text and the whole words do
+/// not both fit in `room`, the width the text and the position words had when last drawn (0 before the first
+/// frame, which draws them whole). The planted `review-position-never-shrinks` never shrinks them, and
+/// `review-text-cut-first` shrinks them only once the text has no room left at all.
+fn review_position_shrinks(faults: &Faults, window: &Window, text: &str, position: &str, room: f32) -> bool {
+    if room <= 0.0 || faults.is("review-position-never-shrinks") {
+        return false;
+    }
+    let position = words_width(window, position);
+    if faults.is("review-text-cut-first") {
+        return room + 0.5 < t::SPACE_8 + position;
+    }
+    // One pixel to spare, so that rounding in the layout never cuts the text beside the whole words.
+    words_width(window, text) + t::SPACE_8 + position + 1.0 > room
+}
+
+/// The numbers form of the review bar's position words: "Edit k of N" and "k of N · against HEAD" become "k/N";
+/// counts ("1 stale · 1 waiting") keep their numbers and separators ("1 · 1").
+fn position_numbers(position: &str) -> String {
+    let edit = position.strip_prefix("Edit ").unwrap_or(position);
+    let edit = edit.strip_suffix(" \u{b7} against HEAD").unwrap_or(edit);
+    if let Some((k, n)) = edit.split_once(" of ")
+        && !k.is_empty()
+        && k.chars().all(|c| c.is_ascii_digit())
+        && !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit())
+    {
+        return format!("{k}/{n}");
+    }
+    position
+        .split(" \u{b7} ")
+        .map(|part| part.split(' ').next().unwrap_or(part))
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+}
+
+/// The width of `words` in the review bar's face and size, in logical pixels.
+fn words_width(window: &Window, words: &str) -> f32 {
+    let run = gpui::TextRun {
+        len: words.len(),
+        font: gpui::font(crate::controls::interface_font()),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+        letter_spacing: None,
+    };
+    let line = window.text_system().shape_line(
+        gpui::SharedString::from(words.to_owned()),
+        px(t::EDITOR_BREADCRUMB_TEXT),
+        &[run],
+    );
+    f32::from(line.width)
+}
+
+/// Measures the review bar's room for its text and position words on every frame, into `room`; when it changed, the
+/// editor draws again on the next frame so the position words take the form that fits. (A refresh asked for while
+/// the frame is being painted is lost with it.)
+fn room_measure(room: Rc<Shared<f32>>, editor: gpui::WeakEntity<EditorView>) -> AnyElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let width = f32::from(bounds.size.width);
+            if (room.get() - width).abs() > 0.25 {
+                room.set(width);
+                let editor = editor.clone();
+                window.on_next_frame(move |_, cx| {
+                    let _ = editor.update(cx, |_, cx| cx.notify());
+                });
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
+/// The longest start of `text` that is at most `room` wide by `width`: the whole text, or whole words followed by
+/// "…" (U+2026), or nothing when not even one word and the ellipsis fit. With `mid_word` the cut falls at the last
+/// character that fits, inside a word.
+fn fit_words(text: &str, room: f32, width: impl Fn(&str) -> f32, mid_word: bool) -> String {
+    if width(text) <= room {
+        return text.to_owned();
+    }
+    let ends: Vec<usize> = if mid_word {
+        text.char_indices()
+            .map(|(at, _)| at)
+            .filter(|&at| at > 0)
+            .collect()
+    } else {
+        text.match_indices(' ').map(|(at, _)| at).collect()
+    };
+    ends.iter()
+        .rev()
+        .map(|&end| format!("{}\u{2026}", text[..end].trim_end()))
+        .find(|candidate| width(candidate) <= room)
+        .unwrap_or_default()
 }
 
 /// A band's landmark index: per pane, so two panes never share one.

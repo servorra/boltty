@@ -49,12 +49,14 @@ Absent means a landmark line with box [0,0,0,0], as RECORD.md says.
 Expected results, fixed before the run (d is the scale: device px = logical px x d; seconds are the longest wait):
   B1 sizes          at scale 1 and 1.5, "turn" prompted through the API, once its permission's buttons show (5 s):
                     agent-strip 40d high; every tool row (agent-row kind tool) as high as the
-                    "agent-row" control kind's token says, 30d, with its corner radius, 8d (scripts/window-chrome/
-                    rulebook-tokens.json, from the mockup's .tool), and every control of group agent-turn of kind
-                    "agent-row"; every
+                    "agent-row" control kind's token says, 30d (scripts/window-chrome/rulebook-tokens.json, from
+                    the mockup's .tool), drawn without a box of its own, so no corner radius is measured (a tool
+                    row is a line with a hairline between rows, gated by finish-agent-editor FA1), and every
+                    control of group agent-turn of kind "agent-row"; every
                     card's corner radius 10d and its header 36d high; between two rows drawn one after the other
-                    10d; the prompt box's corner radius 10d and its left, right and bottom edges 12d inside the
-                    pane landmark's. Heights exactly (record boxes are whole device px, every height x 1.5 is whole, and
+                    10d; the prompt box's left, right and bottom edges 12d inside the pane landmark's (the box
+                    draws no ring of its own: the message field inside it is the one frame, gated by
+                    finish-agent-editor FA2). Heights exactly (record boxes are whole device px, every height x 1.5 is whole, and
                     +-1 would let a 39 px strip pass; a box is the outer box, borders and dividers included); gaps
                     and insets +-1 device px (positions snap); radii +-1 device px, fitted to the top-left corner's
                     pixels as the design gate fits the pane's.
@@ -171,10 +173,10 @@ FAULT = arg("--fault")
 ONLY = arg("--only")
 KEEP = "--keep" in ARGS
 PYTHON = "/usr/bin/python3"
-# The agent view's tool row as a control kind of its own (the mockup's .tool, 30 high, radius 8): the controls gate and
-# B1 read the same token.
+# The agent view's tool row as a control kind of its own (the mockup's .tool, 30 high): the controls gate and B1 read
+# the same token. The row draws no box, so B1 measures no radius.
 AGENT_ROW = json.loads((CHROME / "rulebook-tokens.json").read_text())["controls"]["agent-row"]
-TOOL_ROW_H, TOOL_ROW_R = AGENT_ROW["height"]["px"], AGENT_ROW["radius"]["px"]
+TOOL_ROW_H = AGENT_ROW["height"]["px"]
 FAKE = HERE / "fake_acp_agent.py"
 TOOL = "claude"
 SCREEN = "main-window"
@@ -467,9 +469,6 @@ def b1():
             for row in tools:
                 if row["box"][3] != TOOL_ROW_H * d:
                     wrong.append(f"@{d:g} tool row {row['box']}, want {TOOL_ROW_H * d:g} high")
-                radius = corner_radius(image, row["box"], TOOL_ROW_R * d)
-                if not near(radius, TOOL_ROW_R * d):
-                    wrong.append(f"@{d:g} tool row radius {radius}, want {TOOL_ROW_R * d:g}")
             kinds = sorted({c.get("kind") for c in view.controls("agent-turn")})
             if kinds != ["agent-row"]:
                 wrong.append(f"@{d:g} the agent-turn controls are of kinds {kinds}, want ['agent-row']")
@@ -500,9 +499,6 @@ def b1():
                 for side, got in (("left", px - ax), ("right", ax + aw - px - pw), ("bottom", ay + ah - py - ph)):
                     if not near(got, 12 * d):
                         wrong.append(f"@{d:g} prompt box {side} inset {got}, want {12 * d:g}")
-                radius = corner_radius(image, prompt["box"], 10 * d)
-                if not near(radius, 10 * d):
-                    wrong.append(f"@{d:g} prompt box radius {radius}, want {10 * d:g}")
         finally:
             view.close()
     check("B1", not wrong, "; ".join(wrong[:5]))

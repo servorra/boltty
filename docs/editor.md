@@ -171,9 +171,13 @@ Each `language_servers` entry may also set `root_markers`, `initialization_optio
 
 ## Changes and an agent's edits
 
-The tools panel's **Changes** tab lists the shown pane's work tree against the last commit. A click opens the file as a review. `F7` steps to the next changed place. `Shift+F7` steps back. Each band offers **Revert**, which puts that place back in the buffer as one undo step. Enter and Escape on a band only let the band go: they do not revert. These lines are your own work.
+The tools panel's **Changes** tab lists the shown pane's work tree against the last commit. Each row's status letter and its `+N` and `−N` counts are drawn in the gutter's colours: added (A, U and `+N`) in the theme's green, removed (D and `−N`) in its red, changed (M) in its blue. A click opens the file as a review. `F7` steps to the next changed place. `Shift+F7` steps back. Each band offers **Revert**, which puts that place back in the buffer as one undo step. Enter and Escape on a band only let the band go: they do not revert. These lines are your own work.
 
 When an agent proposes edits, the same walk is a review of those hunks. The first `F7` puts the keyboard on the band it stands at. Later presses step. Enter accepts the hunk. Escape rejects it. Accepting an edit that is not yet on disk puts the new lines in the buffer. Rejecting an edit already on disk puts the old lines back. A stale hunk, one your own edit has touched, can only be rejected, and the buffer stays. Once every hunk of an edit is decided, the window answers the agent.
+
+The review bar over the editor says who proposed what ("Coding agent proposed 2 edits in 2 files"), where you are, and offers **Reject all** and **Accept all**. In a narrow editor the position words give way first: they shrink to their numbers ("1 stale · 1 waiting" becomes "1 · 1", "Edit 1 of 2" becomes "1/2"), with the full words in a tooltip when you rest the pointer on them. Then the sentence ends after the last whole word that fits, with "…". The buttons are never cut.
+
+The editor's tabs share one shape. The active tab is marked by its plate.
 
 Nothing in either review is written until you save.
 

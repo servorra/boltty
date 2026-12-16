@@ -97,7 +97,14 @@ impl MainWindow {
         };
         let me = cx.entity().downgrade();
         let pane_id = id.to_owned();
-        let button = Control::new(Kind::Button, STRIP_ID + index * 1000, label)
+        let mut button = Control::new(Kind::Button, STRIP_ID + index * 1000, label);
+        // As high as the Blocks / Terminal switcher beside it; the planted `compose-taller-than-switcher` keeps the
+        // outlined button's own height.
+        let faults = self.kit.record().faults();
+        if !faults.is("compose-taller-than-switcher") {
+            button = button.height(t::TAB_HEIGHT);
+        }
+        let button = button
             .group(crate::pane::agent::STRIP_GROUP)
             .on_click(move |window, cx| {
                 let pane_id = pane_id.clone();

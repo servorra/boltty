@@ -65,6 +65,9 @@ pub fn tabular_digits() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
+/// The word before a finished block's duration in its meta text: "took 3 ms".
+pub const TOOK: &str = "took ";
+
 fn plain(text: String, right: bool) -> Option<MetaText> {
     (!text.is_empty()).then_some(MetaText {
         text,
@@ -115,8 +118,9 @@ pub fn shown(snapshot: &TerminalSnapshot, view: &Value, now_ms: i64, home: Optio
                     right: true,
                 });
             }
+            // The duration says what it is: a lone "3 ms" at the row's end reads as nothing in particular.
             if let Some(ms) = card.duration_ms.filter(|_| !card.running) {
-                meta.extend(plain(blocks::duration_label(ms), true));
+                meta.extend(plain(format!("{TOOK}{}", blocks::duration_label(ms)), true));
             }
             ShownBlock {
                 row: card.first_row,
@@ -369,7 +373,11 @@ pub fn overlay(shown: &Shown, m: Metrics, look: &Look) -> (AnyElement, Vec<u32>)
         };
         if let Some(base) = look.meta_base {
             let index = base.saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
-            meta = meta.child(look.record.landmark("meta-text", index));
+            // The words as drawn, joined by single spaces.
+            let text: Vec<&str> = block.meta.iter().map(|word| word.text.as_str()).collect();
+            let mut fields = serde_json::Map::new();
+            fields.insert("text".into(), Value::from(text.join(" ")));
+            meta = meta.child(look.record.landmark_with_fields("meta-text", index, fields));
             written.push(index);
         }
         layer = layer.child(meta);
@@ -404,7 +412,13 @@ pub fn lifted_sticky(shown: &mut Shown, breath: &Breath, line_height: f32) {
             .iter()
             .rev()
             .find(|word| word.right && !word.failure)
-            .map(|word| word.text.clone())
+            // The sticky line beside its command reads as the server's does, the duration alone.
+            .map(|word| {
+                word.text
+                    .strip_prefix(TOOK)
+                    .unwrap_or(&word.text)
+                    .to_owned()
+            })
             .unwrap_or_default();
         shown.sticky = Some(StickyLine {
             command: card.command.trim().to_owned(),
@@ -514,13 +528,16 @@ mod tests {
                 .collect()
         };
         let label = |text: &str, failure| (text.to_owned(), failure);
-        assert_eq!(words(0), [label("~/alpha", false), label("40 ms", false)]);
+        assert_eq!(
+            words(0),
+            [label("~/alpha", false), label("took 40 ms", false)]
+        );
         assert_eq!(
             words(1),
             [
                 label("~/alpha", false),
                 label("exit 3", true),
-                label("2.3 s", false)
+                label("took 2.3 s", false)
             ]
         );
         assert_eq!(words(2)[0], label("~/alpha", false));

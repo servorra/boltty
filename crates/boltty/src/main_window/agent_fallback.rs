@@ -144,6 +144,9 @@ impl MainWindow {
             return Some(strip);
         }
         let record = self.kit.record();
+        // Only the Blocks view's strip has the switcher; the state chip is written below where a strip shows one.
+        record.landmark_absent("agent-switcher", index);
+        record.landmark_absent("agent-needs-you", index);
         // A tool with an acp_command runs as an agent session (Blocks), not as a program in the terminal.
         let acp = |name: &str| {
             self.agent_programs
@@ -190,14 +193,7 @@ impl MainWindow {
         }
         strip = strip.child(div().flex_1());
         strip = strip.children(self.compose_strip_button(id, index, window, cx));
-        if !state.is_empty() {
-            strip = strip.child(
-                div()
-                    .flex_none()
-                    .text_color(paint(self.colors.agent, 1.0))
-                    .child(state),
-            );
-        }
+        strip = strip.children(self.agent_state_word(&state, index, window));
         // The planted fault `fallback-strip-39` draws the strip a pixel short.
         let height = if record.faults().fallback_strip_39() {
             t::AGENT_STRIP_HEIGHT - 1.0

@@ -94,9 +94,12 @@ pub fn read(folder: &Path) -> Result<Option<Changes>, Error> {
         return Ok(None);
     };
     // The planted `worktree-shares-count` reads the main folder's work tree for every worktree of a repository.
+    // gix gives a linked worktree's common folder as `.git/worktrees/<name>/../..`, so it is made canonical before
+    // its parent is taken.
     let mut repo = repo;
     if planted("worktree-shares-count")
-        && let Some(main) = repo.common_dir().parent().map(Path::to_path_buf)
+        && let Ok(common) = fs::canonicalize(repo.common_dir())
+        && let Some(main) = common.parent().map(Path::to_path_buf)
         && let Ok(shared) = gix::open_opts(&main, gix::open::Options::isolated())
     {
         top = fs::canonicalize(&main).unwrap_or(main);

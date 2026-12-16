@@ -24,16 +24,16 @@ The new pane opens in the focused pane's folder. A tool without `acp_command` ru
 
 ## Blocks
 
-A pane whose agent speaks the Agent Client Protocol shows **Blocks**: the agent's turn drawn by Boltty, not the terminal grid. A strip over the pane names the tool, the pane's branch or folder and the agent's state, with a **Blocks | Terminal** switch.
+A pane whose agent speaks the Agent Client Protocol shows **Blocks**: the agent's turn drawn by Boltty, not the terminal grid. A strip over the pane names the tool, the pane's branch or folder and the agent's state, with a **Blocks | Terminal** switch. The strip's **Compose** button is as high as the switch, and **Needs you** shows as a small chip.
 
 - One row for each prompt you sent and for each thing the agent wrote.
-- A 30 px row for each tool it ran. It opens to show the output, in the terminal font, masked like everything else an agent shows. A long text draws its newest 200 lines and says how many earlier lines are not shown (`12 earlier lines not shown`).
+- A 30 px row for each tool it ran: an icon for the kind of tool (search, read, edit, run and the rest), the verb in a muted colour ("Searched", "Read", "Edited", "Ran") and its target in the terminal font, with a hairline between rows. A row opens to show the output, in the terminal font, masked like everything else an agent shows. A long text draws its newest 200 lines and says how many earlier lines are not shown (`12 earlier lines not shown`).
 - A card for each file it edited, with the diff.
 - A card for a permission request, with one button per option the agent offers. An answered, cancelled or withdrawn request shrinks to one line.
 
 Only a click on a card's button, or Enter or Space on the button that has the keyboard, answers the agent. A card never takes the keyboard from the prompt box under the rows. Enter there sends the prompt.
 
-The prompt box holds several lines. Shift+Enter starts a new line. Enter sends. A prompt sent while the agent's turn runs waits, and the waiting prompts go out together as one prompt when the turn ends.
+The prompt box holds several lines. Shift+Enter starts a new line. Enter sends. A prompt sent while the agent's turn runs waits, and the waiting prompts go out together as one prompt when the turn ends. While the compose box is open under the pane, it is the only input: the prompt box steps aside, and comes back when the compose box closes. The compose box sends to the same agent.
 
 **Terminal** shows the whole transcript as plain text. Select it with the mouse and copy with Ctrl+Shift+C, or copy all of it with **Copy all**.
 

@@ -53,6 +53,18 @@ impl TerminalPane {
                 i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
             });
         let mut shown = blocks_view::shown(&snapshot, &self.blocks, now_ms, self.home.as_deref());
+        // The planted `duration-bare` draws a finished block's duration alone, without the word before it.
+        if self.record.faults().is("duration-bare") {
+            for word in shown
+                .blocks
+                .iter_mut()
+                .flat_map(|block| block.meta.iter_mut())
+            {
+                if let Some(bare) = word.text.strip_prefix(blocks_view::TOOK) {
+                    word.text = bare.to_owned();
+                }
+            }
+        }
         // A running time counts on only while the window has the focus, as every animation does: an unfocused window
         // draws no frames, and the count is right again on the frame the focus brings back.
         if shown.counting && self.window_active && self.tick.is_none() {

@@ -1264,7 +1264,8 @@ def border_blend(ctl, fill):
     kind = ctl["kind"]
     if kind in OUTLINED or kind in ("field", "text-area", "switch", "slider"):
         over, alpha = INPUT_OVER, INPUT_ALPHA
-    elif kind == "tab" and ctl.get("checked"):
+    elif kind == "tab" and ctl.get("checked") and ctl.get("group") != "editor-tabs":
+        # The active window tab keeps its inner ring; the active editor tab is marked by its plate alone.
         over, alpha = FOREGROUND, TAB_RING_ALPHA
     elif kind in BORDERED:
         over, alpha = BORDER_OVER, BORDER_ALPHA

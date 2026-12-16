@@ -583,6 +583,9 @@ pub struct EditorView {
     lsp: lsp::LspView,
     /// An agent's change under review in this pane's files.
     review: Option<review::Review>,
+    /// The review bar's room for its text and position words as last drawn: the position words shrink to their
+    /// numbers form when the whole words and the text do not both fit in it.
+    review_room: Rc<Shared<f32>>,
     /// Compares the open files with the disk.
     _disk_poll: gpui::Task<()>,
 }
@@ -630,6 +633,7 @@ impl EditorView {
             asking_close: None,
             tabs_drawn: Shared::new(1),
             review: None,
+            review_room: Rc::default(),
             lsp_hub: setup.lsp,
             lsp: lsp::LspView::default(),
             _disk_poll: Self::disk_poll(cx),
@@ -1890,12 +1894,18 @@ impl EditorView {
             // The tab is the kit's own tab control (its fill, ring and label weight), its close button or dot at
             // the end; the landmark around it measures the tab.
             let selecter = cx.entity();
-            let tab = Control::new(
+            let mut tab = Control::new(
                 Kind::Tab,
                 TAB_IDS + 100 * self.slot + index as u32,
                 name.clone(),
-            )
-            .group(TAB_GROUP)
+            );
+            // One tab shape: the active tab is marked by its plate alone. The planted `editor-tab-pill-border`
+            // keeps the ring round it.
+            if !self.faults.is("editor-tab-pill-border") {
+                tab = tab.plate_only();
+            }
+            let tab = tab
+                .group(TAB_GROUP)
             .checked(active)
             .trailing(end)
             .on_click(move |_, cx| selecter.update(cx, |this, cx| this.select(index, cx)));

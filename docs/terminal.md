@@ -773,7 +773,7 @@ files.
 
 ## Command blocks
 
-With `block_style` `quiet` (the default), a command the shell marks with OSC 133 is a quiet block: a meta row above the command, then the output. The meta row shows the folder and the start time, and on the right the duration and `exit N` when the command failed. `cards` keeps a card around each command.
+With `block_style` `quiet` (the default), a command the shell marks with OSC 133 is a quiet block: a meta row above the command, then the output. The meta row shows the folder and the start time, and on the right `exit N` when the command failed and the duration, which says what it is (`took 3 ms`). `cards` keeps a card around each command.
 
 Hovering a quiet block shows a bar: **Copy output**, **Copy command**, **Run again**, **Ask agent**, **Ask about this**, and **⋯**. **Ask agent** and **Ask about this** are left out with AI features off. `Ctrl+Shift+F6` gives the keyboard to the newest block's actions. Cards show **Copy**, **Rerun** and **Ask agent**, and **Ask about this** as well whenever AI features are on.
 

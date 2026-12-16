@@ -70,6 +70,24 @@ impl Render for Tip {
     }
 }
 
+/// A tooltip for words that are not a control (for `.tooltip()` on a stateful element): the same card, and the same
+/// `tooltip` surface line, a control's tooltip draws.
+pub(crate) fn tip_for(
+    text: SharedString,
+    colors: &Colors,
+    record: ControlRecord,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let colors = (colors.background, colors.foreground, colors.border);
+    move |_, cx| {
+        cx.new(|_| Tip {
+            text: text.clone(),
+            colors,
+            record: record.clone(),
+        })
+        .into()
+    }
+}
+
 pub use crate::control_look::Kind;
 use crate::{
     control_look::{Pointer, State, border, fill, hover_progress, paint, ring_width, with_alpha},
@@ -217,6 +235,10 @@ pub struct Control {
     card_name: Option<SharedString>,
     /// Further fields the record writes in the control's line.
     extra: serde_json::Map<String, serde_json::Value>,
+    /// Further fields of the control's line in the record, with the boxes of the parts its owner measures.
+    fields: Option<serde_json::Map<String, serde_json::Value>>,
+    /// An active tab marked by its plate alone, with no ring round it (the editor's tabs).
+    plate_only: bool,
 }
 
 /// What a frame's motions give a control to draw besides a switch's knob.
@@ -299,6 +321,8 @@ impl Control {
             drawn: Drawn::default(),
             card_name: None,
             extra: serde_json::Map::new(),
+            fields: None,
+            plate_only: false,
         }
     }
 
@@ -313,6 +337,21 @@ impl Control {
     #[must_use]
     pub fn record_field(mut self, key: &str, value: serde_json::Value) -> Self {
         self.extra.insert(key.to_owned(), value);
+        self
+    }
+
+    /// A tab whose active state is its plate alone: no ring round the plate.
+    #[must_use]
+    pub fn plate_only(mut self) -> Self {
+        self.plate_only = true;
+        self
+    }
+
+    /// Further fields for the control's line in the record; parts measured with [`Part::Named`] are written beside
+    /// them.
+    #[must_use]
+    pub fn fields(mut self, fields: serde_json::Map<String, serde_json::Value>) -> Self {
+        self.fields = Some(fields);
         self
     }
 
@@ -850,6 +889,7 @@ impl Kit {
             },
             shrinks: control.shrinks,
             extra,
+            fields: control.fields.clone(),
         };
         let field_content = Inside {
             content: control.content.take(),
@@ -1329,6 +1369,14 @@ impl Kit {
             // A field's border turns to the ring's colour as its ring fades in.
             let rest = border(kind, State::Rest, control.checked, colors).unwrap_or(t::TRANSPARENT);
             Some(motion::blend(rest, colors.ring, ring))
+        } else if kind == Kind::AgentRow
+            && state != State::Focus
+            && self.record.faults().is("tool-rows-boxed")
+        {
+            // The planted fault: the tool row's bordered box, in the border role.
+            Some(colors.border)
+        } else if control.plate_only && state != State::Focus {
+            None
         } else {
             border(kind, state, control.checked, colors)
         }

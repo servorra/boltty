@@ -961,6 +961,30 @@ pub enum Faults {
     PaneSwitchesOverflow,
     /// The chip row's switch words go before the folder, branch and program chips give way.
     ChipWordsGoFirst,
+    /// An agent's tool rows keep their bordered box and draw no icon of their kind.
+    ToolRowsBoxed,
+    /// The Blocks message field gets an outer ring around its own edge again.
+    MessageFieldDoubleRing,
+    /// The Blocks message field stays while the compose box is open.
+    MessageFieldWithCompose,
+    /// The agent strip's Compose button keeps the outlined button's height.
+    ComposeTallerThanSwitcher,
+    /// The Changes tool draws its status letters and counts in the plain text colours.
+    ChangeColoursPlain,
+    /// The editor's review bar cuts its text at the last character that fits, mid-word.
+    ReviewTextMidWord,
+    /// The editor's review bar always draws its position words whole; only the text gives way.
+    ReviewPositionNeverShrinks,
+    /// The editor's review bar cuts its text first, and shrinks the position words only once the text has no room.
+    ReviewTextCutFirst,
+    /// The review bar's position words in their numbers form have no tooltip.
+    ReviewPositionNoTooltip,
+    /// The review bar's buttons give way with the text, their labels cut.
+    ReviewButtonsLoseLabels,
+    /// The editor's active tab keeps its ring around the plate.
+    EditorTabPillBorder,
+    /// A block's meta row draws its bare duration at rest.
+    DurationBare,
 }
 
 impl Faults {
@@ -1783,6 +1807,19 @@ impl Faults {
             "card-takes-keys" => Self::CardTakesKeys,
             "keep-not-written" => Self::KeepNotWritten,
             "settings-no-confirm" => Self::SettingsNoConfirm,
+            // The finish of the agent view and the editor.
+            "tool-rows-boxed" => Self::ToolRowsBoxed,
+            "message-field-double-ring" => Self::MessageFieldDoubleRing,
+            "message-field-with-compose" => Self::MessageFieldWithCompose,
+            "compose-taller-than-switcher" => Self::ComposeTallerThanSwitcher,
+            "change-colours-plain" => Self::ChangeColoursPlain,
+            "review-text-mid-word" => Self::ReviewTextMidWord,
+            "review-position-never-shrinks" => Self::ReviewPositionNeverShrinks,
+            "review-text-cut-first" => Self::ReviewTextCutFirst,
+            "review-position-no-tooltip" => Self::ReviewPositionNoTooltip,
+            "review-buttons-lose-labels" => Self::ReviewButtonsLoseLabels,
+            "editor-tab-pill-border" => Self::EditorTabPillBorder,
+            "duration-bare" => Self::DurationBare,
             _ => Self::None,
         }
     }
@@ -4353,6 +4390,9 @@ pub enum Part {
     Label,
     Icon,
     Check,
+    /// A part a control's owner draws in its content and measures itself (a tool row's verb and target), written
+    /// under this name in the control's line.
+    Named(&'static str),
 }
 
 /// What the builder of a control says about it; the rest is measured.
@@ -4392,6 +4432,8 @@ pub struct ControlSpec {
     /// Further fields of the control's line, each written as it is (a theme card's `name_shown` and `name_lines`,
     /// a text area's `placeholder`).
     pub extra: serde_json::Map<String, Value>,
+    /// Further fields its owner writes into the control's line (a tool row's `tool_kind`, `verb` and `target`).
+    pub fields: Option<serde_json::Map<String, Value>>,
 }
 
 /// A cursor's name in the record: the CSS cursor value gpui's [`CursorStyle`] corresponds to.
@@ -4893,6 +4935,26 @@ impl ControlRecord {
                 .frame
                 .landmark_fields
                 .insert((name, index), fields);
+        }
+    }
+
+    /// One field of a landmark's line, set while the frame is painted (a value only known at paint time, such as
+    /// the words that fitted and their box); the landmark's other fields stay.
+    pub fn set_landmark_field(
+        &self,
+        name: &'static str,
+        index: u32,
+        field: &'static str,
+        value: Value,
+    ) {
+        if let Some(writer) = &self.0 {
+            writer
+                .borrow_mut()
+                .frame
+                .landmark_fields
+                .entry((name, index))
+                .or_default()
+                .insert(field.into(), value);
         }
     }
 
@@ -5463,6 +5525,17 @@ impl Writer {
                 for (key, value) in &spec.extra {
                     line[key.as_str()] = value.clone();
                 }
+                if let Some(fields) = &spec.fields {
+                    for (name, value) in fields {
+                        line[name.as_str()] = value.clone();
+                    }
+                    let named = (screen, spec.id, Part::Named(""))..=(screen, spec.id, Part::Named("\u{10ffff}"));
+                    for ((_, _, part), measured) in frame.parts.range(named) {
+                        if let Part::Named(name) = part {
+                            line[*name] = json!(measured);
+                        }
+                    }
+                }
                 line
             })
             .collect();
@@ -5620,6 +5693,7 @@ mod tests {
             radius: 8.0,
             shrinks: false,
             extra: serde_json::Map::new(),
+            fields: None,
         }
     }
 

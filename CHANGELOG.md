@@ -53,6 +53,17 @@
   **Save key** at its end; the separate "Store the key" row is gone. A card's header folds with a chevron instead of
   a **Hide** button. A system prompt box starts four lines high with a placeholder saying what goes there, and
   grows with its text up to six lines.
+- Blocks' tool rows are quieter: an icon for each kind of tool, the verb muted, the target in the terminal font, and
+  a hairline between rows instead of a box around each.
+- The Blocks message field is one field, without a second ring around it, and it steps aside while the compose box
+  is open under the pane, which sends to the same agent.
+- The agent strip's Compose button is as high as the Blocks | Terminal switch, and "Needs you" is a small chip.
+- The Changes tool draws each file's status letter and its +N and −N counts in the editor gutter's added, removed
+  and changed colours.
+- In a narrow editor the review bar's position words shrink to their numbers first ("1 · 1", the full words on
+  hover), then its sentence ends at a whole word with "…"; the buttons keep their labels.
+- The editor's tabs share one shape; the active tab is marked by its plate alone.
+- A finished block's duration in the meta row reads "took 3 ms" instead of a lone "3 ms".
 
 ### Fixed
 

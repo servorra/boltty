@@ -16,6 +16,7 @@ use crate::editor_pane::ReviewHunk;
 use crate::{
     control_look::paint,
     controls::{Control, Group, Kind},
+    grid_element::colour,
     tokens as t,
 };
 
@@ -227,6 +228,42 @@ impl MainWindow {
         } else {
             t::CHANGE_ROW_HEIGHT
         };
+        // The status letter and the counts in the editor gutter's colours (the terminal palette's ANSI 2 added, 1
+        // removed, 4 changed); the planted `change-colours-plain` draws them in the plain text colours.
+        let record = self.kit.record();
+        let plain = record.faults().is("change-colours-plain");
+        let muted = paint(self.colors.muted_foreground, 1.0);
+        let [added_ink, removed_ink, changed_ink] =
+            [self.palette.ansi[2], self.palette.ansi[1], self.palette.ansi[4]].map(colour);
+        let letter_ink = match file.status {
+            _ if plain => paint(self.colors.foreground, 1.0),
+            Status::Modified => changed_ink,
+            Status::Added | Status::Untracked => added_ink,
+            Status::Deleted => removed_ink,
+        };
+        let word = |text: String, ink, field: &'static str| {
+            div()
+                .relative()
+                .flex_none()
+                .text_color(if plain { muted } else { ink })
+                .child(text)
+                .child(record.landmark_box_field("change-file", place as u32, field))
+        };
+        let mut counts = div().flex().flex_none().gap(px(t::SPACE_4));
+        if file.binary {
+            counts = counts.child(div().text_color(muted).child(count.clone()));
+        } else {
+            if file.added > 0 {
+                counts = counts.child(word(format!("+{}", change_counts::number(file.added)), added_ink, "added_box"));
+            }
+            if file.removed > 0 {
+                counts = counts.child(word(
+                    format!("\u{2212}{}", change_counts::number(file.removed)),
+                    removed_ink,
+                    "removed_box",
+                ));
+            }
+        }
         let content = div()
             .flex()
             .items_center()
@@ -234,14 +271,17 @@ impl MainWindow {
             .gap(px(t::SPACE_8))
             .px(px(t::SPACE_8))
             .text_size(px(t::TEXT_TREE))
-            .child(div().flex_none().w(px(t::SPACE_12)).child(letter(file.status)))
-            .child(names)
             .child(
-                div()
-                    .flex_none()
-                    .text_color(paint(self.colors.muted_foreground, 1.0))
-                    .child(count.clone()),
-            );
+                div().flex_none().w(px(t::SPACE_12)).child(
+                    div()
+                        .relative()
+                        .text_color(letter_ink)
+                        .child(letter(file.status))
+                        .child(record.landmark_box_field("change-file", place as u32, "status_box")),
+                ),
+            )
+            .child(names)
+            .child(counts);
         let control = Control::new(Kind::ListRow, id, shown_path.clone())
             .group(FILES)
             .focus(handle)
@@ -256,6 +296,10 @@ impl MainWindow {
         fields.insert("file_name".into(), json!(name));
         fields.insert("text".into(), json!(count));
         fields.insert("focused".into(), json!(focused));
+        // Written over by each part's measured box as it is painted; a part the row does not draw stays empty.
+        for part in ["status_box", "added_box", "removed_box"] {
+            fields.insert(part.into(), json!([0, 0, 0, 0]));
+        }
         div()
             .relative()
             .flex_none()

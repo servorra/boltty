@@ -99,15 +99,13 @@ impl MainWindow {
         }
         strip = strip.child(div().flex_1());
         strip = strip.children(self.compose_strip_button(id, index, window, cx));
-        if !state.is_empty() {
-            strip = strip.child(
-                div()
-                    .flex_none()
-                    .text_color(paint(self.colors.agent, 1.0))
-                    .child(state),
-            );
-        }
-        let switch = self.kit.segmented(SCREEN, &switcher, window, cx);
+        strip = strip.children(self.agent_state_word(state, index, window));
+        // The switcher's pill, measured as `agent-switcher` so the strip's other controls can be held to its height.
+        let switch = div()
+            .relative()
+            .flex_none()
+            .child(self.kit.segmented(SCREEN, &switcher, window, cx))
+            .child(record.landmark("agent-switcher", index));
         // The hairline under the strip is drawn over its bottom edge, so the strip keeps its whole height.
         let hair = t::hairline(window.scale_factor());
         let rule = div()
@@ -122,6 +120,48 @@ impl MainWindow {
                 .child(switch)
                 .child(rule)
                 .child(record.landmark_with_text("agent-strip", index, name))
+                .into_any_element(),
+        )
+    }
+
+    /// The agent's state in the strip over pane `index`: "Needs you" as a small chip on a plate of the agent colour,
+    /// centred in the strip and lower than the switcher (landmark `agent-needs-you`, written absent otherwise); any
+    /// other state as a word in the agent colour; nothing when there is none.
+    pub(super) fn agent_state_word(
+        &self,
+        state: &str,
+        index: u32,
+        window: &Window,
+    ) -> Option<AnyElement> {
+        let record = self.kit.record();
+        let ink = paint(self.colors.agent, 1.0);
+        if state != "Needs you" {
+            record.landmark_absent("agent-needs-you", index);
+            return (!state.is_empty()).then(|| {
+                div()
+                    .flex_none()
+                    .text_color(ink)
+                    .child(state.to_owned())
+                    .into_any_element()
+            });
+        }
+        let radius = t::radius(t::RADIUS_SMALL, window.scale_factor());
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .flex()
+                .items_center()
+                .h(px(t::AGENT_STATE_CHIP_HEIGHT))
+                .px(px(t::SPACE_6))
+                .rounded(px(radius))
+                .bg(paint(self.colors.agent, t::AGENT_STATE_CHIP_FILL))
+                .text_size(px(t::TEXT_STATUS))
+                .line_height(px(t::AGENT_STATE_CHIP_HEIGHT))
+                .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
+                .text_color(ink)
+                .child(state.to_owned())
+                .child(record.landmark_with_text("agent-needs-you", index, state.to_owned()))
                 .into_any_element(),
         )
     }
