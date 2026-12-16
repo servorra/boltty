@@ -937,6 +937,8 @@ impl MainWindow {
         let record = self.kit.record();
         let Some(ask) = self.ask.as_ref().filter(|ask| ask.shown.is_some()) else {
             record.landmark_absent("close-question", 0);
+            // The question is answered: the next one fades in afresh.
+            crate::motion::forget("dialog", "close-question");
             return None;
         };
         let faults = record.faults();
@@ -1045,6 +1047,11 @@ impl MainWindow {
                         .unwrap_or_default(),
                 ),
             );
+        // The card fades in and rises 4 px into its place, on whole device pixels.
+        let look = self
+            .dialog_motion("close-question", true, window)
+            .unwrap_or_default();
+        let scale = window.scale_factor();
         Some(
             div()
                 .absolute()
@@ -1052,7 +1059,8 @@ impl MainWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(card)
+                .opacity(look.panel)
+                .child(card.top(px((look.rise * scale).round() / scale)))
                 .into_any_element(),
         )
     }

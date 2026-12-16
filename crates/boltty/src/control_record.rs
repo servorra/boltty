@@ -111,6 +111,44 @@ pub(crate) fn lane_fail_once() -> bool {
 pub enum Faults {
     #[default]
     None,
+    // Motion (scripts/motion), read with [`Faults::is`].
+    MotionClockIgnored,
+    SwitchKnobLinear,
+    StateWaitsForMotion,
+    ReverseFromEnd,
+    SegmentPlateSnaps,
+    FieldRingSnaps,
+    CheckMarkSnaps,
+    CaretGlideSnaps,
+    CaretBlinkCuts,
+    CaretGlideStalls,
+    CaretCellDrift,
+    MenuScaled,
+    MenuOutSlow,
+    DialogScrimApart,
+    FoldStretches,
+    FoldSnaps,
+    CardNoSlide,
+    PaneReflowsEachFrame,
+    HoverRowsSnap,
+    MotionWhileOff,
+    MotionNeverStops,
+    MotionWhileUnfocused,
+    CloseFadeKeepsLastFrame,
+    // Smooth scrolling (scripts/scroll), read with [`Faults::is`].
+    SmoothRowDefaultOff,
+    SmoothResetWritesDefault,
+    TerminalScrollJumps,
+    ScrollSettlesBetweenLines,
+    SelectionShiftedAfterGlide,
+    OutputGlides,
+    TouchpadGlides,
+    ListScrollJumps,
+    ListStepDiffers,
+    PageKeyJumps,
+    SmoothOffGlides,
+    SmoothIgnoresAnimations,
+    ScrollNeverSettles,
     // Accounts & models (scripts/accounts).
     LateStatusOverwrites,
     SigninWithoutKeyring,
@@ -934,6 +972,42 @@ impl Faults {
             "switch-in-chip" => Self::SwitchInChip,
             "pane-switches-overflow" => Self::PaneSwitchesOverflow,
             "chip-words-go-first" => Self::ChipWordsGoFirst,
+            "motion-clock-ignored" => Self::MotionClockIgnored,
+            "switch-knob-linear" => Self::SwitchKnobLinear,
+            "state-waits-for-motion" => Self::StateWaitsForMotion,
+            "reverse-from-end" => Self::ReverseFromEnd,
+            "segment-plate-snaps" => Self::SegmentPlateSnaps,
+            "field-ring-snaps" => Self::FieldRingSnaps,
+            "check-mark-snaps" => Self::CheckMarkSnaps,
+            "caret-glide-snaps" => Self::CaretGlideSnaps,
+            "caret-blink-cuts" => Self::CaretBlinkCuts,
+            "caret-glide-stalls" => Self::CaretGlideStalls,
+            "caret-cell-drift" => Self::CaretCellDrift,
+            "menu-scaled" => Self::MenuScaled,
+            "menu-out-slow" => Self::MenuOutSlow,
+            "dialog-scrim-apart" => Self::DialogScrimApart,
+            "fold-stretches" => Self::FoldStretches,
+            "fold-snaps" => Self::FoldSnaps,
+            "card-no-slide" => Self::CardNoSlide,
+            "pane-reflows-each-frame" => Self::PaneReflowsEachFrame,
+            "hover-rows-snap" => Self::HoverRowsSnap,
+            "motion-while-off" => Self::MotionWhileOff,
+            "motion-never-stops" => Self::MotionNeverStops,
+            "motion-while-unfocused" => Self::MotionWhileUnfocused,
+            "close-fade-keeps-last-frame" => Self::CloseFadeKeepsLastFrame,
+            "smooth-row-default-off" => Self::SmoothRowDefaultOff,
+            "smooth-reset-writes-default" => Self::SmoothResetWritesDefault,
+            "terminal-scroll-jumps" => Self::TerminalScrollJumps,
+            "scroll-settles-between-lines" => Self::ScrollSettlesBetweenLines,
+            "selection-shifted-after-glide" => Self::SelectionShiftedAfterGlide,
+            "output-glides" => Self::OutputGlides,
+            "touchpad-glides" => Self::TouchpadGlides,
+            "list-scroll-jumps" => Self::ListScrollJumps,
+            "list-step-differs" => Self::ListStepDiffers,
+            "page-key-jumps" => Self::PageKeyJumps,
+            "smooth-off-glides" => Self::SmoothOffGlides,
+            "smooth-ignores-animations" => Self::SmoothIgnoresAnimations,
+            "scroll-never-settles" => Self::ScrollNeverSettles,
             "signin-without-keyring" => Self::SigninWithoutKeyring,
             "late-status-overwrites" => Self::LateStatusOverwrites,
             "accounts-page-last" => Self::AccountsPageLast,
@@ -3989,7 +4063,6 @@ impl Faults {
         self == Self::FoldsForgottenOnRestart
     }
 
-
     /// AI help's rows write nothing to the settings file.
     pub fn ai_setting_not_written(self) -> bool {
         self == Self::AiSettingNotWritten
@@ -4292,6 +4365,10 @@ struct Frame {
     bodies: BTreeMap<&'static str, DeviceBox>,
     /// Further fields of a screen's line (Settings' `page` and `scroll`).
     screen_fields: BTreeMap<&'static str, serde_json::Map<String, Value>>,
+    /// The moving elements drawn in the frame, by name and key: their `motion` lines' fields.
+    motions: BTreeMap<(&'static str, String), serde_json::Map<String, Value>>,
+    /// For a motion key several elements share, when the motion of the element holding its line began.
+    motion_starts: BTreeMap<(&'static str, String), f64>,
     keyboard: bool,
     scale: f32,
     /// The frame's changes are written (`flush`); a surface painted after that, such as a tooltip, which gpui paints
@@ -4315,6 +4392,8 @@ struct Writer {
     /// The window this writer records when the process has more than one (the help window's is `help`): written as
     /// `window` on every landmark line. None for the main window, whose lines carry no `window`.
     window: Option<&'static str>,
+    /// Frames written under the test clock so far, for the `frame` lines' numbers.
+    frames: u64,
 }
 
 /// The record's handle: cheap to clone, and inert when the record is off.
@@ -4359,6 +4438,7 @@ impl ControlRecord {
             frame: Frame::default(),
             late_before: BTreeSet::new(),
             window: None,
+            frames: 0,
         };
         Self(Some(Rc::new(RefCell::new(writer))))
     }
@@ -4412,7 +4492,9 @@ impl ControlRecord {
     pub fn begin_frame(&self) {
         if let Some(writer) = &self.0 {
             let mut writer = writer.borrow_mut();
-            let Writer { frame, late_before, .. } = &mut *writer;
+            let Writer {
+                frame, late_before, ..
+            } = &mut *writer;
             let drawn = |key: &String| {
                 frame.late.contains(key)
                     || frame
@@ -4420,7 +4502,11 @@ impl ControlRecord {
                         .keys()
                         .any(|(name, index)| format!("surface {name} {index}") == *key)
             };
-            let gone: Vec<String> = late_before.iter().filter(|key| !drawn(key)).cloned().collect();
+            let gone: Vec<String> = late_before
+                .iter()
+                .filter(|key| !drawn(key))
+                .cloned()
+                .collect();
             *late_before = std::mem::take(&mut frame.late);
             writer.frame = Frame::default();
             for key in gone {
@@ -4477,7 +4563,11 @@ impl ControlRecord {
         .size_full();
         let wrapper = div().relative();
         // A control that gives way to a narrow column may shrink below its content's width; others keep it.
-        let wrapper = if spec_shrinks { wrapper.min_w_0().max_w_full().flex_shrink(1.0) } else { wrapper.flex_none() };
+        let wrapper = if spec_shrinks {
+            wrapper.min_w_0().max_w_full().flex_shrink(1.0)
+        } else {
+            wrapper.flex_none()
+        };
         wrapper
             .child(control)
             .child(div().absolute().top_0().left_0().size_full().child(overlay))
@@ -4557,7 +4647,12 @@ impl ControlRecord {
 
     /// A measuring child that writes its box into `field` of landmark (`name`, `index`)'s line, for a box inside a
     /// landmark that is measured as a whole (a row's title). Place it, absolute and full size, inside the element.
-    pub fn landmark_box_field(&self, name: &'static str, index: u32, field: &'static str) -> AnyElement {
+    pub fn landmark_box_field(
+        &self,
+        name: &'static str,
+        index: u32,
+        field: &'static str,
+    ) -> AnyElement {
         let Some(writer) = self.0.clone() else {
             return div().into_any_element();
         };
@@ -4775,8 +4870,16 @@ impl ControlRecord {
                 let mut writer = writer.borrow_mut();
                 writer.frame.keyboard = window.last_input_was_keyboard();
                 writer.frame.scale = window.scale_factor();
-                if let Err(error) = writer.write_changes() {
+                if let Err(error) = writer.write_changes().and_then(|()| writer.write_motions()) {
                     eprintln!("writing the control record: {error}");
+                }
+                // Under the test clock every frame ends with its own line, after every other line of the frame.
+                if crate::motion::test_clock() {
+                    writer.frames += 1;
+                    let line = json!({"record": "frame", "n": writer.frames, "clock_ms": crate::motion::now_ms()});
+                    if let Err(error) = writer.write_line(&line) {
+                        eprintln!("writing the control record: {error}");
+                    }
                 }
                 writer.frame.flushed = true;
             },
@@ -4801,6 +4904,157 @@ impl ControlRecord {
         if let Err(error) = writer.borrow_mut().write_line(&line) {
             eprintln!("writing the control record: {error}");
         }
+    }
+
+    /// A moving element drawn in this frame: its `motion` line's progress, done and animated from `sample`, plus
+    /// `fields` (its drawn values). The line is written at the frame's end when any of them changed since the
+    /// element's last line.
+    pub fn motion(
+        &self,
+        name: &'static str,
+        key: &str,
+        sample: crate::motion::Sample,
+        fields: serde_json::Map<String, Value>,
+    ) {
+        let Some(writer) = &self.0 else { return };
+        let mut writer = writer.borrow_mut();
+        let line = writer
+            .frame
+            .motions
+            .entry((name, key.to_owned()))
+            .or_default();
+        line.insert("progress".into(), json!(sample.progress));
+        line.insert("done".into(), json!(sample.done));
+        line.insert("animated".into(), json!(sample.animated));
+        line.extend(fields);
+    }
+
+    /// As [`ControlRecord::motion`] for a key several elements of a frame may share (control ids repeat across
+    /// screens): the element whose `field` is largest keeps the line.
+    pub fn motion_strongest(
+        &self,
+        name: &'static str,
+        key: &str,
+        field: &str,
+        sample: crate::motion::Sample,
+        fields: serde_json::Map<String, Value>,
+    ) {
+        let Some(writer) = &self.0 else { return };
+        let stronger = {
+            let writer = writer.borrow();
+            let drawn = writer.frame.motions.get(&(name, key.to_owned()));
+            let old = drawn
+                .and_then(|line| line.get(field))
+                .and_then(Value::as_f64);
+            let new = fields.get(field).and_then(Value::as_f64);
+            match (old, new) {
+                (Some(old), Some(new)) => new > old,
+                _ => true,
+            }
+        };
+        if stronger {
+            self.motion(name, key, sample, fields);
+        }
+    }
+
+    /// As [`ControlRecord::motion`] for a key several elements of a frame share (a theme's card in both the dark and
+    /// the light set): the element whose motion began last (`started`, in motion time) keeps the line, so the line
+    /// follows the card the user just changed. On a tie the element drawn later keeps it.
+    pub fn motion_latest(
+        &self,
+        name: &'static str,
+        key: &str,
+        started: f64,
+        sample: crate::motion::Sample,
+        fields: serde_json::Map<String, Value>,
+    ) {
+        let Some(writer) = &self.0 else { return };
+        {
+            let mut writer = writer.borrow_mut();
+            let held = writer
+                .frame
+                .motion_starts
+                .entry((name, key.to_owned()))
+                .or_insert(started);
+            if started < *held {
+                return;
+            }
+            *held = started;
+        }
+        self.motion(name, key, sample, fields);
+    }
+
+    /// A drawn value of a moving element measured while painting (a knob's place): `field` in its `motion` line.
+    pub fn motion_field(&self, name: &'static str, key: &str, field: &'static str, value: Value) {
+        let Some(writer) = &self.0 else { return };
+        writer
+            .borrow_mut()
+            .frame
+            .motions
+            .entry((name, key.to_owned()))
+            .or_default()
+            .insert(field.into(), value);
+    }
+
+    /// A measuring child that writes its box's top-left corner, in device px and not rounded, into the `x` and `y` of a
+    /// moving element's `motion` line. Place it, absolute and full size, inside the element.
+    pub fn motion_place(&self, name: &'static str, key: String) -> AnyElement {
+        if self.0.is_none() {
+            return div().into_any_element();
+        }
+        let record = self.clone();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let scale = window.scale_factor();
+                        record.motion_field(
+                            name,
+                            &key,
+                            "x",
+                            json!(f32::from(bounds.origin.x) * scale),
+                        );
+                        record.motion_field(
+                            name,
+                            &key,
+                            "y",
+                            json!(f32::from(bounds.origin.y) * scale),
+                        );
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element()
+    }
+
+    /// A measuring child that writes its box's left edge, in device px and not rounded, into `field` of a moving
+    /// element's `motion` line. Place it, absolute and full size, inside the element.
+    pub fn motion_left(&self, name: &'static str, key: String, field: &'static str) -> AnyElement {
+        if self.0.is_none() {
+            return div().into_any_element();
+        }
+        let record = self.clone();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let left = f32::from(bounds.origin.x) * window.scale_factor();
+                        record.motion_field(name, &key, field, json!(left));
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element()
     }
 }
 
@@ -4898,7 +5152,10 @@ impl Writer {
     /// Writes surface `key` ("surface NAME INDEX") gone, with an empty box, unless its last line already says so.
     fn write_gone(&mut self, key: &str) -> io::Result<()> {
         let mut words = key.splitn(3, ' ').skip(1);
-        let (Some(name), Some(index)) = (words.next(), words.next().and_then(|n| n.parse::<u32>().ok())) else {
+        let (Some(name), Some(index)) = (
+            words.next(),
+            words.next().and_then(|n| n.parse::<u32>().ok()),
+        ) else {
             return Ok(());
         };
         let line = json!({"record": "surface", "name": name, "index": index, "radius": 0.0, "box": [0, 0, 0, 0]});
@@ -4916,6 +5173,28 @@ impl Writer {
         text.push('\n');
         self.out.write_all(text.as_bytes())?;
         self.out.flush()
+    }
+
+    /// Writes the frame's `motion` lines whose fields changed since each element's last line. The motion time
+    /// (`clock_ms`) is not a change of its own: an element standing still is not written again.
+    fn write_motions(&mut self) -> io::Result<()> {
+        let clock = crate::motion::now_ms();
+        let motions = std::mem::take(&mut self.frame.motions);
+        for ((name, key), fields) in &motions {
+            let mut line = json!({"record": "motion", "name": name, "key": key});
+            for (field, value) in fields {
+                line[field.as_str()] = value.clone();
+            }
+            let text = line.to_string();
+            let last = format!("motion {name} {key}");
+            if self.last.get(&last) != Some(&text) {
+                line["clock_ms"] = json!(clock);
+                self.write_line(&line)?;
+                self.last.insert(last, text);
+            }
+        }
+        self.frame.motions = motions;
+        Ok(())
     }
 
     /// Writes the lines of the frame that differ from the last ones written: landmarks, then one line per screen.

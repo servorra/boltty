@@ -58,8 +58,8 @@ Expected results, fixed before the run:
                    title, and the owner API sends it a carriage return: 5 s later the question still shows and the
                    program runs. A running program that printed OSC 133 prompt marks still makes the close ask.
   Q10 stays-true   (a) the command ends while asked: within 3 s a row holds "Finished just now"; 5 s later the pane
-                   is still listed. (b) the owner API makes another tab active while tab 0 is asked about, then the
-                   user confirms (the button if it shows, else Ctrl+Shift+W once): the other tab's command lives.
+                   is still listed. (b) a click on the other tab's side row makes it active while tab 0 is asked about,
+                   then the user confirms (the button if it shows, else Ctrl+Shift+W once): the other tab's command lives.
                    (c) the asked pane's shell is killed: within 3 s the question is gone, and the other pane's
                    command lives 3 s later. (d) a tab is asked about and a command starts in its idle pane: within
                    3 s a row names it, and the keyboard is on Keep it.
@@ -163,8 +163,9 @@ FAKE = REPO / "scripts/agent-view/fake_acp_agent.py"
 AGENT = "claude"
 ASKED_SECONDS = 2.0
 STAYS_SECONDS = 5.0
-# The window learns of a focus or tab set over the socket from its status read, once a second.
-WINDOW_NOTICES = 1.6
+# Each window keeps its own current tab and focus, which a workspace_set from a connection naming no client does not
+# move, so the gate moves them as a person does and then lets the window settle this long.
+FOCUS_SETTLE = 0.4
 GONE_SECONDS = 2.0
 SILENT_TEXT = "The session server did not answer, so something may still be running here."
 LAST_TEXT = (
@@ -440,8 +441,8 @@ class Window:
         space = self.win.workspace()
         return space["groups"][space["active"]]["focus"]
 
-    def leaves(self):
-        """The active tab's panes in reading order."""
+    def leaves(self, tab=None):
+        """The panes of tab `tab` (the tab the window shows when None) in reading order."""
 
         def walk(layout):
             if "Leaf" in layout:
@@ -450,22 +451,50 @@ class Window:
             return walk(split["first"]) + walk(split["second"])
 
         space = self.win.workspace()
-        return walk(space["groups"][space["active"]]["layout"])
+        return walk(space["groups"][self.shown_tab() if tab is None else tab]["layout"])
 
     def pane_box(self, pane):
         return self.win.landmark_box("pane", self.leaves().index(pane))
 
+    def tab_boxes(self):
+        """{tab index: box} of the window's tabs: the side rows, or the title-bar tabs with top tabs."""
+        side = {tab: line["box"] for tab, line in self.win.rows_by_tab().items() if drawn(line)}
+        if side:
+            return side
+        tabs = sorted((c for c in self.controls() if c.get("kind") == "tab"), key=lambda c: c["box"][0])
+        return {place: c["box"] for place, c in enumerate(tabs)}
+
+    def shown_tab(self):
+        """The tab the window shows: the one whose side row or title-bar tab is checked."""
+        boxes = self.tab_boxes()
+        for c in self.controls():
+            if c.get("checked") and (c.get("group") == "side-tabs" or c.get("kind") == "tab"):
+                for tab, box in boxes.items():
+                    if box == c["box"]:
+                        return tab
+        raise Fail("no tab is drawn as the current one")
+
+    def pane_focused(self, pane):
+        """Whether the window draws `pane` as focused: its side row says so, else the command input lies in it."""
+        rows = [line for line in self.win.landmark_lines("side-pane-row").values() if drawn(line)]
+        if rows:
+            return any(line.get("pane") == pane and line.get("focused") for line in rows)
+        line = self.win.landmark_lines("command-input").get(0)
+        return drawn(line) and inside(line["box"], self.pane_box(pane))
+
     def focus(self, tab, pane=None):
-        space = self.win.workspace()
-        groups = space["groups"]
-        if pane is not None:
-            groups[tab]["focus"] = pane
-        self.win.owner.call(
-            3, "workspace_set", revision=space["revision"], groups=groups, active=tab
-        )
-        want = pane or groups[tab]["focus"]
-        until(lambda: self.focused() == want, f"pane {want} focused", 5)
-        time.sleep(WINDOW_NOTICES)
+        """Shows tab `tab` and focuses `pane` in it (when given) as a person does: a click on the tab's side row or
+        title-bar tab, then a click near the top of the pane; returns once the window draws them so."""
+        if self.shown_tab() != tab:
+            self.win.click_box(until(lambda: self.tab_boxes().get(tab), f"tab {tab}'s row", 5))
+            until(lambda: self.shown_tab() == tab, f"tab {tab} shown", 5)
+        if pane is not None and len(self.leaves(tab)) > 1 and not self.pane_focused(pane):
+            x, y, width, height = self.pane_box(pane)
+            self.win.move(x + width / 2, y + min(40, height / 4))
+            time.sleep(0.15)
+            self.win.x("click", "1")
+            until(lambda: self.pane_focused(pane), f"pane {pane} focused", 5)
+        time.sleep(FOCUS_SETTLE)
 
     def split(self, key="ctrl+shift+d"):
         """Splits the focused pane and returns the new pane, its shell ready."""
@@ -639,8 +668,9 @@ class Window:
     # routes
 
     def side_x(self, place=0):
-        rows = until(lambda: sorted(self.win.rows(), key=lambda c: c["box"][1]), "side rows", 5)
-        self.hover_close(rows[place]["box"])
+        # The tab's own row: the side column also has a row for each project's header.
+        rows = until(lambda: self.win.rows_by_tab().get(place), f"tab {place}'s side row", 5)
+        self.hover_close(rows["box"])
 
     def title_x(self, place=0):
         tabs = until(
@@ -839,7 +869,7 @@ def q3(wrong):
                 if pane in w.listed():
                     w.win.owner.call(1, "close_tab", tab_id=pane)
                     w.gone(pane, 5)
-            until(lambda: w.focused() == base, "the first pane has the focus again", 5)
+            until(lambda: w.pane_focused(base), "the first pane has the focus again", 5)
             time.sleep(0.4)
         return found
 
@@ -1523,8 +1553,9 @@ def q16(wrong):
         config(close_without_asking=[n for n in QUIET if n != "htop"]),
     )
 
+    # The window takes no command-line options; the defaults are printed by the command-line program beside it.
     printed = subprocess.run(
-        [str(APP), "--print-defaults"], capture_output=True, text=True, check=True, timeout=30
+        [str(APP.parent / "boltty-cli"), "--print-defaults"], capture_output=True, text=True, check=True, timeout=30
     ).stdout
     defaults = json.loads(printed)
     for key, want in (("ask_before_closing", True), ("close_without_asking", QUIET)):
@@ -1764,8 +1795,7 @@ def d2(wrong):
         w.focus(0, left)
         less = start_less(w, left)
         write_draft(w, "gate draft one\ngate draft two")
-        w.new_tab()
-        hidden_pane = w.focused()
+        hidden_pane = w.new_tab()
         pi = start_pi(w, hidden_pane)
         time.sleep(1.5)
         write_draft(w, "gate draft three")

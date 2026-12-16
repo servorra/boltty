@@ -67,6 +67,32 @@ Layout, then Startup.
 | Columns | `columns` | Field. "Width of a new window in characters. Applies to new windows." |
 | Rows | `rows` | Field. "Height of a new window in lines. Applies to new windows." |
 
+With Animations on, the window moves gently, on one easing curve and never longer than 320 ms:
+
+- Switches: the knob slides and the track's colour blends from off to on, in 160 ms.
+- Segmented switchers (Shell, Agent, Ask; Settings' choices; the tools): the selected plate slides to the new
+  segment in 160 ms.
+- Theme cards: the check beside the chosen theme fades in, and the old one's fades out, in 160 ms.
+- Text fields: the focus ring and border fade in, in 160 ms, when the field takes the keyboard, by a click or a key.
+- The caret of the command input and of the editor glides to its new place in 120 ms after a click or a jump (Home,
+  End, Ctrl+End); a typed character or an arrow moves it at once. The input's caret blink fades out and back in
+  instead of cutting.
+- Menus, the palette and other popovers fade in from 4 px toward where they open in 160 ms, and fade out in 100 ms.
+- Settings and the close question fade in with the dimmed window behind them in 240 ms, the panel rising 4 px;
+  Settings fades out in 160 ms.
+- Side tabs projects and Files folders: the rows slide open and shut in 240 ms, clipped, while the chevron turns (a
+  Files folder shuts at once).
+- The AI features card and the status line's notices slide up 8 px as they fade in, in 240 ms; the card fades out
+  where it is in 160 ms.
+- The tools panel and the help panel slide in over the panes in 240 ms (the tools panel slides out too); the panes
+  take their new room once, when the slide ends.
+- Hover on buttons, list rows and tabs: the hover fill fades in, in 160 ms.
+
+A setting changes at once, when you click; only the drawing eases, and a click during a motion turns it from where it
+is drawn. Nothing that holds text is ever scaled. With Animations off, or while the window does not have the focus,
+every change is drawn in its final place at once and the caret's blink cuts on and off as before. Nothing moves, and
+no frames are drawn, once a motion has ended.
+
 ### Accounts & models
 
 Hidden while AI features are off; also "Accounts & models…" in the palette and the app

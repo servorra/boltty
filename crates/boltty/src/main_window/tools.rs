@@ -9,8 +9,8 @@ use std::{
     rc::Rc,
 };
 
-use boltty_state::config::{AgentTool, LineStyle, Tool};
 use boltty_api::Client;
+use boltty_state::config::{AgentTool, LineStyle, Tool};
 use boltty_state::files_tree::{self, TreeRow};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Styled,
@@ -212,7 +212,13 @@ pub(super) fn read_files(client: &Client, query: &ToolsQuery) -> Option<FilesRow
         .focused
         .as_deref()
         .and_then(|id| {
-            request_log::exchange(client, 3, "terminal_cwd", &serde_json::json!({"tab_id": id})).ok()
+            request_log::exchange(
+                client,
+                3,
+                "terminal_cwd",
+                &serde_json::json!({"tab_id": id}),
+            )
+            .ok()
         })
         .and_then(|reply| reply["cwd"].as_str().map(str::to_owned))?;
     // Outside any project (Other) the tree is the pane's folder, as with grouping off.
@@ -565,13 +571,15 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// The tools panel, or None while it is closed or gives way to the panes.
+    /// The tools panel, or None while it is closed or gives way to the panes (unless `sliding`: it is drawn while it
+    /// slides away).
     pub(super) fn tools_panel(
         &self,
+        sliding: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.tools_shown() {
+        if !self.tools_shown() && !sliding {
             self.files_nodes_absent(0);
             return None;
         }
@@ -791,13 +799,30 @@ impl MainWindow {
         let mut nodes = Vec::new();
         let mut list = div().relative().flex().flex_col();
         let this = cx.entity();
+        // An opening folder's rows slide open, clipped, under it: the folder's depth, its fold's key and look, and the
+        // rows gathered so far. (A folder's rows are gone once it shuts, so it shuts at once.)
+        let mut opening: Option<(usize, String, super::fades::FoldLook, Vec<AnyElement>)> = None;
         for (index, row) in data.tree.iter().enumerate() {
+            if let Some((depth, ..)) = &opening
+                && row.depth <= *depth
+                && let Some((_, key, look, rows)) = opening.take()
+            {
+                list = list.child(super::fades::fold_rows(key, look, rows, 0.0, false));
+            }
+            let fold = row.dir.then(|| {
+                let key = format!("files:{}", below[index]);
+                let look = self.fold_motion(&key, row.open, false, window);
+                (key, look)
+            });
             let (row_slot, anchor) = (tree_lines::Slot::default(), tree_lines::Slot::default());
             let mut control =
                 Control::new(Kind::ListRow, TREE_IDS + index as u32, row.name.clone())
                     .tree(row.depth, row.dir.then_some(row.open))
                     .tree_anchor(indent, anchor.clone())
                     .group(Group::vertical(FILES_GROUP));
+            if let Some((_, look)) = fold.as_ref().filter(|(_, look)| look.moving) {
+                control = control.chevron_turn(look.turn());
+            }
             if self.tools.selected.as_deref() == Some(row.path.as_str()) {
                 control = control.checked(true);
             }
@@ -819,13 +844,22 @@ impl MainWindow {
             };
             let built = self.kit.build(SCREEN, control, window, cx);
             let state = data.git.get(index).copied().flatten();
-            list = list.child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(self.files_git_row(index, state, &row.name, built))
-                    .child(tree_lines::measure(row_slot.clone())),
-            );
+            let element = div()
+                .relative()
+                .flex_none()
+                .child(self.files_git_row(index, state, &row.name, built))
+                .child(tree_lines::measure(row_slot.clone()))
+                .into_any_element();
+            match &mut opening {
+                Some((_, _, _, rows)) => rows.push(element),
+                None => list = list.child(element),
+            }
+            // This folder's rows come next: they gather under it while it opens (measured as they are drawn).
+            if let Some((key, look)) = fold.filter(|(_, look)| row.open && look.moving)
+                && opening.is_none()
+            {
+                opening = Some((row.depth, key, look, Vec::new()));
+            }
             holders.truncate(row.depth);
             let mut fields = Map::new();
             fields.insert("id".into(), json!(below[index]));
@@ -842,6 +876,9 @@ impl MainWindow {
                 fields,
             });
             holders.push(index);
+        }
+        if let Some((_, key, look, rows)) = opening {
+            list = list.child(super::fades::fold_rows(key, look, rows, 0.0, false));
         }
         let count = u32::try_from(nodes.len()).unwrap_or(u32::MAX);
         self.files_nodes_absent(count);

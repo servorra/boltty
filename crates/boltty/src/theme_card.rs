@@ -58,7 +58,7 @@ pub fn draw(
     face: &Face,
     name: &SharedString,
     (screen, id): (&'static str, u32),
-    state: State,
+    (state, check): (State, Option<f32>),
     scale: f32,
     colors: &Colors,
     record: &ControlRecord,
@@ -115,26 +115,29 @@ pub fn draw(
         .text_color(paint(colors.foreground, 1.0))
         .child(name.clone())
         .child(record.part(screen, id, Part::Label));
-    // The check keeps its room on every card, so a name wraps the same whether or not it is chosen.
-    let strength = match face.mark {
+    // The check keeps its room on every card, so a name wraps the same whether or not it is chosen. Its strength is
+    // the mark's, or as far as its fade has come (`check`).
+    let marked = match face.mark {
         Mark::None => None,
         Mark::Chosen => Some(1.0),
         Mark::Saved => Some(t::THEME_SAVED_CHECK_STRENGTH),
     };
+    let strength = check.or(marked).filter(|strength| *strength > 0.0);
     let mut check = div()
         .relative()
         .flex_none()
         .size(px(t::THEME_CHECK_SIZE))
         .mt(px((t::THEME_NAME_LINE - t::THEME_CHECK_SIZE) / 2.0));
     if let Some(strength) = strength {
-        check = check
-            .child(
-                svg()
-                    .data(Icon::Check.svg())
-                    .size(px(t::THEME_CHECK_SIZE))
-                    .text_color(paint(colors.foreground, strength)),
-            )
-            .child(record.part(screen, id, Part::Check));
+        check = check.child(
+            svg()
+                .data(Icon::Check.svg())
+                .size(px(t::THEME_CHECK_SIZE))
+                .text_color(paint(colors.foreground, strength)),
+        );
+    }
+    if marked.is_some() {
+        check = check.child(record.part(screen, id, Part::Check));
     }
     div()
         .flex()

@@ -15,6 +15,7 @@
 //! of them is escaped ([`escape`]) before it is drawn or recorded.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -24,7 +25,8 @@ use boltty_state::config::{AgentTool, LineStyle, TabGroups};
 use boltty_state::{blocks::home_short, pane_input};
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Task, Window, div, px, svg,
+    KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Task, Window,
+    div, px, svg,
 };
 use serde_json::{Map, Value, json};
 
@@ -64,6 +66,12 @@ const SHELL_MARK: &str = "shell";
 const SHELLS: [&str; 10] = [
     "bash", "sh", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu",
 ];
+
+thread_local! {
+    /// The share of their height the tab rows being built are drawn at: 1, but for the planted `fold-stretches`,
+    /// which squashes a folding project's rows instead of clipping them.
+    static ROW_SQUASH: Cell<f32> = const { Cell::new(1.0) };
+}
 
 /// What the window keeps for the side column between frames.
 pub(super) struct SideTabs {
@@ -367,7 +375,8 @@ fn read_disk_look(cwd: &str) -> DiskLook {
             .and_then(pane_input::git_branch)
             .map(|branch| escape(&branch)),
         worktree: project.is_some()
-            && boltty_state::project::worktree_of(folder).is_some_and(|top| Some(&top) != project.as_ref()),
+            && boltty_state::project::worktree_of(folder)
+                .is_some_and(|top| Some(&top) != project.as_ref()),
         project,
     }
 }
@@ -599,11 +608,16 @@ impl Row {
             return true;
         }
         let filter = filter.to_lowercase();
-        [Some(&self.title), Some(&self.auto_title), Some(&self.sub), self.group.as_ref()]
-            .into_iter()
-            .flatten()
-            .chain(self.panes.iter().map(|(_, title)| title))
-            .any(|text| text.to_lowercase().contains(&filter))
+        [
+            Some(&self.title),
+            Some(&self.auto_title),
+            Some(&self.sub),
+            self.group.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.panes.iter().map(|(_, title)| title))
+        .any(|text| text.to_lowercase().contains(&filter))
     }
 }
 
@@ -635,7 +649,10 @@ fn row_fields(row: &Row) -> Map<String, Value> {
     fields.insert("tooltip".into(), json!(row.tooltip));
     fields.insert("changes".into(), json!(row.changes));
     fields.insert("changes_box".into(), json!([0, 0, 0, 0]));
-    fields.insert("branch_drawn".into(), json!(if row.branch { row.sub.as_str() } else { "" }));
+    fields.insert(
+        "branch_drawn".into(),
+        json!(if row.branch { row.sub.as_str() } else { "" }),
+    );
     fields.insert("branch_box".into(), json!([0, 0, 0, 0]));
     fields.insert("mark".into(), json!(row.mark));
     fields.insert("agent".into(), json!(row.agent));
@@ -644,7 +661,10 @@ fn row_fields(row: &Row) -> Map<String, Value> {
     fields.insert("unread".into(), json!(row.unread));
     fields.insert("group".into(), json!(row.group));
     fields.insert("worktree".into(), json!(row.worktree));
-    fields.insert("branch_drawn".into(), json!(row.branch.then(|| row.sub.clone())));
+    fields.insert(
+        "branch_drawn".into(),
+        json!(row.branch.then(|| row.sub.clone())),
+    );
     fields
 }
 
@@ -686,16 +706,28 @@ impl MainWindow {
         // kept in the folds file) after all its tabs have left it, before Other.
         if self.kit.record().faults().is("empty-project-shown") {
             let kept = self.side.folds_at_start.iter().cloned();
-            let known = self.side.known.iter().flatten().map(|key| key.to_string_lossy().into_owned());
+            let known = self
+                .side
+                .known
+                .iter()
+                .flatten()
+                .map(|key| key.to_string_lossy().into_owned());
             let mut gone: Vec<PathBuf> = kept
                 .chain(known)
                 .filter(|name| !name.is_empty())
                 .map(PathBuf::from)
-                .filter(|key| !sections.iter().any(|(other, _)| other.as_ref() == Some(key)))
+                .filter(|key| {
+                    !sections
+                        .iter()
+                        .any(|(other, _)| other.as_ref() == Some(key))
+                })
                 .collect();
             gone.sort();
             gone.dedup();
-            let other = sections.iter().position(|(key, _)| key.is_none()).unwrap_or(sections.len());
+            let other = sections
+                .iter()
+                .position(|(key, _)| key.is_none())
+                .unwrap_or(sections.len());
             for (offset, key) in gone.into_iter().enumerate() {
                 sections.insert(other + offset, (Some(key), Vec::new()));
             }
@@ -1143,7 +1175,8 @@ impl MainWindow {
                     leaves
                         .into_iter()
                         .map(|id| {
-                            let title = if named && self.kit.record().faults().rename_names_panes() {
+                            let title = if named && self.kit.record().faults().rename_names_panes()
+                            {
                                 self.tab_title(index)
                             } else {
                                 self.status
@@ -1173,7 +1206,11 @@ impl MainWindow {
                             .find(|section| section.tabs.contains(&index))
                             .map_or_else(|| OTHER_GROUP.to_owned(), |section| section.label.clone())
                     }),
-                    sub: if auto_sub { auto_title } else { look.sub.clone() },
+                    sub: if auto_sub {
+                        auto_title
+                    } else {
+                        look.sub.clone()
+                    },
                     branch: look.branch,
                     worktree: look.worktree,
                     mark,
@@ -1196,7 +1233,9 @@ impl MainWindow {
         let active = self.tab_project(self.workspace.active);
         let filtering = !filter.is_empty();
         // The planted `rename-row-not-drawn` leaves the renamed row folded or filtered away like any other.
-        let renaming = self.renaming().filter(|_| !faults.is("rename-row-not-drawn"));
+        let renaming = self
+            .renaming()
+            .filter(|_| !faults.is("rename-row-not-drawn"));
         if self.grouped() {
             return sections
                 .iter()
@@ -1463,7 +1502,7 @@ impl MainWindow {
     fn side_group_head(
         &self,
         section: &Section,
-        shown: &Shown,
+        (shown, turn): (&Shown, Option<f32>),
         filtering: bool,
         index: u32,
         slots: (tree_lines::Slot, tree_lines::Slot),
@@ -1510,28 +1549,31 @@ impl MainWindow {
         fields.insert("branch".into(), json!(branch));
         let record = self.kit.record();
         record.set_landmark_fields("side-tab-group", index, fields);
+        // While the rows fold the chevron turns from right (shut) to down (open).
+        let icon = match turn {
+            Some(degrees) => svg().data(Icon::ChevronRight.svg()).with_transformation(
+                gpui::Transformation::rotate(gpui::radians(degrees.to_radians())),
+            ),
+            None if folded => svg().data(Icon::ChevronRight.svg()),
+            None => svg().data(Icon::ChevronDown.svg()),
+        };
         let chevron = div()
             .relative()
             .flex_none()
             .size(px(t::SIDE_TREE_CHEVRON))
             .child(
-                svg()
-                    .data(
-                        if folded {
-                            Icon::ChevronRight
-                        } else {
-                            Icon::ChevronDown
-                        }
-                        .svg(),
-                    )
-                    .size(px(t::SIDE_TREE_CHEVRON))
+                icon.size(px(t::SIDE_TREE_CHEVRON))
                     .text_color(paint(colors.muted_foreground, 1.0)),
             )
             .child(tree_lines::measure(slots.1));
         let key = section.key.clone();
         let this = cx.entity();
         let presser = cx.entity();
-        let (press_key, press_label, press_tabs) = (section.key.clone(), section.label.clone(), section.tabs.len());
+        let (press_key, press_label, press_tabs) = (
+            section.key.clone(),
+            section.label.clone(),
+            section.tabs.len(),
+        );
         // A list-row control in the rows' group, in their arrow order: Up from a project's first row reaches it, and
         // Enter or Space folds it as a click does; with the keyboard on it the move keys move its project.
         let content = div()
@@ -1583,7 +1625,9 @@ impl MainWindow {
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                 let key = press_key.clone();
                 let label = press_label.clone();
-                presser.update(cx, |this, cx| this.press_side_head(key, label, press_tabs, event.position, cx));
+                presser.update(cx, |this, cx| {
+                    this.press_side_head(key, label, press_tabs, event.position, cx)
+                });
             })
             .child(self.kit.build(SCREEN, control, window, cx))
             .child(tree_lines::measure(slots.0))
@@ -1653,7 +1697,10 @@ impl MainWindow {
         self.side.laid = plan
             .iter()
             .map(|shown| super::side_drag::Laid {
-                key: shown.section.map(|place| sections[place].key.clone()).unwrap_or_default(),
+                key: shown
+                    .section
+                    .map(|place| sections[place].key.clone())
+                    .unwrap_or_default(),
                 head: shown.head,
                 open: shown.open,
                 tabs: shown.drawn.clone(),
@@ -1672,6 +1719,33 @@ impl MainWindow {
         for shown in &plan {
             let mut head_node = None;
             let section = shown.section.map(|place| &sections[place]);
+            // A project's header folds its rows open and shut: the rows slide, clipped, the chevron turns.
+            let fold_key = section
+                .filter(|_| !folded && shown.head)
+                .map(|section| format!("side-tab-group:{}", section.label));
+            let fold = fold_key
+                .as_ref()
+                .map(|key| self.fold_motion(key, shown.open, true, window));
+            let moving = fold.is_some_and(|fold| fold.moving);
+            // While a fold moves its project's rows are all drawn, in their order, those it hides too.
+            let drawn_tabs: Vec<usize> = if moving {
+                let mut all: Vec<usize> =
+                    shown.drawn.iter().chain(&shown.hidden).copied().collect();
+                all.sort_unstable();
+                all.dedup();
+                all
+            } else {
+                shown.drawn.clone()
+            };
+            let stretched = moving && self.kit.record().faults().is("fold-stretches");
+            ROW_SQUASH.with(|squash| {
+                squash.set(if stretched {
+                    fold.map_or(1.0, |fold| fold.share)
+                } else {
+                    1.0
+                })
+            });
+            let mut section_rows: Vec<AnyElement> = Vec::new();
             if let Some(section) = section.filter(|_| !folded && shown.head) {
                 let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
                 if refocus == Some(super::side_drag::Refocus::Head(section.key.clone())) {
@@ -1683,7 +1757,11 @@ impl MainWindow {
                 self.side.head_keys.push(section.key.clone());
                 let head = self.side_group_head(
                     section,
-                    shown,
+                    (
+                        shown,
+                        fold.filter(|fold| fold.moving)
+                            .map(super::fades::FoldLook::turn),
+                    ),
                     !filter.is_empty(),
                     group_count,
                     slots.clone(),
@@ -1715,7 +1793,7 @@ impl MainWindow {
                     });
                 }
             }
-            for row in shown.drawn.iter().map(|&tab| &rows[tab]) {
+            for row in drawn_tabs.iter().map(|&tab| &rows[tab]) {
                 let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
                 let number = number_of(row.tab).filter(|_| numbers_shown);
                 if let Some(number) = number {
@@ -1727,7 +1805,7 @@ impl MainWindow {
                         this.kit.focus_in_group(SCREEN, ROWS, place, window, cx);
                     });
                 }
-                list = list.child(self.side_row(
+                section_rows.push(self.side_row(
                     row,
                     row_count,
                     inner,
@@ -1761,7 +1839,7 @@ impl MainWindow {
                 for (pane, title) in &row.panes {
                     let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
                     let focused = pane == focus;
-                    list = list.child(self.side_pane_row(
+                    section_rows.push(self.side_pane_row(
                         row.tab,
                         (pane, title),
                         focused,
@@ -1793,8 +1871,27 @@ impl MainWindow {
                     }
                 }
             }
+            // A project's rows under its header lie in a column of their own, clipped while the header folds them.
+            match (fold_key, fold) {
+                (Some(key), Some(fold)) if !section_rows.is_empty() => {
+                    list = list.child(super::fades::fold_rows(
+                        key,
+                        fold,
+                        section_rows,
+                        t::SPACE_2,
+                        stretched,
+                    ));
+                }
+                _ => list = list.children(section_rows),
+            }
+            ROW_SQUASH.with(|squash| squash.set(1.0));
             // A folded project's rows are written with an empty box, so the record still says where each tab is.
-            for row in shown.hidden.iter().map(|&tab| &rows[tab]) {
+            for row in shown
+                .hidden
+                .iter()
+                .filter(|tab| !drawn_tabs.contains(tab))
+                .map(|&tab| &rows[tab])
+            {
                 record.landmark_absent("side-tab-row", row_count);
                 let mut fields = row_fields(row);
                 fields.insert("clients".into(), json!(self.tab_clients(row.tab)));
@@ -2062,25 +2159,56 @@ impl MainWindow {
             };
             // The branch is cut first when the row is narrow: it is fitted to what the count and the state word leave,
             // so the count is never cut. The cut text is what the record says was drawn.
-            let indent_px = if self.grouped() && !cards { t::SIDE_TREE_TAB_INDENT } else { t::SPACE_8 };
+            let indent_px = if self.grouped() && !cards {
+                t::SIDE_TREE_TAB_INDENT
+            } else {
+                t::SPACE_8
+            };
             let sub_text = if row.branch && !self.kit.record().faults().count_cut() {
-                let icon_room = if row.auto_sub { 0.0 } else { t::SIDE_SUB_ICON_SIZE + t::SPACE_4 };
+                let icon_room = if row.auto_sub {
+                    0.0
+                } else {
+                    t::SIDE_SUB_ICON_SIZE + t::SPACE_4
+                };
                 let count_room = if row.changes.is_empty() {
                     0.0
                 } else {
-                    text_width(window, &interface_font(), t::SIDE_STATE_TEXT, &row.changes) + t::SPACE_4
+                    text_width(window, &interface_font(), t::SIDE_STATE_TEXT, &row.changes)
+                        + t::SPACE_4
                 };
                 let state_room = if row.state.colour(colors).is_some() {
-                    text_width(window, &interface_font(), t::SIDE_STATE_TEXT, &row.state.label()) + t::SPACE_4
+                    text_width(
+                        window,
+                        &interface_font(),
+                        t::SIDE_STATE_TEXT,
+                        &row.state.label(),
+                    ) + t::SPACE_4
                 } else {
                     0.0
                 };
-                let room = width - indent_px - t::SPACE_8 - t::SESSION_ICON_SIZE - t::ROW_GAP - icon_room - count_room - state_room - 12.0;
-                fit_text(window, t::TERMINAL_FONT_FAMILY, t::SIDE_SUB_TEXT, &row.sub, room)
+                let room = width
+                    - indent_px
+                    - t::SPACE_8
+                    - t::SESSION_ICON_SIZE
+                    - t::ROW_GAP
+                    - icon_room
+                    - count_room
+                    - state_room
+                    - 12.0;
+                fit_text(
+                    window,
+                    t::TERMINAL_FONT_FAMILY,
+                    t::SIDE_SUB_TEXT,
+                    &row.sub,
+                    room,
+                )
             } else {
                 row.sub.clone()
             };
-            fields.insert("branch_drawn".into(), json!(if row.branch { sub_text.as_str() } else { "" }));
+            fields.insert(
+                "branch_drawn".into(),
+                json!(if row.branch { sub_text.as_str() } else { "" }),
+            );
             let mut sub = div()
                 .flex()
                 .items_center()
@@ -2106,11 +2234,11 @@ impl MainWindow {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .child(sub_text.clone())
-                            .child(
-                                self.kit
-                                    .record()
-                                    .landmark_box_field("side-tab-row", place, "branch_box"),
-                            ),
+                            .child(self.kit.record().landmark_box_field(
+                                "side-tab-row",
+                                place,
+                                "branch_box",
+                            )),
                     );
             }
             if !row.changes.is_empty() && !one_line {
@@ -2123,11 +2251,11 @@ impl MainWindow {
                         .text_size(px(t::SIDE_STATE_TEXT))
                         .text_color(paint(colors.muted_foreground, 1.0))
                         .child(row.changes.clone())
-                        .child(
-                            self.kit
-                                .record()
-                                .landmark_box_field("side-tab-row", place, "changes_box"),
-                        )
+                        .child(self.kit.record().landmark_box_field(
+                            "side-tab-row",
+                            place,
+                            "changes_box",
+                        ))
                         .on_mouse_up(MouseButton::Left, {
                             let opener = cx.entity();
                             let pane = self.workspace.groups[index].focus.clone();
@@ -2135,7 +2263,9 @@ impl MainWindow {
                                 // A click on the count opens the Changes tool; it does not also select the tab.
                                 cx.stop_propagation();
                                 let pane = pane.clone();
-                                opener.update(cx, |this, cx| this.open_changes_tool(&pane, window, cx));
+                                opener.update(cx, |this, cx| {
+                                    this.open_changes_tool(&pane, window, cx)
+                                });
                             }
                         }),
                 );
@@ -2167,30 +2297,36 @@ impl MainWindow {
             } else {
                 None
             };
-            content = content.pl(px(indent)).pr(px(t::SPACE_8)).child(match field {
-                Some(field) => div().flex_1().min_w_0().child(field),
-                None => div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(t::SPACE_2))
-                    .child(title)
-                    .child(sub),
-            });
+            content = content
+                .pl(px(indent))
+                .pr(px(t::SPACE_8))
+                .child(match field {
+                    Some(field) => div().flex_1().min_w_0().child(field),
+                    None => div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(t::SPACE_2))
+                        .child(title)
+                        .child(sub),
+                });
         }
         let this = cx.entity();
         let mut control = Control::new(Kind::ListRow, id, row.title.clone())
             .tab_row()
             .group(ROWS)
             .checked(active)
-            .height(if card {
-                t::SIDE_CARD_HEIGHT
-            } else if one_line {
-                t::SIDE_LINE_ROW_HEIGHT
-            } else {
-                t::SIDE_TAB_ROW_HEIGHT
-            })
+            .height(
+                ROW_SQUASH.with(Cell::get)
+                    * if card {
+                        t::SIDE_CARD_HEIGHT
+                    } else if one_line {
+                        t::SIDE_LINE_ROW_HEIGHT
+                    } else {
+                        t::SIDE_TAB_ROW_HEIGHT
+                    },
+            )
             .width(width)
             .content(content)
             .on_click(move |window, cx| {
@@ -2232,10 +2368,14 @@ impl MainWindow {
             .relative()
             .flex_none()
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                menu.update(cx, |this, cx| this.open_tab_menu(index, event.position, window, cx));
+                menu.update(cx, |this, cx| {
+                    this.open_tab_menu(index, event.position, window, cx)
+                });
             })
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                presser.update(cx, |this, cx| this.press_side_tab(index, event.position, cx));
+                presser.update(cx, |this, cx| {
+                    this.press_side_tab(index, event.position, cx)
+                });
             });
         if self.side_row_moving(index) {
             holder = holder.opacity(super::side_drag::MOVING_OPACITY);

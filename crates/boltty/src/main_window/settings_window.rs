@@ -23,9 +23,7 @@ use crate::{
     request_log,
     settings::{
         ButtonAction, Changes, Host, KeyOutcome, Request, Sheet, SheetKind,
-        pages::{
-            themes::{colors_without, theme_choice},
-        },
+        pages::themes::{colors_without, theme_choice},
     },
     window_theme::{ThemeLists, chosen_id, window_theme},
 };
@@ -127,14 +125,18 @@ impl MainWindow {
             return true;
         }
         // Escape on a sign-in dialog closes the dialog (Cancel or Close), not Settings.
-        if self.settings.accounts().dialog.is_some() && chord.key == boltty_state::keys::Key::Escape {
+        if self.settings.accounts().dialog.is_some() && chord.key == boltty_state::keys::Key::Escape
+        {
             self.close_signin_dialog(cx);
             cx.notify();
             return true;
         }
         // Escape or Enter on a Remove or Sign out question keeps (Keep it has the keyboard), and does not close
         // Settings.
-        if matches!(chord.key, boltty_state::keys::Key::Escape | boltty_state::keys::Key::Enter) {
+        if matches!(
+            chord.key,
+            boltty_state::keys::Key::Escape | boltty_state::keys::Key::Enter
+        ) {
             let page = self.settings.accounts();
             if page.confirm.take().is_some() || std::mem::take(&mut page.confirm_sign_out) {
                 cx.notify();
@@ -184,14 +186,28 @@ impl MainWindow {
         if let Some((_, value)) = changes.iter().find(|(key, _)| *key == "pane_commands")
             && !self.kit.record().faults().is("settings-no-confirm")
         {
-            let value = value.clone().unwrap_or_else(|| json!(boltty_core::PaneCommands::default().name()));
-            let _ = crate::request_log::exchange(&self.client, 3, "pane_commands_confirm", &json!({"value": value}));
+            let value = value
+                .clone()
+                .unwrap_or_else(|| json!(boltty_core::PaneCommands::default().name()));
+            let _ = crate::request_log::exchange(
+                &self.client,
+                3,
+                "pane_commands_confirm",
+                &json!({"value": value}),
+            );
         }
         // Turning "Pass copies to the outer terminal" on here is the window's yes to it, in the same way.
-        if changes.iter().any(|(key, value)| *key == "attach_forward_clipboard" && *value == Some(json!(true)))
+        if changes
+            .iter()
+            .any(|(key, value)| *key == "attach_forward_clipboard" && *value == Some(json!(true)))
             && !self.kit.record().faults().is("settings-no-confirm")
         {
-            let _ = crate::request_log::exchange(&self.client, 3, "pane_commands_confirm", &json!({"forward_clipboard": true}));
+            let _ = crate::request_log::exchange(
+                &self.client,
+                3,
+                "pane_commands_confirm",
+                &json!({"forward_clipboard": true}),
+            );
         }
         if previewed {
             self.apply_theme(cx);
@@ -343,8 +359,9 @@ impl MainWindow {
         let host: Host = Rc::new(move |request, window, cx| {
             this.update(cx, |this, cx| this.settings_request(request, window, cx));
         });
+        let look = self.dialog_motion("settings", self.settings.is_open(), window);
         self.settings
-            .render(&self.kit, &self.colors, &host, window, cx)
+            .render(&self.kit, &self.colors, &host, look, window, cx)
     }
 
     /// The settings file, looked at for a change made outside the window: new settings are applied, and Settings
@@ -688,7 +705,8 @@ impl MainWindow {
             self.inputs.set_line_editors(&config.line_input_programs);
         }
         self.inputs.set_history_ctrl_r(config.history_ctrl_r);
-        self.compose.configure(crate::pane::compose_settings(config));
+        self.compose
+            .configure(crate::pane::compose_settings(config));
         self.worktree_template = config.worktree_folder.clone();
         // The window-wide Command input changed: every pane follows it, as new panes will.
         self.follow_command_input(!self.overrides.editor_mode(config), cx);

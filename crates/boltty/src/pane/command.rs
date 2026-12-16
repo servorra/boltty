@@ -12,13 +12,14 @@ use std::{
     collections::{BTreeSet, HashMap},
     path::PathBuf,
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use boltty_core::{MODE_ALT_SCREEN, MODE_BRACKETED_PASTE};
 use boltty_state::{
     command_input::{Highlighter, History},
     config::HistoryCtrlR,
+    cursor_blink::Blink,
     keys::Key,
     pane_input::{self, Aside, PaneInput, Rules, Step, Target, View},
     shell_complete::{self, Shell},
@@ -134,6 +135,9 @@ pub struct InputShown {
     pub aside: Option<Aside>,
     /// The caret shows now (the blink's on phase, or it rests).
     pub caret: bool,
+    /// How the caret blinks: the config's blink, when it last restarted (motion time, ms), and whether the window
+    /// has the focus (without it the caret stays shown).
+    pub blink: (Blink, f64, bool),
     /// The input is in Agent mode.
     pub agent: bool,
     /// The agent tool Agent mode starts, by its place in the config.
@@ -266,7 +270,8 @@ impl TerminalPane {
         Some(InputShown {
             view,
             aside: target.err(),
-            caret: !self.window_active || self.blink.visible(self.blink_start.elapsed()),
+            caret: !self.window_active || self.blink.visible(self.blink_elapsed()),
+            blink: (self.blink, self.blink_start, self.window_active),
             agent: input.agent,
             agent_tool: input.agent_tool,
             ask: input.ask,
@@ -365,8 +370,13 @@ impl TerminalPane {
     /// without Enter,
     /// followed by Ctrl+R, and the input steps aside until the next prompt. Text of several lines cannot be handed
     /// over, so for it the panel opens whatever the shell binds.
-    fn history_panel_key(&mut self, chord: boltty_state::keys::Chord, cx: &mut Context<Self>) -> bool {
-        let ctrl_r = chord.key == Key::Char('r') && chord.mods.ctrl && !chord.mods.shift && !chord.mods.alt;
+    fn history_panel_key(
+        &mut self,
+        chord: boltty_state::keys::Chord,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ctrl_r =
+            chord.key == Key::Char('r') && chord.mods.ctrl && !chord.mods.shift && !chord.mods.alt;
         let faults = self.record.faults();
         // Only a prompt mark that says Ctrl+R is the shell's own default search lets the panel open by default; a
         // shell that does not say (fish has no such report) keeps the key, as it would in any terminal.
@@ -393,7 +403,11 @@ impl TerminalPane {
             return true;
         }
         // The planted fault `history-handover-enter` sends the line with Enter instead of the shell's Ctrl+R.
-        let end: &[u8] = if faults.history_handover_enter() { b"\r" } else { b"\x12" };
+        let end: &[u8] = if faults.history_handover_enter() {
+            b"\r"
+        } else {
+            b"\x12"
+        };
         let bytes = input.model.hand_over_to_shell(seq, end);
         input.sent_at = Some(Instant::now());
         self.send(&bytes);
@@ -421,7 +435,10 @@ impl TerminalPane {
 
     /// The command input's text ("" with the classic input), which the history panel opens with.
     pub(crate) fn history_query(&self) -> String {
-        self.input.as_ref().map(|input| input.model.text().to_owned()).unwrap_or_default()
+        self.input
+            .as_ref()
+            .map(|input| input.model.text().to_owned())
+            .unwrap_or_default()
     }
 
     /// A command taken from the history panel. Control characters other than tab and newline are left out first, so
@@ -430,7 +447,12 @@ impl TerminalPane {
     /// at its prompt: over a running program or a password read it waits in the input for the next prompt. With the
     /// classic input it is pasted at the shell's prompt (a bracketed paste), and `run` adds Enter; over a program
     /// nothing is sent.
-    pub(crate) fn take_history_command(&mut self, command: &str, run: bool, cx: &mut Context<Self>) {
+    pub(crate) fn take_history_command(
+        &mut self,
+        command: &str,
+        run: bool,
+        cx: &mut Context<Self>,
+    ) {
         let faults = self.record.faults();
         let text = if faults.history_presses_keys() {
             command.to_owned()
@@ -464,20 +486,53 @@ impl TerminalPane {
         if !self.window_active {
             return true;
         }
-        let now = Instant::now();
-        let next = self.blink.next_change(self.blink_start, now);
-        if let (None, Some(at)) = (&self.blink_task, next) {
-            let wait = at.saturating_duration_since(now);
-            self.blink_task = Some(cx.spawn(async move |pane, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = pane.update(cx, |pane, cx| {
-                    pane.blink_task = None;
-                    cx.notify();
-                });
-            }));
+        let elapsed = self.blink_elapsed();
+        // On the test clock the blink follows the clock's steps, never the real time.
+        if !crate::motion::test_clock() {
+            let now = Instant::now();
+            let start = now.checked_sub(elapsed).unwrap_or(now);
+            let next = self.blink.next_change(start, now);
+            if let (None, Some(at)) = (&self.blink_task, next) {
+                self.wake_in(at.saturating_duration_since(now), cx);
+            }
         }
-        self.blink
-            .visible(now.saturating_duration_since(self.blink_start))
+        self.blink.visible(elapsed)
+    }
+
+    /// Draws the pane again after `wait`, unless a wake is already due by then.
+    fn wake_in(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        if self.blink_task.is_some() {
+            return;
+        }
+        self.blink_task = Some(cx.spawn(async move |pane, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.blink_task = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Draws the pane (and so its input's caret, whose blink fades) again after `wait` on the real clock: the next
+    /// fade's start. A wake already due sooner stands.
+    pub(crate) fn wake_caret_in(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        let due = Instant::now() + wait;
+        if self.caret_task.as_ref().is_some_and(|(at, _)| *at <= due) {
+            return;
+        }
+        let task = cx.spawn(async move |pane, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.caret_task = None;
+                cx.notify();
+            });
+        });
+        self.caret_task = Some((due, task));
+    }
+
+    /// How long ago the blink restarted, in motion time.
+    fn blink_elapsed(&self) -> Duration {
+        Duration::from_secs_f64(((crate::motion::now() - self.blink_start) / 1000.0).max(0.0))
     }
 
     /// Commands the pane's finished blocks ran join the shared history.
@@ -536,10 +591,19 @@ impl TerminalPane {
         let program = matches!(target, Target::Program(_));
         // Ctrl+R in a program reading a line (a nested shell, python, psql) is the program's own: it gets the typed
         // line and Ctrl+R, and its keys go there until that line ends, as after Shift+Tab.
-        if program && chord.key == Key::Char('r') && chord.mods.ctrl && !chord.mods.shift && !chord.mods.alt {
+        if program
+            && chord.key == Key::Char('r')
+            && chord.mods.ctrl
+            && !chord.mods.shift
+            && !chord.mods.alt
+        {
             let mut bytes = input.model.hand_over().unwrap_or_default();
             // The planted fault `history-handover-enter` sends the line with Enter here too, as at the shell's prompt.
-            bytes.push(if self.record.faults().history_handover_enter() { b'\r' } else { 0x12 });
+            bytes.push(if self.record.faults().history_handover_enter() {
+                b'\r'
+            } else {
+                0x12
+            });
             input.handed = true;
             self.send(&bytes);
             cx.notify();

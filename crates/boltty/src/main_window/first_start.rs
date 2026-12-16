@@ -199,13 +199,16 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // The card slides in as it fades in, and after the answer fades out where it is, taking nothing.
+        let shown = self.first_start.is_some();
+        let look = self.card_motion("ai-first-start", shown, window);
         let record = self.kit.record();
         let faults = record.faults();
-        let Some(card) = &mut self.first_start else {
+        let Some(look) = look else {
             record.landmark_absent("ai-first-start", 0);
             return None;
         };
-        let focus = card.focus.clone();
+        let focus = self.first_start.as_ref().map(|card| card.focus.clone());
         let raw = faults.card_raw_colours();
         let ground = if raw { RAW_CARD } else { self.colors.card };
         let border = if raw { RAW_BORDER } else { self.colors.border };
@@ -260,9 +263,12 @@ impl MainWindow {
             .flex_col()
             .gap(px(t::SPACE_16))
             .w(px(CARD_WIDTH))
-            .p(px(t::SPACE_24))
-            .track_focus(&focus)
-            .occlude()
+            .p(px(t::SPACE_24));
+        let panel = match &focus {
+            Some(focus) => panel.track_focus(focus).occlude(),
+            None => panel,
+        };
+        let panel = panel
             .rounded_surface(self.kit.record(), "first-start", t::RADIUS_LARGE)
             .border(px(hair))
             .border_color(paint(border, 1.0))
@@ -273,22 +279,29 @@ impl MainWindow {
         let mut fields = Map::new();
         fields.insert("title".into(), Value::from(""));
         fields.insert("text".into(), Value::from(BODY));
-        // Measured from a wrapper with no edge of its own, so the box holds the border too.
+        let whole = |value: f32| (value * scale).round() / scale;
+        // Measured from a wrapper with no edge of its own, so the box holds the border too; once answered, the card
+        // fading out is not the card any more.
+        let mark = if look.leaving {
+            record.landmark_absent("ai-first-start", 0);
+            div().into_any_element()
+        } else {
+            record.landmark_with_fields("ai-first-start", 0, fields)
+        };
         let panel = div()
             .relative()
             .flex_none()
+            .top(px(whole(look.offset)))
+            .opacity(look.opacity)
             .child(panel)
-            .child(record.landmark_with_fields("ai-first-start", 0, fields));
-        // The same dim layer as Settings'; a click on it answers nothing.
-        let scrim = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .bg(paint([0, 0, 0, 255], t::SETTINGS_SCRIM_OPACITY))
-            .occlude();
+            .child(mark);
+        // The same dim layer as Settings', fading with the card; a click on it answers nothing.
+        let scrim = div().absolute().top_0().left_0().size_full().bg(paint(
+            [0, 0, 0, 255],
+            t::SETTINGS_SCRIM_OPACITY * look.opacity,
+        ));
+        let scrim = if look.leaving { scrim } else { scrim.occlude() };
         let viewport = window.viewport_size();
-        let whole = |value: f32| (value * scale).round() / scale;
         let left = whole((f32::from(viewport.width) - CARD_WIDTH) / 2.0).max(0.0);
         let placed = div()
             .absolute()

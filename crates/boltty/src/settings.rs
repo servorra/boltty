@@ -30,8 +30,8 @@ use boltty_state::{
 };
 use gpui::{
     AnyElement, App, Bounds, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, ScrollHandle, ScrollWheelEvent, SharedString, StatefulInteractiveElement,
-    Styled, Window, canvas, div, point, px,
+    ParentElement, Pixels, ScrollHandle, ScrollWheelEvent, SharedString,
+    StatefulInteractiveElement, Styled, Window, canvas, div, point, px,
 };
 use serde_json::{Value, json};
 
@@ -976,9 +976,17 @@ pub fn whole_number(text: &str) -> Result<Value, String> {
 
 /// A field's text as a list of program names, separated by spaces or commas.
 pub fn program_names(text: &str) -> Result<Value, String> {
-    let names: Vec<&str> = text.split([' ', ',']).filter(|name| !name.is_empty()).collect();
-    match names.iter().find(|name| !boltty_state::config::valid_program_name(name)) {
-        Some(name) => Err(format!("\u{201c}{name}\u{201d} is not a program name (15 characters at most)")),
+    let names: Vec<&str> = text
+        .split([' ', ','])
+        .filter(|name| !name.is_empty())
+        .collect();
+    match names
+        .iter()
+        .find(|name| !boltty_state::config::valid_program_name(name))
+    {
+        Some(name) => Err(format!(
+            "\u{201c}{name}\u{201d} is not a program name (15 characters at most)"
+        )),
         None => Ok(json!(names)),
     }
 }
@@ -1589,8 +1597,12 @@ impl SettingsWindow {
 
     /// The settings that take the program to start again at `place` out.
     pub fn remove_program(&self, place: usize) -> Option<Changes> {
-        let config = self.config().cloned().unwrap_or_else(Config::window_defaults);
-        pages::sessions::without_program(&config.restore_programs, place).map(|list| vec![("restore_programs", Some(list))])
+        let config = self
+            .config()
+            .cloned()
+            .unwrap_or_else(Config::window_defaults);
+        pages::sessions::without_program(&config.restore_programs, place)
+            .map(|list| vec![("restore_programs", Some(list))])
     }
 
     /// The settings that take the agent tool at `place` out.
@@ -2002,7 +2014,11 @@ impl SettingsWindow {
         if self
             .edit
             .as_ref()
-            .and_then(|edit| self.rows().get(edit.row).map(|row| row.key.starts_with("account.")))
+            .and_then(|edit| {
+                self.rows()
+                    .get(edit.row)
+                    .map(|row| row.key.starts_with("account."))
+            })
             .unwrap_or(false)
         {
             self.commit();
@@ -2015,8 +2031,11 @@ impl SettingsWindow {
         {
             self.commit();
         }
-        if let Some(RowControl::Field { text, .. }) =
-            self.rows().get(row).filter(|row| row.enabled).map(|row| &row.control)
+        if let Some(RowControl::Field { text, .. }) = self
+            .rows()
+            .get(row)
+            .filter(|row| row.enabled)
+            .map(|row| &row.control)
         {
             self.edit = Some(Edit {
                 row,
@@ -2069,16 +2088,18 @@ impl SettingsWindow {
                         .as_u64()
                         .is_some_and(|number| (least..=most).contains(&number))
                 {
-                    self.problem = Some(
-                        row.range_problem
-                            .map_or_else(|| format!("{}: from {least} to {most}", row.label), str::to_owned),
-                    );
+                    self.problem = Some(row.range_problem.map_or_else(
+                        || format!("{}: from {least} to {most}", row.label),
+                        str::to_owned,
+                    ));
                     return None;
                 }
                 Some(row.changes(value))
             }
             Err(why) => {
-                let problem = row.range_problem.map_or_else(|| format!("{}: {why}", row.label), str::to_owned);
+                let problem = row
+                    .range_problem
+                    .map_or_else(|| format!("{}: {why}", row.label), str::to_owned);
                 // The planted `field-overwrites-on-error` shows no error on the row.
                 if !self.faults.is("field-overwrites-on-error") {
                     self.accounts.row_errors.insert(row.key, problem.clone());
@@ -2270,13 +2291,20 @@ impl SettingsWindow {
 
     /// A key in the field of row `row`.
     fn field_key(&mut self, row: usize, chord: Chord, typed: Option<&str>) -> KeyOutcome {
-        let area = self.rows().get(row).is_some_and(|row| row.multiline.is_some());
+        let area = self
+            .rows()
+            .get(row)
+            .is_some_and(|row| row.multiline.is_some());
         // In a text area Enter adds a line; Ctrl+Enter writes it, as Enter does in a one-line field.
         if chord.key == Key::Enter && !chord.mods.alt && chord.mods.ctrl == area {
             return self.commit().map_or(KeyOutcome::Taken, KeyOutcome::Store);
         }
         if area && chord.key == Key::Enter && !chord.mods.ctrl && !chord.mods.alt {
-            return if self.insert(row, "\n") { KeyOutcome::Taken } else { KeyOutcome::Ignored };
+            return if self.insert(row, "\n") {
+                KeyOutcome::Taken
+            } else {
+                KeyOutcome::Ignored
+            };
         }
         self.begin_edit(row);
         let Some(edit) = self.edit.as_mut() else {
@@ -2330,7 +2358,10 @@ impl SettingsWindow {
     /// Adds typed text to the edit of row `row`, replacing it all after Ctrl+A. Control characters are not text.
     fn insert(&mut self, row: usize, typed: &str) -> bool {
         // A text area takes line breaks (pasted ones as `\n`); no field takes another control character.
-        let area = self.rows().get(row).is_some_and(|row| row.multiline.is_some());
+        let area = self
+            .rows()
+            .get(row)
+            .is_some_and(|row| row.multiline.is_some());
         let normal;
         let typed = if area && typed.contains('\r') {
             normal = typed.replace("\r\n", "\n").replace('\r', "\n");
@@ -2338,7 +2369,11 @@ impl SettingsWindow {
         } else {
             typed
         };
-        if typed.is_empty() || typed.chars().any(|c| c.is_control() && !(area && c == '\n')) {
+        if typed.is_empty()
+            || typed
+                .chars()
+                .any(|c| c.is_control() && !(area && c == '\n'))
+        {
             return false;
         }
         self.begin_edit(row);
@@ -2434,16 +2469,19 @@ impl SettingsWindow {
         self.scroll_into(span, body, window.scale_factor());
     }
 
-    /// The Settings window over the main window while it is open; None while it is closed. The record's
-    /// `settings` line and the error banner's landmark are written either way.
+    /// The Settings window over the main window while it is open, and while it fades out after it closed (`look`,
+    /// then taking no key and no pointer); None while it is closed. The record's `settings` line and the error
+    /// banner's landmark are written either way.
     pub fn render(
         &mut self,
         kit: &Kit,
         colors: &Colors,
         host: &Host,
+        look: Option<crate::motion::DialogLook>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        let look = look.unwrap_or_default();
         if self.open && self.reveal_editor {
             self.reveal(window);
         }
@@ -2495,10 +2533,12 @@ impl SettingsWindow {
         for index in 0..drawn.dividers {
             record.landmark_absent("settings-divider", index);
         }
-        if !self.open {
+        if !self.open && !look.closing {
             return None;
         }
-        kit.trap_in_build_order(SCREEN);
+        if !look.closing {
+            kit.trap_in_build_order(SCREEN);
+        }
         let scale = window.scale_factor();
         self.scroll = self.clamped(self.scroll, scale);
         let mut fields = serde_json::Map::new();
@@ -2558,12 +2598,14 @@ impl SettingsWindow {
             .child(body)
             .children(banner)
             .child(footer);
-        let panel = div()
-            .size_full()
-            .flex()
-            .overflow_hidden()
-            .track_focus(&self.focus)
-            .occlude()
+        // While it fades out after closing, it takes no key and no pointer.
+        let panel = div().size_full().flex().overflow_hidden();
+        let panel = if look.closing {
+            panel
+        } else {
+            panel.track_focus(&self.focus).occlude()
+        };
+        let panel = panel
             .rounded_surface(kit.record(), "settings-panel", t::SETTINGS_PANEL_RADIUS)
             .border(px(hair))
             .border_color(paint(colors.border, 1.0))
@@ -2591,33 +2633,61 @@ impl SettingsWindow {
             .bg(paint(
                 [0, 0, 0, 255],
                 // The planted `scrim-faint` fault dims at a sixth of the strength.
-                if self.faults.scrim_faint() {
-                    t::SETTINGS_SCRIM_OPACITY / 6.0
-                } else {
-                    t::SETTINGS_SCRIM_OPACITY
-                },
+                look.scrim
+                    * if self.faults.scrim_faint() {
+                        t::SETTINGS_SCRIM_OPACITY / 6.0
+                    } else {
+                        t::SETTINGS_SCRIM_OPACITY
+                    },
             ))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                if !ignored {
-                    close(Request::Close, window, cx);
-                }
-            })
             .child(record.landmark("settings-scrim", 0));
-        let ai = self.config().map(|config| config.ai.clone()).unwrap_or_default();
+        let scrim = if look.closing {
+            scrim
+        } else {
+            scrim
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    if !ignored {
+                        close(Request::Close, window, cx);
+                    }
+                })
+        };
+        let ai = self
+            .config()
+            .map(|config| config.ai.clone())
+            .unwrap_or_default();
         // The measuring child is the wrapper's, which has no edge of its own, so it measures the panel's outer box.
+        // The panel fades with the backdrop and rises into its place as it opens.
         let placed = div()
             .absolute()
             .left(px(place.left))
-            .top(px(top))
+            // On whole device pixels, so its text stays sharp while it rises.
+            .top(px(top + (look.rise * scale).round() / scale))
             .w(px(place.width))
             .h(px(place.height))
+            .opacity(look.panel)
             .child(panel)
             .child(record.landmark("settings-panel", 0))
             // Accounts & models' sign-in dialog, over the panel.
-            .children(pages::accounts::dialog(&mut self.accounts, kit, colors, host, self.faults, window, cx))
+            .children(pages::accounts::dialog(
+                &mut self.accounts,
+                kit,
+                colors,
+                host,
+                self.faults,
+                window,
+                cx,
+            ))
             // The prompt preview, over the panel too.
-            .children(pages::ai_help::preview(&mut self.accounts, &ai, kit, colors, host, window, cx));
+            .children(pages::ai_help::preview(
+                &mut self.accounts,
+                &ai,
+                kit,
+                colors,
+                host,
+                window,
+                cx,
+            ));
         Some(
             div()
                 .absolute()
@@ -2877,7 +2947,11 @@ impl SettingsWindow {
                         .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
                         .text_color(paint(colors.muted_foreground, 1.0))
                         .child(group)
-                        .child(kit.record().landmark_with_text("settings-group-label", drawn.labels, group.to_owned())),
+                        .child(kit.record().landmark_with_text(
+                            "settings-group-label",
+                            drawn.labels,
+                            group.to_owned(),
+                        )),
                 );
                 drawn.labels += 1;
             } else if index > 0 && dividers {
@@ -3001,7 +3075,11 @@ impl SettingsWindow {
             .group(Group::horizontal(row_group(row.key)))
             .scrolls()
             .on_click(move |window, cx| {
-                host(Request::Button(ButtonAction::Remove(list, item)), window, cx);
+                host(
+                    Request::Button(ButtonAction::Remove(list, item)),
+                    window,
+                    cx,
+                );
             });
             kit.build(SCREEN, button, window, cx)
         });
@@ -3055,7 +3133,11 @@ impl SettingsWindow {
                     .font_weight(FontWeight(f32::from(t::WEIGHT_MEDIUM)))
                     .text_color(paint(colors.foreground, 1.0))
                     .child(row.label.clone())
-                    .child(record.landmark_with_text("settings-row-title", place, row.label.to_string())),
+                    .child(record.landmark_with_text(
+                        "settings-row-title",
+                        place,
+                        row.label.to_string(),
+                    )),
             )
             .child(description)
             .children(dot);
@@ -3070,7 +3152,11 @@ impl SettingsWindow {
                 )
             }
             // A text area is as wide as the page and sits under its words.
-            _ if row.multiline.is_some() && !row.record_group.is_some_and(|group| group.starts_with("provider:")) => {
+            _ if row.multiline.is_some()
+                && !row
+                    .record_group
+                    .is_some_and(|group| group.starts_with("provider:")) =>
+            {
                 (true, false)
             }
             _ => (false, false),
@@ -3090,7 +3176,13 @@ impl SettingsWindow {
                 .min_w_0()
                 .items_center()
                 .gap(px(t::SPACE_6))
-                .child(div().flex_none().size(px(t::SPACE_8)).rounded(px(t::SPACE_4)).bg(paint(color, 1.0)))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(t::SPACE_8))
+                        .rounded(px(t::SPACE_4))
+                        .bg(paint(color, 1.0)),
+                )
                 .child(
                     div()
                         .min_w_0()
@@ -3104,10 +3196,16 @@ impl SettingsWindow {
         });
         // Accounts & models' rows wrap in a narrow window: the words keep a readable width, and the state, the buttons
         // and a field go to the next line rather than past the panel's edge.
-        let wraps = row.record_group.is_some_and(|group| group.starts_with("provider:"));
+        let wraps = row
+            .record_group
+            .is_some_and(|group| group.starts_with("provider:"));
         let face = div().relative().flex();
         let face = if wraps { face.flex_wrap() } else { face };
-        let words = if wraps { words.min_w(px(t::ACCOUNT_WORDS_MIN_WIDTH)) } else { words };
+        let words = if wraps {
+            words.min_w(px(t::ACCOUNT_WORDS_MIN_WIDTH))
+        } else {
+            words
+        };
         let face = if stacked {
             face.flex_col().items_start()
         } else {
@@ -3168,7 +3266,10 @@ impl SettingsWindow {
         cx: &mut App,
     ) -> AnyElement {
         let id = FIRST_ROW_ID + index as u32;
-        let label = row.control_label.clone().unwrap_or_else(|| row.label.clone());
+        let label = row
+            .control_label
+            .clone()
+            .unwrap_or_else(|| row.label.clone());
         match &row.control {
             RowControl::Switch { on } => {
                 let host = Rc::clone(host);
@@ -3248,7 +3349,15 @@ impl SettingsWindow {
                 let typing = focus.is_focused(window);
                 let area = row.multiline;
                 let inside = if area.is_some() {
-                    area_text(shown, selected, typing, index, &self.areas[index], colors, window)
+                    area_text(
+                        shown,
+                        selected,
+                        typing,
+                        index,
+                        &self.areas[index],
+                        colors,
+                        window,
+                    )
                 } else {
                     field_text(shown, selected, typing, colors, window)
                 };
@@ -3257,8 +3366,20 @@ impl SettingsWindow {
                 // A disabled row's field (Settings > Sessions with Restore layout off) is drawn disabled and takes
                 // no edit.
                 let enabled = row.enabled;
-                let field = Control::new(if area.is_some() { Kind::TextArea } else { Kind::Field }, id, label);
-                let field = if row.fill || area.is_some() { field } else { field.width(width) };
+                let field = Control::new(
+                    if area.is_some() {
+                        Kind::TextArea
+                    } else {
+                        Kind::Field
+                    },
+                    id,
+                    label,
+                );
+                let field = if row.fill || area.is_some() {
+                    field
+                } else {
+                    field.width(width)
+                };
                 let mut field = field
                     .focus(focus)
                     .field_text(recorded)
@@ -3294,7 +3415,11 @@ impl SettingsWindow {
                                 .justify_end()
                                 .text_size(px(t::TEXT_DESCRIPTION))
                                 .text_color(paint(colors.muted_foreground, 1.0))
-                                .child(format!("{} of {}", group_digits(typed.chars().count()), group_digits(most))),
+                                .child(format!(
+                                    "{} of {}",
+                                    group_digits(typed.chars().count()),
+                                    group_digits(most)
+                                )),
                         )
                         .into_any_element();
                 }
@@ -3367,7 +3492,10 @@ impl SettingsWindow {
             RowControl::Buttons(buttons) => {
                 let mut tray = div().flex().flex_none().items_center().gap(px(t::SPACE_8));
                 // Accounts & models' buttons wrap within the panel's width in a narrow window.
-                if row.record_group.is_some_and(|group| group.starts_with("provider:")) {
+                if row
+                    .record_group
+                    .is_some_and(|group| group.starts_with("provider:"))
+                {
                     tray = tray.flex_wrap().max_w_full();
                 }
                 for (place, (text, action)) in buttons.iter().enumerate() {
@@ -3376,7 +3504,11 @@ impl SettingsWindow {
                     let button_id = FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32 + place as u32;
                     let enabled = row.enabled;
                     // Accounts & models' buttons are the small ones of its cards (24 high).
-                    let kind = if matches!(action, ButtonAction::Account(_)) { Kind::ButtonSmall } else { Kind::Button };
+                    let kind = if matches!(action, ButtonAction::Account(_)) {
+                        Kind::ButtonSmall
+                    } else {
+                        Kind::Button
+                    };
                     let mut button = Control::new(kind, button_id, text.clone())
                         .scrolls()
                         .enabled(enabled)
@@ -3677,8 +3809,15 @@ fn area_text(
     colors: &Colors,
     _window: &Window,
 ) -> AnyElement {
-    let text = if typing { format!("{shown}\u{258F}") } else { shown.to_owned() };
-    let mut words = div().w_full().text_color(paint(colors.foreground, 1.0)).child(text);
+    let text = if typing {
+        format!("{shown}\u{258F}")
+    } else {
+        shown.to_owned()
+    };
+    let mut words = div()
+        .w_full()
+        .text_color(paint(colors.foreground, 1.0))
+        .child(text);
     if selected {
         words = words.bg(paint(colors.accent, 1.0));
     }
@@ -3716,7 +3855,15 @@ mod tests {
 
     #[test]
     fn counts_read_with_commas() {
-        assert_eq!((group_digits(0), group_digits(999), group_digits(4000), group_digits(1_234_567)), ("0".into(), "999".into(), "4,000".into(), "1,234,567".into()));
+        assert_eq!(
+            (
+                group_digits(0),
+                group_digits(999),
+                group_digits(4000),
+                group_digits(1_234_567)
+            ),
+            ("0".into(), "999".into(), "4,000".into(), "1,234,567".into())
+        );
     }
 
     #[test]

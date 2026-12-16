@@ -9,10 +9,10 @@ use std::{
     time::Instant,
 };
 
-use boltty_state::config::Zoom;
-use boltty_state::mouse::{self, Clicks, Kind, Mods, Pos, Selection};
 use boltty_api::Client;
 use boltty_core::{MODE_ALT_SCREEN, MODE_BRACKETED_PASTE, TerminalSnapshot};
+use boltty_state::config::Zoom;
+use boltty_state::mouse::{self, Clicks, Kind, Mods, Pos, Selection};
 use boltty_state::{
     context_menu::{Block, Context as MenuContext},
     cursor_blink::Blink,
@@ -35,7 +35,9 @@ mod command;
 pub mod compose;
 pub mod copy;
 mod find;
-pub use compose::{ComposeShown, FindShown, Settings as ComposeSettings, SharedCompose, compose_settings};
+pub use compose::{
+    ComposeShown, FindShown, Settings as ComposeSettings, SharedCompose, compose_settings,
+};
 
 pub use command::{InputShown, SharedInput};
 
@@ -151,10 +153,12 @@ pub struct TerminalPane {
     /// window logs its frames.
     trace: SharedTrace,
     blink: Blink,
-    /// When the blink last restarted: a key press, or the window gaining or losing focus.
-    blink_start: Instant,
+    /// When the blink last restarted, in motion time (ms): a key press, or the window gaining or losing focus.
+    blink_start: f64,
     /// Wakes the pane when the cursor next appears or disappears; none once the blink rests.
     blink_task: Option<Task<()>>,
+    /// Wakes the pane when its input caret's blink next starts to fade, and when that is due.
+    caret_task: Option<(Instant, Task<()>)>,
     window_active: bool,
     _activation: Subscription,
     _link: Link,
@@ -292,12 +296,13 @@ impl TerminalPane {
             notice: None,
             trace: setup.trace,
             blink: setup.blink,
-            blink_start: Instant::now(),
+            blink_start: crate::motion::current(),
             blink_task: None,
+            caret_task: None,
             window_active: window.is_window_active(),
             _activation: cx.observe_window_activation(window, |pane, window, cx| {
                 pane.window_active = window.is_window_active();
-                pane.blink_start = Instant::now();
+                pane.blink_start = crate::motion::current();
                 pane.blink_task = None;
                 cx.notify();
             }),
@@ -312,7 +317,11 @@ impl TerminalPane {
     }
 
     /// Applies the pane link's updates as they arrive: screens, who reads the input, a lost server, the shell's end.
-    fn watch_updates(updates: async_channel::Receiver<Update>, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+    fn watch_updates(
+        updates: async_channel::Receiver<Update>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         cx.spawn_in(window, async move |pane, cx| {
             while let Ok(update) = updates.recv().await {
                 let finished = matches!(update, Update::Finished);
@@ -438,7 +447,7 @@ impl TerminalPane {
         }
         if blink != self.blink {
             self.blink = blink;
-            self.blink_start = Instant::now();
+            self.blink_start = crate::motion::current();
             self.blink_task = None;
         }
         if input.is_some() != self.input.is_some() {
@@ -501,7 +510,9 @@ impl TerminalPane {
     /// The size the server keeps the terminal at, as (rows, cols), from the latest snapshot: another client's grid
     /// when several show the pane.
     pub fn shown_size(&self) -> Option<(usize, usize)> {
-        self.snapshot.as_ref().map(|snapshot| (snapshot.rows, snapshot.cols))
+        self.snapshot
+            .as_ref()
+            .map(|snapshot| (snapshot.rows, snapshot.cols))
     }
 
     /// One cell's width and height in logical pixels, once the pane has been laid out.
@@ -644,7 +655,10 @@ impl TerminalPane {
     fn keyboard(&self) -> Option<boltty_core::Keyboard> {
         let asked = self.snapshot.as_ref().and_then(|s| s.keyboard);
         if asked.is_none() && self.record.faults().is("extended-keys-unasked") {
-            return Some(boltty_core::Keyboard { kitty: 1, modify_other_keys: 0 });
+            return Some(boltty_core::Keyboard {
+                kitty: 1,
+                modify_other_keys: 0,
+            });
         }
         asked
     }
@@ -694,7 +708,7 @@ impl TerminalPane {
             return;
         }
         // A key press restarts the blink, as in VTE.
-        self.blink_start = Instant::now();
+        self.blink_start = crate::motion::current();
         self.blink_task = None;
         // Any key typed into the pane answers its program's bell or notification, whether the key goes to the
         // program or stays in the command input.
@@ -1264,14 +1278,48 @@ impl Render for TerminalPane {
                     pane.hover_left(cx);
                 }
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_down(event, window, cx))))
-            .on_mouse_down(MouseButton::Middle, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_down(event, window, cx))))
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_down(event, window, cx))))
-            .on_mouse_move(cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_move(event, window, cx))))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_up(event, window, cx))))
-            .on_mouse_up(MouseButton::Middle, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_up(event, window, cx))))
-            .on_mouse_up(MouseButton::Right, cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_mouse_up(event, window, cx))))
-            .on_scroll_wheel(cx.listener(|this, event, window, cx| this.with_mouse(|this| this.on_scroll(event, window, cx))))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.with_mouse(|this| this.on_mouse_down(event, window, cx))
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event, window, cx| {
+                    this.with_mouse(|this| this.on_mouse_down(event, window, cx))
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event, window, cx| {
+                    this.with_mouse(|this| this.on_mouse_down(event, window, cx))
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event, window, cx| {
+                this.with_mouse(|this| this.on_mouse_move(event, window, cx))
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.with_mouse(|this| this.on_mouse_up(event, window, cx))
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, event, window, cx| {
+                    this.with_mouse(|this| this.on_mouse_up(event, window, cx))
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, event, window, cx| {
+                    this.with_mouse(|this| this.on_mouse_up(event, window, cx))
+                }),
+            )
+            .on_scroll_wheel(cx.listener(|this, event, window, cx| {
+                this.with_mouse(|this| this.on_scroll(event, window, cx))
+            }))
             .relative()
             // Card header bands go under the grid's text (and its images); frames and badges over it.
             .children(drawn.underlay)
@@ -1283,7 +1331,8 @@ impl Render for TerminalPane {
             .children(copy_overlay)
             .children(self.notice.clone().map(|notice| {
                 // The line's words go into the control record too (landmark `pane-notice`), for the gates.
-                self.record.set_landmark_text("pane-notice", 0, notice.clone());
+                self.record
+                    .set_landmark_text("pane-notice", 0, notice.clone());
                 div()
                     .absolute()
                     .bottom_0()

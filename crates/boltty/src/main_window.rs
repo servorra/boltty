@@ -12,13 +12,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use boltty_state::config::{
-    Config, PanelOrder, PanelSide, StartupOverrides, TabGroups, TabStyle, ToolsSide,
-};
 use boltty_api::Client;
 use boltty_core::{
     Workspace,
     layout::{Axis, Layout, Rect},
+};
+use boltty_state::config::{
+    Config, PanelOrder, PanelSide, StartupOverrides, TabGroups, TabStyle, ToolsSide,
 };
 use boltty_state::{
     cursor_blink::Blink,
@@ -29,14 +29,13 @@ use boltty_state::{
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Render, Styled,
-    Subscription, Task, Window, WindowBackgroundAppearance, canvas, div, px,
+    Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement,
+    Render, Styled, Subscription, Task, Window, WindowBackgroundAppearance, canvas, div, px,
 };
 use serde_json::{Value, json};
 
 mod about;
 mod accounts;
-mod copy_mode;
 mod agent_blocks;
 mod agent_cards;
 mod agent_fallback;
@@ -46,16 +45,18 @@ mod app_menu;
 mod ask;
 mod changes_tool;
 mod chip_row;
-mod command_bar;
 mod classic_pane;
 mod close_guard;
-mod compose_box;
 mod close_question;
+mod command_bar;
 mod command_palette;
 mod completion_list;
+mod compose_box;
 mod context_menu;
+mod copy_mode;
 mod drag;
 mod editors;
+mod fades;
 mod files_git;
 mod find_bar;
 pub(crate) mod first_start;
@@ -444,6 +445,8 @@ pub struct MainWindow {
     _changes_poll: Task<()>,
     /// Looks at the settings file for changes made outside the window.
     _settings_poll: Task<()>,
+    /// Under a test clock (a build with control-faults), draws a frame when the clock steps while something moves.
+    _motion_clock: Option<Task<()>>,
     /// Draws a frame when the window gains or loses focus, which starts or stops the badges' animation.
     _activation: Subscription,
     /// The focus claim the session server last took from this window: the tab that has the keyboard, or none.
@@ -565,7 +568,8 @@ impl MainWindow {
                         cx.notify();
                     }
                     this.ticks_agent_look = status.agent_look.is_some();
-                    this.ticked_agent_look = status.agent_look.take().map(|look| (asked_with, look));
+                    this.ticked_agent_look =
+                        status.agent_look.take().map(|look| (asked_with, look));
                     let moved = status.revision != this.workspace.revision;
                     // A tab's "needs you" holds across one look that finds its program not waiting (side_tabs.rs).
                     this.side.steady_needs(&mut status.side);
@@ -628,16 +632,22 @@ impl MainWindow {
         let changes_poll = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(pane_changes::TICK).await;
-                let Ok(due) = this.update_in(cx, |this, window, cx| this.changes_due(window, cx)) else {
+                let Ok(due) = this.update_in(cx, |this, window, cx| this.changes_due(window, cx))
+                else {
                     break;
                 };
                 let Some(top) = due else { continue };
                 let reading = top.clone();
                 let result = cx
                     .background_executor()
-                    .spawn(async move { boltty_git::changes::read(&reading).map_err(|error| error.to_string()) })
+                    .spawn(async move {
+                        boltty_git::changes::read(&reading).map_err(|error| error.to_string())
+                    })
                     .await;
-                if this.update(cx, |this, cx| this.changes_arrived(top, result, cx)).is_err() {
+                if this
+                    .update(cx, |this, cx| this.changes_arrived(top, result, cx))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -767,6 +777,7 @@ impl MainWindow {
             _server_watch: server_watch,
             _workspace_follow: workspace_follow,
             _settings_poll: settings_poll,
+            _motion_clock: crate::motion::watch_clock(window, cx),
             _changes_poll: changes_poll,
             _activation: cx.observe_window_activation(window, |this, window, cx| {
                 let tab = this.focused_pane(window, cx);
@@ -1415,7 +1426,12 @@ impl MainWindow {
         let held = self.holder_when_finished(window, cx);
         // Closing the last terminal is what lets the session server exit after it, as it does behind today's window.
         self.notice = self
-            .request_close(vec![tab.to_owned()], close_guard::Route::Finished, window, cx)
+            .request_close(
+                vec![tab.to_owned()],
+                close_guard::Route::Finished,
+                window,
+                cx,
+            )
             .err();
         self.finished = None;
         if self.ask.as_ref().is_some_and(|ask| ask.pending()) {
@@ -1471,7 +1487,8 @@ impl MainWindow {
         }
         // Ask, the agent picker and agent access are not offered in a Classic pane: the key says why instead.
         if let Some(action) = chord_of(&event.keystroke).and_then(action_for)
-            && let Some(reason) = self.classic_refuses(action, self.focused_pane(window, cx).as_deref())
+            && let Some(reason) =
+                self.classic_refuses(action, self.focused_pane(window, cx).as_deref())
         {
             self.notice = Some(reason.to_owned());
             cx.stop_propagation();
@@ -1479,7 +1496,8 @@ impl MainWindow {
             return;
         }
         // Esc while a tab or a project is dragged in the side tabs cancels the drag, whatever has the keyboard.
-        if chord_of(&event.keystroke).is_some_and(|chord| chord.key == Key::Escape && chord.mods == Mods::NONE)
+        if chord_of(&event.keystroke)
+            .is_some_and(|chord| chord.key == Key::Escape && chord.mods == Mods::NONE)
             && self.side_drag_escape(cx)
         {
             cx.stop_propagation();
@@ -1487,7 +1505,8 @@ impl MainWindow {
         }
         // The close key while it is held down and repeats is not a new press (gpui reports no repeat on X11 and
         // drops the releases between repeats, so it is told by the key not having gone up since).
-        let close_chord = chord_of(&event.keystroke).and_then(action_for) == Some(Action::ClosePane);
+        let close_chord =
+            chord_of(&event.keystroke).and_then(action_for) == Some(Action::ClosePane);
         let repeating = close_chord
             && self
                 .close_key_down
@@ -1603,7 +1622,10 @@ impl MainWindow {
             // Ctrl+Shift+F6: the keyboard goes to the actions of the focused pane's newest block.
             Action::CycleCardFocus => {
                 // A question from a pane's own command takes the keyboard first, on Don't allow.
-                if self.shown_question().is_some_and(|question| question.card.is_some()) {
+                if self
+                    .shown_question()
+                    .is_some_and(|question| question.card.is_some())
+                {
                     self.kit.focus_first(SCREEN, sessions::QUESTION, window, cx);
                 } else if let Some(pane) = self
                     .focused_pane(window, cx)
@@ -1643,7 +1665,12 @@ impl MainWindow {
 
     /// A tab's title: its name when the user gave it one, else its automatic title.
     fn tab_title(&self, index: usize) -> String {
-        match self.workspace.groups.get(index).and_then(|group| group.name.as_ref()) {
+        match self
+            .workspace
+            .groups
+            .get(index)
+            .and_then(|group| group.name.as_ref())
+        {
             Some(name) if self.tab_named(index) => escape(name),
             _ => self.tab_auto_title(index),
         }
@@ -1656,11 +1683,12 @@ impl MainWindow {
             .groups
             .get(index)
             .and_then(|group| {
-                self.status
-                    .titles
-                    .get(&group.focus)
-                    .cloned()
-                    .or_else(|| self.status.folders.get(&group.focus).map(|folder| escape(folder)))
+                self.status.titles.get(&group.focus).cloned().or_else(|| {
+                    self.status
+                        .folders
+                        .get(&group.focus)
+                        .map(|folder| escape(folder))
+                })
             })
             .unwrap_or_else(|| format!("Session {}", index + 1))
     }
@@ -1822,7 +1850,11 @@ impl MainWindow {
         if self.shown_question().is_none() {
             self.kit.record().landmark_absent("agent-question", 0);
         }
-        let area = area.relative().flex_col().child(self.session_client_record()).children(self.started_from_line());
+        let area = area
+            .relative()
+            .flex_col()
+            .child(self.session_client_record())
+            .children(self.started_from_line());
         // A session another client detached from this window is covered; its panes are not drawn here.
         if let Some(cover) = self.detached_cover(window, cx) {
             return area.child(cover).into_any_element();
@@ -1862,17 +1894,27 @@ impl MainWindow {
                 if self.remote.is_some() {
                     let mut fields = serde_json::Map::new();
                     fields.insert("dimmed".into(), json!(dimmed));
-                    self.kit.record().set_landmark_fields("pane-area", *index, fields);
+                    self.kit
+                        .record()
+                        .set_landmark_fields("pane-area", *index, fields);
                 }
                 let pane = room
                     .relative()
-                    .children(self.remote.is_some().then(|| self.kit.record().landmark("pane-area", *index)))
+                    .children(
+                        self.remote
+                            .is_some()
+                            .then(|| self.kit.record().landmark("pane-area", *index)),
+                    )
                     .child(
                         div()
                             .flex()
                             .size_full()
                             .overflow_hidden()
-                            .opacity(if dimmed { remote_link::DIMMED_OPACITY } else { 1.0 })
+                            .opacity(if dimmed {
+                                remote_link::DIMMED_OPACITY
+                            } else {
+                                1.0
+                            })
                             .bg(crate::grid_element::colour_alpha(
                                 self.palette.background,
                                 self.live.opacity,
@@ -1910,7 +1952,11 @@ impl MainWindow {
                     .children(self.pane_size_note(id, *index, window, cx))
                     .children(self.grant_chip(id, *index, window, cx))
                     .children(self.close_question_over_pane(id, window, cx))
-                    .child(self.kit.record().landmark_with_fields("pane", *index, self.pane_size_fields(id, cx)));
+                    .child(self.kit.record().landmark_with_fields(
+                        "pane",
+                        *index,
+                        self.pane_size_fields(id, cx),
+                    ));
                 *index += 1;
                 self.editors_beside(id, share, pane.into_any_element(), scale)
             }
@@ -1951,7 +1997,7 @@ impl MainWindow {
 
     /// The status line at the window's foot; none while the config's `status_line` hides it, and then its
     /// landmarks are written absent.
-    fn status_line(&self, scale: f32) -> Option<AnyElement> {
+    fn status_line(&self, scale: f32, window: &mut Window) -> Option<AnyElement> {
         if !self.live.status_line {
             let record = self.kit.record();
             for landmark in ["status-line", "status-count", "notice"] {
@@ -2019,9 +2065,14 @@ impl MainWindow {
                     .map(|finished| (finished, colors.foreground))
             });
         if let Some((notice, ink)) = shown {
+            // A notice slides up into the line as it fades in.
+            let look = self.card_motion("window-notice", true, window);
+            let (opacity, offset) = look.map_or((1.0, 0.0), |look| (look.opacity, look.offset));
             left = left.child(
                 div()
                     .relative()
+                    .top(px((offset * scale).round() / scale))
+                    .opacity(opacity)
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -2052,6 +2103,8 @@ impl MainWindow {
         } else {
             self.kit.record().landmark_absent("notice", 0);
             self.kit.record().landmark_absent("window-notice", 0);
+            // Gone with its words: the next notice slides in afresh.
+            crate::motion::forget("card", "window-notice");
         }
         let mut right = div().flex().flex_none().gap(px(t::SPACE_16)).child(word(
             if self.status.masking_ready {
@@ -2180,7 +2233,7 @@ impl Render for MainWindow {
             .children(self.link_banner(window, cx))
             .child(body)
             .children(self.input_refused())
-            .children(self.status_line(scale))
+            .children(self.status_line(scale, window))
             .children(self.agent_cards_layer(window, cx))
             .children(self.open_file_layer(window, cx))
             .children(self.settings_layer(window, cx))
@@ -2278,7 +2331,8 @@ fn read_status(
     let (look, panes) = match &status {
         Some(status) => (status["look"].clone(), status["panes"].clone()),
         None => {
-            let look = request_log::exchange(client, 3, "look_state", &json!({})).unwrap_or(Value::Null);
+            let look =
+                request_log::exchange(client, 3, "look_state", &json!({})).unwrap_or(Value::Null);
             (look, Value::Null)
         }
     };
@@ -2334,7 +2388,13 @@ fn read_status(
         .iter()
         .copied()
         .map(|id| {
-            let look = read_pane_look(infos.get(id), input_of(id), home.as_deref(), query.local_disk, &mut disk);
+            let look = read_pane_look(
+                infos.get(id),
+                input_of(id),
+                home.as_deref(),
+                query.local_disk,
+                &mut disk,
+            );
             (id.clone(), look)
         })
         .collect();
@@ -2344,8 +2404,13 @@ fn read_status(
         .chain(splits)
         .chain(inputs)
         .filter_map(|id| {
-            let cwd = infos.get(id)?["cwd"].as_str().filter(|_| query.local_disk)?;
-            Some((id.clone(), boltty_state::project::worktree_of(std::path::Path::new(cwd))?))
+            let cwd = infos.get(id)?["cwd"]
+                .as_str()
+                .filter(|_| query.local_disk)?;
+            Some((
+                id.clone(),
+                boltty_state::project::worktree_of(std::path::Path::new(cwd))?,
+            ))
         })
         .collect();
     // Each tab's automatic title: its focused pane's own title (OSC 0 or 2), or else its folder's name.
@@ -2381,7 +2446,9 @@ fn read_status(
         Some(status) => status["workspace_revision"].as_u64().unwrap_or(0),
         None => {
             request_log::note("workspace_get", None);
-            client.workspace_get().map_or(0, |workspace| workspace.revision)
+            client
+                .workspace_get()
+                .map_or(0, |workspace| workspace.revision)
         }
     };
     Status {

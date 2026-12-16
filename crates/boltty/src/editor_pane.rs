@@ -275,7 +275,13 @@ fn escaped(text: &str) -> String {
 /// what is drawn around it.
 fn bidi_replaced(text: &str) -> String {
     text.chars()
-        .map(|c| if matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { '\u{fffd}' } else { c })
+        .map(|c| {
+            if matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -425,14 +431,23 @@ impl Tab {
     /// stays quick; `now` does it anyway (a fold key, the outline menu).
     fn restructure(&mut self, now: bool) {
         let large = self.editor.document().len_bytes() > STRUCTURE_THROTTLE_BYTES;
-        if !now && large && self.structured.is_some_and(|at| at.elapsed() < STRUCTURE_THROTTLE) {
+        if !now
+            && large
+            && self
+                .structured
+                .is_some_and(|at| at.elapsed() < STRUCTURE_THROTTLE)
+        {
             return;
         }
         self.structured = Some(std::time::Instant::now());
         match &self.syntax {
             Some(syntax) => {
                 let text = self.editor.text();
-                let ranges = syntax.folds(text).into_iter().map(|(first, last)| (first - 1, last - 1)).collect();
+                let ranges = syntax
+                    .folds(text)
+                    .into_iter()
+                    .map(|(first, last)| (first - 1, last - 1))
+                    .collect();
                 self.folding.set_ranges(ranges);
                 self.symbols = syntax.symbols(text);
             }
@@ -452,7 +467,12 @@ impl Tab {
         // The planted `fold-not-moved` leaves folds on their old lines.
         let moved = !faults.is("fold-not-moved");
         for edit in &edits {
-            self.folding.edited(edit.start_point.0, edit.old_end_point.0, edit.new_end_point.0, moved);
+            self.folding.edited(
+                edit.start_point.0,
+                edit.old_end_point.0,
+                edit.new_end_point.0,
+                moved,
+            );
         }
         if let Some(syntax) = &mut self.syntax {
             syntax.edit(&edits, self.editor.text());
@@ -774,10 +794,10 @@ impl EditorView {
             .enumerate()
             .filter(|(_, tab)| all || tab.editor.dirty())
             .map(|(index, tab)| {
-                let name = tab
-                    .path
-                    .file_name()
-                    .map_or_else(|| tab.path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                let name = tab.path.file_name().map_or_else(
+                    || tab.path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
                 (index, name)
             })
             .collect()
@@ -979,7 +999,8 @@ impl EditorView {
         let tab = self.tab_mut();
         let count = tab.editor.document().line_count();
         let last = tab.folding.visible_index(count.saturating_sub(1));
-        let top_v = (tab.folding.visible_index(tab.top) as i64 + lines).clamp(0, last as i64) as usize;
+        let top_v =
+            (tab.folding.visible_index(tab.top) as i64 + lines).clamp(0, last as i64) as usize;
         let top = tab.folding.line_at(top_v, count);
         if top != tab.top {
             tab.top = top;
@@ -1002,7 +1023,11 @@ impl EditorView {
             return;
         }
         // The outline menu takes its own keys; nothing it leaves reaches the code.
-        if self.outline.as_ref().is_some_and(|menu| menu.focus.is_focused(window)) {
+        if self
+            .outline
+            .as_ref()
+            .is_some_and(|menu| menu.focus.is_focused(window))
+        {
             return;
         }
         let keystroke = &event.keystroke;
@@ -1120,7 +1145,10 @@ impl EditorView {
                 let taken = tab.editor.key(&chord);
                 // Up and Down step over folded lines (the planted `fold-cursor-enters` lands on them).
                 let key = chord.trim_start_matches("shift+");
-                if taken && matches!(key, "up" | "down" | "pageup" | "pagedown") && !self.faults.is("fold-cursor-enters") {
+                if taken
+                    && matches!(key, "up" | "down" | "pageup" | "pagedown")
+                    && !self.faults.is("fold-cursor-enters")
+                {
                     self.skip_folded(matches!(key, "down" | "pagedown"));
                 }
                 taken
@@ -1148,7 +1176,10 @@ impl EditorView {
                 }
                 let target = tab.folding.drawn_from(line, down, count);
                 let column = head - rope.line_to_char(line);
-                let length = rope.line(target).len_chars().saturating_sub(usize::from(target + 1 < count));
+                let length = rope
+                    .line(target)
+                    .len_chars()
+                    .saturating_sub(usize::from(target + 1 < count));
                 let head = rope.line_to_char(target) + column.min(length);
                 (if anchor == head { head } else { anchor }, head)
             })
@@ -1229,7 +1260,9 @@ impl EditorView {
         let doc = tab.editor.document();
         let y = f32::from(position.y - bounds.origin.y) - t::EDITOR_CODE_TOP;
         let row = (y / layout.line.max(1.0)).floor().max(0.0) as usize;
-        let line = tab.folding.line_at(tab.folding.visible_index(tab.top) + row, doc.line_count());
+        let line = tab
+            .folding
+            .line_at(tab.folding.visible_index(tab.top) + row, doc.line_count());
         let content = line_content(&tab.editor, line);
         let drawn = DrawnLine::new(&content);
         let x = f32::from(position.x - bounds.origin.x) - t::EDITOR_TEXT_INSET;
@@ -2001,7 +2034,11 @@ impl EditorView {
             String::new()
         };
         // The language server's newest notice ("Formatting timed out") wins over the file's.
-        let note = self.outline_note.clone().or_else(|| self.lsp.bar_note.clone()).unwrap_or(note);
+        let note = self
+            .outline_note
+            .clone()
+            .or_else(|| self.lsp.bar_note.clone())
+            .unwrap_or(note);
         let items = [
             position.clone(),
             indent.clone(),
@@ -2125,7 +2162,9 @@ impl EditorView {
         let doc = tab.editor.document();
         let rope = doc.rope();
         let count = doc.line_count();
-        let top = tab.folding.drawn_from(tab.top.min(count.saturating_sub(1)), false, count);
+        let top = tab
+            .folding
+            .drawn_from(tab.top.min(count.saturating_sub(1)), false, count);
         // Draw a line more than fits, so a part-line at the bottom is not blank. Before the first layout, as many as
         // the whole window could hold, so the first frame needs no second one.
         let shown_rows = if rows == 0 {
@@ -2196,6 +2235,7 @@ impl EditorView {
         let mut selection_record = Vec::new();
         let mut span_record = Vec::new();
         let mut rows_el = Vec::new();
+        let mut primary_place: Option<(usize, usize)> = None;
         let tab = &self.tabs[self.active];
         let doc = tab.editor.document();
         let rope = doc.rope();
@@ -2204,7 +2244,10 @@ impl EditorView {
             let folded_to = tab.folding.folded_at(number);
             let own = line_content(&tab.editor, number);
             let content = match folded_to {
-                Some((_, end)) => format!("{own}{FOLD_PILL}{}", line_content(&tab.editor, end).trim_start()),
+                Some((_, end)) => format!(
+                    "{own}{FOLD_PILL}{}",
+                    line_content(&tab.editor, end).trim_start()
+                ),
                 None => own.clone(),
             };
             let drawn = if faults.escapes_raw() {
@@ -2368,7 +2411,10 @@ impl EditorView {
                 }
                 let column = drawn.column(head - line_start);
                 cursors.push(json!([number, column]));
-                if focused {
+                if focused && head.min(rope.len_chars()) == primary && primary_place.is_none() {
+                    // The primary cursor is drawn over the rows, where it can glide to a new place (below).
+                    primary_place = Some((row, column));
+                } else if focused {
                     text_el = text_el.child(
                         div()
                             .absolute()
@@ -2429,7 +2475,11 @@ impl EditorView {
                         .items_center()
                         .justify_center();
                     if let Some(folded) = tab.folding.marker(number) {
-                        let icon = if folded { Icon::ChevronRight } else { Icon::ChevronDown };
+                        let icon = if folded {
+                            Icon::ChevronRight
+                        } else {
+                            Icon::ChevronDown
+                        };
                         slot = slot
                             .cursor(CursorStyle::PointingHand)
                             .child(
@@ -2537,12 +2587,18 @@ impl EditorView {
         // The folds: every range, the folded ones and the lines drawn, all from 1.
         let folding = &self.tabs[self.active].folding;
         let one = |list: Vec<(usize, usize)>| -> Value {
-            list.into_iter().map(|(first, last)| json!([first + 1, last + 1])).collect::<Vec<_>>().into()
+            list.into_iter()
+                .map(|(first, last)| json!([first + 1, last + 1]))
+                .collect::<Vec<_>>()
+                .into()
         };
         let mut fold_fields = serde_json::Map::new();
         fold_fields.insert("ranges".into(), one(folding.ranges().to_vec()));
         fold_fields.insert("folded".into(), one(folding.folded()));
-        fold_fields.insert("visible".into(), json!(drawn_numbers.iter().map(|n| n + 1).collect::<Vec<_>>()));
+        fold_fields.insert(
+            "visible".into(),
+            json!(drawn_numbers.iter().map(|n| n + 1).collect::<Vec<_>>()),
+        );
         record.set_landmark_fields("editor-folds", slot, fold_fields);
         // Marks: one per line holding a find match, at its place in the column.
         let marks_height = text_bounds.map_or(0.0, |b| f32::from(b.size.height));
@@ -2600,6 +2656,22 @@ impl EditorView {
             .children(self.git_ticks(count))
             .children(self.problem_ticks(count))
             .child(record.landmark("editor-marks", slot));
+        // The primary cursor glides to a new place after a click or a jump.
+        let caret = primary_place.map(|(row, column)| {
+            let x = gutter_width + t::EDITOR_TEXT_INSET + column as f32 * advance;
+            let y = t::EDITOR_CODE_TOP + row as f32 * line;
+            let key = format!("editor:{slot}");
+            let ((x, y), _) = self.kit.caret(&key, ((x, y), advance), None, window);
+            let whole = |value: f32| (value * scale).round() / scale;
+            div()
+                .absolute()
+                .left(px(whole(x)))
+                .top(px(whole(y)))
+                .h(px(line))
+                .w(px(t::EDITOR_CURSOR_WIDTH))
+                .bg(colour(palette.cursor))
+                .child(record.motion_place("caret", key))
+        });
         let entity = cx.entity();
         let focus = self.focus.clone();
         let keep = layout.clone();
@@ -2668,6 +2740,7 @@ impl EditorView {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .children(rows_el)
+            .children(caret)
             .child(gutter_mark)
             .child(text_area)
             .child(marks)
@@ -2855,7 +2928,10 @@ impl EntityInputHandler for EditorView {
         if tab.folding.hidden(line) {
             return None;
         }
-        let row = tab.folding.visible_index(line).checked_sub(tab.folding.visible_index(tab.top))?;
+        let row = tab
+            .folding
+            .visible_index(line)
+            .checked_sub(tab.folding.visible_index(tab.top))?;
         let content = line_content(&tab.editor, line);
         let column = DrawnLine::new(&content).column(at - rope.line_to_char(line));
         let origin = element_bounds.origin

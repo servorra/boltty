@@ -330,3 +330,68 @@ joins it when it is loaded, and a per-character fallback never adds a bundled co
 - The card's buttons are controls of the `main-window` screen in group `ai-first-start`: a `button` "Keep them on"
   (`primary` true) and a `button` "Turn off", in that order.
 - While the card shows, the `main-window` screen's `focus` is null until Tab moves it to one of the buttons.
+
+## Motion (`scripts/motion/gate_motion.py`, `scripts/scroll/gate_smooth_scroll.py`)
+
+### Test clock
+
+- `BOLTTY_TEST_CLOCK=<file>` is honoured only by a build with the `control-faults` feature; a release build ignores
+  it. The file holds one whole number of milliseconds. A missing or unreadable file keeps the last value read (at
+  start: 0).
+- While it is set, motion time is that number, never the monotonic clock. Motion time drives every motion of the
+  window, the hover fade, the caret's blink and glide, and smooth scrolling. Other timers (agent cards, notices,
+  settings polling, double clicks) stay on real time.
+- An input that starts a motion starts it at the clock's current value, and the frame drawn for that input is drawn
+  at that value, so the motion's first line has `progress` 0 and `clock_ms` equal to the press's time.
+- The window reads the file every 25 ms (a read is not a frame). When the value changed and something moves, it
+  draws one frame at the new value. It never draws a frame because real time passed while the number stood still,
+  and a step while nothing moves draws no frame.
+- Every frame drawn under the test clock writes `{"record": "frame", "n": N, "clock_ms": T}` after every other line
+  of that frame: N counts frames from 1, T is the motion time the frame was drawn at.
+
+### Motion lines
+
+`{"record": "motion", "name": NAME, "key": KEY, "clock_ms": T, "progress": P, "done": B, "animated": A, ...fields}`
+
+- Written the first time the element is drawn (at rest: `progress` 1, `done` true), then in every frame in which
+  any of its fields changed; the motion time alone is not a change. With the test clock off, `clock_ms` is the
+  motion time in ms since the window started.
+- `progress` is the linear share of the current motion's duration that has passed: 0 in the press's frame, 1 at the
+  end and at rest. The drawn values carry the curve, cubic-bezier(0.16, 1, 0.3, 1); `progress` never does.
+- `done` is true at rest and on the last line of a motion, which holds the exact final values. `animated` is false
+  when the change was drawn final in one frame without a motion (Animations off, a window without the focus).
+- A press during a motion starts a new motion (`progress` 0) from the values drawn at that moment to the new target,
+  with the full duration and the same curve.
+- Positions and sizes are device px as floats, not rounded; colours are `[r, g, b, a]`, 0 to 255, as painted.
+- `switch`: key `row:<config key>` for a Settings row's switch, else `id:<control id>`; fields `knob_x` (the knob's
+  left edge) and `track` (the track's colour); 160 ms on the curve.
+- `segment`: key the segments' control `group`; fields `plate_x`, `plate_w` (the selected plate's box, its edge
+  included); 160 ms on the curve.
+- `field-ring`: key `id:<control id>` of a field; field `ring_opacity` (focus ring and border together); 160 ms on
+  the curve, both ways.
+- `check-mark`: key `theme:<card label>`; field `opacity` (the check beside a theme card's name); 160 ms on the curve,
+  both ways.
+- `caret`: key `command-input:<pane's place>` or `editor:<slot>`; fields `x`, `y` (the caret's top left) and
+  `opacity`. A jump glides 120 ms on the curve; a move to the next or previous place on the line does not. The
+  command input's blink, from its restart (a key, the focus gained) with blink time B: 1 to 0.45 B, falling to 0 by
+  0.60 B, 0 to 0.90 B, back to 1 by B, easing in and out within each fade; after the blink timeout it rests at 1.
+  `done` is true once it neither glides nor blinks.
+- `popover`: key the popover's screen; fields `opacity`, `offset` (logical px back toward where it opens from: 4 at
+  the start of an opening, 0 open) and `scale` (always 1); opening 160 ms on the curve, closing 100 ms linear.
+- `dialog`: key `settings` or `close-question`; fields `panel_opacity`, `scrim_opacity` (equal), `rise` (logical px
+  below its place) and `scale` (1); opening 240 ms on the curve, closing 160 ms linear (the close question closes at
+  once).
+- `fold`: key `side-tab-group:<project label>` or `files:<path below the tree's root>`; fields `height` (the rows'
+  clip height now), `full` (their full height) and `chevron` (degrees, 90 open, 0 shut); 240 ms on the curve (a
+  Files folder shuts at once). The rows keep their height while clipped.
+- `card`: key `ai-first-start` or `window-notice`; fields `opacity`, `offset` (logical px below its place, 8 at the
+  start of an entrance, 0 while leaving) and `scale` (1); in 240 ms on the curve, out 160 ms linear (a notice goes at
+  once).
+- `panel`: key `tools-panel` or `help-panel`; fields `width` (drawn now) and `full`; 240 ms on the curve both ways (the
+  help panel closes at once). The `pane` landmark keeps its box through the slide and takes its new one in the frame
+  the slide ends.
+- A closing `popover`, `dialog` or `card` is gone in the frame drawn at the end of its closing motion: that frame
+  writes the motion's done line, the screen's line with no controls and the element's landmark absent, and draws
+  nothing of it.
+- `hover`: key `id:<control id>` of a control with a hover fill (buttons, list rows, tabs); field `fill` (the hover
+  fill's share, 0 away from the pointer); 160 ms on the curve as the pointer comes over it.

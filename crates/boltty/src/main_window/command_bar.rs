@@ -5,10 +5,11 @@
 //! or the shell sets no marks, the line says where keys go and the chips dim. A Classic pane (`classic_pane.rs`) keeps
 //! only a slim chip row: folder, branch and the two switches.
 
-use std::{cell::Cell, collections::BTreeMap, ops::Range, path::Path, rc::Rc};
+use std::{cell::Cell, collections::BTreeMap, ops::Range, path::Path, rc::Rc, time::Duration};
 
 use boltty_state::{
     command_input::Tok,
+    cursor_blink::Blink,
     pane_input::{self, View},
 };
 use gpui::{
@@ -150,7 +151,8 @@ impl MainWindow {
             None => {
                 let wrap = shown.asking.proposed.is_some()
                     && !self.kit.record().faults().input_scrolls_command();
-                self.text_lines(&shown.view, focused && shown.caret, wrap, &pane, cx)
+                let caret = (focused, shown.caret, place, shown.blink);
+                self.text_lines(&shown.view, caret, wrap, &pane, window, cx)
             }
         };
         let focus_pane = pane.clone();
@@ -445,7 +447,11 @@ impl MainWindow {
                     .relative()
                     .flex_none()
                     .child(self.kit.build(SCREEN, chip, window, cx))
-                    .child(self.kit.record().landmark_with_fields("change-chip", place, fields))
+                    .child(
+                        self.kit
+                            .record()
+                            .landmark_with_fields("change-chip", place, fields),
+                    )
                     .into_any_element(),
             );
         }
@@ -594,10 +600,11 @@ impl MainWindow {
     fn text_lines(
         &self,
         view: &View,
-        focused: bool,
+        (focused, caret_on, input_place, blink): (bool, bool, u32, (Blink, f64, bool)),
         wrap: bool,
         pane: &Entity<TerminalPane>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
         let last_line = view.lines.len().saturating_sub(1);
         // A click places the caret at the cell under it (Shift extends the selection); the text's box is measured
@@ -660,6 +667,10 @@ impl MainWindow {
             .font_family(self.text.family.clone())
             .text_size(px(self.text.size))
             .whitespace_nowrap();
+        let cell_width = cell.map(|(width, _)| width);
+        // Once the cells are measured the caret is drawn over the text, where it can glide and fade: its row, the
+        // cells before it on that row, and the character it covers.
+        let mut caret_at: Option<(usize, usize, char)> = None;
         for (at, &(index, start, end)) in rows.iter().enumerate() {
             let line = &view.lines[index];
             let last_row_of_line = rows.get(at + 1).is_none_or(|next| next.0 != index);
@@ -668,13 +679,69 @@ impl MainWindow {
                 .filter(|&col| col >= start && (col < end || (last_row_of_line && col >= end)))
                 .map(|col| col - start);
             let ghost = (index == last_line && last_row_of_line).then_some(view.ghost.as_str());
-            let cell_width = cell.map(|(width, _)| width);
             let chars = if wrap {
                 &line[start..end]
             } else {
                 line.get(start..).unwrap_or_default()
             };
-            lines = lines.child(self.text_line(chars, caret, ghost, cell_width));
+            match (caret, cell_width) {
+                (Some(col), Some(_)) => {
+                    let before = chars.iter().take(col).map(|(ch, _, _)| cells_of(*ch)).sum();
+                    let covered = chars
+                        .get(col)
+                        .map(|(ch, _, _)| if ch.is_control() { ' ' } else { *ch })
+                        .or_else(|| ghost.and_then(|ghost| ghost.chars().next()))
+                        .unwrap_or(' ');
+                    caret_at = Some((at, before, covered));
+                    lines = lines.child(self.text_line(chars, None, ghost, cell_width));
+                }
+                _ => {
+                    let caret = caret.filter(|_| caret_on);
+                    lines = lines.child(self.text_line(chars, caret, ghost, cell_width));
+                }
+            }
+        }
+        if let (Some((row, before, covered)), Some((width, _))) = (caret_at, cell) {
+            let line_height = self.line_height();
+            let scale = window.scale_factor();
+            // The text's cells and rows are laid out at their sizes snapped to whole device pixels, so the caret
+            // steps by the snapped sizes too; the unsnapped cell width drifts off the text along a long line.
+            // The planted `caret-cell-drift` fault steps by the unsnapped sizes.
+            let (cell_step, row_step) = if self.kit.record().faults().is("caret-cell-drift") {
+                (width, line_height)
+            } else {
+                (laid_out(width, scale), laid_out(line_height, scale))
+            };
+            let target = (before as f32 * cell_step, row as f32 * row_step);
+            let key = format!("command-input:{input_place}");
+            let ((x, y), blinking) = self
+                .kit
+                .caret(&key, (target, cell_step), Some(blink), window);
+            // On the real clock the pane wakes for the blink's next fade; the frames of a fade come by themselves.
+            if !blinking.resting && !blinking.fading && !crate::motion::test_clock() {
+                let wait = Duration::from_secs_f64(blinking.next_ms.max(0.0) / 1000.0);
+                pane.update(cx, |pane, cx| pane.wake_caret_in(wait, cx));
+            }
+            // On whole device pixels, so the character it covers stays sharp while it glides.
+            let whole = |value: f32| (value * scale).round() / scale;
+            let span = cells_of(covered).max(1) as f32;
+            lines = lines.child(
+                div()
+                    .absolute()
+                    .left(px(whole(x)))
+                    .top(px(whole(y)))
+                    .w(px(width * span))
+                    .h(px(line_height))
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .overflow_hidden()
+                    .opacity(blinking.opacity)
+                    .bg(colour(self.palette.foreground))
+                    .text_color(colour(self.palette.background))
+                    .child(covered.to_string())
+                    .child(self.kit.record().motion_place("caret", key)),
+            );
         }
         lines.into_any_element()
     }
@@ -817,6 +884,12 @@ fn paint_rgb(rgb: [u8; 3], alpha: f32) -> Hsla {
     let mut colour = colour(rgb);
     colour.alpha *= alpha;
     colour
+}
+
+/// A box's `logical` length as layout draws it at `scale`: snapped to whole device pixels, a half rounded toward
+/// zero, as gpui snaps every explicit width and height before it lays the boxes out.
+fn laid_out(logical: f32, scale: f32) -> f32 {
+    ((logical * scale).abs() - 0.5).ceil().copysign(logical) / scale
 }
 
 /// How many terminal cells a character takes, as the grid lays it out: unicode-width's width, 2 for wide characters

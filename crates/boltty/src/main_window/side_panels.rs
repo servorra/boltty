@@ -5,12 +5,15 @@
 //! side. Which panel gives way in a narrow window does not depend on its side (`give_way.rs`).
 
 use boltty_state::config::{Config, PanelOrder, PanelSide, ToolsSide};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{
+    AnyElement, Context, Hsla, IntoElement, ParentElement, Styled, Window, deferred, div, px,
+};
 
 use super::{MainWindow, SCREEN, TOOLS_TOGGLE_ID};
 use crate::{
     controls::{Control, Kind},
     icons::Icon,
+    tokens as t,
 };
 use boltty_core::layout::Axis;
 
@@ -121,47 +124,113 @@ impl MainWindow {
             record.landmark_absent("side-tabs", 0);
             None
         };
-        let tools = self.tools_panel(window, cx).map(|panel| {
-            div()
-                .relative()
-                .flex()
-                .flex_none()
-                .child(panel)
-                .child(record.landmark("tools-panel", 0))
-                .into_any_element()
-        });
+        // The tools panel slides open and shut over the panes, which take their new room once, when it ends.
+        let tools_shown = self.tools_shown();
+        let ground = crate::control_look::paint(t::frame(&self.colors), 1.0);
+        let slide = self.panel_motion(
+            "tools-panel",
+            tools_shown,
+            t::SIDE_COLUMN_WIDTH,
+            true,
+            window,
+        );
+        let sliding = slide.filter(|slide| !slide.done);
+        let tools = self
+            .tools_panel(sliding.is_some(), window, cx)
+            .map(|panel| {
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .child(panel)
+                    .child(record.landmark("tools-panel", 0))
+                    .into_any_element()
+            });
         if tools.is_none() {
             record.landmark_absent("tools-panel", 0);
         }
-        let (mut column, mut tools) = (column, tools);
+        let reflows = self.kit.record().faults().is("pane-reflows-each-frame");
+        let tools_left = left.contains(&Panel::Tools);
+        // A panel sliding in lies over the panes with no room of its own; one sliding away keeps its room and its
+        // divider until it has gone (the planted `pane-reflows-each-frame` gives the panes the room it leaves in every
+        // frame).
+        let tools = match (tools, sliding) {
+            (Some(panel), Some(slide)) => {
+                let width = slide.value * t::SIDE_COLUMN_WIDTH;
+                let room = if reflows {
+                    width
+                } else if tools_shown {
+                    0.0
+                } else {
+                    t::SIDE_COLUMN_WIDTH
+                };
+                let panel =
+                    sliding_panel(panel, width, t::SIDE_COLUMN_WIDTH, room, tools_left, ground);
+                Some((panel, reflows || !tools_shown))
+            }
+            (tools, _) => tools.map(|panel| (panel, true)),
+        };
+        let (mut column, mut tools) = (column.map(|column| (column, true)), tools);
         let mut take = |panel: Panel| match panel {
             Panel::Tabs => column.take(),
             Panel::Tools => tools.take(),
         };
-        let left: Vec<AnyElement> = left.into_iter().filter_map(&mut take).collect();
-        let right: Vec<AnyElement> = right.into_iter().filter_map(&mut take).collect();
-        // The help panel: a column of its own right of the panes, before any panel on the right.
-        let help = self
-            .help_column(window, cx)
-            .map(|panel| (self.hairline(Axis::Columns, scale), panel));
-        let panes = self.panes_area(scale, window, cx);
-        let panes =
-            div()
+        let left: Vec<(AnyElement, bool)> = left.into_iter().filter_map(&mut take).collect();
+        let right: Vec<(AnyElement, bool)> = right.into_iter().filter_map(&mut take).collect();
+        // The help panel: a column of its own right of the panes, before any panel on the right. It slides in over
+        // the panes, which take their new room once, when it ends.
+        let help_full = self.help_width();
+        let help_slide = self.panel_motion(
+            "help-panel",
+            help_full > 0.0,
+            if help_full > 0.0 {
+                help_full
+            } else {
+                t::HELP_PANEL_WIDTH
+            },
+            // The help panel's column goes at once when it closes; only its opening slides.
+            false,
+            window,
+        );
+        let help = self.help_column(window, cx).map(|panel| {
+            let line = self.hairline(Axis::Columns, scale);
+            let column = div()
                 .flex()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(panes)
-                .children(help.map(|(line, panel)| {
-                    div().flex().flex_none().h_full().child(line).child(panel)
-                }));
+                .flex_none()
+                .h_full()
+                .child(line)
+                .child(panel)
+                .into_any_element();
+            match help_slide.filter(|slide| !slide.done) {
+                Some(slide) => {
+                    let width = slide.value * help_full;
+                    let room = if reflows { width } else { 0.0 };
+                    sliding_panel(column, width, help_full, room, false, ground)
+                }
+                None => column,
+            }
+        });
+        let panes = self.panes_area(scale, window, cx);
+        let panes = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(panes)
+            .children(help);
         let mut body = div().flex().flex_1().min_h_0();
-        for panel in left {
-            body = body.child(panel).child(self.hairline(Axis::Columns, scale));
+        for (panel, divided) in left {
+            body = body.child(panel);
+            if divided {
+                body = body.child(self.hairline(Axis::Columns, scale));
+            }
         }
         body = body.child(panes);
-        for panel in right.into_iter().rev() {
-            body = body.child(self.hairline(Axis::Columns, scale)).child(panel);
+        for (panel, divided) in right.into_iter().rev() {
+            if divided {
+                body = body.child(self.hairline(Axis::Columns, scale));
+            }
+            body = body.child(panel);
         }
         (body.into_any_element(), animate)
     }
@@ -203,6 +272,47 @@ impl MainWindow {
             })
             .collect()
     }
+}
+
+/// A side panel while it slides: in a box `room` wide in the row (0 while it slides in over the panes), its visible
+/// part `width` wide at the window's edge on its side (`left`) on the window's `ground`, clipping the panel drawn at
+/// its `full` width. Drawn after the rest of the window, so it lies over the panes it slides across.
+fn sliding_panel(
+    panel: AnyElement,
+    width: f32,
+    full: f32,
+    room: f32,
+    left: bool,
+    ground: Hsla,
+) -> AnyElement {
+    let inner = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(full))
+        .flex()
+        .child(panel);
+    let inner = if left {
+        inner.left_0()
+    } else {
+        inner.right_0()
+    };
+    let clip = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(width))
+        .overflow_hidden()
+        .bg(ground)
+        .child(inner);
+    let clip = if left { clip.left_0() } else { clip.right_0() };
+    div()
+        .relative()
+        .flex_none()
+        .h_full()
+        .w(px(room))
+        .child(deferred(clip).priority(0))
+        .into_any_element()
 }
 
 #[cfg(test)]

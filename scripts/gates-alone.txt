@@ -72,3 +72,4 @@ scripts/gate-agent-view.sh # runs gate_acp_client, gate_agent_view, gate-floatin
 scripts/gate-ai-help.sh # runs gate_model_client, gate-floating and gate-settings
 scripts/gate-rc.sh # runs gate-m11-look and gate-m12-calm
 scripts/gate-final.sh # runs every gate, the speed gates included
+scripts/motion/gate_motion.py # frame counts (finished motion draws none, unfocused), clock-driven motion timings

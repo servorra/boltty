@@ -46,6 +46,9 @@ mod images;
 mod keys;
 mod link;
 mod main_window;
+// The switch uses part of the motion kit; menus, dialogs, folds, the caret and scrolling use the rest.
+#[allow(dead_code)]
+mod motion;
 mod palette;
 mod pane;
 // The floating screens use the rest of the popover; until each is in, the test popover uses some of it.
@@ -69,9 +72,9 @@ use std::{
     sync::Arc,
 };
 
-use boltty_state::config::{Config, StartupOverrides};
 use boltty_api::Client;
 use boltty_client::window_tools::RunExtras;
+use boltty_state::config::{Config, StartupOverrides};
 use boltty_state::cursor_blink::Blink;
 use gpui::{
     App, AppContext, Bounds, SharedString, TextRenderingMode, TitlebarOptions, WindowBounds,
@@ -89,7 +92,8 @@ use crate::{
 
 /// The window's title.
 pub(crate) const TITLE: &str = "Boltty";
-const USAGE: &str = "usage: boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec \"CMD\"]
+const USAGE: &str =
+    "usage: boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec \"CMD\"]
        boltty --connect HOST [--session NAME] [--config FILE] [--size WxH]
        boltty --version
 Commands are in boltty-cli (boltty-cli --help).";
@@ -629,7 +633,8 @@ fn prepare(args: &Arguments, config: Config, cx: &mut App) -> Result<Prepared, S
     if faults.marker_written()
         && let Some(folder) = boltty_state::platform::state_folder()
     {
-        let _ = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join("first-meeting"), b"1\n"));
+        let _ = std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(folder.join("first-meeting"), b"1\n"));
     }
     let config_file = args
         .config
@@ -641,7 +646,8 @@ fn prepare(args: &Arguments, config: Config, cx: &mut App) -> Result<Prepared, S
     let omarchy_theme = omarchy
         .in_use(&config, &is_set, faults)
         .then(|| omarchy.theme());
-    let theme = window_theme::window_theme(&config, &is_set, &themes, None, omarchy_theme.as_ref())?;
+    let theme =
+        window_theme::window_theme(&config, &is_set, &themes, None, omarchy_theme.as_ref())?;
     Ok(Prepared {
         size: args.size,
         exec: args.exec.clone(),
@@ -669,9 +675,13 @@ fn prepare(args: &Arguments, config: Config, cx: &mut App) -> Result<Prepared, S
 /// why when there is no such session (an older server without sessions has none either).
 fn show_session(client: &Client, name: &str, place: &str) -> Result<String, String> {
     let missing = || format!("There is no session named {} on {place}.", clean_name(name));
-    let found = client.exchange(3, "session_get", &json!({"name": name})).map_err(|_| missing())?;
+    let found = client
+        .exchange(3, "session_get", &json!({"name": name}))
+        .map_err(|_| missing())?;
     let id = found["tab_id"].as_str().ok_or_else(missing)?.to_owned();
-    let mut workspace = client.workspace_get().map_err(|e| format!("reading the workspace: {}", e.message))?;
+    let mut workspace = client
+        .workspace_get()
+        .map_err(|e| format!("reading the workspace: {}", e.message))?;
     let index = workspace
         .groups
         .iter()
@@ -727,7 +737,10 @@ pub(crate) fn finish(
     // Each window is a client of its own to the server: its own current tab, focus and detached sessions. The lanes
     // it forks later name themselves the same. A server without client views is not told (it would refuse).
     if let Err(error) = client.name_client(&window_client_id()) {
-        eprintln!("boltty: naming this window to the session server: {}", error.message);
+        eprintln!(
+            "boltty: naming this window to the session server: {}",
+            error.message
+        );
     }
     let policy = client
         .exchange(
@@ -778,13 +791,23 @@ pub(crate) fn finish(
     })?;
     // --session: that session's tab first (the planted fault `session-ignored` leaves the window as it opened).
     if let Some(name) = session.as_deref().filter(|_| !faults.is("session-ignored")) {
-        let place = remote.as_ref().map_or("this computer's session server".to_owned(), |remote| remote.host.clone());
+        let place = remote
+            .as_ref()
+            .map_or("this computer's session server".to_owned(), |remote| {
+                remote.host.clone()
+            });
         match show_session(&client, name, &place) {
             Ok(id) => {
                 tab = id;
                 opened = false;
             }
-            Err(why) => start_notice = Some(start_notice.take().map_or(why.clone(), |before| format!("{before}. {why}"))),
+            Err(why) => {
+                start_notice = Some(
+                    start_notice
+                        .take()
+                        .map_or(why.clone(), |before| format!("{before}. {why}")),
+                )
+            }
         }
     }
     let colors = theme.colors.clone();
@@ -825,7 +848,8 @@ pub(crate) fn finish(
         // The `two-panes-at-start` fault opens two when the file does not say, as the default did before.
         opens_with: if !opened {
             1
-        } else if faults.two_panes_at_start() && !named.iter().any(|set| set == "new_window_panes") {
+        } else if faults.two_panes_at_start() && !named.iter().any(|set| set == "new_window_panes")
+        {
             2
         } else {
             config.new_window_panes
@@ -886,9 +910,12 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
         let prepared = prepare(&args, config, cx)?;
         let size = prepared.size;
         return cx
-            .open_window(window_options(size, &format!("{host} \u{b7} {TITLE}")), |window, cx| {
-                cx.new(|cx| connect_view::ConnectView::new(host, prepared, socket, window, cx))
-            })
+            .open_window(
+                window_options(size, &format!("{host} \u{b7} {TITLE}")),
+                |window, cx| {
+                    cx.new(|cx| connect_view::ConnectView::new(host, prepared, socket, window, cx))
+                },
+            )
             .map(|_| ())
             .map_err(|e| format!("opening the window: {e}"));
     }
@@ -913,7 +940,9 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
 fn main() -> ExitCode {
     // ssh asking a question through Boltty (askpass.rs): before anything else, since ssh passes its prompt as the only
     // argument. The answer goes to ssh on standard output; a cancel ends with status 1, which ssh takes as no answer.
-    if let Some(socket) = std::env::var_os(boltty_client::askpass::ENV).filter(|path| !path.is_empty()) {
+    if let Some(socket) =
+        std::env::var_os(boltty_client::askpass::ENV).filter(|path| !path.is_empty())
+    {
         let prompt = std::env::args().nth(1).unwrap_or_default();
         return match boltty_client::askpass::ask(std::path::Path::new(&socket), &prompt) {
             Ok(Some(answer)) => {
@@ -936,7 +965,9 @@ fn main() -> ExitCode {
     let args = match parse_arguments() {
         Ok(args) => args,
         Err(Refused::Unknown(argument)) => {
-            eprintln!("boltty: unknown argument: {argument}\nCommands are in boltty-cli (boltty-cli --help).");
+            eprintln!(
+                "boltty: unknown argument: {argument}\nCommands are in boltty-cli (boltty-cli --help)."
+            );
             return ExitCode::from(2);
         }
         Err(Refused::Value(message)) => {
@@ -965,8 +996,8 @@ mod tests {
         // those values, so Settings and Reset show what the window uses for a key the file leaves out.
         let used = with_window_defaults(&Config::window_defaults(), &|_| false);
         let table = |key: &str| {
-            let setting =
-                boltty_state::config::default_of(key).unwrap_or_else(|| panic!("{key} has no default"));
+            let setting = boltty_state::config::default_of(key)
+                .unwrap_or_else(|| panic!("{key} has no default"));
             assert!(
                 setting.window,
                 "{key} is not marked as the window's own default"

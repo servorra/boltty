@@ -64,7 +64,21 @@ impl MainWindow {
         self.find_bar_frame(cx);
         self.history_panel_frame();
         self.worktree_screens_frame();
-        let screen = self.popover.screen()?;
+        let drawn = self.floating_screen(window, cx);
+        if self.popover.moving() {
+            crate::motion::keep_moving(window);
+        }
+        drawn
+    }
+
+    /// The popover drawn in this frame: the open one, or the one fading out after it closed.
+    fn floating_screen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let screen = self.popover.drawn_screen()?;
+        let open = self.popover.is_open();
         #[cfg(feature = "test-popover")]
         if super::test_popover::owns(screen) {
             return self.test_popover(screen, window, cx);
@@ -127,8 +141,10 @@ impl MainWindow {
             return self.reset_confirm(window, cx);
         }
         // A screen with no content here would hold the keyboard with nothing drawn: it is closed instead.
-        eprintln!("the popover {screen} has nothing to draw; closing it");
-        self.close_popover(window, cx);
+        if open {
+            eprintln!("the popover {screen} has nothing to draw; closing it");
+            self.close_popover(window, cx);
+        }
         None
     }
 }

@@ -25,7 +25,16 @@ use gpui::{
 };
 
 use crate::control_record::RoundedSurface;
-use crate::{control_look::paint, control_record::Faults, controls::Kit, tokens as t};
+use crate::{
+    control_look::paint,
+    control_record::Faults,
+    controls::Kit,
+    motion::{self, Curve},
+    tokens as t,
+};
+
+/// How far (logical px) a popover starts back toward where it opens from, and ends after it closes.
+const POPOVER_SHIFT: f32 = 4.0;
 
 /// A box in logical pixels, from the window's top-left corner.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -186,6 +195,10 @@ struct Open {
 #[derive(Default)]
 pub struct Popover {
     open: Option<Open>,
+    /// The popover last closed, drawn while it fades out; it takes no key and no pointer.
+    closing: Option<Open>,
+    /// The closing popover's fade has drawn its last frame.
+    faded: std::cell::Cell<bool>,
 }
 
 impl Popover {
@@ -205,6 +218,7 @@ impl Popover {
         };
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        self.closing = None;
         self.open = Some(Open {
             screen,
             opener,
@@ -254,20 +268,39 @@ impl Popover {
 
     /// Closes the popover and gives the keyboard back to what had it at open. False when none was open.
     pub fn close(&mut self, kit: &Kit, window: &mut Window, cx: &mut App) -> bool {
-        let Some(open) = self.open.take() else {
+        let Some(mut open) = self.open.take() else {
             return false;
         };
-        if let Some(handle) = open.give_back
+        if let Some(handle) = open.give_back.take()
             && !kit.record().faults().esc_loses_focus()
         {
             window.focus(&handle, cx);
         }
+        self.closing = Some(open);
+        self.faded.set(false);
         true
+    }
+
+    /// Whether the popover drawn is still fading in or out.
+    pub fn moving(&self) -> bool {
+        self.drawn_screen()
+            .and_then(|screen| motion::peek("popover", screen))
+            .is_some_and(|sample| !sample.done)
     }
 
     /// The open popover's screen name.
     pub fn screen(&self) -> Option<&'static str> {
         self.open.as_ref().map(|open| open.screen)
+    }
+
+    /// The screen to draw: the open popover's, or the one fading out after it closed until its fade has ended.
+    pub fn drawn_screen(&self) -> Option<&'static str> {
+        self.screen().or_else(|| {
+            self.closing
+                .as_ref()
+                .filter(|_| !self.faded.get())
+                .map(|closing| closing.screen)
+        })
     }
 
     /// What opened the open popover.
@@ -316,12 +349,51 @@ impl Popover {
         dismiss: impl Fn(&mut Window, &mut App) + 'static,
         window: &Window,
     ) -> Option<AnyElement> {
-        let open = self.open.as_ref()?;
-        kit.trap(open.screen);
+        let (open, closing) = match (&self.open, &self.closing) {
+            (Some(open), _) => (open, false),
+            (None, Some(closing)) if !self.faded.get() => (closing, true),
+            _ => return None,
+        };
+        let faults = kit.record().faults();
+        // Opening fades in on the rulebook's curve; closing is faster and even (the planted `menu-out-slow` closes on
+        // the opening's curve).
+        let how = if closing && !faults.is("menu-out-slow") {
+            kit.moves(motion::MENU_CLOSE_MS, Curve::Linear, window)
+        } else {
+            kit.moves(t::MOTION_FAST_MS, Curve::Ease, window)
+        };
+        let target = if closing { 0.0 } else { 1.0 };
+        let sample = motion::drive("popover", open.screen, Some(0.0), target, how);
+        let shift = POPOVER_SHIFT * (1.0 - sample.value);
+        // The planted `menu-scaled` fault grows the popover from 0.96 while it opens, as the record says.
+        let scale = if faults.is("menu-scaled") {
+            0.96 + 0.04 * sample.value
+        } else {
+            1.0
+        };
+        let mut fields = serde_json::Map::new();
+        fields.insert("opacity".into(), serde_json::json!(sample.value));
+        fields.insert("offset".into(), serde_json::json!(shift));
+        fields.insert("scale".into(), serde_json::json!(scale));
+        kit.record().motion("popover", open.screen, sample, fields);
+        // The fade's last frame draws nothing: its line above holds the final values, and with nothing of the
+        // popover painted the record shows its screen closed, so no further frame is needed to say so. (The planted
+        // `close-fade-keeps-last-frame` fault still draws that frame at opacity 0, recorded open.)
+        if closing && sample.done {
+            self.faded.set(true);
+            if !faults.is("close-fade-keeps-last-frame") {
+                return None;
+            }
+        }
+        if !closing {
+            kit.trap(open.screen);
+        }
         let shadow = t::SHADOW_POPOVER;
-        let card = div()
-            .track_focus(&open.focus)
-            .occlude()
+        let mut card = div();
+        if !closing {
+            card = card.track_focus(&open.focus).occlude();
+        }
+        let card = card
             .flex()
             .flex_col()
             .rounded_surface(kit.record(), "popover", t::RADIUS_LARGE)
@@ -335,20 +407,31 @@ impl Popover {
                 spread_radius: px(0.0),
                 inset: false,
             }])
-            .on_key_down(move |event, window, cx| keys(event, window, cx))
-            .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
             .child(content);
+        // A closing popover only fades: keys and presses go to what lies under it.
+        let card = if closing {
+            card
+        } else {
+            card.on_key_down(move |event, window, cx| keys(event, window, cx))
+                .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
+        };
         // The measuring child is the wrapper's, which has no edge of its own, so it measures the card's outer box.
-        let measured = div().relative().child(card).child(kit.record().popover(
-            open.screen,
-            open.opener.area.logical(),
-            open.opener.control,
-            open.opener.pane.clone(),
-        ));
+        let measured =
+            div()
+                .relative()
+                .opacity(sample.value)
+                .child(card)
+                .child(kit.record().popover(
+                    open.screen,
+                    open.opener.area.logical(),
+                    open.opener.control,
+                    open.opener.pane.clone(),
+                ));
         let placed = Placed {
             opener: open.opener.area,
             placement: open.placement,
             faults: kit.record().faults(),
+            shift,
             child: measured.into_any_element(),
         };
         Some(deferred(placed).priority_auto().into_any_element())
@@ -381,6 +464,8 @@ struct Placed {
     opener: Area,
     placement: Placement,
     faults: Faults,
+    /// How far (logical px) the popover is drawn back toward where it opens from while it fades in or out.
+    shift: f32,
     child: AnyElement,
 }
 
@@ -390,12 +475,22 @@ impl Placed {
         if self.faults.popover_over_opener() {
             return (self.opener.x, self.opener.y);
         }
+        let shift = self.shift;
         match self.placement {
             Placement::Beside => {
-                let (x, y, _) = place(self.opener, size, window);
-                (x, y)
+                let (x, y, side) = place(self.opener, size, window);
+                match side {
+                    Side::Below => (x, y - shift),
+                    Side::Above => (x, y + shift),
+                    Side::Right => (x - shift, y),
+                    Side::Left => (x + shift, y),
+                }
             }
-            Placement::Centred { top } => (slide((window.0 - size.0) / 2.0, size.0, window.0), top),
+            // A list centred across the window opens from above.
+            Placement::Centred { top } => (
+                slide((window.0 - size.0) / 2.0, size.0, window.0),
+                top - shift,
+            ),
         }
     }
 }

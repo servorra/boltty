@@ -25,6 +25,19 @@
   keep their words.
 - Builds cleanly with Rust 1.100, which renamed the atomic `fetch_update` to `try_update`: the four calls in the
   session server's image and platform code use the new name.
+- Switches slide: the knob eases to its new place over 160 ms on the window's one curve and the track's colour blends
+  with it, while the setting itself changes at once. A click during the slide turns it back from where the knob is
+  drawn. With Animations off, or in a window without the focus, the switch is drawn final at once, and a finished
+  slide draws no more frames (docs/settings.md, "General"). A switch's track no longer fades in under the pointer:
+  it keeps one look in every state, as the design rulebook says.
+- The rest of the window moves the same way (docs/settings.md, "General"): a segmented switcher's selected plate
+  slides; a theme card's check fades; a text field's focus ring and border fade in, also after a click; the command
+  input's and the editor's caret glide to a new place after a jump, and the input's caret blink fades instead of
+  cutting; menus and the palette fade in from 4 px and fade out in 100 ms; Settings and the close question fade in
+  with the dimmed window while the panel rises 4 px, and Settings fades out; side tabs projects and Files folders
+  slide open (projects shut too) while the chevron turns; the AI features card and the status line's notices slide
+  up 8 px as they fade in, and the card fades out; the tools panel and the help panel slide in over the panes, which
+  are laid out again once, when the slide ends; list rows and tabs fade their hover fill in, as buttons did.
 
 ### Fixed
 

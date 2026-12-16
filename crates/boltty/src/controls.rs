@@ -22,10 +22,12 @@ use std::{
     collections::BTreeMap,
     rc::Rc,
     sync::Arc,
-    time::Instant,
 };
 
-use boltty_state::themes::{Color, Colors};
+use boltty_state::{
+    cursor_blink::Blink,
+    themes::{Color, Colors},
+};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, CursorStyle, ElementId, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render,
@@ -69,6 +71,7 @@ use crate::{
     control_look::{Pointer, State, border, fill, hover_progress, paint, ring_width, with_alpha},
     control_record::{ControlRecord, ControlSpec, Part, Via, cursor_name},
     icons::Icon,
+    motion::{self, Curve, Move, Tween},
     theme_card, tokens as t,
 };
 
@@ -202,6 +205,50 @@ pub struct Control {
     card: Option<theme_card::Face>,
     /// Whether Tab reaches the control; false for the cards of a set but one, which the arrows move between.
     tab_stop: bool,
+    /// A switch's knob as drawn in this frame: how far it is from off (0) to on (1), and its `motion` line's key.
+    knob: Option<(f32, String)>,
+    /// What this frame's other motions give the control to draw.
+    drawn: Drawn,
+}
+
+/// What a frame's motions give a control to draw besides a switch's knob.
+#[derive(Default)]
+struct Drawn {
+    /// A field's focus ring and border: how far they have faded in, 0 to 1.
+    ring: Option<f32>,
+    /// A theme card's check: its strength now.
+    check: Option<f32>,
+    /// A segment's part in its switcher's sliding plate.
+    plate: Option<PlatePart>,
+    /// A tree folder's chevron turned this far (degrees) from shut while its rows fold.
+    turn: Option<f32>,
+}
+
+/// A segment's part in the plate that slides behind its switcher's selected segment.
+struct PlatePart {
+    /// The segment, whose box is measured for the next frame's plate.
+    segment: (&'static str, u32),
+    /// Set on the switcher's first segment, which paints the plate, so it lies under every segment's label.
+    paints: Option<Rc<RefCell<Option<Plate>>>>,
+    /// The plate stands for this segment's selection: the segment does not draw its own raised fill.
+    lifted: bool,
+}
+
+/// The selected segment's plate as drawn in a frame: from the first segment's box, its left edge and width (logical
+/// px, inside the segments' edges), its corner and colour, and its `motion` line's key.
+#[derive(Clone)]
+struct Plate {
+    left: f32,
+    width: f32,
+    corner: f32,
+    color: Color,
+    key: String,
+}
+
+thread_local! {
+    /// Each segment's box as last drawn (inside its edge), by screen and id: where the next frame's plate goes.
+    static SEGMENT_BOXES: RefCell<std::collections::HashMap<(&'static str, u32), Bounds<Pixels>>> =
+        RefCell::new(std::collections::HashMap::new());
 }
 
 impl Control {
@@ -240,7 +287,16 @@ impl Control {
             tooltip: None,
             card: None,
             tab_stop: true,
+            knob: None,
+            drawn: Drawn::default(),
         }
+    }
+
+    /// A tree folder's chevron turned `degrees` from shut (90 is open) while its rows fold.
+    #[must_use]
+    pub fn chevron_turn(mut self, degrees: f32) -> Self {
+        self.drawn.turn = Some(degrees);
+        self
     }
 
     /// The miniature and mark of a theme card.
@@ -430,8 +486,12 @@ struct Inside {
 /// What a control keeps from frame to frame.
 struct Kept {
     focus: FocusHandle,
-    /// When the pointer came over it; `None` while it is elsewhere.
-    hover_since: Option<Instant>,
+    /// When the pointer came over it, in motion time (ms); `None` while it is elsewhere.
+    hover_since: Option<f64>,
+    /// A switch's knob: 0 off, 1 on, easing between the two.
+    knob: Option<Tween>,
+    /// The planted `state-waits-for-motion` fault: a switch's action, held back until its knob arrives.
+    held: Option<Action>,
     /// The left button went down on it and has not come up yet.
     pressed: bool,
 }
@@ -465,10 +525,18 @@ pub struct Kit {
     /// The trapped screen scrolls: Tab walks its controls in the order they were built, since their drawn boxes
     /// move with the scroll and a control scrolled out above would sort before the screen's fixed header.
     build_order: Rc<Cell<bool>>,
+    /// Each switcher's plate in the frame being built, by screen and group: its first segment's id, and the plate
+    /// that segment paints once the selected one has set it.
+    plates: Plates,
 }
+
+/// See [`Kit::plates`].
+type Plates =
+    Rc<RefCell<BTreeMap<(&'static str, &'static str), (u32, Rc<RefCell<Option<Plate>>>)>>>;
 
 impl Kit {
     pub fn new(record: ControlRecord, colors: Colors, motion: bool) -> Self {
+        motion::ignore_test_clock(record.faults().is("motion-clock-ignored"));
         Kit {
             record,
             colors,
@@ -478,6 +546,7 @@ impl Kit {
             stops: Rc::default(),
             trap: Rc::default(),
             build_order: Rc::default(),
+            plates: Rc::default(),
         }
     }
 
@@ -490,6 +559,26 @@ impl Kit {
         self.motion
     }
 
+    /// How a change of the window moves: over `duration_ms` on `curve` while animations are on and the window has
+    /// the focus, or drawn final at once otherwise (the planted `motion-while-off` and `motion-while-unfocused`
+    /// faults animate anyway). The planted `reverse-from-end` fault starts a new motion from the last one's target.
+    pub fn moves(&self, duration_ms: f32, curve: Curve, window: &Window) -> Move {
+        let faults = self.record.faults();
+        // A window that has not had the focus yet (one just opened, its first card coming in) moves as one that has;
+        // a window that lost the focus does not.
+        let focused = window.is_window_active();
+        if focused {
+            motion::was_focused();
+        }
+        let active = focused || !motion::ever_focused() || faults.is("motion-while-unfocused");
+        Move {
+            duration_ms,
+            curve,
+            animate: (self.motion || faults.is("motion-while-off")) && active,
+            from_target: faults.is("reverse-from-end"),
+        }
+    }
+
     pub fn set_colors(&mut self, colors: Colors) {
         self.colors = colors;
     }
@@ -499,8 +588,10 @@ impl Kit {
         self.motion = motion;
     }
 
-    /// Called at the start of every frame the window draws, before any control is built.
+    /// Called at the start of every frame the window draws, before any control is built: the frame's motion time is
+    /// read here.
     pub fn begin_frame(&self) {
+        motion::begin_frame();
         self.record.begin_frame();
         self.begin_own_frame();
     }
@@ -513,6 +604,7 @@ impl Kit {
         self.stops.borrow_mut().clear();
         self.trap.set(None);
         self.build_order.set(false);
+        self.plates.borrow_mut().clear();
     }
 
     /// Keeps the keyboard's walk among one screen's controls for this frame: the open popover's.
@@ -664,6 +756,8 @@ impl Kit {
             |_, cx| Kept {
                 focus: cx.focus_handle(),
                 hover_since: None,
+                knob: None,
+                held: None,
                 pressed: false,
             },
         );
@@ -679,16 +773,23 @@ impl Kit {
             (true, true) => Pointer::PressingOver,
         };
         let state = State::of(control.enabled, pointer, keyboard_focus);
-        let hover = match hover_since {
-            Some(since) if state == State::Hover => {
-                let progress = hover_progress(since.elapsed().as_secs_f32() * 1000.0, self.motion);
-                if progress < 1.0 {
-                    window.request_animation_frame();
-                }
-                progress
+        let hover = self.hover_motion(&control, state, hover_since, window);
+        // The planted `motion-never-stops` fault: once anything has moved, every frame asks for another.
+        if motion::ever_moved() && self.record.faults().is("motion-never-stops") {
+            motion::keep_moving(window);
+        }
+        let mut control = control;
+        match control.kind {
+            Kind::Switch => control.knob = Some(self.switch_motion(&control, &kept, window, cx)),
+            Kind::Field | Kind::TextArea => {
+                control.drawn.ring = Some(self.ring_motion(screen, &control, &focus, window));
             }
-            _ => 1.0,
-        };
+            Kind::ThemeCard => control.drawn.check = self.check_motion(screen, &control, window),
+            Kind::Segment => {
+                control.drawn.plate = self.plate_motion(screen, &control, state, window)
+            }
+            _ => {}
+        }
         let scale = window.scale_factor();
         let cursor = self.cursor_of(&control);
         let spec = ControlSpec {
@@ -714,14 +815,16 @@ impl Kit {
                 .as_ref()
                 .map(|card| card.mark == theme_card::Mark::Saved),
             // The planted `helpwin-square-corners` records the help window's controls at Default's radius.
-            radius: if screen == "help-window" && self.record.faults().is("helpwin-square-corners") {
+            radius: if screen == "help-window" && self.record.faults().is("helpwin-square-corners")
+            {
                 control.kind.radius()
             } else {
-                control.kind.corner(control.own_height(), control.width, scale)
+                control
+                    .kind
+                    .corner(control.own_height(), control.width, scale)
             },
             shrinks: control.shrinks,
         };
-        let mut control = control;
         let field_content = Inside {
             content: control.content.take(),
             trailing: control.trailing.take(),
@@ -790,6 +893,329 @@ impl Kit {
         self.record.wrap_inset(spec, body, inset)
     }
 
+    /// A text caret's motion: it glides over `CARET_GLIDE_MS` on the rulebook's curve to `target` (logical px in its
+    /// text) after a click or a jump, at once with animations off; and with `blink` (the config's blink, when it last
+    /// restarted in motion time, whether the window has the focus) it blinks, fading softly with animations on and
+    /// cutting at half the blink time with them off (and with the planted `caret-blink-cuts`). Writes the caret's
+    /// `motion` line under `key` but for its place, which the caret's measuring child writes as it is painted
+    /// ([`ControlRecord::motion_place`]). Returns where to draw it and its blink.
+    pub fn caret(
+        &self,
+        key: &str,
+        (target, step): ((f32, f32), f32),
+        blink: Option<(Blink, f64, bool)>,
+        window: &mut Window,
+    ) -> ((f32, f32), motion::BlinkNow) {
+        let faults = self.record.faults();
+        let mut how = self.moves(motion::CARET_GLIDE_MS, Curve::Ease, window);
+        let soft = how.animate && !faults.is("caret-blink-cuts");
+        // A move to the next or the previous place on its line (a typed character, an arrow) keeps up with the keys;
+        // only a jump glides. The planted `caret-glide-snaps` fault moves the caret at once.
+        let stepped = motion::target("caret-x", key)
+            .zip(motion::target("caret-y", key))
+            .is_some_and(|(x, y)| {
+                y == target.1 && x != target.0 && (x - target.0).abs() <= step + 0.01
+            });
+        if stepped || faults.is("caret-glide-snaps") {
+            how.animate = false;
+        }
+        let x = motion::drive("caret-x", key, None, target.0, how);
+        let y = motion::drive("caret-y", key, None, target.1, how);
+        let blinking = match blink {
+            Some((blink, start, true)) => motion::caret_blink(&blink, motion::now() - start, soft),
+            _ => motion::BlinkNow::REST,
+        };
+        let gliding = !x.done || !y.done;
+        let progress = if x.done { y.progress } else { x.progress };
+        // The planted `caret-glide-stalls` fault asks for no frame after the glide's first half, so its last frame
+        // is never drawn: the caret rests short of its target until something else draws.
+        let stalls = faults.is("caret-glide-stalls") && progress >= 0.5;
+        if (gliding && !stalls) || blinking.fading || (!blinking.resting && motion::test_clock()) {
+            motion::keep_moving(window);
+        }
+        let sample = motion::Sample {
+            value: x.value,
+            progress,
+            done: !gliding && blinking.resting,
+            animated: x.animated || y.animated || !blinking.resting,
+        };
+        let mut fields = serde_json::Map::new();
+        fields.insert("opacity".into(), serde_json::json!(blinking.opacity));
+        self.record.motion("caret", key, sample, fields);
+        ((x.value, y.value), blinking)
+    }
+
+    /// How far a control's hover fill has come in: the rulebook's curve over `MOTION_FAST_MS` from when the pointer
+    /// came over it, at once with animations off or in an unfocused window. Writes the control's `hover` line (its
+    /// fill's share, 0 away from the pointer) for every kind with a hover fill, and returns the share to draw the
+    /// hover fill at (1 in every other state, whose fill is drawn whole).
+    fn hover_motion(
+        &self,
+        control: &Control,
+        state: State,
+        since: Option<f64>,
+        window: &mut Window,
+    ) -> f32 {
+        let kind = control.kind;
+        // The planted `hover-rows-snap` fault shows list rows' and tabs' hover fill at once.
+        let snaps =
+            self.record.faults().is("hover-rows-snap") && matches!(kind, Kind::ListRow | Kind::Tab);
+        let animate = self.moves(t::MOTION_FAST_MS, Curve::Ease, window).animate && !snaps;
+        let (share, progress) = match since {
+            Some(since) if state == State::Hover && animate => {
+                let progress =
+                    (((motion::now() - since) as f32) / t::MOTION_FAST_MS).clamp(0.0, 1.0);
+                (hover_progress(progress * t::MOTION_FAST_MS, true), progress)
+            }
+            Some(_) if state == State::Hover => (1.0, 1.0),
+            _ => (0.0, 1.0),
+        };
+        if progress < 1.0 {
+            motion::keep_moving(window);
+        }
+        let has_fill = !matches!(
+            kind,
+            Kind::Switch | Kind::Slider | Kind::Field | Kind::TextArea | Kind::ThemeCard
+        ) && !control.primary
+            && fill(kind, State::Hover, false, control.checked, &self.colors).is_some();
+        if has_fill {
+            let sample = motion::Sample {
+                value: share,
+                progress,
+                done: progress >= 1.0,
+                animated: animate,
+            };
+            let mut fields = serde_json::Map::new();
+            fields.insert("fill".into(), serde_json::json!(share));
+            self.record.motion_strongest(
+                "hover",
+                &format!("id:{}", control.id),
+                "fill",
+                sample,
+                fields,
+            );
+        }
+        if state == State::Hover { share } else { 1.0 }
+    }
+
+    /// A field's focus ring and border fade in over `MOTION_FAST_MS` when it takes the keyboard (by a click or a
+    /// key) and out when it loses it. Writes the field's `field-ring` line; returns the share to draw them at.
+    fn ring_motion(
+        &self,
+        screen: &'static str,
+        control: &Control,
+        focus: &FocusHandle,
+        window: &mut Window,
+    ) -> f32 {
+        let target = if focus.is_focused(window) { 1.0 } else { 0.0 };
+        let mut how = self.moves(t::MOTION_FAST_MS, Curve::Ease, window);
+        // The planted `field-ring-snaps` fault shows and hides the ring at once.
+        if self.record.faults().is("field-ring-snaps") {
+            how.animate = false;
+        }
+        let sample = motion::drive(
+            "field-ring",
+            &format!("{screen}:{}", control.id),
+            None,
+            target,
+            how,
+        );
+        if !sample.done {
+            motion::keep_moving(window);
+        }
+        let mut fields = serde_json::Map::new();
+        fields.insert("ring_opacity".into(), serde_json::json!(sample.value));
+        self.record.motion_strongest(
+            "field-ring",
+            &format!("id:{}", control.id),
+            "ring_opacity",
+            sample,
+            fields,
+        );
+        sample.value
+    }
+
+    /// A theme card's check fades in over `MOTION_FAST_MS` when its theme is chosen, and out when another is. Writes
+    /// the card's `check-mark` line; returns the check's strength to draw.
+    fn check_motion(
+        &self,
+        screen: &'static str,
+        control: &Control,
+        window: &mut Window,
+    ) -> Option<f32> {
+        let card = control.card.as_ref()?;
+        let target = match card.mark {
+            theme_card::Mark::None => 0.0,
+            theme_card::Mark::Chosen => 1.0,
+            theme_card::Mark::Saved => t::THEME_SAVED_CHECK_STRENGTH,
+        };
+        let mut how = self.moves(t::MOTION_FAST_MS, Curve::Ease, window);
+        // The planted `check-mark-snaps` fault shows and hides the check at once.
+        if self.record.faults().is("check-mark-snaps") {
+            how.animate = false;
+        }
+        // Keyed by the card's set and the theme's name: a card's place in its list may change as its theme is chosen,
+        // and the same theme has a card in the dark set and one in the light set, each with its own check.
+        let set = control.group.map_or("", |group| group.name);
+        let tween = format!("{screen}:{set}:{}", control.label);
+        let sample = motion::drive("check-mark", &tween, None, target, how);
+        if !sample.done {
+            motion::keep_moving(window);
+        }
+        let started = motion::began("check-mark", &tween).unwrap_or(0.0);
+        let mut fields = serde_json::Map::new();
+        fields.insert("opacity".into(), serde_json::json!(sample.value));
+        self.record.motion_latest(
+            "check-mark",
+            &format!("theme:{}", control.label),
+            started,
+            sample,
+            fields,
+        );
+        Some(sample.value)
+    }
+
+    /// A segment's part in its switcher's plate: the first segment of a group paints it; the selected one sends it
+    /// over `MOTION_FAST_MS` from where it is drawn to its own box (as last drawn) and writes the `segment` line,
+    /// keyed by the group. None for a segment outside a group.
+    fn plate_motion(
+        &self,
+        screen: &'static str,
+        control: &Control,
+        state: State,
+        window: &mut Window,
+    ) -> Option<PlatePart> {
+        let group = control.group?;
+        let faults = self.record.faults();
+        let (first, plate, paints) = {
+            let mut plates = self.plates.borrow_mut();
+            match plates.get(&(screen, group.name)) {
+                Some((first, plate)) => (*first, Rc::clone(plate), false),
+                None => {
+                    let plate: Rc<RefCell<Option<Plate>>> = Rc::default();
+                    plates.insert((screen, group.name), (control.id, Rc::clone(&plate)));
+                    (control.id, plate, true)
+                }
+            }
+        };
+        let mut part = PlatePart {
+            segment: (screen, control.id),
+            paints: paints.then(|| Rc::clone(&plate)),
+            lifted: false,
+        };
+        // The planted `segment-flat` fault draws the selected segment without its raised fill: no plate either.
+        if control.checked != Some(true) || faults.segment_flat() {
+            return Some(part);
+        }
+        let boxes = SEGMENT_BOXES.with(|boxes| {
+            let boxes = boxes.borrow();
+            Some((
+                *boxes.get(&(screen, first))?,
+                *boxes.get(&(screen, control.id))?,
+            ))
+        });
+        // Until the segments have been drawn once, the selected one draws its own fill.
+        let Some((first_box, own)) = boxes else {
+            return Some(part);
+        };
+        let mut how = self.moves(t::MOTION_FAST_MS, Curve::Ease, window);
+        // The planted `segment-plate-snaps` fault moves the plate at once.
+        if faults.is("segment-plate-snaps") {
+            how.animate = false;
+        }
+        let key = format!("{screen}:{}:{first}", group.name);
+        let left = motion::drive(
+            "segment-left",
+            &key,
+            None,
+            f32::from(own.origin.x - first_box.origin.x),
+            how,
+        );
+        let width = motion::drive("segment-width", &key, None, f32::from(own.size.width), how);
+        if !left.done || !width.done {
+            motion::keep_moving(window);
+        }
+        let mut fields = serde_json::Map::new();
+        let scale = window.scale_factor();
+        let hair = t::hairline(scale);
+        fields.insert(
+            "plate_w".into(),
+            serde_json::json!((width.value + 2.0 * hair) * scale),
+        );
+        self.record.motion("segment", group.name, left, fields);
+        // Pressed, the selected segment draws its own pressed fill, as every pressed control does; the plate, which
+        // the first segment paints over its own fill, is not drawn meanwhile (its slide goes on underneath).
+        if state == State::Pressed {
+            *plate.borrow_mut() = None;
+            return Some(part);
+        }
+        let kind = control.kind;
+        let corner = t::painted(
+            kind.corner(control.own_height(), control.width, scale),
+            kind.radius(),
+        );
+        *plate.borrow_mut() = Some(Plate {
+            left: left.value,
+            width: width.value,
+            corner,
+            color: crate::control_look::selected_segment(&self.colors),
+            key: group.name.to_owned(),
+        });
+        part.lifted = true;
+        Some(part)
+    }
+
+    /// Moves a switch's knob toward its state: a slide of `MOTION_FAST_MS` on the rulebook's curve from where the
+    /// knob is drawn, or straight to its place with animations off or while the window does not have the focus.
+    /// Writes the knob's `motion` line (its place is measured as it is painted) and returns how far it is from off
+    /// to on, with the line's key.
+    fn switch_motion(
+        &self,
+        control: &Control,
+        kept: &gpui::Entity<Kept>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (f32, String) {
+        let faults = self.record.faults();
+        let now = motion::now();
+        let curve = if faults.is("switch-knob-linear") {
+            Curve::Linear
+        } else {
+            Curve::Ease
+        };
+        let how = self.moves(t::MOTION_FAST_MS, curve, window);
+        let active = how.animate;
+        let checked = control.checked == Some(true);
+        let (sample, released) = kept.update(cx, |kept, _| {
+            // A held action has flipped nothing yet: the knob heads for the state it will bring.
+            let on = checked != kept.held.is_some();
+            let target = if on { 1.0 } else { 0.0 };
+            let knob = kept.knob.get_or_insert_with(|| Tween::rest(target));
+            if !active {
+                knob.finish();
+            }
+            knob.go(target, now, how);
+            let sample = knob.sample(now);
+            let released = if sample.done { kept.held.take() } else { None };
+            (sample, released)
+        });
+        if let Some(action) = released {
+            window.defer(cx, move |window, cx| action(window, cx));
+        }
+        if !sample.done {
+            motion::keep_moving(window);
+        }
+        let key = match control.group {
+            Some(group) if group.name.starts_with("row:") => group.name.to_owned(),
+            _ => format!("id:{}", control.id),
+        };
+        let track = motion::blend(self.colors.accent, self.colors.primary, sample.value);
+        let mut fields = serde_json::Map::new();
+        fields.insert("track".into(), serde_json::json!(track));
+        self.record.motion("switch", &key, sample, fields);
+        (sample.value, key)
+    }
+
     /// The control's box, fill, border, focus ring and content, for its state.
     fn body(
         &self,
@@ -846,25 +1272,37 @@ impl Kit {
         let flat = kind == Kind::Segment
             && control.checked == Some(true)
             && self.record.faults().segment_flat();
+        // A selected segment under its switcher's sliding plate draws no raised fill of its own (pressed, it does).
+        let lifted =
+            control.drawn.plate.as_ref().is_some_and(|part| part.lifted) && state != State::Pressed;
         let own_fill = if pill {
             Some(with_alpha(colors.foreground, t::ACTIVE_TAB_FILL))
-        } else if flat {
+        } else if flat || lifted {
             None
+        } else if let Some((share, _)) = &control.knob {
+            // A switch's track blends from off's colour to on's as its knob slides.
+            Some(motion::blend(colors.accent, colors.primary, *share))
         } else {
             fill(kind, state, control.primary, control.checked, colors)
         };
         if let Some(fill) = own_fill {
-            let strength = if state == State::Hover && !control.primary && !pill {
-                hover
-            } else {
-                1.0
-            };
+            // A switch's track is not a hover fill: it keeps one look in every state.
+            let strength =
+                if state == State::Hover && !control.primary && !pill && kind != Kind::Switch {
+                    hover
+                } else {
+                    1.0
+                };
             body = body.bg(paint(fill, strength));
         }
         // Every control has its one-pixel edge in every state, see-through where the state draws none: an edge
         // adds to a box's size, so a control that gained one on focus or when active would grow.
         let edge = if active_tab_row && state != State::Focus {
             Some(with_alpha(colors.foreground, t::ACTIVE_TAB_RING))
+        } else if let Some(ring) = control.drawn.ring {
+            // A field's border turns to the ring's colour as its ring fades in.
+            let rest = border(kind, State::Rest, control.checked, colors).unwrap_or(t::TRANSPARENT);
+            Some(motion::blend(rest, colors.ring, ring))
         } else {
             border(kind, state, control.checked, colors)
         }
@@ -875,8 +1313,27 @@ impl Kit {
             hair
         };
         body = body.border(px(width)).border_color(paint(edge, 1.0));
-        if state == State::Focus {
-            body = body.child(focus_ring(corner, scale, width, colors));
+        match control.drawn.ring {
+            // A field's ring shows while it has the keyboard, however it got it, fading in and out.
+            Some(ring) if ring > 0.0 => {
+                body = body.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .opacity(ring)
+                        .child(focus_ring(corner, scale, width, colors)),
+                );
+            }
+            Some(_) => {}
+            None if state == State::Focus => {
+                body = body.child(focus_ring(corner, scale, width, colors));
+            }
+            None => {}
+        }
+        if let Some(part) = &control.drawn.plate {
+            body = body.child(plate_canvas(part, hair, self.record.clone()));
         }
         if kind == Kind::Tab {
             body = body.max_w(px(t::TAB_MAX_WIDTH));
@@ -930,7 +1387,7 @@ impl Kit {
             card,
             &control.label,
             (screen, control.id),
-            state,
+            (state, control.drawn.check),
             scale,
             colors,
             &self.record,
@@ -1021,7 +1478,7 @@ impl Kit {
         }
         let hovered = kept.clone();
         body = body.on_hover(move |inside: &bool, _, cx| {
-            let since = inside.then(Instant::now);
+            let since = inside.then(motion::current);
             hovered.update(cx, |kept, cx| {
                 kept.hover_since = since;
                 cx.notify();
@@ -1052,6 +1509,9 @@ impl Kit {
         let fire = Rc::clone(&action);
         let early = (record.clone(), label.clone());
         let keeps_press = control.inside.is_some();
+        // The planted `state-waits-for-motion` fault holds a switch's action until its knob has arrived.
+        let held =
+            (kind == Kind::Switch && faults.is("state-waits-for-motion")).then(|| kept.clone());
         body.on_mouse_down(MouseButton::Left, move |_, window, cx| {
             press(&down, kind, window, cx);
             if keeps_press {
@@ -1068,6 +1528,16 @@ impl Kit {
                 return;
             }
             record.activate(screen, id, &label, via);
+            if let Some(kept) = &held {
+                let action = Rc::clone(&action);
+                kept.update(cx, |kept, cx| {
+                    if kept.held.is_none() {
+                        kept.held = Some(action);
+                        cx.notify();
+                    }
+                });
+                return;
+            }
             action(window, cx);
         })
         .into_any_element()
@@ -1177,7 +1647,12 @@ impl Kit {
         let kind = control.kind;
         let height = control.own_height();
         if kind == Kind::Switch {
-            return switch_knob(control.checked == Some(true), scale, colors);
+            let (share, key) = control.knob.clone().unwrap_or_else(|| {
+                let on = control.checked == Some(true);
+                (if on { 1.0 } else { 0.0 }, format!("id:{}", control.id))
+            });
+            let measure = self.record.motion_left("switch", key, "knob_x");
+            return switch_knob(share, scale, colors, measure);
         }
         if kind == Kind::Slider {
             return slider_knob(control.slider, scale, colors);
@@ -1229,15 +1704,16 @@ impl Kit {
                 room = room.child(crate::tree_lines::measure(anchor.clone()));
             }
             if let Some(open) = chevron {
-                let icon = if open {
-                    Icon::ChevronDown
-                } else {
-                    Icon::ChevronRight
+                // While the folder's rows fold its chevron turns from right (shut) to down (open).
+                let icon = match control.drawn.turn {
+                    Some(degrees) => svg().data(Icon::ChevronRight.svg()).with_transformation(
+                        gpui::Transformation::rotate(gpui::radians(degrees.to_radians())),
+                    ),
+                    None if open => svg().data(Icon::ChevronDown.svg()),
+                    None => svg().data(Icon::ChevronRight.svg()),
                 };
                 room = room.child(
-                    svg()
-                        .data(icon.svg())
-                        .size(px(t::ROW_CHEVRON_SIZE))
+                    icon.size(px(t::ROW_CHEVRON_SIZE))
                         .text_color(paint(colors.muted_foreground, 1.0)),
                 );
             }
@@ -1428,6 +1904,46 @@ impl Kit {
     }
 }
 
+/// A segment's measuring child, which keeps its box for the next frame's plate; on a switcher's first segment it
+/// also paints the plate behind the selected segment (its box grown by the segments' edge, `hair`) and writes the
+/// plate's left edge into the `segment` line, in device px as painted.
+fn plate_canvas(part: &PlatePart, hair: f32, record: ControlRecord) -> AnyElement {
+    let segment = part.segment;
+    let paints = part.paints.clone();
+    canvas(
+        move |bounds, _, _| {
+            SEGMENT_BOXES.with(|boxes| boxes.borrow_mut().insert(segment, bounds));
+        },
+        move |bounds, (), window, _| {
+            let Some(plate) = paints.as_ref().and_then(|plate| plate.borrow().clone()) else {
+                return;
+            };
+            let place = Bounds::new(
+                gpui::point(
+                    bounds.origin.x + px(plate.left - hair),
+                    bounds.origin.y - px(hair),
+                ),
+                gpui::size(
+                    px(plate.width + 2.0 * hair),
+                    bounds.size.height + px(2.0 * hair),
+                ),
+            );
+            window.paint_quad(
+                gpui::PaintQuad::new(place)
+                    .background(paint(plate.color, 1.0))
+                    .corner_radii(gpui::Corners::all(px(plate.corner))),
+            );
+            let left = f32::from(place.origin.x) * window.scale_factor();
+            record.motion_field("segment", &plate.key, "plate_x", serde_json::json!(left));
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
 /// The keyboard focus ring: `FOCUS_RING_WIDTH` outside the control, rounded to whole device pixels, in the ring
 /// colour at `FOCUS_RING_OPACITY`. It is drawn around the box, so the fill inside stays the state's own. An absolute
 /// child is placed from inside the control's own edge (`edge` wide), so the ring reaches out past that edge too.
@@ -1446,29 +1962,32 @@ fn focus_ring(corner: f32, scale: f32, edge: f32, colors: &Colors) -> AnyElement
         .into_any_element()
 }
 
-/// A switch's knob: `SPACE_2` in from the track's outer edge, at the right when on.
-fn switch_knob(on: bool, scale: f32, colors: &Colors) -> AnyElement {
+/// A switch's knob: `SPACE_2` in from the track's outer edge, at the left when off (`share` 0) and at the right when
+/// on (`share` 1), and `share` of the way between while it slides; its colour blends from off's to on's with it.
+/// `measure` is placed inside the knob, to write where it is drawn.
+fn switch_knob(share: f32, scale: f32, colors: &Colors, measure: AnyElement) -> AnyElement {
     let knob = t::SWITCH_CONTROL_HEIGHT - 2.0 * t::SPACE_2;
-    let ink = if on {
-        colors.primary_foreground
-    } else {
-        colors.muted_foreground
-    };
-    let mut track = div()
+    let ink = motion::blend(colors.muted_foreground, colors.primary_foreground, share);
+    // From the inside of the track's edge: off sits `SPACE_2` in from the outer edge, on as far from the other side.
+    let travel = t::SWITCH_CONTROL_WIDTH - 2.0 * t::SPACE_2 - knob;
+    let mut left = t::SPACE_2 - t::hairline(scale) + share * travel;
+    if share <= 0.0 || share >= 1.0 {
+        // At rest the knob's edge is on a whole device pixel, as every edge is.
+        left = (left * scale).round() / scale;
+    }
+    div()
         .flex()
         .size_full()
         .items_center()
-        .px(px(t::SPACE_2 - t::hairline(scale)));
-    if on {
-        track = track.justify_end();
-    }
-    track
         .child(
             div()
+                .relative()
                 .flex_none()
+                .ml(px(left))
                 .size(px(knob))
                 .rounded(px(t::pill(knob, scale)))
-                .bg(paint(ink, 1.0)),
+                .bg(paint(ink, 1.0))
+                .child(measure),
         )
         .into_any_element()
 }
