@@ -56,6 +56,10 @@ Checks (each prints "PASS Hn name" or "FAIL Hn name: why"):
                    the keyboard (X focus none), no frame in 2 s. The pointer onto "Put back": with animations off at
                    most 2 frames in the next 0.4 s; with animations on at least 3; in both, no frame in the 2 s after
                    the first 1 s.
+  H15 apart        The help window idle (open, placed, the keyboard on the main window, 3 s settled) while the main
+                   window changes: in the pane, a git repository is made and a command prints a line and adds a file
+                   five times, 0.4 s apart, then ends (its block is listed within 6 s). The help-window landmark's
+                   frames count is the same before the command and 2 s after its block is listed: 0 frames.
 
 Planted faults (BOLTTY_CONTROL_FAULT, a build with control-faults; the run ends with "fault run: failed checks [...]"
 and the check named must be among them):
@@ -63,7 +67,8 @@ and the check named must be among them):
   helpwin-no-button H1, helpwin-stays-docked H2, helpwin-new-thread H3, helpwin-put-lost H4,
   helpwin-not-following H5, helpwin-hotkey-docks H6, helpwin-putback-loses H7, helpwin-close-clears H8,
   helpwin-unmasked H9, helpwin-survives-postai H10, helpwin-remote-opens H11, helpwin-own-theme H12,
-  helpwin-square-corners H12, helpwin-size-forgotten H13, helpwin-redraws H14, helpwin-ignores-animations H14.
+  helpwin-square-corners H12, helpwin-size-forgotten H13, helpwin-redraws H14, helpwin-ignores-animations H14,
+  helpwin-redraws-with-main H15.
 
 Prints PASS (exit 0) or FAIL (exit 1) last.
 """
@@ -110,7 +115,7 @@ HELP_X = 1250
 NAMES = {
     "H1": "offered", "H2": "leaves the column", "H3": "same thread", "H4": "window to main", "H5": "main to window",
     "H6": "Ctrl+Shift+H", "H7": "Put back", "H8": "close", "H9": "stays safe", "H10": "AI off", "H11": "remote",
-    "H12": "look", "H13": "size", "H14": "frames",
+    "H12": "look", "H13": "size", "H14": "frames", "H15": "apart",
 }
 # The Corner roundness table at Round (scripts/settings/gate_corner_roundness.py): kind -> base radius.
 KIND_BASE = {
@@ -740,8 +745,32 @@ def h14():
     return wrong
 
 
+# Main-window updates while the help window is idle: terminal output, new files in the pane's folder (the Files rows
+# and the changes poll of a git repository) and a finished command (the status line).
+APART_COMMAND = "git init -q && for i in 1 2 3 4 5; do echo tick$i; : > tick$i.txt; sleep 0.4; done\r"
+
+
+def h15():
+    with Rig() as rig:
+        rig.undock()
+        rig.focus(rig.win.wid)
+        time.sleep(3)
+        settled = quiet(rig)
+        if settled != 0:
+            return [f"not idle before the update: {settled} frames in 2 s"]
+        before_blocks, before = blocks(rig), frames(rig)
+        rig.win.send(0, APART_COMMAND)
+        if not wait(lambda: blocks(rig) > before_blocks, 6):
+            return ["the command did not end in a block within 6 s"]
+        time.sleep(2)
+        after = frames(rig)
+        if before is None or after is None:
+            return [f"no frames count (before {before}, after {after})"]
+        return [] if after == before else [f"{after - before} help-window frames while only the main window changed"]
+
+
 CHECKS = {"H1": h1, "H2": h2, "H3": h3, "H4": h4, "H5": h5, "H6": h6, "H7": h7, "H8": h8, "H9": h9, "H10": h10,
-          "H11": h11, "H12": h12, "H13": h13, "H14": h14}
+          "H11": h11, "H12": h12, "H13": h13, "H14": h14, "H15": h15}
 
 
 def main():

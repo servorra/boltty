@@ -319,7 +319,7 @@ impl MainWindow {
                     entity.update(cx, |pane, cx| pane.set_ask_model(Some(name), cx));
                 }
             }
-            NoticeButton::CompactNow => self.compact_now(id.to_owned(), window, cx),
+            NoticeButton::CompactNow => self.compact_now(id.to_owned(), cx),
             // Models, keys and sign-ins are on Accounts & models.
             NoticeButton::Settings => self.open_accounts(window, cx),
             NoticeButton::AddAgent => {

@@ -26,6 +26,12 @@
 - Builds cleanly with Rust 1.100, which renamed the atomic `fetch_update` to `try_update`: the four calls in the
   session server's image and platform code use the new name.
 
+### Fixed
+
+- The help window no longer draws a frame whenever the main window changes (a command's output, its input, its
+  status line): it draws from a copy of what the panel shows, read after each change of the main window, and draws
+  again only when that copy changed.
+
 ## 2.3.0 - 2026-12-10
 
 ### Added

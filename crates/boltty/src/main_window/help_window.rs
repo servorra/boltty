@@ -8,19 +8,21 @@
 //! is masked by the session server before any model sees it, and nothing runs.
 //!
 //! The window uses the main window's colours, Corner roundness and Animations setting as they are now, so a change
-//! of any reaches it at once. Closing it loses nothing: the panel is closed, and Ctrl+Shift+H shows it beside the
+//! of any reaches it at once. It draws from a look of the panel (`HelpLook`) that it reads after each change of the
+//! main window, outside its own frames, and draws again only when that look changed: drawing reads nothing of the
+//! main window, so the main window's own changes (a command's output, its input, its status) draw no frame here. Closing it loses nothing: the panel is closed, and Ctrl+Shift+H shows it beside the
 //! pane again. Its size is kept, across a restart too, in the state folder.
 
 use std::path::PathBuf;
 
 use boltty_state::themes::Colors;
 use gpui::{
-    AnyWindowHandle, AppContext, Context, IntoElement, ParentElement, Pixels, Render, Size, Styled,
-    WeakEntity, Window, div,
+    AnyWindowHandle, AppContext, Context, Entity, FocusHandle, IntoElement, ParentElement, Pixels, Render, Size,
+    Styled, Subscription, WeakEntity, Window, div,
 };
 use serde_json::json;
 
-use super::{MainWindow, SCREEN, paint};
+use super::{MainWindow, help_panel::HelpLook, paint};
 use crate::{
     controls::{Kit, interface_font},
     tokens as t,
@@ -44,6 +46,12 @@ pub(super) struct Undocked {
 /// The help window's view: it draws the main window's help panel with its own controls and record.
 pub(super) struct HelpWindow {
     main: WeakEntity<MainWindow>,
+    /// What the panel draws, as last read from the main window; None once AI features are off.
+    look: Option<HelpLook>,
+    /// The composer's focus, shared with the main window's panel state.
+    field: FocusHandle,
+    /// Reads the look again after each change of the main window.
+    _follow: Option<Subscription>,
     /// The window's own controls, with a record of its own whose landmark lines carry `window` "help".
     kit: Kit,
     /// How many row and card landmarks the panel drew here last, as the main window keeps for its column.
@@ -65,6 +73,7 @@ impl HelpWindow {
         main: WeakEntity<MainWindow>,
         kit: Kit,
         colors: Colors,
+        field: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -74,8 +83,14 @@ impl HelpWindow {
             let _ = closing.update(cx, |main, cx| main.help_window_closed(cx));
             true
         });
+        let follow = main
+            .upgrade()
+            .map(|entity| cx.observe(&entity, |this, main, cx| this.follow(&main, cx)));
         HelpWindow {
             main,
+            look: None,
+            field,
+            _follow: follow,
             kit,
             drawn: (0, 0),
             drawn_lines: (0, 0),
@@ -83,6 +98,20 @@ impl HelpWindow {
             first_colors: colors,
             size: window.viewport_size(),
             retired: false,
+        }
+    }
+
+    /// Reads the panel's look from the main window after one of its changes, and draws again only when it differs
+    /// (the planted `helpwin-redraws-with-main` draws again after every change of the main window).
+    fn follow(&mut self, main: &Entity<MainWindow>, cx: &mut Context<Self>) {
+        if self.retired {
+            return;
+        }
+        let look = main.update(cx, |main, cx| main.help_window_look(cx));
+        let faults = self.kit.record().faults();
+        if look != self.look || faults.is("helpwin-redraws-with-main") {
+            self.look = look;
+            cx.notify();
         }
     }
 
@@ -122,7 +151,32 @@ impl Render for HelpWindow {
         let Some(main) = self.main.upgrade() else {
             return div().into_any_element();
         };
-        let (panel, colors) = main.update(cx, |main, cx| main.help_window_body(self, window, cx));
+        // The planted `helpwin-own-theme` keeps the colours the window opened with.
+        let colors = match &self.look {
+            Some(_) if faults.is("helpwin-own-theme") => self.first_colors.clone(),
+            Some(look) => look.colors.clone(),
+            None => self.first_colors.clone(),
+        };
+        let panel = match &self.look {
+            Some(look) if look.offered => {
+                self.kit.set_colors(colors.clone());
+                // The planted `helpwin-ignores-animations` lets the window's controls fade with animations off.
+                self.kit
+                    .set_motion(look.motion || faults.is("helpwin-ignores-animations"));
+                Some(look.draw(
+                    &self.kit,
+                    self.field.clone(),
+                    (&mut self.drawn, &mut self.drawn_lines),
+                    main,
+                    window,
+                    cx,
+                ))
+            }
+            _ => {
+                super::help_panel::write_gone(self.kit.record(), &mut self.drawn, &mut self.drawn_lines);
+                None
+            }
+        };
         let mut fields = serde_json::Map::new();
         fields.insert("frames".into(), json!(self.frames));
         let record = self.kit.record().clone();
@@ -172,15 +226,6 @@ fn keep_size(size: (f32, f32)) {
 }
 
 impl MainWindow {
-    /// The screen the panel's controls belong to in this frame: the help window's while it draws there.
-    pub(super) fn help_screen(&self) -> &'static str {
-        if self.help.in_window {
-            HELP_SCREEN
-        } else {
-            SCREEN
-        }
-    }
-
     /// "Open in its own window": the panel leaves its column for a window of its own, with the keyboard in its
     /// composer. Offered only with AI features on, and not in a remote window (the planted `helpwin-remote-opens`
     /// opens it there too). An open help window comes to the front.
@@ -222,10 +267,11 @@ impl MainWindow {
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
         let main = cx.weak_entity();
+        let composer = field.clone();
         cx.defer(move |cx| {
             let title = format!("Help \u{b7} {}", crate::TITLE);
             let opened = cx.open_window(crate::window_options(size, &title), |window, cx| {
-                cx.new(|cx| HelpWindow::new(main.clone(), kit, colors, window, cx))
+                cx.new(|cx| HelpWindow::new(main.clone(), kit, colors, composer, window, cx))
             });
             let undocked = opened.ok().and_then(|handle| {
                 handle
@@ -339,39 +385,5 @@ impl MainWindow {
             });
         }
         cx.notify();
-    }
-
-    /// The panel as the help window draws it: the column's own drawing, with the help window's controls, record and
-    /// landmark counts, and the window's colours. Returns the panel (None once AI features are off) and the colours.
-    fn help_window_body(
-        &mut self,
-        view: &mut HelpWindow,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (Option<gpui::AnyElement>, Colors) {
-        let faults = self.kit.record().faults();
-        let colors = if faults.is("helpwin-own-theme") {
-            view.first_colors.clone()
-        } else {
-            self.colors.clone()
-        };
-        if self.help.window.is_none() {
-            return (None, colors);
-        }
-        view.kit.set_colors(colors.clone());
-        view.kit
-            .set_motion(self.kit.motion() || faults.is("helpwin-ignores-animations"));
-        std::mem::swap(&mut self.kit, &mut view.kit);
-        let own_colors = std::mem::replace(&mut self.colors, colors.clone());
-        let own_drawn = std::mem::replace(&mut self.help.drawn, view.drawn);
-        let own_lines = std::mem::replace(&mut self.help.drawn_lines, view.drawn_lines);
-        self.help.in_window = true;
-        let panel = self.help_column(window, cx);
-        self.help.in_window = false;
-        view.drawn = std::mem::replace(&mut self.help.drawn, own_drawn);
-        view.drawn_lines = std::mem::replace(&mut self.help.drawn_lines, own_lines);
-        self.colors = own_colors;
-        std::mem::swap(&mut self.kit, &mut view.kit);
-        (panel, colors)
     }
 }

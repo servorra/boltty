@@ -10,18 +10,20 @@
 //! into that window, with the same conversation and the same rules.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use boltty_state::keys::Key;
+use boltty_state::themes::Colors;
 use gpui::{
-    AnyElement, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Styled, Window, div, px,
+    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, SharedString, Styled, Window, div, px,
 };
 use serde_json::{Value, json};
 
-use super::{MainWindow, SCREEN, chord_of, paint};
-use crate::control_record::RoundedSurface;
+use super::{MainWindow, SCREEN, chord_of, help_window::HELP_SCREEN, paint};
+use crate::control_record::{ControlRecord, RoundedSurface};
 use crate::{
-    controls::{Control, Group, Kind, interface_font},
+    controls::{Control, Group, Kind, Kit, interface_font},
     icons::Icon,
     pane::ask::Outcome,
     tokens as t,
@@ -101,8 +103,9 @@ pub(super) struct HelpPanel {
     composer: String,
     pub(super) field: Option<FocusHandle>,
     attached: Option<Attached>,
-    /// Each pane's conversation as last fetched from the session server.
-    pub(super) threads: HashMap<String, Vec<Value>>,
+    /// Each pane's conversation as last fetched from the session server (shared with the panel's look, so a look that
+    /// did not change compares equal without comparing the turns).
+    pub(super) threads: HashMap<String, Rc<Vec<Value>>>,
     /// The pane whose conversation the panel shows.
     pub(super) shown: Option<String>,
     /// How many row and card landmarks the last frame wrote, so fewer can be written absent.
@@ -130,8 +133,6 @@ pub(super) struct HelpPanel {
     pub(super) window: Option<super::help_window::Undocked>,
     /// The help window is being opened (its window does not exist yet).
     pub(super) opening: bool,
-    /// The panel is being drawn into its own window in this frame: its controls are that window's.
-    pub(super) in_window: bool,
     /// The main window, which a command put in from the help window goes back to.
     pub(super) main_handle: Option<gpui::AnyWindowHandle>,
     /// The pane the help window opened on (the planted `helpwin-not-following` keeps it).
@@ -363,20 +364,8 @@ impl MainWindow {
 
     /// The pane the panel follows: the focused one (the planted fault `panel-window-wide` keeps the first it showed).
     fn help_pane(&self, window: &Window, cx: &gpui::App) -> Option<String> {
-        // In its own window the panel follows the main window's focused pane, read from the workspace rather than
-        // from the panes, so the help window draws again only when the main window changes (the planted
-        // `helpwin-not-following` keeps the pane it opened on).
         if self.help.window.is_some() {
-            if self.kit.record().faults().is("helpwin-not-following")
-                && let Some(pane) = &self.help.window_pane
-            {
-                return Some(pane.clone());
-            }
-            return self
-                .workspace
-                .groups
-                .get(self.workspace.active)
-                .map(|group| group.focus.clone());
+            return self.help_window_pane();
         }
         if self.kit.record().faults().panel_window_wide()
             && let Some(shown) = &self.help.shown
@@ -386,11 +375,25 @@ impl MainWindow {
         self.focused_pane(window, cx)
     }
 
+    /// The pane the help window follows: the main window's focused pane, read from the workspace, which needs no
+    /// window (the planted `helpwin-not-following` keeps the pane it opened on).
+    fn help_window_pane(&self) -> Option<String> {
+        if self.kit.record().faults().is("helpwin-not-following")
+            && let Some(pane) = &self.help.window_pane
+        {
+            return Some(pane.clone());
+        }
+        self.workspace
+            .groups
+            .get(self.workspace.active)
+            .map(|group| group.focus.clone())
+    }
+
     /// Fetches a pane's conversation, its cache counters and its window-full notice; again shortly while an answer is
     /// still coming in or waiting out a rate limit, and not otherwise.
-    pub(super) fn help_fetch(&mut self, pane: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn help_fetch(&mut self, pane: String, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let background = cx.background_executor().clone();
             loop {
                 let (pane_id, client) = (pane.clone(), client.clone());
@@ -442,7 +445,7 @@ impl MainWindow {
                 self.help.ask_compacted.remove(pane);
             }
         }
-        self.help.threads.insert(pane.to_owned(), turns);
+        self.help.threads.insert(pane.to_owned(), Rc::new(turns));
         self.help.caches.insert(pane.to_owned(), cache);
         if let Some(compactions) = compactions {
             match compactions["notice"].as_object() {
@@ -459,24 +462,24 @@ impl MainWindow {
 
     /// Compact now: the pane's conversation is summarised, with the model that answered last. The session server
     /// answers when the summary is written.
-    pub(super) fn compact_now(&mut self, pane: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn compact_now(&mut self, pane: String, cx: &mut Context<Self>) {
         if self.remote.is_some() || self.help.compacting.contains(&pane) {
             return;
         }
         self.help.compacting.insert(pane.clone());
         let client = self.client.clone();
         let tab = pane.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let asked = cx
                 .background_executor()
                 .spawn(async move { client.exchange(4, "ai_compact", &json!({"tab_id": tab})) })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |this, cx| {
                 this.help.compacting.remove(&pane);
                 if let Err(error) = asked {
                     this.notice = Some(format!("AI help: {}", error.message));
                 }
-                this.help_fetch(pane, window, cx);
+                this.help_fetch(pane, cx);
                 cx.notify();
             });
         })
@@ -487,13 +490,13 @@ impl MainWindow {
     /// The palette's "Compact the conversation": for the pane that has the keyboard.
     pub(super) fn compact_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pane) = self.focused_pane(window, cx) {
-            self.compact_now(pane, window, cx);
+            self.compact_now(pane, cx);
         }
     }
 
     /// "View them": the messages a compaction replaced are shown under its line in the panel (the panel opens for
     /// Ask's line); a second press puts them away.
-    pub(super) fn view_compaction(&mut self, pane: String, id: Value, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn view_compaction(&mut self, pane: String, id: Value, cx: &mut Context<Self>) {
         let key = format!("{pane}:{id}");
         if self.help.viewing.as_ref() == Some(&(pane.clone(), id.clone())) && self.help.open {
             self.help.viewing = None;
@@ -510,7 +513,7 @@ impl MainWindow {
         }
         let client = self.client.clone();
         let args = json!({"tab_id": pane, "compaction": id});
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let reply = cx
                 .background_executor()
                 .spawn(async move { client.exchange(4, "ai_compaction_transcript", &args) })
@@ -565,11 +568,11 @@ impl MainWindow {
                     )
                 })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |this, cx| {
                 if let Err(error) = asked {
                     this.notice = Some(format!("AI help: {}", error.message));
                 }
-                this.help_fetch(pane, window, cx);
+                this.help_fetch(pane, cx);
             });
         })
         .detach();
@@ -624,18 +627,10 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let record = self.kit.record().clone();
-        let in_window = self.help.in_window;
-        // In its own window the panel fills the window; beside the pane it is a column of its own width.
-        let width = if in_window {
-            if self.help_offered() { 1.0 } else { 0.0 }
-        } else {
-            self.help_width()
-        };
+        let width = self.help_width();
         if width == 0.0 {
             // A panel that went away with the keyboard in its composer (Post-AI mode came on) gives it to the pane.
-            if !in_window
-                && self
+            if self
                 .help
                 .field
                 .as_ref()
@@ -646,36 +641,51 @@ impl MainWindow {
                 let handle = pane.read(cx).focus_handle().clone();
                 window.focus(&handle, cx);
             }
-            record.landmark_absent("help-panel", 0);
-            record.landmark_absent("help-header", 0);
-            record.landmark_absent("help-composer", 0);
-            for index in 0..self.help.drawn.0 {
-                record.landmark_absent("help-row", index);
-            }
-            for index in 0..self.help.drawn.1 {
-                record.landmark_absent("help-card", index);
-            }
-            self.help.drawn = (0, 0);
-            for index in 0..self.help.drawn_lines.0 {
-                record.landmark_absent("ai-notice", index);
-            }
-            for index in 0..self.help.drawn_lines.1 {
-                record.landmark_absent("ai-compaction-line", index);
-            }
-            record.landmark_absent("ai-wait", 0);
-            record.landmark_absent("ai-cache-share", 0);
-            self.help.drawn_lines = (0, 0);
+            write_gone(self.kit.record(), &mut self.help.drawn, &mut self.help.drawn_lines);
             return None;
         }
         let pane = self.help_pane(window, cx);
+        self.follow_pane(pane.clone(), cx);
+        let look = self.help_look(false, width, pane);
+        let field = self
+            .help
+            .field
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        let main = cx.entity();
+        Some(look.draw(
+            &self.kit,
+            field,
+            (&mut self.help.drawn, &mut self.help.drawn_lines),
+            main,
+            window,
+            cx,
+        ))
+    }
+
+    /// The pane the panel shows changed: its conversation is fetched.
+    fn follow_pane(&mut self, pane: Option<String>, cx: &mut Context<Self>) {
         if pane.is_some() && pane != self.help.shown {
             self.help.shown = pane.clone();
-            if let Some(pane) = pane.clone() {
-                self.help_fetch(pane, window, cx);
+            if let Some(pane) = pane {
+                self.help_fetch(pane, cx);
             }
         }
-        let faults = record.faults();
-        let colors = self.colors.clone();
+    }
+
+    /// What the help window draws now, or None while there is none. Read after every change of the main window,
+    /// outside any frame, so the help window draws again only when this changes (help_window.rs).
+    pub(super) fn help_window_look(&mut self, cx: &mut Context<Self>) -> Option<HelpLook> {
+        self.help.window.as_ref()?;
+        let pane = self.help_window_pane();
+        self.follow_pane(pane.clone(), cx);
+        Some(self.help_look(true, 0.0, pane))
+    }
+
+    /// Everything the panel draws, taken from the main window: the column beside the pane (`in_window` false, at
+    /// `width`) or the help window.
+    fn help_look(&self, in_window: bool, width: f32, pane: Option<String>) -> HelpLook {
+        let faults = self.kit.record().faults();
         // The planted `helpwin-new-thread` starts the help window on an empty conversation of its own.
         let turns = pane
             .as_ref()
@@ -695,24 +705,235 @@ impl MainWindow {
             .or(ai.default.clone())
             .map(|name| ai.resolve(&name).ok().and_then(|entry| entry.full_name()).unwrap_or(name))
             .unwrap_or_default();
-        let model_shown = model.clone();
+        let key = |pane: &String, id: &Value| format!("{pane}:{id}");
+        let viewing = pane.as_ref().and_then(|pane| {
+            self.help
+                .viewing
+                .as_ref()
+                .filter(|(viewed, _)| viewed == pane && self.help.open)
+                .map(|(_, id)| {
+                    let records = self.help.records.get(&key(pane, id)).cloned();
+                    let summary = self.help.summaries.get(&key(pane, id)).cloned();
+                    (id.clone(), records.map(|turns| (summary, turns)))
+                })
+        });
+        HelpLook {
+            in_window,
+            offered: self.help_offered(),
+            width,
+            turns,
+            compacting: pane.as_ref().is_some_and(|pane| self.help.compacting.contains(pane)),
+            notice: pane.as_ref().and_then(|pane| self.help.notices.get(pane)).cloned(),
+            cache: pane.as_ref().and_then(|pane| self.help.caches.get(pane)).cloned(),
+            attached: self
+                .help
+                .attached
+                .as_ref()
+                .filter(|attached| Some(&attached.pane) == pane.as_ref())
+                .map(|attached| attached.command.clone()),
+            composer: self.help.composer.clone(),
+            viewing,
+            model,
+            context_lines: ai.number("ai_context_lines").unwrap_or(50),
+            remote: self.remote.is_some(),
+            colors: self.colors.clone(),
+            mono: self.text.family.clone(),
+            motion: self.kit.motion(),
+            corners: t::corners(),
+            pane,
+        }
+    }
+
+    /// Retry on a turn the provider asked a long wait for: the same question again.
+    pub(super) fn help_retry(&mut self, pane: String, question: String, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let tab = pane.clone();
+        cx.spawn(async move |this, cx| {
+            let asked = cx
+                .background_executor()
+                .spawn(async move {
+                    client.exchange(
+                        4,
+                        "ai_ask",
+                        &json!({"tab_id": tab, "feature": "panel", "text": question, "attach": null,
+                                "branch": null, "model": null}),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = asked {
+                    this.notice = Some(format!("AI help: {}", error.message));
+                }
+                this.help_fetch(pane, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The line where a conversation was compacted, as Ask shows it under the input (`feature` "ask"); the panel
+    /// draws the same line in its thread (`HelpLook::compaction_line`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn compaction_line(
+        &self,
+        pane: Option<String>,
+        at: u32,
+        id: Value,
+        text: String,
+        feature: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let main = cx.entity();
+        self.help_look(false, 0.0, pane)
+            .compaction_line(&self.kit, &main, at, id, text, feature, window, cx)
+    }
+
+    /// Put in input: the command goes into the pane's input in Shell mode, where Enter runs it. The planted faults
+    /// `put-in-input-runs` and `panel-runs-card` (`run`) send it to the shell at once.
+    fn put_in_input(
+        &mut self,
+        pane: Option<String>,
+        command: String,
+        run: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = pane else { return };
+        let Some(entity) = self.panes.get(&id).map(|(entity, ..)| entity.clone()) else {
+            return;
+        };
+        // From the help window the command goes to the main window's input, and the main window comes to the front
+        // with the keyboard in that pane (the planted `helpwin-put-lost` drops it).
+        let main = self.help.main_handle.filter(|main| *main != window.window_handle());
+        if main.is_some() && self.kit.record().faults().is("helpwin-put-lost") {
+            return;
+        }
+        entity.update(cx, |pane, cx| {
+            pane.ask_done(
+                Outcome::Command {
+                    command: command.clone(),
+                    explain: None,
+                },
+                cx,
+            )
+        });
+        if run {
+            let _ = self.client.input(&id, format!("{command}\r").as_bytes());
+        }
+        let handle = entity.read(cx).focus_handle().clone();
+        match main {
+            Some(main) => cx.defer(move |cx| {
+                let _ = main.update(cx, |_, window, cx| {
+                    window.activate();
+                    window.focus(&handle, cx);
+                });
+            }),
+            None => window.focus(&handle, cx),
+        }
+    }
+}
+
+/// Writes the panel's landmarks absent: the panel is closed, or AI features went off.
+pub(super) fn write_gone(record: &ControlRecord, drawn: &mut (u32, u32), drawn_lines: &mut (u32, u32)) {
+    record.landmark_absent("help-panel", 0);
+    record.landmark_absent("help-header", 0);
+    record.landmark_absent("help-composer", 0);
+    for index in 0..drawn.0 {
+        record.landmark_absent("help-row", index);
+    }
+    for index in 0..drawn.1 {
+        record.landmark_absent("help-card", index);
+    }
+    *drawn = (0, 0);
+    for index in 0..drawn_lines.0 {
+        record.landmark_absent("ai-notice", index);
+    }
+    for index in 0..drawn_lines.1 {
+        record.landmark_absent("ai-compaction-line", index);
+    }
+    record.landmark_absent("ai-wait", 0);
+    record.landmark_absent("ai-cache-share", 0);
+    *drawn_lines = (0, 0);
+}
+
+/// A compaction's replaced messages once fetched: its summary and the messages.
+type Replaced = (Option<String>, Vec<Value>);
+
+/// Everything the panel draws, taken from the main window (`MainWindow::help_look`). The column beside the pane draws
+/// it in the main window's frame; the help window keeps the last one and draws again only when a new one differs, so
+/// a change in the main window that the panel does not show draws no frame there.
+#[derive(Clone, PartialEq)]
+pub(super) struct HelpLook {
+    /// Drawn in the help window rather than beside the pane.
+    in_window: bool,
+    /// AI features are on (the panel shows nothing otherwise).
+    pub(super) offered: bool,
+    /// The column's width beside the pane.
+    width: f32,
+    /// The pane whose conversation is shown.
+    pane: Option<String>,
+    turns: Rc<Vec<Value>>,
+    compacting: bool,
+    notice: Option<Value>,
+    cache: Option<Value>,
+    /// The command of the block attached to the next question.
+    attached: Option<String>,
+    composer: String,
+    /// The compaction whose replaced messages are shown: its id, and its summary and messages once fetched.
+    viewing: Option<(Value, Option<Replaced>)>,
+    model: String,
+    context_lines: u32,
+    remote: bool,
+    pub(super) colors: Colors,
+    /// The terminal font, which command cards use.
+    mono: SharedString,
+    /// Animations on.
+    pub(super) motion: bool,
+    /// The Corner roundness step every control is drawn at.
+    corners: t::Corners,
+}
+
+impl HelpLook {
+    /// The screen the panel's controls belong to.
+    fn screen(&self) -> &'static str {
+        if self.in_window { HELP_SCREEN } else { SCREEN }
+    }
+
+    /// The panel, drawn with `kit` (the window's own controls and record), its composer's `field`, and the counts of
+    /// row, card and line landmarks the last frame of this window wrote. Its buttons act on `main`, the main window,
+    /// when pressed; drawing reads nothing of it. None while AI features are off (the landmarks written absent then).
+    pub(super) fn draw(
+        &self,
+        kit: &Kit,
+        field: FocusHandle,
+        (drawn, drawn_lines): (&mut (u32, u32), &mut (u32, u32)),
+        main: Entity<MainWindow>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let record = kit.record().clone();
+        let in_window = self.in_window;
+        let pane = self.pane.clone();
+        let faults = record.faults();
+        let colors = &self.colors;
+        let turns: &[Value] = &self.turns;
+        let screen = self.screen();
 
         // The header: the panel's name and model, a new conversation, Open in its own window and Close; in its own
         // window, Put back in place of the last two (the window has its own close).
-        let this = cx.entity();
-        let (clear_this, close_this) = (this.clone(), this.clone());
+        let (clear_this, close_this) = (main.clone(), main.clone());
         let clear_pane = pane.clone();
         let new = Control::new(Kind::IconButton, NEW_ID, "New conversation for this pane")
             .icon(Icon::Reset)
             .group(Group::horizontal("help-panel"))
-            .on_click(move |window, cx| {
+            .on_click(move |_, cx| {
                 let pane = clear_pane.clone();
                 clear_this.update(cx, |this, cx| {
                     if let Some(pane) = pane {
                         let _ = this
                             .client
                             .exchange(4, "ai_clear", &json!({"tab_id": pane}));
-                        this.help_fetch(pane, window, cx);
+                        this.help_fetch(pane, cx);
                     }
                 });
             });
@@ -722,8 +943,8 @@ impl MainWindow {
             .on_click(move |window, cx| {
                 close_this.update(cx, |this, cx| this.toggle_help(window, cx))
             });
-        let compacting = pane.as_ref().is_some_and(|pane| self.help.compacting.contains(pane));
-        let compact_this = this.clone();
+        let compacting = self.compacting;
+        let compact_this = main.clone();
         let compact_pane = pane.clone();
         let compact = Control::new(
             Kind::ButtonSmall,
@@ -732,23 +953,22 @@ impl MainWindow {
         )
         .group(Group::horizontal("help-panel"))
         .enabled(!turns.is_empty() && !compacting)
-        .on_click(move |window, cx| {
+        .on_click(move |_, cx| {
             let pane = compact_pane.clone();
             compact_this.update(cx, |this, cx| {
                 if let Some(pane) = pane {
-                    this.compact_now(pane, window, cx);
+                    this.compact_now(pane, cx);
                 }
             });
         });
-        let screen = self.help_screen();
-        let open_this = this.clone();
+        let open_this = main.clone();
         let open = Control::new(Kind::IconButton, OPEN_WINDOW_ID, OPEN_WINDOW)
             .icon(Icon::ExternalLink)
             .group(Group::horizontal("help-panel"))
             .on_click(move |window, cx| {
                 open_this.update(cx, |this, cx| this.open_help_window(window, cx))
             });
-        let back_this = this.clone();
+        let back_this = main.clone();
         let put_back = Control::new(Kind::ButtonSmall, PUT_BACK_ID, "Put back")
             .group(Group::horizontal("help-panel"))
             .on_click(move |window, cx| back_this.update(cx, |this, cx| this.put_back(window, cx)));
@@ -766,26 +986,26 @@ impl MainWindow {
                     .min_w_0()
                     .overflow_hidden()
                     .text_color(paint(colors.muted_foreground, 1.0))
-                    .child(model),
+                    .child(self.model.clone()),
             )
             .child(div().flex_1())
-            .child(self.kit.build(screen, compact, window, cx))
-            .child(self.kit.build(screen, new, window, cx));
+            .child(kit.build(screen, compact, window, cx))
+            .child(kit.build(screen, new, window, cx));
         if in_window {
-            header = header.child(self.kit.build(screen, put_back, window, cx));
+            header = header.child(kit.build(screen, put_back, window, cx));
         } else {
             // The planted `helpwin-no-button` leaves the button out.
-            if self.remote.is_none() && !faults.is("helpwin-no-button") {
-                header = header.child(self.kit.build(screen, open, window, cx));
+            if !self.remote && !faults.is("helpwin-no-button") {
+                header = header.child(kit.build(screen, open, window, cx));
             }
-            header = header.child(self.kit.build(screen, close, window, cx));
+            header = header.child(kit.build(screen, close, window, cx));
         }
         let header = header.child(record.landmark("help-header", 0));
 
         let mut panel_fields = serde_json::Map::new();
-        panel_fields.insert("model".into(), json!(model_shown));
+        panel_fields.insert("model".into(), json!(self.model));
         // The thread: each message, what went with a question, and the cards of an answer.
-        let context_lines = ai.number("ai_context_lines").unwrap_or(50);
+        let context_lines = self.context_lines;
         let mut thread = div()
             .flex()
             .flex_col()
@@ -801,7 +1021,8 @@ impl MainWindow {
             if turn["kind"] == "compaction" {
                 let text = turn["text"].as_str().unwrap_or_default().to_owned();
                 thread = thread.child(self.compaction_line(
-                    pane.clone(),
+                    kit,
+                    &main,
                     lines_drawn,
                     turn["compaction_id"].clone(),
                     text,
@@ -920,7 +1141,7 @@ impl MainWindow {
                 .flex_col()
                 .gap(px(t::SPACE_2))
                 .p(px(t::SPACE_8))
-                .rounded_surface(self.kit.record(), "help-card", t::RADIUS_MEDIUM)
+                .rounded_surface(kit.record(), "help-card", t::RADIUS_MEDIUM)
                 .border(px(t::BORDER_WIDTH))
                 .border_color(paint(colors.border, 1.0))
                 .text_size(px(t::TEXT_UI))
@@ -934,7 +1155,7 @@ impl MainWindow {
                 row = match segment {
                     Segment::Prose(prose) => row.child(div().child(prose)),
                     Segment::Command(command) => {
-                        let card = self.help_card(pane.clone(), card_index, command, window, cx);
+                        let card = self.help_card(kit, &main, card_index, command, window, cx);
                         card_index += 1;
                         row.child(card)
                     }
@@ -943,7 +1164,7 @@ impl MainWindow {
             let mut row = row.children(lines.into_iter().map(|line| div().child(line)));
             // An answer the provider asked a long wait for (over 60 s, not waited) carries Retry: the same question again.
             if !user && turn["retry"] == true {
-                let (button_this, button_pane) = (this.clone(), pane.clone());
+                let (button_this, button_pane) = (main.clone(), pane.clone());
                 let question = turns[..index]
                     .iter()
                     .rev()
@@ -953,15 +1174,15 @@ impl MainWindow {
                     .to_owned();
                 let button = Control::new(Kind::ButtonSmall, NOTICE_IDS + (index as u32).min(79), "Retry")
                     .group(Group::horizontal("help-notice"))
-                    .on_click(move |window, cx| {
+                    .on_click(move |_, cx| {
                         let (pane, question) = (button_pane.clone(), question.clone());
                         button_this.update(cx, |this, cx| {
                             if let Some(pane) = pane {
-                                this.help_retry(pane, question, window, cx);
+                                this.help_retry(pane, question, cx);
                             }
                         });
                     });
-                row = row.child(div().flex().child(self.kit.build(self.help_screen(), button, window, cx)));
+                row = row.child(div().flex().child(kit.build(screen, button, window, cx)));
             }
             thread = thread.child(row);
         }
@@ -972,15 +1193,15 @@ impl MainWindow {
             .map(|turn| (turn["wait"]["seconds_left"].as_u64().unwrap_or(0),));
         if let Some((seconds,)) = waiting {
             let text = wait_text(seconds);
-            let (cancel_this, cancel_pane) = (this.clone(), pane.clone());
+            let (cancel_this, cancel_pane) = (main.clone(), pane.clone());
             let cancel = Control::new(Kind::ButtonSmall, WAIT_CANCEL_ID, "Cancel")
                 .group(Group::horizontal("help-wait"))
-                .on_click(move |window, cx| {
+                .on_click(move |_, cx| {
                     let pane = cancel_pane.clone();
                     cancel_this.update(cx, |this, cx| {
                         if let Some(pane) = pane {
                             let _ = this.client.exchange(4, "ai_cancel", &json!({"tab_id": pane}));
-                            this.help_fetch(pane, window, cx);
+                            this.help_fetch(pane, cx);
                         }
                     });
                 });
@@ -997,42 +1218,43 @@ impl MainWindow {
                     .text_size(px(t::TEXT_UI))
                     .text_color(paint(colors.muted_foreground, 1.0))
                     .child(div().child(text))
-                    .child(self.kit.build(self.help_screen(), cancel, window, cx))
+                    .child(kit.build(screen, cancel, window, cx))
                     .child(div().absolute().inset_0().child(record.landmark_with_fields("ai-wait", 0, fields))),
             );
         } else {
             record.landmark_absent("ai-wait", 0);
         }
         // The conversation reached the context window with Auto-compact off: the notice, with Compact now.
-        let notice = pane.as_ref().and_then(|pane| self.help.notices.get(pane)).cloned();
+        let notice = self.notice.clone();
         if let Some(notice) = &notice {
             let text = notice["text"].as_str().unwrap_or_default().to_owned();
             // The planted `notice-no-button` draws the notice with no button words.
-            let label = if self.kit.record().faults().is("notice-no-button") {
+            let label = if faults.is("notice-no-button") {
                 String::new()
             } else {
                 notice["button"].as_str().unwrap_or("Compact now").to_owned()
             };
-            let dead = self.kit.record().faults().is("compact-now-dead");
-            let auto = self.kit.record().faults().is("notice-sends-question");
-            let (button_this, button_pane) = (this.clone(), pane.clone());
+            let dead = faults.is("compact-now-dead");
+            let auto = faults.is("notice-sends-question");
+            let (button_this, button_pane) = (main.clone(), pane.clone());
             // The planted `notice-sends-question` acts for the person: the notice's own work starts at once.
             if auto
                 && let Some(pane) = pane.clone()
-                && !self.help.compacting.contains(&pane)
+                && !compacting
             {
-                cx.defer_in(window, move |this, window, cx| this.compact_now(pane, window, cx));
+                let auto_this = main.clone();
+                cx.defer(move |cx| auto_this.update(cx, |this, cx| this.compact_now(pane, cx)));
             }
             let button = Control::new(Kind::ButtonSmall, NOTICE_IDS + 79, label.clone())
                 .group(Group::horizontal("help-notice"))
-                .on_click(move |window, cx| {
+                .on_click(move |_, cx| {
                     if dead {
                         return;
                     }
                     let pane = button_pane.clone();
                     button_this.update(cx, |this, cx| {
                         if let Some(pane) = pane {
-                            this.compact_now(pane, window, cx);
+                            this.compact_now(pane, cx);
                         }
                     });
                 });
@@ -1050,32 +1272,31 @@ impl MainWindow {
                     .text_size(px(t::TEXT_UI))
                     .text_color(paint(colors.muted_foreground, 1.0))
                     .child(div().min_w_0().child(text))
-                    .child(self.kit.build(self.help_screen(), button, window, cx))
+                    .child(kit.build(screen, button, window, cx))
                     .child(div().absolute().inset_0().child(record.landmark_with_fields("ai-notice", 0, fields))),
             );
         } else {
             record.landmark_absent("ai-notice", 0);
         }
-        for index in rows_drawn..self.help.drawn.0 {
+        for index in rows_drawn..drawn.0 {
             record.landmark_absent("help-row", index);
         }
-        for index in card_index..self.help.drawn.1 {
+        for index in card_index..drawn.1 {
             record.landmark_absent("help-card", index);
         }
-        self.help.drawn = (rows_drawn, card_index);
-        for index in lines_drawn..self.help.drawn_lines.1 {
+        *drawn = (rows_drawn, card_index);
+        for index in lines_drawn..drawn_lines.1 {
             record.landmark_absent("ai-compaction-line", index);
         }
-        self.help.drawn_lines = (u32::from(notice.is_some()), lines_drawn);
+        *drawn_lines = (u32::from(notice.is_some()), lines_drawn);
 
         // The footer's line on what the last answer took from the provider's cache; none before an answer has
         // counters.
         // The planted `share-without-counters` draws the line before any answer has counters, and `share-wrong`
         // adds one point to the share.
-        let faults = self.kit.record().faults();
-        let cache = pane
+        let cache = self
+            .cache
             .as_ref()
-            .and_then(|pane| self.help.caches.get(pane))
             .filter(|cache| faults.is("share-without-counters") || cache["input"].as_u64().is_some_and(|input| input > 0))
             .cloned()
             .or_else(|| faults.is("share-without-counters").then(|| json!({"input": 0, "share": 0})))
@@ -1107,25 +1328,15 @@ impl MainWindow {
         }
 
         // The composer: a field that takes the panel's questions.
-        let field = self
-            .help
-            .field
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone();
         let focused = field.is_focused(window);
-        let attached = self
-            .help
-            .attached
-            .as_ref()
-            .filter(|a| Some(&a.pane) == pane.as_ref());
-        let shown = if self.help.composer.is_empty() {
+        let shown = if self.composer.is_empty() {
             "Ask a follow-up".to_owned()
         } else {
-            self.help.composer.clone()
+            self.composer.clone()
         };
-        let composer_field = Control::new(Kind::Field, COMPOSER_ID, self.help.composer.clone())
+        let composer_field = Control::new(Kind::Field, COMPOSER_ID, self.composer.clone())
             .focus(field)
-            .field_text(self.help.composer.clone())
+            .field_text(self.composer.clone())
             .content(
                 div()
                     .min_w_0()
@@ -1135,7 +1346,7 @@ impl MainWindow {
             );
         let mut composer_fields = serde_json::Map::new();
         composer_fields.insert("focused".into(), json!(focused));
-        let typer = cx.entity();
+        let typer = main.clone();
         let composer = div()
             .relative()
             .flex()
@@ -1146,13 +1357,13 @@ impl MainWindow {
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 typer.update(cx, |this, cx| this.help_typed(event, window, cx));
             })
-            .children(attached.map(|a| {
+            .children(self.attached.as_ref().map(|command| {
                 div()
                     .text_size(px(t::TEXT_STATUS))
                     .text_color(paint(colors.muted_foreground, 1.0))
-                    .child(format!("Output of {}", a.command))
+                    .child(format!("Output of {command}"))
             }))
-            .child(self.kit.build(self.help_screen(), composer_field, window, cx))
+            .child(kit.build(screen, composer_field, window, cx))
             .child(
                 div()
                     .absolute()
@@ -1161,56 +1372,57 @@ impl MainWindow {
             );
 
         let column = div().relative().flex().flex_col().flex_none();
-        let column = if in_window { column.size_full() } else { column.w(px(width)).h_full() };
-        Some(
-            column
-                .min_h_0()
-                .overflow_hidden()
-                .font_family(interface_font())
-                .child(header)
-                .child(thread)
-                .children(cache_row)
-                .child(composer)
-                .child(record.landmark_with_fields("help-panel", 0, panel_fields))
-                .into_any_element(),
-        )
+        let column = if in_window { column.size_full() } else { column.w(px(self.width)).h_full() };
+        column
+            .min_h_0()
+            .overflow_hidden()
+            .font_family(interface_font())
+            .child(header)
+            .child(thread)
+            .children(cache_row)
+            .child(composer)
+            .child(record.landmark_with_fields("help-panel", 0, panel_fields))
+            .into_any_element()
     }
 
     /// The line where a conversation was compacted, with "View them"; when they are viewed, the summary and the
-    /// replaced messages follow, read-only. The same line is Ask's (`feature` "ask"). `text` is the server's line,
-    /// which ends in "View them.": the words are drawn without it and the button takes its place.
+    /// replaced messages follow, read-only. `text` is the server's line, which ends in "View them.": the words are
+    /// drawn without it and the button takes its place.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn compaction_line(
+    fn compaction_line(
         &self,
-        pane: Option<String>,
+        kit: &Kit,
+        main: &Entity<MainWindow>,
         at: u32,
         id: Value,
         text: String,
         feature: &str,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) -> AnyElement {
-        let record = self.kit.record().clone();
+        let record = kit.record().clone();
         // The planted `line-text-wrong` says another percent; `line-missing` draws no line at all.
         let text = if record.faults().is("line-text-wrong") { other_percent(&text) } else { text };
         if record.faults().is("line-missing") {
             record.landmark_absent("ai-compaction-line", at);
             return div().into_any_element();
         }
-        let viewing = pane.as_ref().is_some_and(|pane| {
-            self.help.viewing.as_ref() == Some(&(pane.clone(), id.clone())) && self.help.open
-        });
-        let (this, view_pane, view_id) = (cx.entity(), pane.clone(), id.clone());
-        let view = Control::new(Kind::ButtonSmall, VIEW_IDS + at.min(19), if viewing { "Hide them" } else { "View them" })
-            .group(Group::horizontal("help-compaction"))
-            .on_click(move |window, cx| {
-                let (pane, id) = (view_pane.clone(), view_id.clone());
-                this.update(cx, |this, cx| {
-                    if let Some(pane) = pane {
-                        this.view_compaction(pane, id, window, cx);
-                    }
-                });
+        let viewed = self.viewing.as_ref().filter(|(viewed, _)| *viewed == id);
+        let (this, view_pane, view_id) = (main.clone(), self.pane.clone(), id.clone());
+        let view = Control::new(
+            Kind::ButtonSmall,
+            VIEW_IDS + at.min(19),
+            if viewed.is_some() { "Hide them" } else { "View them" },
+        )
+        .group(Group::horizontal("help-compaction"))
+        .on_click(move |_, cx| {
+            let (pane, id) = (view_pane.clone(), view_id.clone());
+            this.update(cx, |this, cx| {
+                if let Some(pane) = pane {
+                    this.view_compaction(pane, id, cx);
+                }
             });
+        });
         let mut fields = serde_json::Map::new();
         fields.insert("feature".into(), json!(feature));
         fields.insert("text".into(), json!(text));
@@ -1229,98 +1441,31 @@ impl MainWindow {
                     .items_center()
                     .gap(px(t::SPACE_8))
                     .child(div().min_w_0().child(text.trim_end_matches(" View them.").to_owned()))
-                    .child(self.kit.build(self.help_screen(), view, window, cx)),
+                    .child(kit.build(self.screen(), view, window, cx)),
             )
             .child(div().absolute().inset_0().child(record.landmark_with_fields("ai-compaction-line", at, fields)));
-        if viewing
-            && let Some(pane) = &pane
-            && let Some(turns) = self.help.records.get(&format!("{pane}:{id}"))
-        {
-            let summary = self.help.summaries.get(&format!("{pane}:{id}")).cloned();
-            line = line.child(self.compaction_record(summary, turns));
+        if let Some((_, Some((summary, turns)))) = viewed {
+            line = line.child(compaction_record(&self.colors, summary.clone(), turns));
         }
         line.into_any_element()
-    }
-
-    /// A compaction's record: what the model wrote in place of the messages, then the messages themselves.
-    fn compaction_record(&self, summary: Option<String>, turns: &[Value]) -> AnyElement {
-        let colors = &self.colors;
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(px(t::SPACE_4))
-            .p(px(t::SPACE_8))
-            .rounded(px(t::RADIUS_MEDIUM))
-            .border(px(t::BORDER_WIDTH))
-            .border_color(paint(colors.border, 1.0))
-            .text_color(paint(colors.foreground, 1.0));
-        if let Some(summary) = summary {
-            body = body
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Summary"))
-                .child(div().child(pictured(&summary)));
-        }
-        for turn in turns {
-            let role = turn["role"].as_str().unwrap_or("");
-            // A turn is its text, or the parts of its content: text, and a word for a tool call or result.
-            let text = match turn["text"].as_str() {
-                Some(text) => text.to_owned(),
-                None => turn["content"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|part| match part["type"].as_str() {
-                        Some("tool_use") => format!("[tool call: {}]", part["name"].as_str().unwrap_or("")),
-                        Some("tool_result") => "[tool result]".to_owned(),
-                        _ => part["text"].as_str().unwrap_or_default().to_owned(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            };
-            body = body.child(div().child(format!("{role}: {}", pictured(&text))));
-        }
-        body.into_any_element()
-    }
-
-    /// Retry on a turn the provider asked a long wait for: the same question again.
-    pub(super) fn help_retry(&mut self, pane: String, question: String, window: &mut Window, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        let tab = pane.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let asked = cx
-                .background_executor()
-                .spawn(async move {
-                    client.exchange(
-                        4,
-                        "ai_ask",
-                        &json!({"tab_id": tab, "feature": "panel", "text": question, "attach": null,
-                                "branch": null, "model": null}),
-                    )
-                })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if let Err(error) = asked {
-                    this.notice = Some(format!("AI help: {}", error.message));
-                }
-                this.help_fetch(pane, window, cx);
-            });
-        })
-        .detach();
     }
 
     /// A command card: the command, Put in input and Copy (never Run).
     fn help_card(
         &self,
-        pane: Option<String>,
+        kit: &Kit,
+        main: &Entity<MainWindow>,
         index: u32,
         command: String,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) -> AnyElement {
-        let faults = self.kit.record().faults();
+        let faults = kit.record().faults();
+        let screen = self.screen();
         let group = Group::horizontal(CARD_GROUPS[(index as usize).min(CARD_GROUPS.len() - 1)]);
-        let (put_this, copy_text) = (cx.entity(), command.clone());
+        let (put_this, copy_text) = (main.clone(), command.clone());
         let put_command = command.clone();
-        let put_pane = pane.clone();
+        let put_pane = self.pane.clone();
         let runs = faults.put_in_input_runs() || faults.panel_runs_card();
         let mut put = Control::new(Kind::ButtonSmall, CARD_IDS + 3 * index, "Put in input")
             .group(group)
@@ -1342,10 +1487,10 @@ impl MainWindow {
         let mut buttons = div()
             .flex()
             .gap(px(t::SPACE_6))
-            .child(self.kit.build(self.help_screen(), put, window, cx))
-            .child(self.kit.build(self.help_screen(), copy, window, cx));
+            .child(kit.build(screen, put, window, cx))
+            .child(kit.build(screen, copy, window, cx));
         if faults.help_run_button() {
-            let (run_this, run_pane, run_command) = (cx.entity(), pane.clone(), command.clone());
+            let (run_this, run_pane, run_command) = (main.clone(), self.pane.clone(), command.clone());
             let run = Control::new(Kind::ButtonSmall, CARD_IDS + 3 * index + 2, "Run")
                 .group(group)
                 .on_click(move |window, cx| {
@@ -1354,7 +1499,7 @@ impl MainWindow {
                         this.put_in_input(pane, command, true, window, cx)
                     });
                 });
-            buttons = buttons.child(self.kit.build(self.help_screen(), run, window, cx));
+            buttons = buttons.child(kit.build(screen, run, window, cx));
         }
         let mut fields = serde_json::Map::new();
         fields.insert("command".into(), json!(command));
@@ -1364,11 +1509,11 @@ impl MainWindow {
             .flex_col()
             .gap(px(t::SPACE_6))
             .p(px(t::SPACE_6))
-            .rounded_surface(self.kit.record(), "help-card", t::RADIUS_MEDIUM)
+            .rounded_surface(kit.record(), "help-card", t::RADIUS_MEDIUM)
             .bg(paint(self.colors.card, 1.0))
             .child(
                 div()
-                    .font_family(self.text.family.clone())
+                    .font_family(self.mono.clone())
                     .text_size(px(t::TEXT_UI))
                     .child(pictured(&command)),
             )
@@ -1377,58 +1522,48 @@ impl MainWindow {
                 div()
                     .absolute()
                     .inset_0()
-                    .child(
-                        self.kit
-                            .record()
-                            .landmark_with_fields("help-card", index, fields),
-                    ),
+                    .child(kit.record().landmark_with_fields("help-card", index, fields)),
             )
             .into_any_element()
     }
+}
 
-    /// Put in input: the command goes into the pane's input in Shell mode, where Enter runs it. The planted faults
-    /// `put-in-input-runs` and `panel-runs-card` (`run`) send it to the shell at once.
-    fn put_in_input(
-        &mut self,
-        pane: Option<String>,
-        command: String,
-        run: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(id) = pane else { return };
-        let Some(entity) = self.panes.get(&id).map(|(entity, ..)| entity.clone()) else {
-            return;
-        };
-        // From the help window the command goes to the main window's input, and the main window comes to the front
-        // with the keyboard in that pane (the planted `helpwin-put-lost` drops it).
-        let main = self.help.main_handle.filter(|main| *main != window.window_handle());
-        if main.is_some() && self.kit.record().faults().is("helpwin-put-lost") {
-            return;
-        }
-        entity.update(cx, |pane, cx| {
-            pane.ask_done(
-                Outcome::Command {
-                    command: command.clone(),
-                    explain: None,
-                },
-                cx,
-            )
-        });
-        if run {
-            let _ = self.client.input(&id, format!("{command}\r").as_bytes());
-        }
-        let handle = entity.read(cx).focus_handle().clone();
-        match main {
-            Some(main) => cx.defer(move |cx| {
-                let _ = main.update(cx, |_, window, cx| {
-                    window.activate();
-                    window.focus(&handle, cx);
-                });
-            }),
-            None => window.focus(&handle, cx),
-        }
+/// A compaction's record: what the model wrote in place of the messages, then the messages themselves.
+fn compaction_record(colors: &Colors, summary: Option<String>, turns: &[Value]) -> AnyElement {
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(t::SPACE_4))
+        .p(px(t::SPACE_8))
+        .rounded(px(t::RADIUS_MEDIUM))
+        .border(px(t::BORDER_WIDTH))
+        .border_color(paint(colors.border, 1.0))
+        .text_color(paint(colors.foreground, 1.0));
+    if let Some(summary) = summary {
+        body = body
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Summary"))
+            .child(div().child(pictured(&summary)));
     }
+    for turn in turns {
+        let role = turn["role"].as_str().unwrap_or("");
+        // A turn is its text, or the parts of its content: text, and a word for a tool call or result.
+        let text = match turn["text"].as_str() {
+            Some(text) => text.to_owned(),
+            None => turn["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|part| match part["type"].as_str() {
+                    Some("tool_use") => format!("[tool call: {}]", part["name"].as_str().unwrap_or("")),
+                    Some("tool_result") => "[tool result]".to_owned(),
+                    _ => part["text"].as_str().unwrap_or_default().to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        body = body.child(div().child(format!("{role}: {}", pictured(&text))));
+    }
+    body.into_any_element()
 }
 
 #[cfg(test)]
