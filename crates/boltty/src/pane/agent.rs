@@ -426,6 +426,28 @@ impl TerminalPane {
         self.agent_prompt_now(text, cx);
     }
 
+    /// Text put into the agent's prompt box for the person to send (the side shell's Send to agent); nothing is
+    /// sent. With `submit` (the planted `side-shell-acp-submits`) it is sent as a prompt at once.
+    pub(crate) fn agent_prompt_insert(
+        &mut self,
+        text: String,
+        submit: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if submit {
+            self.agent_prompt_text(text, cx);
+            return;
+        }
+        let Some(agent) = &mut self.agent else {
+            return;
+        };
+        if !agent.prompt.text().is_empty() {
+            agent.prompt.insert("\n");
+        }
+        agent.prompt.insert(&text);
+        cx.notify();
+    }
+
     /// A prompt from the compose box: sent now, or queued while a turn runs, as from the prompt box.
     pub(super) fn agent_prompt_text(&mut self, text: String, cx: &mut Context<Self>) {
         let at_once = self.record.faults().queued_prompt_sent_at_once();

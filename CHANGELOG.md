@@ -2,6 +2,17 @@
 
 ## 2.5.0 - Unreleased
 
+### Added
+
+- Commands behind a coding agent, or behind any program a pane runs: `Ctrl+Shift+S` (or Shell on an agent's strip)
+  opens a bar at the pane's foot with a shell of the pane's own, in the program's folder, apart from its terminal.
+  Its commands show as masked blocks in a drawer that folds into a strip; Ctrl+C and Stop interrupt only it, and a
+  command keeps running while the bar is hidden. A password read with echo off is never shown, logged or sent.
+  Send to agent (Paste into pane over other programs) pastes a block (command, failed exit status, masked output)
+  without pressing Enter. Sync folder follows the program when asked; logging is off by default, a switch per pane,
+  masked; after the program exits the drawer stays folded until dismissed. No agent can reach the side shell
+  through Boltty's socket (docs/agent-pane.md, "Commands behind an agent").
+
 ### Security
 
 - A program in a pane of another Boltty session server is no longer the owner of this one. Before, a program

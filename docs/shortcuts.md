@@ -276,6 +276,7 @@ The tools panel's Files tree, while it has the keyboard: `L` and `Shift+L` step 
 | `Ctrl+Shift+A` | Toggle agent access for the focused terminal. With AI features off, the key goes to the program |
 | `Ctrl+Shift+K` | The focused pane's input to Ask and back |
 | `Ctrl+Shift+H` | Open or close the help panel beside the panes; while it is in its own window, bring that window to the front |
+| `Ctrl+Shift+S` | Over a running program (an agent or any other): open the side shell's bar with the keyboard in it, give it the keyboard, or hide it. At a shell prompt, nothing |
 | `Ctrl+Shift+Escape` | Stop agents. See the top of this page |
 | `Ctrl+Shift+F6` | The newest block's actions |
 
@@ -373,6 +374,7 @@ Commands, in list order. A key in the last column is the same command's shortcut
 | Start an agent | `Ctrl+Shift+G`. Left out when AI features are off; greyed in a Classic pane |
 | Ask for a command | `Ctrl+Shift+K`. Left out when AI features are off; greyed in a Classic pane or remote window |
 | Help panel | `Ctrl+Shift+H`. Left out when AI features are off; greyed in a remote window |
+| Side shell | `Ctrl+Shift+S`. Does nothing at a shell prompt |
 | Open in its own window | none. Moves the help panel into a window of its own. Left out when AI features are off; greyed in a remote window |
 | Pane agent access | `Ctrl+Shift+A`. Left out when AI features are off; greyed in a Classic pane |
 | Stop agents | `Ctrl+Shift+Escape`. Left out when AI features are off |

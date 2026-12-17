@@ -65,6 +65,39 @@ It finds Boltty through `BOLTTY_SOCKET`, which Boltty sets for every program in 
 
 With AI features off, the strip and the bar are not drawn, and the hook prints `ask`.
 
+## Commands behind an agent: the side shell
+
+While an agent, or any other program, runs in a pane, `Ctrl+Shift+S` (or **Shell** on an agent's strip) opens a bar
+at the pane's foot with a shell of the pane's own, started in the program's folder. Commands typed there run in that
+shell, apart from the program's terminal: use it for what you would rather not ask the agent to do, `sudo` among
+them. The program sees nothing of it, and no agent can list, read or type into it through Boltty's socket.
+
+- `Ctrl+Shift+S` opens the bar with the keyboard in it; with the bar open, it gives the bar the keyboard; with the
+  keyboard in the bar, it hides it. Esc gives the keyboard back to the pane and leaves the bar open. At a shell
+  prompt, with nothing running, the key does nothing. The side shell works with AI features off too, and in
+  Classic panes.
+- Each command becomes a block in a drawer above the bar: the command, its exit status and the last lines of its
+  output, masked as an agent would see them. **Fold** folds the drawer into a 30 px strip that counts the blocks and
+  names the last failure (`2 blocks · last: exit 7`); a click on the strip or **Open drawer** opens it again.
+- `Ctrl+C` in the bar, or **Stop** on a running block, interrupts the side shell's command, never the agent.
+  Hiding the bar leaves a running command running, and the strip's button reads **Shell · running**. Closing the
+  pane asks first, naming the command.
+- When `sudo` (or any program) reads a password with echo off, the field shows nothing while you type, the bar says
+  "Hidden · not logged · not sent", and the keys go straight to the program: the password is never drawn, logged,
+  saved in history or sent to the agent.
+- **Send to agent** on a block pastes the command, `exit N` when it failed, and the masked output into the agent's
+  terminal as one bracketed paste, and never presses Enter; in the Blocks view it goes into the prompt box, unsent.
+  Over a program that is not an agent (and over every program with AI features off) the same button reads **Paste
+  into pane** and does the same paste. It is greyed while an agent's question bar shows, while a password is being
+  typed, and when the program's terminal does not take a bracketed paste.
+- When the program moves to another folder, the side shell stays where it is and **Sync folder** offers to follow.
+- **Log** is off by default, per pane. On, each finished block is appended, masked, to
+  `$XDG_STATE_HOME/boltty/side-shell/<pane>.log` (folder mode 0700, file 0600). Typed keys are never logged.
+- When the agent or program exits, the drawer stays as its folded strip until **Dismiss**, which ends the side
+  shell. Closing
+  the pane ends it too. Side commands are not written to saved history, and the side shell is not restored after a
+  server restart.
+
 ## Cards and desktop notifications
 
 When an agent in another tab, split or hidden pane needs you, is done, or has stopped, a card can show in the window's corner. The focused pane's agent shows its own notice in that pane, and a card goes when its pane becomes the focused one. A card never takes the keyboard from the prompt box.

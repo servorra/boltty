@@ -77,6 +77,7 @@ fn icon_of(command: &Command) -> Icon {
                 Icon::Agent
             }
             Action::ToggleHelp => Icon::Message,
+            Action::ToggleSideShell => Icon::Terminal,
             Action::StopAgents => Icon::Shield,
             _ => Icon::Terminal,
         },

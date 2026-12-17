@@ -84,6 +84,7 @@ pub(crate) mod sessions;
 mod settings_window;
 mod side_drag;
 mod side_panels;
+mod side_shell;
 mod side_tabs;
 mod tab_rename;
 mod tab_switcher;
@@ -324,6 +325,9 @@ pub struct MainWindow {
     client: Client,
     /// The help panel beside the panes (AI help).
     help: help_panel::HelpPanel,
+    /// Each agent pane's side shell, by pane (side_shell.rs), and what the frame recorded of them.
+    side_shells: HashMap<String, side_shell::SideShell>,
+    side_frame: RefCell<side_shell::SideFrame>,
     /// The history panel's state (Ctrl+R), kept while the window is open: its scope and switches survive closing it.
     history: history_panel::HistoryPanel,
     /// The worktree menu, dialog, list and Remove question.
@@ -734,6 +738,8 @@ impl MainWindow {
             side_places: side_drag::SidePlaces::default(),
             compose_marks: std::cell::Cell::default(),
             help: help_panel::HelpPanel::default(),
+            side_shells: HashMap::new(),
+            side_frame: RefCell::new(side_shell::SideFrame::default()),
             agent_tools: AgentTools::new(setup.agent_programs.clone(), setup.agent_pane_access),
             agent_programs: setup.agent_programs.clone(),
             tools: Tools::new(
@@ -1608,6 +1614,10 @@ impl MainWindow {
                 let next = (self.workspace.active + 1) % self.workspace.groups.len().max(1);
                 self.act(window, cx, move |this, _, _| this.select_tab(next));
             }
+            // The planted `side-shell-steals-split` folds an open side shell's drawer instead of splitting.
+            Action::SplitRight
+                if self.kit.record().faults().is("side-shell-steals-split")
+                    && self.fold_side_shells(cx) => {}
             Action::SplitRight => self.act(window, cx, |this, window, cx| {
                 this.split(Axis::Columns, window, cx)
             }),
@@ -1626,6 +1636,7 @@ impl MainWindow {
             Action::ToggleToolsPanel => self.toggle_tools(cx),
             Action::ToggleAsk => self.toggle_ask(window, cx),
             Action::ToggleHelp => self.toggle_help(window, cx),
+            Action::ToggleSideShell => self.toggle_side_shell(window, cx),
             // With AI features off the pane has no access switch, and the key goes to the pane.
             Action::ToggleAgentAccess if !self.post_ai => self.toggle_agent_access(window, cx),
             Action::ToggleSettings => self.toggle_settings(window, cx),
@@ -1909,6 +1920,13 @@ impl MainWindow {
                         .record()
                         .set_landmark_fields("pane-area", *index, fields);
                 }
+                // The pane's size, and `focused`: its terminal has the keyboard.
+                let mut pane_fields = self.pane_size_fields(id, cx);
+                let focused = self
+                    .panes
+                    .get(id)
+                    .is_some_and(|pane| pane.0.read(cx).focus_handle().is_focused(window));
+                pane_fields.insert("focused".into(), json!(focused));
                 let pane = room
                     .relative()
                     .children(
@@ -1943,6 +1961,8 @@ impl MainWindow {
                             // The compose box takes the input's place while it is open (the planted fault
                             // `compose-covers-terminal` lays it over the pane instead). A pane showing an ACP agent's
                             // view has its own prompt box instead of the input.
+                            // The side shell's drawer and bar at the agent pane's foot (side_shell.rs).
+                            .children(self.side_shell(id, window, cx))
                             .children(self.compose_box(id, *index, window, cx))
                             .children(if self.shows_agent(id, cx) {
                                 None
@@ -1963,11 +1983,11 @@ impl MainWindow {
                     .children(self.pane_size_note(id, *index, window, cx))
                     .children(self.grant_chip(id, *index, window, cx))
                     .children(self.close_question_over_pane(id, window, cx))
-                    .child(self.kit.record().landmark_with_fields(
-                        "pane",
-                        *index,
-                        self.pane_size_fields(id, cx),
-                    ));
+                    .child(
+                        self.kit
+                            .record()
+                            .landmark_with_fields("pane", *index, pane_fields),
+                    );
                 *index += 1;
                 self.editors_beside(id, share, pane.into_any_element(), scale)
             }
@@ -2224,6 +2244,8 @@ impl Render for MainWindow {
         }
         self.kit.begin_frame();
         t::set_scale(window.scale_factor());
+        self.side_shells_follow_agents(cx);
+        self.side_shell_frame_start();
         self.settle_rename(window, cx);
         self.write_changes_absent(cx);
         self.keep_keyboard(window, cx);
@@ -2248,6 +2270,7 @@ impl Render for MainWindow {
         let title_bar = self.title_bar(window, cx);
         // The side tabs and the tools panel on their sides around the panes and the help column (side_panels.rs).
         let (body, animate) = self.side_panels_body(scale, window, cx);
+        self.side_shell_frame_end();
         self.compose_marks_frame_end();
         self.side_schedule(animate, window, cx);
         div()

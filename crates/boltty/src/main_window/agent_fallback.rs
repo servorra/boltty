@@ -192,6 +192,7 @@ impl MainWindow {
             );
         }
         strip = strip.child(div().flex_1());
+        strip = strip.children(self.side_shell_strip_button(id, index, window, cx));
         strip = strip.children(self.compose_strip_button(id, index, window, cx));
         strip = strip.children(self.agent_state_word(&state, index, window));
         // The planted fault `fallback-strip-39` draws the strip a pixel short.

@@ -125,6 +125,7 @@ const SHORTCUT_COMMANDS: &[(Action, &str, bool)] = &[
     (Action::ToggleAgentPicker, "Start an agent", true),
     (Action::ToggleAsk, "Ask for a command", true),
     (Action::ToggleHelp, "Help panel", true),
+    (Action::ToggleSideShell, "Side shell", false),
     (Action::ToggleAgentAccess, "Pane agent access", true),
     (Action::StopAgents, "Stop agents", true),
 ];

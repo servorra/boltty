@@ -290,8 +290,10 @@ impl Engine {
         write_header(&mut w);
         // The session settings are read again from the config by the new build; the clients' views belong to their
         // connections and are built again when they connect. Of the pane door only `started_from` is kept (after the
-        // tabs); grants and questions end with the server that gave them, as they do at a restart.
-        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _, pane_door } = &*state;
+        // tabs); grants and questions end with the server that gave them, as they do at a restart. Side shells are not
+        // carried: like a restart, an update ends them.
+        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _, pane_door, sides: _ } =
+            &*state;
         w.u64(*next_tab);
         w.u64(*next_command);
         save_serde(&mut w, workspace);
@@ -368,6 +370,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
                 clients,
                 settings: super::sessions::SessionSettings::default(),
                 pane_door,
+                sides: BTreeMap::new(),
             }),
             safety,
             Mutex::new(None),
@@ -406,6 +409,7 @@ fn save_tab(w: &mut Writer, tab: &Tab, carried: Option<(&Arc<Command>, &Released
         tool_armed,
         pane_signal: _,
         reader_cache: _,
+        side: _,
     } = tab;
     w.str(id);
     w.bool(allowed.load(Ordering::Acquire));
@@ -484,6 +488,7 @@ fn restore_tab(
         tool_armed: AtomicBool::new(false),
         pane_signal: Arc::new(window_changes::WindowSignal::new()),
         reader_cache: Mutex::new(None),
+        side: AtomicBool::new(false),
     };
     let current = restore_string_opt(r)?;
     let all = r.seq(64, |r| restore_command(r, &tab).map(|command| (command.id.clone(), Arc::new(command))))?;

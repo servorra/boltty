@@ -61,7 +61,8 @@ popover object while it is open.
   is `release`, a keyboard click is `key`. Nothing is written on press.
 - Landmark: `{"record":"landmark","name":NAME,"index":N,"box":[x,y,w,h]}`, written when it changes (`index` is 0 unless a name repeats), for the parts the design
   gate measures that are not controls. Names: `title-bar` (the whole bar), `status-line` (the whole line, its top line
-  included), `pane` (one line per pane, `index` counting from 0 in reading order, the pane's outer box), `status-count` (the box of the single digit that counts
+  included), `pane` (one line per pane, `index` counting from 0 in reading order, the pane's outer box; its field `focused` is
+  true on the pane whose terminal has the keyboard, false on the others and while the keyboard is anywhere else), `status-count` (the box of the single digit that counts
   tabs in the status line, on its own text element), `meta-text` (the block meta row's text; the gate's meta cap-height check needs a finished block on screen and fails when
   the landmark is absent), `pane-text` (the first row of a pane's text, for the selection drag; its field `row_tops`
   lists every grid row's top in device pixels below the first row's, as drawn, since space between command blocks

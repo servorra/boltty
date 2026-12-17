@@ -328,6 +328,9 @@ pub(crate) struct Tab {
     pane_signal: Arc<window_changes::WindowSignal>,
     /// The last answer to who reads the pane's input, and what it was worked out from (agent.rs, `input_state`).
     reader_cache: Mutex<Option<agent::ReaderCache>>,
+    /// A pane's side shell (`side_shell_open`): reached by the owner alone, never by an agent; its commands stay out
+    /// of saved history, the recent commands and the notices.
+    side: AtomicBool,
 }
 impl Tab {
     #[allow(clippy::too_many_arguments)]
@@ -368,6 +371,7 @@ impl Tab {
             ai: Mutex::new(ai_help::Conversation::default()),
             pane_signal: Arc::new(window_changes::WindowSignal::new()),
             reader_cache: Mutex::new(None),
+            side: AtomicBool::new(false),
         }
     }
     /// The command the window started in this tab (its shell) has exited and been read to the end: the window closes
@@ -439,6 +443,13 @@ impl Tab {
             let responses=terminal.feed_masked(command,bytes,&|lines,wraps,cursor|self.safety.policy.mask_lines(lines,wraps,cursor).is_ok());
             (responses,terminal.take_command_starts(),terminal.take_notices())
         };
+        // A side shell's commands and notices are the user's alone: nothing of them is recorded or saved.
+        let side = self.side.load(Ordering::Acquire);
+        let (starts, notices) = if side {
+            (Vec::new(), Vec::new())
+        } else {
+            (starts, notices)
+        };
         // A command is held as typed: masked whole before it is cut to 128 characters and recorded.
         for command in starts {
             let Ok(command) = self.safety.policy.text(&command, true) else { continue };
@@ -453,10 +464,14 @@ impl Tab {
                 self.safety.record_notice(&self.id, mask(&title), body);
             }
         }
-        self.save_history();
+        if !side {
+            self.save_history();
+        }
         if !bytes.is_empty() {
             *self.last_output.lock().unwrap()=Instant::now();
-            self.safety.readiness.activity(&self.id);
+            if !side {
+                self.safety.readiness.activity(&self.id);
+            }
             self.notify_window();
         }
         if !responses.is_empty()
@@ -469,7 +484,9 @@ impl Tab {
     }
     pub fn eof(&self, _: &str) {
         self.terminal.lock().unwrap().eof();
-        self.save_history();
+        if !self.side.load(Ordering::Acquire) {
+            self.save_history();
+        }
     }
     fn command(&self, id: &str) -> Result<Arc<Command>, CoreError> {
         self.commands
@@ -515,6 +532,8 @@ struct State {
     settings: sessions::SessionSettings,
     /// What commands typed in panes may do, their questions and grants.
     pane_door: sessions_pane::PaneDoor,
+    /// The panes' side shells, by their own id (`<pane>~side`); not tabs: never listed, laid out or restored.
+    sides: BTreeMap<String, Arc<Tab>>,
 }
 struct Inner(
     Mutex<State>,
@@ -533,7 +552,7 @@ impl Drop for Inner {
             let _ = handle.join();
         }
         let s = self.0.get_mut().unwrap();
-        for t in s.tabs.values() {
+        for t in s.tabs.values().chain(s.sides.values()) {
             t.close();
         }
     }
@@ -557,6 +576,7 @@ impl Engine {
                 clients: sessions::Clients::default(),
                 settings: sessions::SessionSettings::default(),
                 pane_door: sessions_pane::PaneDoor::default(),
+                sides: BTreeMap::new(),
             }),
             Arc::new(events::Safety::new()),
             Mutex::new(None),
@@ -604,15 +624,15 @@ impl Engine {
         // Do not admit a fresh lease halfway through an epoch-wide revoke.
         let _authority = (!trusted).then(|| self.0.1.authority.lock().unwrap());
         self.check_agent_mode(trusted)?;
-        let tab = self
-            .0
-            .0
-            .lock()
-            .unwrap()
-            .tabs
-            .get(id)
-            .cloned()
-            .ok_or_else(|| error("not_found", "unknown tab"))?;
+        let tab = {
+            let s = self.0.0.lock().unwrap();
+            // A side shell is the owner's alone: an agent never finds one.
+            s.tabs
+                .get(id)
+                .or_else(|| if trusted { s.sides.get(id) } else { None })
+                .cloned()
+        }
+        .ok_or_else(|| error("not_found", "unknown tab"))?;
         if !trusted && !tab.allowed.load(Ordering::Acquire) {
             return Err(error(
                 "permission_denied",
@@ -620,6 +640,55 @@ impl Engine {
             ));
         }
         Ok(tab)
+    }
+    /// A side shell by its own id, for the owner (`tab` never offers one to an agent).
+    fn side_tab(&self, id: &str) -> Option<Arc<Tab>> {
+        self.0.0.lock().unwrap().sides.get(id).cloned()
+    }
+    /// The side shell of a pane, if it has one.
+    pub(crate) fn side_of(&self, pane: &str) -> Option<Arc<Tab>> {
+        self.side_tab(&side_id(pane))
+    }
+    /// Ends a pane's side shell and its processes.
+    fn close_side(&self, pane: &str) {
+        let side = self.0.0.lock().unwrap().sides.remove(&side_id(pane));
+        if let Some(side) = side {
+            side.close();
+            crate::shell::forget(&side_id(pane));
+        }
+    }
+    /// `side_shell_open`: the pane's side shell, the user's shell started in `cwd` with Boltty's prompt marks so its
+    /// commands become blocks. A pane has one; asking again answers with the one it has.
+    fn side_shell_open(&self, args: &Value) -> Result<Value, CoreError> {
+        let pane = string(args, "tab_id")?;
+        let id = side_id(pane);
+        let rows = number(args, "rows", 1, 1000)? as usize;
+        let cols = number(args, "cols", 1, 1000)? as usize;
+        dimensions(rows, cols)?;
+        {
+            let mut s = self.0.0.lock().unwrap();
+            if !s.tabs.contains_key(pane) {
+                return Err(error("not_found", "unknown tab"));
+            }
+            if s.sides.contains_key(&id) {
+                return Ok(json!({"side_id": id, "opened": false}));
+            }
+            if s.shutdown {
+                return Err(error("resource_limit", "engine shut down"));
+            }
+            let history = Self::history_lines(&s);
+            let extended_keys = Self::extended_keys(&s);
+            let tab = Tab::new(rows, cols, false, id.clone(), self.0.1.clone(), self.0.3.clone(), history, extended_keys);
+            tab.side.store(true, Ordering::Release);
+            s.sides.insert(id.clone(), Arc::new(tab));
+        }
+        let run = json!({"tab_id": id, "argv": args.get("argv").cloned().unwrap_or(Value::Null),
+            "cwd": args.get("cwd").cloned().unwrap_or(Value::Null)});
+        if let Err(failure) = self.request("run", &run, true) {
+            self.close_side(pane);
+            return Err(failure);
+        }
+        Ok(json!({"side_id": id, "opened": true}))
     }
     pub fn tab_ids(&self) -> Vec<String> {
         self.0.0.lock().unwrap().tabs.keys().cloned().collect()
@@ -869,6 +938,8 @@ impl Engine {
             "block_events" => &["tab_id", "after", "limit"],
             "permission_set" => &["tab_id", "allow_agent"],
             "pane_classic" => &["tab_id", "classic"],
+            "side_shell_open" => &["tab_id", "argv", "cwd", "rows", "cols"],
+            "side_shell_close" | "side_shell_cwds" => &["tab_id"],
             "agent_tool_set" => &["tab_id", "name"],
             "window_search" => &["tab_id", "query", "after", "backwards"],
             "clipboard_events" => &["tab_id", "write", "read"],
@@ -906,6 +977,27 @@ impl Engine {
         }
         if op == "question_answer" {
             return self.answer_question(args);
+        }
+        if op == "side_shell_open" {
+            return self.side_shell_open(args);
+        }
+        if op == "side_shell_cwds" {
+            // Where the pane's program is now (its foreground process, the agent) and where the side shell is (its
+            // last reported folder, else its process's): the window offers Sync folder while they differ.
+            let pane = string(args, "tab_id")?;
+            let tab = self.tab(pane, true)?;
+            let agent = tab.process.lock().unwrap().as_ref().and_then(Process::cwd);
+            let side = self.side_of(pane).and_then(|side| {
+                let reported = side.terminal.lock().unwrap().cwd();
+                reported.or_else(|| side.process.lock().unwrap().as_ref().and_then(Process::cwd))
+            });
+            return Ok(json!({"agent": agent, "side": side}));
+        }
+        if op == "side_shell_close" {
+            let pane = string(args, "tab_id")?;
+            self.close_side(pane);
+            self.0.1.window_signal.notify();
+            return Ok(json!({"closed": true}));
         }
         if op == "agent_look" {
             return Ok(self.agent_look());
@@ -1331,6 +1423,16 @@ impl Engine {
                             "foreground":m.foreground,"seconds":m.seconds})
                     })
                     .collect();
+                // A command running in the pane's side shell is ended by the close too, so the question names it.
+                let mut members = members;
+                if let Some(side) = self.side_of(tab_id) {
+                    let side_members = side.process.lock().unwrap().as_ref().map(|p| p.session_members());
+                    for m in side_members.and_then(Result::ok).unwrap_or_default() {
+                        let argv: Vec<String> = m.argv.iter().map(|arg| self.mask_message(arg)).collect();
+                        members.push(json!({"pid":m.pid,"name":self.mask_message(&m.name),"argv":argv,
+                            "state":m.state.to_string(),"foreground":m.foreground,"seconds":m.seconds,"side":true}));
+                    }
+                }
                 let title = tab.terminal.lock().unwrap().title().map(|title| self.mask_message(&title));
                 Ok(json!({"members":members,"title":title}))
             }
@@ -1577,7 +1679,9 @@ impl Engine {
                 let program=Path::new(&program_argv[0]).file_name().and_then(|name|name.to_str()).unwrap_or("command");
                 // "by" lets the window credit an agent's command to the agent, not the pane.
                 let by = if trusted { "owner" } else { "agent" };
-                self.0.1.record_recent("command_run",tab_id,json!({"program":self.mask_message(program),"by":by}));
+                if !tab.side.load(Ordering::Acquire) {
+                    self.0.1.record_recent("command_run",tab_id,json!({"program":self.mask_message(program),"by":by}));
+                }
                 Ok(json!({"command_id": id, "state": "running"}))
             }
             "wait" | "get_exit_code" => {
@@ -1718,6 +1822,7 @@ impl Engine {
                 self.check_lease(&tab, lease, trusted)?;
                 tab.close();
                 crate::shell::forget(tab_id);
+                self.close_side(tab_id);
                 let mut s = self.0.0.lock().unwrap();
                 if s.tabs.remove(tab_id).is_some() {
                     Self::forget_pane(&mut s, tab_id);
@@ -1729,4 +1834,9 @@ impl Engine {
             _ => unreachable!(),
         }
     }
+}
+
+/// The id of a pane's side shell.
+pub(crate) fn side_id(pane: &str) -> String {
+    format!("{pane}~side")
 }

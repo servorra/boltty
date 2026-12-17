@@ -391,12 +391,18 @@ impl Engine {
                 for line in &mut all {
                     *line = line.trim_end_matches(' ').to_owned();
                 }
-                let lines = all
+                let mut lines = all
                     .iter()
                     .skip(total.saturating_sub(display_offset))
                     .take(raw.rows)
                     .cloned()
                     .collect::<Vec<_>>();
+                // The planted `side-shell-visible-to-agent-api` lets the pane's side shell show through its screen.
+                if crate::faults::planted("side-shell-visible-to-agent-api")
+                    && let Some(side) = self.side_of(id)
+                {
+                    lines.extend(self.0.1.policy.terminal_lines(&side.terminal.lock().unwrap())?);
+                }
                 let history = all
                     .into_iter()
                     .take(total)

@@ -118,6 +118,8 @@ pub enum Action {
     ToggleAsk,
     /// The help panel beside the panes, open and closed (AI help).
     ToggleHelp,
+    /// The side shell under an agent's pane: opened with the keyboard in it, given the keyboard, or hidden.
+    ToggleSideShell,
     /// Move the keyboard between the focused pane's block cards.
     CycleCardFocus,
     ToggleToolsPanel,
@@ -181,6 +183,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(Mods::CTRL_SHIFT, Key::Char('g'), Action::ToggleAgentPicker),
     bind(Mods::CTRL_SHIFT, Key::Char('k'), Action::ToggleAsk),
     bind(Mods::CTRL_SHIFT, Key::Char('h'), Action::ToggleHelp),
+    bind(Mods::CTRL_SHIFT, Key::Char('s'), Action::ToggleSideShell),
     bind(Mods::CTRL_SHIFT, Key::F(6), Action::CycleCardFocus),
     bind(Mods::CTRL_SHIFT, Key::Char('b'), Action::ToggleToolsPanel),
     bind(Mods::CTRL_SHIFT, Key::Enter, Action::OpenCompose),
@@ -242,6 +245,8 @@ mod tests {
         ("Ctrl+Shift+K", Action::ToggleAsk),
         // The help panel (AI help mockup, 2026-11-27): free in today's window.
         ("Ctrl+Shift+H", Action::ToggleHelp),
+        // The side shell (side shell mockup, 2026-12-16, D15 A): free in today's window.
+        ("Ctrl+Shift+S", Action::ToggleSideShell),
         ("Ctrl+Shift+F6", Action::CycleCardFocus),
         ("Ctrl+Shift+B", Action::ToggleToolsPanel),
         ("Ctrl+Shift+Enter", Action::OpenCompose),

@@ -169,7 +169,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":4,"image":"1234:1","build":{"version":"2.5.0-dev.1","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0"}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":4,"image":"1234:1","build":{"version":"2.5.0-dev.2","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0"}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -283,6 +283,9 @@ Request: `{"v":3,"id":"1","op":"session_access_end","tab_id":"t0"}` Response: `{
 Request: `{"v":3,"id":"1","op":"session_detach","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_show","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_handles"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"side_shell_open","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"side_shell_cwds","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"side_shell_close","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
 Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{"id":"7","ok":false,"error":{"code":"update_refused","message":"An update is already running."}}`
 
@@ -298,6 +301,9 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | session_get | `name`: `{tab_id}` of the session with exactly that name, handle or pane id; else `not_found` "no session named NAME" |
 | session_list | The sessions in tab order, `{sessions: [{tab_id, name}]}`; with `session_list` `all` also unnamed tabs, `name` null and, for the owner only, `title`. Also v1 for programs in panes, never with titles |
 | session_detach_others | `tab_id`: every other client showing the session gets it in its `detached` list; shells and layout stay. Returns `{detached: N}`; with `detached_window` `never`, `invalid_request` |
+| side_shell_open | `tab_id` of a pane, `rows` and `cols`, optional `argv` (the user's shell by default) and `cwd` (the window gives the folder of the pane's program): starts the pane's side shell, the one behind the program in it (see agent-pane.md, "Commands behind an agent"); returns `{side_id, opened}`, `opened` false when it was already running. Owner only: no program in a pane, agent or not, can open, list, read or type into a side shell |
+| side_shell_cwds | `tab_id`: `{agent, side}`, the folder of the pane's program and of its side shell (null when unknown); the window offers Sync folder while they differ |
+| side_shell_close | `tab_id`: ends the pane's side shell and its command; returns `{"closed": true}`, also when there was none |
 | session_detach | `tab_id`: every window showing the session gets it in its `detached` list, the asking client's too (`boltty-cli detach NAME`). Returns `{detached: N}`; with `detached_window` `never`, `invalid_request` |
 | session_show | `tab_id`: takes the session out of this client's `detached` list and makes it its current tab; returns the workspace |
 | session_handles | The sessions' handles by tab id, `{handles}`, as the layout file saves them |
