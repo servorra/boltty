@@ -1895,6 +1895,214 @@ pub fn processes_in(folder: &Path) -> Vec<i32> {
         .collect()
 }
 
+/// The extended attribute a session server sets on the cgroup of a systemd unit it has to itself. Programs that leave
+/// its panes stay in that cgroup after the server exits (reparenting never moves a process to another cgroup), so the
+/// mark still names them as a server's leftovers when no server is left above them.
+const CGROUP_MARK: &str = "user.boltty-server";
+
+/// The cgroup v2 path of process `pid` ("self" for this one), from /proc/<pid>/cgroup's "0::" line.
+fn cgroup_of(pid: &str) -> Option<String> {
+    let text = fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .map(str::to_owned)
+        .filter(|path| path.starts_with('/'))
+}
+
+/// The cgroup folder of cgroup `path` under the cgroup v2 mount, as a C string.
+fn cgroup_folder(path: &str) -> Option<CString> {
+    CString::new(format!("/sys/fs/cgroup{path}")).ok()
+}
+
+/// Whether cgroup `path` carries [`CGROUP_MARK`].
+fn cgroup_marked(path: &str) -> bool {
+    let (Some(folder), Ok(name)) = (cgroup_folder(path), CString::new(CGROUP_MARK)) else {
+        return false;
+    };
+    // SAFETY: both strings are NUL-terminated; a zero-length buffer only asks whether the attribute exists.
+    unsafe { libc::getxattr(folder.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) >= 0 }
+}
+
+/// Marks this server's cgroup with [`CGROUP_MARK`] when the cgroup is the server's own: a systemd unit whose only
+/// process is the server, its main process (`systemd-run --user boltty-server`, or the shipped unit). A cgroup shared
+/// with anything else (a terminal's scope, a login session, a unit whose main process is a wrapper or a script that
+/// may start other clients there) is never marked, so programs started outside every server keep their owner rights.
+/// True when the cgroup is marked; false when it is not the server's alone or cannot be marked (no cgroup v2, a
+/// read-only cgroup folder), and the caller then protects the panes' leftovers with a reaper instead
+/// ([`start_reaper`]).
+pub fn mark_own_cgroup() -> bool {
+    let Some(path) = cgroup_of("self") else {
+        return false;
+    };
+    let Some(folder) = cgroup_folder(&path) else {
+        return false;
+    };
+    let Ok(procs) = fs::read_to_string(format!("/sys/fs/cgroup{path}/cgroup.procs")) else {
+        return false;
+    };
+    let me = std::process::id().to_string();
+    if procs.split_whitespace().any(|pid| pid != me) {
+        return false;
+    }
+    let Ok(name) = CString::new(CGROUP_MARK) else {
+        return false;
+    };
+    // SAFETY: both strings are NUL-terminated and the value is one byte read from a live slice.
+    unsafe { libc::setxattr(folder.as_ptr(), name.as_ptr(), b"1".as_ptr().cast(), 1, 0) == 0 }
+}
+
+/// Whether process `pid` is a peer left behind by another session server under a unit of its own: its cgroup carries
+/// [`CGROUP_MARK`] and is not this server's own cgroup. The planted faults `cgroup-check-off` and
+/// `orphan-outlives-server-trusted` turn the check off.
+fn in_other_server_cgroup(pid: i32) -> bool {
+    if crate::faults::planted("cgroup-check-off") || crate::faults::planted("orphan-outlives-server-trusted") {
+        return false;
+    }
+    let Some(peer) = cgroup_of(&pid.to_string()) else {
+        return false;
+    };
+    cgroup_of("self").as_deref() != Some(peer.as_str()) && cgroup_marked(&peer)
+}
+
+/// The arguments of process `pid`, from /proc/<pid>/cmdline.
+fn arguments_of(pid: i32) -> Vec<String> {
+    fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|bytes| {
+            bytes
+                .split(|byte| *byte == 0)
+                .filter(|arg| !arg.is_empty())
+                .map(|arg| String::from_utf8_lossy(arg).into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The socket of a server's reaper `pid` (`boltty-server --reaper PID --socket PATH`), when `pid` is one. A program
+/// may copy the name; that only makes its own descendants refused. The planted faults `reaper-not-recognised` and
+/// `orphan-outlives-server-trusted` never recognise one.
+fn reaper_socket(pid: i32) -> Option<PathBuf> {
+    if crate::faults::planted("reaper-not-recognised")
+        || crate::faults::planted("orphan-outlives-server-trusted")
+        || !runs_server_binary(pid)
+    {
+        return None;
+    }
+    let args = arguments_of(pid);
+    if args.get(1).map(String::as_str) != Some("--reaper") {
+        return None;
+    }
+    let at = args.iter().position(|arg| arg == "--socket")?;
+    args.get(at + 1).map(PathBuf::from)
+}
+
+/// The server the reaper forwards signals to, and whether it has exited; read by the signal handler.
+static REAPED_SERVER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static SERVER_GONE: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn forward_signal(signal: libc::c_int) {
+    let server = REAPED_SERVER.load(Ordering::Acquire);
+    if server > 0 && !SERVER_GONE.load(Ordering::Acquire) {
+        // SAFETY: kill is async-signal-safe and touches no memory.
+        unsafe { libc::kill(server, signal) };
+    }
+}
+
+/// Starts the session server under a reaper, for a server without a systemd unit of its own: the process forks, the
+/// child goes on as the server (and ends if the reaper is killed: PR_SET_PDEATHSIG), and the parent becomes
+/// `boltty-server --reaper CHILD --socket SOCKET` ([`run_reaper`]). Programs that leave the server's panes stay below
+/// the reaper after the server ends, so the owner check still finds a server above them. Called first thing, while
+/// the process has one thread. Returns in the child only; an error leaves the process as it was.
+pub fn start_reaper(socket: &Path) -> io::Result<()> {
+    let parent = std::process::id() as libc::pid_t;
+    let exe = CString::new("/proc/self/exe").map_err(io::Error::other)?;
+    let args: Vec<CString> = [
+        "boltty-server".to_owned(),
+        "--reaper".to_owned(),
+        String::new(),
+        "--socket".to_owned(),
+        socket.to_string_lossy().into_owned(),
+    ]
+    .into_iter()
+    .map(|arg| CString::new(arg).map_err(io::Error::other))
+    .collect::<io::Result<_>>()?;
+    // SAFETY: the process has one thread here, so the child may run any code after fork.
+    let child = unsafe { libc::fork() };
+    if child < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if child == 0 {
+        // The server ends with its reaper, so a killed reaper never leaves a server nobody reaps after.
+        // SAFETY: prctl and getppid take no pointers.
+        unsafe {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0);
+            if libc::getppid() != parent {
+                libc::_exit(1);
+            }
+        }
+        return Ok(());
+    }
+    let mut args = args;
+    args[2] = CString::new(child.to_string()).map_err(io::Error::other)?;
+    let mut argv: Vec<*const libc::c_char> = args.iter().map(|arg| arg.as_ptr()).collect();
+    argv.push(std::ptr::null());
+    // SAFETY: argv holds NUL-terminated strings that outlive the call and ends with a null pointer.
+    unsafe { libc::execv(exe.as_ptr(), argv.as_ptr()) };
+    // The exec failed: reap here instead, under this program's own name.
+    std::process::exit(run_reaper(child));
+}
+
+/// The reaper's life (`boltty-server --reaper SERVER`): a child subreaper that passes TERM, INT, HUP and QUIT on to
+/// the server, reaps every child, and once the server has ended stays while any program it left behind lives, then
+/// exits with the server's status. It holds no file of the server's (its standard streams are /dev/null). The planted
+/// fault `reaper-exits-early` exits as soon as the server does.
+pub fn run_reaper(server: i32) -> i32 {
+    if let Ok(null) = fs::OpenOptions::new().read(true).write(true).open("/dev/null") {
+        for fd in 0..3 {
+            // SAFETY: dup2 onto the standard streams of this process.
+            unsafe { libc::dup2(null.as_raw_fd(), fd) };
+        }
+    }
+    REAPED_SERVER.store(server, Ordering::Release);
+    let handler: extern "C" fn(libc::c_int) = forward_signal;
+    // SAFETY: plain flag and handler installs; the handler only calls kill.
+    unsafe {
+        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT] {
+            libc::signal(signal, handler as libc::sighandler_t);
+        }
+    }
+    let early = crate::faults::planted("reaper-exits-early");
+    let mut code = 0;
+    loop {
+        let mut status = 0;
+        // SAFETY: status outlives the call.
+        let pid = unsafe { libc::waitpid(-1, &mut status, 0) };
+        if pid < 0 {
+            match io::Error::last_os_error().raw_os_error() {
+                Some(libc::EINTR) => continue,
+                _ => return code,
+            }
+        }
+        if pid == server {
+            SERVER_GONE.store(true, Ordering::Release);
+            code = if libc::WIFEXITED(status) {
+                libc::WEXITSTATUS(status)
+            } else {
+                128 + libc::WTERMSIG(status)
+            };
+            if early {
+                return code;
+            }
+        }
+    }
+}
+
+/// The parent of process `pid`, for a launcher that started a server and finds its reaper between them.
+pub fn parent_of(pid: u32) -> Option<u32> {
+    let identity = process_identity(i32::try_from(pid).ok()?).ok()?;
+    u32::try_from(identity.parent).ok()
+}
+
 /// Kernel-proven owner provenance. A token alone is never owner authority.
 /// Unknown, changing or excessively deep ancestry is deliberately ineligible.
 pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
@@ -1932,6 +2140,11 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
         return Ok(false);
     }
     let server = process_identity(std::process::id() as i32)?;
+    // A program left behind by another session server that ran under a unit of its own is still in that unit's
+    // cgroup, whatever its parents are now: never the owner here.
+    if in_other_server_cgroup(cred.pid) {
+        return Ok(false);
+    }
     // A program under another Boltty session server (in one of its panes, or left behind by one, which that server
     // adopts as a child subreaper) is an agent there and never the owner here. Only the processes above the peer are
     // tested: a `boltty-server --stdio` bridge is the peer itself, and it is the owner exactly when its own ancestry
@@ -1972,7 +2185,9 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
         }
         if ancestors_tested
             && !chain.is_empty()
-            && (crate::faults::outside_refused() || server_lock_path(current.pid).is_some())
+            && (crate::faults::outside_refused()
+                || server_lock_path(current.pid).is_some()
+                || reaper_socket(current.pid).is_some())
         {
             return Ok(false);
         }
@@ -2020,6 +2235,10 @@ pub fn server_ancestor(stream: &LocalStream) -> io::Result<Option<PathBuf>> {
             let name = lock.as_os_str().as_bytes();
             let socket = OsStr::from_bytes(&name[..name.len() - b".lock".len()]);
             return Ok(Some(PathBuf::from(socket)));
+        }
+        // A server's reaper, which holds what the server left behind after it ended.
+        if let Some(socket) = reaper_socket(current.pid) {
+            return Ok(Some(socket));
         }
         if current.parent < 1 {
             return Ok(None);

@@ -70,7 +70,13 @@ pub fn connect_start_configured(socket: &Path, owner: bool, config: Option<&Path
                 }
                 let hello = client.exchange(3, "hello", &json!({}))
                     .map_err(|e| io::Error::other(e.message))?;
-                return Ok((client, hello["server_pid"].as_u64() == Some(u64::from(spawned_pid))));
+                // The spawned process is the server, or the reaper a server without a unit of its own starts above
+                // itself (platform::start_reaper).
+                let server = hello["server_pid"].as_u64().and_then(|pid| u32::try_from(pid).ok());
+                let ours = server.is_some_and(|pid| {
+                    pid == spawned_pid || platform::parent_of(pid) == Some(spawned_pid)
+                });
+                return Ok((client, ours));
             }
             Err(error)
                 if matches!(

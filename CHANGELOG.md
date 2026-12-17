@@ -21,6 +21,10 @@
   server above it, also after `setsid` and a double fork and through a `boltty-server --stdio` bridge started there.
   Programs started outside every session server (another terminal, an ssh login, a systemd unit) are the owner as
   before.
+- A program that left a pane of a session server and outlived that server is no longer accepted as the owner of
+  another one. A server under a systemd unit of its own marks the unit's cgroup, which such a program stays in; any
+  other server runs below a small `boltty-server --reaper` process that holds such programs until the last one
+  ends. The programs themselves keep running, as before (docs/sessions.md).
 
 ## 2.4.1 - 2026-12-16
 

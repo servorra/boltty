@@ -139,9 +139,20 @@ an agent, including when its caller explicitly sends the real token. Do not
 upgrade an agent stream, proxy through an outside privileged helper, or retry a
 denied owner request on a privileged connection.
 
-Honest limit: same-UID processes outside Boltty are not sandboxed, and a program
-a pane leaves running past a full restart of the server is no longer its
-descendant. This checks
+A program a pane leaves running is still refused after its server ends. A server
+that runs as the only process of a systemd unit marks the unit's cgroup with the
+extended attribute `user.boltty-server`; reparenting never moves a process to
+another cgroup, so a peer in a marked cgroup other than the server's own is
+refused. Any other server forks first thing: the child is the server (and ends
+with SIGTERM if its parent is killed), and the parent becomes
+`boltty-server --reaper PID --socket PATH`, a child subreaper that passes
+TERM, INT, HUP and QUIT on to the server and stays until the server and every
+program it left behind have ended. The walk counts that reaper as a session
+server above the peer. If the cgroup cannot be read or marked, the reaper is
+used.
+
+Honest limit: same-UID processes outside Boltty are not sandboxed, and a
+same-UID program may remove the mark from its own cgroup. This checks
 current ancestry and process-group/session membership, not arbitrary same-UID
 code execution. An agent with SSH access to a host can attach as owner of that
 host's server through sshd, including a local SSH login if one is available.

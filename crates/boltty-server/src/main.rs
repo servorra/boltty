@@ -6,6 +6,9 @@
 //!   boltty-server --version
 //! ```
 //!
+//! `boltty-server --reaper PID --socket PATH` is the process a server without a systemd unit of its own starts above
+//! itself; it is not for people to run either (see `platform::start_reaper`).
+//!
 //! Two modes are for an update that keeps the shells, and are not for people to run: `--check-state` reads a saved
 //! server state on fd 3 and prints `ok VERSION`; `--take-over FD` is how a running server replaces itself with this
 //! build, its state on fd FD.
@@ -40,6 +43,18 @@ fn main() -> ExitCode {
                 eprintln!("{error}");
                 ExitCode::FAILURE
             },
+        };
+    }
+    // The reaper a server started above itself: it reaps, passes signals on, and exits after the server and every
+    // program the server left behind.
+    if std::env::args().nth(1).as_deref() == Some("--reaper") {
+        #[cfg(feature = "control-faults")]
+        if let Ok(name) = std::env::var("BOLTTY_CONTROL_FAULT") {
+            boltty_core::faults::plant(&name);
+        }
+        return match std::env::args().nth(2).and_then(|pid| pid.parse::<i32>().ok()) {
+            Some(server) => ExitCode::from(boltty_core::platform::run_reaper(server).clamp(0, 255) as u8),
+            None => usage("--reaper needs the server's pid"),
         };
     }
     boltty_core::handover::update::set_build(BUILD_VERSION);
@@ -85,6 +100,15 @@ fn main() -> ExitCode {
     };
     if lanes && !stdio {
         return usage("--lanes goes with --stdio");
+    }
+    // A server under a systemd unit of its own marks the unit's cgroup; any other runs below a reaper, so what leaves
+    // its panes never loses a session server above it (the owner check refuses both). A takeover keeps its reaper.
+    if !stdio
+        && take_over.is_none()
+        && !boltty_core::platform::mark_own_cgroup()
+        && let Err(error) = boltty_core::platform::start_reaper(&socket)
+    {
+        return failed(&format!("cannot start the server's reaper: {error}"));
     }
     let done = if stdio && lanes {
         boltty_server::lanes::bridge(&socket, config.as_deref(), overrides)

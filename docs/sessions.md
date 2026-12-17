@@ -26,6 +26,12 @@ boltty-cli server restart    # stops it and starts a new one
 `stop` and `restart` end your shells without asking, and are refused from inside a Boltty pane. The window's command
 palette has both too, and asks first. See [the session server](terminal.md#the-session-server).
 
+A program that left its pane (`setsid`, `nohup`, a double fork) keeps running when its server stops, and it never
+becomes the owner of another server: a server run by a systemd unit of its own marks that unit's cgroup, which the
+program stays in, and any other server runs below a small `boltty-server --reaper` process that holds such programs
+until the last one ends. Both stop accidents and leftovers, not a same-user program that means harm: one can remove
+the mark from its own cgroup.
+
 ### Start it with your login
 
 The `boltty-server` package installs a systemd user unit, switched off. To have the server start when you log in:

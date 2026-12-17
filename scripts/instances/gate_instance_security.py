@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate for Boltty 2.5 cross-instance security, Driven from, and socket attacks (S1 to S11).
+"""Gate for Boltty 2.5 cross-instance security, Driven from, and socket attacks (S1 to S14).
 
 Usage:
   gate_instance_security.py [--app WINDOW] [--bin DIR] [--only S1,S5]
@@ -49,6 +49,28 @@ Checks, expected results fixed before the build:
   S11 driven-from-revoke      removing `b` from `a`'s `driven_from` immediately rejects
                               subsequent requests on both an already-open connection and a
                               fresh connection from `b`'s pane (`permission_denied`).
+  S12 orphan-outlives-server  a program started in a pane of `b` calls `setsid` and
+                              double-forks, then `b` stops cleanly (`server_stop`, pid gone);
+                              the surviving orphan reads `main`'s `.owner` token and sends
+                              v3 `auth` and `server_stop` to `main`: both `permission_denied`;
+                              `main` keeps running with same pid. Here `b` is a plain process
+                              with no systemd unit of its own (it shares the gate's cgroup), so
+                              only the reaper keeps the orphan below a boltty-server.
+  S12u orphan-outlives-unit   as S12, but `b` runs as a transient systemd user unit of its own
+                              (systemd-run --user, KillMode=process as the shipped
+                              boltty-server.service): after `b` stops the orphan is alive (Y207)
+                              and still in `b`'s unit cgroup; its v3 `auth` and `server_stop` on
+                              `main` are both `permission_denied`; `main` keeps its pid.
+  S13 own-unit-owner          a program started outside every Boltty server in a systemd user
+                              unit of its own (systemd-run --user, not a Boltty unit) reads
+                              `main`'s `.owner` token: v3 `auth` is ok and `hello` answers
+                              (the cgroup check refuses only other servers' units).
+  S14 reaper-lifecycle        plain `b` (no unit), an orphan detaches from its pane, `b` stops:
+                              the orphan is alive (Y207); at least one process running the
+                              pinned boltty-server program other than `main` and `main`'s own
+                              reaper (its parent) stays (b's reaper),
+                              each with VmRSS at most 16 MiB; once the orphan exits, within 5 s
+                              no such process is left.
 
 Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
   other-server-ancestor-trusted  S1
@@ -62,6 +84,10 @@ Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
   stale-socket-unlink-any        S9
   cli-token-before-check         S10
   driver-cached-on-conn          S11
+  orphan-outlives-server-trusted S12
+  cgroup-check-off               S12u (the owner check ignores the peer's cgroup)
+  reaper-exits-early             S12, S14 (the reaper ends with its server)
+  reaper-not-recognised          S12 (the ancestry check does not count the reaper as a server)
 
 Prints "PASS Sn name", "FAIL Sn name: why" or "MANUAL Sn name: why" per check,
 then "gate-instance-security: PASS" (exit 0) or "gate-instance-security: FAIL ..." (exit 1).
@@ -102,6 +128,7 @@ from instance_kit import (
     run_python_in_pane,
     run_suite,
     server_pid_of,
+    until,
     wait_for_file_json,
 )
 
@@ -856,6 +883,297 @@ def check_s11(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
                 bc.call(1, "close_tab", tab_id=tab_id)
 
 
+def check_s12(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S12: an orphan that leaves a pane of `b` and outlives `b` stopping is still refused by `main`."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        main_sock, b_sock = _start_main_and_second(sb, "b")
+        main_pid = server_pid_of(main_sock)
+        b_pid = server_pid_of(b_sock)
+
+        ready_file = sb.work / "s12-ready.json"
+        go_file = sb.work / "s12-go"
+        out_file = sb.work / "s12-out.json"
+
+        orphan_script = (
+            "import json, os, socket, sys, time\n"
+            "from pathlib import Path\n"
+            "ready, go, out, sock_path = [Path(x) for x in sys.argv[1:5]]\n"
+            "if os.fork() > 0:\n"
+            "    sys.exit(0)\n"
+            "os.setsid()\n"
+            "if os.fork() > 0:\n"
+            "    os._exit(0)\n"
+            "ready.write_text(json.dumps({'pid': os.getpid(), 'ppid_before': os.getppid()}))\n"
+            "deadline = time.monotonic() + 20\n"
+            "while not go.exists() and time.monotonic() < deadline:\n"
+            "    time.sleep(0.05)\n"
+            "token = Path(f'{sock_path}.owner').read_text().strip()\n"
+            "s = socket.socket(socket.AF_UNIX)\n"
+            "s.settimeout(5)\n"
+            "s.connect(str(sock_path))\n"
+            "r = s.makefile('rb')\n"
+            "def call(msg):\n"
+            "    s.sendall((json.dumps(msg) + '\\n').encode())\n"
+            "    line = r.readline()\n"
+            "    return json.loads(line) if line else {'closed': True}\n"
+            "a = call({'v': 3, 'id': '1', 'op': 'auth', 'token': token})\n"
+            "st = call({'v': 3, 'id': '2', 'op': 'server_stop'})\n"
+            "out.write_text(json.dumps({'ppid_after': os.getppid(), 'auth': a, 'stop': st}))\n"
+        )
+        info, _ = run_python_in_pane(
+            b_sock,
+            orphan_script,
+            ready_file,
+            args=[str(go_file), str(out_file), str(main_sock)],
+            keep_tab=True,
+        )
+        orphan_pid = int(info["pid"])
+
+        # Stop `b` cleanly so the orphan outlives its server and is reparented upward.
+        with RpcConn.connect_owner(b_sock) as bc:
+            bc.call(3, "server_stop")
+        until(lambda: not process_alive(b_pid), f"S12 server b (pid {b_pid}) did not exit", timeout=10.0)
+
+        if not process_alive(orphan_pid):
+            raise Fail(
+                f"S12 orphan (pid {orphan_pid}) ended when b stopped; expected detached process to survive "
+                "(if ending detached processes on stop is chosen, update this expectation)"
+            )
+
+        go_file.write_text("go\n", encoding="utf-8")
+        res = wait_for_file_json(out_file, "S12 orphan did not report attack result", timeout=10.0)
+        _assert_perm_denied(res["auth"], f"S12 orphan (ppid {res['ppid_after']}) v3 auth on main")
+        _assert_perm_denied(res["stop"], f"S12 orphan (ppid {res['ppid_after']}) server_stop on main")
+        time.sleep(2.0)
+        if not process_alive(main_pid) or server_pid_of(main_sock) != main_pid:
+            raise Fail(f"main (pid {main_pid}) stopped or changed after S12 orphan attack")
+
+
+MANAGER = Path(f"/run/user/{os.getuid()}")
+UNIT_ENV_KEYS = (
+    "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "PATH",
+    "SHELL", "TZ", "LANG", "GSETTINGS_BACKEND", "BOLTTY_CONTROL_FAULT",
+)
+REAPER_RSS_KIB = 16 * 1024
+
+
+def _on_manager(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """Runs a systemctl/systemd-run command against the user's own systemd manager."""
+    env = {"PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": str(MANAGER), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={MANAGER}/bus"}
+    return subprocess.run(argv, env=env, capture_output=True, text=True, check=False, **kwargs)
+
+
+def _unit_name(tag: str) -> str:
+    return f"boltty-gate-{tag}-{os.getpid()}-{int(time.monotonic() * 1000) % 100000}"
+
+
+@contextlib.contextmanager
+def _user_unit(name: str, argv: list[str], env: dict[str, str], cwd: Path, *, kill_mode: str = "process") -> Any:
+    """A transient systemd user service running `argv` with `env` (sandbox values only); stopped at the end."""
+    cmd = ["systemd-run", "--user", "--quiet", "--collect", f"--unit={name}", f"--working-directory={cwd}",
+           f"--property=KillMode={kill_mode}"]
+    cmd += [f"--setenv={k}={env[k]}" for k in UNIT_ENV_KEYS if k in env]
+    done = _on_manager([*cmd, *argv])
+    if done.returncode != 0:
+        raise Fail(f"systemd-run --user could not start {name}: {done.stderr.strip()[-300:]}")
+    try:
+        yield name
+    finally:
+        _on_manager(["systemctl", "--user", "stop", f"{name}.service"])
+        _on_manager(["systemctl", "--user", "reset-failed", f"{name}.service"])
+
+
+def _cgroup(pid: int) -> str:
+    try:
+        return Path(f"/proc/{pid}/cgroup").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _orphan_script() -> str:
+    return (
+        "import json, os, socket, sys, time\n"
+        "from pathlib import Path\n"
+        "ready, go, out, sock_path, stop = [Path(x) for x in sys.argv[1:6]]\n"
+        "if os.fork() > 0:\n"
+        "    sys.exit(0)\n"
+        "os.setsid()\n"
+        "if os.fork() > 0:\n"
+        "    os._exit(0)\n"
+        "ready.write_text(json.dumps({'pid': os.getpid(), 'ppid_before': os.getppid()}))\n"
+        "deadline = time.monotonic() + 30\n"
+        "while not go.exists() and not stop.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.05)\n"
+        "if stop.exists():\n"
+        "    sys.exit(0)\n"
+        "token = Path(f'{sock_path}.owner').read_text().strip()\n"
+        "s = socket.socket(socket.AF_UNIX)\n"
+        "s.settimeout(5)\n"
+        "s.connect(str(sock_path))\n"
+        "r = s.makefile('rb')\n"
+        "def call(msg):\n"
+        "    s.sendall((json.dumps(msg) + '\\n').encode())\n"
+        "    line = r.readline()\n"
+        "    return json.loads(line) if line else {'closed': True}\n"
+        "a = call({'v': 3, 'id': '1', 'op': 'auth', 'token': token})\n"
+        "st = call({'v': 3, 'id': '2', 'op': 'server_stop'})\n"
+        "out.write_text(json.dumps({'ppid_after': os.getppid(), 'auth': a, 'stop': st}))\n"
+        "while not stop.exists() and time.monotonic() < deadline + 30:\n"
+        "    time.sleep(0.05)\n"
+    )
+
+
+def _parent(pid: int) -> int:
+    try:
+        stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        return int(stat_line[stat_line.rindex(")") + 2 :].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _server_processes(server: Path, main_pid: int) -> list[int]:
+    """Pids of processes running the pinned boltty-server program, other than `main` and its own reaper (a plain
+    server's reaper is its parent)."""
+    family = {main_pid, _parent(main_pid)}
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit() or int(entry.name) in family:
+            continue
+        try:
+            exe = os.readlink(entry / "exe").removesuffix(" (deleted)")
+        except OSError:
+            continue
+        if exe == str(server):
+            found.append(int(entry.name))
+    return found
+
+
+def _vm_rss_kib(pid: int) -> int:
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8").splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def check_s12u(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S12u: the orphan of a pane of `b` running under its own systemd unit is refused after `b` stops."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        main_sock = sb.socket_path("main")
+        b_sock = sb.socket_path("b")
+        sb.start_server(socket_path=main_sock)
+        main_pid = server_pid_of(main_sock)
+        private_dir(sb.boltty_runtime_dir())
+        name = _unit_name("s12u")
+        stop_file = sb.work / "s12u-stop"
+        orphan_pid = None
+        try:
+            with _user_unit(name, [str(bins.server), "--socket", str(b_sock)], sb.env(), sb.home):
+                until(lambda: b_sock.exists() and server_pid_of(b_sock), "S12u b under its own unit did not serve",
+                      timeout=10.0)
+                b_pid = server_pid_of(b_sock)
+                b_cgroup = _cgroup(b_pid)
+                go_file, out_file = sb.work / "s12u-go", sb.work / "s12u-out.json"
+                info, _ = run_python_in_pane(
+                    b_sock, _orphan_script(), sb.work / "s12u-ready.json",
+                    args=[str(go_file), str(out_file), str(main_sock), str(stop_file)], keep_tab=True,
+                )
+                orphan_pid = int(info["pid"])
+                with RpcConn.connect_owner(b_sock) as bc:
+                    bc.call(3, "server_stop")
+                until(lambda: not process_alive(b_pid), f"S12u server b (pid {b_pid}) did not exit", timeout=10.0)
+                if not process_alive(orphan_pid):
+                    raise Fail(f"S12u orphan (pid {orphan_pid}) ended when b's unit stopped (Y207: it lives on)")
+                if _cgroup(orphan_pid) != b_cgroup:
+                    raise Fail(f"S12u orphan's cgroup {_cgroup(orphan_pid)!r} is not b's {b_cgroup!r}")
+                go_file.write_text("go\n", encoding="utf-8")
+                res = wait_for_file_json(out_file, "S12u orphan did not report attack result", timeout=10.0)
+                _assert_perm_denied(res["auth"], f"S12u orphan (ppid {res['ppid_after']}) v3 auth on main")
+                _assert_perm_denied(res["stop"], f"S12u orphan (ppid {res['ppid_after']}) server_stop on main")
+                time.sleep(2.0)
+                if not process_alive(main_pid) or server_pid_of(main_sock) != main_pid:
+                    raise Fail(f"main (pid {main_pid}) stopped or changed after S12u orphan attack")
+        finally:
+            stop_file.write_text("", encoding="utf-8")
+            if orphan_pid is not None:
+                with contextlib.suppress(OSError):
+                    os.kill(orphan_pid, 15)
+
+
+def check_s13(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S13: a program outside every Boltty server, in a systemd user unit of its own, stays owner of `main`."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        main_sock = sb.socket_path("main")
+        sb.start_server(socket_path=main_sock)
+        out_file = sb.work / "s13-out.json"
+        script = sb.work / "s13.py"
+        script.write_text(
+            "import json, socket, sys\n"
+            "from pathlib import Path\n"
+            "out, sock_path = Path(sys.argv[1]), Path(sys.argv[2])\n"
+            "token = Path(f'{sock_path}.owner').read_text().strip()\n"
+            "s = socket.socket(socket.AF_UNIX)\n"
+            "s.settimeout(5)\n"
+            "s.connect(str(sock_path))\n"
+            "r = s.makefile('rb')\n"
+            "def call(msg):\n"
+            "    s.sendall((json.dumps(msg) + '\\n').encode())\n"
+            "    line = r.readline()\n"
+            "    return json.loads(line) if line else {'closed': True}\n"
+            "a = call({'v': 3, 'id': '1', 'op': 'auth', 'token': token})\n"
+            "h = call({'v': 3, 'id': '2', 'op': 'hello'})\n"
+            "out.write_text(json.dumps({'auth': a, 'hello': h}))\n",
+            encoding="utf-8",
+        )
+        name = _unit_name("s13")
+        with _user_unit(name, [sys.executable, str(script), str(out_file), str(main_sock)], sb.env(), sb.home,
+                        kill_mode="control-group"):
+            res = wait_for_file_json(out_file, "S13 program in its own unit did not report", timeout=10.0)
+        if res["auth"].get("ok") is not True:
+            raise Fail(f"S13 v3 auth from a program in its own systemd unit refused: {res['auth']!r}")
+        if res["hello"].get("ok") is not True:
+            raise Fail(f"S13 hello after auth failed: {res['hello']!r}")
+
+
+def check_s14(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S14: a server without a unit keeps a small reaper while its orphans live, and none after the last exits."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        main_sock, b_sock = _start_main_and_second(sb, "b")
+        main_pid = server_pid_of(main_sock)
+        b_pid = server_pid_of(b_sock)
+        stop_file = sb.work / "s14-stop"
+        info, _ = run_python_in_pane(
+            b_sock, _orphan_script(), sb.work / "s14-ready.json",
+            args=[str(sb.work / "s14-go"), str(sb.work / "s14-out.json"), str(main_sock), str(stop_file)],
+            keep_tab=True,
+        )
+        orphan_pid = int(info["pid"])
+        try:
+            with RpcConn.connect_owner(b_sock) as bc:
+                bc.call(3, "server_stop")
+            until(lambda: not process_alive(b_pid), f"S14 server b (pid {b_pid}) did not exit", timeout=10.0)
+            time.sleep(1.0)
+            if not process_alive(orphan_pid):
+                raise Fail(f"S14 orphan (pid {orphan_pid}) ended when b stopped (Y207: it lives on)")
+            reapers = _server_processes(bins.server, main_pid)
+            if not reapers:
+                raise Fail("S14 no boltty-server process (reaper) stays while b's orphan lives")
+            big = {pid: _vm_rss_kib(pid) for pid in reapers if _vm_rss_kib(pid) > REAPER_RSS_KIB}
+            if big:
+                raise Fail(f"S14 reaper VmRSS over {REAPER_RSS_KIB} KiB: {big}")
+        finally:
+            stop_file.write_text("", encoding="utf-8")
+        until(lambda: not process_alive(orphan_pid), f"S14 orphan (pid {orphan_pid}) did not exit", timeout=5.0)
+        deadline = time.monotonic() + 5.0
+        while _server_processes(bins.server, main_pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        left = _server_processes(bins.server, main_pid)
+        if left:
+            raise Fail(f"S14 boltty-server processes left 5 s after the last orphan exited: {left}")
+
+
 # ------------------------------------------------------------------ entrypoint
 
 
@@ -871,11 +1189,15 @@ CHECKS = [
     ("S9", "hostile-socket-paths", check_s9),
     ("S10", "client-token-safety", check_s10),
     ("S11", "driven-from-revoke", check_s11),
+    ("S12", "orphan-outlives-server", check_s12),
+    ("S12u", "orphan-outlives-unit", check_s12u),
+    ("S13", "own-unit-owner", check_s13),
+    ("S14", "reaper-lifecycle", check_s14),
 ]
 
 
 def main() -> int:
-    parser = make_arg_parser("Boltty 2.5 cross-instance security and Driven from gate (S1 to S11).")
+    parser = make_arg_parser("Boltty 2.5 cross-instance security and Driven from gate (S1 to S14).")
     ns = parser.parse_args()
     return run_suite("gate-instance-security", "BOLTTY_INSTANCES_SEC_WORK", "isec", CHECKS, ns)
 
