@@ -169,7 +169,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":5,"image":"1234:1","build":{"version":"2.5.0-dev.6","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main"}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":5,"image":"1234:1","build":{"version":"2.5.0-dev.7","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main"}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -275,6 +275,9 @@ Request: `{"v":3,"id":"1","op":"server_stop"}` Response: `{"id":"1","ok":false,"
 Request: `{"v":3,"id":"1","op":"session_new","name":"work","cwd":"/tmp"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_get","name":"work"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_list"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"run_start","session":"build","new":true,"cwd":"/tmp","argv":["make"]}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"run_wait","session":"build","timeout_ms":1000}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"run_output","session":"build","run":"r1","offset":0,"limit":65536}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_detach_others","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"pane_commands_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"pane_commands_confirm","value":"verbs"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
@@ -307,6 +310,9 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | session_detach | `tab_id`: every window showing the session gets it in its `detached` list, the asking client's too (`boltty-cli detach NAME`). Returns `{detached: N}`; with `detached_window` `never`, `invalid_request` |
 | session_show | `tab_id`: takes the session out of this client's `detached` list and makes it its current tab; returns the workspace |
 | session_handles | The sessions' handles by tab id, `{handles}`, as the layout file saves them |
+| run_start | `session`, `argv` (a nonempty string array), `cwd` (an existing absolute folder), optional `new` (boolean) and `env` (an object of at most 64 strings added to the server's environment): queues a run in the runner session `session`, made first with `new` when no session has that name; answers at once with `{run, tab_id}`. A session that is not a runner is `not_runner` ("NAME is a shell session; run needs a runner session (boltty-cli run NAME --new makes one)"), a missing one `not_found`. Runs in one session start in turn; `boltty-cli run` uses it |
+| run_wait | `session`, optional `run` (its latest by default) and `timeout_ms` (0 to 30,000, default 0): `{run, done, exit_code, failed}` once the run ended (`exit_code` is 128 + N for signal N), else `{run, done: false, queued}` |
+| run_output | `session`, `run`, `offset`, `limit` (1 to 1 MiB): a page of the run's masked output, base64 `data`, with `offset`, `start` (the server keeps the last 8 MiB), `total` and `log_file` (the pane's raw log, or null) |
 | pane_commands_state / pane_commands_confirm | The `pane_commands` value in force and a loosening read from the file that waits (`{effective, pending}`); confirm `{value}` (and optional `forward_clipboard`) is the window's yes to it |
 | session_access_list / session_access_end | The panes holding rights over their own session (`{panes}`); end `{tab_id}` takes a pane's rights back |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |

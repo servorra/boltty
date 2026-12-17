@@ -11,7 +11,7 @@ const BOOL: [&str; 23] =["ai_auto_compact", "window_copy_mode", "extended_keys",
     "osc52_write", "osc52_read", "restore_layout", "animations", "smooth_scrolling", "rails", "history", "ai_send_shell_folder", "font_ligatures",
     "ask_before_closing", "keep_shells_on_upgrade", "reopen_windows"];
 /// Settings written as whole numbers.
-const INT: [&str; 28] = ["columns", "rows", "max_terminals", "scrollback_lines", "restore_scrollback_lines", "restore_save_seconds", "notify_after_seconds", "history_days", "history_output_kib",
+const INT: [&str; 30] = ["columns", "rows", "max_terminals", "scrollback_lines", "restore_scrollback_lines", "restore_save_seconds", "notify_after_seconds", "history_days", "history_output_kib", "log_file_mib", "log_keep_days",
     "cursor_blink_time_ms", "cursor_blink_timeout_s", "new_window_panes", "ai_context_lines", "ai_block_lines",
     "ai_connect_timeout_s", "ai_first_word_timeout_s", "ai_idle_timeout_s",
     "ai_answer_timeout_s", "ai_answer_kib", "ai_max_tokens", "ai_tool_turns", "ai_compact_at", "ai_compact_keep_tokens",

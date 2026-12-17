@@ -291,6 +291,47 @@ pub fn layout_save_not_held() -> bool {
 }
 
 /// Whether the fault `name` is planted.
+/// The logs take each command's output and record before the masker: secrets reach the files.
+pub(crate) fn log_unmasked() -> bool {
+    planted("log-unmasked")
+}
+
+/// A full log file deletes the one moved aside before it, so only the newest `.N` is kept, and `log_keep_days` 0
+/// sweeps old session folders anyway.
+pub(crate) fn log_deletes_old() -> bool {
+    planted("log-deletes-old")
+}
+
+/// A renamed session keeps writing in the folder named after its old name.
+pub(crate) fn log_folder_not_renamed() -> bool {
+    planted("log-folder-not-renamed")
+}
+
+/// Every byte is written to its log with a system call of its own, unbuffered.
+pub(crate) fn log_sync_per_byte() -> bool {
+    planted("log-sync-per-byte")
+}
+
+/// Logging goes on whatever the free space.
+pub(crate) fn log_fills_disk() -> bool {
+    planted("log-fills-disk")
+}
+
+/// Log folders and files are made and opened through links.
+pub(crate) fn log_follows_link() -> bool {
+    planted("log-follows-link")
+}
+
+/// Runs in different runner sessions wait for each other, as if there were one queue.
+pub(crate) fn run_queue_global() -> bool {
+    planted("run-queue-global")
+}
+
+/// `run` on a shell session stops its shell and runs there.
+pub(crate) fn run_replaces_shell() -> bool {
+    planted("run-replaces-shell")
+}
+
 pub(crate) fn planted(name: &str) -> bool {
     #[cfg(feature = "control-faults")]
     return PLANTED.get().is_some_and(|planted| planted == name);

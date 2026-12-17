@@ -3,7 +3,8 @@
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
 use boltty_cli::{
-    agent_cli, attach, colours, history_cli, hook, instance_cli, logo, mcp, server_command, sessions, tui, update_command,
+    agent_cli, attach, colours, history_cli, hook, instance_cli, logo, mcp, run, server_command, sessions, tui,
+    update_command,
 };
 use boltty_client::faults::Faults;
 use boltty_state::config::{self, Config, StartupOverrides};
@@ -18,6 +19,7 @@ const USAGE: &str = "usage: boltty-cli [--instance NAME] COMMAND
   update-server [--end-shells] [--socket PATH]: move the session server to the installed build, keeping its shells
   attach [NAME] [-d] [--socket PATH]: show a session in this terminal (no name: the picker)
   new [-d] [-s NAME] [-c DIR] [-- COMMAND...]: a new session; has, ls, rename, kill, detach, send, capture, wait, close, switch, access
+  run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] (-- COMMAND... | -): run a command in a runner session and wait for it; --result SESSION
   history [path|list|search|show|export|delete|clear]: saved command history
   agent [--tab] NAME [DIR]: start an agent tool in a new pane (--list shows them)
   mcp [--socket PATH] [--config PATH] [--post-ai]: the agent-only MCP server
@@ -77,11 +79,15 @@ fn main() -> ExitCode {
     };
     // A session command may come after `--socket PATH`, as tmux takes `-S PATH` first.
     if first == "--socket"
-        && let Some(command) = args.get(2).filter(|command| sessions::handles(command) || *command == "attach")
+        && let Some(command) =
+            args.get(2).filter(|command| sessions::handles(command) || matches!(command.as_str(), "attach" | "run"))
     {
         let rest: Vec<String> = args[..2].iter().chain(&args[3..]).cloned().collect();
         if command == "attach" {
             return attach::run(&rest);
+        }
+        if command == "run" {
+            return run::run(&rest);
         }
         return sessions::run(command, &rest);
     }
@@ -103,6 +109,7 @@ fn main() -> ExitCode {
         "history" => status(history_cli::main(rest)),
         "hook" => hook::run(rest),
         "instance" => instance_cli::run(rest),
+        "run" => run::run(rest),
         "import-colors" => status(colours::import_colors(rest)),
         "server" => server_command::run(rest),
         "update-server" => update_command::run(rest),

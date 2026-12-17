@@ -240,7 +240,9 @@ impl Engine {
             "masking_ready":self.0.1.policy.stream().is_ok(),
             "agents":agents,"drivers":drivers,"events":self.0.1.look_events(),"recent":self.0.1.look_recent(),"activity":activity,
             "agent_panes":agent_panes,"questions":questions,"pane_grants":pane_grants,"pane_commands":pane_commands,
-            "started_from":started_from})
+            "started_from":started_from,
+            // Logging paused for lack of disk space (logs.rs).
+            "log_paused":self.0.1.logs.get().is_some_and(crate::logs::Logs::paused)})
     }
 }
 

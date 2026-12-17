@@ -771,6 +771,10 @@ impl Terminal {
     pub(crate) fn prompt_waiting(&self) -> bool {
         self.observer.prompt_waiting
     }
+    /// Whether the shell has shown OSC 133 marks: a prompt, or a command block.
+    pub(crate) fn shell_marked(&self) -> bool {
+        self.observer.prompt_waiting || self.observer.active.is_some() || !self.observer.blocks.is_empty()
+    }
     /// Clear stale prompt evidence when input is submitted, before the shell
     /// has had an opportunity to emit its next OSC marker.
     pub(crate) fn input_submitted(&mut self) {

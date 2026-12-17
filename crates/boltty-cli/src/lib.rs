@@ -8,6 +8,7 @@ pub mod hook;
 pub mod logo;
 pub mod mcp;
 pub mod connect;
+pub mod run;
 pub mod server_command;
 pub mod sessions;
 mod sessions_pane;

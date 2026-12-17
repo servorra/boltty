@@ -7,6 +7,7 @@ mod iterm;
 pub mod handover;
 pub mod history;
 pub mod instance;
+pub mod logs;
 mod kitty;
 pub mod layout;
 pub mod platform;

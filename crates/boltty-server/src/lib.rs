@@ -156,6 +156,10 @@ fn run_server_with(
         Box::new(move |message| notices.notice(&message))));
     let current = |settings: &Option<settings::Settings>| settings.as_ref().map_or_else(|| config.clone(), |s| own(s.config()));
     engine.0.configure_sessions(current(&settings).sessions);
+    // The logs, in this server's own folder under `log_folder`; a server that took over goes on in its folders.
+    engine.0.start_logs(current(&settings).log_settings(instance));
+    // Runner sessions an earlier build of this server handed over stay runners.
+    engine.0.adopt_handed_runners();
     // The server keeps what a restart can bring back, and brings it back when it starts with nothing open
     // (boltty-state's `restore`): also with no window, for a server started by its unit or reached over ssh.
     let keeper = restore::Restore::new(engine.0.clone(), socket, restore::Settings::of(&current(&settings))).map(Arc::new);
@@ -189,6 +193,7 @@ fn run_server_with(
                         boltty_core::handover::update::set_keep_shells(config.keep_shells_on_upgrade);
                         boltty_core::shell::set_editor(editor(&config));
                         if let Some(history) = monitor_engine.history() { history.configure(config.history_settings()); }
+                        monitor_engine.start_logs(config.log_settings(instance));
                     }
                     Err(error) => eprintln!("boltty: {error}"),
                     _ => (),
@@ -232,5 +237,6 @@ fn run_server_with(
     let _ = monitor.join();
     // Running commands are saved as interrupted before the shells stop.
     engine.0.finish_history();
+    engine.0.finish_logs();
     result
 }

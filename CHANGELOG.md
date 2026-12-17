@@ -25,6 +25,15 @@
 - The settings `window_tabs` and `reopen_windows`, for the windows that own their tabs.
 - `boltty-cli server reset` ends every shell and starts the session server afresh, which is what `server restart`
   did before.
+- Logs: a server can keep, per session, a `commands.log` with one record per command (who ran it, the command, its
+  output and exit status) and `raw/` with everything each pane printed, masked before anything is written, folders
+  0700 and files 0600. `log` turns it on for `main` and is on for Light instances; `log_folder`, `log_file_mib` and
+  `log_keep_days` are shared. Files move aside at the size limit and nothing is deleted unless `log_keep_days` says
+  so; below 1 GiB free logging pauses (docs/sessions.md, "Logs").
+- `boltty-cli run SESSION [--new] -- COMMAND` (or `-` for a bash script on standard input) runs a command in a runner
+  session, a session with no shell, and waits for it: masked output on standard output, the command's exit status as
+  its own, `-t` to stop waiting, `--no-wait` and `--result`. Runs in one session wait their turn; a shell session is
+  never touched (docs/cli.md, "run").
 
 ### Changed
 

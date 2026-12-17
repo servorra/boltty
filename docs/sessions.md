@@ -49,6 +49,55 @@ without it. See [Command line](cli.md#which-server) and [Config](config.md#serve
 server's panes is never the owner of another server: from inside a pane of `main`, `boltty-cli --instance agents server
 stop` is refused.
 
+### Logs
+
+A server can keep a log of what its sessions ran and printed, as `script` or `tmux pipe-pane` would. `main` logs
+nothing until you turn it on (`log` in the config); a Light instance logs commands and their output from the start.
+The logs go under `$XDG_STATE_HOME/boltty/logs/INSTANCE/` (or `log_folder`), one folder per session:
+
+```text
+logs/agents/
+  2026-12-14-0932-work/          the session's creation time and name
+    commands.log                 one record per command
+    raw/t7.log                   everything the pane printed, as it printed it
+```
+
+A record in `commands.log` reads:
+
+```text
+== 2026-12-14 09:32:05 /home/you/project (t7, typed by owner)
+$ cargo build -j 4
+   Compiling ...
+== exit 0 in 61.2 s
+```
+
+`typed by` names who ran it: `owner`, `agent NAME`, or `run` for [`boltty-cli run`](cli.md#run). A shell without
+Boltty's prompt marks has no commands to tell apart: its output is written as `(output without a command)` once the
+pane has been quiet for 2 s, and when its program ends. `raw/` keeps the escape sequences, so `cat` shows the output as
+the pane did.
+
+- Everything is masked before it is written, with the same masker the panes' output goes through for agents. A secret
+  the masker does not recognise is written as printed.
+- Folders are made 0700 and files 0600, and a link anywhere on the way is never followed.
+- A file that reaches `log_file_mib` moves aside as `.1` (then `.2`, and so on) and a new one starts. Boltty deletes
+  nothing, unless `log_keep_days` is set: then session folders older than that are removed when the server starts.
+- With less than 1 GiB free on the logs' disk, logging pauses and says so (`logging paused` in the server's log); it
+  goes on above 2 GiB. The server and its shells are not affected.
+- Renaming a session renames its folder, and the log goes on there.
+
+### Runner sessions
+
+`boltty-cli run` runs one command at a time in a session of its own and waits for it, so a script or an agent gets the
+output and the exit status back:
+
+```sh
+boltty-cli --instance agents run build --new -- cargo build -j 4
+echo 'make test' | boltty-cli --instance agents run build -
+```
+
+A runner session has no shell: each run is its pane's program. Watch one with `boltty-cli attach build`. See
+[Command line](cli.md#run).
+
 ### Start it with your login
 
 The `boltty-server` package installs a systemd user unit, switched off. To have the server start when you log in:

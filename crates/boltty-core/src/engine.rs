@@ -33,6 +33,8 @@ mod agent_look;
 pub mod sessions;
 #[path = "sessions_pane.rs"]
 mod sessions_pane;
+#[path = "runner.rs"]
+mod runner;
 
 /// For the handover tests: `pairs` as the pane door saves them, what reading them back as state `version` gives, and
 /// the bytes a save of that gives.
@@ -174,6 +176,16 @@ impl ResultState {
         json!({"done": self.done(), "state": if self.done() {"exited"} else if self.exited {"draining"} else {"running"}, "exit_code": if self.done() {self.code} else {None}, "signal": if self.done() {self.signal} else {None}})
     }
 }
+/// What `Engine::start_command` starts: the program, its folder, what the panes' first start adds, more variables
+/// for its environment, and whether its pane closes when it ends (a window's own shell does, as in Ptyxis).
+pub(crate) struct Launch<'a> {
+    pub argv: Vec<String>,
+    pub cwd: &'a Path,
+    pub logo_first: bool,
+    pub appearance: Option<&'a str>,
+    pub env: Vec<(String, String)>,
+    pub owner: bool,
+}
 pub(crate) struct Command {
     pub id: String,
     state: Mutex<ResultState>,
@@ -227,6 +239,12 @@ impl Command {
         s.safe.extend(bytes);
         let excess = s.safe.len().saturating_sub(8 * 1024 * 1024);
         s.safe.drain(..excess);
+        // The logs keep what the masker passed (the planted `log-unmasked` gives them the output before it).
+        if !crate::faults::log_unmasked()
+            && let Some(logs) = self.safety.logs.get()
+        {
+            logs.raw(&self.tab_id, bytes);
+        }
         self.safety
             .output(&self.tab_id, &self.allowed, &self.id, bytes, start);
     }
@@ -243,6 +261,11 @@ impl Command {
         // Each chunk of output goes through the command's masker once; the safe screen and the events take its
         // result, so nothing masks the same bytes again.
         crate::mask_count::note(&self.tab_id, bytes.len(), "output-command");
+        if crate::faults::log_unmasked()
+            && let Some(logs) = self.safety.logs.get()
+        {
+            logs.raw(&self.tab_id, bytes);
+        }
         let pushed = s.masker.as_mut().map(|m| m.push(bytes));
         let pushed = match (pushed, s.second.as_mut()) {
             (Some(Ok(safe)), Some(second)) => {
@@ -268,6 +291,9 @@ impl Command {
         self.completion(&mut s);
         self.changed.notify_all();
         drop(s);
+        if let Some(logs) = self.safety.logs.get() {
+            logs.ended(&self.tab_id, code.or_else(|| signal.map(|n| 128 + n)));
+        }
         if let Some(agent) = &self.watched {
             agent_events::tool_command_ended(&self.safety, &self.tab_id, agent, code, signal);
         }
@@ -389,13 +415,17 @@ impl Tab {
     pub(crate) fn set_actor(&self, actor: String) {
         *self.last_actor.lock().unwrap() = actor;
     }
-    /// Send blocks sealed since the last call to saved history, masked by the strict
-    /// policy and capped. Raw text never leaves this function.
+    /// Send blocks sealed since the last call to saved history and the logs, masked by the strict
+    /// policy (history's capped). Raw text never leaves this function.
     fn save_history(&self) {
-        let Some(history) = self.safety.history.get() else { return; };
+        let history = self.safety.history.get();
+        let logs = self.safety.logs.get().filter(|logs| logs.enabled());
+        if history.is_none() && logs.is_none() {
+            return;
+        }
         // Blocks are sealed whether or not history is saved: the history panel lists the commands of this run
         // from the server's memory, also with history off. Only saving to the file depends on the setting.
-        let enabled = history.enabled();
+        let enabled = history.is_some_and(crate::history::History::enabled);
         let needs_origin = {
             let mut terminal = self.terminal.lock().unwrap();
             terminal.record_history(true);
@@ -408,11 +438,29 @@ impl Tab {
             .take_sealed(|block| (block.reported_cwd.clone().or_else(|| cwd.clone()), actor.clone()));
         for mut block in sealed {
             let typed = block.command.clone();
+            // The planted `log-unmasked` logs the block as the screen read it, before the masker.
+            let unmasked = crate::faults::log_unmasked().then(|| block.clone());
             if self.safety.policy.block(&mut block, true).is_err() { continue; }
             // The masker changed the command, as it was read off the screen or now: it held a secret, so lists of
             // commands leave it out.
             let masked = block.command_masked || block.command != typed;
             let (cwd, actor) = block.origin.take().unwrap_or((None, "you".into()));
+            if let Some(logs) = logs {
+                let logged = unmasked.as_ref().unwrap_or(&block);
+                logs.record(crate::logs::Record {
+                    pane: self.id.clone(),
+                    started_unix_ms: block.started_unix_ms,
+                    cwd: cwd.clone(),
+                    typed_by: if actor == "you" { "owner".into() } else { format!("agent {actor}") },
+                    command: logged.command.clone().unwrap_or_default(),
+                    output: logged.output.clone(),
+                    end: match (block.complete, block.exit_code) {
+                        (true, Some(code)) => crate::logs::End::Exit { code, duration_ms: block.duration_ms.unwrap_or(0) },
+                        _ => crate::logs::End::Interrupted,
+                    },
+                });
+            }
+            let Some(history) = history else { continue };
             if let Some(command) = &block.command {
                 history.remember(crate::history::SessionRun {
                     tab_id: self.id.clone(),
@@ -442,6 +490,13 @@ impl Tab {
         let (responses,starts,notices)={
             let mut terminal=self.terminal.lock().unwrap();
             let responses=terminal.feed_masked(command,bytes,&|lines,wraps,cursor|self.safety.policy.mask_lines(lines,wraps,cursor).is_ok());
+            // Once the terminal shows shell marks, its output is logged in records, never as output without a command.
+            if let Some(logs) = self.safety.logs.get()
+                && logs.enabled()
+                && terminal.shell_marked()
+            {
+                logs.marked(&self.id);
+            }
             (responses,terminal.take_command_starts(),terminal.take_notices())
         };
         // A side shell's commands and notices are the user's alone: nothing of them is recorded or saved.
@@ -507,6 +562,9 @@ impl Tab {
     fn close(&self) {
         let _guard = self.lifecycle.lock().unwrap();
         if !self.closed.swap(true, Ordering::AcqRel) {
+            if let Some(logs) = self.safety.logs.get() {
+                logs.closed(&self.id);
+            }
             self.commands.lock().unwrap().driver = None;
             self.safety.status.close_tab(&self.id);
             self.safety
@@ -600,6 +658,52 @@ impl Engine {
         let tabs: Vec<_> = self.0.0.lock().unwrap().tabs.values().cloned().collect();
         for tab in tabs { tab.interrupt_for_history(); }
         history.finish();
+    }
+    /// Starts the server's logs (once; later calls change their settings). A server that took over from an earlier
+    /// build goes on in the folders that build handed over.
+    pub fn start_logs(&self, settings: crate::logs::Settings) {
+        if let Some(logs) = self.0.1.logs.get() {
+            logs.configure(settings);
+            return;
+        }
+        let sessions = Arc::downgrade(&self.0);
+        let resolve: crate::logs::Resolve = Box::new(move |pane| {
+            let inner = sessions.upgrade()?;
+            let s = inner.0.lock().ok()?;
+            let group = s.workspace.groups.iter().find(|g| g.layout.contains(pane))?;
+            Some(crate::logs::SessionInfo { panes: group.layout.leaves(), name: group.name.clone() })
+        });
+        let notices = Arc::downgrade(&self.0);
+        let notice: crate::logs::Notice = Box::new(move |message| {
+            if let Some(inner) = notices.upgrade() {
+                Self(inner).notice(message);
+            } else {
+                eprintln!("boltty: {message}");
+            }
+        });
+        let handed = self.0.1.logs_handed.lock().unwrap().take();
+        let _ = self.0.1.logs.set(crate::logs::Logs::start(settings, resolve, notice, handed));
+    }
+    /// The server's logs, once started.
+    pub fn logs(&self) -> Option<crate::logs::Logs> {
+        self.0.1.logs.get().cloned()
+    }
+    /// Writes every queued log line out and ends the logs' writer (the server stops).
+    pub fn finish_logs(&self) {
+        if let Some(logs) = self.0.1.logs.get() {
+            logs.finish();
+        }
+    }
+    /// What the next build of this server needs to go on writing the same log folders: everything queued is written
+    /// first. Empty when no logs run.
+    pub fn logs_handover_state(&self) -> String {
+        self.0.1.logs.get().map(crate::logs::Logs::handover_state).unwrap_or_default()
+    }
+    /// Keeps what an earlier build handed over about its logs, for `start_logs`.
+    pub fn set_logs_handover_state(&self, state: String) {
+        if !state.is_empty() {
+            *self.0.1.logs_handed.lock().unwrap() = Some(state);
+        }
     }
     /// A one-line notice the person should see (Recent activity and the server log).
     pub fn notice(&self, message: &str) {
@@ -908,6 +1012,9 @@ impl Engine {
         s.workspace.revision += 1;
         self.0.1.window_signal.notify();
         self.0.1.workspace_signal.notify();
+        if let Some(logs) = self.0.1.logs.get() {
+            logs.names_changed();
+        }
         Ok(json!({"name": saved}))
     }
 
@@ -949,10 +1056,16 @@ impl Engine {
             "agent_look" => &[],
             "history_runs" => &["tab_ids"],
             "history_forget" => &["command"],
+            "run_start" => &["session", "new", "cwd", "argv", "env"],
+            "run_wait" => &["session", "run", "timeout_ms"],
+            "run_output" => &["session", "run", "offset", "limit"],
             _ => return Err(error("unknown_operation", "unknown operation")),
         };
         fields(args, allowed)?;
         match op {
+            "run_start" => return self.run_start(args),
+            "run_wait" => return self.run_wait(args),
+            "run_output" => return self.run_output(args),
             "session_new" => return self.session_new(args),
             "session_get" => return self.session_get(args),
             "session_list" => return Ok(self.session_list(true)),
@@ -1113,6 +1226,9 @@ impl Engine {
             self.apply_sizes();
             self.0.1.window_signal.notify();
             self.0.1.workspace_signal.notify();
+            if let Some(logs) = self.0.1.logs.get() {
+                logs.names_changed();
+            }
             return Ok(reply);
         }
         let tab_id = string(args, "tab_id")?;
@@ -1517,6 +1633,81 @@ impl Engine {
         Ok(id)
     }
 
+    /// Starts `launch.argv` as the tab's new command (the v1 `run`, and each run of a runner session): the tab's
+    /// previous program is stopped first, and a tab whose command still runs is refused (`busy`).
+    fn start_command(&self, tab: &Arc<Tab>, tab_id: &str, lease: (u64, u64), trusted: bool, launch: Launch)
+        -> Result<String, CoreError>
+    {
+        let argv = launch.argv;
+        let cwd = launch.cwd;
+        let _authority = self.0.1.authority.lock().unwrap();
+        let _guard = tab.lifecycle.lock().unwrap();
+        self.check_lease(tab, lease, trusted)?;
+        if tab.closed.load(Ordering::Acquire) {
+            return Err(error("not_found", "tab closed"));
+        }
+        {
+            let commands = tab.commands.lock().unwrap();
+            if let Some(c) = commands
+                .current
+                .as_ref()
+                .and_then(|id| commands.all.get(id))
+                && !c.state.lock().unwrap().done()
+            {
+                return Err(error("busy", "tab already running"));
+            }
+            if commands.all.len() >= 1024 {
+                return Err(error("resource_limit", "command history limit reached"));
+            }
+        }
+        let previous = tab.process.lock().unwrap().take();
+        if let Some(p) = previous {
+            p.stop();
+        }
+        let id = {
+            let mut s = self.0.0.lock().unwrap();
+            s.next_command += 1;
+            format!("c{}", s.next_command)
+        };
+        let command = Arc::new(Command::new(id.clone(), tab_id.into(), tab, launch.owner)?);
+        let size = tab.terminal.lock().unwrap().size;
+        // The owner's shell gets Boltty's prompt marks; an agent's argv runs as given.
+        let (argv, mut env) = trusted.then(|| crate::shell::integrate(&argv, tab_id)).flatten()
+            .unwrap_or((argv, Vec::new()));
+        env.extend(launch.env);
+        if let Some(appearance) = launch.appearance {
+            env.push(("BOLTTY_APPEARANCE".to_owned(), appearance.to_owned()));
+        }
+        // The logo runs first and then becomes the shell (`+logo --then`), so the shell keeps its integration
+        // and the logo is ordinary output above its first prompt. The command keeps the shell's name.
+        let program_argv = argv.clone();
+        let argv = match crate::shell::logo_program() {
+            Some(logo) if launch.logo_first && trusted => [logo.to_string_lossy().into_owned(), "+logo".into(), "--then".into()]
+                .into_iter()
+                .chain(argv)
+                .collect(),
+            _ => argv,
+        };
+        let process =
+            platform::spawn(&argv, cwd, size.0, size.1, &env, command.clone(), tab.clone())
+                .map_err(|e| error("spawn_failed", e.to_string()))?;
+        *tab.process.lock().unwrap() = Some(process);
+        let mut commands = tab.commands.lock().unwrap();
+        commands.driver = None;
+        commands.current = Some(id.clone());
+        commands.all.insert(id.clone(), command);
+        *tab.last_output.lock().unwrap()=Instant::now();
+        *tab.last_input.lock().unwrap()=None;
+        self.0.1.readiness.activity(tab_id);
+        let program=Path::new(&program_argv[0]).file_name().and_then(|name|name.to_str()).unwrap_or("command");
+        // "by" lets the window credit an agent's command to the agent, not the pane.
+        let by = if trusted { "owner" } else { "agent" };
+        if !tab.side.load(Ordering::Acquire) {
+            self.0.1.record_recent("command_run",tab_id,json!({"program":self.mask_message(program),"by":by}));
+        }
+        Ok(id)
+    }
+
     pub fn request(&self, op: &str, args: &Value, trusted: bool) -> Result<Value, CoreError> {
         self.check_agent_mode(trusted)?;
         if let Some(action) = op.strip_prefix("v4.") {
@@ -1619,70 +1810,9 @@ impl Engine {
                 {
                     return Err(invalid("cwd must be an existing absolute directory"));
                 }
-                let _authority = self.0.1.authority.lock().unwrap();
-                let _guard = tab.lifecycle.lock().unwrap();
-                self.check_lease(&tab, lease, trusted)?;
-                if tab.closed.load(Ordering::Acquire) {
-                    return Err(error("not_found", "tab closed"));
-                }
-                {
-                    let commands = tab.commands.lock().unwrap();
-                    if let Some(c) = commands
-                        .current
-                        .as_ref()
-                        .and_then(|id| commands.all.get(id))
-                        && !c.state.lock().unwrap().done()
-                    {
-                        return Err(error("busy", "tab already running"));
-                    }
-                    if commands.all.len() >= 1024 {
-                        return Err(error("resource_limit", "command history limit reached"));
-                    }
-                }
-                let previous = tab.process.lock().unwrap().take();
-                if let Some(p) = previous {
-                    p.stop();
-                }
-                let id = {
-                    let mut s = self.0.0.lock().unwrap();
-                    s.next_command += 1;
-                    format!("c{}", s.next_command)
-                };
-                let command = Arc::new(Command::new(id.clone(), tab_id.into(), &tab, trusted)?);
-                let size = tab.terminal.lock().unwrap().size;
-                // The owner's shell gets Boltty's prompt marks; an agent's argv runs as given.
-                let (argv, mut env) = trusted.then(|| crate::shell::integrate(&argv, tab_id)).flatten()
-                    .unwrap_or((argv, Vec::new()));
-                if let Some(appearance) = appearance {
-                    env.push(("BOLTTY_APPEARANCE".to_owned(), appearance.to_owned()));
-                }
-                // The logo runs first and then becomes the shell (`+logo --then`), so the shell keeps its integration
-                // and the logo is ordinary output above its first prompt. The command keeps the shell's name.
-                let program_argv = argv.clone();
-                let argv = match crate::shell::logo_program() {
-                    Some(logo) if logo_first && trusted => [logo.to_string_lossy().into_owned(), "+logo".into(), "--then".into()]
-                        .into_iter()
-                        .chain(argv)
-                        .collect(),
-                    _ => argv,
-                };
-                let process =
-                    platform::spawn(&argv, cwd, size.0, size.1, &env, command.clone(), tab.clone())
-                        .map_err(|e| error("spawn_failed", e.to_string()))?;
-                *tab.process.lock().unwrap() = Some(process);
-                let mut commands = tab.commands.lock().unwrap();
-                commands.driver = None;
-                commands.current = Some(id.clone());
-                commands.all.insert(id.clone(), command);
-                *tab.last_output.lock().unwrap()=Instant::now();
-                *tab.last_input.lock().unwrap()=None;
-                self.0.1.readiness.activity(tab_id);
-                let program=Path::new(&program_argv[0]).file_name().and_then(|name|name.to_str()).unwrap_or("command");
-                // "by" lets the window credit an agent's command to the agent, not the pane.
-                let by = if trusted { "owner" } else { "agent" };
-                if !tab.side.load(Ordering::Acquire) {
-                    self.0.1.record_recent("command_run",tab_id,json!({"program":self.mask_message(program),"by":by}));
-                }
+                let id = self.start_command(&tab, tab_id, lease, trusted, Launch {
+                    argv, cwd, logo_first, appearance, env: Vec::new(), owner: trusted,
+                })?;
                 Ok(json!({"command_id": id, "state": "running"}))
             }
             "wait" | "get_exit_code" => {

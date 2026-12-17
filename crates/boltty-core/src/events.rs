@@ -98,6 +98,14 @@ pub(super) struct Safety {
     pub readiness: readiness::ReadinessSchedule,
     audit: Mutex<Audits>,
     pub history: std::sync::OnceLock<crate::history::History>,
+    /// The server's logs (`log`), once the server has started them.
+    pub logs: std::sync::OnceLock<crate::logs::Logs>,
+    /// What an earlier build of this server handed over about its logs, until the logs start.
+    pub logs_handed: Mutex<Option<String>>,
+    /// The runner sessions (`boltty-cli run`), by their pane.
+    pub runners: super::runner::Runners,
+    /// The runner sessions an earlier build of this server handed over, until the server adopts them.
+    pub runners_handed: Mutex<Option<String>>,
     /// Programs' notifications (OSC 9 and 777), masked, numbered from 1, the newest 64 kept for the window.
     notices: Mutex<(u64, std::collections::VecDeque<Value>)>,
     /// Questions programs ask through `boltty-cli hook ask`, open until a click, a timeout or Post-AI mode.
@@ -128,6 +136,10 @@ impl Safety {
             readiness: readiness::ReadinessSchedule::new(),
             audit: Mutex::new(Audits::default()),
             history: std::sync::OnceLock::new(),
+            logs: std::sync::OnceLock::new(),
+            logs_handed: Mutex::new(None),
+            runners: super::runner::Runners::default(),
+            runners_handed: Mutex::new(None),
             notices: Mutex::new((0, std::collections::VecDeque::new())),
             questions: super::question::Questions::default(),
             ai: Mutex::new(super::ai_help::Settings::default()),

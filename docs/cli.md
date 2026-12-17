@@ -65,6 +65,8 @@ boltty-cli wait NAME (--exit | --input) [--timeout S]
 boltty-cli close PANE
 boltty-cli switch NAME
 boltty-cli access
+boltty-cli run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] (-- COMMAND [ARG...] | -)
+boltty-cli run --result SESSION
 boltty-cli history [path|list|search|show|export|delete|clear]
 boltty-cli agent [--tab] NAME [DIR]
 boltty-cli mcp [--socket PATH] [--config PATH] [--post-ai]
@@ -163,6 +165,37 @@ Every one takes `--socket PATH` (before or after the command name; `attach` acce
 Key names for `send --keys`: Enter, Tab, Escape, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown,
 Insert, Delete, BTab (Shift+Tab), F1 to F12, C-a to C-z, C-Space, C-\, C-] and M- with one character (Alt). An unknown key
 exits 2 with `unknown key KEY`.
+
+### run
+
+`run` runs a command in a runner session and waits for it, as a script would run it itself: the command's output,
+masked, on standard output, and its exit status as `run`'s own (128 + N when signal N ended it). A runner session is a
+session whose pane has no shell: each run is that pane's program in turn, so `attach SESSION` or a window can watch it.
+
+```text
+boltty-cli run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
+boltty-cli run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] -
+boltty-cli run --result SESSION
+```
+
+- `-- COMMAND [ARG...]` runs COMMAND as it is, with no shell. `-` reads a script from standard input (at most 1 MiB)
+  and runs it with `bash -c`, with no keyboard: the script's standard input is `/dev/null`.
+- `--new` makes SESSION a runner session first when there is no session of that name. `run` on a session that is not
+  a runner, such as one with your shell, is refused with `SESSION is a shell session; run needs a runner session
+  (boltty-cli run SESSION --new makes one)` and exit 2; that shell is never touched.
+- It runs in DIR, the current folder by default, and passes on only `PATH`, `HOME` and `LANG` from your environment;
+  the server's panes add `BOLTTY_SOCKET`, `BOLTTY_INSTANCE` and `TERM`.
+- Runs in one session wait their turn, in the order they came. Runs in different sessions do not wait for each other.
+- `-t SECONDS` (1 to 86400) stops waiting after that long: it prints `[still running after S s; boltty-cli run --result
+  SESSION]` and exits 124, and the command goes on. `--no-wait` queues the run and exits 0 at once. `--result SESSION`
+  waits for the session's latest run and prints its output and status as if `run` had waited.
+- At most 8 MiB of output is printed. Past that, the last line is `[output cut at 8 MiB; the whole of it is in
+  FILE]`, the run's log, when the server logs (see [Logs](sessions.md#logs)).
+- A line end the pane's terminal wrote as CR LF comes out as the LF the program wrote.
+
+Exit status: the command's own; 124 on `-t`; 1 when the session does not exist (`no session named SESSION`), has no
+run (`no run in session SESSION`) or the run could not start; 2 for bad use, a script over 1 MiB, or a session that
+is not a runner. `run` needs the session server's owner: from inside a pane it exits 1 with `permission_denied`.
 
 ### Which server
 

@@ -197,6 +197,10 @@ theme's sixteen takes the list out.
 | `restore_when` | string | `connect` | Start programs and agents | `connect` (When you first connect) or `start` (As the server starts). Typed into the new shells. Settings > Sessions, After a restart. With Restore layout off, the row cannot change |
 | `window_tabs` | string | `own` | Windows show | `own` (Own tabs) or `all` (Every tab). Settings > Sessions, Windows. Another value is a config error: `window_tabs must be "own" or "all"` |
 | `instances` | list | empty | Settings > Servers, one card per instance | The session server instances other than `main`, at most 15, each an `<instance>` with its name, profile and the few settings it sets apart; see [Server instances](#server-instances). Reset page to defaults on Settings > Servers keeps the list |
+| `log` | string | `off` | Logs (Settings > Servers, per server) | `off` (Off), `commands` (Commands: each command's line and exit status) or `commands_and_output` (Commands and output: their output too, and `raw/`). `main`'s own; an instance sets its own in its `<instance>`, and without one a Light instance logs commands and output and a Full one nothing. See [Logs](sessions.md#logs). Another value is a config error: `log must be "off", "commands" or "commands_and_output" (each command with its output)` |
+| `log_folder` | path | `$XDG_STATE_HOME/boltty/logs` | Log folder | An absolute folder; each instance logs in its own folder under it. Another value is a config error: `log_folder must be an absolute path, such as /home/you/boltty-logs` |
+| `log_file_mib` | integer | `64` | Log file size | 1 to 4096 MiB. A log file that reaches it moves aside as `.1`, `.2` and so on; nothing is deleted |
+| `log_keep_days` | integer | `0` | Keep logs for | 0 to 36500 days. `0` keeps every log. Otherwise session folders older than that are removed when the server starts |
 | `reopen_windows` | boolean | `true` | Reopen windows at start | Starting Boltty with no window open reopens every window that closed together at the end of the last session; off, only the last one. Settings > Sessions, Windows |
 
 ### Server instances

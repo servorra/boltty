@@ -109,6 +109,15 @@ pub struct Config {
     pub history_days: u32,
     /// Stored output per command, in KiB.
     pub history_output_kib: u32,
+    /// What the session server logs to files (`log`): off, commands, or commands and their output.
+    pub log: boltty_core::logs::Mode,
+    /// Where the logs go (`log_folder`); each server instance logs in its own folder under it. None: the state folder's
+    /// `logs`.
+    pub log_folder: Option<PathBuf>,
+    /// How large a log file grows before the next one starts, in MiB.
+    pub log_file_mib: u32,
+    /// After how many days a session's log folder is removed, as the server starts; 0 keeps every one.
+    pub log_keep_days: u32,
     /// Terminal cell width and height multipliers (VTE's cell-width/height-scale), 1.0–2.0.
     pub cell_width_scale: f32,
     pub cell_height_scale: f32,
@@ -480,6 +489,26 @@ impl Config {
     pub fn history_settings(&self) -> boltty_core::history::Settings {
         boltty_core::history::Settings { enabled: self.history, days: self.history_days, output_kib: self.history_output_kib }
     }
+
+    /// How the server instance `instance` logs: in `<log_folder>/<instance>/`, by default under the state folder. A
+    /// named instance whose entry sets no `log` takes its profile's default: everything on Light, nothing on Full
+    /// (the top-level `log` is `main`'s own).
+    pub fn log_settings(&self, instance: &str) -> boltty_core::logs::Settings {
+        let folder = self.log_folder.clone().or_else(|| crate::platform::state_folder().map(|state| state.join("logs")));
+        let mode = match self.instance(instance) {
+            Some(entry) if !entry.settings.contains_key("log") => match entry.profile {
+                crate::instances::Profile::Light => boltty_core::logs::Mode::CommandsAndOutput,
+                crate::instances::Profile::Full => boltty_core::logs::Mode::Off,
+            },
+            _ => self.log,
+        };
+        boltty_core::logs::Settings {
+            mode,
+            root: folder.map(|folder| folder.join(instance)),
+            file_mib: self.log_file_mib,
+            keep_days: self.log_keep_days,
+        }
+    }
 }
 
 impl Default for Config {
@@ -539,6 +568,10 @@ impl Default for Config {
             history: true,
             history_days: 90,
             history_output_kib: 256,
+            log: boltty_core::logs::Mode::Off,
+            log_folder: None,
+            log_file_mib: 64,
+            log_keep_days: 0,
             cell_width_scale: 1.0,
             cell_height_scale: 1.0,
             terminal_colors: TerminalColors::default(),
@@ -1149,6 +1182,26 @@ impl Config {
                     config.history_output_kib = value.as_u64().filter(|n| (1..=65536).contains(n))
                         .ok_or("history_output_kib must be an integer between 1 and 65536")? as u32;
                 }
+                "log" => {
+                    config.log = value.as_str().and_then(boltty_core::logs::Mode::from_name).ok_or(
+                        "log must be \"off\", \"commands\" or \"commands_and_output\" (each command with its output)",
+                    )?;
+                }
+                "log_folder" => {
+                    let folder = PathBuf::from(value.as_str().ok_or("log_folder must be a folder's path")?);
+                    if !folder.is_absolute() {
+                        return Err("log_folder must be an absolute path, such as /home/you/boltty-logs".into());
+                    }
+                    config.log_folder = Some(folder);
+                }
+                "log_file_mib" => {
+                    config.log_file_mib = value.as_u64().filter(|n| (1..=4096).contains(n))
+                        .ok_or("log_file_mib must be an integer between 1 and 4096")? as u32;
+                }
+                "log_keep_days" => {
+                    config.log_keep_days = value.as_u64().filter(|n| *n <= 36_500)
+                        .ok_or("log_keep_days must be an integer between 0 (keep every log) and 36500")? as u32;
+                }
                 "agents" => {
                     let list = value.as_array().ok_or("agents must be a list of {\"name\", \"command\", \"acp_command\", \"resume_command\"} objects")?;
                     if list.len() > 32 { return Err("agents holds at most 32 tools".into()); }
@@ -1509,6 +1562,10 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("extended_keys", Bool(true), Free),
         // Sessions
         setting("keep_shells_on_upgrade", Bool(true), Free),
+        setting("log", Text("off"), Choices(&["off", "commands", "commands_and_output"])),
+        setting("log_folder", Unset, Free),
+        setting("log_file_mib", Whole(64), Range::Whole(1, 4096)),
+        setting("log_keep_days", Whole(0), Range::Whole(0, 36_500)),
         setting("session_list", Text("named"), Choices(&["named", "all"])),
         setting("session_names", Text("title"), Choices(&["title", "plain", "title_and_handle"])),
         setting("shared_pane_size", Text("latest"), Choices(&["latest", "smallest", "largest"])),
