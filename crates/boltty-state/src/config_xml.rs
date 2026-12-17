@@ -7,9 +7,9 @@ use serde_json::{Map, Number, Value};
 use std::{fs, io::Write, path::Path};
 
 /// Settings whose element text is true or false.
-const BOOL: [&str; 22] =["ai_auto_compact", "window_copy_mode", "extended_keys", "change_counts", "session_menu_entries", "attach_forward_clipboard", "first_start_logo", "post_ai", "ai_features_asked", "compose_spell_check", "compose_send_enter",
+const BOOL: [&str; 23] =["ai_auto_compact", "window_copy_mode", "extended_keys", "change_counts", "session_menu_entries", "attach_forward_clipboard", "first_start_logo", "post_ai", "ai_features_asked", "compose_spell_check", "compose_send_enter",
     "osc52_write", "osc52_read", "restore_layout", "animations", "smooth_scrolling", "rails", "history", "ai_send_shell_folder", "font_ligatures",
-    "ask_before_closing", "keep_shells_on_upgrade"];
+    "ask_before_closing", "keep_shells_on_upgrade", "reopen_windows"];
 /// Settings written as whole numbers.
 const INT: [&str; 28] = ["columns", "rows", "max_terminals", "scrollback_lines", "restore_scrollback_lines", "restore_save_seconds", "notify_after_seconds", "history_days", "history_output_kib",
     "cursor_blink_time_ms", "cursor_blink_timeout_s", "new_window_panes", "ai_context_lines", "ai_block_lines",
@@ -138,6 +138,7 @@ fn element_value(key: &str, node: roxmltree::Node) -> Result<Value, String> {
             Ok(Value::Object(object))
         }).collect::<Result<_, String>>()?),
         "language_servers" => language_servers(node)?,
+        "instances" => instances(node)?,
         // One element per provider, holding <prompt> and <mode>; Config names a wrong provider or field.
         "ai_provider_prompts" => Value::Object(elements(node)?.into_iter().map(|provider| {
             let fields = elements(provider)?.into_iter().map(|field| Ok((field.tag_name().name().to_owned(), Value::String(text_of(field)?))))
@@ -146,6 +147,38 @@ fn element_value(key: &str, node: roxmltree::Node) -> Result<Value, String> {
         }).collect::<Result<_, String>>()?),
         _ => scalar(key, &text_of(node)?),
     })
+}
+
+/// `<instances>`: one `<instance name="NAME" profile="PROFILE">` per server instance, holding its own settings as
+/// elements and `<driven_from>` as a list of `<instance>` names (crate::instances).
+fn instances(node: roxmltree::Node) -> Result<Value, String> {
+    let mut list = Vec::new();
+    for instance in elements(node)? {
+        if instance.tag_name().name() != "instance" {
+            return Err(format!("<instances> holds <instance> elements, not <{}>", instance.tag_name().name()));
+        }
+        let mut object = Map::new();
+        for attribute in instance.attributes() {
+            match attribute.name() {
+                "name" | "profile" => { object.insert(attribute.name().to_owned(), Value::String(attribute.value().to_owned())); }
+                other => return Err(format!("<instance> takes the attributes name and profile, not {other}")),
+            }
+        }
+        for field in elements(instance)? {
+            let key = field.tag_name().name();
+            let value = if key == "driven_from" {
+                Value::Array(elements(field)?.into_iter().map(|n| {
+                    if n.tag_name().name() != "instance" {
+                        return Err(format!("<driven_from> holds <instance> elements, not <{}>", n.tag_name().name()));
+                    }
+                    text_of(n).map(Value::String)
+                }).collect::<Result<_, _>>()?)
+            } else { scalar(key, &text_of(field)?) };
+            object.insert(key.to_owned(), value);
+        }
+        list.push(Value::Object(object));
+    }
+    Ok(Value::Array(list))
 }
 
 /// `<language_servers>`: one element per language holding `<command>` of `<arg>`s, `<root_markers>` of `<marker>`s,
@@ -347,6 +380,30 @@ pub fn write(doc: &Value) -> String {
                     out.push_str(&format!("</{provider}>\n"));
                 }
                 out.push_str("  </ai_provider_prompts>\n");
+            }
+            ("instances", Value::Array(list)) => {
+                if list.is_empty() { continue; }
+                out.push_str("  <instances>\n");
+                for entry in list {
+                    let object = entry.as_object().unwrap_or(&empty);
+                    let attribute = |name: &str| object.get(name).and_then(Value::as_str).map(|v| format!(" {name}=\"{}\"", escape(v).replace('"', "&quot;"))).unwrap_or_default();
+                    out.push_str(&format!("    <instance{}{}>", attribute("name"), attribute("profile")));
+                    let fields: Vec<(&String, &Value)> = object.iter().filter(|(f, _)| !matches!(f.as_str(), "name" | "profile") && valid_name(f)).collect();
+                    if fields.is_empty() { out.push_str("</instance>\n"); continue; }
+                    out.push('\n');
+                    for (field, value) in fields {
+                        match value {
+                            Value::Array(names) => {
+                                out.push_str(&format!("      <{field}>"));
+                                for name in names { out.push_str(&format!("<instance>{}</instance>", scalar_text("instance", name))); }
+                                out.push_str(&format!("</{field}>\n"));
+                            }
+                            other => out.push_str(&format!("      <{field}>{}</{field}>\n", scalar_text(field, other))),
+                        }
+                    }
+                    out.push_str("    </instance>\n");
+                }
+                out.push_str("  </instances>\n");
             }
             ("language_servers", Value::Object(languages)) => {
                 out.push_str("  <language_servers>\n");

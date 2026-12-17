@@ -109,7 +109,10 @@ fn wait_for_unit_server(socket: &Path, owner: bool) -> io::Result<(Client, bool)
                 if Instant::now() >= deadline {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        format!("{} did not open the session socket", crate::lifecycle::configured_unit()),
+                        format!(
+                            "{} did not open the session socket",
+                            crate::lifecycle::unit_for(socket).unwrap_or_else(crate::lifecycle::configured_unit)
+                        ),
                     ));
                 }
                 thread::sleep(Duration::from_millis(20));

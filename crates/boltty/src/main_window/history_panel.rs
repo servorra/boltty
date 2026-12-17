@@ -600,6 +600,7 @@ fn read_list(client: &boltty_api::Client, tabs: &[String], twice: bool) -> Read 
                 started_at: run["started_at"].as_i64().unwrap_or(0),
                 exit_code: run["exit_code"].as_i64().and_then(|code| i32::try_from(code).ok()),
                 masked: run["masked"].as_bool().unwrap_or(true),
+                instance: run["instance"].as_str().unwrap_or("main").to_owned(),
             })
         })
         .collect();

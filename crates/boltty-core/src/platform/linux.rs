@@ -2394,6 +2394,17 @@ fn socket_problem(path: &Path) -> Option<io::Error> {
 
 /// Whether process `pid` still runs: it exists and has not ended (a process that ended and waits to be reaped
 /// counts as ended, since it holds no lock or socket any more).
+/// How many whole seconds process `pid` has run, from its start time in /proc; None when it is gone or unreadable.
+pub fn process_seconds(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, tail) = stat.rsplit_once(')')?;
+    let start = tail.split_whitespace().nth(19)?.parse::<f64>().ok()?;
+    let uptime = fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse::<f64>().ok()?;
+    // SAFETY: sysconf reads a constant of the running system and touches no memory of this process.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    (ticks > 0).then(|| (uptime - start / ticks as f64).max(0.0) as u64)
+}
+
 pub fn process_running(pid: u32) -> bool {
     let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
         return false;

@@ -82,6 +82,23 @@ pub fn control_folder() -> Result<PathBuf, String> {
 /// The `ssh` command that reaches `host`'s session server. A `quiet` one never asks anything (BatchMode): a window's
 /// retries after a lost link use it, since nobody is there to answer.
 pub fn ssh_command(host: &str, control: &std::path::Path, quiet: bool) -> Command {
+    ssh_command_for(host, control, quiet, None)
+}
+
+/// What `ssh` runs on the far side for `instance`: [`REMOTE_COMMAND`], with `--instance NAME` for an instance other
+/// than the far side's default. The name was checked (letters, digits and '-'), so it adds nothing a shell reads
+/// specially. The planted fault `remote-instance-ignored` leaves it out.
+pub fn remote_command(instance: Option<&str>) -> String {
+    match instance.filter(|_| !crate::faults::Faults::from_environment().is("remote-instance-ignored")) {
+        Some(name) if crate::instance::valid_name(name) => {
+            format!("sh -c 'PATH=\"$HOME/.local/bin:$PATH\" exec boltty-server --stdio --lanes --instance {name}'")
+        }
+        _ => REMOTE_COMMAND.to_owned(),
+    }
+}
+
+/// As [`ssh_command`], reaching instance `instance` of `host`'s servers (None: the far side's `main`).
+pub fn ssh_command_for(host: &str, control: &std::path::Path, quiet: bool, instance: Option<&str>) -> Command {
     let mut command = Command::new("ssh");
     command.arg("-T");
     if quiet {
@@ -93,7 +110,7 @@ pub fn ssh_command(host: &str, control: &std::path::Path, quiet: bool) -> Comman
         .arg(format!("ControlPath={}/%C", control.display()))
         .args(["-o", "ControlPersist=60", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--"])
         .arg(host)
-        .arg(REMOTE_COMMAND)
+        .arg(remote_command(instance))
         .stdin(Stdio::piped())
         // Kept, so a failure can show what ssh said; ssh asks its questions on the terminal or through askpass.
         .stderr(Stdio::piped());
@@ -188,6 +205,15 @@ pub fn needs_answer(start: &StartFailure) -> bool {
     said.contains("permission denied") || said.contains("host key verification failed") || said.contains("passphrase")
 }
 
+/// The instance on the far side this process connects to (`--instance NAME` with `connect` or `--connect`); unset,
+/// the far side's `main`.
+static REMOTE_INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Sets the far side's instance for every connection this process makes, before the first. The first call wins.
+pub fn set_remote_instance(name: &str) {
+    let _ = REMOTE_INSTANCE.set(name.to_owned());
+}
+
 fn connect_command(
     host: &str,
     env: &[(String, String)],
@@ -195,7 +221,7 @@ fn connect_command(
     spawned: impl FnOnce(u32),
 ) -> Result<(Arc<Lanes>, Client), ConnectError> {
     let control = control_folder().map_err(ConnectError::Setup)?;
-    let mut command = ssh_command(host, &control, quiet);
+    let mut command = ssh_command_for(host, &control, quiet, REMOTE_INSTANCE.get().map(String::as_str));
     if quiet {
         // Nothing may ask: the askpass program would open a dialog the retries promise not to show.
         for name in ["SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", crate::askpass::ENV] {

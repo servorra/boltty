@@ -12,6 +12,17 @@
   without pressing Enter. Sync folder follows the program when asked; logging is off by default, a switch per pane,
   masked; after the program exits the drawer stays folded until dismissed. No agent can reach the side shell
   through Boltty's socket (docs/agent-pane.md, "Commands behind an agent").
+- Named session server instances. Besides `main`, up to 15 more servers can run side by side, each with its own
+  socket (`instance-NAME.sock` beside `main`'s), sessions, restore folder and AI conversations, listed under
+  `<instances>` in the config with a few server settings of their own. `boltty-cli instance list|new|remove|profile|
+  enable|disable` manages them, and every command, `boltty-server` and `connect HOST` take `--instance NAME`. Nothing
+  about `main` moves.
+- `boltty-cli server start` starts the session server when none runs.
+- The template unit `boltty-server@.service` runs instance NAME as `boltty-server@NAME.service`, and a reload of
+  either unit moves the server to the installed build and keeps its shells.
+- Saved history records which instance ran each command; `boltty-cli history --instance NAME` shows only that
+  instance's.
+- The settings `window_tabs` and `reopen_windows`, for the windows that own their tabs.
 
 ### Security
 

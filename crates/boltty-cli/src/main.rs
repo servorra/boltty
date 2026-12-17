@@ -2,14 +2,18 @@
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-use boltty_cli::{agent_cli, attach, colours, history_cli, hook, logo, mcp, server_command, sessions, tui, update_command};
+use boltty_cli::{
+    agent_cli, attach, colours, history_cli, hook, instance_cli, logo, mcp, server_command, sessions, tui, update_command,
+};
 use boltty_client::faults::Faults;
 use boltty_state::config::{self, Config, StartupOverrides};
 
-const USAGE: &str = "usage: boltty-cli COMMAND
+const USAGE: &str = "usage: boltty-cli [--instance NAME] COMMAND
   server status [--socket PATH]: the session server's version, pid and pane count
+  server start [--socket PATH]: start the session server when none runs
   server stop [--socket PATH]: stop the session server and its shells
   server restart [--socket PATH]: stop it and start a new one
+  instance list|new|remove|profile|enable|disable: the session server instances (--instance NAME picks one for any command)
   connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first); without a display, its version, pid and pane count, or SESSION attached in this terminal
   update-server [--end-shells] [--socket PATH]: move the session server to the installed build, keeping its shells
   attach [NAME] [-d] [--socket PATH]: show a session in this terminal (no name: the picker)
@@ -39,7 +43,28 @@ fn main() -> ExitCode {
     if os_args.first().and_then(|arg| arg.to_str()) == Some("+logo") {
         return logo::run(&os_args[1..]);
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `--instance NAME` before or after the command word, for every command that talks to a server; the name is
+    // checked before anything is read or started.
+    match boltty_client::instance::take_instance_flag(&mut args) {
+        Ok(Some(name)) => {
+            if let Err(error) = boltty_client::instance::check_name(&name) {
+                eprintln!("boltty-cli: {}", error.message());
+                return ExitCode::from(error.code());
+            }
+            let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+            if args[..end].iter().any(|arg| arg == "--socket") {
+                eprintln!("boltty-cli: {}", boltty_client::instance::BOTH_FLAGS);
+                return ExitCode::from(2);
+            }
+            boltty_cli::set_instance(Some(name));
+        }
+        Ok(None) => boltty_cli::set_instance(None),
+        Err(error) => {
+            eprintln!("boltty-cli: {}", error.message());
+            return ExitCode::from(error.code());
+        }
+    }
     // The editor's file reading takes its planted fault from boltty-edit's own variable.
     #[cfg(feature = "control-faults")]
     if std::env::var("BOLTTY_CONTROL_FAULT").as_deref() == Ok("binary-opened") {
@@ -67,10 +92,17 @@ fn main() -> ExitCode {
     match first.as_str() {
         "agent" => status(agent_cli::main(rest)),
         "attach" => attach::run(rest),
-        "connect" => boltty_cli::connect::run(rest),
+        "connect" => {
+            // The instance named is the far side's; it was checked above, before ssh runs.
+            if let Some(name) = boltty_cli::instance() {
+                boltty_client::remote::set_remote_instance(name);
+            }
+            boltty_cli::connect::run(rest)
+        }
         "edit" => tui::run(rest).map_or_else(|message| failed(&message), |()| ExitCode::SUCCESS),
         "history" => status(history_cli::main(rest)),
         "hook" => hook::run(rest),
+        "instance" => instance_cli::run(rest),
         "import-colors" => status(colours::import_colors(rest)),
         "server" => server_command::run(rest),
         "update-server" => update_command::run(rest),
@@ -175,9 +207,9 @@ fn options(args: &[String]) -> ExitCode {
         eprintln!("{}", boltty_core::POST_AI_REASON);
         return ExitCode::from(2);
     }
-    let socket = match socket.map_or_else(boltty_core::platform::default_socket, Ok) {
+    let socket = match boltty_cli::server_socket(socket) {
         Ok(socket) => socket,
-        Err(error) => return failed(&error.to_string()),
+        Err(message) => return failed(&message),
     };
     match mcp::serve(&socket) {
         Ok(()) => ExitCode::SUCCESS,

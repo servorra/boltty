@@ -151,6 +151,15 @@ pub struct Config {
     pub language_servers: std::collections::BTreeMap<String, LanguageServer>,
     /// How many panes a new window opens with when no saved layout is restored: 1, or 2 (one above the other).
     pub new_window_panes: u8,
+    /// The session server instances other than `main` (crate::instances).
+    pub instances: Vec<crate::instances::InstanceEntry>,
+    /// Which tabs a window shows: its own, or every tab of its server.
+    pub window_tabs: WindowTabs,
+    /// Starting Boltty with no window open reopens every window that closed together at the end of the last session,
+    /// not only the last one.
+    pub reopen_windows: bool,
+    /// The top-level settings as the file holds them, without `instances`: what an instance's settings start from.
+    pub(crate) document: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Terminal colours set apart from the window theme; each unset one follows the theme.
@@ -187,6 +196,10 @@ pub enum TabStyle { #[default] Horizontal, Vertical }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TabGroups { #[default] Project, Flat }
 /// The message for a `tab_groups` value other than the two it takes.
+/// Which tabs a window shows (`window_tabs`): the ones it owns, or every tab of its server, as before 2.5.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WindowTabs { #[default] Own, All }
+pub const WINDOW_TABS_ERROR: &str = "window_tabs must be \"own\" or \"all\"";
 pub const TAB_GROUPS_ERROR: &str = "tab_groups must be \"project\" or \"none\"";
 /// How hierarchy lines are drawn, in the side tabs (`side_tab_lines`) and in the tools panel's Files tree
 /// (`files_tree_lines`). Cards lists the current project's tabs as cards with no lines, so the Files tree has none.
@@ -537,6 +550,10 @@ impl Default for Config {
             editor: EditorSettings::default(),
             lsp: LspSettings::default(),
             language_servers: crate::editor_config::default_servers(),
+            instances: Vec::new(),
+            window_tabs: WindowTabs::Own,
+            reopen_windows: true,
+            document: serde_json::Map::new(),
         }
     }
 }
@@ -933,6 +950,17 @@ impl Config {
                 "restore_layout" => {
                     config.restore_layout = value.as_bool().ok_or("restore_layout must be a boolean")?;
                 }
+                "instances" => config.instances = crate::instances::parse(value)?,
+                "window_tabs" => {
+                    config.window_tabs = match value.as_str() {
+                        Some("own") => WindowTabs::Own,
+                        Some("all") => WindowTabs::All,
+                        _ => return Err(WINDOW_TABS_ERROR.into()),
+                    };
+                }
+                "reopen_windows" => {
+                    config.reopen_windows = value.as_bool().ok_or("reopen_windows must be a boolean")?;
+                }
                 "keep_shells_on_upgrade" => {
                     config.keep_shells_on_upgrade =
                         value.as_bool().ok_or("keep_shells_on_upgrade must be a boolean")?;
@@ -1308,6 +1336,7 @@ impl Config {
         if config.columns * config.rows > 250_000 {
             return Err("terminal dimensions exceed 250000 cells".into());
         }
+        config.document = object.iter().filter(|(key, _)| *key != "instances").map(|(k, v)| (k.clone(), v.clone())).collect();
         Ok((config, ignored))
     }
 }
@@ -1485,6 +1514,9 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("restore_save_seconds", Whole(30), Range::Whole(5, 600)),
         setting("restore_programs", List(&[]), Free),
         setting("restore_when", Text("connect"), Choices(&["connect", "start"])),
+        // Sessions, Windows
+        setting("window_tabs", Text("own"), Choices(&["own", "all"])),
+        setting("reopen_windows", Bool(true), Free),
         // Editor
         setting("compose_spell_check", Bool(true), Free),
         setting("compose_dictionary", Text("en_US"), Free),

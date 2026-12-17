@@ -3,12 +3,13 @@
 boltty-server \- Boltty's session server
 .SH SYNOPSIS
 .B boltty-server
-.RB [ --socket " PATH" ]
+.RB [ --socket " PATH" " | " --instance " NAME" ]
 .RB [ --config " PATH" ]
 .RB [ --post-ai ]
 .br
 .B boltty-server --stdio
-.RB [ --socket " PATH" ]
+.RB [ --lanes ]
+.RB [ --socket " PATH" " | " --instance " NAME" ]
 .br
 .B boltty-server
 .BR --version " | " --help
@@ -21,6 +22,18 @@ needs no display.
 .BI --socket " PATH"
 Listen at PATH. Its parent directory must be private and owned by the current
 user.
+.TP
+.BI --instance " NAME"
+Serve instance NAME, listed in the configuration, at
+.I instance-NAME.sock
+beside the default socket, with its own settings.
+.B main
+is the default socket. Without
+.B --socket
+or
+.B --instance
+the server serves
+.BR main .
 .TP
 .BI --config " PATH"
 Read configuration from PATH.
@@ -53,6 +66,16 @@ program detached from its pane (started with
 keeps running. The unit's panes get the user manager's environment, so
 DISPLAY, WAYLAND_DISPLAY, SSH_AUTH_SOCK and PATH reach them only as far as the
 login session imports them into the manager.
+.PP
+Instance NAME runs as
+.BR boltty-server@NAME.service ,
+from the template unit
+.BR boltty-server@.service ;
+.B main
+runs only as
+.BR boltty-server.service .
+.B systemctl --user reload
+of either unit moves the server to the installed build and keeps its shells.
 .SH ENVIRONMENT
 .TP
 .B BOLTTY_UNIT

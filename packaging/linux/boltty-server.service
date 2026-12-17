@@ -4,6 +4,8 @@ Documentation=man:boltty-server(1)
 
 [Service]
 ExecStart=/usr/bin/boltty-server
+# A reload moves the server to the installed build and keeps its shells; a restart would end them.
+ExecReload=/usr/bin/boltty-cli update-server
 Restart=on-failure
 # Stopping the unit ends the server alone: its panes end with it, and programs detached from their pane live on.
 KillMode=process

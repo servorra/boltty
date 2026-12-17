@@ -55,6 +55,9 @@ pub fn serve(
     // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other thread
     // reads the environment while it changes.
     unsafe { std::env::set_var("BOLTTY_SOCKET", socket) };
+    // And their instance's name, for scripts and prompts to read; no Boltty program takes it as an input.
+    // SAFETY: as above, no other thread runs yet.
+    unsafe { std::env::set_var("BOLTTY_INSTANCE", boltty_core::instance::name()) };
     if let Some(fd) = take_over {
         // Read before any thread starts: the state and every kept fd are this process's own from the exec on.
         let taken = boltty_core::handover::update::take_over(fd)
@@ -82,7 +85,10 @@ fn run_server_with(
     // Before anything is created or bound: a /proc of another pid namespace makes every owner check read the wrong
     // processes, so such a server does not start.
     platform::check_proc_namespace()?;
-    let mut config = config::Config::load(config_path)?;
+    // An instance runs with the top-level settings and its own entry's put over them; `main` with the top-level ones.
+    let instance = boltty_core::instance::name();
+    let own = move |config: &config::Config| config.for_instance(instance).unwrap_or_else(|| config.clone());
+    let mut config = own(&config::Config::load(config_path)?);
     flags.apply(&mut config);
     let settings_path = config_path.map(Path::to_owned).or_else(boltty_state::platform::settings_path);
     let mut settings = settings_path.map(settings::Settings::open).transpose()?;
@@ -131,14 +137,14 @@ fn run_server_with(
     // The secrets the keyring holds for AI help (the ChatGPT sign-in's tokens) go to the masker before any pane runs.
     engine.0.learn_stored_secrets();
     let keep_shells = |config: &config::Config| boltty_core::handover::update::set_keep_shells(config.keep_shells_on_upgrade);
-    keep_shells(settings.as_ref().map_or(&config, |s| s.config()));
+    keep_shells(&settings.as_ref().map_or_else(|| config.clone(), |s| own(s.config())));
     let editor = move |config: &config::Config| flags.editor_mode(config);
-    boltty_core::shell::set_editor(settings.as_ref().map_or_else(|| editor(&config), |s| editor(s.config())));
-    let history_settings = settings.as_ref().map_or_else(|| config.history_settings(), |s| s.config().history_settings());
+    boltty_core::shell::set_editor(settings.as_ref().map_or_else(|| editor(&config), |s| editor(&own(s.config()))));
+    let history_settings = settings.as_ref().map_or_else(|| config.history_settings(), |s| own(s.config()).history_settings());
     let notices = engine.0.clone();
     engine.0.set_history(boltty_core::history::History::start(platform::history_path(), history_settings,
         Box::new(move |message| notices.notice(&message))));
-    let current = |settings: &Option<settings::Settings>| settings.as_ref().map_or(&config, |s| s.config()).clone();
+    let current = |settings: &Option<settings::Settings>| settings.as_ref().map_or_else(|| config.clone(), |s| own(s.config()));
     engine.0.configure_sessions(current(&settings).sessions);
     // The server keeps what a restart can bring back, and brings it back when it starts with nothing open
     // (boltty-state's `restore`): also with no window, for a server started by its unit or reached over ssh.
@@ -164,14 +170,15 @@ fn run_server_with(
             if let Some(settings) = &mut settings {
                 match settings.reload() {
                     Ok(true) => {
+                        let config = own(settings.config());
                         if let Some(keeper) = &monitor_keeper {
-                            keeper.configure(restore::Settings::of(settings.config()));
+                            keeper.configure(restore::Settings::of(&config));
                         }
-                        monitor_engine.configure_sessions(settings.config().sessions);
-                        monitor_engine.set_post_ai(settings.config().post_ai);
-                        boltty_core::handover::update::set_keep_shells(settings.config().keep_shells_on_upgrade);
-                        boltty_core::shell::set_editor(editor(settings.config()));
-                        if let Some(history) = monitor_engine.history() { history.configure(settings.config().history_settings()); }
+                        monitor_engine.configure_sessions(config.sessions);
+                        monitor_engine.set_post_ai(config.post_ai);
+                        boltty_core::handover::update::set_keep_shells(config.keep_shells_on_upgrade);
+                        boltty_core::shell::set_editor(editor(&config));
+                        if let Some(history) = monitor_engine.history() { history.configure(config.history_settings()); }
                     }
                     Err(error) => eprintln!("boltty: {error}"),
                     _ => (),

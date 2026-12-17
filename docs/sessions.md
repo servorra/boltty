@@ -32,6 +32,22 @@ program stays in, and any other server runs below a small `boltty-server --reape
 until the last one ends. Both stop accidents and leftovers, not a same-user program that means harm: one can remove
 the mark from its own cgroup.
 
+### More than one server
+
+`main` is the server you get by default. You can run others beside it, each with its own socket, sessions and a few
+settings of its own, for example one for scripts and agents:
+
+```sh
+boltty-cli instance new agents              # listed in the config; not started yet
+boltty-cli --instance agents new -d -s job  # starts it and makes a session there
+boltty-cli instance list                    # main first, then the others
+```
+
+Every command takes `--instance NAME`, before or after its own word, and a program in a pane talks to its own server
+without it. See [Command line](cli.md#which-server) and [Config](config.md#server-instances). A program in one
+server's panes is never the owner of another server: from inside a pane of `main`, `boltty-cli --instance agents server
+stop` is refused.
+
 ### Start it with your login
 
 The `boltty-server` package installs a systemd user unit, switched off. To have the server start when you log in:

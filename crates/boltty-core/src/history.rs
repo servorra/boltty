@@ -17,7 +17,7 @@ use std::{
 };
 
 /// `PRAGMA user_version` written by this build. A larger value means a newer Boltty.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 /// A run of this many '*' in a command saved before the `masked` column existed (schema 1) marks it as masked: the
 /// masker replaces every byte of a secret with '*'. Used only when migrating such a file and when reading one that
 /// has not been migrated yet; newer rows carry the flag the server set when the masker changed the text.
@@ -25,8 +25,8 @@ const OLD_MASK_RUN: &str = "********";
 const DAY_MS: i64 = 86_400_000;
 const RETENTION_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// JSON keys of one row, in order (also the CSV header).
-pub const ROW_KEYS: [&str; 11] = ["id", "session_id", "started_at", "cwd", "actor", "command", "exit_code",
-    "duration_ms", "complete", "output", "output_truncated"];
+pub const ROW_KEYS: [&str; 12] = ["id", "session_id", "started_at", "cwd", "actor", "command", "exit_code",
+    "duration_ms", "complete", "output", "output_truncated", "instance"];
 
 const SCHEMA: &str = "
 CREATE TABLE sessions (
@@ -50,7 +50,9 @@ CREATE TABLE commands (
   duration_ms INTEGER,
   complete INTEGER NOT NULL,
   output TEXT NOT NULL,
-  output_truncated INTEGER NOT NULL
+  output_truncated INTEGER NOT NULL,
+  -- The session server instance that ran it; one file holds every instance's commands.
+  instance TEXT NOT NULL DEFAULT 'main'
 );
 CREATE TABLE agent_events (
   id INTEGER PRIMARY KEY,
@@ -298,9 +300,10 @@ impl Writer {
                 match message {
                     Message::Command(r) => {
                         tx.prepare_cached("INSERT INTO commands (session_id, tab_id, started_at, cwd, actor, command, masked, exit_code,
-                            duration_ms, complete, output, output_truncated) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?
+                            duration_ms, complete, output, output_truncated, instance) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")?
                             .execute(params![session, r.tab_id, r.started_at, r.cwd, r.actor, r.command, r.masked, r.exit_code,
-                                r.duration_ms.map(|d| d.min(i64::MAX as u64) as i64), r.complete, r.output, r.output_truncated])?;
+                                r.duration_ms.map(|d| d.min(i64::MAX as u64) as i64), r.complete, r.output, r.output_truncated,
+                                saved_instance()])?;
                         let id = tx.last_insert_rowid();
                         tx.prepare_cached("UPDATE agent_events SET command_id = ?1
                             WHERE session_id = ?2 AND tab_id = ?3 AND command_id IS NULL")?
@@ -429,7 +432,38 @@ fn migrate(connection: &Connection, from: i64) -> rusqlite::Result<()> {
         connection.execute_batch("ALTER TABLE commands ADD COLUMN masked INTEGER NOT NULL DEFAULT 0;")?;
         connection.execute("UPDATE commands SET masked = 1 WHERE instr(command, ?1) > 0", [OLD_MASK_RUN])?;
     }
+    // Every row saved before instances ran on the one server there was. The column is added only when the file lacks
+    // it, so a file that already has it under an older version number (one a newer build wrote and an older one
+    // rolled back) still opens.
+    if from < 3 && !has_column(connection, "commands", "instance")? {
+        connection.execute_batch("ALTER TABLE commands ADD COLUMN instance TEXT NOT NULL DEFAULT 'main';")?;
+    }
     Ok(())
+}
+
+/// Whether `table` has a column named `column`.
+fn has_column(connection: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = statement.query_map([], |row| row.get::<_, String>(1))?;
+    for name in names {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The instance name a command is saved with: this server's. The planted fault `history-instance-dropped` saves
+/// every command as main's.
+fn saved_instance() -> &'static str {
+    if crate::faults::planted("history-instance-dropped") { crate::instance::MAIN } else { crate::instance::name() }
+}
+
+/// The column list of a row (ROW_KEYS) for a file of schema `version`: a file the server has not migrated yet has no
+/// `instance` column, and its rows are main's.
+fn row_columns(version: i64) -> String {
+    ROW_KEYS.iter().map(|key| if *key == "instance" && version < 3 { "'main' AS instance".to_owned() } else { (*key).to_owned() })
+        .collect::<Vec<_>>().join(", ")
 }
 
 fn configure(connection: &Connection) -> rusqlite::Result<()> {
@@ -492,6 +526,8 @@ pub struct SavedRun {
     pub exit_code: Option<i32>,
     /// The masker changed the command: it held a secret, and the panel only counts it.
     pub masked: bool,
+    /// The session server instance that ran it (`main` for every run saved before instances).
+    pub instance: String,
 }
 
 /// Every saved run with a command, oldest first, read without writing and never on a drawing thread (the history
@@ -507,7 +543,8 @@ pub fn saved_runs(path: &Path, wait: Duration) -> Result<Vec<SavedRun>, String> 
     if version == 0 { return Ok(Vec::new()); }
     // A newer Boltty's file is read as this build reads its own (never written to); a read that fails says why.
     let masked = if version >= 2 { "masked".to_owned() } else { format!("instr(command, '{OLD_MASK_RUN}') > 0") };
-    let sql = format!("SELECT command, cwd, actor, started_at, exit_code, {masked} FROM commands
+    let instance = if version >= 3 { "instance" } else { "'main'" };
+    let sql = format!("SELECT command, cwd, actor, started_at, exit_code, {masked}, {instance} FROM commands
         WHERE command IS NOT NULL AND command != '' ORDER BY started_at, id");
     let mut statement = connection.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = statement.query_map([], |row| Ok(SavedRun {
@@ -517,6 +554,7 @@ pub fn saved_runs(path: &Path, wait: Duration) -> Result<Vec<SavedRun>, String> 
         started_at: row.get(3)?,
         exit_code: row.get::<_, Option<i64>>(4)?.and_then(|code| i32::try_from(code).ok()),
         masked: row.get::<_, i64>(5)? != 0,
+        instance: row.get(6)?,
     })).map_err(|e| e.to_string())?;
     rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
@@ -533,19 +571,31 @@ pub enum DeleteHow {
 /// Direct file access for `boltty history`; no server needed.
 pub struct Store {
     connection: Option<Connection>,
+    /// The file's schema, which decides how a row is read.
+    version: i64,
+    /// Only this instance's rows are listed, searched and exported (`boltty-cli history --instance`).
+    instance: Option<String>,
 }
 
 impl Store {
     /// A missing file reads as empty and is not created.
     pub fn open(path: &Path) -> Result<Self, String> {
-        if !path.exists() { return Ok(Self { connection: None }); }
+        if !path.exists() { return Ok(Self { connection: None, version: 0, instance: None }); }
         let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
             .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         connection.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(|e| format!("{} is not a readable history file: {e}", path.display()))?;
-        if version == 0 { return Ok(Self { connection: None }); }
-        Ok(Self { connection: Some(connection) })
+        if version == 0 { return Ok(Self { connection: None, version, instance: None }); }
+        Ok(Self { connection: Some(connection), version, instance: None })
+    }
+    /// The same store, listing, searching and exporting only instance `name`'s rows. The planted fault
+    /// `history-instance-dropped` leaves the rows unfiltered.
+    pub fn only_instance(mut self, name: &str) -> Self {
+        if !crate::faults::planted("history-instance-dropped") {
+            self.instance = Some(name.to_owned());
+        }
+        self
     }
     fn writable(&self) -> Result<Option<&Connection>, String> {
         let Some(connection) = &self.connection else { return Ok(None) };
@@ -568,16 +618,28 @@ impl Store {
     }
     pub fn show(&self, id: i64) -> Result<Option<Value>, String> {
         let Some(connection) = &self.connection else { return Ok(None) };
-        connection.query_row(&format!("SELECT {} FROM commands WHERE id = ?1", ROW_KEYS.join(", ")), [id], row_value)
+        connection.query_row(&format!("SELECT {} FROM commands WHERE id = ?1", row_columns(self.version)), [id], row_value)
             .optional().map_err(|e| e.to_string())
     }
     fn rows(&self, filter: &str, args: &[&dyn rusqlite::ToSql], limit: Option<u64>) -> Result<Vec<Value>, String> {
         let Some(connection) = &self.connection else { return Ok(Vec::new()) };
         let limit = limit.map_or(-1, |n| n.min(i64::MAX as u64) as i64);
+        // An instance filter: on a file not migrated yet every row is main's.
+        let mut args: Vec<&dyn rusqlite::ToSql> = args.to_vec();
+        let filter = match &self.instance {
+            None => filter.to_owned(),
+            Some(name) if self.version < 3 => {
+                if name == crate::instance::MAIN { filter.to_owned() } else { return Ok(Vec::new()) }
+            }
+            Some(name) => {
+                args.push(name);
+                if filter.is_empty() { "WHERE instance = ?".to_owned() } else { format!("{filter} AND instance = ?") }
+            }
+        };
         let sql = format!("SELECT * FROM (SELECT {} FROM commands {filter} ORDER BY started_at DESC, id DESC LIMIT {limit})
-            ORDER BY started_at, id", ROW_KEYS.join(", "));
+            ORDER BY started_at, id", row_columns(self.version));
         let mut statement = connection.prepare(&sql).map_err(|e| e.to_string())?;
-        let rows = statement.query_map(args, row_value).map_err(|e| e.to_string())?;
+        let rows = statement.query_map(args.as_slice(), row_value).map_err(|e| e.to_string())?;
         rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
     /// Returns how many of `ids` existed.
@@ -640,6 +702,7 @@ fn row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "complete": row.get::<_, i64>(8)? != 0,
         "output": row.get::<_, String>(9)?,
         "output_truncated": row.get::<_, i64>(10)? != 0,
+        "instance": row.get::<_, String>(11)?,
     }))
 }
 

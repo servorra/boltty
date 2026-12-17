@@ -39,7 +39,7 @@ Checks, expected results fixed before the build:
                               5/999, bogus profile, self driven_from, `<instance name="main">`,
                               17 entries) rejected with clear config errors.
   S9  hostile-socket-paths    R1 file, R2 link-file, R3 link-stale, R4 link-dangling, R5 fifo,
-                              R6 folder, R7 0777 dir, R8 other-user (unshare --map-auto),
+                              R6 folder, R7 0777 dir, R8 other-user (unshare, subordinate ids),
                               R9 linked dir, C2 live other listener, C3 held `.lock` at
                               `instance-atk.sock`: refused non-zero, stderr names path and fix,
                               planted object untouched.
@@ -100,6 +100,7 @@ import base64
 import contextlib
 import fcntl
 import os
+import pwd
 import shutil
 import socket
 import stat
@@ -566,8 +567,20 @@ def check_s8(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
                 raise Fail(f"S8 malformed XML ({label}) silently accepted: stdout={res.stdout!r}")
 
 
+def _subordinate_start(path: str) -> int:
+    """The first id of the current user's range in /etc/subuid or /etc/subgid."""
+    user = pwd.getpwuid(os.getuid()).pw_name
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        fields = line.split(":")
+        if len(fields) == 3 and fields[0] in (user, str(os.getuid())):
+            return int(fields[1])
+    raise Fail(f"S9 R8 needs a range for {user} in {path}")
+
+
 def _plant_other_user_stale_socket(sock_path: Path) -> None:
-    """Creates a stale Unix socket owned by a different mapped UID via `unshare --map-auto`."""
+    """Creates a stale Unix socket owned by another user: in a user namespace where root is the caller and inner
+    user and group 1 are the first ids of the caller's subordinate ranges, the socket is bound and given to 1:1.
+    (`--map-auto` alone leaves the caller's own uid unmapped, so the chown is refused.)"""
     py_cmd = (
         "import os, socket, sys; "
         "p = sys.argv[1]; "
@@ -575,7 +588,12 @@ def _plant_other_user_stale_socket(sock_path: Path) -> None:
         "os.chown(p, 1, 1)"
     )
     proc = subprocess.run(
-        ["unshare", "--user", "--map-auto", sys.executable, "-c", py_cmd, str(sock_path)],
+        [
+            "unshare", "--user", "--map-root-user",
+            f"--map-users={_subordinate_start('/etc/subuid')},1,1",
+            f"--map-groups={_subordinate_start('/etc/subgid')},1,1",
+            sys.executable, "-c", py_cmd, str(sock_path),
+        ],
         capture_output=True,
         text=True,
         timeout=10,
@@ -583,7 +601,7 @@ def _plant_other_user_stale_socket(sock_path: Path) -> None:
     )
     if proc.returncode != 0:
         raise Fail(
-            f"S9 R8 could not create other-user stale socket via unshare --map-auto "
+            f"S9 R8 could not create other-user stale socket via unshare "
             f"(rc={proc.returncode}): {proc.stderr.strip()}"
         )
 

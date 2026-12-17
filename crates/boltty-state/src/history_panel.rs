@@ -241,6 +241,7 @@ mod tests {
             started_at: NOW - ago,
             exit_code: Some(exit),
             masked,
+            instance: "main".into(),
         }
     }
 

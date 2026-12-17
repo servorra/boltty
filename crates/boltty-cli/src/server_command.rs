@@ -1,8 +1,11 @@
-//! `boltty-cli server stop|restart|status [--socket PATH]`: the session server from the command line.
+//! `boltty-cli [--instance NAME] server start|stop|restart|status [--socket PATH]`: the session server from the command
+//! line.
 //!
 //! - `stop` asks the running server to stop (the socket API's owner-only `server_stop`, the same stop as SIGTERM:
 //!   every pane ends at once) and waits until its socket is gone and its process has ended, at most
 //!   [`boltty_client::lifecycle::STOP_WAIT`]. Without a server it says so and succeeds.
+//! - `start` starts the server when none runs, as a window does (through its unit when that is enabled), and
+//!   succeeds at once when one runs.
 //! - `restart` stops it as above and starts a new one from the installed `boltty-server`, the way a window starts
 //!   one, or through systemd when the unit is enabled. Open windows find the new server by themselves and open a new
 //!   tab on it.
@@ -10,8 +13,8 @@
 //!   server that runs as a systemd user unit adds a line `Run by UNIT.`; `stop` and `restart` then go through
 //!   `systemctl --user`, once the owner check has passed.
 //!
-//! The server is the one at --socket, else the one of the pane the command runs in (BOLTTY_SOCKET), else the
-//! default one.
+//! The server is the one at --socket, else instance NAME, else the one of the pane the command runs in
+//! (BOLTTY_SOCKET), else `main`.
 //!
 //! Only the server's owner may stop it: the same check as every owner request, which a program inside one of the
 //! server's own panes does not pass. An older server without `server_stop` is sent SIGTERM instead, once its owner
@@ -31,7 +34,7 @@ use boltty_state::config;
 
 /// `status`'s exit code when no server runs.
 const EXIT_NONE: u8 = 3;
-const USAGE: &str = "usage: boltty-cli server stop|restart|status [--socket PATH]";
+const USAGE: &str = "usage: boltty-cli [--instance NAME] server start|stop|restart|status [--socket PATH]";
 
 /// The planted faults this command reads (BOLTTY_CONTROL_FAULT, in builds with control-faults).
 fn faults() -> Faults {
@@ -80,16 +83,11 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
             other => return Err(Problem::Usage(format!("unknown argument {other}"))),
         }
     }
-    // Without --socket: the server of the pane this runs in (BOLTTY_SOCKET, which the server sets in its panes, as
-    // `boltty-cli hook` reads it), else the default one.
-    let socket = match socket.or_else(|| {
-        std::env::var_os("BOLTTY_SOCKET")
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from)
-    }) {
-        Some(path) => path,
-        None => platform::default_socket()
-            .map_err(|e| Problem::Failed(format!("finding the session socket: {e}")))?,
+    // The planted fault `cli-command-default-socket` leaves `status` on main's socket whatever instance is given.
+    let socket = if faults().is("cli-command-default-socket") && command == "status" && socket.is_none() {
+        platform::default_socket().map_err(|e| Problem::Failed(format!("finding the session socket: {e}")))?
+    } else {
+        crate::server_socket(socket).map_err(Problem::Failed)?
     };
     let failed = Problem::Failed;
     match command.as_str() {
@@ -130,6 +128,16 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
                 Ok(ExitCode::SUCCESS)
             }
         },
+        "start" => {
+            if running(&socket).map_err(failed)?.is_some() {
+                println!("The session server is already running.");
+                return Ok(ExitCode::SUCCESS);
+            }
+            let (client, hello) = start(&socket, None, config::StartupOverrides::default()).map_err(Problem::Failed)?;
+            client.disconnect();
+            println!("Session server started (version {}).", hello_version(&hello));
+            Ok(ExitCode::SUCCESS)
+        }
         "restart" => {
             let overrides = config::StartupOverrides::default();
             let (client, hello) = match running(&socket).map_err(failed)? {

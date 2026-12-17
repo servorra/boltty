@@ -36,7 +36,7 @@ The window package installs the window and the desktop files. The other two inst
 | --- | --- |
 | `boltty` or `boltty-git` | `/usr/bin/boltty`, `/usr/share/applications/boltty.desktop`, `/usr/share/metainfo/com.servorra.Boltty.metainfo.xml`, icons under `/usr/share/icons/hicolor/`, `/usr/share/man/man1/boltty.1`, font licence texts |
 | `boltty-cli` or `boltty-cli-git` | `/usr/bin/boltty-cli`, `/usr/share/man/man1/boltty-cli.1` |
-| `boltty-server` or `boltty-server-git` | `/usr/bin/boltty-server`, `/usr/lib/systemd/user/boltty-server.service`, `/usr/share/man/man1/boltty-server.1` |
+| `boltty-server` or `boltty-server-git` | `/usr/bin/boltty-server`, `/usr/lib/systemd/user/boltty-server.service`, `/usr/lib/systemd/user/boltty-server@.service`, `/usr/share/man/man1/boltty-server.1` |
 
 The desktop entry is named Boltty, runs `boltty`, uses icon `boltty`, and is a terminal emulator. Its startup class is `boltty`, the same id the window sets. Pacman refreshes the icon cache itself.
 
@@ -114,7 +114,9 @@ To start it at login:
 systemctl --user enable --now boltty-server
 ```
 
-The unit runs `/usr/bin/boltty-server`. `Restart=on-failure` starts it again only when it fails. Stopping the unit ends the server. Its panes end with it. Programs that had already left their pane keep running (`KillMode=process`).
+The unit runs `/usr/bin/boltty-server`. `systemctl --user reload boltty-server` moves it to the installed build and keeps the shells (`boltty-cli update-server`); a restart of the unit ends them. `Restart=on-failure` starts it again only when it fails. Stopping the unit ends the server. Its panes end with it. Programs that had already left their pane keep running (`KillMode=process`).
+
+Each other session server instance has the template unit `/usr/lib/systemd/user/boltty-server@.service`: `boltty-server@agents.service` runs `boltty-server --instance agents`. `boltty-cli instance enable agents` turns it on at login. `main` runs only as `boltty-server.service`.
 
 You do not need the unit for a normal window. If nothing is listening, the window starts the `boltty-server` beside it. It does that unless `boltty-server.service` is enabled, the socket is the default one, and you did not pass `--config` or `--post-ai`. In that case it runs `systemctl --user start boltty-server.service` and waits for the socket. See [Getting started](getting-started.md#the-session-server).
 

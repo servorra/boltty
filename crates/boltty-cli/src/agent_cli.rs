@@ -63,7 +63,7 @@ fn run(args: &[String]) -> Result<(), Failure> {
         return Err(Error(format!("{} is not installed: {} is not on PATH", tool.name, agent_launch::program(&tool.command))));
     }
     let explicit = socket.is_some();
-    let socket = match socket { Some(path) => path, None => boltty_core::platform::default_socket().map_err(|e| Error(e.to_string()))? };
+    let socket = crate::server_socket(socket).map_err(Error)?;
     let client = connect(&socket, explicit, config_path.as_deref())?;
     let allow = config.agent_pane_access;
     let id = agent_launch::start(&client, tool, None, Some(&dir), allow, config.rows, config.columns).map_err(Error)?;
@@ -94,6 +94,8 @@ fn connect(socket: &Path, explicit: bool, config: Option<&Path>) -> Result<Clien
         None => {
             let mut args: Vec<OsString> = Vec::new();
             if let Some(config) = config { args.extend(["--config".into(), config.as_os_str().to_owned()]); }
+            // The window opens on the instance the pane is for.
+            if let Some(name) = crate::instance() { args.extend(["--instance".into(), name.into()]); }
             boltty_client::programs::window()
                 .and_then(|window| crate::platform::spawn_detached(&window, &args))
                 .map_err(|e| Error(format!("cannot start Boltty: {e}")))?;

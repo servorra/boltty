@@ -145,8 +145,9 @@ fn fault(name: &str) -> bool {
     crate::faults::planted(name)
 }
 
-/// The folder conversations are kept in.
-fn folder() -> Option<PathBuf> {
+/// `$XDG_STATE_HOME/boltty/ai`, else `~/.local/state/boltty/ai`: main's conversations, and the parent of every other
+/// instance's folder.
+fn top_folder() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -157,14 +158,33 @@ fn folder() -> Option<PathBuf> {
     Some(base.join("boltty").join("ai"))
 }
 
-/// The folder, created with its parents, private (0700) even when it existed before.
+/// The folder this server's conversations are kept in: [`top_folder`] for `main`, its subfolder `NAME` for instance
+/// NAME, so one instance's size limit never evicts another's conversations. The planted fault `ai-folder-shared`
+/// keeps every instance's in the top folder.
+fn folder() -> Option<PathBuf> {
+    let top = top_folder()?;
+    if crate::instance::is_main() || fault("ai-folder-shared") {
+        return Some(top);
+    }
+    Some(top.join(crate::instance::name()))
+}
+
+/// The folder, created with its parents, private (0700) even when it existed before. Neither it nor the top folder
+/// above an instance's is followed when it is a link: the folder is refused.
 fn ensure_folder() -> Result<PathBuf, String> {
+    let top = top_folder().ok_or("no state folder")?;
     let folder = folder().ok_or("no state folder")?;
-    let parent = folder.parent().ok_or("no state folder")?;
+    let parent = top.parent().ok_or("no state folder")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    crate::platform::create_private_directory(&folder).map_err(|e| e.to_string())?;
     let mode = if fault("ai-store-world-readable") { 0o755 } else { 0o700 };
-    fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+    let mut made = vec![top.clone()];
+    if folder != top {
+        made.push(folder.clone());
+    }
+    for path in made {
+        crate::platform::create_private_directory(&path).map_err(|e| e.to_string())?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+    }
     Ok(folder)
 }
 

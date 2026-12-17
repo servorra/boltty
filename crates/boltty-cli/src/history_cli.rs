@@ -131,8 +131,13 @@ fn path() -> Result<PathBuf, Failure> {
     platform::history_path().ok_or_else(|| Error("no data directory: set XDG_DATA_HOME or HOME".into()))
 }
 
+/// The history file; with `--instance NAME`, only that instance's rows.
 fn store() -> Result<Store, Failure> {
-    Store::open(&path()?).map_err(Error)
+    let store = Store::open(&path()?).map_err(Error)?;
+    Ok(match crate::instance() {
+        Some(name) => store.only_instance(name),
+        None => store,
+    })
 }
 
 fn parse_id(text: &str) -> Result<i64, Failure> {

@@ -22,7 +22,7 @@ use boltty_client::{
     faults::Faults,
     lifecycle::{running, start},
 };
-use boltty_core::{CoreError, Workspace, platform};
+use boltty_core::{CoreError, Workspace};
 use boltty_state::config;
 use serde_json::json;
 
@@ -174,14 +174,10 @@ impl Arguments {
         Ok(&self.words)
     }
 
-    /// The session server's socket: --socket, else the one of the pane this runs in, else the default.
+    /// The session server's socket: --socket, else the instance given, else the one of the pane this runs in, else
+    /// main ([`crate::server_socket`]).
     pub(crate) fn socket(&self) -> Result<PathBuf, Problem> {
-        if let Some(path) = self.socket.clone().or_else(|| {
-            std::env::var_os("BOLTTY_SOCKET").filter(|path| !path.is_empty()).map(PathBuf::from)
-        }) {
-            return Ok(path);
-        }
-        platform::default_socket().map_err(|e| failed(format!("finding the session socket: {e}")))
+        crate::server_socket(self.socket.clone()).map_err(failed)
     }
 }
 

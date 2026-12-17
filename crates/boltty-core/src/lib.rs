@@ -6,6 +6,7 @@ mod parse_count;
 mod iterm;
 pub mod handover;
 pub mod history;
+pub mod instance;
 mod kitty;
 pub mod layout;
 pub mod platform;

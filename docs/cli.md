@@ -38,9 +38,17 @@ If the running server is not the `boltty-server` installed beside the window, th
 ## boltty-cli
 
 ```text
+boltty-cli [--instance NAME] COMMAND ...
 boltty-cli server status [--socket PATH]
+boltty-cli server start [--socket PATH]
 boltty-cli server stop [--socket PATH]
 boltty-cli server restart [--socket PATH]
+boltty-cli instance list [--json]
+boltty-cli instance new NAME [--profile full|light]
+boltty-cli instance remove NAME
+boltty-cli instance profile NAME full|light
+boltty-cli instance enable NAME
+boltty-cli instance disable NAME
 boltty-cli connect HOST [SESSION]
 boltty-cli update-server [--end-shells] [--socket PATH]
 boltty-cli attach [NAME] [-d] [--socket PATH]
@@ -155,15 +163,41 @@ Key names for `send --keys`: Enter, Tab, Escape, Backspace, Space, Up, Down, Lef
 Insert, Delete, BTab (Shift+Tab), F1 to F12, C-a to C-z, C-Space, C-\, C-] and M- with one character (Alt). An unknown key
 exits 2 with `unknown key KEY`.
 
+### Which server
+
+Every command that talks to a session server takes `--instance NAME`, before or after its own word (`boltty-cli --instance agents ls` and `boltty-cli ls --instance agents` are the same). The server is:
+
+1. the one at `--socket PATH`, when that is given,
+2. else instance NAME, at `instance-NAME.sock` beside the default socket (`main` is the default socket itself),
+3. else the one named by `BOLTTY_SOCKET` when that is set and not empty (the session server sets it for every program it starts in a pane),
+4. else `main`.
+
+`--socket` and `--instance` together print `boltty-cli: give --socket or --instance, not both` and exit 2. A name has 1 to 32 lower-case letters, digits and `-`, and starts with a letter; any other prints `boltty-cli: an instance name has 1 to 32 lower-case letters, digits and '-', and starts with a letter` and exits 2, before any file is read. A name other than `main` that the config does not list prints a line that names `boltty-cli instance new NAME` and exits 1; no server is started. `BOLTTY_INSTANCE`, which the server sets in its panes too, is for scripts and prompts to read; no command takes it as an input.
+
+`history --instance NAME` lists, searches and exports only that instance's commands. `connect HOST --instance NAME` reaches instance NAME on the host: the name is checked here before `ssh` runs, and the far side runs `boltty-server --stdio --lanes --instance NAME`.
+
+### instance
+
+`instance` lists and changes the session server instances: `main`, and up to 15 more, listed under `<instances>` in the config ([Config](config.md#server-instances)).
+
+| Command | What it does | Exit |
+| --- | --- | --- |
+| `list` | One line per instance, `main` first and the others by name: `NAME  PROFILE  running pid N, M panes` (`1 pane`), or `NAME  PROFILE  stopped`. `--json` prints an array of objects with `name`, `profile`, `running`, `pid`, `panes`, `version`, `installed_version`, `uptime_secs`, `enabled` and `socket_error` | 0 |
+| `new NAME` | Lists a new instance in the config, Light unless `--profile full` is given. It does not start | 0, or 1 for a name already listed (the line names it) and past 16 instances (`at most 16 instances`) |
+| `remove NAME` | Takes it out of the config and deletes its restore folder and AI conversations. Its logs stay. A server running without panes is stopped first | 0, or 1 for `main` (`main cannot be removed`) and while it runs with panes (`stop it first: boltty-cli --instance NAME server stop`) |
+| `profile NAME full\|light` | Writes the profile. A running server that can switch does so now; otherwise it applies at its next start, and the line says so | 0, or 2 for another profile name |
+| `enable NAME`, `disable NAME` | Whether its user unit (`boltty-server.service` for `main`, `boltty-server@NAME.service` for the others) starts with your login | 0, or 1 without a systemd user manager |
+
 ### server
 
-`server` talks to the session server. `status`, `stop` and `restart` are the three commands. Without one it prints `boltty-cli server: say what to do` and the usage, and exits 2.
+`server` talks to the session server. `status`, `start`, `stop` and `restart` are the commands. Without one it prints `boltty-cli server: say what to do` and the usage, and exits 2.
 
-The server is the one at `--socket` when that is set, otherwise the one named by `BOLTTY_SOCKET` when that is set and not empty (the session server sets it for every program it starts in a pane), otherwise the default socket.
+The server is chosen as [Which server](#which-server) says.
 
 | Command | What it does | Exit |
 | --- | --- | --- |
 | `status` | Prints `Session server version VERSION, pid PID, N pane.` or `N panes.` | 0, or 3 when none is running |
+| `start` | Starts the server when none runs, the way a window does, and prints `Session server started (version VERSION).`; when one runs it prints `The session server is already running.` | 0 |
 | `stop` | Asks the running server to stop. Every pane ends at once. Waits until the socket is gone and the process has ended. Only the server's owner may stop it, the same check as every owner request, so a program inside one of the server's panes cannot. When the server runs as the user unit, this runs `systemctl --user stop boltty-server.service` instead | 0 |
 | `restart` | Stops it as `stop` does, then starts a new one. When the server runs as the user unit, this runs `systemctl --user restart boltty-server.service`. Otherwise it starts a new server the way a window does. Open windows find the new server and open a new tab on it | 0 |
 
@@ -210,7 +244,7 @@ The table columns are ID, STARTED, EXIT, BY and COMMAND. STARTED is UTC. EXIT is
 
 `show` prints the id, the session, the time in UTC, who ran it, the exit, the duration, the folder, the command line, and the output. `(output truncated)` when the saved output was cut.
 
-JSON and the CSV header use these fields, in order: `id`, `session_id`, `started_at`, `cwd`, `actor`, `command`, `exit_code`, `duration_ms`, `complete`, `output`, `output_truncated`. `started_at` is Unix milliseconds.
+JSON and the CSV header use these fields, in order: `id`, `session_id`, `started_at`, `cwd`, `actor`, `command`, `exit_code`, `duration_ms`, `complete`, `output`, `output_truncated`, `instance`. `started_at` is Unix milliseconds. `instance` is the session server instance that ran it; commands saved before 2.5 read as `main`.
 
 ### agent
 
@@ -340,8 +374,8 @@ Reads a Ptyxis palette's `[Dark]` section and prints it as pretty JSON for `term
 ## boltty-server
 
 ```text
-boltty-server [--server] [--socket PATH] [--config PATH] [--post-ai]
-boltty-server --stdio [--lanes] [--socket PATH] [--config PATH] [--post-ai]
+boltty-server [--server] [--socket PATH | --instance NAME] [--config PATH] [--post-ai]
+boltty-server --stdio [--lanes] [--socket PATH | --instance NAME] [--config PATH] [--post-ai]
 boltty-server --version
 boltty-server -V
 boltty-server --help
@@ -353,6 +387,7 @@ With no flag it runs the session server and does not open a window. `--server` i
 | Flag | Meaning |
 | --- | --- |
 | `--socket` | Listen at this path. Its parent directory must be private and owned by you |
+| `--instance` | Serve instance NAME at `instance-NAME.sock` beside the default socket, with its own settings from the config (`main` is the default socket). Without `--socket` or `--instance` it serves `main`, never the `BOLTTY_SOCKET` of a pane it is started from |
 | `--config` | Read this config file |
 | `--post-ai` | Start with AI features off for this run |
 | `--stdio` | Bridge standard input and output to the server |
@@ -364,16 +399,17 @@ With no flag it runs the session server and does not open a window. `--server` i
 
 An unknown argument prints `boltty-server: unknown argument: ...` and exits 2. A flag that needs a value and has none prints the usage and exits 2. A server that fails prints `boltty-server: ...` and exits 1. A server that runs and later stops exits 0.
 
-The Arch packages install a systemd user unit, `boltty-server.service`, switched off. `systemctl --user enable --now boltty-server` turns it on. Stopping the unit ends the server alone: its panes end with it.
+The Arch packages install a systemd user unit, `boltty-server.service`, switched off. `systemctl --user enable --now boltty-server` turns it on. Stopping the unit ends the server alone: its panes end with it. Instance NAME has the template unit `boltty-server@NAME.service` (`boltty-cli instance enable NAME`); `main` runs only as `boltty-server.service`, and `boltty-server@main.service` stops at once with `main runs as boltty-server.service`. `systemctl --user reload` of either unit runs `update-server`, which keeps the shells.
 
 ## Where the files are
 
 | What | Path |
 | --- | --- |
 | Config | `$XDG_CONFIG_HOME/boltty/config.xml`, or `~/.config/boltty/config.xml` |
-| Session socket | `$XDG_RUNTIME_DIR/boltty/server.sock`, or `/run/user/UID/boltty/server.sock` when `XDG_RUNTIME_DIR` is unset |
+| Session socket | `$XDG_RUNTIME_DIR/boltty/server.sock`, or `/run/user/UID/boltty/server.sock` when `XDG_RUNTIME_DIR` is unset; instance NAME's is `instance-NAME.sock` beside it |
+| AI conversations | `$XDG_STATE_HOME/boltty/ai/` for `main`, `ai/NAME/` for instance NAME |
 | Saved history | `$XDG_DATA_HOME/boltty/history.sqlite3`, or `~/.local/share/boltty/history.sqlite3` |
 
-`BOLTTY_SOCKET`, when set, is the socket a program in a pane should use. The session server sets it for those programs.
+`BOLTTY_SOCKET`, when set, is the socket a program in a pane should use. The session server sets it for those programs, and `BOLTTY_INSTANCE` to its instance's name.
 
-<!-- sources: crates/boltty/src/main.rs (parse_arguments, main), crates/boltty-cli/src/main.rs, crates/boltty-cli/src/logo.rs, crates/boltty-cli/src/hook.rs, crates/boltty-cli/src/history_cli.rs, crates/boltty-cli/src/agent_cli.rs, crates/boltty-client/src/agent_launch.rs, crates/boltty-cli/src/tui.rs, crates/boltty-cli/src/mcp.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-cli/src/update_command.rs, crates/boltty-cli/src/sessions.rs, crates/boltty-cli/src/sessions_pane.rs, crates/boltty-cli/src/attach.rs, crates/boltty-cli/src/colours.rs, crates/boltty-server/src/main.rs, crates/boltty-client/src/programs.rs, crates/boltty-client/src/session.rs, crates/boltty-client/src/lifecycle.rs, crates/boltty-client/build.rs, crates/boltty-core/src/platform/linux.rs (default_socket, history_path), crates/boltty-state/src/platform.rs (settings_path), crates/boltty-state/src/config.rs (StartupOverrides, import_ptyxis_palette), crates/boltty-core/src/lib.rs (POST_AI_REASON), crates/boltty-core/src/history.rs (ROW_KEYS), packaging/linux/boltty-server.service, packaging/linux/boltty-server.1, crates/boltty-cli/src/connect.rs, crates/boltty-core/src/engine.rs, crates/boltty-core/src/shell.rs, crates/boltty-server/src/lib.rs -->
+<!-- sources: crates/boltty-client/src/instance.rs, crates/boltty-client/src/servers.rs, crates/boltty-cli/src/instance_cli.rs, crates/boltty/src/main.rs (parse_arguments, main), crates/boltty-cli/src/main.rs, crates/boltty-cli/src/logo.rs, crates/boltty-cli/src/hook.rs, crates/boltty-cli/src/history_cli.rs, crates/boltty-cli/src/agent_cli.rs, crates/boltty-client/src/agent_launch.rs, crates/boltty-cli/src/tui.rs, crates/boltty-cli/src/mcp.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-cli/src/update_command.rs, crates/boltty-cli/src/sessions.rs, crates/boltty-cli/src/sessions_pane.rs, crates/boltty-cli/src/attach.rs, crates/boltty-cli/src/colours.rs, crates/boltty-server/src/main.rs, crates/boltty-client/src/programs.rs, crates/boltty-client/src/session.rs, crates/boltty-client/src/lifecycle.rs, crates/boltty-client/build.rs, crates/boltty-core/src/platform/linux.rs (default_socket, history_path), crates/boltty-state/src/platform.rs (settings_path), crates/boltty-state/src/config.rs (StartupOverrides, import_ptyxis_palette), crates/boltty-core/src/lib.rs (POST_AI_REASON), crates/boltty-core/src/history.rs (ROW_KEYS), packaging/linux/boltty-server.service, packaging/linux/boltty-server.1, crates/boltty-cli/src/connect.rs, crates/boltty-core/src/engine.rs, crates/boltty-core/src/shell.rs, crates/boltty-server/src/lib.rs -->

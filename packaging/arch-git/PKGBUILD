@@ -136,6 +136,7 @@ package_boltty-server-git() {
     install -Dm755 "$out/boltty-server" "$pkgdir/usr/bin/boltty-server"
     # Shipped off: `systemctl --user enable --now boltty-server` turns it on.
     install -Dm644 packaging/linux/boltty-server.service "$pkgdir/usr/lib/systemd/user/boltty-server.service"
+    install -Dm644 packaging/linux/boltty-server@.service "$pkgdir/usr/lib/systemd/user/boltty-server@.service"
     install -Dm644 packaging/linux/boltty-server.1 "$pkgdir/usr/share/man/man1/boltty-server.1"
     _licences
 }

@@ -506,7 +506,7 @@ fn dispatch(
                 "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,
                 "pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,
                 "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true,"client_view":true,
-                "oldest_window":OLDEST_WINDOW});
+                "oldest_window":OLDEST_WINDOW,"instance":boltty_core::instance::name()});
             // The systemd user unit this server is the main process of: stop and restart go through it.
             if let Some(unit) = boltty_core::platform::own_unit() {
                 hello["unit"] = json!(unit);

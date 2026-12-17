@@ -79,11 +79,7 @@ fn parse(args: &[String]) -> Result<Ask, String> {
 
 /// The word for the person's answer: asks the session server and waits for its reply.
 fn answer(ask: &Ask) -> &'static str {
-    let socket = match std::env::var_os("BOLTTY_SOCKET").filter(|path| !path.is_empty()) {
-        Some(path) => Ok(std::path::PathBuf::from(path)),
-        None => boltty_core::platform::default_socket(),
-    };
-    let socket = match socket {
+    let socket = match crate::server_socket(None) {
         Ok(socket) => socket,
         Err(error) => {
             eprintln!("boltty-cli hook: no session server: {error}");

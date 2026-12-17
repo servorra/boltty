@@ -20,6 +20,7 @@ pub mod compose_box;
 pub mod command_input;
 pub mod config;
 pub mod config_xml;
+pub mod instances;
 pub mod context_menu;
 pub mod editor_config;
 mod faults;

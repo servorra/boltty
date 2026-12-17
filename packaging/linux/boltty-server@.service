@@ -1,0 +1,14 @@
+[Unit]
+Description=Boltty session server %i
+Documentation=man:boltty-server(1)
+
+[Service]
+ExecStart=/usr/bin/boltty-server --instance %i
+# A reload moves the server to the installed build and keeps its shells; a restart would end them.
+ExecReload=/usr/bin/boltty-cli --instance %i update-server
+Restart=on-failure
+# Stopping the unit ends the server alone: its panes end with it, and programs detached from their pane live on.
+KillMode=process
+
+[Install]
+WantedBy=default.target

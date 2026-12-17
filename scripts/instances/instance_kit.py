@@ -494,7 +494,7 @@ class Sandbox:
         return self.state_home / "boltty" / "logs" / instance
 
     def history_db(self) -> Path:
-        return self.data_home / "boltty" / "history.sqlite"
+        return self.data_home / "boltty" / "history.sqlite3"
 
     def config_path(self) -> Path:
         folder = private_dir(self.config_home / "boltty")

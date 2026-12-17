@@ -1,8 +1,8 @@
 //! boltty-server: the session server, and the bridge to it over standard input and output.
 //!
 //! ```text
-//!   boltty-server [--server] [--socket PATH] [--config PATH] [--post-ai]
-//!   boltty-server --stdio [--lanes] [--socket PATH] [--config PATH] [--post-ai]
+//!   boltty-server [--server] [--socket PATH | --instance NAME] [--config PATH] [--post-ai]
+//!   boltty-server --stdio [--lanes] [--socket PATH | --instance NAME] [--config PATH] [--post-ai]
 //!   boltty-server --version
 //! ```
 //!
@@ -13,6 +13,9 @@
 //! server state on fd 3 and prints `ok VERSION`; `--take-over FD` is how a running server replaces itself with this
 //! build, its state on fd FD.
 //!
+//! Without `--socket` or `--instance` it serves `main`, the default socket (never the `BOLTTY_SOCKET` of a pane it
+//! may be started from). Instance NAME other than `main` must be listed in the settings file first.
+//!
 //! ```text
 //!   boltty-server --check-state
 //!   boltty-server [--server] [--socket PATH] [--config PATH] [--post-ai] --take-over FD
@@ -20,10 +23,10 @@
 
 use std::{path::PathBuf, process::ExitCode};
 
-use boltty_client::{BUILD_VERSION, session};
+use boltty_client::{BUILD_VERSION, faults::Faults, instance, session};
 use boltty_state::config::StartupOverrides;
 
-const USAGE: &str = "usage: boltty-server [--server|--stdio] [--socket PATH] [--config PATH] [--post-ai]
+const USAGE: &str = "usage: boltty-server [--server|--stdio] [--socket PATH | --instance NAME] [--config PATH] [--post-ai]
 boltty-server --version";
 
 fn main() -> ExitCode {
@@ -59,6 +62,7 @@ fn main() -> ExitCode {
     }
     boltty_core::handover::update::set_build(BUILD_VERSION);
     let (mut stdio, mut socket, mut config, mut take_over) = (false, None, None, None);
+    let mut named: Option<String> = None;
     let mut lanes = false;
     let mut overrides = StartupOverrides::default();
     let mut args = std::env::args().skip(1);
@@ -79,6 +83,10 @@ fn main() -> ExitCode {
                 Some(path) => config = Some(PathBuf::from(path)),
                 None => return usage("--config needs a path"),
             },
+            "--instance" => match args.next() {
+                Some(name) => named = Some(name),
+                None => return usage("--instance needs a name"),
+            },
             "--version" | "-V" => {
                 println!("boltty-server {}", BUILD_VERSION);
                 return ExitCode::SUCCESS;
@@ -94,10 +102,42 @@ fn main() -> ExitCode {
             }
         }
     }
-    let socket = match socket.map_or_else(boltty_core::platform::default_socket, Ok) {
-        Ok(socket) => socket,
+    let resolved = if socket.is_none() && named.is_none() {
+        instance::socket_of(instance::MAIN).map(|socket| instance::Resolved { socket, name: instance::MAIN.to_owned() })
+    } else {
+        match instance::resolve_configured(socket, named.as_deref(), config.as_deref()) {
+            Ok(resolved) => Ok(resolved),
+            Err(error) => {
+                eprintln!("boltty-server: {}", error.message());
+                return ExitCode::from(error.code());
+            }
+        }
+    };
+    let instance::Resolved { mut socket, name } = match resolved {
+        Ok(resolved) => resolved,
         Err(error) => return failed(&error.to_string()),
     };
+    let unit = boltty_core::platform::own_unit().or_else(|| std::env::var("BOLTTY_UNIT").ok());
+    // `main` has its own unit, so it never runs as two.
+    if !stdio && name == instance::MAIN && unit.as_deref() == Some("boltty-server@main.service") {
+        return failed("main runs as boltty-server.service, not boltty-server@main.service");
+    }
+    // The planted fault: a server its template unit starts serves the default socket instead of its instance's.
+    if Faults::from_environment().is("unit-template-wrong-socket")
+        && unit.as_deref().is_some_and(|unit| unit.starts_with("boltty-server@"))
+        && let Ok(main) = instance::socket_of(instance::MAIN)
+    {
+        socket = main;
+    }
+    // The planted fault: an instance other than main refuses a stale socket instead of replacing it as main does.
+    if Faults::from_environment().is("instance-stale-refused")
+        && !stdio
+        && name != instance::MAIN
+        && boltty_core::platform::socket_is_stale(&socket)
+    {
+        return failed(&format!("{} is in the way", socket.display()));
+    }
+    boltty_core::instance::set_name(&name);
     if lanes && !stdio {
         return usage("--lanes goes with --stdio");
     }

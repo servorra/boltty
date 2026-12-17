@@ -419,6 +419,7 @@ impl Tab {
                     run: crate::history::SavedRun {
                         command: command.clone(), cwd: cwd.clone(), actor: actor.clone(),
                         started_at: block.started_unix_ms, exit_code: block.exit_code, masked,
+                        instance: crate::instance::name().to_owned(),
                     },
                 });
             }
@@ -841,7 +842,7 @@ impl Engine {
             .into_iter()
             .map(|run| {
                 json!({"tab_id": run.tab_id, "command": run.run.command, "cwd": run.run.cwd, "actor": run.run.actor,
-                    "started_at": run.run.started_at, "exit_code": run.run.exit_code, "masked": run.run.masked})
+                    "started_at": run.run.started_at, "exit_code": run.run.exit_code, "masked": run.run.masked, "instance": run.run.instance})
             })
             .collect();
         Ok(json!({"runs": runs, "saving": history.enabled()}))

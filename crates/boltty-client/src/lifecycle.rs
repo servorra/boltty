@@ -163,14 +163,21 @@ fn systemctl(verb: &str, unit: &str) -> Result<(), String> {
     Err(format!("systemctl --user {verb} {unit} failed: {}", said.trim()))
 }
 
-/// Starts the user unit `unit` and waits for the server's socket, for a window or command that finds no server.
-/// None when the unit is not the way to start one here (the socket is not the default one, or the unit is not
-/// enabled), so the caller starts the sibling program itself.
-pub fn start_unit(socket: &Path) -> Option<Result<(), String>> {
-    if platform::default_socket().ok().as_deref() != Some(socket) {
-        return None;
+/// The user unit that serves `socket`: [`configured_unit`] for main's default socket, `boltty-server@NAME.service`
+/// for instance NAME's own socket, None for any other socket.
+pub fn unit_for(socket: &Path) -> Option<String> {
+    if platform::default_socket().ok().as_deref() == Some(socket) {
+        return Some(configured_unit());
     }
-    let unit = configured_unit();
+    let name = crate::instance::name_of_socket(socket).filter(|name| name != crate::instance::MAIN)?;
+    (crate::instance::socket_of(&name).ok().as_deref() == Some(socket)).then(|| format!("boltty-server@{name}.service"))
+}
+
+/// Starts the user unit that serves `socket` and waits for the server's socket, for a window or command that finds
+/// no server. None when the unit is not the way to start one here (the socket is no instance's own, or its unit is
+/// not enabled), so the caller starts the sibling program itself.
+pub fn start_unit(socket: &Path) -> Option<Result<(), String>> {
+    let unit = unit_for(socket)?;
     let enabled = platform::systemctl_user(&["is-enabled", &unit]).ok()?;
     if !enabled.status.success() || String::from_utf8_lossy(&enabled.stdout).trim() != "enabled" {
         return None;
