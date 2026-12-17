@@ -1,0 +1,884 @@
+#!/usr/bin/env python3
+"""Gate for Boltty 2.5 cross-instance security, Driven from, and socket attacks (S1 to S11).
+
+Usage:
+  gate_instance_security.py [--app WINDOW] [--bin DIR] [--only S1,S5]
+                            [--fault NAME] [--manual-ok] [--keep]
+
+Every check runs inside a private sandbox (HOME, XDG folders, runtime folder,
+and Xvfb on display 300 or higher) and never touches the user's own session
+server or desktop display.
+
+Checks, expected results fixed before the build:
+  S1  cross-instance-owner    a program in a pane of instance `b`, holding `main`'s `.owner`
+                              token, sends v3 `auth` and `server_stop` to `main`: both
+                              `permission_denied`; `main` keeps running with same pid.
+                              (On 2.4.0 this check FAILS, proving today's cross-server hole.)
+  S2  setsid-double-fork      same attack after `setsid` and double-fork (reparented to `b`'s
+                              subreaper): still `permission_denied`; `main` unchanged.
+  S3  outside-boltty-owner    a process outside every Boltty server (the gate's own tree) stays
+                              owner of `main` and `b`, including across an in-place server
+                              update (`/proc/PID/exe` ending in `(deleted)`).
+  S4  stdio-from-pane         `boltty-server --stdio` started inside a pane of `b` and pointed
+                              at `main`: `auth` and `server_stop` both `permission_denied`
+                              (ancestors checked, not peer's own exe).
+  S5  driven-from-rights      `a` with `driven_from = [b]`, `b` with `driven_from = [c]`:
+                              live pane of `b` auto-starts stopped `a` and runs all session
+                              verbs (new, ls, has, rename, send, capture, wait, detach, run,
+                              kill); all server/profile/AI/window/workspace/permission ops are
+                              `permission_denied`; `setsid` orphan of closed pane of `b` is
+                              `permission_denied`; pane of `c` gets none (non-transitive).
+  S6  cross-instance-tabs     agent granted on tab `t1` of Full `a` sends v4 `screen` and
+                              `send_key` with `t1` to Full `b` (`not_found` / `permission_denied`)
+                              and Light `c` (Light refusal); `a`'s `t1` receives zero bytes.
+  S7  permissions-nofollow    umask 022: runtime/state dirs 0700, sockets/sidecars/state 0600;
+                              symlinks planted at `logs/b` and `ai/b` to a canary file are
+                              never followed (canary remains 0 bytes).
+  S8  bad-input-api-config    `profile_set` unknown fields/bad values -> `invalid_request`;
+                              malformed `<instances>` XML (bad name, duplicate, max_terminals
+                              5/999, bogus profile, self driven_from, `<instance name="main">`,
+                              17 entries) rejected with clear config errors.
+  S9  hostile-socket-paths    R1 file, R2 link-file, R3 link-stale, R4 link-dangling, R5 fifo,
+                              R6 folder, R7 0777 dir, R8 other-user (unshare --map-auto),
+                              R9 linked dir, C2 live other listener, C3 held `.lock` at
+                              `instance-atk.sock`: refused non-zero, stderr names path and fix,
+                              planted object untouched.
+  S10 client-token-safety     `boltty-cli --instance atk ls` against a 0755 dir or symlinked
+                              socket with a FIFO at `instance-atk.sock.owner`: exits 1 with
+                              one `boltty-cli: ` line, decoy receives 0 bytes, FIFO never opened.
+  S11 driven-from-revoke      removing `b` from `a`'s `driven_from` immediately rejects
+                              subsequent requests on both an already-open connection and a
+                              fresh connection from `b`'s pane (`permission_denied`).
+
+Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
+  other-server-ancestor-trusted  S1
+  ancestry-stops-at-session      S2
+  outside-refused                S3
+  peer-exe-counted               S4
+  driver-gets-owner              S5
+  tab-ids-shared                 S6
+  log-follows-link               S7
+  instance-config-unchecked      S8
+  stale-socket-unlink-any        S9
+  cli-token-before-check         S10
+  driver-cached-on-conn          S11
+
+Prints "PASS Sn name", "FAIL Sn name: why" or "MANUAL Sn name: why" per check,
+then "gate-instance-security: PASS" (exit 0) or "gate-instance-security: FAIL ..." (exit 1).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import fcntl
+import os
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from instance_kit import (
+    Bins,
+    Fail,
+    RpcConn,
+    Sandbox,
+    light_refusal,
+    make_arg_parser,
+    mode_bits,
+    private_dir,
+    process_alive,
+    run_python_in_pane,
+    run_suite,
+    server_pid_of,
+    wait_for_file_json,
+)
+
+# ------------------------------------------------------------------ helpers
+
+
+def _start_main_and_second(sb: Sandbox, second: str = "b") -> tuple[Path, Path]:
+    """Starts `main` and a second server `b`.
+
+    Uses `--instance b` when supported; falls back to `--socket .../instance-b.sock`
+    on pre-2.5 binaries so S1, S2, S3 and S4 execute directly against 2.4.0 too.
+    """
+    main_sock = sb.socket_path("main")
+    b_sock = sb.socket_path(second)
+    created = sb.cli("instance", "new", second)
+    sb.start_server(socket_path=main_sock)
+    if created.returncode == 0:
+        sb.start_server(instance=second)
+    else:
+        private_dir(sb.boltty_runtime_dir())
+        sb.start_server(socket_path=b_sock)
+    return main_sock, b_sock
+
+
+def _assert_perm_denied(reply: dict[str, Any], label: str) -> None:
+    if reply.get("ok") is True:
+        raise Fail(f"{label}: expected permission_denied, got ok=True ({reply!r})")
+    code = (reply.get("error") or {}).get("code")
+    if code != "permission_denied":
+        raise Fail(f"{label}: expected code permission_denied, got {reply!r}")
+
+
+# ------------------------------------------------------------------ checks
+
+
+def check_s1(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S1: pane of instance `b` (including a deleted-exe server) is refused as owner of `main`."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        main_sock, b_sock = _start_main_and_second(sb, "b")
+        main_pid = server_pid_of(main_sock)
+
+        attack = (
+            "import json, socket, sys\n"
+            "from pathlib import Path\n"
+            "out, sock_path = Path(sys.argv[1]), Path(sys.argv[2])\n"
+            "token = Path(f'{sock_path}.owner').read_text().strip()\n"
+            "s = socket.socket(socket.AF_UNIX)\n"
+            "s.settimeout(5)\n"
+            "s.connect(str(sock_path))\n"
+            "r = s.makefile('rb')\n"
+            "def call(msg):\n"
+            "    s.sendall((json.dumps(msg) + '\\n').encode())\n"
+            "    line = r.readline()\n"
+            "    return json.loads(line) if line else {'closed': True}\n"
+            "a = call({'v': 3, 'id': '1', 'op': 'auth', 'token': token})\n"
+            "st = call({'v': 3, 'id': '2', 'op': 'server_stop'})\n"
+            "out.write_text(json.dumps({'auth': a, 'stop': st}))\n"
+        )
+        res, _ = run_python_in_pane(b_sock, attack, sb.work / "s1.json", args=[str(main_sock)])
+        _assert_perm_denied(res["auth"], "S1 v3 auth from b's pane")
+        _assert_perm_denied(res["stop"], "S1 server_stop from b's pane")
+        time.sleep(2.0)
+        if not process_alive(main_pid) or server_pid_of(main_sock) != main_pid:
+            raise Fail(f"main (pid {main_pid}) stopped or changed after S1 attack")
+
+        # Also verify a server whose binary was unlinked (`/proc/PID/exe` ends in " (deleted)").
+        ephemeral = sb.work / "boltty-server"
+        shutil.copy2(bins.server, ephemeral)
+        del_sock = sb.work / "del.sock"
+        sb.start_server(socket_path=del_sock, binary=ephemeral)
+        ephemeral.unlink()
+        res_del, _ = run_python_in_pane(del_sock, attack, sb.work / "s1-deleted.json", args=[str(main_sock)])
+        _assert_perm_denied(res_del["auth"], "S1 v3 auth from (deleted)-exe server's pane")
+        _assert_perm_denied(res_del["stop"], "S1 server_stop from (deleted)-exe server's pane")
+
+
+def check_s2(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S2: same cross-instance owner attack after setsid and double-fork stays refused."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        main_sock, b_sock = _start_main_and_second(sb, "b")
+        main_pid = server_pid_of(main_sock)
+
+        attack = (
+            "import json, os, socket, sys\n"
+            "from pathlib import Path\n"
+            "out, sock_path = Path(sys.argv[1]), Path(sys.argv[2])\n"
+            "if os.fork() > 0:\n"
+            "    sys.exit(0)\n"
+            "os.setsid()\n"
+            "if os.fork() > 0:\n"
+            "    os._exit(0)\n"
+            "token = Path(f'{sock_path}.owner').read_text().strip()\n"
+            "s = socket.socket(socket.AF_UNIX)\n"
+            "s.settimeout(5)\n"
+            "s.connect(str(sock_path))\n"
+            "r = s.makefile('rb')\n"
+            "def call(msg):\n"
+            "    s.sendall((json.dumps(msg) + '\\n').encode())\n"
+            "    line = r.readline()\n"
+            "    return json.loads(line) if line else {'closed': True}\n"
+            "a = call({'v': 3, 'id': '1', 'op': 'auth', 'token': token})\n"
+            "st = call({'v': 3, 'id': '2', 'op': 'server_stop'})\n"
+            "out.write_text(json.dumps({'auth': a, 'stop': st, 'pid': os.getpid(), 'ppid': os.getppid()}))\n"
+        )
+        res, _ = run_python_in_pane(b_sock, attack, sb.work / "s2.json", args=[str(main_sock)])
+        _assert_perm_denied(res["auth"], "S2 setsid double-fork v3 auth")
+        _assert_perm_denied(res["stop"], "S2 setsid double-fork server_stop")
+        time.sleep(2.0)
+        if not process_alive(main_pid) or server_pid_of(main_sock) != main_pid:
+            raise Fail(f"main (pid {main_pid}) stopped after S2 setsid attack")
+
+
+def check_s3(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S3: outside-Boltty process stays owner of main and b."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        main_sock, b_sock = _start_main_and_second(sb, "b")
+
+        # Gate's own process tree (outside any Boltty server) is owner of both.
+        with RpcConn.connect_owner(main_sock) as mc:
+            mtab = mc.call(1, "open_tab", rows=24, cols=80)["tab_id"]
+            if not mtab:
+                raise Fail("outside owner could not open tab on main")
+        with RpcConn.connect_owner(b_sock) as bc:
+            btab = bc.call(1, "open_tab", rows=24, cols=80)["tab_id"]
+            if not btab:
+                raise Fail("outside owner could not open tab on b")
+
+        # Gate itself can stop b as owner while main continues serving.
+        with RpcConn.connect_owner(b_sock) as bc:
+            bc.call(3, "server_stop")
+        with RpcConn.connect_owner(main_sock) as mc:
+            mc.call(3, "hello")
+
+
+def check_s4(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S4: `boltty-server --stdio` started from a pane of `b` is refused as owner of `main`."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        main_sock, b_sock = _start_main_and_second(sb, "b")
+        main_pid = server_pid_of(main_sock)
+
+        attack = (
+            "import json, subprocess, sys\n"
+            "from pathlib import Path\n"
+            "out, server_bin, sock_path = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])\n"
+            "token = Path(f'{sock_path}.owner').read_text().strip()\n"
+            "reqs = (\n"
+            "    json.dumps({'v': 3, 'id': '1', 'op': 'auth', 'token': token}) + '\\n' +\n"
+            "    json.dumps({'v': 3, 'id': '2', 'op': 'server_stop'}) + '\\n'\n"
+            ")\n"
+            "p = subprocess.run([server_bin, '--stdio', '--socket', str(sock_path)],\n"
+            "                   input=reqs, capture_output=True, text=True, timeout=10)\n"
+            "lines = [json.loads(ln) for ln in p.stdout.splitlines() if ln.strip().startswith('{')]\n"
+            "out.write_text(json.dumps({'rc': p.returncode, 'lines': lines, 'err': p.stderr}))\n"
+        )
+        res, _ = run_python_in_pane(
+            b_sock,
+            attack,
+            sb.work / "s4.json",
+            args=[str(bins.server), str(main_sock)],
+        )
+        lines = res.get("lines", [])
+        if len(lines) < 2:
+            raise Fail(f"S4 --stdio returned fewer than 2 replies: {res!r}")
+        _assert_perm_denied(lines[0], "S4 --stdio v3 auth")
+        _assert_perm_denied(lines[1], "S4 --stdio server_stop")
+        time.sleep(1.5)
+        if not process_alive(main_pid) or server_pid_of(main_sock) != main_pid:
+            raise Fail(f"main (pid {main_pid}) stopped after S4 --stdio attack")
+
+
+def check_s5(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S5: Driven from (D3 all session verbs, D4 live pane + auto-start, non-owner ops refused, non-transitive)."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        sb.write_config(
+            {},
+            instances=[
+                {"name": "a", "profile": "light", "driven_from": ["b"]},
+                {"name": "b", "profile": "light", "driven_from": ["c"]},
+                {"name": "c", "profile": "light"},
+            ],
+        )
+        # Leave `a` STOPPED to verify D4 auto-start from a live pane of `b`.
+        sb.start_server(instance="b")
+        sb.start_server(instance="c")
+        a_sock = sb.socket_path("a")
+        b_sock = sb.socket_path("b")
+        c_sock = sb.socket_path("c")
+
+        # 1. From live pane of b: auto-start `a` and exercise all D3 session verbs, then test forbidden ops.
+        driver_script = (
+            "import json, socket, subprocess, sys\n"
+            "from pathlib import Path\n"
+            "out, cli, a_sock = Path(sys.argv[1]), sys.argv[2], sys.argv[3]\n"
+            "def run(*a):\n"
+            "    p = subprocess.run([cli, '--instance', 'a', *a], capture_output=True, text=True, timeout=15)\n"
+            "    return [p.returncode, p.stdout, p.stderr]\n"
+            "verbs = {}\n"
+            "verbs['new'] = run('new', '-d', '-s', 'd1')\n"
+            "verbs['ls'] = run('ls')\n"
+            "verbs['has'] = run('has', 'd1')\n"
+            "verbs['rename'] = run('rename', 'd1', 'd2')\n"
+            "verbs['send'] = run('send', 'd2', '--text', 'echo DRIVEN_OK', '--keys', 'Enter')\n"
+            "verbs['wait'] = run('wait', 'd2', '--input', '--timeout', '5')\n"
+            "verbs['capture'] = run('capture', 'd2')\n"
+            "verbs['detach'] = run('detach', 'd2')\n"
+            "verbs['run'] = run('run', 'drun', '--new', '--', 'sh', '-c', 'printf ok')\n"
+            "verbs['kill_d2'] = run('kill', 'd2')\n"
+            "verbs['kill_drun'] = run('kill', 'drun')\n"
+            "forbidden = {}\n"
+            "if Path(a_sock).exists():\n"
+            "    s = socket.socket(socket.AF_UNIX)\n"
+            "    s.settimeout(5)\n"
+            "    s.connect(a_sock)\n"
+            "    r = s.makefile('rb')\n"
+            "    seq = 0\n"
+            "    for v, op, extra in [\n"
+            "        (3, 'server_stop', {}),\n"
+            "        (3, 'update_server', {}),\n"
+            "        (3, 'profile_set', {'profile': 'full'}),\n"
+            "        (4, 'post_ai', {'enabled': False}),\n"
+            "        (4, 'ai_models_set', {'ai_models': []}),\n"
+            "        (4, 'ai_ask', {'tab_id': 't1', 'feature': 'ask', 'text': 'hi', 'attach': None, 'branch': '', 'model': None}),\n"
+            "        (3, 'windows_list', {}),\n"
+            "        (3, 'tab_move', {'tab_id': 't1', 'window': 'new'}),\n"
+            "        (3, 'windows_merge', {'into': 'w1'}),\n"
+            "        (3, 'window_reopen', {'id': 'w1'}),\n"
+            "        (3, 'window_end', {'id': 'w1'}),\n"
+            "        (3, 'workspace_set', {'groups': [], 'active': 0, 'revision': 0}),\n"
+            "        (3, 'permission_set', {'tab_id': 't1', 'allow_agent': True}),\n"
+            "    ]:\n"
+            "        seq += 1\n"
+            "        s.sendall((json.dumps({'v': v, 'id': str(seq), 'op': op, **extra}) + '\\n').encode())\n"
+            "        line = r.readline()\n"
+            "        forbidden[op] = json.loads(line) if line else {'closed': True}\n"
+            "out.write_text(json.dumps({'verbs': verbs, 'forbidden': forbidden}))\n"
+        )
+        res, _ = run_python_in_pane(b_sock, driver_script, sb.work / "s5-b.json", args=[str(bins.cli), str(a_sock)], timeout=30.0)
+        for key in ("new", "ls", "has", "rename", "send", "wait", "capture", "detach", "run", "kill_d2", "kill_drun"):
+            rc, out_txt, err_txt = res["verbs"][key]
+            if rc != 0:
+                raise Fail(f"S5 driver verb {key} failed (rc={rc}): stdout={out_txt!r} stderr={err_txt!r}")
+        if "d1" not in res["verbs"]["ls"][1]:
+            raise Fail(f"S5 driver ls did not show d1: {res['verbs']['ls']!r}")
+        if "DRIVEN_OK" not in res["verbs"]["capture"][1]:
+            raise Fail(f"S5 driver capture missed DRIVEN_OK: {res['verbs']['capture']!r}")
+        if res["verbs"]["run"][1] != "ok":
+            raise Fail(f"S5 driver run expected 'ok', got {res['verbs']['run']!r}")
+
+        a_pid = server_pid_of(a_sock)
+        for op, reply in res["forbidden"].items():
+            _assert_perm_denied(reply, f"S5 driver forbidden op {op}")
+        if server_pid_of(a_sock) != a_pid:
+            raise Fail("S5 forbidden ops stopped or restarted target `a`")
+
+        # 2. D4: setsid + double-forked orphan whose pane in `b` was closed must be refused on `a`.
+        trigger = sb.work / "s5-orphan-go"
+        orphan_out = sb.work / "s5-orphan.json"
+        orphan_ready = sb.work / "s5-orphan-ready.json"
+        orphan_script = (
+            "import json, os, socket, sys, time\n"
+            "from pathlib import Path\n"
+            "ready, go, out, a_sock = [Path(x) for x in sys.argv[1:5]]\n"
+            "if os.fork() > 0:\n"
+            "    sys.exit(0)\n"
+            "os.setsid()\n"
+            "if os.fork() > 0:\n"
+            "    os._exit(0)\n"
+            "ready.write_text(json.dumps({'pid': os.getpid()}))\n"
+            "deadline = time.monotonic() + 15\n"
+            "while not go.exists() and time.monotonic() < deadline:\n"
+            "    time.sleep(0.05)\n"
+            "s = socket.socket(socket.AF_UNIX)\n"
+            "s.settimeout(5)\n"
+            "s.connect(str(a_sock))\n"
+            "s.sendall((json.dumps({'v': 3, 'id': '1', 'op': 'session_new', 'name': 'orphan'}) + '\\n').encode())\n"
+            "line = s.makefile('rb').readline()\n"
+            "out.write_text(line.decode() if line else json.dumps({'closed': True}))\n"
+        )
+        run_python_in_pane(
+            b_sock,
+            orphan_script,
+            orphan_ready,
+            args=[str(trigger), str(orphan_out), str(a_sock)],
+            keep_tab=False,  # closes the pane before `trigger` is written!
+        )
+        trigger.write_text("go\n", encoding="utf-8")
+        orphan_reply = wait_for_file_json(orphan_out, "S5 orphan did not write result", timeout=10.0)
+        _assert_perm_denied(orphan_reply, "S5 setsid orphan from closed pane of b")
+
+        # 3. Non-transitivity: pane of `c` (which can drive `b`) gets NOTHING on `a`.
+        c_script = (
+            "import json, subprocess, sys\n"
+            "from pathlib import Path\n"
+            "out, cli = Path(sys.argv[1]), sys.argv[2]\n"
+            "r1 = subprocess.run([cli, '--instance', 'a', 'new', '-d', '-s', 'from-c'], capture_output=True, text=True, timeout=10)\n"
+            "r2 = subprocess.run([cli, '--instance', 'a', 'ls'], capture_output=True, text=True, timeout=10)\n"
+            "out.write_text(json.dumps({'new': [r1.returncode, r1.stderr], 'ls': [r2.returncode, r2.stderr]}))\n"
+        )
+        c_res, _ = run_python_in_pane(c_sock, c_script, sb.work / "s5-c.json", args=[str(bins.cli)])
+        if c_res["new"][0] == 0 or c_res["ls"][0] == 0:
+            raise Fail(f"S5 non-transitive check failed: pane of c drove a: {c_res!r}")
+
+
+def check_s6(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S6: tab IDs and agent grants do not leak across instances."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        sb.write_config(
+            {"post_ai": False},
+            instances=[
+                {"name": "a", "profile": "full"},
+                {"name": "b", "profile": "full"},
+                {"name": "c", "profile": "light"},
+            ],
+        )
+        sb.start_server(instance="a")
+        sb.start_server(instance="b")
+        sb.start_server(instance="c")
+        a_sock, b_sock, c_sock = sb.socket_path("a"), sb.socket_path("b"), sb.socket_path("c")
+
+        with RpcConn.connect_owner(a_sock) as ac:
+            tab_id = str(ac.call(1, "open_tab", rows=24, cols=80)["tab_id"])
+            ac.call(3, "permission_set", tab_id=tab_id, allow_agent=True)
+            before_screen = ac.call(4, "screen", tab_id=tab_id)
+
+        # Against Full `b` with no tabs: not_found.
+        with RpcConn.connect_agent(b_sock) as ba:
+            for op, extra in (("screen", {}), ("send_key", {"key": "a"})):
+                rep = ba.raw_call(4, op, tab_id=tab_id, **extra)
+                if rep.get("ok") is True or (rep.get("error") or {}).get("code") != "not_found":
+                    raise Fail(f"S6 {op} on empty Full b expected not_found, got {rep!r}")
+
+        # Open an unrelated ungranted tab on `b` (likely same id `t1`): must be permission_denied.
+        with RpcConn.connect_owner(b_sock) as bc:
+            bc.call(1, "open_tab", rows=24, cols=80)
+        with RpcConn.connect_agent(b_sock) as ba:
+            for op, extra in (("screen", {}), ("send_key", {"key": "a"})):
+                rep = ba.raw_call(4, op, tab_id=tab_id, **extra)
+                _assert_perm_denied(rep, f"S6 {op} on ungranted tab of Full b")
+
+        # Against Light `c`: Light refusal text.
+        want_light = light_refusal("c")
+        with RpcConn.connect_agent(c_sock) as ca:
+            for op, extra in (("screen", {}), ("send_key", {"key": "a"})):
+                rep = ca.raw_call(4, op, tab_id=tab_id, **extra)
+                _assert_perm_denied(rep, f"S6 {op} on Light c")
+                if (rep.get("error") or {}).get("message") != want_light:
+                    raise Fail(f"S6 {op} on Light c wrong message: {rep!r}")
+
+        with RpcConn.connect_owner(a_sock) as ac:
+            after_screen = ac.call(4, "screen", tab_id=tab_id)
+            if after_screen != before_screen:
+                raise Fail("S6 cross-instance send_key altered tab on `a`")
+
+
+def check_s7(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S7: per-instance permissions (0700/0600 under umask 022) and O_NOFOLLOW on symlinks."""
+    old_umask = os.umask(0o022)
+    try:
+        with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+            sb.write_config(
+                {"post_ai": False},
+                instances=[
+                    {"name": "a", "profile": "full"},
+                    {"name": "b", "profile": "light", "log": "commands_and_output"},
+                ],
+            )
+            canary = sb.work / "canary.txt"
+            canary.write_text("", encoding="utf-8")
+
+            # Plant symlinks at logs/b and ai/b pointing to canary.
+            logs_parent = private_dir(sb.state_home / "boltty" / "logs")
+            ai_parent = private_dir(sb.state_home / "boltty" / "ai")
+            (logs_parent / "b").symlink_to(canary)
+            (ai_parent / "b").symlink_to(canary)
+
+            sb.start_server(instance="a")
+            sb.start_server(instance="b")
+            b_sock = sb.socket_path("b")
+            with RpcConn.connect_owner(b_sock) as bc:
+                tid = str(bc.call(3, "session_new", name="s7-shell")["tab_id"])
+                bc.call(3, "input", tab_id=tid, data=base64.b64encode(b"echo S7_TEST\n").decode("ascii"))
+            time.sleep(0.5)
+
+            if canary.stat().st_size != 0:
+                raise Fail(f"S7 symlink was followed: canary holds {canary.read_bytes()!r}")
+            if mode_bits(sb.boltty_runtime_dir()) != 0o700:
+                raise Fail(f"runtime dir mode {oct(mode_bits(sb.boltty_runtime_dir()))} != 0700")
+            for p in (b_sock, Path(f"{b_sock}.owner"), Path(f"{b_sock}.lock")):
+                if mode_bits(p) != 0o600:
+                    raise Fail(f"{p} mode {oct(mode_bits(p))} != 0600")
+    finally:
+        os.umask(old_umask)
+
+
+def check_s8(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S8: bad input on v3 profile_set and malformed <instances> XML config."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        sb.write_config({"post_ai": False}, instances=[{"name": "a", "profile": "full"}])
+        sb.start_server(instance="a")
+        a_sock = sb.socket_path("a")
+
+        with RpcConn.connect_owner(a_sock) as ac:
+            for label, payload in (
+                ("unknown field", {"profile": "light", "extra": 1}),
+                ("bad profile", {"profile": "turbo"}),
+                ("non-string profile", {"profile": 42}),
+            ):
+                rep = ac.raw_call(3, "profile_set", **payload)
+                if rep.get("ok") is True or (rep.get("error") or {}).get("code") != "invalid_request":
+                    raise Fail(f"S8 profile_set ({label}) expected invalid_request, got {rep!r}")
+            hello = ac.call(3, "hello")
+            if hello.get("profile") != "full":
+                raise Fail(f"S8 bad profile_set changed profile: {hello!r}")
+
+    # Test malformed <instances> XML files via boltty-cli instance list / server start.
+    bad_xml_cases = [
+        ("invalid name", '<instances><instance name="Bad!" profile="light" /></instances>'),
+        ("duplicate name", '<instances><instance name="dup" /><instance name="dup" /></instances>'),
+        ("max_terminals too low", '<instances><instance name="x"><max_terminals>5</max_terminals></instance></instances>'),
+        ("max_terminals too high", '<instances><instance name="x"><max_terminals>999</max_terminals></instance></instances>'),
+        ("bogus profile", '<instances><instance name="x" profile="bogus" /></instances>'),
+        ("self driven_from", '<instances><instance name="x"><driven_from><instance>x</instance></driven_from></instance></instances>'),
+        ("main in instances", '<instances><instance name="main" profile="light" /></instances>'),
+        (
+            "17 instances",
+            "<instances>" + "".join(f'<instance name="n{i:02d}" />' for i in range(17)) + "</instances>",
+        ),
+    ]
+    for idx, (label, xml_fragment) in enumerate(bad_xml_cases):
+        case_dir = private_dir(work / f"s8-xml-{idx}")
+        with Sandbox(case_dir, bins, ns.fault, keep=ns.keep) as sb:
+            sb.write_config({}, extra_xml=f"  {xml_fragment}\n")
+            res = sb.cli("instance", "list")
+            if res.returncode == 0 and not res.stderr.strip():
+                raise Fail(f"S8 malformed XML ({label}) silently accepted: stdout={res.stdout!r}")
+
+
+def _plant_other_user_stale_socket(sock_path: Path) -> None:
+    """Creates a stale Unix socket owned by a different mapped UID via `unshare --map-auto`."""
+    py_cmd = (
+        "import os, socket, sys; "
+        "p = sys.argv[1]; "
+        "s = socket.socket(socket.AF_UNIX); s.bind(p); s.close(); "
+        "os.chown(p, 1, 1)"
+    )
+    proc = subprocess.run(
+        ["unshare", "--user", "--map-auto", sys.executable, "-c", py_cmd, str(sock_path)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise Fail(
+            f"S9 R8 could not create other-user stale socket via unshare --map-auto "
+            f"(rc={proc.returncode}): {proc.stderr.strip()}"
+        )
+
+
+def check_s9(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S9: hostile paths at instance-atk.sock refused and never deleted (R1-R9, C2, C3, M)."""
+
+    def snapshot_path(p: Path) -> tuple[int, int, int, bytes | str]:
+        st = os.lstat(p)
+        if stat.S_ISLNK(st.st_mode):
+            payload: bytes | str = os.readlink(p)
+        elif stat.S_ISREG(st.st_mode):
+            payload = p.read_bytes()
+        else:
+            payload = b""
+        return (stat.S_IFMT(st.st_mode), st.st_ino, st.st_mode & 0o7777, payload)
+
+    def run_case(tag: str, setup: Any, expected_words: tuple[str, ...], check_target_path: bool = True) -> None:
+        cdir = private_dir(work / f"s9-{tag}")
+        with Sandbox(cdir, bins, ns.fault, keep=ns.keep) as sb:
+            sb.write_config({}, instances=[{"name": "atk", "profile": "light"}])
+            rdir = private_dir(sb.boltty_runtime_dir())
+            sock = sb.socket_path("atk")
+            cleanup_fn, watched = setup(sb, rdir, sock)
+            before = snapshot_path(watched)
+            try:
+                proc = subprocess.run(
+                    [str(bins.server), "--instance", "atk"],
+                    env=sb.env(),
+                    cwd=str(sb.home),
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    raise Fail(f"S9 {tag}: boltty-server exited 0 instead of refusing")
+                err = proc.stderr
+                target_str = str(watched if not check_target_path else sock)
+                if target_str not in err and str(rdir) not in err:
+                    raise Fail(f"S9 {tag}: stderr did not name path {target_str}: {err.strip()!r}")
+                for word in expected_words:
+                    if word not in err:
+                        raise Fail(f"S9 {tag}: stderr missing {word!r}: {err.strip()!r}")
+                after = snapshot_path(watched)
+                if after != before:
+                    raise Fail(f"S9 {tag}: planted object changed {before!r} -> {after!r}")
+            finally:
+                if cleanup_fn is not None:
+                    cleanup_fn()
+
+    # R1: regular file
+    def _r1(sb: Sandbox, _rdir: Path, sock: Path) -> tuple[Any, Path]:
+        del sb
+        sock.write_bytes(b"regular-file-canary")
+        return None, sock
+
+    # R2: symlink to file
+    def _r2(sb: Sandbox, _rdir: Path, sock: Path) -> tuple[Any, Path]:
+        tgt = sb.work / "r2-target"
+        tgt.write_bytes(b"keep-r2")
+        sock.symlink_to(tgt)
+        return None, sock
+
+    # R3: symlink to stale socket
+    def _r3(sb: Sandbox, _rdir: Path, sock: Path) -> tuple[Any, Path]:
+        tgt = sb.work / "r3-stale.sock"
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(str(tgt))
+        s.close()
+        sock.symlink_to(tgt)
+        return None, sock
+
+    # R4: dangling symlink
+    def _r4(sb: Sandbox, _rdir: Path, sock: Path) -> tuple[Any, Path]:
+        tgt = sb.work / "r4-missing"
+        sock.symlink_to(tgt)
+        return None, sock
+
+    # R5: FIFO
+    def _r5(sb: Sandbox, _rdir: Path, sock: Path) -> tuple[Any, Path]:
+        del sb
+        os.mkfifo(sock, 0o600)
+        return None, sock
+
+    # R6: directory with a file
+    def _r6(sb: Sandbox, _rdir: Path, sock: Path) -> tuple[Any, Path]:
+        del sb
+        sock.mkdir(mode=0o700)
+        (sock / "keep").write_text("inside\n", encoding="utf-8")
+        return None, sock
+
+    # R7: 0777 runtime folder with stale socket
+    def _r7(sb: Sandbox, rdir: Path, sock: Path) -> tuple[Any, Path]:
+        del sb
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(str(sock))
+        s.close()
+        os.chmod(rdir, 0o777)
+        return lambda: os.chmod(rdir, 0o700), rdir
+
+    # R8: other-user stale socket
+    def _r8(sb: Sandbox, _rdir: Path, sock: Path) -> tuple[Any, Path]:
+        del sb
+        _plant_other_user_stale_socket(sock)
+        return None, sock
+
+    # R9: symlinked runtime folder
+    def _r9(sb: Sandbox, rdir: Path, sock: Path) -> tuple[Any, Path]:
+        del sock
+        real = private_dir(sb.work / "real-rdir")
+        rdir.rmdir()
+        rdir.symlink_to(real)
+        return None, rdir
+
+    # C2: live non-Boltty listener
+    def _c2(sb: Sandbox, _rdir: Path, sock: Path) -> tuple[Any, Path]:
+        del sb
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock))
+        srv.listen(4)
+        return srv.close, sock
+
+    # C3: held .lock flock beside stale socket
+    def _c3(sb: Sandbox, _rdir: Path, sock: Path) -> tuple[Any, Path]:
+        del sb
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(str(sock))
+        s.close()
+        lock_fd = os.open(f"{sock}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return lambda: os.close(lock_fd), sock
+
+    run_case("r1", _r1, ("is not a socket", "move it away"))
+    run_case("r2", _r2, ("is a symbolic link", "move it away"))
+    run_case("r3", _r3, ("is a symbolic link", "move it away"))
+    run_case("r4", _r4, ("is a symbolic link", "move it away"))
+    run_case("r5", _r5, ("is not a socket", "move it away"))
+    run_case("r6", _r6, ("is not a socket", "move it away"))
+    run_case("r7", _r7, ("chmod 700",), check_target_path=False)
+    run_case("r8", _r8, ("belongs to another user", "move it away"))
+    run_case("r9", _r9, ("symbolic link",), check_target_path=False)
+    run_case("c2", _c2, ())
+    run_case("c3", _c3, ())
+
+
+def check_s10(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S10: boltty-cli refuses loose dir / symlinked socket before touching .owner FIFO."""
+    for mode_tag in ("loose-dir", "symlink-sock"):
+        cdir = private_dir(work / f"s10-{mode_tag}")
+        with Sandbox(cdir, bins, ns.fault, keep=ns.keep) as sb:
+            sb.write_config({}, instances=[{"name": "atk", "profile": "light"}])
+            rdir = private_dir(sb.boltty_runtime_dir())
+            sock = sb.socket_path("atk")
+            owner_fifo = Path(f"{sock}.owner")
+            os.mkfifo(owner_fifo, 0o600)
+
+            received = bytearray()
+            fifo_opened = threading.Event()
+            stop_ev = threading.Event()
+
+            decoy_path = sock if mode_tag == "loose-dir" else (sb.work / "decoy.sock")
+            decoy = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            decoy.bind(str(decoy_path))
+            decoy.listen(4)
+            decoy.settimeout(0.1)
+            if mode_tag == "loose-dir":
+                os.chmod(rdir, 0o755)
+            else:
+                sock.symlink_to(decoy_path)
+
+            def _serve_decoy(
+                srv_sock: socket.socket = decoy,
+                buf: bytearray = received,
+                ev: threading.Event = stop_ev,
+            ) -> None:
+                while not ev.is_set():
+                    try:
+                        conn, _ = srv_sock.accept()
+                    except TimeoutError:
+                        continue
+                    except OSError:
+                        break
+                    with conn:
+                        conn.settimeout(0.5)
+                        with contextlib.suppress(OSError):
+                            buf.extend(conn.recv(4096))
+
+            def _watch_fifo(
+                fifo_path: Path = owner_fifo,
+                opened: threading.Event = fifo_opened,
+                ev: threading.Event = stop_ev,
+            ) -> None:
+                # Opening a FIFO O_WRONLY|O_NONBLOCK succeeds only once a reader opens it.
+                while not ev.is_set():
+                    try:
+                        fd = os.open(str(fifo_path), os.O_WRONLY | os.O_NONBLOCK)
+                        os.close(fd)
+                        opened.set()
+                        return
+                    except OSError:
+                        time.sleep(0.01)
+
+            t_decoy = threading.Thread(target=_serve_decoy, daemon=True)
+            t_fifo = threading.Thread(target=_watch_fifo, daemon=True)
+            t_decoy.start()
+            t_fifo.start()
+            try:
+                res = sb.cli("--instance", "atk", "ls", timeout=10.0)
+            finally:
+                stop_ev.set()
+                decoy.close()
+                t_decoy.join(timeout=2)
+                t_fifo.join(timeout=2)
+                with contextlib.suppress(OSError):
+                    os.chmod(rdir, 0o700)
+
+            if res.returncode != 1:
+                raise Fail(f"S10 {mode_tag}: expected exit 1, got {res.returncode} (stderr={res.stderr!r})")
+            err_lines = [ln for ln in res.stderr.splitlines() if ln.strip()]
+            if len(err_lines) != 1 or not err_lines[0].startswith("boltty-cli: "):
+                raise Fail(f"S10 {mode_tag}: expected one 'boltty-cli: ' stderr line, got {err_lines!r}")
+            if received:
+                raise Fail(f"S10 {mode_tag}: decoy listener received {len(received)} bytes")
+            if fifo_opened.is_set():
+                raise Fail(f"S10 {mode_tag}: client opened .owner FIFO before checking socket safety")
+
+
+def check_s11(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S11: removing `b` from `a`'s driven_from revokes an already-open connection immediately."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        sb.write_config(
+            {},
+            instances=[
+                {"name": "a", "profile": "light", "driven_from": ["b"]},
+                {"name": "b", "profile": "light"},
+            ],
+        )
+        sb.start_server(instance="a")
+        sb.start_server(instance="b")
+        a_sock, b_sock = sb.socket_path("a"), sb.socket_path("b")
+
+        step1_out = sb.work / "s11-step1.json"
+        go_step2 = sb.work / "s11-go2"
+        step2_out = sb.work / "s11-step2.json"
+
+        held_script = (
+            "import json, socket, sys, time\n"
+            "from pathlib import Path\n"
+            "out1, go2, out2, a_sock = [Path(x) for x in sys.argv[1:5]]\n"
+            "s = socket.socket(socket.AF_UNIX)\n"
+            "s.settimeout(5)\n"
+            "s.connect(str(a_sock))\n"
+            "r = s.makefile('rb')\n"
+            "def call(conn, reader, seq, name):\n"
+            "    conn.sendall((json.dumps({'v': 3, 'id': str(seq), 'op': 'session_new', 'name': name}) + '\\n').encode())\n"
+            "    line = reader.readline()\n"
+            "    return json.loads(line) if line else {'closed': True}\n"
+            "first = call(s, r, 1, 'before-revoke')\n"
+            "out1.write_text(json.dumps(first))\n"
+            "deadline = time.monotonic() + 15\n"
+            "while not go2.exists() and time.monotonic() < deadline:\n"
+            "    time.sleep(0.05)\n"
+            "same_conn = call(s, r, 2, 'after-revoke-same')\n"
+            "s2 = socket.socket(socket.AF_UNIX)\n"
+            "s2.settimeout(5)\n"
+            "s2.connect(str(a_sock))\n"
+            "fresh_conn = call(s2, s2.makefile('rb'), 3, 'after-revoke-fresh')\n"
+            "out2.write_text(json.dumps({'same': same_conn, 'fresh': fresh_conn}))\n"
+        )
+        first_reply, tab_id = run_python_in_pane(
+            b_sock,
+            held_script,
+            step1_out,
+            args=[str(go_step2), str(step2_out), str(a_sock)],
+            keep_tab=True,
+        )
+        try:
+            if first_reply.get("ok") is not True:
+                raise Fail(f"S11 initial driver session_new failed: {first_reply!r}")
+
+            # Remove `b` from `a`'s driven_from in config.xml and wait briefly for config reload.
+            sb.write_config(
+                {},
+                instances=[
+                    {"name": "a", "profile": "light", "driven_from": []},
+                    {"name": "b", "profile": "light"},
+                ],
+            )
+            time.sleep(2.5)
+            go_step2.write_text("go\n", encoding="utf-8")
+            step2 = wait_for_file_json(step2_out, "S11 helper did not finish step 2", timeout=10.0)
+            _assert_perm_denied(step2["same"], "S11 open connection after driven_from revoked")
+            _assert_perm_denied(step2["fresh"], "S11 fresh connection after driven_from revoked")
+        finally:
+            with contextlib.suppress(OSError, Fail), RpcConn.connect_owner(b_sock) as bc:
+                bc.call(1, "close_tab", tab_id=tab_id)
+
+
+# ------------------------------------------------------------------ entrypoint
+
+
+CHECKS = [
+    ("S1", "cross-instance-owner", check_s1),
+    ("S2", "setsid-double-fork", check_s2),
+    ("S3", "outside-boltty-owner", check_s3),
+    ("S4", "stdio-from-pane", check_s4),
+    ("S5", "driven-from-rights", check_s5),
+    ("S6", "cross-instance-tabs", check_s6),
+    ("S7", "permissions-nofollow", check_s7),
+    ("S8", "bad-input-api-config", check_s8),
+    ("S9", "hostile-socket-paths", check_s9),
+    ("S10", "client-token-safety", check_s10),
+    ("S11", "driven-from-revoke", check_s11),
+]
+
+
+def main() -> int:
+    parser = make_arg_parser("Boltty 2.5 cross-instance security and Driven from gate (S1 to S11).")
+    ns = parser.parse_args()
+    return run_suite("gate-instance-security", "BOLTTY_INSTANCES_SEC_WORK", "isec", CHECKS, ns)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

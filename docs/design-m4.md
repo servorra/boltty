@@ -130,7 +130,10 @@ server whose /proc belongs to another pid namespace (its `/proc/self/stat` names
 start and names `/proc` and `--mount-proc`, because every walk would read the wrong processes.
 
 OWNER requires BOTH a client outside all of this server's terminal ancestry and
-a valid capability. Desktop-launched GUI clients and sshd-launched remote bridges
+a valid capability. A client with any other Boltty session server above it is
+refused too: such a server runs `boltty-server` and holds the flock on its
+`<socket>.lock`, both read from the kernel, and the client itself is not
+tested, so a `--stdio` bridge counts by its ancestry. Desktop-launched GUI clients and sshd-launched remote bridges
 can satisfy both. `boltty --stdio` launched inside a tab must instead bridge as
 an agent, including when its caller explicitly sends the real token. Do not
 upgrade an agent stream, proxy through an outside privileged helper, or retry a

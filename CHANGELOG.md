@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0 - Unreleased
+
+### Security
+
+- A program in a pane of another Boltty session server is no longer the owner of this one. Before, a program
+  running under a second server (started with `--socket`) could read this server's owner token and authenticate
+  with it, then stop the server or drive every pane. The owner check now refuses any client with another session
+  server above it, also after `setsid` and a double fork and through a `boltty-server --stdio` bridge started there.
+  Programs started outside every session server (another terminal, an ssh login, a systemd unit) are the owner as
+  before.
+
 ## 2.4.1 - 2026-12-16
 
 ### Changed

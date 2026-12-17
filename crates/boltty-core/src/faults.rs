@@ -145,6 +145,29 @@ pub(crate) fn pidns_unseen_peer_trusted() -> bool {
     planted("pidns-unseen-peer-trusted")
 }
 
+/// The owner walk does not look for other Boltty session servers above the peer, as before instances: a program in
+/// another server's pane is the owner here.
+pub(crate) fn other_server_ancestor_trusted() -> bool {
+    planted("other-server-ancestor-trusted")
+}
+
+/// The owner walk looks for other Boltty session servers only from the leader of the peer's session up, and finds
+/// none when that leader is gone, so a program that left another server's pane with setsid and a double fork passes.
+pub(crate) fn ancestry_stops_at_session() -> bool {
+    planted("ancestry-stops-at-session")
+}
+
+/// The owner walk takes the first process above the peer for a Boltty session server, so no client is the owner.
+pub(crate) fn outside_refused() -> bool {
+    planted("outside-refused")
+}
+
+/// A peer that runs `boltty-server` (a `--stdio` bridge) is judged by its own binary and trusted, and the processes
+/// above it are not looked at, so a bridge started in another server's pane is the owner here.
+pub(crate) fn peer_exe_counted() -> bool {
+    planted("peer-exe-counted")
+}
+
 /// The server starts with a /proc that belongs to another pid namespace, without checking it.
 pub fn pidns_foreign_proc() -> bool {
     planted("pidns-foreign-proc")

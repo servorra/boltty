@@ -1620,6 +1620,96 @@ fn process_identity(pid: i32) -> io::Result<ProcessIdentity> {
     Ok(identity)
 }
 
+/// Whether the process `pid` runs the session server's binary: `/proc/PID/exe` names a file called `boltty-server`,
+/// or `boltty-server (deleted)` once an upgrade replaced that file under the running server. False when the link
+/// cannot be read (another user's process, such as init or sshd, or one that has gone).
+fn runs_server_binary(pid: i32) -> bool {
+    let Ok(exe) = fs::read_link(format!("/proc/{pid}/exe")) else {
+        return false;
+    };
+    matches!(
+        exe.file_name().and_then(OsStr::to_str),
+        Some("boltty-server" | "boltty-server (deleted)")
+    )
+}
+
+/// The instance lock of the Boltty session server `pid`, proven from the kernel: the process runs the server's binary
+/// ([`runs_server_binary`]) and holds an exclusive flock on a file whose name ends in `.lock`. Every session server
+/// holds its instance lock ([`ServerLock`], `<socket>.lock`) for its whole life. That lock sits beside the server's
+/// socket, and a server started with `--socket` may put its socket in any folder, so a `.lock` file anywhere counts,
+/// not only one under the runtime folder. A program in a pane can change neither fact for a process above it; a
+/// program that copies the name only gets its own descendants refused. A `boltty-server --stdio` bridge holds no such
+/// lock and is no session server. None for any other process.
+fn server_lock_path(pid: i32) -> Option<PathBuf> {
+    if !runs_server_binary(pid) {
+        return None;
+    }
+    let locks = fs::read_to_string("/proc/locks").ok()?;
+    // A held lock reads "N: FLOCK  ADVISORY  WRITE PID MAJ:MIN:INODE START END"; a waiter's line has "->" after
+    // "N:" and is skipped. Files are matched by inode only: on some file systems (btrfs subvolumes) the device number
+    // /proc/locks shows differs from the one stat reports for the same file.
+    let held: Vec<u64> = locks
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            match fields.as_slice() {
+                [_, "FLOCK", _, "WRITE", owner, file, ..] if owner.parse::<i32>().ok() == Some(pid) => {
+                    file.rsplit(':').next()?.parse::<u64>().ok()
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    if held.is_empty() {
+        return None;
+    }
+    let mut found: Vec<PathBuf> = fs::read_dir(format!("/proc/{pid}/fd"))
+        .ok()?
+        .take(4096)
+        .flatten()
+        .filter_map(|fd| {
+            let path = fd.path();
+            let target = fs::read_link(&path).ok()?;
+            let named_lock = target.file_name()?.as_bytes().ends_with(b".lock");
+            (named_lock && fs::metadata(&path).is_ok_and(|meta| held.contains(&meta.ino()))).then_some(target)
+        })
+        .collect();
+    // The short-lived start and token locks are held beside the instance lock now and then; prefer the latter.
+    found.sort_by_key(|path| {
+        let name = path.as_os_str().as_bytes();
+        name.ends_with(b".startup.lock") || name.ends_with(b".owner.lock")
+    });
+    found.into_iter().next()
+}
+
+/// Whether a session server is found walking up from the leader of `peer`'s session instead of from the peer, as an
+/// owner check that trusted the session did. False when that leader is gone, so a program that left its pane with
+/// `setsid` and a double fork passes. Used only under the planted fault `ancestry-stops-at-session`.
+fn server_above_session_leader(peer: &ProcessIdentity) -> bool {
+    let Ok(mut current) = process_identity(peer.session) else {
+        return false;
+    };
+    // A leader that has exited but is not reaped yet (state Z) counts as gone, as it would for a check of whether
+    // the leader is alive.
+    let zombie = fs::read_to_string(format!("/proc/{}/stat", peer.session))
+        .ok()
+        .and_then(|stat| stat.rsplit_once(')').map(|(_, tail)| tail.trim_start().starts_with('Z')))
+        .unwrap_or(true);
+    if zombie {
+        return false;
+    }
+    for _ in 0..256 {
+        if current.pid != peer.pid && server_lock_path(current.pid).is_some() {
+            return true;
+        }
+        match process_identity(current.parent) {
+            Ok(parent) => current = parent,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 /// Server-observed provenance for audit; never taken from request arguments.
 #[derive(Clone, serde::Serialize)]
 pub struct AgentPeer {
@@ -1842,6 +1932,22 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
         return Ok(false);
     }
     let server = process_identity(std::process::id() as i32)?;
+    // A program under another Boltty session server (in one of its panes, or left behind by one, which that server
+    // adopts as a child subreaper) is an agent there and never the owner here. Only the processes above the peer are
+    // tested: a `boltty-server --stdio` bridge is the peer itself, and it is the owner exactly when its own ancestry
+    // says so. The planted faults below each undo one part of that, for the gate to show its check fails.
+    let ancestors_tested = if crate::faults::other_server_ancestor_trusted()
+        || (crate::faults::peer_exe_counted() && runs_server_binary(cred.pid))
+    {
+        false
+    } else if crate::faults::ancestry_stops_at_session() {
+        if server_above_session_leader(&peer) {
+            return Ok(false);
+        }
+        false
+    } else {
+        true
+    };
     let mut chain: Vec<ProcessIdentity> = Vec::new();
     let mut pid = cred.pid;
     for _ in 0..256 {
@@ -1862,6 +1968,12 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
                 || current.session == root.pid
                 || (current.pid == root.pid && root.start.is_none_or(|s| s == current.start))
         }) {
+            return Ok(false);
+        }
+        if ancestors_tested
+            && !chain.is_empty()
+            && (crate::faults::outside_refused() || server_lock_path(current.pid).is_some())
+        {
             return Ok(false);
         }
         if let Some(child) = chain.last()
@@ -1886,6 +1998,35 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
         pid = current.parent;
     }
     Ok(false)
+}
+
+/// The socket of the nearest Boltty session server above the peer of `stream` (the server whose pane the peer runs
+/// in, or which adopted it after it left that pane), found by the same test as [`owner_eligible`]'s walk. It may be
+/// this server's own socket; the caller compares. None when no session server is above the peer (a peer outside
+/// every server) or when the peer cannot be identified. The peer itself is not tested, as in the owner walk.
+pub fn server_ancestor(stream: &LocalStream) -> io::Result<Option<PathBuf>> {
+    let Some(peer) = stream.1 else {
+        return Ok(None);
+    };
+    if process_identity(peer.pid).ok() != Some(peer) {
+        return Ok(None);
+    }
+    let mut pid = peer.parent;
+    for _ in 0..256 {
+        let Ok(current) = process_identity(pid) else {
+            return Ok(None);
+        };
+        if let Some(lock) = server_lock_path(current.pid) {
+            let name = lock.as_os_str().as_bytes();
+            let socket = OsStr::from_bytes(&name[..name.len() - b".lock".len()]);
+            return Ok(Some(PathBuf::from(socket)));
+        }
+        if current.parent < 1 {
+            return Ok(None);
+        }
+        pid = current.parent;
+    }
+    Ok(None)
 }
 
 fn private_directory(path: &Path, create: bool) -> io::Result<File> {
