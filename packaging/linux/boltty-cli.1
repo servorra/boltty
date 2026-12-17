@@ -16,9 +16,10 @@ without it, a command in a pane talks to that pane's server, and any other to
 .BR main .
 .SH COMMANDS
 .TP
-.BR "server status" | start | stop | restart " [" --socket " PATH]"
+.BR "server status" | start | stop | restart | reset " [" --socket " PATH]"
 The session server's version, process ID and pane count; start it when none
-runs; stop it and its shells; or stop it and start a new one.
+runs; stop it and its shells; hand it over to the installed build keeping its
+shells; or stop it and start a new one.
 .TP
 .BR instance " " list | new | remove | profile | enable | disable
 The session server instances: list them, add one to the configuration, remove

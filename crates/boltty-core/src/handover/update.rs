@@ -463,6 +463,8 @@ mod tests {
     const SAMPLE_V3: &[u8] = include_bytes!("../../tests/handover/v3.state");
     /// Version 4: as version 3, without each pane's masked mirror terminal.
     const SAMPLE_V4: &[u8] = include_bytes!("../../tests/handover/v4.state");
+    /// Version 5: as version 4, with the instance's name (`main`) after the header.
+    const SAMPLE_V5: &[u8] = include_bytes!("../../tests/handover/v5.state");
 
     fn check(bytes: &[u8]) -> StateResult<u32> {
         let mut r = Reader::new(bytes);
@@ -483,6 +485,8 @@ mod tests {
         assert_eq!(&SAMPLE_V3[8..12], &3u32.to_le_bytes());
         assert_eq!(check(SAMPLE_V4), Ok(4));
         assert_eq!(&SAMPLE_V4[8..12], &4u32.to_le_bytes());
+        assert_eq!(check(SAMPLE_V5), Ok(5));
+        assert_eq!(&SAMPLE_V5[8..12], &5u32.to_le_bytes());
     }
 
     #[test]

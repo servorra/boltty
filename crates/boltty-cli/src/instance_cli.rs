@@ -133,13 +133,13 @@ fn run_inner(args: &[String]) -> Result<(), Problem> {
             // A new instance is Light unless asked (Y286 A); the planted fault makes it Full.
             let default = if Faults::from_environment().is("instance-new-defaults-full") { Profile::Full } else { Profile::Light };
             let profile = profile.unwrap_or(default);
-            servers::add(name, profile).map_err(failed)?;
+            servers::add(name, profile, None).map_err(failed)?;
             println!("Instance {name} added ({}). Start it with: boltty-cli --instance {name} server start", profile.name());
             Ok(())
         }
         "remove" => {
             let name = named(rest)?;
-            servers::remove(name).map_err(failed)?;
+            servers::remove(name, None).map_err(failed)?;
             println!("Instance {name} removed. Its logs were kept.");
             Ok(())
         }
@@ -153,7 +153,7 @@ fn run_inner(args: &[String]) -> Result<(), Problem> {
             if !settings()?.knows_instance(name) {
                 return Err(failed(format!("there is no instance named {name}: add it with boltty-cli instance new {name}")));
             }
-            match servers::set_profile(name, profile).map_err(failed)? {
+            match servers::set_profile(name, profile, None).map_err(failed)? {
                 ProfileApplied::Now => println!("{name} is now a {} server.", label(profile)),
                 ProfileApplied::NextStart => {
                     println!("{name} is set to {}; it applies at its next start.", label(profile));

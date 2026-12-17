@@ -20,10 +20,11 @@ everything in it running, and the next window shows it again. When you close the
 ```sh
 boltty-cli server status     # version, pid and number of panes
 boltty-cli server stop       # ends the server, and every shell with it
-boltty-cli server restart    # stops it and starts a new one
+boltty-cli server restart    # the installed build takes over, every shell keeps running
+boltty-cli server reset      # stops it and starts a new one
 ```
 
-`stop` and `restart` end your shells without asking, and are refused from inside a Boltty pane. The window's command
+`stop` and `reset` end your shells without asking. All three are refused from inside a Boltty pane. The window's command
 palette has both too, and asks first. See [the session server](terminal.md#the-session-server).
 
 A program that left its pane (`setsid`, `nohup`, a double fork) keeps running when its server stops, and it never
@@ -151,7 +152,8 @@ boltty-cli update-server
 
 Your shells, the programs in them, their screens and their history stay, and open windows reconnect by themselves. The
 palette's **Update the session server** does the same. The update is refused, and changes nothing, while a coding agent
-runs in Blocks view: update between its turns. `boltty-cli server restart` is the other way, and it ends every shell.
+runs in Blocks view: update between its turns. `boltty-cli server restart` does the same handover; `boltty-cli server reset` is the other way, and it ends every
+shell.
 See [update-server](cli.md#update-server).
 
 ## After a reboot

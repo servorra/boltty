@@ -159,7 +159,7 @@ pub struct Config {
     /// not only the last one.
     pub reopen_windows: bool,
     /// The top-level settings as the file holds them, without `instances`: what an instance's settings start from.
-    pub(crate) document: serde_json::Map<String, serde_json::Value>,
+    pub(crate) document: TopLevel,
 }
 
 /// Terminal colours set apart from the window theme; each unset one follows the theme.
@@ -196,6 +196,18 @@ pub enum TabStyle { #[default] Horizontal, Vertical }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TabGroups { #[default] Project, Flat }
 /// The message for a `tab_groups` value other than the two it takes.
+/// The top-level settings a file held, kept with its Config for [`Config::for_instance`]. It is how the Config was
+/// read, not a setting: its Debug output names nothing, so two Configs with the same settings print alike however they
+/// were read.
+#[derive(Clone, Default)]
+pub struct TopLevel(pub(crate) serde_json::Map<String, serde_json::Value>);
+
+impl std::fmt::Debug for TopLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TopLevel")
+    }
+}
+
 /// Which tabs a window shows (`window_tabs`): the ones it owns, or every tab of its server, as before 2.5.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WindowTabs { #[default] Own, All }
@@ -553,7 +565,7 @@ impl Default for Config {
             instances: Vec::new(),
             window_tabs: WindowTabs::Own,
             reopen_windows: true,
-            document: serde_json::Map::new(),
+            document: TopLevel::default(),
         }
     }
 }
@@ -1336,7 +1348,7 @@ impl Config {
         if config.columns * config.rows > 250_000 {
             return Err("terminal dimensions exceed 250000 cells".into());
         }
-        config.document = object.iter().filter(|(key, _)| *key != "instances").map(|(k, v)| (k.clone(), v.clone())).collect();
+        config.document = TopLevel(object.iter().filter(|(key, _)| *key != "instances").map(|(k, v)| (k.clone(), v.clone())).collect());
         Ok((config, ignored))
     }
 }

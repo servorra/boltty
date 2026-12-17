@@ -25,7 +25,7 @@ pub const STOP_WAIT: Duration = Duration::from_secs(5);
 /// What to say when there is no server.
 pub const NONE_RUNNING: &str = "No session server is running.";
 /// Why a refused owner check is refused, and what to do instead.
-const NOT_OWNER: &str = "only the session server's owner may do this, and a program inside one of its panes is not \
+pub(crate) const NOT_OWNER: &str = "only the session server's owner may do this, and a program inside one of its panes is not \
                          the owner: run it from another terminal, or use Restart session server or Stop session \
                          server in Boltty's command palette";
 

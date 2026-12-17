@@ -394,7 +394,7 @@ and "Close without asking" (`close_without_asking`, the list above), each with R
 
 The session server holds every shell and agent; windows are its clients, so closing a window keeps them running. A
 server keeps running the program it was started from, also after an upgrade, until you update it (which keeps its
-shells, see `update-server` below) or restart it (which ends them). For a first tour of sessions and of servers on
+shells, see `update-server` below; `server restart` does the same) or reset it (which ends them). For a first tour of sessions and of servers on
 other machines, see [Sessions and remote machines](sessions.md).
 
 A window starts a server when nothing is listening: the user unit if it is enabled and the socket is the default one,
@@ -406,15 +406,18 @@ From a terminal:
 ```text
 boltty-cli server status [--socket PATH]    version, pid and pane count; exit 3 when no server runs
 boltty-cli server stop [--socket PATH]      stops it (every pane ends at once) and waits until it is gone, at most 5 s
-boltty-cli server restart [--socket PATH]   stops it and starts a new one from the installed boltty-server
+boltty-cli server restart [--socket PATH]   the installed build takes over in the same process; shells keep running
+boltty-cli server reset [--socket PATH]     stops it and starts a new one from the installed boltty-server
 boltty-cli update-server [--end-shells] [--socket PATH]
                                             moves it to the installed build and keeps its shells
 ```
 
 `stop` ends every pane at once and waits until the server is gone, at most 5 seconds. It prints `Session server
 stopped.`, or `No session server is running.` and succeeds when none runs. A server that runs as the user unit is
-stopped with `systemctl --user stop` and restarted with `systemctl --user restart`; any other server is stopped and a
-new one started. `restart` opens no tab and prints `Session server restarted (version ...).` `status` prints `Session
+stopped with `systemctl --user stop` and reset with `systemctl --user restart`; any other server is stopped and a new
+one started. `reset` opens no tab and prints `Session server reset (version ...). Its shells were ended.` `restart`
+is the handover of `update-server`: it prints `Session server restarted (version ...). N shells kept running.`, keeps
+a unit's process, and when it is refused changes nothing and names `server reset`. `status` prints `Session
 server version ..., pid ..., N panes.`, or `No session server is running.` and exits 3.
 
 Stop session server and Restart session server in the palette and the app menu (the Boltty icon in the title bar) ask
@@ -445,7 +448,7 @@ cannot keep its
 shells; `--end-shells` then restarts it. With `keep_shells_on_upgrade` off, the command says how many shells would end
 and changes nothing unless `--end-shells` is given; with `--end-shells` the panes come back as after any restart (see
 [restore after a restart](#restore-after-a-restart)). A crash or a reboot still ends every shell, and so do `server
-restart` and a restart of the systemd unit.
+reset` and `systemctl --user restart` of the unit; `systemctl --user reload` runs the handover instead.
 
 `boltty-cli connect HOST [SESSION]` reaches the session server on another machine over the system's `ssh`. With a
 display it opens a window for that host (it starts `boltty --connect HOST`), showing SESSION first when one is named;
@@ -492,7 +495,7 @@ A server that runs as the systemd user unit (below) adds a line to `status`: `Ru
 
 Without `--socket` the commands take the server of the pane they run in (`BOLTTY_SOCKET`), else the default one.
 Only the server's owner may stop it: a program inside one of its own panes is not the owner, so `server stop` and
-`server restart` from a Boltty pane are refused; run them from another terminal, or use the palette. An older server
+`server restart` or `reset` from a Boltty pane are refused; run them from another terminal, or use the palette. An older server
 without the stop operation is sent SIGTERM, which stops it the same way.
 
 ### Running the server as a systemd unit
@@ -501,8 +504,9 @@ The `boltty-server` package installs the user unit `boltty-server.service`, swit
 `systemctl --user enable --now boltty-server`: the server then starts at login and a package upgrade never restarts
 it. While the unit is enabled and a window, or `boltty-cli server restart`, finds no server on the default socket, it
 starts the unit instead of a server of its own (given `--config` or `--post-ai` it starts its own, since the unit
-takes neither). Stopping and restarting a server that runs as the unit go through `systemctl --user stop` and
-`restart`, after the same owner check as above; a program in one of its panes still cannot do either. The unit stops
+takes neither). Stopping and resetting a server that runs as the unit go through `systemctl --user stop` and
+`restart`, after the same owner check as above; a program in one of its panes still cannot do either. `server
+restart` and `systemctl --user reload` keep the unit's process and its shells. The unit stops
 only the server: its panes end, and a program that detached from its pane (`setsid`) keeps running. `BOLTTY_UNIT`
 names another user unit for these commands (default `boltty-server.service`).
 

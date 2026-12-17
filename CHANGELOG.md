@@ -23,6 +23,15 @@
 - Saved history records which instance ran each command; `boltty-cli history --instance NAME` shows only that
   instance's.
 - The settings `window_tabs` and `reopen_windows`, for the windows that own their tabs.
+- `boltty-cli server reset` ends every shell and starts the session server afresh, which is what `server restart`
+  did before.
+
+### Changed
+
+- `boltty-cli server restart` keeps the shells: the installed build takes over the running server in its own process,
+  as `update-server` does, and it prints how many shells kept running. When the handover is refused (a coding agent
+  mid-turn in Blocks view, or `keep_shells_on_upgrade` off) it changes nothing and names `server reset` or
+  `--end-shells`; it never ends the shells on its own. The handover state now names the server's instance (format 5).
 
 ### Security
 

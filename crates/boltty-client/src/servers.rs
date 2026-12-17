@@ -48,6 +48,29 @@ pub struct ServerState {
     pub enabled: bool,
     /// Why it could not be asked (a socket it does not own, a server that does not answer as its owner).
     pub socket_error: Option<String>,
+    /// This process is not the server's owner (it runs below a session server, in a pane): it may not act on it.
+    pub not_owner: bool,
+}
+
+/// What a Restart that kept the shells did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Restarted {
+    /// The build that runs now.
+    pub version: String,
+    /// How many shells kept running; 0 when the server did not run and was started.
+    pub shells_kept: usize,
+    /// The server did not run, and a fresh one was started.
+    pub started: bool,
+}
+
+impl Restarted {
+    /// The line the command prints and Settings > Servers shows on the card.
+    pub fn line(&self) -> String {
+        if self.started {
+            return format!("Session server started (version {}).", self.version);
+        }
+        format!("Session server restarted (version {}). {} kept running.", self.version, shells(self.shells_kept))
+    }
 }
 
 /// The profile of instance `name` in `config`: `main` is always Full.
@@ -86,6 +109,7 @@ pub fn state(config: &Config, name: &str) -> ServerState {
         uptime_secs: None,
         enabled: unit_enabled(&unit_of(name)),
         socket_error: None,
+        not_owner: false,
     };
     match running(&socket) {
         Ok(None) => {}
@@ -106,7 +130,10 @@ pub fn state(config: &Config, name: &str) -> ServerState {
             }
             server.client.disconnect();
         }
-        Err(error) => found.socket_error = Some(error),
+        Err(error) => {
+            found.not_owner = error == lifecycle::NOT_OWNER;
+            found.socket_error = Some(error);
+        }
     }
     found
 }
@@ -117,16 +144,29 @@ fn unit_enabled(unit: &str) -> bool {
         .is_ok_and(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "enabled")
 }
 
-/// The settings file the instances are listed in.
-fn settings() -> Result<Settings, String> {
-    let path = boltty_state::platform::settings_path().ok_or("no settings folder (HOME is not set)")?;
+/// The settings file the instances are listed in: `config`, else the usual one.
+fn settings(config: Option<&Path>) -> Result<Settings, String> {
+    let path = match config {
+        Some(path) => path.to_owned(),
+        None => boltty_state::platform::settings_path().ok_or("no settings folder (HOME is not set)")?,
+    };
     Settings::open(path)
+}
+
+/// The socket of instance `name`, or why there is none.
+fn socket(name: &str) -> Result<PathBuf, String> {
+    socket_of(name).map_err(|e| format!("finding the session socket: {e}"))
+}
+
+/// The command that names instance `name` in a hint: `boltty-cli` for main, `boltty-cli --instance NAME` else.
+fn cli_for(name: &str) -> String {
+    if name == MAIN { "boltty-cli".to_owned() } else { format!("boltty-cli --instance {name}") }
 }
 
 /// Start: starts instance `name` when it does not run, through its unit when that is enabled, else the installed
 /// `boltty-server`. Ok(None) when it already ran, else Ok(the version that now runs).
 pub fn start(name: &str) -> Result<Option<String>, String> {
-    let socket = socket_of(name).map_err(|e| format!("finding the session socket: {e}"))?;
+    let socket = socket(name)?;
     if let Some(server) = running(&socket)? {
         server.client.disconnect();
         return Ok(None);
@@ -138,7 +178,7 @@ pub fn start(name: &str) -> Result<Option<String>, String> {
 
 /// Stop: stops instance `name` and ends its shells. False when it did not run.
 pub fn stop(name: &str) -> Result<bool, String> {
-    let socket = socket_of(name).map_err(|e| format!("finding the session socket: {e}"))?;
+    let socket = socket(name)?;
     let Some(server) = running(&socket)? else {
         return Ok(false);
     };
@@ -146,32 +186,162 @@ pub fn stop(name: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Restart: a new server for instance `name` (started when it does not run); gives the version that runs.
-pub fn restart(name: &str) -> Result<String, String> {
-    let socket = socket_of(name).map_err(|e| format!("finding the session socket: {e}"))?;
+/// Restart: hands instance `name` over to the build installed now, in its own process, keeping every shell. See
+/// [`restart_at`].
+pub fn restart(name: &str, end_shells: bool, config: Option<&Path>) -> Result<Restarted, Vec<String>> {
+    let socket = socket(name).map_err(|message| vec![format!("boltty-cli: {message}")])?;
+    restart_at(&socket, name, end_shells, config)
+}
+
+/// Restart of the server at `socket`, which serves instance `name`: the handover of `update-server`, so the server
+/// keeps its pid (and a unit its MainPID), its shells, screens, history and permissions. A server that does not run
+/// is started. A refused handover (an agent in Blocks view mid-turn, a build that cannot read the state) changes
+/// nothing and says how to end the shells instead; it never ends them on its own. With `keep_shells_on_upgrade` off
+/// for this instance the restart is refused unless `end_shells`, which resets. Err holds the lines to print.
+///
+/// Planted faults: `restart-ends-shells` resets every time, `restart-falls-back` resets when the handover is
+/// refused, `restart-ignores-keep-setting` ends the shells with `keep_shells_on_upgrade` off without being asked.
+pub fn restart_at(socket: &Path, name: &str, end_shells: bool, config: Option<&Path>) -> Result<Restarted, Vec<String>> {
+    let one = |message: String| vec![format!("boltty-cli: {message}")];
+    let faults = Faults::from_environment();
+    let Some(server) = running(socket).map_err(one)? else {
+        let (client, hello) = lifecycle::start(socket, config, StartupOverrides::default()).map_err(one)?;
+        client.disconnect();
+        return Ok(Restarted { version: hello_version(&hello), shells_kept: 0, started: true });
+    };
+    let reset_now = |server: lifecycle::Running| -> Result<Restarted, Vec<String>> {
+        let (client, hello) = lifecycle::restart(server, socket, config, StartupOverrides::default()).map_err(one)?;
+        client.disconnect();
+        Ok(Restarted { version: hello_version(&hello), shells_kept: 0, started: false })
+    };
+    if faults.is("restart-ends-shells") || end_shells {
+        return reset_now(server);
+    }
+    let reset_hint = format!("To end the shells and start afresh: {} server reset", cli_for(name));
+    if !server.takes_update {
+        return Err(vec![
+            format!("boltty-cli: this session server ({}) cannot keep its shells across a restart.", server.version),
+            reset_hint,
+        ]);
+    }
+    let keep = Config::load(config).ok().and_then(|config| config.for_instance(name)).is_none_or(|c| c.keep_shells_on_upgrade);
+    if !keep && faults.is("restart-ignores-keep-setting") {
+        return reset_now(server);
+    }
+    match handover(server, socket) {
+        Ok(back) => Ok(Restarted { version: back.version, shells_kept: back.panes, started: false }),
+        Err(Refusal::KeepShellsOff(message)) => {
+            let message = message.replacen("This update ends ", "this restart ends ", 1);
+            Err(vec![
+                format!("boltty-cli: {message}"),
+                back_line(name, config).to_owned(),
+                format!("Nothing was changed. To go ahead: {} server restart --end-shells", cli_for(name)),
+            ])
+        }
+        Err(Refusal::Refused(message)) if faults.is("restart-falls-back") => {
+            let _ = message;
+            let server = running(socket).map_err(one)?.ok_or_else(|| one(NONE_RUNNING.to_owned()))?;
+            reset_now(server)
+        }
+        Err(Refusal::Refused(message)) => Err(vec![format!("boltty-cli: {message}"), reset_hint]),
+        Err(Refusal::Failed(message)) => Err(one(message)),
+    }
+}
+
+/// Reset: ends instance `name`'s shells and starts it afresh (through `systemctl --user restart` when its unit runs
+/// it); a stopped instance is started. Gives the version that runs.
+pub fn reset(name: &str, config: Option<&Path>) -> Result<String, String> {
+    reset_at(&socket(name)?, config)
+}
+
+/// [`reset`] for the server at `socket`. The planted fault `restart-keeps-server` leaves a running server running
+/// and starts beside it, as the restart that ended shells once did under that fault.
+pub fn reset_at(socket: &Path, config: Option<&Path>) -> Result<String, String> {
     let overrides = StartupOverrides::default();
-    let (client, hello) = match running(&socket)? {
-        Some(server) => lifecycle::restart(server, &socket, None, overrides)?,
-        None => lifecycle::start(&socket, None, overrides)?,
+    let (client, hello) = match running(socket)? {
+        Some(server) if !Faults::from_environment().is("restart-keeps-server") => {
+            lifecycle::restart(server, socket, config, overrides)?
+        }
+        _ => lifecycle::start(socket, config, overrides)?,
     };
     client.disconnect();
     Ok(hello_version(&hello))
 }
 
-/// Reset: ends instance `name`'s shells and starts it afresh; gives the version that runs.
-pub fn reset(name: &str) -> Result<String, String> {
-    restart(name)
+/// What came back after a handover.
+struct Back {
+    version: String,
+    panes: usize,
+    ended: bool,
+}
+
+/// Why a handover did not happen.
+enum Refusal {
+    /// `keep_shells_on_upgrade` is off: the server's sentence on what would end.
+    KeepShellsOff(String),
+    /// The server refused (an agent mid-turn, a build that cannot read the state): its reason.
+    Refused(String),
+    /// It could not be asked, or did not come back.
+    Failed(String),
+}
+
+/// Asks `server` at `socket` for the handover to the installed build, keeping the shells, and waits for the new build
+/// to answer in the same process.
+fn handover(server: lifecycle::Running, socket: &Path) -> Result<Back, Refusal> {
+    handover_with(server, socket, false)
+}
+
+fn handover_with(server: lifecycle::Running, socket: &Path, end_shells: bool) -> Result<Back, Refusal> {
+    let (pid, image) = (server.pid, server.image.clone());
+    let reply = server.client.exchange(3, "update_server", &json!({"end_shells": end_shells}));
+    server.client.disconnect();
+    let result = match reply {
+        Ok(result) => result,
+        Err(error) if error.code == "update_refused" && error.message.starts_with("This update ends ") => {
+            return Err(Refusal::KeepShellsOff(error.message));
+        }
+        Err(error) if error.code == "update_refused" => return Err(Refusal::Refused(error.message)),
+        Err(error) => return Err(Refusal::Failed(error.message)),
+    };
+    let ended = result["shells_ended"] == true;
+    // The same pid answers again once the new build runs; with the shells ended, any pid that answers.
+    let deadline = Instant::now() + BACK_WAIT;
+    loop {
+        thread::sleep(Duration::from_millis(50));
+        // The old image answers under the same pid until its exec: wait for a new one.
+        if let Ok(Some(back)) = running(socket)
+            && (ended || back.pid == pid)
+            && (image.is_null() || back.image != image)
+        {
+            let panes = back.client.tab_ids().map(|tabs| tabs.len()).unwrap_or(0);
+            back.client.disconnect();
+            return Ok(Back { version: back.version, panes, ended });
+        }
+        if Instant::now() >= deadline {
+            return Err(Refusal::Failed(format!(
+                "the session server did not answer within {} s of its handover",
+                BACK_WAIT.as_secs()
+            )));
+        }
+    }
+}
+
+/// What a refusal says comes back when the shells end, by instance `name`'s Restore layout.
+fn back_line(name: &str, config: Option<&Path>) -> &'static str {
+    let restore =
+        Config::load(config).ok().and_then(|config| config.for_instance(name)).is_none_or(|config| config.restore_layout);
+    if restore { BACK_ON } else { BACK_OFF }
 }
 
 /// Update: moves instance `name`'s running server to the build installed now, keeping its shells unless
 /// `end_shells`. Ok is the line to print, Err the lines of a refusal or failure.
-pub fn update(name: &str, end_shells: bool) -> Result<String, Vec<String>> {
-    let socket = socket_of(name).map_err(|e| vec![format!("boltty-cli: finding the session socket: {e}")])?;
-    update_socket(&socket, name, end_shells)
+pub fn update(name: &str, end_shells: bool, config: Option<&Path>) -> Result<String, Vec<String>> {
+    let socket = socket(name).map_err(|message| vec![format!("boltty-cli: {message}")])?;
+    update_socket(&socket, name, end_shells, config)
 }
 
 /// [`update`] for the server at `socket`, which serves instance `name`.
-pub fn update_socket(socket: &Path, name: &str, end_shells: bool) -> Result<String, Vec<String>> {
+pub fn update_socket(socket: &Path, name: &str, end_shells: bool, config: Option<&Path>) -> Result<String, Vec<String>> {
     let one = |message: String| vec![format!("boltty-cli: {message}")];
     let Some(server) = running(socket).map_err(one)? else {
         return Ok(NONE_RUNNING.to_owned());
@@ -189,55 +359,19 @@ pub fn update_socket(socket: &Path, name: &str, end_shells: bool) -> Result<Stri
         client.disconnect();
         return Ok(format!("The session server runs {}. Its shells were ended.", hello_version(&hello)));
     }
-    let (pid, image) = (server.pid, server.image.clone());
-    let reply = server.client.exchange(3, "update_server", &json!({"end_shells": end_shells}));
-    server.client.disconnect();
-    let result = match reply {
-        Ok(result) => result,
-        Err(error) if error.code == "update_refused" && error.message.starts_with("This update ends ") => {
+    match handover_with(server, socket, end_shells) {
+        Ok(back) if back.ended => Ok(format!("The session server runs {}. Its shells were ended.", back.version)),
+        Ok(back) => Ok(format!("The session server runs {}. {} kept running.", back.version, shells(back.panes))),
+        Err(Refusal::KeepShellsOff(message)) => {
             // keep_shells_on_upgrade is off: say what would end, what comes back, and how to go ahead.
-            let message = error.message.replacen("This update ends ", "this update ends ", 1);
-            let restore = Config::load(None)
-                .ok()
-                .and_then(|config| config.for_instance(name))
-                .is_none_or(|config| config.restore_layout);
-            let again = if name == MAIN {
-                "boltty-cli update-server --end-shells".to_owned()
-            } else {
-                format!("boltty-cli --instance {name} update-server --end-shells")
-            };
-            return Err(vec![
+            let message = message.replacen("This update ends ", "this update ends ", 1);
+            Err(vec![
                 format!("boltty-cli: {message}"),
-                (if restore { BACK_ON } else { BACK_OFF }).to_owned(),
-                format!("Nothing was changed. To go ahead: {again}"),
-            ]);
+                back_line(name, config).to_owned(),
+                format!("Nothing was changed. To go ahead: {} update-server --end-shells", cli_for(name)),
+            ])
         }
-        Err(error) => return Err(one(error.message)),
-    };
-    let ended = result["shells_ended"] == true;
-    // The same pid answers again once the new build runs; with the shells ended, any pid that answers.
-    let deadline = Instant::now() + BACK_WAIT;
-    loop {
-        thread::sleep(Duration::from_millis(50));
-        // The old image answers under the same pid until its exec: wait for a new one.
-        if let Ok(Some(back)) = running(socket)
-            && (ended || back.pid == pid)
-            && (image.is_null() || back.image != image)
-        {
-            let panes = back.client.tab_ids().map(|tabs| tabs.len()).unwrap_or(0);
-            back.client.disconnect();
-            return Ok(if ended {
-                format!("The session server runs {}. Its shells were ended.", back.version)
-            } else {
-                format!("The session server runs {}. {} kept running.", back.version, shells(panes))
-            });
-        }
-        if Instant::now() >= deadline {
-            return Err(one(format!(
-                "the session server did not answer within {} s of its update",
-                BACK_WAIT.as_secs()
-            )));
-        }
+        Err(Refusal::Refused(message) | Refusal::Failed(message)) => Err(one(message)),
     }
 }
 
@@ -247,18 +381,18 @@ fn shells(count: usize) -> String {
 }
 
 /// Add a server: lists instance `name` with `profile` in the settings file. It does not start.
-pub fn add(name: &str, profile: Profile) -> Result<(), String> {
-    settings()?.add_instance(name, profile)
+pub fn add(name: &str, profile: Profile, config: Option<&Path>) -> Result<(), String> {
+    settings(config)?.add_instance(name, profile)
 }
 
 /// Remove…: takes instance `name` out of the settings file and deletes its restore folder and AI conversations; its
 /// logs stay (they are the user's record). Refused for `main` and while it runs with panes; a server running
 /// without panes is stopped first. The planted fault `remove-takes-logs` deletes the logs too.
-pub fn remove(name: &str) -> Result<(), String> {
+pub fn remove(name: &str, config: Option<&Path>) -> Result<(), String> {
     if name == MAIN {
         return Err("main cannot be removed".to_owned());
     }
-    let mut settings = settings()?;
+    let mut settings = settings(config)?;
     if settings.config().instance(name).is_none() {
         return Err(format!("there is no instance named {name}"));
     }
@@ -306,14 +440,16 @@ pub enum ProfileApplied {
     NextStart,
 }
 
-/// The profile control: writes instance `name`'s profile to the settings file and, when it runs, asks the server to
-/// switch. Refused for `main`, which is always Full.
-pub fn set_profile(name: &str, profile: Profile) -> Result<ProfileApplied, String> {
+/// The profile control: writes instance `name`'s profile to the settings file (`main`'s is the top-level `profile`
+/// key, an instance's the `profile` of its entry) and, when it runs, asks the server to switch.
+pub fn set_profile(name: &str, profile: Profile, config: Option<&Path>) -> Result<ProfileApplied, String> {
+    let mut settings = settings(config)?;
     if name == MAIN {
-        return Err("main is always a Full server".to_owned());
+        settings.set("profile", json!(profile.name()))?;
+    } else {
+        settings.set_instance(name, "profile", Some(json!(profile.name())))?;
     }
-    settings()?.set_instance(name, "profile", Some(json!(profile.name())))?;
-    let socket = socket_of(name).map_err(|e| format!("finding the session socket: {e}"))?;
+    let socket = socket(name)?;
     let Some(server) = running(&socket)? else {
         return Ok(ProfileApplied::NextStart);
     };

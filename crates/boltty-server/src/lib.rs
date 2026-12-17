@@ -15,10 +15,12 @@ use boltty_client::{faults::Faults, programs};
 use boltty_core::{Engine, platform};
 use boltty_state::{config, restore, settings};
 
-/// Runs the session server on `socket` as the program does for `--server`: the planted faults of a gate build, then
-/// what the panes' programs are told (BOLTTY_SOCKET, the program that draws the logo), then the server itself.
+/// Runs the session server on `socket` for instance `instance` as the program does for `--server`: the planted faults
+/// of a gate build, then what the panes' programs are told (BOLTTY_SOCKET and BOLTTY_INSTANCE, the program that draws
+/// the logo), then the server itself. A take-over serves the instance its saved state names, when it names one.
 pub fn serve(
     socket: &Path,
+    instance: &str,
     config_path: Option<&Path>,
     flags: config::StartupOverrides,
     take_over: Option<std::os::fd::RawFd>,
@@ -55,14 +57,22 @@ pub fn serve(
     // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other thread
     // reads the environment while it changes.
     unsafe { std::env::set_var("BOLTTY_SOCKET", socket) };
-    // And their instance's name, for scripts and prompts to read; no Boltty program takes it as an input.
+    let taken = match take_over {
+        // Read before any thread starts: the state and every kept fd are this process's own from the exec on. A
+        // state of version 5 or later names the instance and sets it.
+        Some(fd) => Some(
+            boltty_core::handover::update::take_over(fd)
+                .map_err(|error| format!("cannot take over from the previous server: {error}"))?,
+        ),
+        None => None,
+    };
+    // The instance's name, unless the state set it, for the server and for the panes' scripts and prompts to read;
+    // no Boltty program takes BOLTTY_INSTANCE as an input.
+    boltty_core::instance::set_name(instance);
     // SAFETY: as above, no other thread runs yet.
     unsafe { std::env::set_var("BOLTTY_INSTANCE", boltty_core::instance::name()) };
-    if let Some(fd) = take_over {
-        // Read before any thread starts: the state and every kept fd are this process's own from the exec on.
-        let taken = boltty_core::handover::update::take_over(fd)
-            .map_err(|error| format!("cannot take over from the previous server: {error}"))?;
-        return run_server_with(socket, config_path, flags, Some(taken));
+    if taken.is_some() {
+        return run_server_with(socket, config_path, flags, taken);
     }
     run_server_configured(socket, config_path, flags)
 }

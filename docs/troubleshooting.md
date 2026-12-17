@@ -51,17 +51,17 @@ boltty-cli update-server
 printed, when the new build cannot read the old state or while a coding agent runs in Blocks view. A server from before
 2.1, or `keep_shells_on_upgrade` off, needs `--end-shells`, which ends the shells.
 
-To restart it instead:
+`boltty-cli server restart` does the same handover and prints `Session server restarted (version <version>). N shells kept running.` To start afresh instead:
 
 ```sh
-boltty-cli server restart
+boltty-cli server reset
 ```
 
-It prints `Session server restarted (version <version>).` The old shells and agents end. Open windows find the new server and open a new tab. A server the window started itself is replaced by the `boltty-server` next to `boltty-cli`. A server run by `boltty-server.service` is stopped and restarted with `systemctl --user stop` and `systemctl --user restart`.
+It prints `Session server reset (version <version>). Its shells were ended.` The old shells and agents end. Open windows find the new server and open a new tab. A server the window started itself is replaced by the `boltty-server` next to `boltty-cli`. A server run by `boltty-server.service` is stopped and started again with `systemctl --user stop` and `systemctl --user restart`.
 
 **Restart session server** in the command palette, or in the Boltty menu, asks first. The card says `This ends 1 shell or agent.` or `This ends N shells and agents.` **Keep it** holds the keyboard, so Enter and Escape keep the old server.
 
-From inside one of the server's panes, `boltty-cli server stop` and `boltty-cli server restart` are refused:
+From inside one of the server's panes, `boltty-cli server stop`, `restart` and `reset` are refused:
 
 `only the session server's owner may do this, and a program inside one of its panes is not the owner: run it from another terminal, or use Restart session server or Stop session server in Boltty's command palette`
 

@@ -42,7 +42,8 @@ boltty-cli [--instance NAME] COMMAND ...
 boltty-cli server status [--socket PATH]
 boltty-cli server start [--socket PATH]
 boltty-cli server stop [--socket PATH]
-boltty-cli server restart [--socket PATH]
+boltty-cli server restart [--end-shells] [--socket PATH]
+boltty-cli server reset [--socket PATH]
 boltty-cli instance list [--json]
 boltty-cli instance new NAME [--profile full|light]
 boltty-cli instance remove NAME
@@ -190,7 +191,7 @@ Every command that talks to a session server takes `--instance NAME`, before or 
 
 ### server
 
-`server` talks to the session server. `status`, `start`, `stop` and `restart` are the commands. Without one it prints `boltty-cli server: say what to do` and the usage, and exits 2.
+`server` talks to the session server. `status`, `start`, `stop`, `restart` and `reset` are the commands. Without one it prints `boltty-cli server: say what to do` and the usage, and exits 2.
 
 The server is chosen as [Which server](#which-server) says.
 
@@ -199,9 +200,10 @@ The server is chosen as [Which server](#which-server) says.
 | `status` | Prints `Session server version VERSION, pid PID, N pane.` or `N panes.` | 0, or 3 when none is running |
 | `start` | Starts the server when none runs, the way a window does, and prints `Session server started (version VERSION).`; when one runs it prints `The session server is already running.` | 0 |
 | `stop` | Asks the running server to stop. Every pane ends at once. Waits until the socket is gone and the process has ended. Only the server's owner may stop it, the same check as every owner request, so a program inside one of the server's panes cannot. When the server runs as the user unit, this runs `systemctl --user stop boltty-server.service` instead | 0 |
-| `restart` | Stops it as `stop` does, then starts a new one. When the server runs as the user unit, this runs `systemctl --user restart boltty-server.service`. Otherwise it starts a new server the way a window does. Open windows find the new server and open a new tab on it | 0 |
+| `restart` | Hands the running server over to the installed build in its own process, as `update-server` does: the same pid, and every shell, screen and permission kept. Prints `Session server restarted (version VERSION). N shells kept running.` (`1 shell kept running.`). Refused, it changes nothing and exits 1: while a coding agent runs in Blocks view it prints the reason and `To end the shells and start afresh: boltty-cli server reset`; with `keep_shells_on_upgrade` off it says how many shells would end and `To go ahead: boltty-cli server restart --end-shells`. With `--end-shells` it resets. A server from before 2.1 cannot keep its shells, and `restart` says so | 0, or 1 when refused |
+| `reset` | Stops it as `stop` does, then starts a new one: every shell ends, and the restore brings back what it can. When the server runs as the user unit, this runs `systemctl --user restart` of the unit. Otherwise it starts a new server the way a window does. Prints `Session server reset (version VERSION). Its shells were ended.` | 0 |
 
-When none is running, `status` and `stop` print `No session server is running.` `stop` still exits 0. `status` exits 3. `restart` starts one and prints `Session server restarted (version VERSION).` A stop that finds a server prints `Session server stopped.`
+When none is running, `status` and `stop` print `No session server is running.` `stop` still exits 0. `status` exits 3. `restart` and `reset` start one, and `restart` then prints `Session server started (version VERSION).` A stop that finds a server prints `Session server stopped.`
 
 When the server runs as the user unit, `status` adds a line: `Run by boltty-server.service.`
 

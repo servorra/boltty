@@ -142,15 +142,15 @@ between its turns). A server from before 2.1 cannot keep its shells: `boltty-cli
 With **Keep shells across a server upgrade** (`keep_shells_on_upgrade`) off, the command says how many shells would end
 and changes nothing until you add `--end-shells`.
 
-Or restart it, which ends every shell:
+`boltty-cli server restart` is the same handover. Or reset it, which ends every shell:
 
 ```sh
-boltty-cli server restart
+boltty-cli server reset
 ```
 
-It prints `Session server restarted (version <version>).` Every shell and agent on the old server ends. Open windows find the new server and open a new tab on it.
+It prints `Session server reset (version <version>). Its shells were ended.` Every shell and agent on the old server ends. Open windows find the new server and open a new tab on it.
 
-A server the window started itself is replaced by the `boltty-server` next to `boltty-cli`. A server that is the main process of `boltty-server.service` is stopped and restarted through `systemctl --user` (`stop` and `restart` of that unit). `boltty-cli server status` then adds a line: `Run by boltty-server.service.`
+A server the window started itself is replaced by the `boltty-server` next to `boltty-cli`. A server that is the main process of `boltty-server.service` is stopped and started again through `systemctl --user` (`stop` and `restart` of that unit). `boltty-cli server status` then adds a line: `Run by boltty-server.service.`
 
 The same restart is **Restart session server** in the command palette and in the Boltty menu. It asks first. The card says `This ends 1 shell or agent.` or `This ends N shells and agents.` Enter and Escape keep the server.
 
@@ -158,7 +158,7 @@ On an upgrade from a release before the three programs, pacman prints a short no
 
 Closing the window does not restart the server. Closing the last pane does end a server that has no tabs left (about 200 ms after that close). The next window then starts a server again, by the rule in [The session server unit](#the-session-server-unit). `boltty-cli server restart` is the step the upgrade note names.
 
-`boltty-cli server stop` and `boltty-cli server restart` from inside one of the server's own panes are refused. Run them from another terminal, or use the palette. See [Troubleshooting](troubleshooting.md#an-old-session-server-after-an-update).
+`boltty-cli server stop`, `restart` and `reset` from inside one of the server's own panes are refused. Run them from another terminal, or use the palette. See [Troubleshooting](troubleshooting.md#an-old-session-server-after-an-update).
 
 ## Uninstall
 

@@ -288,6 +288,12 @@ impl Engine {
         }
         let mut w = Writer::new();
         write_header(&mut w);
+        // From version 5 on, the instance this server serves, which the new build goes on serving. The planted fault
+        // `handover-drops-profile` names `main` whatever the instance.
+        if crate::handover::written_version() >= 5 {
+            let name = if crate::faults::planted("handover-drops-profile") { crate::instance::MAIN } else { crate::instance::name() };
+            w.str(name);
+        }
         // The session settings are read again from the config by the new build; the clients' views belong to their
         // connections and are built again when they connect. Of the pane door only `started_from` is kept (after the
         // tabs); grants and questions end with the server that gave them, as they do at a restart. Side shells are not
@@ -331,6 +337,16 @@ impl Engine {
 fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Result<(u32, Option<Engine>)> {
     {
         let version = crate::handover::read_header(r)?;
+        if version >= 5 {
+            let name = r.string()?;
+            if name.is_empty() || name.len() > 32 || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+                return Err(crate::handover::error("the saved instance name is not one"));
+            }
+            // A take-over goes on as the instance the old build served; a check only reads it.
+            if fds.is_some() {
+                crate::instance::set_name(&name);
+            }
+        }
         let next_tab = r.u64()?;
         let next_command = r.u64()?;
         let workspace = restore_serde(r, "workspace")?;

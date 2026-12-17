@@ -30,11 +30,18 @@ use serde_json::Value;
 pub const MAGIC: &[u8; 8] = b"BOLTTYHS";
 /// The format this build writes and the newest it reads. Raise it whenever the body changes; each release keeps a
 /// sample of its own format under `tests/handover/` that the next one must read.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 /// The oldest format this build reads. Version 1 (2.1.0) has no `started_from`; version 2 adds it after the tabs;
 /// version 3 drops each terminal's second escape parser (the shell-integration observer watches the grid's parse);
-/// version 4 drops each pane's masked mirror terminal (blocks are masked when read).
+/// version 4 drops each pane's masked mirror terminal (blocks are masked when read); version 5 names the server's
+/// instance right after the header.
 pub const OLDEST: u32 = 1;
+
+/// The format this build writes and its hello names: [`VERSION`], or 4 under the planted fault
+/// `state-format-not-bumped` (which then writes no instance name either).
+pub fn written_version() -> u32 {
+    if crate::faults::planted("state-format-not-bumped") { 4 } else { VERSION }
+}
 
 /// The version a saved state says it has, after checking the magic. A version this build does not read is an
 /// error naming both versions.
@@ -59,7 +66,7 @@ pub(crate) fn write_header(w: &mut Writer) {
     for byte in MAGIC {
         w.u8(*byte);
     }
-    w.u32(VERSION);
+    w.u32(written_version());
 }
 
 fn save_duration(w: &mut Writer, duration: Duration) {

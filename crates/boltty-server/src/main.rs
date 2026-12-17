@@ -137,7 +137,10 @@ fn main() -> ExitCode {
     {
         return failed(&format!("{} is in the way", socket.display()));
     }
-    boltty_core::instance::set_name(&name);
+    // A take-over goes on as the instance the saved state names (an older state names none: then this one).
+    if take_over.is_none() {
+        boltty_core::instance::set_name(&name);
+    }
     if lanes && !stdio {
         return usage("--lanes goes with --stdio");
     }
@@ -155,7 +158,7 @@ fn main() -> ExitCode {
     } else if stdio {
         session::stdio_configured(&socket, config.as_deref(), overrides)
     } else {
-        boltty_server::serve(&socket, config.as_deref(), overrides, take_over)
+        boltty_server::serve(&socket, &name, config.as_deref(), overrides, take_over)
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

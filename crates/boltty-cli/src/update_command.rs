@@ -26,11 +26,17 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
     // Without --socket: the instance given, else the server of the pane this runs in, else main (as `server` does).
-    let resolved = match boltty_client::instance::resolve(socket, crate::instance()) {
+    // The planted fault: the update ignores `--instance` and reaches the pane's own server or main.
+    let instance = if boltty_client::faults::Faults::from_environment().is("update-server-ignores-instance") {
+        None
+    } else {
+        crate::instance()
+    };
+    let resolved = match boltty_client::instance::resolve(socket, instance) {
         Ok(resolved) => resolved,
         Err(error) => return failed(error.message()),
     };
-    match boltty_client::servers::update_socket(&resolved.socket, &resolved.name, end_shells) {
+    match boltty_client::servers::update_socket(&resolved.socket, &resolved.name, end_shells, None) {
         Ok(line) => {
             println!("{line}");
             ExitCode::SUCCESS

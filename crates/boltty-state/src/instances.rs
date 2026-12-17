@@ -194,7 +194,7 @@ impl Config {
             return Some(self.clone());
         }
         let entry = self.instance(name)?;
-        let mut document = self.document.clone();
+        let mut document = self.document.0.clone();
         for (key, value) in entry.settings.iter().filter(|(key, _)| INSTANCE_KEYS.contains(&key.as_str())) {
             document.insert(key.clone(), value.clone());
         }
