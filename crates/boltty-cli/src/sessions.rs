@@ -45,7 +45,10 @@ pub const USAGE: &str = "usage: boltty-cli COMMAND [--socket PATH] ...
   detach NAME: detach every window showing the session
   send NAME [--text TEXT] [--keys KEY...]: type into the session's focused pane
   capture NAME [--history N] [--json]: the session's screen, and N lines of history
-  wait NAME (--exit | --input) [--timeout S]: wait for the command's end or for the program to wait for input";
+  wait NAME (--exit | --input) [--timeout S]: wait for the command's end or for the program to wait for input
+  close PANE: close a pane by its id (inside a pane, another pane of its session, with the rights access gives)
+  switch NAME: inside a pane, show the session in that pane's window
+  access: inside a pane, ask the window for rights over the pane's session; prints granted or refused";
 
 /// Why a command did not do what it was asked.
 pub(crate) enum Problem {

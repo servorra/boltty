@@ -53,6 +53,9 @@ boltty-cli detach NAME
 boltty-cli send NAME [--text TEXT] [--keys KEY...]
 boltty-cli capture NAME [--history N] [--json]
 boltty-cli wait NAME (--exit | --input) [--timeout S]
+boltty-cli close PANE
+boltty-cli switch NAME
+boltty-cli access
 boltty-cli history [path|list|search|show|export|delete|clear]
 boltty-cli agent [--tab] NAME [DIR]
 boltty-cli mcp [--socket PATH] [--config PATH] [--post-ai]
@@ -144,8 +147,9 @@ Every one takes `--socket PATH` (before or after the command name; `attach` acce
 | `send NAME [--text TEXT] [--keys KEY...]` | Types into the session's focused pane. One of `--text` and `--keys` is needed |
 | `capture NAME [--history N] [--json]` | Prints the session's screen as the window shows it, masked, after `N` lines of history (0 to 100000). `--json` prints `{"history": [...], "screen": [...]}` |
 | `wait NAME (--exit | --input) [--timeout S]` | Waits until the pane's command ends and prints its exit code (`signal N` when a signal ended it), or until the program waits for input. `--timeout` takes 1 to 3600 seconds (default 30) and ends with `timed out` and exit 1 |
-
-`boltty-cli close PANE` closes one pane by id (as the owner, or from inside a pane with session access). Inside a Boltty pane with `pane_commands` on, `boltty-cli switch NAME` switches that pane's window to `NAME`, and `boltty-cli access` asks the window for rights over that pane's session.
+| `close PANE` | Closes a pane by its id. Inside a pane it closes another pane of its session, with the rights `access` gives |
+| `switch NAME` | Inside a pane, shows the session in that pane's window. From a terminal it exits 2: use `attach` |
+| `access` | Inside a pane, asks the window for rights over the pane's session and prints `granted` (exit 0) or `refused` (exit 1). From a terminal it exits 2: the owner has the rights already |
 
 Key names for `send --keys`: Enter, Tab, Escape, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown,
 Insert, Delete, BTab (Shift+Tab), F1 to F12, C-a to C-z, C-Space, C-\, C-] and M- with one character (Alt). An unknown key

@@ -13,7 +13,7 @@ const USAGE: &str = "usage: boltty-cli COMMAND
   connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first); without a display, its version, pid and pane count, or SESSION attached in this terminal
   update-server [--end-shells] [--socket PATH]: move the session server to the installed build, keeping its shells
   attach [NAME] [-d] [--socket PATH]: show a session in this terminal (no name: the picker)
-  new [-d] [-s NAME] [-c DIR] [-- COMMAND...]: a new session; has, ls, rename, kill, detach, send, capture, wait
+  new [-d] [-s NAME] [-c DIR] [-- COMMAND...]: a new session; has, ls, rename, kill, detach, send, capture, wait, close, switch, access
   history [path|list|search|show|export|delete|clear]: saved command history
   agent [--tab] NAME [DIR]: start an agent tool in a new pane (--list shows them)
   mcp [--socket PATH] [--config PATH] [--post-ai]: the agent-only MCP server
@@ -83,23 +83,26 @@ fn main() -> ExitCode {
 /// What `COMMAND --help` and `COMMAND -h` print: the command's own lines of the usage text, or for a session command
 /// the sessions text. `server` and `terminal-colors` take a word first, so `server stop --help` asks too. Nothing is
 /// asked of the program for it: no server starts and no file is read. `agent` and `history` answer a help flag
-/// themselves, and `mcp` and the bare program print the whole usage text through `options`.
+/// themselves, and the bare program prints the whole usage text through `options`.
 fn help_text(args: &[OsString]) -> Option<String> {
+    let faults = Faults::from_environment();
     let word = |index: usize| args.get(index).and_then(|arg| arg.to_str());
     let is_help = |text: Option<&str>| matches!(text, Some("--help" | "-h"));
     let command = word(0)?;
     let takes_word = matches!(command, "server" | "terminal-colors");
     // `connect HOST --help` asks too: the host comes first (the planted fault `connect-help-after-host` misses it).
     let connect_asks = command == "connect"
-        && !Faults::from_environment().is("connect-help-after-host")
+        && !faults.is("connect-help-after-host")
         && args.iter().skip(1).any(|arg| is_help(arg.to_str()));
     if !(is_help(word(1)) || takes_word && is_help(word(2)) || connect_asks) {
         return None;
     }
     let mut text = String::from("usage: boltty-cli COMMAND\n");
     match command {
-        "agent" | "history" | "mcp" => return None,
-        _ if sessions::handles(command) => return Some(sessions::USAGE.to_owned()),
+        "agent" | "history" => return None,
+        // The planted fault: `mcp --help` falls through to `options` and prints the whole usage text.
+        "mcp" if faults.is("help-mcp-full") => return None,
+        _ if sessions::handles(command) => return Some(without_pane_commands(sessions::USAGE)),
         _ => {
             let lines: Vec<&str> = USAGE
                 .lines()
@@ -112,6 +115,19 @@ fn help_text(args: &[OsString]) -> Option<String> {
         }
     }
     Some(text)
+}
+
+/// A help text as printed. The planted fault `help-sessions-omitted` leaves out `close`, `switch` and `access`: their
+/// lines in the sessions text, and their names in the top-level one.
+fn without_pane_commands(text: &str) -> String {
+    if !Faults::from_environment().is("help-sessions-omitted") {
+        return text.to_owned();
+    }
+    text.replace(", close, switch, access", "")
+        .lines()
+        .filter(|line| !matches!(line.trim_start().split([' ', ':']).next(), Some("close" | "switch" | "access")))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The commands that take Boltty's own options before or after their name.
@@ -135,7 +151,7 @@ fn options(args: &[String]) -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{}", without_pane_commands(USAGE));
                 return ExitCode::SUCCESS;
             }
             // Every Settings row's default as one JSON object {key: default}, the values Reset goes back to.

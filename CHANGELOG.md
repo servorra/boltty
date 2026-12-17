@@ -9,6 +9,13 @@
   close`, `switch` and `access`; Settings rows that were missing; and stale examples (JSON where the config is XML,
   an old schema version, `boltty mcp` for `boltty-cli mcp`) fixed. Saved history now has its own page on the site.
 
+### Fixed
+
+- `boltty-cli mcp --help` prints the `mcp` line, as every other command's help does, instead of the whole usage text.
+- `close`, `switch` and `access` are in the help: each has its line in the session commands' usage
+  (`boltty-cli new --help`), and `boltty-cli --help` names them with the other session commands. docs/cli.md lists
+  them too.
+
 ## 2.4.0 - 2026-12-16
 
 ### Added
