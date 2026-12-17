@@ -487,6 +487,7 @@ mod tests {
                 "Start an agent",
                 "Ask for a command",
                 "Help panel",
+                "Side shell",
                 "Pane agent access",
                 "Stop agents",
                 "Resume agents",
@@ -606,7 +607,7 @@ mod tests {
             pane: None,
             ..two_tabs()
         };
-        assert_eq!(labels(&top, "side"), ["Switch to side tabs"]);
+        assert_eq!(labels(&top, "side"), ["Side shell", "Switch to side tabs"]);
         let side = Context {
             side_tabs: true,
             ..top
@@ -615,7 +616,7 @@ mod tests {
             labels(&side, "switch"),
             ["Switch to top tabs", "Switch project"]
         );
-        assert_eq!(labels(&side, "side"), Vec::<String>::new());
+        assert_eq!(labels(&side, "side"), ["Side shell"]);
     }
 
     #[test]
@@ -725,6 +726,7 @@ mod tests {
                 Some("Ctrl+Shift+G"),
                 Some("Ctrl+Shift+K"),
                 Some("Ctrl+Shift+H"),
+                Some("Ctrl+Shift+S"),
                 Some("Ctrl+Shift+A"),
                 Some("Ctrl+Shift+Escape"),
                 // Resume agents, Pane Classic mode, Move project up and down, Restart session server, Update the session
