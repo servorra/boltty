@@ -24,9 +24,9 @@ When `config.xml` is malformed or holds a bad value, the window still opens with
 the last good settings and Settings shows the problem with its line. The file is
 left alone until you change something here. That change writes a well-formed file.
 
-Settings fits the window: 780 wide and at most 600 high when there is room, shorter
-in a short window (the page scrolls), and scaled down as a whole in a narrower
-window. A thin thumb at the right of a long page shows how far down you are.
+Settings fits the window: 780 wide and at most 600 high when there is room, shrinking
+to keep a 12 px margin in a smaller window (keeping the 200 px section list width, with
+the page scrolling). A thin thumb at the right of a long page shows how far down you are.
 
 **Reset to default** shows on a row whose value is not Boltty's default. It removes
 the key from the file. It does not write the default back. **Reset page to defaults**
@@ -110,9 +110,10 @@ Opening it sends nothing. See [AI features](ai-features.md).
 
 | Card | What it holds |
 | --- | --- |
-| Anthropic, OpenAI, xAI, Google | **Set up** or **Manage**. The key field, masked, under its description at the card's full width, with **Show** and **Save key** at its end; once stored, "In the system keyring. Boltty cannot show it again." with **Test**, **Replace** and **Remove** (which asks first and takes the provider's models out). The models a Test listed, each with a switch for Boltty's lists (`ai_models`, at most 32) |
+| Anthropic, OpenAI, xAI, Google | **Set up** or **Manage**. The key field, masked, under its description at the card's full width, with **Show** and **Save key** at its end; once stored, "In the system keyring. Boltty cannot show it again." with **Test**, **Replace** and **Remove** (which asks first and takes the provider's models out). A model whose key was set up before this page shows as **Own key** with **Test** and **Replace**. The models a Test listed, each with a switch for Boltty's lists (`ai_models`, at most 32); each switched-on model also shows its **Context window** (in tokens, with Reset when set by you) and its own **Prompt**. Each card ends with the provider's own prompt (`ai_provider_prompts`) |
+| Anthropic, xAI | Also a sign-in row (**Sign in with Claude** in your browser, or **Sign in with xAI** with a code entered on xAI's page) with **Sign in** and **Sign out**, and the sign-in's models |
 | OpenAI | Also **Continue with ChatGPT** (asks first, then signs in through the browser), the signed-in account with **Sign out**, and the ChatGPT plan's models |
-| Local endpoints | **Add endpoint**: Server (LM Studio, Ollama, Other), Address, Token (optional). Each endpoint with **Test** and **Remove**, its models with their switches, and a token field when the server asks for one. Kept in `ai_endpoints` |
+| Local endpoints | **Add endpoint**: Server (LM Studio, Ollama, Other), Address, Token (optional). Each endpoint with **Test** and **Remove**, its models with their switches, **Context window** and **Prompt**, a token field when the server asks for one, and a prompt for local models. Kept in `ai_endpoints` |
 
 The chevron at the right end of a card's header folds the card ("Fold Anthropic") and
 unfolds it again ("Unfold Anthropic"), as the side tabs' headers fold. A folded card
@@ -136,7 +137,7 @@ Panels, then Text, Window, Theme, Corners, Window colours, and Your own themes.
 | Changes | `tools` | Switch |
 | Recent | `tools` | Switch |
 | Agents | `tools` | Switch. Hidden while AI features are off. The list keeps what it already says about Agents |
-| Command input | `command_input` | Editor or Classic |
+| Command input | `command_input` | Editor or Classic. Sets the mode new panes start in and switches open panes; a single pane can be switched with its own Classic switch under the pane without changing this setting |
 | Blocks | `block_style` | Quiet or Cards. "Quiet lines between commands, or each command framed as a card." |
 | Status line | `status_line` | Show or Hide. "Session, server and masking, in one row at the bottom." |
 | Side tab lines | `side_tab_lines` | Git graph, Quiet, Trace, Cards, Off |
@@ -161,8 +162,8 @@ Panels, then Text, Window, Theme, Corners, Window colours, and Your own themes.
 
 **Theme**
 
-On Omarchy, while `colors.toml` of the current theme is there, an **Omarchy** card
-is first: "Follow the Omarchy theme, live." Choosing it writes `theme` `omarchy`
+On Omarchy, while `colors.toml` of the current theme is there, an **Omarchy theme** row
+with an **Omarchy** card is first: "Follow the Omarchy theme, live." Choosing it writes `theme` `omarchy`
 and nothing else. It is ringed while the window follows it.
 
 | Row | Key | Control |
@@ -257,7 +258,7 @@ unset. Reset shows while your colour differs from that, and takes that colour ou
 The last one takes `terminal_colors` out. While the window follows Omarchy, a
 terminal colour changes only itself.
 
-**Colour scheme**
+**Colours**
 
 | Row | Key | Control |
 | --- | --- | --- |
@@ -441,6 +442,19 @@ Reset page to defaults leaves them alone.
 page, where models, keys and sign-ins are added. The menus above list the models
 switched on there.
 
+**System prompts**
+
+Each level has a prompt box and a **Preview** button that shows the exact system text the
+session server sends for Ask or the help panel (with locked parts marked and replaced
+levels struck through). Reset page to defaults leaves the Ask and Help panel prompts alone.
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Boltty's default prompt | `ai_default_prompt` | Prompt box. "What every answer starts from: where the assistant is and a few rules. The tools and the answer form are added after it and cannot be edited away." |
+| Global prompt | `ai_system_prompt`, `ai_system_prompt_mode` | Prompt box with Add or Replace. "Added for every model, after Boltty's default prompt." |
+| Ask in the input | `ai_ask_prompt`, `ai_ask_prompt_mode` | Prompt box with Add or Replace. "Added only when Ask answers." |
+| Help panel | `ai_panel_prompt`, `ai_panel_prompt_mode` | Prompt box with Add or Replace. "Added only when the help panel answers." |
+
 **What the model is sent**
 
 | Row | Key | Control |
@@ -464,6 +478,30 @@ switched on there.
 | --- | --- | --- |
 | Longest answer | `ai_answer_kib` | Field, 4 to 1024 |
 | Most tokens asked for | `ai_max_tokens` | Field, 256 to 65536 |
+| Retries | `ai_retry_max` | Field, 0 to 8. "How many times a rate-limited question is tried again, waiting as the provider asks." |
+
+**Tools**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Tool turns | `ai_tool_turns` | Field, 0 to 10. "The most rounds of reading the pane's screen, blocks and folder before a model must answer. 0 turns the reading off; proposing a command still works." |
+
+**Compaction**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Auto-compact | `ai_auto_compact` | Switch. "Summarise a long conversation instead of cutting it. Off: nothing is compacted or trimmed, and a full window stops the question until you press Compact now." |
+| Compact at | `ai_compact_at` | Field, 50 to 95, percent of the context window |
+| Keep the latest | `ai_compact_keep_tokens` | Field, 1000 to 100000, tokens |
+| Compact after idle | `ai_compact_idle_minutes` | Field, 0 to 240, minutes. 0 turns it off |
+| Idle needs at least | `ai_compact_idle_share` | Field, 10 to 95, percent of the context window |
+
+**Saved conversations**
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Keep conversations | `ai_conversation_days` | Field, 1 to 365, days |
+| Conversations size | `ai_conversation_mib` | Field, 8 to 1024, MiB |
 
 ### History
 
@@ -487,6 +525,8 @@ Settings, because it is Settings' own key.
 | New tab | Start a shell in a new session |
 | Next session | Switch to the next session |
 | Switch project | Pick a project; its last tab comes forward |
+| Move tab up | Move the tab, or the project whose header has the keyboard, up the side tabs |
+| Move tab down | Move the tab, or the project whose header has the keyboard, down the side tabs |
 | Split columns | Put a new pane beside the current one |
 | Split rows | Put a new pane below the current one |
 | Close pane | Close the current pane |
@@ -496,6 +536,7 @@ Settings, because it is Settings' own key.
 | Pane below | Move to the pane under the current one |
 | Copy | Copy the selected text |
 | Paste | Paste into the focused pane |
+| Copy mode | Move through the focused pane's output with the keyboard, to select and copy. Hidden while Keyboard copy mode is off |
 | Find | Search the focused pane's output |
 | Open file | Open a file in the editor |
 | Compose | Write a long prompt, then send it to the pane |
@@ -517,4 +558,4 @@ An action with two chords shows both, joined with " or ".
 Every page scrolls with the wheel or Page Up and Page Down. Hand edits of the file
 are checked every 500 ms.
 
-<!-- sources: crates/boltty/src/settings.rs (Page, page_reset, reset_row), crates/boltty/src/settings/pages/general.rs, crates/boltty/src/settings/pages/appearance.rs, crates/boltty/src/settings/pages/terminal.rs, crates/boltty/src/settings/pages/sessions.rs, crates/boltty/src/settings/pages/editor.rs, crates/boltty/src/settings/pages/agents.rs, crates/boltty/src/settings/pages/ai_help.rs, crates/boltty/src/settings/pages/history.rs, crates/boltty/src/settings/pages/keys.rs, crates/boltty/src/settings/pages/themes.rs, crates/boltty/src/settings/pages/language_servers.rs, crates/boltty/src/tokens.rs (SETTINGS_PANEL_WIDTH, SETTINGS_PANEL_MAX_HEIGHT, SETTINGS_FOOTER_TEXT, SETTINGS_POLL_MS), crates/boltty/src/window_theme.rs (token_label, chosen_id, PICKER_DARK, PICKER_LIGHT), crates/boltty-state/src/config.rs (DEFAULTS, Roundness, NotifyWay, TOOLS, LineStyle), crates/boltty-state/src/editor_config.rs, crates/boltty-state/src/ai_config.rs, crates/boltty-cli/src/server_command.rs -->
+<!-- sources: crates/boltty/src/settings.rs (Page, page_reset, reset_row, panel_place), crates/boltty/src/settings/pages/general.rs, crates/boltty/src/settings/pages/accounts.rs, crates/boltty/src/settings/pages/appearance.rs, crates/boltty/src/settings/pages/terminal.rs, crates/boltty/src/settings/pages/sessions.rs, crates/boltty/src/settings/pages/editor.rs, crates/boltty/src/settings/pages/agents.rs, crates/boltty/src/settings/pages/ai_help.rs, crates/boltty/src/settings/pages/history.rs, crates/boltty/src/settings/pages/keys.rs, crates/boltty/src/settings/pages/themes.rs, crates/boltty/src/settings/pages/language_servers.rs, crates/boltty/src/motion.rs, crates/boltty/src/tokens.rs (SETTINGS_PANEL_WIDTH, SETTINGS_PANEL_MAX_HEIGHT, SETTINGS_FOOTER_TEXT, SETTINGS_POLL_MS, MOTION_FAST_MS, MOTION_MEDIUM_MS, MOTION_SLOW_MS), crates/boltty/src/window_theme.rs (token_label, chosen_id, PICKER_DARK, PICKER_LIGHT), crates/boltty-state/src/config.rs (DEFAULTS, Roundness, NotifyWay, TOOLS, LineStyle), crates/boltty-state/src/editor_config.rs, crates/boltty-state/src/ai_config.rs, crates/boltty-cli/src/server_command.rs -->

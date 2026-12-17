@@ -4,7 +4,7 @@ Boltty masks recognised secrets before an agent reads them, before copy and sear
 
 This is not a universal secret scanner, and it is not a sandbox. Do not grant an agent access on the assumption that every secret will be hidden.
 
-There is no setting for extra patterns. Boltty recognises the shapes below, plus exact values it captured when the server started, plus two values it adds itself (its owner capability, and a cloud model's key while that key is in use).
+There is no setting for extra patterns. Boltty recognises the shapes below, plus exact values it captured when the server started, plus values it adds itself (its owner capability, a cloud model's key while that key is in use, and stored AI sign-in tokens).
 
 ## What is recognised
 
@@ -27,7 +27,7 @@ When the session server starts, it copies environment values whose names contain
 
 A value set or changed after the server starts is not in that list, unless it also matches a shape above. A name that does not contain one of those words is not copied, however secret the value is. A non-UTF-8 name or value among the eligible entries makes masking unavailable: agent reads fail closed rather than return the text in the clear.
 
-The server also registers its owner capability as a literal before any terminal is created, so that value is masked too. A cloud model's key is registered the same way when the server is about to use it, and from then on it is masked like any other literal. See [What a model is sent](ai-features.md#what-is-sent).
+The server also registers its owner capability as a literal before any terminal is created, so that value is masked too. A cloud model's key is registered the same way when the server is about to use it, and stored AI sign-in tokens (ChatGPT, Anthropic, xAI) are registered at start and when refreshed, so from then on they are masked like any other literal. See [What a model is sent](ai-features.md#what-is-sent).
 
 ## Limits of the policy
 
@@ -54,6 +54,8 @@ The owner's display is masked from the start of the logical line that holds the 
 
 **Saved history.** Command text and stored output are masked before they are kept. Raw terminal text is not written to the history file. A command the masker changed is flagged, and lists of commands leave it out and only count it.
 
+**Saved conversations.** Each pane's Ask and help-panel conversation is masked before it is written to disk (see [Saved conversations](ai-features.md#saved-conversations)). Keys and sign-in tokens are never written there.
+
 **Saved output.** After a restart Boltty can bring back each pane's last output (see
 [restore after a restart](terminal.md#restore-after-a-restart)). That output is masked with these rules before it is
 written to disk, so a secret Boltty recognises never reaches the file. A secret it does not recognise is saved as it was
@@ -71,4 +73,4 @@ Base64 used as a transport for agent output is not a way around this: those byte
 
 If the policy is invalid, agent reads are refused. They are not returned in the clear.
 
-<!-- sources: crates/boltty-mask/src/lib.rs (shapes, 128 literals, 65536 bytes, stars, environment_name), crates/boltty-core/src/masking.rs (startup capture, fixed-width, display exception, copy/search strict, base64 data), crates/boltty-api/src/lib.rs (owner capability literal), crates/boltty-core/src/agent.rs (add_mask_literal, mask_message), crates/boltty-core/src/ai_help.rs (model key literal, request masking), crates/boltty-core/src/question.rs (question text masked), crates/boltty/src/pane/agent.rs (Blocks output), crates/boltty/src/main_window/agent_cards.rs (notification text), crates/boltty/src/main_window/help_panel.rs (secrets hidden), crates/boltty-core/src/history.rs (already masked, lists leave a masked command out) -->
+<!-- sources: crates/boltty-mask/src/lib.rs (shapes, 128 literals, 65536 bytes, stars, environment_name), crates/boltty-core/src/masking.rs (startup capture, fixed-width, display exception, copy/search strict, base64 data), crates/boltty-api/src/lib.rs (owner capability literal), crates/boltty-core/src/agent.rs (add_mask_literal, mask_message), crates/boltty-core/src/ai_help.rs (model key literal, request masking), crates/boltty-core/src/ai_signin.rs (sign-in token masking), crates/boltty-core/src/ai_store.rs (saved conversations masked), crates/boltty-core/src/question.rs (question text masked), crates/boltty/src/pane/agent.rs (Blocks output), crates/boltty/src/main_window/agent_cards.rs (notification text), crates/boltty/src/main_window/help_panel.rs (secrets hidden), crates/boltty-core/src/history.rs (already masked, lists leave a masked command out) -->

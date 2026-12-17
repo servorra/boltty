@@ -1,8 +1,7 @@
 # Saved history
 
-Boltty 1.1 keeps every command across restarts in one SQLite file: the command line,
+Boltty keeps every command across restarts in one SQLite file: the command line,
 where and when it ran, who ran it, its exit code and duration, and its output.
-The design and its fixed decisions are in [design-h1-history.md](design-h1-history.md).
 
 ## The file
 
@@ -28,7 +27,7 @@ commands are saved as interrupted (no exit code, no duration).
   says when anything was cut.
 - **Retention:** at server start and then daily, commands older than `history_days`
   days are deleted. 0 keeps everything.
-- **Off:** `"history": false` creates no file and writes nothing. All three keys apply
+- **Off:** `<history>false</history>` in `config.xml` creates no file and writes nothing. All three keys apply
   live; see [Configuration](config.md).
 - **A broken file** (not a readable SQLite database) is renamed to
   `history.sqlite3.broken-<unix seconds>` unchanged, a fresh file is started, and Recent
@@ -65,4 +64,6 @@ SQLite's `secure_delete` on, so deleted text is left neither in the database nor
 
 Any SQLite tool can read the file: `sqlite3 "$(boltty-cli history path)"`. The tables are
 `sessions`, `commands` and `agent_events`; `commands_fts` is an FTS5 index kept in step
-by triggers. `PRAGMA user_version` is the schema version (1).
+by triggers. `PRAGMA user_version` is the schema version (2).
+
+<!-- sources: crates/boltty-core/src/history.rs, crates/boltty-cli/src/history_cli.rs, crates/boltty-state/src/config.rs, crates/boltty-core/src/platform/linux.rs -->

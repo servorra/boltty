@@ -110,9 +110,9 @@ on it, and a desktop notification goes out while the window is not focused.
 
 ## Your secrets stay hidden
 
-Common API keys, tokens and private keys are masked in what agents read, and in copy, search and the clipboard. In
-the recording above, `cat .env` printed a token and Boltty shows it as stars. Masking recognises known formats;
-[its exact coverage and limits](docs/agent-api.md#masking-and-its-limits) are documented.
+Common API keys, tokens and private keys are masked in what agents read, in what is sent to a model, and in copy,
+search and the clipboard. In the recording above, `cat .env` printed a token and Boltty shows it as stars. Masking
+recognises known formats; [its exact coverage and limits](docs/secrets.md) are documented.
 
 ## Every project in view
 
@@ -121,6 +121,7 @@ its tabs, and the panes of a split. Each row shows its program, its branch, the 
 commit, and whether it is working, needs you, finished or failed. A folded project still shows the tabs that need you.
 Draw the lines as a Git graph, quiet, trace or cards, or turn them off. **Ctrl+Alt+P** switches project,
 **Ctrl+Shift+R** renames a tab, and you can drag a tab within its project, or a whole project, to a new place.
+[More](docs/projects.md).
 
 <p align="center">
   <img src="docs/media/hero-dark.png" alt="Boltty with side tabs drawing three projects as trees. In the middle a coding agent shows its edit as a diff and asks to apply it, with Accept, Always accept edits and Reject. On the right: git status, cat .env with the token shown as stars, and cargo test passing. A card in the corner says an agent in another project needs you.">
@@ -140,7 +141,7 @@ unsaved edits kept. [More](docs/editor.md).
 
 ## Commands as blocks, long prompts in a box
 
-With bash, zsh or fish each command is a block: its folder and start time, its duration, and its exit status when it
+With bash, zsh or fish 4 each command is a block: its folder and start time, its duration, and its exit status when it
 failed. Hover a block to copy its output or command, run it again, or hand it to an agent. **Ctrl+R** searches your
 history. **Ctrl+Shift+Enter** opens the **compose box**, a spell-checked editor for long prompts at the bottom of the
 pane. [More](docs/terminal.md#compose-box).
@@ -224,6 +225,7 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
 [Configuration](docs/config.md) ·
 [Themes](docs/themes.md) ·
 [Agent API](docs/agent-api.md) ·
+[Troubleshooting](docs/troubleshooting.md) ·
 [Changelog](CHANGELOG.md) ·
 [Contributing](CONTRIBUTING.md)
 

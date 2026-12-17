@@ -6,7 +6,7 @@ You cannot change these keys. Settings > Keys shows them, read only, and there i
 
 `Ctrl+Shift+Escape` is taken before every dialog, field, Settings page and menu. It revokes agent access and cancels waits. It does not kill a running command. No new agent starts until you pick **Resume agents** in the command palette. Each pane is then allowed again with its Agent access switch, or with `Ctrl+Shift+A`.
 
-With AI features off, Settings > Keys and the command palette leave out the agent keys. `Ctrl+Shift+G` does not open the agent picker. `Ctrl+Shift+A` goes to the program.
+With AI features off, Settings > Keys and the command palette leave out the agent keys. `Ctrl+Shift+G` does not open the agent picker. `Ctrl+Shift+A` goes to the program. With Keyboard copy mode off, Settings > Keys and the command palette leave out Copy mode, and `Ctrl+Shift+X` goes to the program.
 
 ## Window
 
@@ -26,7 +26,7 @@ With AI features off, Settings > Keys and the command palette leave out the agen
 | `Ctrl+-` | Smaller text, for this window |
 | `Ctrl+0` | Reset zoom to the saved text size |
 | `Ctrl+F6` | Move the keyboard from the pane into the window's controls, at the first in reading order. Function key 6 without Ctrl goes to the program |
-| `Ctrl+Shift+F6` | Show the newest command block's actions and put the keyboard on the first of them. Function key 6 without Ctrl goes to the program |
+| `Ctrl+Shift+F6` | Give the keyboard to an open pane-command question card (on **Don't allow**) first; otherwise show the newest command block's actions and put the keyboard on the first of them. Function key 6 without Ctrl goes to the program |
 
 Click the title bar's search box to open the palette. `Ctrl+F6` tries an agent card first, while one is showing, then the first window control.
 
@@ -77,6 +77,7 @@ The command input at the bottom of a terminal pane takes these keys at the shell
 | Enter | Run the text. With the completion list open: take the highlighted item, then run |
 | Shift+Enter | New line |
 | Tab | Complete the word, or take the highlighted completion |
+| Shift+Tab | While a program (REPL, `read`, nested shell) reads a line: hand the typed text to the program without Enter so its own editing and completion take over until Enter, `Ctrl+C` or `Ctrl+D` |
 | Up / Down | Recall older and newer commands, or move in the completion list, or between lines |
 | Right, End | At the end of the line: take the grey ghost text |
 | Escape | Close the completion list, or hide the ghost text |
@@ -93,7 +94,7 @@ The command input at the bottom of a terminal pane takes these keys at the shell
 
 ### History
 
-`Ctrl+R` in the input's Shell mode, at a prompt, opens the history panel, searching for the text already in the input. The shell gets nothing, unless its prompt mark says it binds `Ctrl+R` itself (or it does not say: fish keeps the key). A line of several lines always opens the panel. In Agent mode and Ask mode the key does nothing.
+`Ctrl+R` in the input's Shell mode, at a prompt, opens the history panel, searching for the text already in the input. The shell gets nothing, unless its prompt mark says it binds `Ctrl+R` itself (or it does not say). A line of several lines always opens the panel. In Agent mode and Ask mode the key does nothing.
 
 Settings, key `history_ctrl_r`: `panel_unless_bound` (the default, as above), `panel` (always the panel), or `shell` (always the shell).
 
@@ -126,7 +127,7 @@ Enter does not run the command unless you hold Ctrl. Over a running program or a
 
 | Key | Action |
 | --- | --- |
-| `Ctrl+Enter` | Send the draft to the terminal as a paste. It does not press Enter for you |
+| `Ctrl+Enter` | Run the box's send button: Paste to an agent's own screen (never presses Enter), Put in input (or Run with `compose_send_enter`) at a shell prompt or line-reading program, Send to an ACP agent, or Paste (then Enter with `compose_send_enter`) to any other running program |
 | Enter | New line. In the suggestion list: apply the selected row. In find: next match (Shift+Enter: previous) |
 | Escape | Close the suggestion list first, then the find field, then leave one caret of several, and only then close the box and keep the draft |
 | `F7` | Suggestions for the word at or after the caret |
@@ -163,16 +164,17 @@ The mouse works as in other VTE terminals. See [the terminal](terminal.md#mouse)
 | `Shift` with any of these | Select and paste even while the program takes the mouse (mc, vim, htop) |
 
 The menu opens at the pointer, flipped up or left to stay in the window. Its rows, top to bottom: **Open link** and
-**Copy link** (over a link); **Copy**, **Paste**, **Select all**; **Copy command**, **Copy output** and **Run again**
-(over a finished command); **Find…**, **Split right**, **Split below**, **Start an agent here…**, **Agent access**;
-**Reset terminal**, **Reset and clear**; **Close pane**. With AI features off the two agent rows are left out. Rows
-that cannot act are greyed (Copy with nothing selected). Up and Down move the highlight, Enter runs it, and Escape or a
-click outside closes the menu; that click does nothing else. In an editor pane the menu has Cut, Copy, Paste, Select
-all, Find, Split right, Split below and Close pane.
+**Copy link** (over a link); **Copy**, **Paste**, **Select all**; **Copy command**, **Copy output**, **Run again** and
+**Ask about this** (under **This command**, over a finished command); **Find…**, **Compose**, **Split right**,
+**Split below**, **Start an agent here…**, **Agent access**, **Classic mode**; **Reset terminal**, **Reset and clear**;
+**Close pane**. With AI features off, **Ask about this**, **Start an agent here…** and **Agent access** are left out. In
+a Classic pane, **Start an agent here…** and **Agent access** are greyed. Rows that cannot act are greyed (Copy with
+nothing selected). Up and Down move the highlight, Enter runs it, and Escape or a click outside closes the menu; that
+click does nothing else.
 
-Block actions appear only while the card is hovered or has the keyboard. They fade in over 120 ms, at once with
-animations off. A card that has the keyboard takes ordinary typing and IME input instead of sending it to the shell
-underneath.
+Block actions appear only while the block is hovered or has the keyboard (at rest opacity until the pointer is over the
+bar). While an action has the keyboard, typing does not reach the shell underneath; Escape gives the keyboard back to
+the pane.
 
 Keys a program in a pane receives follow xterm (`TERM=xterm-256color`): cursor keys send `ESC [ x`, or `ESC O x` after
 the program turns on application cursor keys (`ESC [?1h`, as mc and vim do). Modified keys use xterm's forms (Shift+Up
@@ -279,16 +281,18 @@ The tools panel's Files tree, while it has the keyboard: `L` and `Shift+L` step 
 
 In the agent picker, the arrows move, Enter starts the selected tool in a new pane, and Left or Right switches between a split to the right and a new tab. Typing narrows the list. A tool that is not installed is greyed, not hidden. Backspace edits the filter.
 
+In a Classic pane, `Ctrl+Shift+G`, `Ctrl+Shift+A` and `Ctrl+Shift+K` do nothing and show the notice: Not in a Classic pane: turn Classic off first. In a remote window, `Ctrl+Shift+K`, `Ctrl+Shift+H` and `Ctrl+Shift+O` show why they are not available there.
+
 ## Settings
 
 `Ctrl+,` opens and closes Settings. While Settings is open, its keys come first. `Ctrl+F6` still reaches the window's controls. Other window commands wait.
 
 | Key | Action |
 | --- | --- |
-| Escape | Close an edit without saving, put a theme preview back, or close Settings. In Add agent, Escape closes the editor and writes nothing |
+| Escape | Close an open sign-in dialog or cancel a Remove or Sign out question, close an edit without saving, put a theme preview back, or close Settings. In Add agent, Escape closes the editor and writes nothing |
 | Tab, Shift+Tab | Move between controls |
 | `Ctrl+PageDown`, `Ctrl+PageUp` | Next or previous Settings page |
-| Enter | In a field: apply the value. On a theme card you have moved to: save that theme. In Add agent: Done |
+| Enter | In a one-line field: apply the value. In a multiline text area (such as a system prompt): insert a new line (`Ctrl+Enter` applies the value). On a theme card you have moved to: save that theme. In Add agent: Done |
 | `Ctrl+A` | In a field: select all, so the next character replaces it |
 | Backspace | In a field: delete the last character, or the whole field when it is selected |
 | Left, Right, Up, Down | On a theme card: preview another theme. On a slider: step it (Left and Down one way, Right and Up the other) |
@@ -307,6 +311,7 @@ to the pane as typed. The prefix is `Ctrl+Space` by default (`attach_prefix`; an
 | prefix, then the prefix again | Send the prefix to the program |
 | prefix, then `d` | Detach |
 | prefix, then `s` | Open the picker of sessions and their panes |
+| prefix, then `[` | Open [copy mode](terminal.md#copy-mode) |
 | prefix, then `o`, or Right or Down | The session's next pane (with **Keys after the prefix** set to tmux's) |
 | prefix, then Left or Up | The session's previous pane (the same setting) |
 | prefix, then `?` | Show these keys (the same setting) |
@@ -337,11 +342,13 @@ Commands, in list order. A key in the last column is the same command's shortcut
 | Show or hide the tools panel | `Ctrl+Shift+B` |
 | Switch to side tabs, or Switch to top tabs | none. The label follows the layout you have. The choice is saved |
 | Settings | `Ctrl+,` |
+| Accounts & models… | none. Left out when AI features are off. Also found by searching keys, api keys, sign in, chatgpt or providers |
+| Compact the conversation | none. Left out when AI features are off or in a remote window. Also found by searching compact, summarise, summarize, context window, ask or help |
 | Search history | `Ctrl+R` |
-| New worktree tab | none |
-| Worktrees | none |
+| New worktree tab | none. Left out in a remote window |
+| Start an agent in a new worktree | none. Left out when AI features are off or in a remote window |
+| Worktrees | none. Left out in a remote window |
 | Connect to host… | none. Also in the app menu. Opens a window for the session server on another machine over ssh (see [the terminal](terminal.md#a-window-for-another-machine)) |
-| Start an agent in a new worktree | none. Left out when AI features are off |
 | About Boltty | none |
 | Next session | `Ctrl+Tab` |
 | Rename tab | `Ctrl+Shift+R` |
@@ -354,25 +361,30 @@ Commands, in list order. A key in the last column is the same command's shortcut
 | Pane below | `Ctrl+Alt+Down` |
 | Copy | `Ctrl+Shift+C` |
 | Paste | `Ctrl+Shift+V` |
+| Copy mode | `Ctrl+Shift+X`. Left out when Keyboard copy mode is off |
 | Find | `Ctrl+Shift+F` |
-| Open file | `Ctrl+Shift+O` |
+| Open file | `Ctrl+Shift+O`. Greyed in a remote window |
 | Compose | `Ctrl+Shift+Enter` |
 | Larger text | `Ctrl+=` |
 | Smaller text | `Ctrl+-` |
 | Reset zoom | `Ctrl+0` |
 | Block cards | `Ctrl+Shift+F6` |
 | Window controls | `Ctrl+F6` |
-| Start an agent | `Ctrl+Shift+G` |
-| Ask for a command | `Ctrl+Shift+K` |
-| Help panel | `Ctrl+Shift+H` |
-| Pane agent access | `Ctrl+Shift+A` |
-| Stop agents | `Ctrl+Shift+Escape` |
+| Start an agent | `Ctrl+Shift+G`. Left out when AI features are off; greyed in a Classic pane |
+| Ask for a command | `Ctrl+Shift+K`. Left out when AI features are off; greyed in a Classic pane or remote window |
+| Help panel | `Ctrl+Shift+H`. Left out when AI features are off; greyed in a remote window |
+| Open in its own window | none. Moves the help panel into a window of its own. Left out when AI features are off; greyed in a remote window |
+| Pane agent access | `Ctrl+Shift+A`. Left out when AI features are off; greyed in a Classic pane |
+| Stop agents | `Ctrl+Shift+Escape`. Left out when AI features are off |
 | Resume agents | none. Left out when AI features are off |
+| Pane Classic mode | none. Switches Classic mode for the pane that had the keyboard |
 | Move project up | none. The shown tab's project. With top tabs, with grouping off, or while the filter has text, the status line says: Projects move in the side tabs, with grouping per project on. |
 | Move project down | none. The same, one place down |
-| Restart session server | none. Also in the app menu. While the server has panes it asks first: Restart the session server? Keep it holds the keyboard, so Enter and Escape keep. The other button is Restart server. One pane says This ends 1 shell or agent. More say This ends N shells and agents. With no server it starts one at once |
-| Update the session server | none. Also in the app menu. Moves the running server to the installed build and keeps its shells, or says why not. With `keep_shells_on_upgrade` off, it says how many would end and the window asks |
-| Stop session server | none. The same question, titled Stop the session server? The other button is Stop server. Afterwards the window has no server. Editor tabs stay |
+| Restart session server | none. Local windows only; also in the app menu. While the server has panes it asks first: Restart the session server? Keep it holds the keyboard, so Enter and Escape keep. The other button is Restart server. One pane says This ends 1 shell or agent. More say This ends N shells and agents. With no server it starts one at once |
+| Update the session server | none. Local windows only; also in the app menu. Moves the running server to the installed build and keeps its shells, or says why not. With `keep_shells_on_upgrade` off, it says how many would end and the window asks |
+| Stop session server | none. Local windows only; the same question, titled Stop the session server? The other button is Stop server. Afterwards the window has no server. Editor tabs stay |
+| Disconnect from HOST | none. Remote windows only; also in the app menu. Closes the window and leaves everything on HOST running |
+| Stop server on HOST… | none. Remote windows only; also in the app menu. Asks first, then stops the session server on HOST and ends its shells |
 | Go to a tab | none. One row for each tab except the one you are on |
 
 Picking a shortcut command presses that key, so it does what the key does in the layout you have. With side tabs, **Next session** opens the switcher, because that is what `Ctrl+Tab` does there. The palette's own key is not a row: it would only close the palette.
@@ -385,4 +397,4 @@ A pane menu, the app menu, and the other popovers take Up, Down, Home, End and E
 
 The close question takes the keyboard. `Ctrl+Shift+W` again confirms. Escape keeps the pane. Enter keeps it when the keyboard is not on a button. Tab, the arrows, Enter and Space activate a button that has the keyboard. A repeating close key is ignored.
 
-<!-- sources: crates/boltty-state/src/keys.rs (BINDINGS, Action), crates/boltty-state/src/command_palette.rs (commands, SHORTCUT_COMMANDS, QUERY_LIMIT, rank), crates/boltty/src/main_window.rs (shortcut), crates/boltty/src/main_window/side_tabs.rs, crates/boltty/src/main_window/tab_switcher.rs, crates/boltty/src/main_window/tab_rename.rs, crates/boltty-core/src/tab_name.rs, crates/boltty-core/src/engine.rs (tab_rename), crates/boltty/src/main_window/command_palette.rs, crates/boltty/src/main_window/find_bar.rs, crates/boltty-state/src/pane_find.rs, crates/boltty/src/main_window/history_panel.rs, crates/boltty-state/src/history_panel.rs, crates/boltty/src/pane/command.rs, crates/boltty-state/src/config.rs (history_ctrl_r, LineStyle), crates/boltty/src/pane.rs (history scroll, zoom), crates/boltty-state/src/pane_input.rs, crates/boltty/src/pane/compose.rs, crates/boltty-state/src/compose_box.rs (LIMIT), crates/boltty/src/editor_pane.rs, crates/boltty-editor/src/lib.rs (key), crates/boltty/src/editor_pane/lsp.rs, crates/boltty/src/editor_review.rs, crates/boltty/src/editor_git.rs, crates/boltty-cli/src/tui.rs (HELP), crates/boltty/src/settings.rs (key, field_key), crates/boltty/src/settings/pages/keys.rs, crates/boltty/src/main_window/close_question.rs, crates/boltty/src/main_window/server_control.rs, crates/boltty/src/main_window/editors.rs, crates/boltty/src/main_window/side_drag.rs (move_side_by_key), crates/boltty/src/main_window/agent_picker.rs, crates/boltty/src/main_window/project_switcher.rs, crates/boltty/src/main_window/floating.rs, crates/boltty/src/popover.rs, crates/boltty-state/src/list_selection.rs, crates/boltty/src/pane/actions.rs, crates/boltty/src/main_window/tools.rs (Files L) -->
+<!-- sources: crates/boltty-state/src/keys.rs (BINDINGS, Action), crates/boltty-state/src/command_palette.rs (commands, SHORTCUT_COMMANDS, QUERY_LIMIT, rank), crates/boltty-state/src/context_menu.rs, crates/boltty/src/main_window.rs (shortcut, controls_key), crates/boltty/src/main_window/side_tabs.rs, crates/boltty/src/main_window/tab_switcher.rs, crates/boltty/src/main_window/tab_rename.rs, crates/boltty-core/src/tab_name.rs, crates/boltty-core/src/engine.rs (tab_rename), crates/boltty-core/src/shell/boltty.fish, crates/boltty/src/main_window/command_palette.rs, crates/boltty/src/main_window/context_menu.rs, crates/boltty/src/main_window/classic_pane.rs, crates/boltty/src/main_window/copy_mode.rs, crates/boltty/src/main_window/help_panel.rs, crates/boltty/src/main_window/help_window.rs, crates/boltty/src/main_window/remote_link.rs, crates/boltty/src/main_window/find_bar.rs, crates/boltty-state/src/pane_find.rs, crates/boltty/src/main_window/history_panel.rs, crates/boltty-state/src/history_panel.rs, crates/boltty/src/pane/command.rs, crates/boltty-state/src/config.rs (history_ctrl_r, LineStyle), crates/boltty/src/pane.rs (history scroll, zoom), crates/boltty-state/src/pane_input.rs, crates/boltty/src/pane/compose.rs, crates/boltty/src/main_window/compose_box.rs, crates/boltty-state/src/compose_box.rs (LIMIT), crates/boltty/src/editor_pane.rs, crates/boltty-editor/src/lib.rs (key), crates/boltty/src/editor_pane/lsp.rs, crates/boltty/src/editor_review.rs, crates/boltty/src/editor_git.rs, crates/boltty-cli/src/tui.rs (HELP), crates/boltty-cli/src/attach/keys.rs, crates/boltty/src/settings.rs (key, field_key), crates/boltty/src/main_window/settings_window.rs (settings_key), crates/boltty/src/settings/pages/keys.rs, crates/boltty/src/main_window/close_question.rs, crates/boltty/src/main_window/server_control.rs, crates/boltty/src/main_window/editors.rs, crates/boltty/src/main_window/side_drag.rs (move_side_by_key), crates/boltty/src/main_window/agent_picker.rs, crates/boltty/src/main_window/project_switcher.rs, crates/boltty/src/main_window/floating.rs, crates/boltty/src/popover.rs, crates/boltty-state/src/list_selection.rs, crates/boltty/src/pane/actions.rs, crates/boltty/src/main_window/tools.rs (Files L) -->

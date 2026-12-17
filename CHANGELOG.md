@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.1 - Unreleased
+
+### Changed
+
+- The documentation was checked page by page against the code and brought up to 2.4: Classic panes, the help
+  window, motion and smooth scrolling where they belong; the agent API's newer requests and fields; `boltty-cli
+  close`, `switch` and `access`; Settings rows that were missing; and stale examples (JSON where the config is XML,
+  an old schema version, `boltty mcp` for `boltty-cli mcp`) fixed. Saved history now has its own page on the site.
+
 ## 2.4.0 - 2026-12-16
 
 ### Added

@@ -139,7 +139,7 @@ server brings back what it can when it starts again:
 
 | Comes back | Does not |
 | --- | --- |
-| Every tab and split, with its name, in its folder, with a new shell | The processes that ran in them |
+| Every tab and split, with its name and Classic mode, in its folder, with a new shell | The processes that ran in them |
 | Each pane's last 2,000 lines of output, with known secrets masked | A full-screen program's screen |
 | Programs on your **Programs to start again** list | Any command that is not on the list |
 | Agents that have a **Resume command** | Agents without one: their pane comes back as a shell |
@@ -221,4 +221,4 @@ shells there, and it asks first.
 As with tmux, a host that is set to end your processes when you log out (systemd's `KillUserProcesses=yes`) ends the
 server too, unless it runs as the unit with lingering on.
 
-<!-- sources: crates/boltty-cli/src/attach.rs, crates/boltty-cli/src/attach/keys.rs, crates/boltty-cli/src/connect.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-client/src/remote.rs, docs/terminal.md, docs/cli.md, docs/config.md -->
+<!-- sources: crates/boltty-cli/src/attach.rs, crates/boltty-cli/src/attach/keys.rs, crates/boltty-cli/src/connect.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-cli/src/sessions.rs, crates/boltty-cli/src/update_command.rs, crates/boltty-client/src/remote.rs, crates/boltty-state/src/restore.rs, crates/boltty/src/main_window/remote_link.rs, docs/terminal.md, docs/cli.md, docs/config.md -->

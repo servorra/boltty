@@ -173,7 +173,7 @@ That removes the files under `/usr` listed above, including the unit file. It do
 - settings: `$XDG_CONFIG_HOME/boltty/config.xml`, or `~/.config/boltty/config.xml`
 - saved layout: `boltty/layout.json` beside that file
 - history: `$XDG_DATA_HOME/boltty/history.sqlite3`, or `~/.local/share/boltty/history.sqlite3`
-- state, including the first-start logo marker: `$XDG_STATE_HOME/boltty`, or `~/.local/state/boltty`
+- state, including saved AI conversations, the first-start logo marker, open project folds and the help window's size: `$XDG_STATE_HOME/boltty`, or `~/.local/state/boltty`
 
 A session server that is still running keeps going until you stop it (`boltty-cli server stop`) or its last pane is closed. If you had enabled the user unit, disabling it is your own step: the package script does not do it.
 

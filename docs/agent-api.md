@@ -100,7 +100,8 @@ Request: `{"v":1,"id":"1","op":"close_tab","tab_id":"t0"}` Response: `{"id":"1",
 Request: `{"v":1,"id":"1","op":"session_list"}` Response: `{"id":"1","ok":true,"result":{"sessions":[]}}`
 
 run takes explicit nonempty argv and an existing absolute cwd, without implicit
-shell interpolation. wait allows 0–30,000 ms and reports drained completion.
+shell interpolation, and optional `logo_first` (boolean, draw Boltty's logo before the shell) and `appearance`
+(`"dark"` or `"light"`, sets `BOLTTY_APPEARANCE`). wait allows 0–30,000 ms and reports drained completion.
 get_output uses raw byte offset, limit 1–65,536 and utf8/base64 encoding; retained
 output is bounded to 8 MiB per command, with output_evicted on stale offsets.
 list_blocks accepts optional command_id/after and up to 64 OSC 133 blocks.
@@ -166,7 +167,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner"],"build":{"version":"2.4.0","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":4,"image":"1234:1","build":{"version":"2.4.1-dev.1","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0"}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -179,7 +180,9 @@ window_changes, and `pane_finished: true` that such a wait reports the tab's fin
 `workspace_wait: true` and `agent_started: true` say it offers the `status` and `workspace_wait` operations and
 publishes `agent_started` events (v4 events, which also take `kinds`); a window falls back to asking per pane, to
 its status tick and to polling for an agent without them. `long_waits: true` says window_changes takes a
-timeout_ms up to 30,000 (before, 1,000).
+timeout_ms up to 30,000 (before, 1,000). `logo_first` is true when `boltty-cli` sits beside the server so `run` can
+draw the first-start logo, `image` identifies this running server instance across an in-place update, and
+`oldest_window` is the oldest window version compatible with this server (`2.1.0`).
 
 Socket `hello` accepts optional `client_name` and `model` strings (1–128 UTF-8
 bytes, not whitespace-only, no control characters). Existing hello responses are
@@ -190,7 +193,7 @@ in the connected-agent list. The UI falls back to `agent <pid>` without a name.
 
 Request: `{"v":3,"id":"1","op":"window_changes","after":0,"timeout_ms":1000}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
-Authenticated `window_changes` waits up to 0–1000 ms and returns
+Authenticated `window_changes` waits up to 0–30,000 ms (default 1,000 ms) and returns
 a result such as `{"revision":42,"changed":true}` (`changed:false` on timeout).
 Pass the previous revision as `after`.
 With `tab_id`, the revision is that tab's own generation and only that tab's changes
@@ -296,7 +299,7 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | session_detach | `tab_id`: every window showing the session gets it in its `detached` list, the asking client's too (`boltty-cli detach NAME`). Returns `{detached: N}`; with `detached_window` `never`, `invalid_request` |
 | session_show | `tab_id`: takes the session out of this client's `detached` list and makes it its current tab; returns the workspace |
 | session_handles | The sessions' handles by tab id, `{handles}`, as the layout file saves them |
-| pane_commands_state / pane_commands_confirm | The `pane_commands` value in force and a loosening read from the file that waits (`{effective, pending}`); confirm `{value}` is the window's yes to it |
+| pane_commands_state / pane_commands_confirm | The `pane_commands` value in force and a loosening read from the file that waits (`{effective, pending}`); confirm `{value}` (and optional `forward_clipboard`) is the window's yes to it |
 | session_access_list / session_access_end | The panes holding rights over their own session (`{panes}`); end `{tab_id}` takes a pane's rights back |
 | shell_defaults | Server argv, startup cwd and home (home may be null) |
 | window_changes | Owner-only change revision; after/timeout_ms (0–30,000, default 1,000); optional tab_id waits for that tab's own generation and adds `finished: true` once its window-started shell has finished; no terminal payload |
@@ -304,14 +307,14 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | history | Raw retained history with offset/limit (at most 4096, default 64), total and next_offset |
 | scroll | Signed delta; returns display_offset |
 | input | Base64 bytes, at most 64 KiB per request; returns {} |
-| resize | rows/cols in 1–1000, product at most 250,000: this client's grid for the pane; returns the pane's `{rows, cols}` after `shared_pane_size` |
+| resize | rows/cols in 1–1000, product at most 250,000, optional `cell_width`/`cell_height`: this client's grid for the pane; returns the pane's `{rows, cols}` after `shared_pane_size` |
 | notices | Programs' notifications (OSC 9 and OSC 777) numbered after `after`: `notices` as `{seq, tab_id, title, body}` with title and body masked like the screen, and `last`, the newest number; the newest 64 are kept |
 | history_runs | `tab_ids` (at most 4096): the commands that finished in those terminals while this server ran, masked, oldest first, as `runs` of `{tab_id, command, cwd, actor, started_at, exit_code, masked}`, kept in memory (the newest 10,000) also with history off; and `saving`, whether history is saved. The window's history panel lists its own commands from here |
 | history_forget | `command`: the server forgets every kept run of exactly that command (after the history panel deleted it from the file); returns {} |
 | finished_shells | `tab_ids` of terminals whose process, started by the owner, has exited and been read to the end; the window closes their panes. A process an agent started is never listed, so its result stays readable |
 | reset | The window's Reset terminal: modes off, text kept; `clear: true` is Reset and clear (full reset, screen and history emptied); returns {} |
 | permission_get / permission_set | Read/set allow_agent on one terminal |
-| pane_classic | The window's Classic pane: with `classic` (a boolean) the terminal's shell shows its own prompt (true) or none (false) from its next prompt on, whatever `command_input` says; returns `classic`, the mode it has, and `own`, whether that is its own rather than every pane's. A restore after a restart keeps a pane's own mode |
+| pane_classic | The window's Classic pane: with `classic` (a boolean) the terminal's shell shows its own prompt (true) or none (false) from its next prompt on, whatever `command_input` says; without `classic` (or with `null`) it reads the current mode. Returns `classic`, the mode it has, and `own`, whether that is its own rather than every pane's. A restore after a restart keeps a pane's own mode |
 | agent_tool_set | Name (1–256 bytes, no controls) of the agent tool the terminal was opened for; shown by the window as the pane title; returns {} |
 | terminal_cwd | Absolute cwd or null; source osc7, proc or null; no guessed directory |
 | close_info | `members`: every process in the terminal's session besides its shell, each `{pid, name, argv, state, foreground, seconds}` (`name` is the kernel's name for it, `argv` its first 8 arguments masked like the screen, `state` R, S, D or T, `foreground` whether it is in the terminal's foreground group); `title` the title a program set, or null; the window asks it before a close |
@@ -489,7 +492,9 @@ pane, the pane's `agent_tool_set` name. With AI features off none are published.
 #### AI help
 
 The session server answers AI help's questions (Ask in the input and the help panel) through a model the user
-configured, one conversation per pane, kept in memory while the server runs. Every operation is the owner's: an
+configured, one conversation per pane. Conversations are saved masked, one private file per conversation, and come back
+with a restored pane after a server restart or reboot; closing the pane deletes its file, and conversations unused for
+`ai_conversation_days` (default 30) or past `ai_conversation_mib` (default 64 MiB) in all are removed oldest first. Every operation is the owner's: an
 agent connection gets permission_denied "owner operation", and never receives `ai_update` events. With AI features off
 every one fails with permission_denied "ai help is off (AI features are turned off)" and no model is asked; turning
 AI features off, or
@@ -509,11 +514,13 @@ revoke_all, closes every open answer.
 | ai_test | model; {ms, models} from the model's server, or the error |
 | ai_key_status | model; {stored, keyring}, keyring being available or missing. Never the key |
 | ai_account_status | owner (anthropic, openai, xai, google or local), url, models (names); {stored, keyring, own}: whether the provider's key (or the endpoint's token) is stored for that address, and which named models have a key of their own. Never a key |
+| ai_key_remove | owner, url; removes the stored key or endpoint token from the system keyring; returns `{}` |
 | ai_provider_test | owner, url, kind (an endpoint's: LM Studio, Ollama or Other), model; one model list from the address with the stored key: {ms, models}, or an error whose code is rejected, refused, no_answer, token, down, failed, no_key or no_keyring and whose message is the card's text |
-| ai_signin_start | starts the ChatGPT sign-in: a listener on 127.0.0.1 for its callback; {url, port}, the address to open in the browser |
-| ai_signin_status | {state}: none, waiting, signed_in (with email), ended (with email) or failed (with reason). Never a token |
-| ai_signin_cancel, ai_signin_dismiss | ends a waiting attempt (its listener closes), or puts a failed one away |
-| ai_signout | forgets the sign-in on this computer (its keyring record goes) |
+| ai_signin_start | Optional `provider` (`chatgpt` default, `anthropic`, or `xai`): starts a browser sign-in on a 127.0.0.1 callback listener (`{url, port}`, plus `redirect` for Anthropic) or an xAI device-code sign-in (`{user_code, verification_uri, verification_uri_complete, expires_in, interval}`) |
+| ai_signin_code | `provider: "anthropic"`, `code`: finishes a waiting Anthropic sign-in using a pasted code |
+| ai_signin_status | Optional `provider` (`chatgpt`, `anthropic`, or `xai`); `{state}`: `none` (with `keyring`), `waiting` (with xAI device fields when waiting on xAI), `signed_in` (with `email`), `ended` (with `email`), `refused` (with `reason`, for xAI accounts not allowed to sign in) or `failed` (with `reason`). Never a token |
+| ai_signin_cancel, ai_signin_dismiss | Optional `provider`; ends a waiting attempt (its listener or poller stops), or puts a failed one away |
+| ai_signout | Optional `provider`; forgets that provider's sign-in on this computer (its keyring record goes) |
 
 What a request sends is built by the server and masked: the system text the window composed for the model and
 feature (ai_systems), the tools when the model calls tools, the earlier turns exactly as they were sent, and the new
@@ -541,8 +548,8 @@ happened. A command the model put in the input
 is published as `ai_propose` {tab_id, turn, command, explain}. A cloud model's key is read from the system keyring
 (the provider's item, url `boltty-ai:<provider>@<endpoint>`, else the model's own older item
 `boltty-ai:<name>@<endpoint>`), masked from then on like any secret, and sent only to that endpoint, over https
-unless the server is on this machine. A ChatGPT plan's model uses the sign-in's access token from its keyring record,
-refreshed there by one refresher, and sent only to the API it was issued for. Each change to an answer publishes `ai_update` {tab_id,
+unless the server is on this machine. A signed-in provider's model (ChatGPT, Anthropic or xAI) uses that provider's access token from its keyring record,
+refreshed there by one refresher per provider, and sent only to the API it was issued for. Each change to an answer publishes `ai_update` {tab_id,
 turn, text, state}, at most every 50 ms while it streams.
 
 Audit is memory-only: 512 records per terminal, bounded history of at most 64
@@ -585,3 +592,5 @@ Request: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"paste"
 Request: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"events","arguments":{"after":0,"limit":128,"timeout_ms":0}}}` Response: `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"events\":[],\"gap\":false,\"next_cursor\":0,\"oldest_cursor\":1}"}],"isError":false}}`
 
 For wire details and safety decisions, see [M5/M6 design](design-m5.md).
+
+<!-- sources: crates/boltty-api/src/lib.rs, crates/boltty-core/src/engine.rs, crates/boltty-core/src/agent.rs, crates/boltty-core/src/actions.rs, crates/boltty-core/src/sessions_pane.rs, crates/boltty-core/src/ai_help.rs, crates/boltty-core/src/ai_context.rs, crates/boltty-core/src/ai_signin.rs, crates/boltty-core/src/handover/mod.rs, crates/boltty-cli/src/mcp.rs -->

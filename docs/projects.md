@@ -14,7 +14,7 @@ The title bar's first button folds the side column to a rail of icons. The icons
 
 **Group by project** is on by default (`tab_groups` `project` or `none`). A project is the Git work tree of the focused pane's folder, keyed by that tree's top folder. A linked worktree belongs to its repository's main folder, so the repository and its worktrees are one project. A submodule stays its own project. A folder outside any work tree, or one that does not exist, is not a project.
 
-With grouping on, each project has a header. Only the active tab's project shows its rows. The others are folded to the header. Tabs in no project are grouped as **Other**, last. With grouping off, every tab is one list.
+With grouping on, each project has a header that folds or opens in place. Any number of projects can be open at once; a project Boltty has not seen before opens when it holds the active tab and starts folded otherwise. Tabs in no project are grouped as **Other**, last. With grouping off, every tab is one list.
 
 The header's label is the folder name. Where two projects share that name, parent folders are added until the labels differ. Folder names are escaped before they are drawn.
 

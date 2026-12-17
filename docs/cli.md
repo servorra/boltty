@@ -86,8 +86,8 @@ config decides the user, the port, the keys and the jumps. Boltty never answers 
   terminal back and ends with `[lost the connection to HOST]`. The shells on HOST keep running, and `connect` attaches
   again. A server older than 2.1.0 is refused before anything is drawn.
 
-HOST must not be empty, must not start with `-`, and must not hold a space or a control character. With no host it prints
-`boltty-cli connect: say which host` and the usage, and exits 2. A bad host exits 2. A connection that fails prints
+HOST must not be empty, must not start with `-`, and must not hold a space or a control character. With no host or too many arguments it prints
+`boltty-cli connect: say which host, and at most one session` and the usage, and exits 2. A bad host exits 2. A connection that fails prints
 `boltty-cli: ...` and exits 1. Success exits 0.
 
 ### update-server
@@ -131,7 +131,7 @@ detaches the other clients of the session first. The keys, the prefix and the la
 A session is a tab with a name. These commands work on a session by its exact name, never by the start of one. A name
 may start with `-` after `--`. They need the session server's owner, so they are refused from inside one of its panes,
 except the few listed under [sessions](terminal.md#sessions). Exit status: 0 done, 1 refused or not found, 2 bad use.
-Every one takes `--socket PATH`; without it, the server of the pane it runs in (`BOLTTY_SOCKET`), else the default one.
+Every one takes `--socket PATH` (before or after the command name; `attach` accepts it before its name too); without it, the server of the pane it runs in (`BOLTTY_SOCKET`), else the default one.
 
 | Command | What it does |
 | --- | --- |
@@ -143,7 +143,9 @@ Every one takes `--socket PATH`; without it, the server of the pane it runs in (
 | `detach NAME` | Detaches every window showing the session. The shells keep running |
 | `send NAME [--text TEXT] [--keys KEY...]` | Types into the session's focused pane. One of `--text` and `--keys` is needed |
 | `capture NAME [--history N] [--json]` | Prints the session's screen as the window shows it, masked, after `N` lines of history (0 to 100000). `--json` prints `{"history": [...], "screen": [...]}` |
-| `wait NAME (--exit | --input) [--timeout S]` | Waits until the pane's command ends and prints its exit code (`signal N` when a signal ended it), or until the program waits for input. `--timeout` takes 1 to 3600 seconds and ends with `timed out` and exit 1 |
+| `wait NAME (--exit | --input) [--timeout S]` | Waits until the pane's command ends and prints its exit code (`signal N` when a signal ended it), or until the program waits for input. `--timeout` takes 1 to 3600 seconds (default 30) and ends with `timed out` and exit 1 |
+
+`boltty-cli close PANE` closes one pane by id (as the owner, or from inside a pane with session access). Inside a Boltty pane with `pane_commands` on, `boltty-cli switch NAME` switches that pane's window to `NAME`, and `boltty-cli access` asks the window for rights over that pane's session.
 
 Key names for `send --keys`: Enter, Tab, Escape, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown,
 Insert, Delete, BTab (Shift+Tab), F1 to F12, C-a to C-z, C-Space, C-\, C-] and M- with one character (Alt). An unknown key
@@ -335,7 +337,7 @@ Reads a Ptyxis palette's `[Dark]` section and prints it as pretty JSON for `term
 
 ```text
 boltty-server [--server] [--socket PATH] [--config PATH] [--post-ai]
-boltty-server --stdio [--socket PATH] [--config PATH] [--post-ai]
+boltty-server --stdio [--lanes] [--socket PATH] [--config PATH] [--post-ai]
 boltty-server --version
 boltty-server -V
 boltty-server --help
@@ -350,6 +352,7 @@ With no flag it runs the session server and does not open a window. `--server` i
 | `--config` | Read this config file |
 | `--post-ai` | Start with AI features off for this run |
 | `--stdio` | Bridge standard input and output to the server |
+| `--lanes` | With `--stdio`: multiplex connections as lanes over one stream (used by `boltty-cli connect` and `boltty --connect`) |
 | `--server` | Run the server. This is also what a bare `boltty-server` does |
 | `--headless` | The same as `--server` |
 | `--version` | Print `boltty-server` and the build version, and exit 0. `-V` is the same |
@@ -369,4 +372,4 @@ The Arch packages install a systemd user unit, `boltty-server.service`, switched
 
 `BOLTTY_SOCKET`, when set, is the socket a program in a pane should use. The session server sets it for those programs.
 
-<!-- sources: crates/boltty/src/main.rs (parse_arguments, main), crates/boltty-cli/src/main.rs, crates/boltty-cli/src/logo.rs, crates/boltty-cli/src/hook.rs, crates/boltty-cli/src/history_cli.rs, crates/boltty-cli/src/agent_cli.rs, crates/boltty-client/src/agent_launch.rs, crates/boltty-cli/src/tui.rs, crates/boltty-cli/src/mcp.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-cli/src/colours.rs, crates/boltty-server/src/main.rs, crates/boltty-client/src/programs.rs, crates/boltty-client/src/session.rs, crates/boltty-client/src/lifecycle.rs, crates/boltty-client/build.rs, crates/boltty-core/src/platform/linux.rs (default_socket, history_path), crates/boltty-state/src/platform.rs (settings_path), crates/boltty-state/src/config.rs (StartupOverrides, import_ptyxis_palette), crates/boltty-core/src/lib.rs (POST_AI_REASON), crates/boltty-core/src/history.rs (ROW_KEYS), packaging/linux/boltty-server.service, packaging/linux/boltty-server.1, crates/boltty-cli/src/connect.rs, crates/boltty-core/src/engine.rs, crates/boltty-core/src/shell.rs, crates/boltty-server/src/lib.rs -->
+<!-- sources: crates/boltty/src/main.rs (parse_arguments, main), crates/boltty-cli/src/main.rs, crates/boltty-cli/src/logo.rs, crates/boltty-cli/src/hook.rs, crates/boltty-cli/src/history_cli.rs, crates/boltty-cli/src/agent_cli.rs, crates/boltty-client/src/agent_launch.rs, crates/boltty-cli/src/tui.rs, crates/boltty-cli/src/mcp.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-cli/src/update_command.rs, crates/boltty-cli/src/sessions.rs, crates/boltty-cli/src/sessions_pane.rs, crates/boltty-cli/src/attach.rs, crates/boltty-cli/src/colours.rs, crates/boltty-server/src/main.rs, crates/boltty-client/src/programs.rs, crates/boltty-client/src/session.rs, crates/boltty-client/src/lifecycle.rs, crates/boltty-client/build.rs, crates/boltty-core/src/platform/linux.rs (default_socket, history_path), crates/boltty-state/src/platform.rs (settings_path), crates/boltty-state/src/config.rs (StartupOverrides, import_ptyxis_palette), crates/boltty-core/src/lib.rs (POST_AI_REASON), crates/boltty-core/src/history.rs (ROW_KEYS), packaging/linux/boltty-server.service, packaging/linux/boltty-server.1, crates/boltty-cli/src/connect.rs, crates/boltty-core/src/engine.rs, crates/boltty-core/src/shell.rs, crates/boltty-server/src/lib.rs -->

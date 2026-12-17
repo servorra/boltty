@@ -4,7 +4,7 @@ Each pane is a terminal. Commands the shell marks are drawn as blocks. The sessi
 
 ## Fonts and ligatures
 
-The terminal font is JetBrains Mono at 16 px, with a line height of 1.2, when the settings file names none. The interface font is Inter. Settings > Appearance > **Terminal font**, **Font size**, **Line height** and **Cell width** change them. Font size is 8 to 32 px. Line height and cell width are 1 to 2.
+The terminal font is JetBrains Mono at 16 px, with a line height of 1.2, when the settings file names none. The interface font is Inter. Settings > Appearance > **Terminal font**, **Font size**, **Interface font**, **Line height** and **Cell width** change them. Font size is 8 to 32 px. Line height and cell width are 1 to 2.
 
 **Ligatures** is off by default (`font_ligatures`). On, a font that has them draws pairs such as `->` and `!=` as one glyph (`liga` and `calt`). Each character still keeps its own cell, and the cursor covers one cell. The editor does not draw ligatures.
 
@@ -29,26 +29,22 @@ the theme. Code in editor panes keeps the window theme's colours too (see
 
 ### Colour schemes
 
-Settings > Terminal > **Colour scheme** lists **Follow the window theme** (the default: no
-`terminal_colors`) and 40 built-in schemes: the default colours of xterm, GNOME Terminal (and
-Ptyxis), Konsole, Windows Terminal (Campbell), macOS Terminal, iTerm2, Alacritty, Kitty, WezTerm and
-Ghostty, then Ayu Mirage, Catppuccin Latte and Mocha, Dracula, Everforest Dark and Light, GitHub Dark
-and Light, Gruvbox Dark and Light, Kanagawa and Kanagawa Dragon, Material, Monokai, Night Owl, Nord,
-Oceanic Next, One Dark and One Light, Rosé Pine, Moon and Dawn, Solarized Dark and Light, Tokyo Night,
-Storm, Moon and Day, Tomorrow Night and Zenburned. The heading names the scheme in use, whatever the
-search or a preview shows; its row has a ring (one ring while another row is previewed). Each row shows the name and four dots of the
-scheme's ANSI red, green, blue and yellow (1, 2, 4, 3) on a chip of its background, as the theme
-picker does. Typing in the search field keeps the rows whose name holds the text. **Down** and **Up**
-move a highlight and show it in the terminal behind Settings, and in the small sample terminal beside
-the list (its text in six of the ANSI colours, a selection, the cursor and all 16 colours), without saving; **Enter** or a click keeps
-it, writing all 20 of its colours to `terminal_colors`; **Escape** puts the saved colours back. Where
-each scheme's colours come from, with its licence, is in
+Settings > Terminal has colour rows for **Background**, **Foreground**, **Cursor**, **Selection** and the 16 ANSI
+colours (**Black** through **Bright white**), followed by **Colour scheme**. **Colour scheme** lists **Follow the
+window theme** (the default: no `terminal_colors`) and 40 built-in schemes: the default colours of xterm, GNOME
+Terminal (and Ptyxis), Konsole, Windows Terminal (Campbell), macOS Terminal, iTerm2, Alacritty, Kitty, WezTerm and
+Ghostty, then Ayu Mirage, Catppuccin Latte and Mocha, Dracula, Everforest Dark and Light, GitHub Dark and Light,
+Gruvbox Dark and Light, Kanagawa and Kanagawa Dragon, Material, Monokai, Night Owl, Nord, Oceanic Next, One Dark and
+One Light, Rosé Pine, Moon and Dawn, Solarized Dark and Light, Tokyo Night, Storm, Moon and Day, Tomorrow Night and
+Zenburned. Each built-in row shows the scheme's name and a swatch of its background colour; picking a scheme writes all
+20 of its colours to `terminal_colors`, and **Follow the window theme** clears `terminal_colors`. While the window
+follows Omarchy, changing a terminal colour or scheme changes only those terminal colours and everything else keeps
+following Omarchy. Where each scheme's colours come from, with its licence, is in
 [assets/terminal-schemes/SOURCES.md](https://github.com/servorra/boltty/blob/main/assets/terminal-schemes/SOURCES.md).
 
 ### Importing another terminal's colours
 
-**Import…** in the same group asks for a file (the field starts in your home folder: type the rest of
-the path); from a shell:
+From a shell:
 
 ```sh
 boltty-cli import-colors ~/Downloads/Nord.itermcolors
@@ -61,11 +57,9 @@ scheme), Alacritty TOML and YAML, Kitty `.conf`, Ghostty theme files, WezTerm TO
 content and extension, and saves the colours in `terminal_colors`; a running window shows them within
 a second. A file without a cursor colour draws the cursor in its foreground; one without a selection
 colour (Konsole, Xresources, Ptyxis) gets the colour a quarter of the way from its background to its
-foreground. A file that is not a colour scheme is refused (exit 1) and the config file is left alone.
+foreground. A file that is not a colour scheme, or is larger than 1 MiB, is refused (exit 1) and the config file is left alone.
 
-Each import is also kept as `terminal-schemes/<file name>.json` next to the config file, so the list
-shows it after **Follow the window theme**, named after the file, and it can be picked again later.
-Delete that file to take it off the list.
+Each import is also saved as `terminal-schemes/<file name>.json` next to the config file.
 
 `boltty-cli terminal-colors import FILE.palette` still prints a Ptyxis palette's `[Dark]` section as
 `terminal_colors` JSON.
@@ -98,8 +92,8 @@ wheel go to it as xterm reports them: modes 1000 (buttons), 1002 (motion with a 
 Reports carry Shift, Alt and Ctrl, as VTE sends them; each wheel notch is one report. Nothing is
 reported while the view is scrolled back into the history. The pointer is an arrow while a program
 has the mouse and an I-beam over terminal text otherwise. Hold Shift to select or middle-click
-paste anyway; the pointer turns to the I-beam while Shift is held. Programs that ask for focus reports (1004) get `ESC [I` and `ESC [O` when the
-window gains and loses focus.
+paste anyway; the pointer turns to the I-beam while Shift is held. In an attached terminal
+(`boltty-cli attach`), mode 1004 focus reporting is forwarded to the outer terminal.
 
 Otherwise the mouse selects text, as in Ptyxis: drag for characters (Ctrl+drag for a rectangle),
 double-click for a word, triple-click for the line, Shift+click to extend. The selection is drawn
@@ -115,10 +109,10 @@ A right-click over an `http` or `https` address offers **Open link** and **Copy 
 
 `Ctrl+click` a `path:line` opens that file in the editor. See [the editor](editor.md#opening-a-file).
 
-A right-click opens the pane's menu: copy and paste, links, the command under the pointer, find,
-splits, the agent, agent access, reset and close (see [shortcuts](shortcuts.md#mouse-in-a-terminal-pane)).
-While a program has the mouse, the pane's top bar says so ("mc · has the mouse"): a plain
-right-click goes to the program, and Shift+right-click opens the menu. **Reset terminal** turns off
+A right-click opens the pane's menu: copy and paste, links, the command under the pointer (including **Ask about
+this**), find, compose, splits, the agent, agent access, Classic mode, reset and close (see
+[shortcuts](shortcuts.md#mouse-in-a-terminal-pane)). While a program has the mouse, a plain right-click goes to the
+program, and Shift+right-click opens the menu. **Reset terminal** turns off
 what a crashed program can leave on (mouse reporting, bracketed paste, application keys, the
 alternate screen, a scroll region, colours and character sets) and keeps the text, as VTE's reset
 does. **Reset and clear** is a full reset: the screen and the history go too.
@@ -132,6 +126,17 @@ On a full-screen program's screen (the alternate screen) with no mouse mode, a w
 max(1, ⌈lines ÷ 10⌉) Up or Down keys, as VTE does (mode 1007, on by default). On the normal
 screen the wheel scrolls the history; typing to the shell brings the view back to the newest
 rows, as VTE does. Ctrl+wheel zooms.
+
+With **Smooth scrolling** (`smooth_scrolling`, on by default in Settings > General), a wheel notch glides the
+terminal's history (3 lines a notch) over 160 ms and comes to rest on the same whole line as without it, so selection,
+links and copy see the same rows. A touchpad moves the history directly by its own pixels and settles on a whole line
+once it rests (120 ms). Output arriving at the bottom never glides. **Smooth scrolling** also glides Settings, the side
+tabs and the editor (including Page Up and Page Down in the editor).
+
+**Animations** (`animations`, on by default in Settings > General) controls motion across the window: switches,
+segmented switchers, menus, the palette, dialogs, panels, side-tab projects, Files folders, carets and smooth
+scrolling. With **Animations** off, or in a window without focus, every scroll and transition jumps at once, and a
+window with nothing moving draws no frames.
 
 ## Keys
 
@@ -200,20 +205,25 @@ until the next prompt. Text of several lines cannot be handed over, so for it th
 program, python or psql included, Ctrl+R goes to the program with the typed line.
 
 Ask (Ctrl+Shift+K, or the switch's third choice) makes the input a question for a model of your own, set up in
-Settings > AI help ([config](config.md#ai-help)); a chip at the left of the switch names the model that answers
+Settings > Accounts & models and chosen in Settings > AI help ([config](config.md#ai-help)); a chip at the left of the
+switch names the model that answers
 (a click takes the next one). Enter asks, and "Working out a command" shows until the answer comes; Esc stops it and
 leaves the question to edit. The answer comes back as one command, put into the input in Shell mode with the model's
 one-line explanation under it: Enter runs it as if you had typed it, and you can edit it first; Esc goes back to the
 question. Only a command of one line, with no control characters and at most 4096 bytes, is put in, and the input
 wraps it so all of it shows. When the request is coding work, Ask offers to start an agent in Agent mode with your
 words as its task, and nothing starts until you choose. A model that does not answer says what failed and how to
-fix it, with Retry, Choose model and Settings.
+fix it, with Retry, Choose model and Accounts & models.
 
 The help panel (Ctrl+Shift+H, or the title bar's button) sits beside the panes and shows the focused pane's
 conversation with the model, the same one Ask uses. Commands in its answers are cards with Put in input and Copy,
 never Run; under each question it says what was sent with it and how many secrets were hidden. "Ask about this" on a
 block's actions and in its right-click menu opens the panel with that block attached; Enter with nothing typed asks
-"Why did this fail?" for a block that failed and "What does this output mean?" for one that did not.
+"Why did this fail?" for a block that failed and "What does this output mean?" for one that did not. **Open in its
+own window**, in the panel's header or the command palette, moves the panel into a separate window with the same
+conversation live both ways, and **Put back** docks it again. While it is in its own window, Ctrl+Shift+H brings that
+window to the front, closing it loses nothing, and it follows the main window's theme, Corner roundness and Animations
+setting and remembers its size.
 
 With AI features off there is no switch, no Agent mode, no Ask and no help panel.
 
@@ -252,7 +262,7 @@ keys when:
 - the program reads a line with the kernel editing it and echo on (`read`, `cat`, a program without a line
   editor), whatever the program is;
 - the program reads with the terminal raw, as every line editor does, and it is on Boltty's list (python,
-  python3, ipython, node, deno, bun, psql, mysql, mariadb, sqlite3, irb, ghci, lua, R, bc, bash, sh, dash, zsh,
+  python3, ipython, ipython3, node, deno, bun, psql, mysql, mariadb, sqlite3, irb, ghci, lua, R, bc, bash, sh, dash, zsh,
   fish, plus the config's `line_input_programs`) and was started without a script or code to run (`python3`,
   `node`, not `node agent.js` or `python3 -c ...`). So an agent's TUI (Claude Code and Codex run as node scripts),
   fzf, a menu or a `sudo` started from inside python keep their keys: the name is the reading process's own,
@@ -301,7 +311,7 @@ of that left a broken copy of the prompt behind at every width change. bash's re
 prompt line again after a resize, from the start of the row the cursor is on, so Boltty's bash marks say
 `133;A;redraw=1`: on a resize at such a prompt Boltty empties the prompt's line and puts the cursor at its
 start before reflowing, and readline draws one clean prompt there. A prompt mark at column 0 always starts
-a line of its own, also after fish's padding of output that ended without a line break. The bash and zsh marks
+a line of its own, also after fish's padding of output that ended without a line break. The bash, zsh and fish marks
 also carry `ctrl_r=default` or `ctrl_r=bound` (whether Ctrl+R still runs the shell's own history search, read
 without a fork) and `n=PID.COUNT`, a number for each prompt: a prompt readline or zle draws again (after a
 `bind -x` or a widget) keeps its number and is not counted as a new prompt.
@@ -407,13 +417,15 @@ stopped with `systemctl --user stop` and restarted with `systemctl --user restar
 new one started. `restart` opens no tab and prints `Session server restarted (version ...).` `status` prints `Session
 server version ..., pid ..., N panes.`, or `No session server is running.` and exits 3.
 
-Stop session server and Restart session server in the palette and the app menu ask first while a server is connected:
-`Stop the session server?` or `Restart the session server?`, then `This ends 1 shell or agent.` or `This ends N shells
-and agents.` **Keep it** holds the keyboard, so Enter and Escape keep. **Stop server** or **Restart server** goes
-ahead. Stop leaves the window without a server (its editor tabs stay); restart moves it onto the new server. If the
-server stops while a window is open, the window says `The session server stopped, and its shells and agents have
-ended. Restart session server in the command palette starts a new one.` and looks for the next server at the same
-socket every half a second, without starting one until you ask.
+Stop session server and Restart session server in the palette and the app menu (the Boltty icon in the title bar) ask
+first while a server is connected: `Stop the session server?` or `Restart the session server?`, then `This ends 1 shell
+or agent.` or `This ends N shells and agents.` **Keep it** holds the keyboard, so Enter and Escape keep. **Stop
+server** or **Restart server** goes ahead. Stop leaves the window without a server (its editor tabs stay); restart
+moves it onto the new server with one new tab. If the server stops while a window is open, the window says `The session
+server stopped, and its shells and agents have ended. Restart session server in the command palette starts a new one.`
+and looks for the next server at the same socket every half a second, without starting one until you ask. When a new
+server starts at that socket (`server restart`, or a new window), open windows connect to it by themselves, open one
+new tab there unless another window already did, and say so in a notice. The old server's panes are gone.
 
 After you close the last pane yourself, the server exits about a fifth of a second later. Closing the window does not
 count, and a window that loses its connection does not end the server either.
@@ -497,15 +509,6 @@ names another user unit for these commands (default `boltty-server.service`).
 The panes of a server run by the unit get the user manager's environment, not your login shell's: `DISPLAY`,
 `WAYLAND_DISPLAY`, `SSH_AUTH_SOCK` and `PATH` reach them only as far as your session imports them into the manager
 (`systemctl --user import-environment DISPLAY WAYLAND_DISPLAY SSH_AUTH_SOCK`).
-
-In the window: "Restart session server" and "Stop session server", in the command palette and the app menu (the
-Boltty icon in the title bar). Both ask first, in the close question's card: "This ends N shells and agents.", with
-Keep it holding the keyboard, so Enter and Escape keep. Restart comes back on the new server with one new tab; Stop
-leaves the window without a server, with its editor tabs, and says so.
-
-Open windows follow the server: when it goes away the window says so and waits; when a new one starts at the same
-socket (`server restart`, or a new window), each window connects to it by itself, opens one new tab there unless
-another window already did, and says so in a notice. The old server's panes are gone.
 
 ## Sessions
 
@@ -779,4 +782,6 @@ Hovering a quiet block shows a bar: **Copy output**, **Copy command**, **Run aga
 
 **Copy output** and **Copy command** put the session server's copy on the clipboard, with secrets masked. **Run again** types the command and Enter into the pane. **Ask agent** hands the block to agents. **Ask about this** opens the help panel with that block attached. **⋯** opens the pane's menu.
 
-<!-- sources: crates/boltty/src/main.rs (with_window_defaults, usable_text, window usage), crates/boltty/src/tokens.rs (TERMINAL_FONT_*, SETTINGS_POLL_MS), crates/boltty/src/fonts.rs, crates/boltty/src/font_fallback.rs, crates/boltty/src/grid_element.rs (cursor_shape, ligatures), crates/boltty-core/src/lib.rs (CURSOR_BAR, CURSOR_UNDERLINE), crates/boltty/src/pane/actions.rs, crates/boltty/src/pane.rs, crates/boltty-core/src/platform/desktop.rs (valid_http_url, xdg-open), crates/boltty/src/main_window/history_panel.rs, crates/boltty-state/src/history_panel.rs, crates/boltty/src/main_window/close_guard.rs, crates/boltty/src/main_window/close_question.rs, crates/boltty-state/src/config.rs (ask_before_closing, CLOSE_WITHOUT_ASKING, history_ctrl_r, cursor_blink, font_ligatures, restore_layout), crates/boltty-state/src/restore.rs, crates/boltty/src/settings/pages/sessions.rs, crates/boltty-state/src/compose_box.rs, crates/boltty-client/src/session.rs (server_build_notice, prepare_window_configured), crates/boltty-client/src/lifecycle.rs (stop, status, STOP_WAIT), crates/boltty-client/src/programs.rs, crates/boltty-cli/src/main.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-server/src/main.rs, packaging/linux/boltty-server.service, packaging/linux/boltty-server.1, crates/boltty/src/main_window/server_control.rs, crates/boltty/src/main_window/app_menu.rs, crates/boltty-api/src/lib.rs (idle exit), crates/boltty-core/src/platform/linux.rs (default_socket, spawn_server_configured), crates/boltty-core/src/engine.rs (idle_exit_ready, finish_history), crates/boltty/src/settings/pages/terminal.rs, crates/boltty/src/settings/pages/appearance.rs, crates/boltty-cli/src/attach.rs, crates/boltty-cli/src/attach/keys.rs, crates/boltty-cli/src/connect.rs, crates/boltty-cli/src/sessions.rs, crates/boltty-cli/src/update_command.rs, crates/boltty/src/main_window/remote_link.rs, crates/boltty/src/main_window/host_picker.rs, crates/boltty/src/main_window/sessions.rs, crates/boltty-state/src/attach.rs -->
+When a command finishes while its tab is not shown, that tab needs you (like a bell) until you switch to it: a failed or done row keeps its own mark and counts in its project's needs-you number in the side tabs.
+
+<!-- sources: crates/boltty/src/main.rs (with_window_defaults, usable_text, window usage), crates/boltty/src/tokens.rs (TERMINAL_FONT_*, SETTINGS_POLL_MS, MOTION_FAST_MS), crates/boltty/src/fonts.rs, crates/boltty/src/font_fallback.rs, crates/boltty/src/grid_element.rs (cursor_shape, ligatures), crates/boltty-core/src/lib.rs (CURSOR_BAR, CURSOR_UNDERLINE), crates/boltty-core/src/kitty.rs, crates/boltty-core/src/iterm.rs, crates/boltty-core/src/shell.rs, crates/boltty-core/src/shell/boltty.fish, crates/boltty-vt/src/tty/unix.rs (VTE_VERSION), crates/boltty/src/pane/actions.rs, crates/boltty/src/pane.rs, crates/boltty/src/pane/ask.rs, crates/boltty/src/pane/command.rs, crates/boltty/src/pane/compose.rs, crates/boltty/src/pane/history_scroll.rs, crates/boltty/src/smooth_scroll.rs, crates/boltty/src/motion.rs, crates/boltty-state/src/mouse.rs, crates/boltty-state/src/pane_input.rs, crates/boltty-state/src/terminal_schemes.rs, crates/boltty-core/src/platform/desktop.rs (valid_http_url, xdg-open), crates/boltty/src/main_window/classic_pane.rs, crates/boltty/src/main_window/command_bar.rs, crates/boltty/src/main_window/chip_row.rs, crates/boltty/src/main_window/help_panel.rs, crates/boltty/src/main_window/help_window.rs, crates/boltty/src/main_window/side_tabs.rs, crates/boltty/src/main_window/side_drag.rs, crates/boltty/src/main_window/worktree_tabs.rs, crates/boltty/src/main_window/history_panel.rs, crates/boltty-state/src/history_panel.rs, crates/boltty/src/main_window/close_guard.rs, crates/boltty/src/main_window/close_question.rs, crates/boltty-state/src/config.rs (ask_before_closing, CLOSE_WITHOUT_ASKING, history_ctrl_r, cursor_blink, font_ligatures, restore_layout, smooth_scrolling, animations), crates/boltty-state/src/restore.rs, crates/boltty/src/settings/pages/general.rs, crates/boltty/src/settings/pages/sessions.rs, crates/boltty/src/settings/pages/themes.rs, crates/boltty-state/src/compose_box.rs, crates/boltty-client/src/session.rs (server_build_notice, prepare_window_configured), crates/boltty-client/src/lifecycle.rs (stop, status, STOP_WAIT), crates/boltty-client/src/programs.rs, crates/boltty-cli/src/main.rs, crates/boltty-cli/src/colours.rs, crates/boltty-cli/src/server_command.rs, crates/boltty-server/src/main.rs, packaging/linux/boltty-server.service, packaging/linux/boltty-server.1, crates/boltty/src/main_window/server_control.rs, crates/boltty/src/main_window/app_menu.rs, crates/boltty-api/src/lib.rs (idle exit), crates/boltty-core/src/platform/linux.rs (default_socket, spawn_server_configured), crates/boltty-core/src/engine.rs (idle_exit_ready, finish_history), crates/boltty/src/settings/pages/terminal.rs, crates/boltty/src/settings/pages/appearance.rs, crates/boltty-cli/src/attach.rs, crates/boltty-cli/src/attach/keys.rs, crates/boltty-cli/src/connect.rs, crates/boltty-cli/src/sessions.rs, crates/boltty-cli/src/update_command.rs, crates/boltty/src/main_window/remote_link.rs, crates/boltty/src/main_window/host_picker.rs, crates/boltty/src/main_window/sessions.rs, crates/boltty-state/src/attach.rs -->

@@ -44,7 +44,7 @@ These keys work in the editor pane. A key the editor does not take goes on to th
 
 `Ctrl+Alt+Up` and `Ctrl+Alt+Down` are not the editor's. They move focus to the pane above or below.
 
-Typing replaces the selection. Click places the caret. Shift+click extends. Drag selects. The wheel scrolls.
+Typing replaces the selection. Click places the caret. Shift+click extends. Drag selects. The wheel scrolls. With **Smooth scrolling** and **Animations** on, wheel notches and `Page Up` / `Page Down` glide.
 
 ## Several cursors
 
@@ -232,4 +232,4 @@ a **Show editor** button in the title bar that is drawn only while a hidden edit
 and closing the last tab closes the pane for good. Unsaved files of a hidden editor are asked about when the window or the
 last terminal closes.
 
-<!-- sources: crates/boltty-editor/src/language.rs, crates/boltty-editor/src/lib.rs (key, copy_lines, find, replace_all), crates/boltty-state/src/keys.rs (FocusUp, FocusDown), crates/boltty-syntax/src/lib.rs (Language::ALL, MAX_BYTES, LONG_LINE, PLAIN_REASON), crates/boltty-state/src/editor_config.rs, crates/boltty-state/src/path_link.rs, crates/boltty/src/main_window/path_open.rs, crates/boltty/src/main_window/open_file.rs, crates/boltty/src/pane.rs (Ctrl+click), crates/boltty/src/editor_pane.rs, crates/boltty/src/editor_pane/lsp.rs, crates/boltty/src/editor_review.rs, crates/boltty/src/settings/pages/editor.rs, crates/boltty/src/settings/pages/language_servers.rs -->
+<!-- sources: crates/boltty-editor/src/language.rs, crates/boltty-editor/src/lib.rs (key, copy_lines, find, replace_all), crates/boltty-state/src/keys.rs (FocusUp, FocusDown), crates/boltty-syntax/src/lib.rs (Language::ALL, MAX_BYTES, LONG_LINE, PLAIN_REASON), crates/boltty-state/src/editor_config.rs, crates/boltty-state/src/path_link.rs, crates/boltty/src/main_window/path_open.rs, crates/boltty/src/main_window/open_file.rs, crates/boltty/src/main_window/editors.rs (Hide editor, Show editor), crates/boltty/src/pane.rs (Ctrl+click), crates/boltty/src/editor_pane.rs, crates/boltty/src/editor_pane/lsp.rs, crates/boltty/src/editor_review.rs, crates/boltty/src/settings/pages/editor.rs, crates/boltty/src/settings/pages/language_servers.rs -->
