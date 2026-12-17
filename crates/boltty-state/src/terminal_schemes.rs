@@ -9,8 +9,8 @@ use crate::themes::Color;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, sync::OnceLock};
 
-/// One built-in scheme: its config-safe id, the name the picker shows, and its colours.
-#[derive(Clone, Debug)]
+/// One scheme, built in or imported: its config-safe id, the name the picker shows, and its colours.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Scheme { pub id: String, pub name: String, pub colors: TerminalColors }
 
 const BUILTIN_JSON: &str = include_str!("../../../assets/terminal-schemes/schemes.json");

@@ -48,6 +48,7 @@ FAULTS = {
     "harness-plant-key": ["AP15"],
     "dialog-wider-than-window": ["AP16"],
     "late-status-overwrites": ["AP17", "AP18"],
+    "keyring-notice-chatgpt-only": ["AP19"],
 }
 G = ak.Gate("page", FAULTS)
 PAGE = "Accounts & models"
@@ -57,7 +58,10 @@ NAMES = ["Anthropic", "OpenAI", "xAI", "Google", "Local endpoints"]
 NOTE = "Opening this page sends nothing. A key is tried only when you press Test."
 CAP = "Boltty's lists hold at most 32 models. Switch one off first."
 CHATGPT = "Continue with ChatGPT"
-NO_KEYRING = "No system keyring was found. Cloud keys and the ChatGPT sign-in need one, so they are off. Local models work without it."
+NO_KEYRING = (
+    "No system keyring was found. Cloud keys and the Anthropic, ChatGPT and xAI sign-ins need one,"
+    " so they are off. Local models work without it."
+)
 REMOTE = "This window is connected to {host}. AI help is off in remote windows for now, so these are greyed. Keys and sign-ins stay on this computer; they are never copied to a host."
 KEY_FIELD_MIN = 280  # logical px a key field keeps beside a long description
 SCALE = 1  # the gate's windows run at scale 1 (no GPUI_X11_SCALE_FACTOR), so a record box's px are logical px
@@ -920,6 +924,27 @@ def ap18(g, app, fault, keep):
                 if keyring.lookup(url=ak.item_url("anthropic", fake.base), username="anthropic") is not None:
                     wrong.append("the item is back in the keyring")
         g.say("AP18", not wrong, "; ".join(wrong))
+    finally:
+        ak.remove(work, keep)
+
+
+@G.check("AP19", "no-keyring-signins")
+def ap19(g, app, fault, keep):
+    """Without a system keyring, the keyring-notice banner matches NO_KEYRING, naming every sign-in that needs one
+    (Anthropic, ChatGPT and xAI), not only ChatGPT. Fault keyring-notice-chatgpt-only."""
+    work = ak.scratch("boltty-ap19-")
+    wrong = []
+    try:
+        with (
+            kit.PrivateKeyring(secrets=False) as keyring,
+            ak.provider(work / "p") as fake,
+            ak.window(app, {"anthropic": fake.base}, keyring, fault, keep) as win,
+        ):
+            ak.open_accounts(win)
+            banner = (ak.lines(win, "keyring-notice") or [{}])[0].get("text") or ""
+            if banner != NO_KEYRING:
+                wrong.append(f"banner {banner!r} (want {NO_KEYRING!r})")
+        g.say("AP19", not wrong, "; ".join(wrong))
     finally:
         ak.remove(work, keep)
 

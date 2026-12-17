@@ -173,7 +173,10 @@ pub const CARDS: [&str; 5] = ["anthropic", "openai", "xai", "google", "local"];
 pub const LOCAL: &str = "local";
 
 const PAGE_NOTE: &str = "Opening this page sends nothing. A key is tried only when you press Test.";
-const KEYRING_NOTICE: &str =
+const KEYRING_NOTICE: &str = "No system keyring was found. Cloud keys and the Anthropic, ChatGPT and xAI sign-ins need \
+     one, so they are off. Local models work without it.";
+/// The notice as it read when only ChatGPT signed in, for the planted fault `keyring-notice-chatgpt-only`.
+const KEYRING_NOTICE_CHATGPT_ONLY: &str =
     "No system keyring was found. Cloud keys and the ChatGPT sign-in need one, so they are off. Local models work without it.";
 const STORED: &str = "In the system keyring. Boltty cannot show it again.";
 const MODELS_NOTE: &str =
@@ -954,7 +957,12 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         );
         rows.push(note(&text, "remote-notice", Map::new()));
     } else if !page.keyring {
-        rows.push(note(KEYRING_NOTICE, "keyring-notice", Map::new()));
+        let notice = if control_fault("keyring-notice-chatgpt-only") {
+            KEYRING_NOTICE_CHATGPT_ONLY
+        } else {
+            KEYRING_NOTICE
+        };
+        rows.push(note(notice, "keyring-notice", Map::new()));
     }
     let mut order: Vec<&'static str> = CARDS.to_vec();
     if faults.is("cards-reordered") {

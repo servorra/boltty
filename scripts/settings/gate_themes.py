@@ -112,6 +112,9 @@ once with theme light (Graphite light); sizes in px at scale 1.
                          theme away from their defaults, so those rows show it throughout), and the first dark card's
                          box top (y) is exactly what it was before the first step (nothing appears above the grid to
                          push it down).
+  T27 imported-scheme-list  after `boltty-cli import-colors` imports "Gate Mint", terminal-schemes lists "Follow the
+                         window theme", "Gate Mint", then the 40 built-in schemes in order; clicking "Follow the window
+                         theme" clears terminal_colors and clicking "Gate Mint" writes its 20 colours back.
 
 Prints one "PASS Tn name" or "FAIL Tn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults,
 one per area (a boltty built with the control-faults feature; the run ends with "fault run: failed checks"):
@@ -131,12 +134,14 @@ one per area (a boltty built with the control-faults feature; the run ends with 
   --fault theme-down-one             Down moves one card instead of a row: T24 fails
   --fault theme-narrow-six           a narrow window keeps six across: T25 fails
   --fault reset-counts-preview       a previewed theme counts as a change, so its row shows "Reset to default": T26 fails
+  --fault imported-schemes-ignored   terminal-schemes lists only built-in schemes and ignores imported ones: T27 fails
 """
 
 import itertools
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -216,6 +221,7 @@ NAMES = {
     "T24": "arrows",
     "T25": "narrow",
     "T26": "preview-still",
+    "T27": "imported-scheme-list",
 }
 
 results = {}
@@ -730,6 +736,83 @@ def t16(win, path, themes_dir):
           f"{ansi1_cell(win)} (want the window theme's {want})")
 
 
+IMPORTED_SCHEME = {
+    "name": "Gate Mint",
+    "background": "#102018",
+    "foreground": "#d8f0e0",
+    "cursorColor": "#88ffcc",
+    "selectionBackground": "#204030",
+    "black": "#102018",
+    "red": "#d04050",
+    "green": "#40c070",
+    "yellow": "#d0b040",
+    "blue": "#4080d0",
+    "purple": "#a060c0",
+    "cyan": "#40b0b0",
+    "white": "#c0d8c8",
+    "brightBlack": "#405848",
+    "brightRed": "#f06070",
+    "brightGreen": "#60e090",
+    "brightYellow": "#f0d060",
+    "brightBlue": "#60a0f0",
+    "brightPurple": "#c080e0",
+    "brightCyan": "#60d0d0",
+    "brightWhite": "#e8fff0",
+}
+
+
+def t27(win, path, work):
+    cli = APP.parent / "boltty-cli"
+    if not cli.is_file():
+        found = shutil.which("boltty-cli")
+        cli = Path(found) if found else cli
+    source = work / "Gate Mint.json"
+    source.write_text(json.dumps(IMPORTED_SCHEME, indent=2) + "\n", encoding="utf-8")
+    run = subprocess.run(
+        [str(cli), "import-colors", "--config", str(path), str(source)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if run.returncode != 0:
+        check("T27", False, f"boltty-cli import-colors exited {run.returncode}: {run.stderr.strip()}")
+        return
+    saved = path.parent / "terminal-schemes" / "Gate Mint.json"
+    if not saved.is_file():
+        check("T27", False, f"import-colors did not save {saved}")
+        return
+    want_list = ["Follow the window theme", "Gate Mint"] + [s["name"] for s in SCHEMES]
+    listed = wait_for(lambda: labels(win, "terminal-schemes") == want_list, LIVE_SECONDS)
+    if not listed:
+        got = labels(win, "terminal-schemes")
+        check("T27", False, f"terminal-schemes lists {got[:4]}... (want {want_list[:4]}...)")
+        return
+    click(win, row("terminal-schemes", "Follow the window theme"), "'Follow the window theme'")
+    wait_for(lambda: terminal_colors(path) == {}, LIVE_SECONDS)
+    click(win, row("terminal-schemes", "Gate Mint"), "scheme 'Gate Mint'")
+    want_colors = {
+        "background": IMPORTED_SCHEME["background"],
+        "foreground": IMPORTED_SCHEME["foreground"],
+        "cursor": IMPORTED_SCHEME["cursorColor"],
+        "selection": IMPORTED_SCHEME["selectionBackground"],
+        "ansi": [
+            IMPORTED_SCHEME[k]
+            for k in (
+                "black", "red", "green", "yellow", "blue", "purple", "cyan", "white",
+                "brightBlack", "brightRed", "brightGreen", "brightYellow",
+                "brightBlue", "brightPurple", "brightCyan", "brightWhite",
+            )
+        ],
+    }
+    applied = wait_for(lambda: terminal_colors(path) == want_colors, LIVE_SECONDS)
+    close_settings(win)
+    check(
+        "T27",
+        applied,
+        f"clicking imported scheme 'Gate Mint' wrote {terminal_colors(path) or 'none'} (want {want_colors})",
+    )
+
+
 # ---------------------------------------------------------------- the cards
 
 
@@ -1107,7 +1190,8 @@ def config_writer(work_box, theme="dark"):
 
 def main():
     card_checks()
-    if not any(wanted(n) for n in NAMES if int(n[1:]) <= 16):
+    main_checks = [n for n in NAMES if int(n[1:]) <= 16 or n == "T27"]
+    if not any(wanted(n) for n in main_checks):
         return finish()
     work = Path(tempfile.mkdtemp(prefix="boltty-themes-"))
     box = {}
@@ -1115,8 +1199,8 @@ def main():
         try:
             win = SideWindow(work, APP, {}, fault=FAULT, keep=KEEP, config_file=config_writer(box))
         except Fail as error:
-            for number in NAMES:
-                if int(number[1:]) <= 16 and wanted(number):
+            for number in main_checks:
+                if wanted(number):
                     check(number, False, f"the window did not start: {error}")
             return finish()
         try:
@@ -1139,6 +1223,7 @@ def main():
                 ("T14", lambda: t14(win, path)),
                 ("T15", lambda: t15(win, path)),
                 ("T16", lambda: t16(win, path, box["themes"])),
+                ("T27", lambda: t27(win, path, work)),
             ]
             for number, step in steps:
                 group = ("T3", "T4", "T5") if number == "T3" else (number,)
@@ -1155,8 +1240,8 @@ def main():
                     except Fail:
                         pass
         finally:
-            for number in NAMES:
-                if int(number[1:]) <= 16 and wanted(number) and number not in results:
+            for number in main_checks:
+                if wanted(number) and number not in results:
                     check(number, False, "not reached")
             win.close()
     finally:

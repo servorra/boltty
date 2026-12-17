@@ -53,6 +53,11 @@ Expected values, fixed before the build (2026-12-09):
   28 preview        Settings > AI help's prompt-preview for Ask over key/anthropic/claude-sonnet-5-5, with a global and a
                     provider prompt set, has `blocks` equal to the system blocks the stand-in then receives for an Ask
                     with that model (the text of each `system` block). Fault preview-own-composer.
+  28b preview-level Settings > AI help's Preview shows the prompt of the level chosen: Help panel shows feature "panel"
+                    with the panel prompt; Ask shows feature "ask" with the Ask prompt (never the panel prompt, even
+                    after clicking "Help panel" in the preview tray); Global shows feature "ask" with the global prompt
+                    (never the panel prompt, even after clicking "Help panel" in the preview tray). Fault
+                    preview-panel-sticky.
   29w rows          Settings > AI help has rows ai_default_prompt, ai_system_prompt, ai_ask_prompt, ai_panel_prompt,
                     ai_compact_at, ai_compact_keep_tokens, ai_auto_compact, ai_retry_max, ai_conversation_days; with
                     every prompt set, "Reset page to defaults" leaves ai_ask_prompt, ai_panel_prompt, the provider
@@ -84,6 +89,7 @@ FAULTS = {
     "chip-short-name": ["18"],
     "key-removal-takes-signin": ["20"],
     "preview-own-composer": ["28"],
+    "preview-panel-sticky": ["28b"],
     "page-reset-clears-prompts": ["29w"],
 }
 G = sk.Gate("gate-signin-window", FAULTS)
@@ -626,6 +632,84 @@ def c28(g, app, fault, keep):
         if "Global words here." not in json.dumps(texts):
             wrong.append("the global prompt is not in what was sent (the prompts did not apply)")
     g.say("28", wrong)
+
+
+def preview_buttons(win):
+    """The three Preview buttons in group row:ai_prompt (Global, Ask, Help panel), ordered by id."""
+    return sorted(
+        (
+            c
+            for c in aset.controls(win)
+            if c.get("group") == "row:ai_prompt" and c.get("label") == "Preview"
+        ),
+        key=lambda c: c.get("id", 0),
+    )
+
+
+def open_prompt_preview(win, index):
+    """Scrolls to the `index`-th Preview button in row:ai_prompt (0 Global, 1 Ask, 2 Help panel) and opens it."""
+    button = aset.scroll_to(
+        win,
+        lambda: (
+            buttons[index]
+            if len(buttons := preview_buttons(win)) > index and buttons[index].get("visible", True) is not False
+            else None
+        ),
+    )
+    win.click_box(button["box"])
+    line = kit.wait_for(lambda: (ak.lines(win, "prompt-preview") or [None])[0], 3)
+    if line is None:
+        raise sk.Fail(f"Preview[{index}] opened no prompt-preview")
+    return line
+
+
+def close_prompt_preview(win):
+    close = aset.find(win, "prompt-preview", "Close")
+    if close is not None:
+        win.click_box(close["box"])
+        time.sleep(0.4)
+
+
+@G.check("28b", "preview-level")
+def c28b(g, app, fault, keep):
+    wrong = []
+    settings = {"ai_ask_prompt": "Ask words here.", "ai_panel_prompt": "Panel words here."}
+    with Rig(app, fault, keep, key=True, settings=settings, extra_config=PROMPTS_XML) as rig:
+        write_models(rig, entries(rig.fake), KEY_ROW)
+        aset.open_ai_page(rig.win)
+        # Help panel row (index 2): shows feature "panel" and the panel prompt.
+        line = open_prompt_preview(rig.win, 2)
+        text = line.get("text") or ""
+        if line.get("feature") != "panel" or "Panel words here." not in text:
+            wrong.append(f"panel preview: feature={line.get('feature')!r}, has_panel={'Panel words here.' in text}")
+        close_prompt_preview(rig.win)
+        # Ask row (index 1): shows feature "ask" with Ask's prompt, never the panel's even after clicking "Help panel".
+        line = open_prompt_preview(rig.win, 1)
+        text = line.get("text") or ""
+        if line.get("feature") != "ask" or "Ask words here." not in text or "Panel words here." in text:
+            wrong.append(f"ask preview open: feature={line.get('feature')!r}")
+        panel_btn = aset.find(rig.win, "prompt-preview", "Help panel")
+        if panel_btn is not None:
+            rig.win.click_box(panel_btn["box"])
+            time.sleep(0.4)
+        after = (ak.lines(rig.win, "prompt-preview") or [{}])[0]
+        if after.get("feature") != "ask" or "Panel words here." in (after.get("text") or ""):
+            wrong.append(f"ask preview after Help panel click: feature={after.get('feature')!r}")
+        close_prompt_preview(rig.win)
+        # Global row (index 0): shows feature "ask" with the global prompt, never the panel's.
+        line = open_prompt_preview(rig.win, 0)
+        text = line.get("text") or ""
+        if line.get("feature") != "ask" or "Global words here." not in text or "Panel words here." in text:
+            wrong.append(f"global preview open: feature={line.get('feature')!r}")
+        panel_btn = aset.find(rig.win, "prompt-preview", "Help panel")
+        if panel_btn is not None:
+            rig.win.click_box(panel_btn["box"])
+            time.sleep(0.4)
+        after = (ak.lines(rig.win, "prompt-preview") or [{}])[0]
+        if after.get("feature") != "ask" or "Panel words here." in (after.get("text") or ""):
+            wrong.append(f"global preview after Help panel click: feature={after.get('feature')!r}")
+        close_prompt_preview(rig.win)
+    g.say("28b", wrong)
 
 
 ROWS_29 = [

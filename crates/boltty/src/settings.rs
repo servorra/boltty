@@ -268,6 +268,8 @@ pub struct PageContext<'a> {
     /// The file's own `language_servers` object, as the user wrote it (not merged with Boltty's servers); None
     /// when the file has no such key. A language row's Reset to default takes its language out of it.
     pub file_servers: Option<&'a Value>,
+    /// The colour schemes `boltty-cli import-colors` kept next to the settings file, by name.
+    pub imported_schemes: &'a [boltty_state::terminal_schemes::Scheme],
 }
 
 /// What a sheet opened in place does when it is applied.
@@ -1194,6 +1196,8 @@ pub struct SettingsWindow {
     marks: Vec<(&'static str, u32)>,
     /// The model editor has just opened: the body scrolls it into view once a frame has laid its rows out.
     reveal_editor: bool,
+    /// The colour schemes imported next to the settings file, read again at each look at the file.
+    imported_schemes: Vec<boltty_state::terminal_schemes::Scheme>,
 }
 
 impl SettingsWindow {
@@ -1205,6 +1209,10 @@ impl SettingsWindow {
             .and_then(Settings::open);
         let graphite = boltty_state::themes::builtin("graphite-dark")
             .expect("the built-in Graphite theme loads");
+        let imported_schemes = store
+            .as_ref()
+            .map(|store| boltty_state::terminal_schemes::imported(store.path()))
+            .unwrap_or_default();
         SettingsWindow {
             store,
             open: false,
@@ -1242,6 +1250,7 @@ impl SettingsWindow {
             accounts: pages::accounts::AccountsPage::default(),
             marks: Vec::new(),
             reveal_editor: false,
+            imported_schemes,
         }
         .with_set_keys()
     }
@@ -1954,6 +1963,7 @@ impl SettingsWindow {
                 .as_ref()
                 .ok()
                 .and_then(|store| store.document().get("language_servers")),
+            imported_schemes: &self.imported_schemes,
         })
     }
 
@@ -1993,14 +2003,16 @@ impl SettingsWindow {
     }
 
     /// Looks at the settings file for a change made outside the window. `Some` with the settings before and
-    /// after when it holds new valid settings; the bool is true when anything Settings shows changed.
+    /// after when it holds new valid settings; the bool is true when anything Settings shows changed, an imported
+    /// colour scheme added, changed or taken away included.
     pub fn poll(&mut self) -> (Option<(Config, Config)>, bool) {
         let Ok(store) = self.store.as_mut() else {
             return (None, false);
         };
         let before = store.config().clone();
         let shown = store.error().map(str::to_owned);
-        match store.reload() {
+        let schemes = boltty_state::terminal_schemes::imported(store.path());
+        let (changed, shown) = match store.reload() {
             Ok(true) => {
                 let after = store.config().clone();
                 self.set_keys = self.keys_set();
@@ -2008,7 +2020,10 @@ impl SettingsWindow {
             }
             Ok(false) => (None, false),
             Err(_) => (None, store.error().map(str::to_owned) != shown),
-        }
+        };
+        let schemes_moved = schemes != self.imported_schemes;
+        self.imported_schemes = schemes;
+        (changed, shown || schemes_moved)
     }
 
     /// The banner's words: the last change's failure, else the settings file's own problem.

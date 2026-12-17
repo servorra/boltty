@@ -369,12 +369,16 @@ pub fn preview(
 
     const FIRST_ID: u32 = 96_000;
     let shown = page.preview.clone()?;
-    // A model's preview is for the feature that was last looked at; Ask's and the panel's own buttons fix it.
+    // A model's preview is for the feature that was last looked at; Ask's, Global's and the panel's own buttons fix
+    // it. The planted `preview-panel-sticky` keeps the help panel's prompt for Ask and Global once the panel's button
+    // was pressed.
     let panel = match shown {
         super::accounts::Preview::Panel => true,
-        super::accounts::Preview::Ask | super::accounts::Preview::Global => page.preview_panel && false,
+        super::accounts::Preview::Ask | super::accounts::Preview::Global => {
+            page.preview_panel && super::accounts::control_fault("preview-panel-sticky")
+        }
         _ => page.preview_panel,
-    } || page.preview_panel;
+    };
     let feature = feature_of(panel);
     let built = preview_model(ai, &shown, panel).map(|model| {
         let mut blocks = prompt_stack::system_blocks(ai, model, feature);

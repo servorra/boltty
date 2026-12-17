@@ -15,6 +15,13 @@
 - `close`, `switch` and `access` are in the help: each has its line in the session commands' usage
   (`boltty-cli new --help`), and `boltty-cli --help` names them with the other session commands. docs/cli.md lists
   them too.
+- Settings > Terminal lists the colour schemes imported with `boltty-cli import-colors` (by name, after "Follow the
+  window theme" and before the built-in ones), as the command says it does; it used to list only the built-in
+  schemes. A scheme imported while Settings is open shows there without reopening it.
+- Without a system keyring, Settings > Accounts & models says the Anthropic, ChatGPT and xAI sign-ins are off, not
+  only the ChatGPT one.
+- Settings > AI help's Preview shows Ask's or the default prompt again for Ask and Global after the Help panel button
+  was pressed; it used to keep showing the help panel's prompt.
 
 ## 2.4.0 - 2026-12-16
 

@@ -314,7 +314,11 @@ fn file_rows(context: &PageContext<'_>) -> Vec<Row> {
     rows
 }
 
-/// The terminal's colour scheme list, for the Terminal page: Follow the window theme, then the built-in schemes.
+/// The start of an imported scheme's value in the Colour scheme list, before its file's name.
+const IMPORTED_PREFIX: &str = "imported:";
+
+/// The terminal's colour scheme list, for the Terminal page: Follow the window theme, the schemes imported with
+/// `boltty-cli import-colors`, then the built-in schemes.
 pub fn scheme_row(context: &PageContext<'_>) -> Row {
     // The planted fault `scheme-colour-keeps-mark` marks a scheme by its ANSI colours alone.
     let by_ansi = context.faults.is("scheme-colour-keeps-mark");
@@ -327,10 +331,28 @@ pub fn scheme_row(context: &PageContext<'_>) -> Row {
         swatch: None,
         card: None,
     }];
+    // The schemes `boltty-cli import-colors` kept come first, by name, then the built-in ones. An imported scheme's
+    // value carries IMPORTED_PREFIX, so a file named like a built-in scheme's id is still its own entry. The planted
+    // fault `imported-schemes-ignored` lists the built-in schemes alone.
+    let imported: Vec<terminal_schemes::Scheme> = if context.faults.is("imported-schemes-ignored") {
+        Vec::new()
+    } else {
+        context.imported_schemes.to_vec()
+    };
+    let checked = |scheme: &terminal_schemes::Scheme| {
+        !follow && (scheme.colors == *set || by_ansi && scheme.colors.ansi == set.ansi)
+    };
+    items.extend(imported.iter().map(|scheme| ListItem {
+        label: scheme.name.clone().into(),
+        value: json!(format!("{IMPORTED_PREFIX}{}", scheme.id)),
+        checked: checked(scheme),
+        swatch: scheme.colors.background,
+        card: None,
+    }));
     items.extend(terminal_schemes::builtin().iter().map(|scheme| ListItem {
         label: scheme.name.clone().into(),
         value: json!(scheme.id),
-        checked: !follow && (scheme.colors == *set || by_ansi && scheme.colors.ansi == set.ansi),
+        checked: checked(scheme),
         swatch: scheme.colors.background,
         card: None,
     }));
@@ -341,12 +363,15 @@ pub fn scheme_row(context: &PageContext<'_>) -> Row {
         SCHEMES_GROUP,
         items,
     )
-    .writes(|id| {
+    .writes(move |id| {
         let id = id.as_str().unwrap_or_default();
-        let colors = terminal_schemes::builtin()
-            .iter()
-            .find(|scheme| scheme.id == id && id != FOLLOW_THEME)
-            .map(|scheme| terminal_schemes::to_value(&scheme.colors));
+        let scheme = match id.strip_prefix(IMPORTED_PREFIX) {
+            Some(file) => imported.iter().find(|scheme| scheme.id == file),
+            None => terminal_schemes::builtin()
+                .iter()
+                .find(|scheme| scheme.id == id && id != FOLLOW_THEME),
+        };
+        let colors = scheme.map(|scheme| terminal_schemes::to_value(&scheme.colors));
         vec![("terminal_colors", colors)]
     })
     .in_group("Colours")
