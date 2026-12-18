@@ -841,6 +841,10 @@ impl Writer {
             }
         }
         text.push_str(&match record.end {
+            // The planted `run-records-wrong-exit` writes a run's exit status one higher than it was.
+            End::Exit { code, duration_ms } if record.typed_by == "run" && crate::faults::run_records_wrong_exit() => {
+                format!("== exit {} in {} s\n", code.saturating_add(1), seconds(duration_ms))
+            }
             End::Exit { code, duration_ms } => format!("== exit {code} in {} s\n", seconds(duration_ms)),
             End::Interrupted => "== interrupted\n".to_owned(),
             End::Quiet { after_ms } => format!("== quiet for 2 s after {} s\n", seconds(after_ms)),

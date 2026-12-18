@@ -326,6 +326,12 @@ pub(crate) fn log_sync_per_byte() -> bool {
     planted("log-sync-per-byte")
 }
 
+/// A `run`'s record in commands.log gives an exit status one higher than the run's, so a log no longer matches what
+/// the caller was told.
+pub(crate) fn run_records_wrong_exit() -> bool {
+    planted("run-records-wrong-exit")
+}
+
 /// Logging goes on whatever the free space.
 pub(crate) fn log_fills_disk() -> bool {
     planted("log-fills-disk")
