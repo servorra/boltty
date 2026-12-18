@@ -409,6 +409,14 @@ impl PaneInput {
         self.notice = Some(text);
     }
 
+    /// A line that was submitted but could not be sent: it is back in the input as `text`, the prompt counts as not
+    /// sent to (`sent_seq` as it was before), and `notice` says why.
+    pub fn unsend(&mut self, text: &str, sent_seq: u64, notice: String) {
+        self.replace_text(text);
+        self.sent_seq = sent_seq;
+        self.notice = Some(notice);
+    }
+
     /// The whole text replaced by `text` (a command taken from the history panel) as one undo step.
     pub fn replace_text(&mut self, text: &str) {
         self.popup = None;

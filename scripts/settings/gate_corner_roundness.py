@@ -44,7 +44,8 @@ What the window must provide (the contract):
                   12  settings-panel
 
 Control kinds and base: button-small, button-bar, button, button-large, icon-button, tab, field, list-row,
-palette-row, agent-row 8; chip, menu-item, icon-button-inline, editor-bar-item, segment 6; switch, slider: pills.
+palette-row, agent-row 8; chip, menu-item, icon-button-inline, editor-bar-item, segment, card-button 6; switch,
+slider: pills.
 
 Checks (each prints "PASS Kn name" or "FAIL Kn name: why"):
 
@@ -160,7 +161,7 @@ KIND_BASE = {
          "palette-row", "agent-row", "theme-card"),
         8,
     ),
-    **dict.fromkeys(("chip", "menu-item", "icon-button-inline", "editor-bar-item", "segment"), 6),
+    **dict.fromkeys(("chip", "menu-item", "icon-button-inline", "editor-bar-item", "segment", "card-button"), 6),
 }
 PILLS = ("switch", "slider")
 SURFACE_BASE = {

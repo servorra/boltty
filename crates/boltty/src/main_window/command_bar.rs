@@ -483,7 +483,12 @@ impl MainWindow {
         let ask = self.ask_offered() && !self.kit.record().faults().ask_segment_missing();
         // A remote window shows Ask greyed with its reason (the approved mockup).
         let ask_off = self.remote_refuses_action(boltty_state::keys::Action::ToggleAsk);
-        let off: Vec<(usize, &str)> = ask_off.map(|reason| (2, reason)).into_iter().collect();
+        // On a Light server Agent and Ask are greyed with the Light reason, which wins over a remote window's.
+        let light = self.light_reason();
+        let off: Vec<(usize, &str)> = match &light {
+            Some(reason) => vec![(1, reason.as_str()), (2, reason.as_str())],
+            None => ask_off.map(|reason| (2, reason)).into_iter().collect(),
+        };
         if ask && shown.ask {
             row = row.child(self.ask_chip(id, base + 4, &shown.asking, window, cx));
         }
@@ -522,6 +527,10 @@ impl MainWindow {
             };
             row = row.child(self.kit.segmented(SCREEN, &switcher, window, cx));
         }
+        // The Light reason beside the first pane's input.
+        if place == 0 {
+            row = row.children(self.light_reason_line());
+        }
         row.into_any_element()
     }
 
@@ -549,7 +558,7 @@ impl MainWindow {
                 .into_any_element()
         };
         let mut pairs = Vec::new();
-        if !self.post_ai {
+        if self.ai_controls_drawn() {
             let this = cx.entity();
             let (pane, allowed) = (id.to_owned(), chips.access);
             let mut switch = Control::new(Kind::Switch, base, "Agent access")
@@ -559,7 +568,9 @@ impl MainWindow {
                     this.update(cx, |this, cx| this.set_access(&pane, !allowed, cx));
                 });
             // The planted fault `classic-access-enabled` leaves the switch live in a Classic pane.
-            if classic && !faults.is("classic-access-enabled") {
+            if let Some(reason) = self.light_reason() {
+                switch = switch.checked(false).enabled(false).tooltip(reason);
+            } else if classic && !faults.is("classic-access-enabled") {
                 switch = switch
                     .enabled(false)
                     .tooltip(super::classic_pane::CLASSIC_REASON);

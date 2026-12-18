@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use boltty_core::{SessionList, SessionNames, SharedPaneSize};
 use boltty_state::attach::{Chord, PrefixKeys, SplitPane, StatusLine};
-use boltty_state::config::{Config, RESTORE_PROGRAM_BYTES, RESTORE_PROGRAMS_MOST, RestoreWhen};
+use boltty_state::config::{Config, RESTORE_PROGRAM_BYTES, RESTORE_PROGRAMS_MOST, RestoreWhen, WindowTabs};
 use serde_json::{Value, json};
 
 use crate::control_record::Faults;
@@ -364,6 +364,79 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         .in_group("Session server"),
     ]
     .into_iter()
+    .chain(window_rows(config))
+    .chain(log_rows(config))
     .chain(restore_rows(config, context.faults))
     .collect()
+}
+
+/// A log folder as typed: an absolute folder, or nothing for the default one.
+fn log_folder(text: &str) -> Result<Value, String> {
+    let folder = text.trim();
+    if folder.is_empty() {
+        return Ok(Value::Null);
+    }
+    if std::path::Path::new(folder).is_absolute() {
+        Ok(json!(folder))
+    } else {
+        Err("Log folder takes an absolute folder, such as /srv/boltty-logs.".to_owned())
+    }
+}
+
+/// The "Logs" group: what every server's logs share (where, how big a file grows, how long they are kept). Whether a
+/// server logs, and what, is its own Logs row on Settings > Servers.
+fn log_rows(config: &Config) -> Vec<Row> {
+    let folder = config.log_folder.as_ref().map(|folder| folder.display().to_string()).unwrap_or_default();
+    vec![
+        Row::field(
+            "log_folder",
+            "Log folder",
+            "Each server logs in a folder of its own under it. Empty: the state folder's boltty/logs.",
+            folder,
+            log_folder,
+        )
+        // An empty field takes the key out of the file: the default folder.
+        .writes(|value| vec![("log_folder", (!value.is_null()).then(|| value.clone()))])
+        .in_group("Logs"),
+        Row::field(
+            "log_file_mib",
+            "Log file size",
+            "MiB. A file that reaches it moves aside as .1, .2 and so on; nothing is deleted.",
+            config.log_file_mib.to_string(),
+            whole_number,
+        )
+        .within_saying(1, 4096, "Log file size takes a number from 1 to 4096."),
+        Row::field(
+            "log_keep_days",
+            "Keep logs for",
+            "Days. 0 keeps every log; otherwise older session folders go when the server starts.",
+            config.log_keep_days.to_string(),
+            whole_number,
+        )
+        .within_saying(0, 36_500, "Keep logs for takes a number from 0 to 36,500."),
+    ]
+}
+
+/// The "Windows" group (mockups/instances-windows.html): which tabs a window shows, and whether starting Boltty with
+/// no window open brings back the windows of the last session. A window takes either at its next start.
+fn window_rows(config: &Config) -> Vec<Row> {
+    vec![
+        Row::segments(
+            "window_tabs",
+            "Windows show",
+            "Own tabs: each window its own, as GNOME Terminal does. Every tab: every window shows all of them.",
+            &[("Own tabs", json!("own")), ("Every tab", json!("all"))],
+            &json!(match config.window_tabs {
+                WindowTabs::Own => "own",
+                WindowTabs::All => "all",
+            }),
+        )
+        .in_group("Windows"),
+        Row::switch(
+            "reopen_windows",
+            "Reopen windows at start",
+            "Starting Boltty with no window open brings back the windows that were open when the last one closed.",
+            config.reopen_windows,
+        ),
+    ]
 }

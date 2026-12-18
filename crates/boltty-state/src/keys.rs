@@ -155,6 +155,8 @@ pub enum Action {
     /// place up or down in the side tabs. With top tabs the keys go to the program.
     MoveTabUp,
     MoveTabDown,
+    /// A new window on the window's own session server (and host, in a remote window), with a tab of its own.
+    NewWindow,
 }
 
 /// One row of the table.
@@ -211,6 +213,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(Mods::CTRL_ALT, Key::Char('p'), Action::SwitchProject),
     bind(Mods::CTRL_SHIFT, Key::PageUp, Action::MoveTabUp),
     bind(Mods::CTRL_SHIFT, Key::PageDown, Action::MoveTabDown),
+    bind(Mods::CTRL_SHIFT, Key::Char('n'), Action::NewWindow),
 ];
 
 /// The action bound to a chord, if any.
@@ -284,6 +287,9 @@ mod tests {
         // Terminal moves its tabs; a program in the pane loses these two only while the side tabs are on.
         ("Ctrl+Shift+Page Up", Action::MoveTabUp),
         ("Ctrl+Shift+Page Down", Action::MoveTabDown),
+        // A new window on the same server (windows that own their tabs, instances and windows plan, Marc
+        // 2026-12-16): free in today's window, as GNOME Terminal and Ptyxis open one.
+        ("Ctrl+Shift+N", Action::NewWindow),
     ];
 
     #[test]

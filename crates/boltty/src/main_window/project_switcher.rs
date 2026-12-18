@@ -2,6 +2,10 @@
 //! window's projects in the side column's order with a filter above it. The arrows move, Enter or a click brings the
 //! chosen project's last-focused tab forward and unfolds its header; each row shows how many tabs the project has and
 //! how many need you. With grouping off there are no projects, so there is no button and the key opens nothing.
+//!
+//! Under "In other windows" follow the projects of the other open windows, each with its window's title; Enter on
+//! one moves that project's tabs from there into this window, and its row says so ("Moves 3 tabs here"). The planted
+//! fault `switcher-misses-other-windows` lists this window's projects only.
 
 use std::path::PathBuf;
 
@@ -37,6 +41,20 @@ const FIELD_ID: u32 = 1;
 const FIRST_ROW_ID: u32 = 10;
 const ROWS: Group = Group::vertical("project-switcher-rows");
 const FIELD_LABEL: &str = "Filter projects";
+const OTHER_HEADING: &str = "In other windows";
+
+/// A project of another open window: what its row shows and the tabs Enter moves here.
+pub(super) struct OtherProject {
+    label: String,
+    window_id: String,
+    window_title: String,
+    tabs: Vec<String>,
+}
+
+/// "Moves 1 tab here" or "Moves N tabs here".
+fn moves_words(count: usize) -> String {
+    if count == 1 { "Moves 1 tab here".to_owned() } else { format!("Moves {count} tabs here") }
+}
 
 impl MainWindow {
     /// Ctrl+Alt+P opens the switcher, or closes it when it is open; with grouping off the key is not the window's.
@@ -112,6 +130,7 @@ impl MainWindow {
                 top: t::TITLE_BAR_HEIGHT + t::SPACE_12,
             }
         };
+        self.other_projects = self.read_other_projects();
         self.popover
             .open(SCREEN_NAME, opener, placement, window, cx);
         self.restart_project_list(cx);
@@ -127,10 +146,57 @@ impl MainWindow {
             .collect()
     }
 
+    /// The other open windows' projects, read when the switcher opens: each window's tabs, their folders' projects,
+    /// one row per project and window. None while the window offers no window entries.
+    fn read_other_projects(&mut self) -> Vec<OtherProject> {
+        if self.windows.entries() != super::windows::Entries::Shown
+            || self.kit.record().faults().is("switcher-misses-other-windows")
+        {
+            return Vec::new();
+        }
+        self.windows.refresh(&self.client);
+        let mut found: Vec<(Option<PathBuf>, String, String, Vec<String>)> = Vec::new();
+        for group in self.windows.others() {
+            for tab in &group.tabs {
+                let info = crate::request_log::exchange(&self.client, 3, "terminal_info", &json!({"tab_id": tab}))
+                    .unwrap_or_default();
+                let key = info["cwd"]
+                    .as_str()
+                    .filter(|cwd| !cwd.is_empty())
+                    .and_then(|cwd| boltty_state::project::project_of(std::path::Path::new(cwd)));
+                match found.iter_mut().find(|(k, id, _, _)| *k == key && *id == group.id) {
+                    Some((_, _, _, tabs)) => tabs.push(tab.clone()),
+                    None => found.push((key, group.id.clone(), group.title.clone(), vec![tab.clone()])),
+                }
+            }
+        }
+        let roots: Vec<PathBuf> = found.iter().filter_map(|(key, ..)| key.clone()).collect();
+        let mut labels = boltty_state::project::labels(&roots).into_iter();
+        found
+            .into_iter()
+            .map(|(key, window_id, window_title, tabs)| OtherProject {
+                label: if key.is_some() {
+                    labels.next().unwrap_or_default()
+                } else {
+                    super::side_tabs::OTHER_GROUP.to_owned()
+                },
+                window_id,
+                window_title,
+                tabs,
+            })
+            .collect()
+    }
+
+    /// The other windows' projects the switcher lists now, narrowed by the filter.
+    fn switcher_others(&self) -> Vec<&OtherProject> {
+        let filter = self.side.switch_filter.to_lowercase();
+        self.other_projects.iter().filter(|project| project.label.to_lowercase().contains(&filter)).collect()
+    }
+
     /// After the list changed: its rows counted again, the active project's selected (else the first).
     fn restart_project_list(&mut self, cx: &App) {
         let shown = self.switcher_sections(cx);
-        self.popover.restart_list(shown.len());
+        self.popover.restart_list(shown.len() + self.switcher_others().len());
         let active = self.tab_project(self.workspace.active);
         if let Some(row) = shown.iter().position(|section| section.key == active) {
             self.popover.select_row(row);
@@ -173,8 +239,31 @@ impl MainWindow {
         true
     }
 
-    /// Closes the switcher, brings shown row `row`'s project forward and unfolds its header.
+    /// Closes the switcher, brings shown row `row`'s project forward and unfolds its header; a row under "In other
+    /// windows" moves its tabs here first.
     fn pick_project(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let own = self.switcher_sections(cx).len();
+        if row >= own {
+            let tabs = self.switcher_others().get(row - own).map(|project| project.tabs.clone());
+            self.close_popover(window, cx);
+            if let (Some(tabs), Some(here)) = (tabs, self.windows.own.clone()) {
+                for tab in &tabs {
+                    if let Err(why) = super::windows::move_tab(&self.client, tab, super::windows::Target::Window(&here)) {
+                        self.notice = Some(format!("moving the project's tabs here: {why}"));
+                        break;
+                    }
+                }
+                self.after_window_change(window, cx);
+                let first = tabs.first().cloned();
+                if let Some(tab) = first.and_then(|id| self.workspace.groups.iter().position(|group| group.layout.contains(&id)))
+                {
+                    let key = self.tab_project(tab);
+                    self.unfold_project(key);
+                    self.act(window, cx, move |this, _, _| this.select_tab(tab));
+                }
+            }
+            return;
+        }
         let key: Option<Option<PathBuf>> = self
             .switcher_sections(cx)
             .into_iter()
@@ -257,6 +346,51 @@ impl MainWindow {
             fields.insert("tabs".into(), json!(tabs));
             fields.insert("needs_you".into(), json!(section.needs_you));
             fields.insert("detail".into(), json!(detail));
+            fields.insert("other_window".into(), json!(false));
+            fields.insert("window_id".into(), json!(null));
+            fields.insert("window_title".into(), json!(null));
+            let row_radius = t::radius(t::RADIUS_ROW, window.scale_factor());
+            let mut row = div()
+                .relative()
+                .rounded(px(t::painted(row_radius, t::RADIUS_ROW)))
+                .child(self.kit.record().surface("project-switcher", row_radius))
+                .child(self.kit.build(SCREEN_NAME, control, window, cx))
+                .child(record.landmark_with_fields("project-switcher-row", index as u32, fields));
+            if selected == Some(index) {
+                row = row.bg(paint(colors.accent, 1.0));
+            }
+            rows = rows.child(row);
+        }
+        let others = self.switcher_others();
+        if !others.is_empty() {
+            rows = rows.child(
+                div()
+                    .px(px(t::SPACE_8))
+                    .pt(px(t::SPACE_4))
+                    .text_color(paint(colors.muted_foreground, 1.0))
+                    .child(OTHER_HEADING),
+            );
+        }
+        let own = shown.len();
+        for (offset, project) in others.iter().enumerate() {
+            let index = own + offset;
+            let this = cx.entity();
+            let detail = moves_words(project.tabs.len());
+            let control = Control::new(Kind::MenuItem, FIRST_ROW_ID + index as u32, project.label.clone())
+                .group(ROWS)
+                .detail(super::side_tabs::escape(&project.window_title))
+                .keys(detail.clone())
+                .on_click(move |window, cx| {
+                    this.update(cx, |this, cx| this.pick_project(index, window, cx));
+                });
+            let mut fields = Map::new();
+            fields.insert("project".into(), json!(project.label));
+            fields.insert("tabs".into(), json!(project.tabs.len()));
+            fields.insert("needs_you".into(), json!(0));
+            fields.insert("detail".into(), json!(detail));
+            fields.insert("other_window".into(), json!(true));
+            fields.insert("window_id".into(), json!(project.window_id));
+            fields.insert("window_title".into(), json!(project.window_title));
             let row_radius = t::radius(t::RADIUS_ROW, window.scale_factor());
             let mut row = div()
                 .relative()
@@ -270,7 +404,7 @@ impl MainWindow {
             rows = rows.child(row);
         }
         // A window has at most one project per tab, so rows past the shown ones up to that many are written empty.
-        for index in shown.len()..=self.workspace.groups.len() {
+        for index in own + others.len()..=self.workspace.groups.len() + self.other_projects.len() {
             record.landmark_absent("project-switcher-row", index as u32);
         }
         let keys = cx.entity();

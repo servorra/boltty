@@ -44,6 +44,8 @@ use crate::{
 
 /// How often the window checks that its server still answers, and looks for a new one while it has none.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
+/// How often a closed connection is tried again while the server is not back.
+const RETRY_EVERY: Duration = Duration::from_millis(100);
 const LOST_TEXT: &str = "The session server stopped, and its shells and agents have ended. Restart session server \
                          in the command palette starts a new one.";
 const STOPPED_TEXT: &str = "Session server stopped: its shells and agents have ended. Restart session server in \
@@ -62,6 +64,11 @@ pub(super) struct ServerLink {
 }
 
 impl ServerLink {
+    /// The socket the window found its server at.
+    pub(super) fn socket(&self) -> &std::path::Path {
+        &self.socket
+    }
+
     pub(super) fn new(socket: PathBuf) -> Self {
         Self {
             socket,
@@ -86,7 +93,8 @@ const BACK_OFF: &str = "Nothing comes back: \u{201c}Restore layout\u{201d} is of
 
 /// What the question asks about.
 enum AskKind {
-    Restart,
+    /// Reset session server: ends every shell and starts the server afresh.
+    Reset,
     Stop,
     /// An update that would end the shells: the server's count, as the card's title, and one row per shell.
     Update { title: String, rows: Vec<String> },
@@ -205,7 +213,27 @@ impl MainWindow {
     pub(super) fn watch_server(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor().timer(WATCH_EVERY).await;
+                // Waits for the connection to close, at most one look's time: a closed one is reconnected at once,
+                // so the gap after an update is the reconnect itself, not the rest of a tick.
+                // The planted fault `client-no-close-watch` (the client's own, which the window follows too) looks
+                // once a tick, as the window did before it was told of a close at once.
+                let Ok((watched, ticks)) = this.update(cx, |this, _| {
+                    (this.client.clone(), this.kit.record().faults().is("client-no-close-watch"))
+                }) else {
+                    return;
+                };
+                if ticks {
+                    cx.background_executor().timer(WATCH_EVERY).await;
+                } else if watched.is_closed() {
+                    // Still closed after a try (the server is not back yet): the next try comes a little later.
+                    cx.background_executor().timer(RETRY_EVERY).await;
+                } else {
+                    cx.background_executor()
+                        .spawn(async move {
+                            watched.wait_closed(WATCH_EVERY);
+                        })
+                        .await;
+                }
                 let Ok((client, socket, pid, busy, off)) = this.update(cx, |this, _| {
                     (
                         this.client.clone(),
@@ -231,7 +259,18 @@ impl MainWindow {
                             let _ = this.update(cx, |this, _| this.server.pid = hello_pid(&hello));
                         }
                     }
+                    // A pane whose new link could not be opened at the reconnect (the server was still taking over)
+                    // is linked again now.
+                    let _ = this.update_in(cx, |this, window, cx| this.relink_closed_panes(window, cx));
                     continue;
+                }
+                // The gates widen the gap to type into it: the window waits this long after its connection closed.
+                #[cfg(feature = "control-faults")]
+                if let Some(hold) = std::env::var("BOLTTY_GATE_HOLD_RECONNECT_MS")
+                    .ok()
+                    .and_then(|ms| ms.parse::<u64>().ok())
+                {
+                    cx.background_executor().timer(Duration::from_millis(hold)).await;
                 }
                 let found = cx
                     .background_executor()
@@ -251,6 +290,7 @@ impl MainWindow {
                             if this.server.pid.is_some()
                                 && hello_pid(&hello) == this.server.pid =>
                         {
+                            this.name_as_before(&client);
                             this.use_client(client, cx);
                             this.relink_panes(window, cx);
                         }
@@ -273,6 +313,7 @@ impl MainWindow {
     /// Talks to the server through `client` from now on: the window's requests, and the clipboard bridge's.
     pub(super) fn use_client(&mut self, client: Client, cx: &mut Context<Self>) {
         self.client = client;
+        self.agent_cards.follow_client(&self.client);
         self.catch_up_lane.reset();
         self.catch_up_lane.prepare(&self.client);
         self.restart_clipboard(cx);
@@ -288,20 +329,84 @@ impl MainWindow {
         }
     }
 
+    /// A new connection to the same server (an update in place, a restart that kept the shells, a broken connection)
+    /// names itself as the old one did, before the panes' lanes are forked from it: the same client, so the server
+    /// keeps this window's view (its tab, focus and detached sessions), and the same window group. A group the server
+    /// no longer has is claimed anew. The planted fault `window-reconnect-unnamed` reconnects with a bare hello.
+    pub(super) fn name_as_before(&mut self, client: &Client) {
+        if self.kit.record().faults().is("window-reconnect-unnamed") {
+            return;
+        }
+        match (self.client.client_id(), self.client.window()) {
+            (Some(id), Some(group)) => {
+                if client.name_client_window(&id, &group).is_err() {
+                    let _ = client.name_client_window(&id, "new");
+                }
+                self.windows.own = client.window();
+            }
+            (Some(id), None) => {
+                let _ = client.name_client(&id);
+            }
+            _ => {}
+        }
+    }
+
     /// Gives every pane new connections to the same server, which kept its shells (an update in place, or a broken
     /// connection to a server that still runs): each pane's input, screen updates and agent link go through them.
     pub(super) fn relink_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.panes.keys().cloned().collect();
-        for id in ids {
-            let watch_exit = self.exec_tab.as_deref() != Some(id.as_str());
-            let Ok((link, updates)) = crate::link::Link::start(&self.client, id.clone(), watch_exit) else {
-                continue;
-            };
-            let client = self.client.clone();
-            if let Some((pane, _)) = self.panes.get(&id) {
-                pane.update(cx, |pane, cx| pane.reconnect(client, link, updates, window, cx));
-            }
+        self.relink(ids, window, cx);
+    }
+
+    /// Links again the panes whose connection is still the closed one of before a reconnect.
+    fn relink_closed_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .panes
+            .iter()
+            .filter(|(_, (pane, _))| pane.read(cx).link_closed())
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !ids.is_empty() {
+            self.relink(ids, window, cx);
         }
+    }
+
+    /// Gives panes `ids` new connections through the window's current one. The connections are opened together off
+    /// the window's thread (each takes a few round trips), then handed to the panes, so a reconnect after an update
+    /// costs about one pane's time and the window keeps drawing meanwhile. A pane whose link could not be opened keeps
+    /// its closed one, and the watch links it again later ([`Self::relink_closed_panes`]).
+    fn relink(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let wanted: Vec<(String, bool)> =
+            ids.into_iter().map(|id| (id.clone(), self.exec_tab.as_deref() != Some(id.as_str()))).collect();
+        cx.spawn_in(window, async move |this, cx| {
+            let opening = client.clone();
+            let links = cx
+                .background_executor()
+                .spawn(async move {
+                    let started: Vec<_> = wanted
+                        .into_iter()
+                        .map(|(id, watch_exit)| {
+                            let client = opening.clone();
+                            std::thread::spawn(move || (crate::link::Link::start(&client, id.clone(), watch_exit), id))
+                        })
+                        .collect();
+                    started.into_iter().filter_map(|thread| thread.join().ok()).collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                for (started, id) in links {
+                    let Ok((link, updates)) = started else {
+                        continue;
+                    };
+                    let client = client.clone();
+                    if let Some((pane, _)) = this.panes.get(&id) {
+                        pane.update(cx, |pane, cx| pane.reconnect(client, link, updates, window, cx));
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// Moves the window onto a new server: its panes of the old one go, one new tab opens there (unless another
@@ -322,12 +427,8 @@ impl MainWindow {
         let opened = self.first_tab_on_new_server(window, cx);
         let version = lifecycle::hello_version(hello);
         self.notice = Some(match opened {
-            Ok(()) => format!(
-                "Session server restarted (version {version}): the old server's shells and agents have ended."
-            ),
-            Err(why) => {
-                format!("Session server restarted (version {version}), but no tab opened: {why}")
-            }
+            Ok(()) => format!("Session server reset (version {version}): the old server's shells and agents have ended."),
+            Err(why) => format!("Session server reset (version {version}), but no tab opened: {why}"),
         });
         self.after_change(window, cx);
     }
@@ -352,12 +453,12 @@ impl MainWindow {
         Ok(())
     }
 
-    /// Restart session server (`restart`) or Stop session server, from the palette or the app menu: asks first
-    /// while the server holds panes. Without a server there is nothing to end, and it acts at once. The planted fault
-    /// `palette-no-ask` never asks.
+    /// Reset session server (`reset`) or Stop session server, from the palette or the app menu: both end the
+    /// shells, so each asks first while the server holds panes. Without a server there is nothing to end, and it acts
+    /// at once. The planted fault `palette-no-ask` never asks.
     pub(super) fn ask_server(
         &mut self,
-        restart: bool,
+        reset: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -366,12 +467,12 @@ impl MainWindow {
         }
         let gone = self.server.lost || self.client.is_closed();
         if gone || self.kit.record().faults().palette_no_ask() {
-            self.server_action(restart, window, cx);
+            self.server_action(reset, window, cx);
             return;
         }
         let panes = self.client.tab_ids().map_or(0, |tabs| tabs.len());
         self.server_ask = Some(ServerAsk {
-            kind: if restart { AskKind::Restart } else { AskKind::Stop },
+            kind: if reset { AskKind::Reset } else { AskKind::Stop },
             panes,
             focus_wanted: true,
         });
@@ -396,7 +497,7 @@ impl MainWindow {
         };
         self.block_panes(false, cx);
         match ask.kind {
-            AskKind::Restart => self.server_action(true, window, cx),
+            AskKind::Reset => self.server_action(true, window, cx),
             AskKind::Stop => self.server_action(false, window, cx),
             AskKind::Update { .. } => self.end_shells_and_update(window, cx),
             AskKind::StopRemote { .. } => self.stop_remote_server(cx),
@@ -442,6 +543,59 @@ impl MainWindow {
         }
     }
 
+    /// Restart session server, from the palette or the app menu: the server hands its shells over to the installed
+    /// build in its own process (the handover of an update), so nothing ends and nothing asks; the line under the
+    /// window says the version and how many shells kept running, or why the handover was refused, which changes
+    /// nothing. A stopped server is started.
+    pub(super) fn restart_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The planted fault `palette-restart-resets` makes Restart what Reset is: it asks, then ends the shells.
+        if self.kit.record().faults().is("palette-restart-resets") {
+            self.ask_server(true, window, cx);
+            return;
+        }
+        if self.asking() || self.server.busy {
+            return;
+        }
+        self.server.busy = true;
+        self.notice = Some("Restarting the session server\u{2026}".to_owned());
+        cx.notify();
+        let (socket, name, config) =
+            (self.server.socket.clone(), self.instance.name.clone(), self.config_file.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let restarted = boltty_client::servers::restart_at(&socket, &name, false, config.as_deref())?;
+                    let back = lifecycle::running(&socket).map_err(|why| vec![why])?;
+                    Ok::<_, Vec<String>>((restarted, back.map(|server| server.client)))
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.server.busy = false;
+                match outcome {
+                    Ok((restarted, Some(client))) => {
+                        if let Ok(hello) = client.exchange(3, "hello", &json!({})) {
+                            this.server.pid = hello_pid(&hello);
+                        }
+                        this.server.lost = false;
+                        this.name_as_before(&client);
+                        this.use_client(client, cx);
+                        this.relink_panes(window, cx);
+                        if restarted.started {
+                            let _ = this.first_tab_on_new_server(window, cx);
+                            this.after_change(window, cx);
+                        }
+                        this.notice = Some(restarted.line());
+                    }
+                    Ok((restarted, None)) => this.notice = Some(restarted.line()),
+                    Err(lines) => this.notice = Some(lines.join(" ")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Update the session server, from the palette or the app menu: the server moves to the installed build and keeps
     /// its shells, or says why not; with `keep_shells_on_upgrade` off it says how many would end, and the window asks.
     pub(super) fn update_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -478,6 +632,7 @@ impl MainWindow {
                 this.server.busy = false;
                 match outcome {
                     Updated::Kept(Ok((client, hello, panes))) => {
+                        this.name_as_before(&client);
                         this.use_client(client, cx);
                         this.relink_panes(window, cx);
                         this.server.pid = hello_pid(&hello);
@@ -560,12 +715,12 @@ impl MainWindow {
         .detach();
     }
 
-    /// Stops the server (when one runs) and, for a restart, starts a new one and moves the window onto it.
+    /// Stops the server (when one runs) and, for a reset, starts a new one and moves the window onto it.
     fn server_action(&mut self, restart: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.server.busy = true;
         self.notice = Some(
             if restart {
-                "Restarting the session server\u{2026}"
+                "Resetting the session server\u{2026}"
             } else {
                 "Stopping the session server\u{2026}"
             }
@@ -610,7 +765,7 @@ impl MainWindow {
                         );
                     }
                     Err(why) => {
-                        let what = if restart { "restarting" } else { "stopping" };
+                        let what = if restart { "resetting" } else { "stopping" };
                         this.notice = Some(format!("{what} the session server: {why}"));
                     }
                 }
@@ -697,7 +852,7 @@ impl MainWindow {
         let record = self.kit.record();
         let colors = &self.colors;
         let (title, text, rows): (String, String, Vec<String>) = match &ask.kind {
-            AskKind::Restart => ("Restart the session server?".to_owned(), ends_text(ask.panes), Vec::new()),
+            AskKind::Reset => ("Reset the session server?".to_owned(), ends_text(ask.panes), Vec::new()),
             AskKind::Stop => ("Stop the session server?".to_owned(), ends_text(ask.panes), Vec::new()),
             AskKind::Update { title, rows } => {
                 let back = if self.restore_layout_on() { BACK_ON } else { BACK_OFF };
@@ -722,7 +877,7 @@ impl MainWindow {
         let confirm = {
             let entity = cx.entity();
             let label = match &ask.kind {
-                AskKind::Restart => "Restart server".to_owned(),
+                AskKind::Reset => "Reset server".to_owned(),
                 AskKind::Stop => "Stop server".to_owned(),
                 AskKind::Update { .. } => "End shells and update".to_owned(),
                 AskKind::StopRemote { host, .. } => format!("Stop server on {host}"),

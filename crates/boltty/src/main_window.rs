@@ -48,6 +48,7 @@ mod changes_tool;
 mod chip_row;
 mod classic_pane;
 mod close_guard;
+mod closed_windows;
 mod close_question;
 mod command_bar;
 mod command_palette;
@@ -66,6 +67,7 @@ mod font_menu;
 mod give_way;
 mod help_panel;
 mod help_window;
+mod instance;
 mod history_panel;
 mod host_picker;
 mod line_style_menu;
@@ -81,6 +83,7 @@ mod reset_confirm;
 mod review;
 mod server_control;
 pub(crate) mod sessions;
+mod servers_page;
 mod settings_window;
 mod side_drag;
 mod side_panels;
@@ -91,6 +94,7 @@ mod tab_switcher;
 #[cfg(feature = "test-popover")]
 mod test_popover;
 mod tools;
+mod windows;
 mod worktree_tabs;
 
 pub use remote_link::Remote;
@@ -114,6 +118,7 @@ use command_bar::{Chips, read_chips};
 use drag::{Drag, Places};
 use editors::Editors;
 use side_tabs::{DiskLooks, PaneLook, SideTabs, escape, looks_draw_other, read_pane_look};
+pub(crate) use windows::claim_window;
 use tools::{Tools, ToolsData, ToolsQuery, read_tools};
 
 /// The main window's name in the control record.
@@ -160,6 +165,8 @@ struct Status {
     /// The server's `agent_look` reply that came with the tick's `status` request, for the agents' summary while no
     /// pane has an agent (agent_tabs.rs).
     agent_look: Option<Value>,
+    /// Whether the server is a Light instance now, as its `status` reply says; None from a server that does not say.
+    light: Option<bool>,
 }
 
 impl Status {
@@ -182,6 +189,7 @@ impl Status {
             side,
             agent,
             agent_look,
+            light,
         } = self;
         *revision != other.revision
             || *folders != other.folders
@@ -195,6 +203,7 @@ impl Status {
             || looks_draw_other(side, &other.side, agent_programs)
             || *agent != other.agent
             || *agent_look != other.agent_look
+            || *light != other.light
     }
 }
 
@@ -217,6 +226,8 @@ pub struct WindowSetup {
     pub overrides: StartupOverrides,
     /// GNOME's cursor blink, read once at start, for a config whose `cursor_blink` follows the system.
     pub gnome_blink: Option<(bool, u32, u32)>,
+    /// The window brought a closed window back (`--reopened`): its banner says so.
+    pub reopened: bool,
     /// The settings the window applies at start and again whenever the file changes.
     pub live: LiveSettings,
     /// The user's own themes, in the themes folder beside the settings file, with the built-ins.
@@ -423,6 +434,16 @@ pub struct MainWindow {
     side: SideTabs,
     /// Renaming a tab: its field, its menu and the clicks that start it (tab_rename.rs).
     rename: tab_rename::State,
+    /// The window groups: this window's own, the others, and the entries that move tabs between them (windows.rs).
+    windows: windows::Windows,
+    /// The server's instance and whether it is Light (instance.rs).
+    instance: instance::InstanceLook,
+    /// Reopen closed window… and its End its shells… question, while open (closed_windows.rs).
+    closed_dialog: Option<closed_windows::ClosedDialog>,
+    /// The other open windows' projects the project switcher lists, read when it opens (project_switcher.rs).
+    other_projects: Vec<project_switcher::OtherProject>,
+    /// Settings > Servers: its reads of the servers, its card menu and its questions (servers_page.rs).
+    servers_page: servers_page::ServersPage,
     /// When the window first drew each pane question, by its id, for the card's countdown.
     question_seen: std::cell::RefCell<HashMap<u64, Instant>>,
     /// What the last reads of the work trees found (pane_changes.rs).
@@ -595,6 +616,7 @@ impl MainWindow {
                             || this.trees_change_counts(&status.trees)
                             || this.kit.record().faults().redraw_unseen_change();
                         this.status = status;
+                        this.follow_profile();
                         if seen {
                             cx.notify();
                         }
@@ -612,6 +634,9 @@ impl MainWindow {
                         let held = this.keyboard_holder(window, cx);
                         this.after_outside_change(held, window, cx);
                         this.ask_after_outside_close(before, window, cx);
+                        // A change of the window's tabs may change its title (its projects).
+                        this.windows.refresh(&this.client);
+                        this.record_session_window();
                     }
                     this.close_tick(window, cx);
                     this.ask_tick(window, cx);
@@ -679,7 +704,12 @@ impl MainWindow {
                 }
             }
         });
+        // Whether the server keeps window groups decides how the window entries show (windows.rs); its instance and
+        // profile, how a Light server's window greys its AI and agent controls (instance.rs).
+        let hello = request_log::exchange(&setup.client, 3, "hello", &json!({})).unwrap_or_default();
         setup.kit.record().declare_screen(settings::SCREEN);
+        setup.kit.record().declare_screen(closed_windows::SCREEN);
+        setup.kit.record().declare_screen(windows::MOVE_SCREEN);
         let mut settings = SettingsWindow::new(setup.config_file.clone(), cx);
         settings.set_post_ai(setup.post_ai, setup.overrides.post_ai);
         settings.set_themes(
@@ -689,12 +719,21 @@ impl MainWindow {
             None,
         );
         settings.set_faults(setup.kit.record().faults());
+        let instance = instance::InstanceLook::from_hello(&hello);
+        settings.set_light(instance.light.then(|| instance.name.clone()));
         let live = setup.live;
         let (clipboard, requests) =
             ClipboardBridge::start(setup.client.clone(), live.osc52_write, live.osc52_read);
         let clipboard_requests = Self::serve_clipboard(requests, cx);
+        let every_tab = settings
+            .config()
+            .is_some_and(|config| config.window_tabs == boltty_state::config::WindowTabs::All);
+        let mut windows = windows::Windows::new(&hello, every_tab);
+        windows.own = setup.client.window();
         let mut this = Self {
             client: setup.client,
+            windows,
+            instance,
             history: history_panel::HistoryPanel::default(),
             worktrees: worktree_tabs::WorktreeTabs::default(),
             worktree_template: setup.worktree_folder.clone(),
@@ -768,6 +807,9 @@ impl MainWindow {
             agent_cards: agent_cards::AgentCards::default(),
             open_file: None,
             about: None,
+            closed_dialog: None,
+            other_projects: Vec::new(),
+            servers_page: servers_page::ServersPage::default(),
             first_start: None,
             file_ai_off: setup.file_ai_off,
             sides: side_panels::Sides {
@@ -820,19 +862,29 @@ impl MainWindow {
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |this, cx| {
                 let close = this.window_close_requested(window, cx);
-                // The help panel's own window goes with the main window.
+                // The help panel's own window goes with the main window, and the window's tabs stay in the server as
+                // a closed window.
                 if close {
                     this.close_help_window(cx);
+                    this.close_window_group();
                 }
                 close
             })
             .unwrap_or(true)
         });
-        if setup.ask_ai {
+        // A Light server cannot have AI features on, so its window never asks about them (the planted fault
+        // `light-shows-ai-card` asks anyway).
+        if setup.ask_ai && (!this.instance.light || this.kit.record().faults().is("light-shows-ai-card")) {
             let faults = this.kit.record().faults();
             this.first_start = Some(first_start::FirstStart::open(faults, window, cx));
         }
         this.after_change(window, cx);
+        // The window's group as the server lists it: its title for the record, and the banner of a reopened window.
+        this.windows.refresh(&this.client);
+        this.record_session_window();
+        if setup.reopened {
+            this.reopened_banner();
+        }
         if let Some(host) = this.remote_host().map(str::to_owned) {
             host_picker::remember(&host);
             // Accounts & models shows the host's notice and greyed cards however Settings reaches it.
@@ -1039,9 +1091,7 @@ impl MainWindow {
     /// it to the status tick.
     fn follow_workspace(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
-            let Ok((client, faults)) = this.update(cx, |this, _| {
-                (this.client.clone(), this.kit.record().faults())
-            }) else {
+            let Ok(faults) = this.update(cx, |this, _| this.kit.record().faults()) else {
                 return;
             };
             if faults.workspace_poll() || faults.split_target_stale() {
@@ -1058,7 +1108,10 @@ impl MainWindow {
                         return;
                     }
                 }
-                let opening = client.clone();
+                // Each new lane comes from the window's connection of now, which a reconnect replaces.
+                let Ok(opening) = this.update(cx, |this, _| this.client.clone()) else {
+                    return;
+                };
                 let lane = cx
                     .background_executor()
                     .spawn(async move {
@@ -1168,7 +1221,12 @@ impl MainWindow {
             self.notice = Some(message);
         }
         self.rehome_editors();
-        if self.workspace.groups.is_empty() && self.notice.is_none() {
+        // A window that holds its own group and finds it empty quits even with a notice up: its last tab was moved
+        // away (the server answers `window_gone` with an empty view), and its lanes' failures to reclaim the gone group
+        // are no reason to stay. The planted fault `emptied-window-stays` keeps it open.
+        let own = self.windows.own.is_some();
+        let stays = own && self.kit.record().faults().is("emptied-window-stays");
+        if self.workspace.groups.is_empty() && !stays && (self.notice.is_none() || own) {
             cx.quit();
             return false;
         }
@@ -1492,12 +1550,12 @@ impl MainWindow {
             cx.stop_propagation();
             return;
         }
-        // What a remote window does not offer yet says why instead of acting.
-        if let Some(reason) = chord_of(&event.keystroke)
-            .and_then(action_for)
-            .and_then(|action| self.remote_refuses_action(action))
-        {
-            self.notice = Some(reason.to_owned());
+        // What a remote window does not offer yet, or a Light server turns off, says why instead of acting.
+        if let Some(reason) = chord_of(&event.keystroke).and_then(action_for).and_then(|action| {
+            self.light_refusal(&boltty_state::command_palette::Command::Action(action))
+                .or_else(|| self.remote_refuses_action(action).map(str::to_owned))
+        }) {
+            self.notice = Some(reason);
             cx.stop_propagation();
             cx.notify();
             return;
@@ -1538,6 +1596,8 @@ impl MainWindow {
         // The first-start card, the About dialog, then the Open file prompt, take every key while open.
         if self.first_start_key(event, window, cx)
             || self.about_key(event, window, cx)
+            || self.closed_windows_key(event, window, cx)
+            || self.server_dialog_key(event, window, cx)
             || self.open_file_key(event, window, cx)
         {
             cx.stop_propagation();
@@ -1606,6 +1666,7 @@ impl MainWindow {
                 }
             }
             Action::NewTab => self.act(window, cx, Self::new_tab),
+            Action::NewWindow => self.open_new_window(cx),
             Action::RenameTab => {
                 let tab = self.workspace.active;
                 self.start_rename(tab, window, cx);
@@ -1747,6 +1808,7 @@ impl MainWindow {
         bar = bar.children(self.project_button(window, cx));
         if self.vertical() || !self.kit.record().faults().is("top-tabs-no-host") {
             bar = bar.children(self.host_chip());
+            bar = bar.children(self.instance_chip());
         } else {
             self.kit.record().landmark_absent("host-chip", 0);
         }
@@ -2255,6 +2317,8 @@ impl Render for MainWindow {
         self.record_settings();
         self.ask_frame(window, cx);
         self.server_ask_frame(window, cx);
+        self.closed_windows_frame(window, cx);
+        self.server_dialog_frame(window, cx);
         self.remote_frame();
         let background = background_for(self.live.opacity);
         if background != self.background {
@@ -2297,6 +2361,7 @@ impl Render for MainWindow {
             )
             .child(title_bar)
             .child(self.hairline(Axis::Rows, scale))
+            .children(self.window_banner(window, cx))
             .children(self.loosen_banner(window, cx))
             .children(self.clipboard_banner(window, cx))
             .children(self.close_notice(window, cx))
@@ -2307,8 +2372,10 @@ impl Render for MainWindow {
             .children(self.agent_cards_layer(window, cx))
             .children(self.open_file_layer(window, cx))
             .children(self.settings_layer(window, cx))
+            .children(self.server_dialog_layer(window, cx))
             .children(self.close_question_over_window(window, cx))
             .children(self.about_layer(window, cx))
+            .children(self.closed_windows_layer(window, cx))
             .children(self.first_start_layer(window, cx))
             .children(self.floating_layer(window, cx))
             .children(self.reconnect_layer())
@@ -2535,6 +2602,7 @@ fn read_status(
         side,
         agent: agent_fallback::read_agent_look(&look),
         agent_look: status.as_ref().map(|status| status["agent_look"].clone()),
+        light: look["profile"].as_str().map(|profile| profile == "light"),
     }
 }
 

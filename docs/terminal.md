@@ -390,6 +390,67 @@ drafts and text in an agent's prompt box, in every tab.
 Settings > Terminal: "Ask before closing" (`ask_before_closing`, on by default; off closes panes at once, as before)
 and "Close without asking" (`close_without_asking`, the list above), each with Reset to default.
 
+## Windows
+
+Each window shows only its own tabs, as GNOME Terminal and Ptyxis do. `Ctrl+1` to `9`, `Ctrl+Tab`, the side tabs and
+the tab count work on them, and folding a project in one window leaves it open in another. The session server keeps
+one list of every tab in order, so `boltty-cli ls`, agents and every older client still see them all. Settings >
+Sessions, "Windows show", picks Every tab to have every window show all of them, as before 2.5.
+
+**New window** (`Ctrl+Shift+N`, or the app menu) opens a window of its own on the same session server, with a new tab.
+In a [remote window](#a-window-for-another-machine) it opens on the same host and server instance.
+
+**Moving a tab.** A tab's menu (a right click on it in the title bar or the side tabs) and the command palette offer
+**Move tab to new window** and **Move tab to window** (one row per other open window, the most recently used first).
+A moved tab keeps its panes, splits, focus, name, output and programs, and takes the new window's size; an editor
+open beside it stays in its window. A window left with no tabs closes. **Merge all windows** in the app menu (or
+"Merge all windows into this one" in the palette) moves every other open window's tabs here, after this window's
+own and in the order the windows were last used; it asks nothing, since nothing ends, and a line under the title bar
+says `Merged M windows into this one: N tabs.`
+
+**Closing a window** asks only about drafts (see [Closing](#closing)), then keeps its tabs in the session server as a
+closed window: its shells and agents run on. **Reopen closed window…** (the app menu, with the count of closed
+windows, the palette, and Settings > Servers) lists them newest first, each with its title, its tabs and when it
+closed. Up and Down choose, Enter reopens (a new window opens with those tabs, saying `Reopened the window "TITLE": N
+tabs. Their shells ran on while it was closed.`), and Escape closes the list. **End its shells…** on a row asks first
+(`End N shells in the closed window "TITLE"?`, starting on Keep it, so Enter and Escape keep) and then closes those
+tabs as closing them by hand does. A closed window whose tabs all ended goes away by itself.
+
+**At start.** Starting Boltty with no window open brings back the windows that closed within 5 seconds of each other
+at the end of the last session (or at logout or reboot), each in a window of its own; windows closed one by one
+earlier stay in Reopen closed window…. With "Reopen windows at start" off, only the window closed last comes back.
+
+The project switcher (`Ctrl+Alt+P`) lists this window's projects, then "In other windows" with each one's window; Enter
+on one of those moves its tabs here, and its row says how many ("Moves 3 tabs here"). On a session server older than
+2.5 the move, merge and reopen entries are greyed: `The session server is older (VERSION); restart it to update.`
+
+### A window for a server instance
+
+`boltty --instance NAME` opens a window for [server instance](sessions.md#more-than-one-server) NAME, starting it when
+it does not run, and Open window on a card of Settings > Servers does the same. A window for any instance but `main` is
+titled `NAME · Boltty` and shows a chip in the title bar, where a remote window shows its host: `NAME · Light` on a
+Light server, `NAME` on a Full one. A remote window for an instance shows `HOST · NAME`.
+
+### A window on a Light server
+
+A Light server has no AI help and no agent API, so its window shows Ask and Agent in the input's switch, the help panel
+button, Agent access, the tools panel's Agents tab, the agent picker and the agents' rows of the palette greyed, each
+with the reason `Off on the Light server NAME`, which also shows beside the input. A greyed control takes no click
+and no key, and its key says the reason in the status line. New tabs, splits, copy mode, Files, Changes, the editor,
+history, command blocks and attach stay. The first-start card about AI features does not show. Settings > Agents says
+`Off on the Light server NAME. Settings > Servers changes its profile.` and greys its rows; Settings > AI help says
+`Off on the Light server NAME. Changes here apply to Full servers.` and stays editable. A switch of the server's
+profile shows in the window within a second.
+
+### A window inside a pane
+
+A window started from inside a Boltty pane (a program below a session server, or left behind by one) would be no
+server's owner, so it does not open. It prints one line and exits with status 1:
+
+```text
+boltty: cannot open a window inside a Boltty pane (session server at SOCKET). Open Boltty from your desktop's app menu, or from a terminal outside Boltty.
+```
+
 ## The session server
 
 The session server holds every shell and agent; windows are its clients, so closing a window keeps them running. A

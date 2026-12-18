@@ -52,6 +52,12 @@ const SHORTCUTS: &[Shortcut] = &[
         false,
     ),
     shortcut(
+        "New window",
+        "Open a window of its own on the same server, with a new tab.",
+        Action::NewWindow,
+        false,
+    ),
+    shortcut(
         "Next session",
         "Switch to the next session.",
         Action::NextTab,

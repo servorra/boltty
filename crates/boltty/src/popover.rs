@@ -271,7 +271,16 @@ impl Popover {
         let Some(mut open) = self.open.take() else {
             return false;
         };
-        if let Some(handle) = open.give_back.take()
+        // The keyboard goes back to the control that had it at open; when none had (the pane had it, or nothing),
+        // to the control that opened the popover, so Tab goes on from there. A popover a pane opened (a right-click,
+        // a key typed there) gives the keyboard back to what had it, that pane.
+        let back = open.give_back.take().filter(|handle| open.opener.control.is_none() || kit.is_control(handle));
+        let back = back.or_else(|| {
+            let id = open.opener.control?;
+            let area = open.opener.area;
+            kit.control_focus(id, |bounds| Area::of(bounds) == area)
+        });
+        if let Some(handle) = back
             && !kit.record().faults().esc_loses_focus()
         {
             window.focus(&handle, cx);

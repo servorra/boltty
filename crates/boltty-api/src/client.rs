@@ -2,7 +2,7 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use boltty_core::{
     CoreError, TerminalSnapshot, Workspace,
-    platform::{self, LocalStream},
+    platform::{self, HangupWake, LocalStream},
 };
 use serde_json::{Value, json};
 use std::{
@@ -11,12 +11,12 @@ use std::{
     path::Path,
     process::Child,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, SyncSender},
+        mpsc::{self, RecvTimeoutError, SyncSender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -25,8 +25,9 @@ const PANE_QUESTION_DEADLINE: Duration = Duration::from_secs(65);
 const PIXEL_BUDGET: usize = 64 * 1024 * 1024;
 /// Whether the gates planted the fault `name` (BOLTTY_CONTROL_FAULT, read once, in builds with the `faults`
 /// feature). The client's faults are `always-runs` (ask for compact rows even from a server that does not offer
-/// them) and `skip-row-checks` (take a compact row that does not cover the whole row); every program that reads
-/// panes through this client (the window, attach, connect) has them.
+/// them), `skip-row-checks` (take a compact row that does not cover the whole row) and `client-no-close-watch` (no
+/// watch for a closed connection: it shows only when a request fails); every program that reads panes through this
+/// client (the window, attach, connect) has them.
 #[cfg(feature = "faults")]
 fn planted(name: &str) -> bool {
     static FAULT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -68,10 +69,33 @@ struct Control {
     lane: Option<crate::lanes::Lane>,
     child: Mutex<Option<Child>>,
     closed: AtomicBool,
+    /// Signalled once when the connection closes, for [`Client::wait_closed`].
+    closed_lock: Mutex<()>,
+    closed_signal: Condvar,
+    /// Wakes the close watch of a socket client so it ends with the client.
+    wake: Option<HangupWake>,
 }
 impl Control {
+    fn new(socket: Option<LocalStream>, lane: Option<crate::lanes::Lane>, child: Option<Child>) -> io::Result<Self> {
+        let wake = if socket.is_some() { Some(HangupWake::new()?) } else { None };
+        Ok(Self {
+            socket,
+            lane,
+            child: Mutex::new(child),
+            closed: AtomicBool::new(false),
+            closed_lock: Mutex::new(()),
+            closed_signal: Condvar::new(),
+            wake,
+        })
+    }
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
+        // Taken and let go before the signal, so a waiter that saw `closed` false is already waiting.
+        drop(self.closed_lock.lock().unwrap());
+        self.closed_signal.notify_all();
+        if let Some(wake) = &self.wake {
+            wake.wake();
+        }
         if let Some(s) = &self.socket {
             let _ = s.shutdown();
         }
@@ -112,6 +136,8 @@ pub struct SessionView {
 /// Takes a workspace reply apart: the shared workspace, and the client's own view when the reply carries one.
 fn split_workspace(mut value: Value) -> Result<(Workspace, Option<SessionView>), CoreError> {
     let detached = value.as_object_mut().and_then(|o| o.remove("detached"));
+    // A window whose group the server removed gets an empty view marked `window_gone`; the empty view is what counts.
+    let _ = value.as_object_mut().and_then(|o| o.remove("window_gone"));
     let mut clients = Vec::new();
     if let Some(groups) = value["groups"].as_array_mut() {
         for group in groups {
@@ -144,6 +170,8 @@ struct Inner {
     sender: Option<SyncSender<Call>>,
     control: Arc<Control>,
     worker: Option<thread::JoinHandle<()>>,
+    /// The thread that closes the client as soon as its connection hangs up.
+    watcher: Option<thread::JoinHandle<()>>,
     cache: Mutex<Cache>,
 }
 impl Drop for Inner {
@@ -152,6 +180,9 @@ impl Drop for Inner {
         self.control.close();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+        if let Some(watcher) = self.watcher.take() {
+            let _ = watcher.join();
         }
     }
 }
@@ -163,12 +194,7 @@ impl Client {
         stream.set_read_timeout(Some(DEADLINE))?;
         stream.set_write_timeout(Some(DEADLINE))?;
         let writer = stream.try_clone()?;
-        let control = Arc::new(Control {
-            socket: Some(stream.try_clone()?),
-            lane: None,
-            child: Mutex::new(None),
-            closed: AtomicBool::new(false),
-        });
+        let control = Arc::new(Control::new(Some(stream.try_clone()?), None, None)?);
         Self::start(Box::new(stream), Box::new(writer), control)
     }
     /// A client of a remote session server, over a new lane of `lanes` (one ssh connection carrying them all). The
@@ -176,12 +202,7 @@ impl Client {
     /// as a version 3 server. Forks of it open further lanes of the same connection.
     pub fn connect_lanes(lanes: &Arc<crate::lanes::Lanes>) -> io::Result<Self> {
         let lane = lanes.open()?;
-        let control = Arc::new(Control {
-            socket: None,
-            lane: Some(lane.clone()),
-            child: Mutex::new(None),
-            closed: AtomicBool::new(false),
-        });
+        let control = Arc::new(Control::new(None, Some(lane.clone()), None)?);
         let client = Self::start(Box::new(lane.clone()), Box::new(lane), control)?;
         let hello = client.exchange(3, "hello", &json!({})).map_err(io_error)?;
         if hello["version"] != 3 {
@@ -216,12 +237,7 @@ impl Client {
             let _ = child.wait();
             return Err(io::Error::other("Child pipes unavailable"));
         };
-        let control = Arc::new(Control {
-            socket: None,
-            lane: None,
-            child: Mutex::new(Some(child)),
-            closed: AtomicBool::new(false),
-        });
+        let control = Arc::new(Control::new(None, None, Some(child))?);
         let client = Self::start(Box::new(reader), Box::new(writer), control)?;
         let hello = client.exchange(3, "hello", &json!({})).map_err(io_error)?;
         if hello["version"] != 3 {
@@ -302,6 +318,24 @@ impl Client {
         Ok(workspace)
     }
     pub fn disconnect(&self){self.0.control.close();}
+    /// Blocks until the connection is closed (true) or `timeout` passes (false). A connection to a local server or
+    /// over a lane closes as soon as its far end hangs up, without a request; one over a child's pipes (`connect_ssh`)
+    /// closes when a request finds it gone. Any thread may wait.
+    pub fn wait_closed(&self, timeout: Duration) -> bool {
+        let control = &self.0.control;
+        let deadline = Instant::now() + timeout;
+        let mut guard = control.closed_lock.lock().unwrap();
+        loop {
+            if control.closed.load(Ordering::Acquire) {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            guard = control.closed_signal.wait_timeout(guard, left).unwrap().0;
+        }
+    }
     pub fn cached_generation(&self,tab:&str)->Option<u64>{self.0.cache.lock().unwrap().snapshots.get(tab).map(|(generation,_)|*generation)}
     pub fn cached_snapshot_with_blocks(&self,tab:&str)->Option<(TerminalSnapshot,Value)>{
         let cache=self.0.cache.lock().unwrap();
@@ -416,6 +450,9 @@ impl Client {
                 return Err(e);
             }
         };
+        // The planted fault `client-no-close-watch` starts no watch: a closed connection shows only when a request
+        // fails.
+        let watcher = if planted("client-no-close-watch") { None } else { Self::watch_close(&control) };
         Ok(Self(Arc::new(Inner {
             endpoint: Mutex::new(None),
             client_view: AtomicBool::new(false),
@@ -425,8 +462,37 @@ impl Client {
             sender: Some(tx),
             control,
             worker: Some(worker),
+            watcher,
             cache: Mutex::new(Cache::default()),
         })))
+    }
+    /// The close watch: the client closes as soon as its connection ends, so `is_closed` and `wait_closed` say so
+    /// without a request having to fail first, and a request waiting for its reply fails at once. A local socket is
+    /// watched for a hangup only (it is never read here, so no reply is taken from the worker); a lane is watched
+    /// until the far side closes it or the ssh connection carrying it ends, which the lanes' reader notices. A client
+    /// over a child's pipes (`connect_ssh`) has no watch: its end shows when a request finds the pipe closed. The
+    /// watch ends with the client, which wakes it as it closes.
+    fn watch_close(control: &Arc<Control>) -> Option<thread::JoinHandle<()>> {
+        let watched = control.clone();
+        let watch: Box<dyn FnOnce() + Send> = if control.socket.is_some() {
+            Box::new(move || {
+                if let (Some(socket), Some(wake)) = (&watched.socket, &watched.wake)
+                    && socket.wait_hangup(wake)
+                {
+                    watched.close();
+                }
+            })
+        } else if control.lane.is_some() {
+            Box::new(move || {
+                if let Some(lane) = &watched.lane {
+                    lane.wait_gone();
+                    watched.close();
+                }
+            })
+        } else {
+            return None;
+        };
+        thread::Builder::new().name("session-close-watch".into()).spawn(watch).ok()
     }
     pub fn exchange(&self, version: u64, op: &str, args: &Value) -> Result<Value, CoreError> {
         if self.is_closed() {
@@ -470,7 +536,9 @@ impl Client {
             .map_err(|_| fail("transport_error", "Request queue unavailable"))?;
         match rx.recv_timeout(deadline) {
             Ok(result) => result,
-            Err(_) => {
+            // The connection closed while the call waited its turn: its worker ended without taking it.
+            Err(RecvTimeoutError::Disconnected) => Err(fail("transport_error", "Connection closed")),
+            Err(RecvTimeoutError::Timeout) => {
                 self.0.control.close();
                 Err(fail(
                     "transport_error",

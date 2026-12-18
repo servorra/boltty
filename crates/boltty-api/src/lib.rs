@@ -36,6 +36,8 @@ pub mod lanes;
 pub use client::{Client, SessionView};
 #[cfg(test)]
 mod status_tests;
+#[cfg(test)]
+mod close_tests;
 
 /// Serve v1 terminal operations and additive v2 actions until `stop` is set.
 /// Platform owns socket security/cleanup.

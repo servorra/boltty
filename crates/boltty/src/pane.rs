@@ -6,7 +6,7 @@ use std::{
     ops::Range,
     rc::Rc,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use boltty_api::Client;
@@ -55,6 +55,12 @@ use crate::{
 /// CSS points per logical pixel: the config gives the text size in pixels, `Zoom` counts points.
 const POINTS_PER_PIXEL: f32 = 0.75;
 
+/// At most this much typing is held for the program while the connection to the session server is down.
+const HOLD_MOST_BYTES: usize = 4 * 1024;
+/// Keys held longer than this are dropped rather than sent: typing should not reach a program long after it was
+/// typed (an answer to a question that has moved on).
+const HOLD_LONGEST: Duration = Duration::from_secs(1);
+
 /// Lines the history scrolls per wheel notch, as VTE.
 const WHEEL_LINES: f32 = 3.0;
 /// Lines gpui-ce reports for one wheel notch on X11 and Wayland (`SCROLL_LINES` in `gpui_linux`).
@@ -101,6 +107,12 @@ pub struct TerminalPane {
     metrics: Rc<Shared<Metrics>>,
     /// The size last sent to the server, so a resize is sent once per change.
     size_sent: (usize, usize),
+    /// Keys typed into the program while the connection to the session server was down (a reconnect after an
+    /// update), sent once when the pane is linked again, and when they were first held.
+    held_keys: Vec<u8>,
+    held_since: Option<Instant>,
+    /// How many bytes of typing were dropped while the connection was down, said once the pane is linked again.
+    lost_keys: usize,
     selection: Option<Selection>,
     /// The find bar's matches on the grid.
     found: Vec<boltty_state::pane_find::Run>,
@@ -271,6 +283,9 @@ impl TerminalPane {
             focus,
             metrics: Rc::new(Shared::new(Metrics::default())),
             size_sent: setup.size_sent,
+            held_keys: Vec::new(),
+            held_since: None,
+            lost_keys: 0,
             selection: None,
             found: Vec::new(),
             copy: None,
@@ -415,13 +430,31 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) {
         self._updates = Self::watch_updates(updates, window, cx);
-        self._link = link;
+        let old_link = std::mem::replace(&mut self._link, link);
         let (agent_link, agent_updates) = Self::link_agent(&client, &self.tab, window, cx);
-        self._agent_link = agent_link;
+        let old_agent_link = std::mem::replace(&mut self._agent_link, agent_link);
+        // The old links stop their threads on a thread of their own: each waits out its current wait, which would hold
+        // the window (and the reconnect after an update) up to a fraction of a second per pane.
+        std::thread::spawn(move || drop((old_link, old_agent_link)));
         self._agent_updates = agent_updates;
         self.client = client;
         self.notice = None;
+        self.send_held();
+        // Typing lost during the gap is said once, now that the pane works again.
+        self.say_lost_keys();
+        self.lost_keys = 0;
+        // The server hears the pane's size again at once: the new connection's view counts as drawing (a client of
+        // its tabs) only once it has sent one. A pane not laid out yet sends it with its first frame.
+        let (rows, cols) = std::mem::take(&mut self.size_sent);
+        if rows > 0 && cols > 0 {
+            self.fit(rows, cols);
+        }
         cx.notify();
+    }
+
+    /// Whether the pane still talks through a connection that has closed (it was not linked again yet).
+    pub fn link_closed(&self) -> bool {
+        self.client.is_closed()
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -621,23 +654,108 @@ impl TerminalPane {
         }
     }
 
-    /// Sends input to the program. True when the pane itself must be drawn again (a selection ended or the input
+    /// Sends keys to the program. True when the pane itself must be drawn again (a selection ended or the input
     /// failed); the echo the program writes back arrives as an update of its own, so typing alone draws no frame.
+    /// While the connection to the session server is down, the keys are held and go out once it is back.
     fn send(&mut self, bytes: &[u8]) -> bool {
+        self.deliver(bytes, true).0
+    }
+
+    /// Sends `bytes` to the program; gives whether the pane must be drawn again and whether they went out. With
+    /// `hold`, keys typed while the connection is down are held for the reconnect ([`HOLD_MOST_BYTES`],
+    /// [`HOLD_LONGEST`]); without it (a line sent from the input bar) they are not, and the caller keeps the line.
+    fn deliver(&mut self, bytes: &[u8], hold: bool) -> (bool, bool) {
         // While the window's close question shows, nothing reaches the program.
         if bytes.is_empty() || self.blocked {
-            return false;
+            return (false, false);
         }
         // Typing ends a selection and returns the view to the bottom.
         let ended_selection = self.selection.take().is_some();
-        self.return_to_newest();
-        for chunk in bytes.chunks(64 * 1024) {
-            if let Err(error) = self.client.input(&self.tab, chunk) {
-                self.notice = Some(format!("sending input: {}", error.message));
-                return true;
+        let held_ahead = !self.held_keys.is_empty();
+        if !self.client.is_closed() && !held_ahead {
+            self.return_to_newest();
+            let mut sent = Ok(());
+            for chunk in bytes.chunks(64 * 1024) {
+                if let Err(error) = self.client.input(&self.tab, chunk) {
+                    sent = Err(error);
+                    break;
+                }
+            }
+            match sent {
+                Ok(()) => return (ended_selection, true),
+                Err(error) if !self.client.is_closed() => {
+                    self.notice = Some(format!("sending input: {}", error.message));
+                    return (true, false);
+                }
+                Err(_) => {}
             }
         }
-        ended_selection
+        // The connection is down (or keys are already waiting, which go first).
+        if !hold || self.record.faults().is("gap-keys-dropped") {
+            if hold {
+                self.notice = Some("sending input: Connection closed".to_owned());
+            }
+            return (true, false);
+        }
+        self.hold_keys(bytes);
+        (true, false)
+    }
+
+    /// Holds keys for the reconnect, within the bound: everything held goes once the oldest key is older than
+    /// [`HOLD_LONGEST`] or the keys would pass [`HOLD_MOST_BYTES`], and the notice says how many were lost.
+    fn hold_keys(&mut self, bytes: &[u8]) {
+        let now = Instant::now();
+        let stale = self.held_since.is_some_and(|since| now.duration_since(since) > HOLD_LONGEST);
+        if stale || self.held_keys.len() + bytes.len() > HOLD_MOST_BYTES {
+            let lost = self.held_keys.len() + bytes.len();
+            self.drop_held(lost);
+            return;
+        }
+        self.held_keys.extend_from_slice(bytes);
+        self.held_since.get_or_insert(now);
+    }
+
+    /// Forgets the held keys, saying how many bytes of typing were not sent.
+    fn drop_held(&mut self, lost: usize) {
+        self.held_keys.clear();
+        self.held_since = None;
+        self.lost_keys += lost;
+        self.say_lost_keys();
+    }
+
+    /// The notice for typing that was not sent.
+    fn say_lost_keys(&mut self) {
+        let lost = self.lost_keys;
+        if lost > 0 {
+            let keys = if lost == 1 { "1 key".to_owned() } else { format!("{lost} keys") };
+            self.notice = Some(format!("{keys} typed while reconnecting were not sent"));
+        }
+    }
+
+    /// After the pane is linked again: the keys held while the connection was down go out once, in order, before any
+    /// new key; held longer than [`HOLD_LONGEST`] they are dropped instead. The planted fault `gap-keys-twice` sends
+    /// them twice.
+    fn send_held(&mut self) {
+        if self.held_keys.is_empty() {
+            return;
+        }
+        let Some(since) = self.held_since else {
+            return;
+        };
+        if since.elapsed() > HOLD_LONGEST {
+            let lost = self.held_keys.len();
+            self.drop_held(lost);
+            return;
+        }
+        let keys = std::mem::take(&mut self.held_keys);
+        self.held_since = None;
+        let times = if self.record.faults().is("gap-keys-twice") { 2 } else { 1 };
+        for _ in 0..times {
+            if let Err(error) = self.client.input(&self.tab, &keys) {
+                self.notice = Some(format!("sending input: {}", error.message));
+                return;
+            }
+        }
     }
 
     /// Returns the view to the newest rows, out of the history and any wheel lift, as VTE's scroll-on-keystroke

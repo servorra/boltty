@@ -14,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import xml.etree.ElementTree as ET
@@ -67,7 +68,6 @@ NAME_RULE_CLI = (
 )
 CAP_TEXT_UI = "At most 16 instances."
 CAP_TEXT_CLI = "at most 16 instances"
-NOT_OWNER_TEXT = "Open Settings from a window outside Boltty's panes to manage servers."
 OWNER_NOTE_TEXT = (
     "Restart keeps the shells running. Reset\u2026 ends them and starts afresh. Stopping a server ends its shells too."
 )
@@ -382,6 +382,7 @@ class InstanceEnv:
         ai_models: list[dict[str, Any]] | None = None,
         ask_ai: bool = False,
         extra_env: dict[str, str] | None = None,
+        short_runtime: bool = False,
     ) -> None:
         self.work = private_dir(work)
         self.bin_dir = bin_dir
@@ -392,7 +393,10 @@ class InstanceEnv:
         self.data_dir = private_dir(work / "data")
         self.state_dir = private_dir(work / "state")
         self.cache_dir = private_dir(work / "cache")
-        self.runtime_dir = private_dir(work / "run")
+        # ssh's connection sockets live in $XDG_RUNTIME_DIR/boltty/ssh, and a remote window refuses a folder too long
+        # for them; a check that connects over ssh gets a short runtime folder of its own, removed on close.
+        self.short_runtime = Path(tempfile.mkdtemp(prefix="r", dir=os.environ.get("TMPDIR"))) if short_runtime else None
+        self.runtime_dir = self.short_runtime or private_dir(work / "run")
         private_dir(self.home / "HIH")
         (self.home / ".bashrc").write_text("unset PROMPT_COMMAND\nPS1='$ '\ncd ~/HIH\n", encoding="utf-8")
         client = self.home / "client.py"
@@ -588,7 +592,8 @@ class InstanceEnv:
                 continue
         self.conns.clear()
         # Stop any servers started under this work folder (including runtime sockets and inner --socket servers).
-        for sock_file in self.work.rglob("*.sock"):
+        socks = [*self.work.rglob("*.sock"), *(self.short_runtime.rglob("*.sock") if self.short_runtime else [])]
+        for sock_file in socks:
             token_file = Path(str(sock_file) + ".owner")
             if not token_file.exists():
                 continue
@@ -619,6 +624,8 @@ class InstanceEnv:
                         proc.kill()
                     proc.wait(timeout=5)
         self.procs.clear()
+        if self.short_runtime:
+            shutil.rmtree(self.short_runtime, ignore_errors=True)
 
     def __enter__(self) -> Self:
         return self
@@ -938,6 +945,7 @@ class InstanceSuite:
         ask_ai: bool = False,
         extra_env: dict[str, str] | None = None,
         own_bin: bool = False,
+        short_runtime: bool = False,
     ) -> InstanceEnv:
         self.count += 1
         folder = private_dir(self.work / str(self.count))
@@ -957,6 +965,7 @@ class InstanceSuite:
             ai_models=ai_models,
             ask_ai=ask_ai,
             extra_env=extra_env,
+            short_runtime=short_runtime,
         )
 
     def run(self, number: str, name: str, check: Callable[[Any, Expect], None]) -> None:
@@ -1000,7 +1009,6 @@ __all__ = [
     "MAX_TERMINALS_ERR",
     "NAME_RULE_CLI",
     "NAME_RULE_UI",
-    "NOT_OWNER_TEXT",
     "OWNER_NOTE_TEXT",
     "REMOTE_LOCAL_REASON",
     "REMOVE_MAIN_FOOTER",

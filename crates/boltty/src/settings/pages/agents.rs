@@ -317,8 +317,20 @@ fn add_rows(context: &PageContext<'_>) -> Vec<Row> {
 }
 
 /// The page's rows, in order: the access of new agent panes, the notifications, then one row per agent tool and Add
-/// agent (neither tools nor Add agent in Post-AI mode, as the Keys page leaves out the agent shortcuts).
+/// agent (neither tools nor Add agent in Post-AI mode, as the Keys page leaves out the agent shortcuts). On a Light
+/// window's server agents are off: the page says so first, and every row is greyed.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
+    let rows = page_rows(context);
+    match context.light {
+        Some(name) => std::iter::once(super::servers::light_note(name, "Settings > Servers changes its profile."))
+            .chain(rows.into_iter().map(Row::locked))
+            .collect(),
+        None => rows,
+    }
+}
+
+/// The Agents page's own rows.
+fn page_rows(context: &PageContext<'_>) -> Vec<Row> {
     let config = context.config;
     let faults = context.faults;
     // The config holds the access as a flag; the file spells it "read+run" or "off".
@@ -337,7 +349,7 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         )
         .in_group("New panes"),
     ];
-    if context.post_ai && !faults.postai_agent_tool_rows() {
+    if context.post_ai && context.light.is_none() && !faults.postai_agent_tool_rows() {
         return rows;
     }
     rows.extend(notification_rows(context));

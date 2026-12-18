@@ -261,8 +261,17 @@ impl MainWindow {
                 if page == crate::settings::Page::Accounts {
                     self.refresh_accounts(window, cx);
                 }
+                // Settings > Servers reads every server's state when it opens, then every 2 s while it shows.
+                if page == crate::settings::Page::Servers {
+                    self.read_servers(cx);
+                }
             }
-            Request::Store(changes) => self.store_settings(&changes, cx),
+            Request::Store(changes) => {
+                // A server's profile switches that server too, and may ask first (servers_page.rs).
+                if !self.server_store(&changes, window, cx) {
+                    self.store_settings(&changes, cx);
+                }
+            }
             Request::Edit(row) => self.settings.begin_edit(row),
             Request::Slide(row) => {
                 if let Some(changes) = self.settings.slide(row, &self.kit, window) {
@@ -296,7 +305,9 @@ impl MainWindow {
                 None => {}
             },
             Request::ResetRow(row) => {
-                if let Some(changes) = self.settings.reset_row(row) {
+                if let Some(changes) = self.settings.reset_row(row)
+                    && !self.server_store(&changes, window, cx)
+                {
                     self.store_settings(&changes, cx);
                 }
             }
@@ -336,6 +347,13 @@ impl MainWindow {
                 }
             }
             Request::Button(ButtonAction::OpenFile) => self.open_settings_file(window, cx),
+            Request::Button(ButtonAction::OpenPage(page)) => {
+                self.settings.show_page(page, window, cx);
+                if page == crate::settings::Page::Servers {
+                    self.read_servers(cx);
+                }
+            }
+            Request::Button(ButtonAction::Server(button)) => self.server_button(button, window, cx),
             Request::Button(ButtonAction::Account(action)) => {
                 let to_accounts = action == crate::settings::pages::accounts::Action::OpenAccounts;
                 self.account_action(action, window, cx);
@@ -369,6 +387,7 @@ impl MainWindow {
     /// The settings file, looked at for a change made outside the window: new settings are applied, and Settings
     /// is drawn again when what it shows changed.
     pub(super) fn settings_poll(&mut self, cx: &mut Context<Self>) {
+        self.servers_tick(cx);
         let named = self.settings.unknown_notice();
         let (changed, shown) = self.settings.poll();
         if let Some((before, after)) = &changed {

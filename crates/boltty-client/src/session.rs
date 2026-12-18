@@ -199,11 +199,28 @@ pub fn server_build_notice(client: &Client) -> Option<String> {
     };
     let build = &hello["build"];
     if build["executable"].as_str() == Some(ours.as_str()) { return None; }
-    let version = build["version"].as_str().map_or_else(|| "an older build".to_owned(), |v| format!("another v{v} build"));
-    Some(format!(
-        "Session server is {version}. Restart it to update (boltty-cli server restart or the palette); that closes \
-         its shells."
-    ))
+    let version = build["version"].as_str();
+    let named = version.map_or_else(|| "an older build".to_owned(), |v| format!("another v{v} build"));
+    // A server of 2.1 or later hands its shells over to the installed build when it restarts; an older one cannot,
+    // and its restart is refused, so it is reset, which ends its shells.
+    Some(if version.is_some_and(keeps_shells_on_restart) {
+        format!(
+            "Session server is {named}. Restart it to update (boltty-cli server restart or the palette); its shells \
+             keep running."
+        )
+    } else {
+        format!("Session server is {named}. Reset it to update (boltty-cli server reset or the palette); that ends its shells.")
+    })
+}
+
+/// Whether a server of `version` (`MAJOR.MINOR.PATCH`, maybe with `-dev.N`) can keep its shells across a restart:
+/// 2.1 and later.
+fn keeps_shells_on_restart(version: &str) -> bool {
+    let mut parts = version.split(['.', '-']).map(str::parse::<u64>);
+    match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= (2, 1),
+        _ => false,
+    }
 }
 
 pub fn connect_pipe(socket: &Path) -> Result<Client, String> {

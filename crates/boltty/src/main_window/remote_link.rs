@@ -17,11 +17,7 @@
 //! its buttons in group "link-banner", input-refused {text}, and pane-area {dimmed} per pane.
 
 use std::{
-    process::{Command as Process, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -135,42 +131,13 @@ impl RemoteLink {
     }
 }
 
-/// The windows this one started, for the control record's file of each (`<record>.<n>`).
-static STARTED: AtomicU32 = AtomicU32::new(0);
-
 /// Starts this program again as a window of its own: for `host` when given, else for this computer, with the same
-/// settings file. Each one started writes its control record next to this window's, numbered.
+/// settings file (windows.rs starts it).
 pub(super) fn start_window(
     host: Option<&str>,
     config: Option<&std::path::Path>,
 ) -> Result<(), String> {
-    let program =
-        std::env::current_exe().map_err(|e| format!("finding Boltty's own program: {e}"))?;
-    let mut command = Process::new(program);
-    if let Some(host) = host {
-        command.arg("--connect").arg(host);
-    }
-    if let Some(config) = config {
-        command.arg("--config").arg(config);
-    }
-    // A frame trace is one window's own new file: a window started from here keeps none.
-    command.env_remove("BOLTTY_FRAME_TRACE");
-    if let Some(record) = std::env::var_os("BOLTTY_CONTROL_RECORD").filter(|path| !path.is_empty())
-    {
-        let n = STARTED.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut numbered = record;
-        numbered.push(format!(".{n}"));
-        command.env("BOLTTY_CONTROL_RECORD", numbered);
-    }
-    let mut child = command
-        .stdin(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("starting a new window: {e}"))?;
-    // Reaped when it ends, so it never lingers as a zombie of this window.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    super::windows::start(&super::windows::Start { host, config, ..Default::default() })
 }
 
 impl MainWindow {
@@ -508,11 +475,13 @@ impl MainWindow {
             record.landmark_absent("host-chip", 0);
             return None;
         };
-        let text = if self.link_down() {
-            format!("{} \u{b7} offline", link.host)
-        } else {
+        // A window for an instance other than main names it after the host: HOST · NAME.
+        let host = if self.instance.name == super::instance::MAIN {
             link.host.clone()
+        } else {
+            format!("{} \u{b7} {}", link.host, self.instance.name)
         };
+        let text = if self.link_down() { format!("{host} \u{b7} offline") } else { host };
         let colors = &self.colors;
         Some(
             div()

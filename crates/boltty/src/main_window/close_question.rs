@@ -935,6 +935,10 @@ impl MainWindow {
             return self.server_card(window, cx);
         }
         let record = self.kit.record();
+        // End its shells… draws its question in this card's place and landmark (closed_windows.rs).
+        if self.ending_closed_window() {
+            return None;
+        }
         let Some(ask) = self.ask.as_ref().filter(|ask| ask.shown.is_some()) else {
             record.landmark_absent("close-question", 0);
             // The question is answered: the next one fades in afresh.

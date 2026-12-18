@@ -235,6 +235,8 @@ pub const PALETTE_INPUT_HEIGHT: f32 = 44.0;
 pub const STATUS_HEIGHT: f32 = 32.0;
 /// Buttons: small, in a bar, default, large. Buttons in bars are `BUTTON_HEIGHT_BAR`.
 pub const BUTTON_HEIGHT_SMALL: f32 = 24.0;
+/// A Settings > Servers card's head: at least this high (the servers mockup).
+pub const SERVER_CARD_HEAD_HEIGHT: f32 = 64.0;
 pub const BUTTON_HEIGHT_BAR: f32 = 28.0;
 pub const BUTTON_HEIGHT_DEFAULT: f32 = 32.0;
 pub const BUTTON_HEIGHT_LARGE: f32 = 36.0;

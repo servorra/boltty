@@ -289,6 +289,21 @@ impl Lane {
     pub fn shutdown(&self) {
         self.0.close();
     }
+
+    /// Blocks until the lane is gone: the far side closed it, it was shut here, or the connection carrying it ended.
+    /// It reads nothing, so the lane's bytes stay for its reader.
+    pub(crate) fn wait_gone(&self) {
+        let Handle { shared, id, .. } = &*self.0;
+        let mut state = shared.state.lock().unwrap();
+        loop {
+            let gone = state.ended.is_some()
+                || state.lanes.get(id).is_none_or(|lane| lane.closed.is_some() || lane.shut);
+            if gone {
+                return;
+            }
+            state = shared.changed.wait(state).unwrap();
+        }
+    }
 }
 
 impl Handle {

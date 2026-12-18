@@ -54,8 +54,31 @@
 - `driven_from`: a program in a live pane of an instance listed there may run the session commands on this one,
   `run` included, without the owner token, and nothing else; it may start the server when it is stopped
   (docs/sessions.md, "Driving one server from another").
+- Windows that own their tabs. Each window shows only its own tabs (Ctrl+1 to 9, Ctrl+Tab and the side tabs act on
+  them, and folding a project in one window leaves it open in another). New window (`Ctrl+Shift+N`, the app menu)
+  opens one on the same server, and in a remote window on the same host. A tab's menu, the side tab menu and the
+  palette move a tab to a new window or to another open one; Merge all windows brings every other window's tabs here.
+  Closing a window keeps its tabs as a closed window with its shells running: Reopen closed window… lists them,
+  brings one back, or ends its shells after asking. Starting Boltty with no window open brings back the windows that
+  were open when the last one closed. The project switcher lists the other windows' projects and moves one here.
+  Settings > Sessions has "Windows show" (Own tabs or Every tab, as before) and "Reopen windows at start". On a
+  session server older than 2.5 the move, merge and reopen entries are greyed with the reason.
+- Settings > Servers, also "Servers…" in the app menu and the palette: one card per server instance, `main` first,
+  with its profile, state and panes, and Open window, Start, Stop, Restart, Update, Reset… and Remove…; opened, a
+  card sets its profile, Start with login, logs, Terminals at most and who may drive it. Add a server asks a name and
+  a profile, Light first. Stop, Reset… and Remove… ask first, and so does Full to Light while agents run in Blocks.
+- `boltty --instance NAME` opens a window for that server instance, titled `NAME · Boltty` with a chip in the title
+  bar (`NAME · Light` on a Light server). On a Light server the window greys Ask, Agent, the help panel, Agent access,
+  the Agents tool, the agent picker and the agents' palette rows with "Off on the Light server NAME", shows no AI
+  features card, and Settings > Agents and AI help say so with Open Servers.
 
 ### Changed
+
+- Restart session server (palette and app menu) keeps the shells, as `server restart` does, and asks nothing; the new
+  Reset session server… ends them and starts the server afresh, after asking. The window's notice about a server of
+  another build says which one updates it.
+- A window started inside a Boltty pane does not open: it says on stderr that it cannot open inside a pane, names the
+  session server, and how to open Boltty instead.
 
 - `boltty-cli server restart` keeps the shells: the installed build takes over the running server in its own process,
   as `update-server` does, and it prints how many shells kept running. When the handover is refused (a coding agent
@@ -71,6 +94,19 @@
   repository gives its own name, or its folder's, instead of its pane id.
 - A window whose group was removed (its last tab moved to another window, merged, ended) gets an empty view marked
   `window_gone` instead of every tab, so it closes, and a hello naming the removed group is told it is gone.
+- A connection to the session server knows at once when the server ends it (an update, a restart, a stop), instead of
+  when its next request fails, so a client can reconnect without waiting for a request to time out.
+- After an update or restart of the session server that keeps the shells, or a broken connection to it, the window
+  reconnects as the same client: it keeps its own current tab, focus and detached sessions, and counts again as showing
+  its tabs. Before, it came back as an unnamed client and lost them.
+- Typing during that reconnect is not lost and never runs by itself: a line sent from the input bar while the
+  connection is down stays in the bar with a note, for Enter to send again, and keys typed straight into a program
+  are held and sent once, in order, when the window is back (at most 4 KiB and 1 s; past that they are dropped and
+  the pane says how many). The window now reconnects as soon as the connection closes, and links its panes again
+  without holding up drawing.
+- Menus and dialogs with the keyboard: Enter on a menu row reached with Tab fires that row, Escape gives the keyboard
+  back to the control that opened the menu, and the end-shells question and the closed windows list take Tab, the
+  arrows, Enter and Space.
 
 ### Security
 

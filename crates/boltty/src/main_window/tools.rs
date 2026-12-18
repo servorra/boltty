@@ -339,7 +339,7 @@ impl MainWindow {
             .listed
             .iter()
             .copied()
-            .filter(|tool| !(self.post_ai && *tool == Tool::Agents))
+            .filter(|tool| !(!self.ai_controls_drawn() && *tool == Tool::Agents))
             .collect()
     }
 
@@ -634,7 +634,7 @@ impl MainWindow {
             .map(|(index, tool)| (SEGMENT_IDS + index as u32, tool.label()))
             .collect();
         // A remote window greys Files and Changes, which read this computer's disk.
-        let off: Vec<(usize, &str)> = if self.reads_local_disk() {
+        let mut off: Vec<(usize, &str)> = if self.reads_local_disk() {
             Vec::new()
         } else {
             offered
@@ -644,6 +644,11 @@ impl MainWindow {
                 .map(|(index, _)| (index, super::remote_link::NOT_REMOTE))
                 .collect()
         };
+        // A Light server answers no agent events: the Agents tab is greyed with the reason.
+        let light = self.light_reason();
+        if let (Some(reason), Some(index)) = (&light, offered.iter().position(|tool| *tool == Tool::Agents)) {
+            off.push((index, reason.as_str()));
+        }
         let switcher = Switcher {
             // Four labels fit the column only with the narrow padding.
             narrow: !self.kit.record().faults().tool_tabs_wide(),

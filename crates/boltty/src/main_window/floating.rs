@@ -48,6 +48,25 @@ impl MainWindow {
         false
     }
 
+    /// Before a menu opens over tab `tab`: its pane takes the keyboard, so the menu's Escape gives it back there. The
+    /// pane of a tab not shown is not drawn and cannot hold the keyboard, so the shown tab's pane takes it then. Gives
+    /// the pane that took it, the menu's opener (`pane` when none could).
+    pub(super) fn focus_menu_pane(&mut self, tab: usize, pane: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
+        let shown = if tab == self.workspace.active {
+            Some(pane.to_owned())
+        } else {
+            self.workspace.groups.get(self.workspace.active).map(|group| group.focus.clone())
+        };
+        let Some(shown) = shown else {
+            return pane.to_owned();
+        };
+        if let Some(handle) = self.panes.get(&shown).map(|held| held.0.read(cx).focus_handle().clone()) {
+            window.focus(&handle, cx);
+            return shown;
+        }
+        pane.to_owned()
+    }
+
     /// Closes the open popover, giving the keyboard back to what had it when it opened.
     pub(super) fn close_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.popover.close(&self.kit, window, cx) {
@@ -97,6 +116,12 @@ impl MainWindow {
         }
         if screen == super::tab_rename::MENU_SCREEN {
             return self.tab_menu(window, cx);
+        }
+        if screen == super::servers_page::MENU_SCREEN {
+            return self.server_menu(window, cx);
+        }
+        if screen == super::windows::MOVE_SCREEN {
+            return self.move_to_window_menu(window, cx);
         }
         if screen == "agent-picker" {
             return self.agent_picker(window, cx);

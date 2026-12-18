@@ -40,7 +40,7 @@ popover object while it is open.
 | Field | Meaning | gpui-ce source (our copy, branch `boltty`, head 2c9b682a7a) |
 |---|---|---|
 | `id` | number, stable from frame to frame | the app's own |
-| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment`, `slider` (G4), `agent-row` (a tool row of the agent view's Blocks, 30 high as the mockup draws it), `editor-bar-item` (an item of the code editor's bar, 24 high: the minimum hit box, where the editor mockup draws 22) | the app's own |
+| `kind` | `button-small`, `button-bar`, `button`, `button-large`, `icon-button`, `chip`, `tab`, `switch`, `field`, `menu-item`, `list-row`, `palette-row`, `segment`, `slider` (G4), `agent-row` (a tool row of the agent view's Blocks, 30 high as the mockup draws it), `editor-bar-item` (an item of the code editor's bar, 24 high: the minimum hit box, where the editor mockup draws 22), `card-button` (the server card's icon button, 24 high as the Servers mockup draws it, decided 2026-12-17) | the app's own |
 | `label` | text, empty when none | the app's own |
 | `box` | painted outer box | bounds of an element laid out without a border of its own around the control: `canvas` prepaint bounds (`elements/canvas.rs:10`), already snapped by `LayoutEngine::layout_bounds` (`taffy.rs:630`); multiply by `Window::scale_factor` (`window.rs:3001`) |
 | `hit` | box the pointer hits | `Hitbox.bounds` (`window.rs:971`) from `Window::insert_hitbox` (`window.rs:5558`), rounded to device pixels as `Hitbox::contains_at_scale` does (`window.rs:995`) |
@@ -51,6 +51,7 @@ popover object while it is open.
 | `axis` | `vertical` or `horizontal` when `group` is set, else null | the app |
 | `checked` | tab: active; switch: on; segment: selected; menu item or list row: the selected row of a list whose keyboard stays in its field or popover (drawn in `accent`); else null | the app |
 | `primary` | true for the primary button of a dialog | the app |
+| `danger` | true for a button that ends something (End N shells), drawn in the theme's `err` colour in every state; absent otherwise | the app |
 | `label_box` | box of the label's text, or null | a measuring child, as `control`'s box is |
 | `icon` | box of the icon, or null | a measuring child |
 

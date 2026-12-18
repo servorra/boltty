@@ -498,6 +498,50 @@ impl LocalStream {
     pub fn shutdown(&self) -> io::Result<()> {
         self.0.shutdown(Shutdown::Both)
     }
+    /// Blocks until the other end hangs up or the stream fails (true), or until `wake` is woken (false). It asks
+    /// only for hangups, never for bytes, so it takes nothing from the stream's reader.
+    pub fn wait_hangup(&self, wake: &HangupWake) -> bool {
+        let hangup = libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL;
+        let mut fds = [
+            libc::pollfd { fd: self.0.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 },
+            libc::pollfd { fd: wake.0.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        loop {
+            // SAFETY: `fds` is a valid array of two pollfd entries whose fds stay open for the call.
+            let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+            if ready < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return true;
+            }
+            if fds[0].revents & hangup != 0 {
+                return true;
+            }
+            if fds[1].revents != 0 {
+                return false;
+            }
+        }
+    }
+}
+/// Wakes a thread blocked in [`LocalStream::wait_hangup`]: an eventfd, so a wake before the wait is not lost.
+pub struct HangupWake(OwnedFd);
+impl HangupWake {
+    pub fn new() -> io::Result<Self> {
+        // SAFETY: eventfd takes no pointers; a negative result is an error, anything else a new fd we own.
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `fd` was just opened and is owned by nothing else.
+        Ok(Self(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+    /// Wakes the waiter, now or at its next wait.
+    pub fn wake(&self) {
+        let one: u64 = 1;
+        // SAFETY: writes 8 bytes from a live u64 to an eventfd we own. A full counter only means it is woken already.
+        let _ = unsafe { libc::write(self.0.as_raw_fd(), (&raw const one).cast(), 8) };
+    }
 }
 impl Read for LocalStream {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
@@ -2264,6 +2308,54 @@ pub fn server_ancestor_pane(stream: &LocalStream) -> io::Result<Option<(PathBuf,
 
 /// The nearest Boltty session server above the peer of `stream`: its socket, and its pid when the server itself was
 /// found (None when only its reaper is left).
+/// What puts this process below a Boltty session server ([`server_above_self`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerAbove {
+    /// A session server, or the reaper of one that ended, is among this process's ancestors: its socket.
+    Socket(PathBuf),
+    /// This process is in the cgroup of a server that ran under a systemd unit of its own and marked it: the cgroup.
+    MarkedCgroup(String),
+}
+
+impl std::fmt::Display for ServerAbove {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ServerAbove::Socket(socket) => write!(f, "the session server at {}", socket.display()),
+            ServerAbove::MarkedCgroup(cgroup) => write!(f, "the cgroup of a session server's unit ({cgroup})"),
+        }
+    }
+}
+
+/// Whether this process runs below a Boltty session server, tested as the owner check tests a peer: the nearest
+/// session server or reaper among its ancestors (starting with its parent), else a server unit's marked cgroup it is
+/// in. None for a process started outside every session server; Err only when this process cannot read itself.
+pub fn server_above_self() -> io::Result<Option<ServerAbove>> {
+    let me = process_identity(std::process::id() as i32)?;
+    let mut pid = me.parent;
+    for _ in 0..256 {
+        let Ok(current) = process_identity(pid) else { break };
+        if let Some(lock) = server_lock_path(current.pid) {
+            let name = lock.as_os_str().as_bytes();
+            let socket = OsStr::from_bytes(&name[..name.len() - b".lock".len()]);
+            return Ok(Some(ServerAbove::Socket(PathBuf::from(socket))));
+        }
+        if let Some(socket) = reaper_socket(current.pid) {
+            return Ok(Some(ServerAbove::Socket(socket)));
+        }
+        if current.parent < 1 {
+            break;
+        }
+        pid = current.parent;
+    }
+    if !crate::faults::planted("cgroup-check-off")
+        && let Some(cgroup) = cgroup_of("self")
+        && cgroup_marked(&cgroup)
+    {
+        return Ok(Some(ServerAbove::MarkedCgroup(cgroup)));
+    }
+    Ok(None)
+}
+
 fn nearest_server(stream: &LocalStream) -> Option<(PathBuf, Option<i32>)> {
     let peer = stream.1?;
     if process_identity(peer.pid).ok() != Some(peer) {

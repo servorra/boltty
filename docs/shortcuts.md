@@ -14,6 +14,7 @@ With AI features off, Settings > Keys and the command palette leave out the agen
 | --- | --- |
 | `Ctrl+Shift+Escape` | Stop agents: revoke access and cancel waits, whatever is open |
 | `Ctrl+Shift+P` | Open the command palette, or close it |
+| `Ctrl+Shift+N` | [New window](terminal.md#windows) on the same session server, with a tab of its own. In a remote window, on the same host and server instance |
 | `Ctrl+,` | Open or close Settings. The gear at the right of the title bar does the same |
 | `Ctrl+Shift+B` | Show or hide the tools panel. The title bar button does the same |
 | `Ctrl+Shift+O` | Open a file in the editor |

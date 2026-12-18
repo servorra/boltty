@@ -752,7 +752,7 @@ def check_l12(suite: InstanceSuite, expect: Expect) -> None:
             encoding="utf-8",
         )
         # Put an ssh wrapper first on client PATH that always uses rig.ssh_config so ~/.ssh is never read.
-        with suite.env(config=BASE_WINDOW_CFG) as env:
+        with suite.env(config=BASE_WINDOW_CFG, short_runtime=True) as env:
             ssh_wrap_dir = private_dir(env.work / "ssh-bin")
             ssh_wrap = ssh_wrap_dir / "ssh"
             ssh_wrap.write_text(

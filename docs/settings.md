@@ -37,8 +37,9 @@ added, and the compose word list.
 ## Pages
 
 The section list, in order: General, Accounts & models, Appearance, Terminal, Sessions,
-Editor, Agents, AI help, History, Keys. With AI features off, Accounts & models and AI
-help are left out.
+Servers, Editor, Agents, AI help, History, Keys. With AI features off, Accounts & models and AI
+help are left out. A window on a Light server keeps both: AI help stays editable and says its changes apply to Full
+servers, and Agents is greyed (see [A window on a Light server](terminal.md#a-window-on-a-light-server)).
 
 ### General
 
@@ -316,6 +317,25 @@ Each applies from the next attach.
 | --- | --- | --- |
 | Keep shells across a server upgrade | `keep_shells_on_upgrade` | Switch. "Off: an update ends every shell, after a warning." |
 
+**Windows**
+
+Each applies when a window starts (see [Windows](terminal.md#windows)).
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Windows show | `window_tabs` | Own tabs or Every tab. "Own tabs: each window its own, as GNOME Terminal does. Every tab: every window shows all of them." With Every tab the move, merge and reopen entries are left out and closing a window keeps no closed window |
+| Reopen windows at start | `reopen_windows` | Switch. "Starting Boltty with no window open brings back the windows that were open when the last one closed." Off: only the one closed last |
+
+**Logs**
+
+What every server's logs share. Whether a server logs, and what, is its own **Logs** row on [Servers](#servers).
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Log folder | `log_folder` | Field. "Each server logs in a folder of its own under it. Empty: the state folder's boltty/logs." An absolute folder, or "Log folder takes an absolute folder, such as /srv/boltty-logs."; emptying it removes the key |
+| Log file size | `log_file_mib` | Field, 1 to 4096. "MiB. A file that reaches it moves aside as .1, .2 and so on; nothing is deleted." |
+| Keep logs for | `log_keep_days` | Field, 0 to 36500. "Days. 0 keeps every log; otherwise older session folders go when the server starts." |
+
 **After a restart**
 
 With Restore layout off, the other rows in this group cannot change.
@@ -327,6 +347,45 @@ With Restore layout off, the other rows in this group cannot change.
 | Save every | `restore_save_seconds` | Field, 5 to 600 seconds. "Seconds, 5 to 600. Also when you leave and when the server stops." |
 | Programs to start again | `restore_programs` | One field per command, with Remove, then Add a program. At most 32. Each is trimmed, at most 256 bytes, with no control characters. An emptied field removes it. With none: "None. A restored pane starts nothing. Exactly as typed, e.g. cargo watch -x check." With some: "A pane running exactly one of these gets it typed at its new prompt." Add a program says "Exactly as typed, e.g. cargo watch -x check." |
 | Start programs and agents | `restore_when` | When you first connect or As the server starts. "Typed into the new shells." |
+
+### Servers
+
+The session server instances (see [More than one server](sessions.md#more-than-one-server)): one card per server, `main`
+first and then the others by name, at most 16. Also **Servers…** in the app menu and the command palette, with no
+shortcut. Above the cards: "Restart keeps the shells running. Reset… ends them and starts afresh. Stopping a server
+ends its shells too."
+
+A card's head shows the name, the profile (Full or Light), the state in words with a dot (`Running 2.5.0 · pid 1234 ·
+up 5 h 12 min`, `Stopped`, or `Another build: 2.4.0 runs, 2.5.0 is installed`) and the pane count, then its buttons:
+
+| State | Buttons, left to right |
+| --- | --- |
+| Running | **Open window** (main button), Stop, Restart, and the menu |
+| Another build runs | **Update** (main button), Open window, Stop, Restart, and the menu |
+| Stopped | **Start** (main button), Open window (it starts the server), and the menu |
+
+The menu holds **Reset…** and **Remove…**. Reset… is greyed while the server is stopped ("Nothing to reset: it is
+stopped."). Remove… is greyed for `main` ("main cannot be removed.") and while the server has panes ("Stop it first:
+boltty-cli --instance NAME server stop"). Restart asks nothing and keeps the shells; the card then says
+`Session server restarted (version V). N shells kept running.` Stop, Reset… and Remove… ask first and start on
+**Keep it**; Remove deletes the server's entry, its saved layout and its saved conversations, and keeps its logs.
+
+The chevron opens the card's rows:
+
+| Row | Key | Control |
+| --- | --- | --- |
+| Profile | `profile` (`main`), or the instance's `profile` | Full or Light. Full to Light on a server where agents run in Blocks view asks first ("Make NAME a Light server?", starting on **Keep Full**); the switch applies to a running server at once |
+| Start with login | none: the server's systemd user unit | Switch. Shows what `systemctl --user is-enabled` says about `boltty-server.service` (`main`) or `boltty-server@NAME.service`, and enables or disables it |
+| Logs | `log` (`main`), or the instance's `log` | Off, Commands, or Commands and output. Default: Off on a Full server, Commands and output on a Light one |
+| Terminals at most | `max_terminals` (`main`), or the instance's | Field, 8 to 256. Out of range the row says "Terminals at most takes a number from 8 to 256." |
+| Driven from | the instance's `driven_from` | One switch per other server: "OTHER may drive NAME" |
+| Windows | none | While the server runs: Reopen closed window… for the window's own server |
+
+**Add a server…** under the cards asks a name and a profile, Light selected first. The field says what is wrong while
+you type ("An instance name has 1 to 32 lower-case letters, digits and '-', and starts with a letter." or "There is
+already a server named NAME."), and Add server stays off until the name is good. The new server is stopped until you
+press Start or Open window. At 16 servers it is greyed: "At most 16 instances." **Reset page to defaults** puts each
+server's Logs and Terminals at most back and leaves the list, the profiles, Start with login and Driven from alone.
 
 ### Editor
 

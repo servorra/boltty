@@ -235,7 +235,7 @@ fn segments_of(text: &str) -> Vec<Segment> {
 impl MainWindow {
     /// Whether the panel may show: not in Post-AI mode (the planted fault `postai-shows-help` shows it there).
     pub(super) fn help_offered(&self) -> bool {
-        !self.post_ai || self.kit.record().faults().postai_shows_help()
+        self.ai_controls_drawn() || self.kit.record().faults().postai_shows_help()
     }
 
     /// The panel's width while it is open, for the panes' room; 0 while closed.
@@ -258,7 +258,7 @@ impl MainWindow {
     /// gives the keyboard back to the pane. While the panel is in its own window, that window comes to the front with
     /// the keyboard in its composer (the planted `helpwin-hotkey-docks` docks the panel instead).
     pub(super) fn toggle_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.help_offered() || self.remote.is_some() {
+        if !self.help_offered() || self.remote.is_some() || self.light_reason().is_some() {
             return;
         }
         if self.help.window.is_some() {
@@ -356,7 +356,9 @@ impl MainWindow {
             .icon(Icon::Message)
             .checked(self.help.open)
             .on_click(move |window, cx| this.update(cx, |this, cx| this.toggle_help(window, cx)));
-        if let Some(reason) = self.remote_refuses_action(boltty_state::keys::Action::ToggleHelp) {
+        if let Some(reason) = self.light_reason() {
+            button = button.enabled(false).tooltip(reason);
+        } else if let Some(reason) = self.remote_refuses_action(boltty_state::keys::Action::ToggleHelp) {
             button = button.enabled(false).tooltip(reason);
         }
         Some(self.kit.build(SCREEN, button, window, cx))

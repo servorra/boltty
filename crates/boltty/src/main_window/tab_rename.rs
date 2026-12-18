@@ -62,6 +62,10 @@ enum Item {
     CopyAttach,
     /// Detaches every other client showing the session.
     DetachOthers,
+    /// Moves the tab into a new window of its own (windows.rs).
+    MoveToNewWindow,
+    /// Opens the list of the other open windows to move the tab into.
+    MoveToWindow,
 }
 
 impl Item {
@@ -71,6 +75,8 @@ impl Item {
             Self::Automatic => "Use automatic name",
             Self::CopyAttach => "Copy attach command",
             Self::DetachOthers => "Detach other clients",
+            Self::MoveToNewWindow => "Move tab to new window",
+            Self::MoveToWindow => "Move tab to window",
         }
     }
 }
@@ -80,6 +86,8 @@ struct Menu {
     tab: TabRef,
     rows: Vec<Item>,
     selected: usize,
+    /// Where it opened, where Move tab to window's list opens too.
+    at: Point<Pixels>,
 }
 
 /// What the window keeps of renaming between frames.
@@ -444,9 +452,15 @@ impl MainWindow {
         if self.live.session_menu_entries {
             rows.extend([Item::CopyAttach, Item::DetachOthers]);
         }
-        self.popover
-            .open(MENU_SCREEN, Opener::point(at, self.workspace.groups[tab].focus.clone()), Placement::Beside, window, cx);
-        self.rename.menu = Some(Menu { tab: held, rows, selected: 0 });
+        if self.windows.entries() != super::windows::Entries::Hidden {
+            self.windows.refresh(&self.client);
+            rows.extend([Item::MoveToNewWindow, Item::MoveToWindow]);
+        }
+        // The keyboard goes to the pane first, so Escape gives it back there.
+        let pane = self.workspace.groups[tab].focus.clone();
+        let pane = self.focus_menu_pane(tab, &pane, window, cx);
+        self.popover.open(MENU_SCREEN, Opener::point(at, pane), Placement::Beside, window, cx);
+        self.rename.menu = Some(Menu { tab: held, rows, selected: 0, at });
         cx.notify();
     }
 
@@ -477,6 +491,8 @@ impl MainWindow {
                     Item::Automatic => Icon::Reset,
                     Item::CopyAttach => Icon::Copy,
                     Item::DetachOthers => Icon::Hidden,
+                    Item::MoveToNewWindow => Icon::Plus,
+                    Item::MoveToWindow => Icon::ChevronRight,
                 })
                 .group(MENU_ROWS)
                 .checked(selected == Some(index))
@@ -491,6 +507,16 @@ impl MainWindow {
             // With `detached_window = "never"` nobody is detached: the row stays, greyed out, and says why.
             if item == Item::DetachOthers && !self.live.detach_others {
                 control = control.enabled(false).tooltip(super::sessions::NEVER_DETACH);
+            }
+            if matches!(item, Item::MoveToNewWindow | Item::MoveToWindow) {
+                if let super::windows::Entries::Greyed(why) = self.windows.entries() {
+                    control = control.enabled(false).tooltip(why);
+                } else if item == Item::MoveToWindow && self.windows.others().is_empty() {
+                    control = control.enabled(false).tooltip("No other window is open.");
+                }
+            }
+            if item == Item::MoveToWindow {
+                control = control.record_field("submenu", serde_json::json!(true));
             }
             rows = rows.child(self.kit.build(MENU_SCREEN, control, window, cx));
         }
@@ -532,6 +558,10 @@ impl MainWindow {
 
     /// Up and Down move the menu's selection, Enter runs the selected row.
     fn tab_menu_key(&mut self, chord: Chord, window: &mut Window, cx: &mut Context<Self>) {
+        // A row with the keyboard takes its own Enter and Space.
+        if !self.popover.holds_keyboard(window) {
+            return;
+        }
         let Some(menu) = self.rename.menu.as_mut() else {
             return;
         };
@@ -587,6 +617,8 @@ impl MainWindow {
             Some(Item::CopyAttach) => self.copy_attach_command(tab, cx),
             Some(Item::DetachOthers) if self.live.detach_others => self.detach_other_clients(tab, cx),
             Some(Item::DetachOthers) => {}
+            Some(Item::MoveToNewWindow) => self.move_tab_to_window(tab, None, window, cx),
+            Some(Item::MoveToWindow) => self.open_move_to_window(tab, menu.at, window, cx),
             None => {}
         }
     }
@@ -600,7 +632,8 @@ impl MainWindow {
         } else {
             self.tab_title(tab)
         };
-        let title = format!("{title} - Boltty");
+        // A window on an instance but main is titled by its instance (instance.rs).
+        let title = self.instance_title().unwrap_or_else(|| format!("{title} - Boltty"));
         if title != self.rename.window_title {
             window.set_window_title(&title);
             self.rename.window_title = title;

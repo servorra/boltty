@@ -156,12 +156,26 @@ fn fold_name(key: &Option<PathBuf>) -> String {
         .unwrap_or_default()
 }
 
-/// The kept open and folded projects; none when there is no file or it does not read.
-fn read_folds() -> BTreeMap<String, bool> {
+/// The folds file as it reads: an object, or an empty one when there is no file or it does not read.
+fn read_folds_file() -> serde_json::Map<String, serde_json::Value> {
     folds_file()
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
+}
+
+/// The kept open and folded projects of window group `window`: the file keeps each window's under its id
+/// (`{"w3": {"/src/alpha": true}}`), beside the projects a window of 2.4, or a window with no group, kept at
+/// the top (`{"/src/alpha": true}`), which every window starts from. None when there is no file or it does not
+/// read.
+fn read_folds(window: Option<&str>) -> BTreeMap<String, bool> {
+    let file = read_folds_file();
+    let mut folds: BTreeMap<String, bool> =
+        file.iter().filter_map(|(key, value)| value.as_bool().map(|open| (key.clone(), open))).collect();
+    if let Some(own) = window.and_then(|id| file.get(id)).and_then(serde_json::Value::as_object) {
+        folds.extend(own.iter().filter_map(|(key, value)| value.as_bool().map(|open| (key.clone(), open))));
+    }
+    folds
 }
 
 /// One project's group in the side column, in the order drawn: projects in the order of their first tab, Other last.
@@ -202,7 +216,7 @@ impl SideTabs {
             switch_filter: String::new(),
             open: BTreeSet::new(),
             known: BTreeSet::new(),
-            folds_at_start: read_folds().into_keys().collect(),
+            folds_at_start: read_folds(None).into_keys().collect(),
             kept: None,
             ctrl_held: false,
             asked: HashMap::new(),
@@ -1080,7 +1094,13 @@ impl MainWindow {
                 .ok()
                 .filter(|number| (1..=9).contains(number))
         {
-            if let Some(tab) = self.numbered_tab(number, cx) {
+            // The planted fault `numbers-global` counts the server's whole list, every window's tabs, as 2.4 did.
+            let number = if self.kit.record().faults().is("numbers-global") {
+                number.checked_sub(self.tabs_before_this_window())
+            } else {
+                Some(number)
+            };
+            if let Some(tab) = number.and_then(|number| self.numbered_tab(number, cx)) {
                 self.act(window, cx, move |this, _, _| this.select_tab(tab));
             }
             return true;
@@ -1369,6 +1389,24 @@ impl MainWindow {
         }]
     }
 
+    /// How many tabs of other windows come before this window's first in the server's whole list (for the planted
+    /// fault `numbers-global`).
+    fn tabs_before_this_window(&self) -> usize {
+        let Some(first) = self.workspace.groups.first().map(|group| group.layout.leaves()) else {
+            return 0;
+        };
+        let reply = crate::request_log::exchange(&self.client, 3, "session_list", &serde_json::json!({}))
+            .unwrap_or_default();
+        reply["sessions"]
+            .as_array()
+            .and_then(|sessions| {
+                sessions
+                    .iter()
+                    .position(|session| session["tab_id"].as_str().is_some_and(|id| first.iter().any(|leaf| leaf == id)))
+            })
+            .unwrap_or(0)
+    }
+
     /// The tabs in the list's order from the top, folded ones included, as Ctrl+1..9 count them: by project with
     /// grouping on, in tab order with it off. The planted `numbers-skip-folded` counts the drawn tabs only.
     fn list_order(&self, sections: &[Section], plan: &[Shown]) -> Vec<usize> {
@@ -1484,20 +1522,51 @@ impl MainWindow {
 
     /// Writes the open and folded projects to the folds file. A failure leaves the file as it was: the folds then
     /// last until the window closes.
+    /// A window with a group keeps its own under its id, so folding in one window folds nothing in another, and the
+    /// ids of windows that have ended are dropped as it writes; a window without one keeps them at the top, as 2.4
+    /// did. The planted fault `folds-shared-across-windows` keeps every window's at the top.
     fn keep_folds(&self) {
         let Some(path) = folds_file() else {
             return;
         };
-        let mut folds = read_folds();
+        let mut file = read_folds_file();
+        let own = self.folds_window();
+        let mut folds = serde_json::Map::new();
+        if let Some(id) = own
+            && let Some(kept) = file.get(id).and_then(serde_json::Value::as_object)
+        {
+            folds.clone_from(kept);
+        } else if own.is_none() {
+            folds = file.iter().filter(|(_, value)| value.is_boolean()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        }
         for key in &self.side.known {
-            folds.insert(fold_name(key), self.side.open.contains(key));
+            folds.insert(fold_name(key), serde_json::Value::Bool(self.side.open.contains(key)));
+        }
+        match own {
+            Some(id) => {
+                // Only windows the server still lists keep their folds.
+                if !self.windows.groups.is_empty() {
+                    let live: Vec<&str> = self.windows.groups.iter().map(|group| group.id.as_str()).collect();
+                    file.retain(|key, value| value.is_boolean() || key == id || live.contains(&key.as_str()));
+                }
+                file.insert(id.to_owned(), serde_json::Value::Object(folds));
+            }
+            None => file.extend(folds),
         }
         if let Some(folder) = path.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        if let Ok(text) = serde_json::to_string(&folds) {
+        if let Ok(text) = serde_json::to_string(&file) {
             let _ = std::fs::write(path, text);
         }
+    }
+
+    /// The window group whose folds this window keeps: its own, or none (the file's top) while it has none.
+    fn folds_window(&self) -> Option<&str> {
+        if self.kit.record().faults().is("folds-shared-across-windows") {
+            return None;
+        }
+        self.windows.own.as_deref()
     }
 
     /// Projects the list meets for the first time take their kept state; one without any opens when it holds the
@@ -1517,7 +1586,7 @@ impl MainWindow {
             self.side.kept = Some(if faults.folds_forgotten_on_restart() {
                 BTreeMap::new()
             } else {
-                read_folds()
+                read_folds(self.folds_window())
             });
         }
         let active = self.tab_project(self.workspace.active);

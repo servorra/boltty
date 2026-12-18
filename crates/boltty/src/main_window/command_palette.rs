@@ -57,13 +57,16 @@ fn icon_of(command: &Command) -> Icon {
         Command::ToggleToolsPanel | Command::ToggleSideTabs => Icon::Sidebar,
         Command::OpenSettings => Icon::Settings,
         Command::OpenAccounts => Icon::Shield,
+        Command::OpenServers => Icon::Terminal,
         Command::CompactConversation | Command::OpenHelpWindow => Icon::Message,
         Command::About => Icon::Agent,
         Command::ResumeAgents => Icon::Shield,
-        Command::RestartServer | Command::UpdateServer => Icon::Reset,
+        Command::RestartServer | Command::ResetServer | Command::UpdateServer => Icon::Reset,
         Command::MoveProject(_) => Icon::Folder,
         Command::StopServer | Command::StopRemoteServer | Command::Disconnect => Icon::Close,
         Command::ConnectHost => Icon::Plus,
+        Command::MoveTabToNewWindow | Command::MoveTabToWindow(_) | Command::MergeWindows => Icon::Sidebar,
+        Command::ReopenClosedWindow => Icon::Reset,
         Command::SearchHistory => Icon::Search,
         Command::NewWorktree(_) | Command::Worktrees => Icon::Folder,
         Command::GoToTab(_) | Command::Run(_) | Command::ToggleClassic => Icon::Terminal,
@@ -177,6 +180,8 @@ impl MainWindow {
             pane,
             ..PaletteState::default()
         };
+        // The other windows the move rows name are the server's now.
+        self.windows.refresh(&self.client);
         self.popover.open(
             SCREEN,
             opener,
@@ -201,10 +206,18 @@ impl MainWindow {
                 .as_ref()
                 .map(|_| PANE_NAME.to_owned()),
             side_tabs: self.vertical(),
-            post_ai: self.post_ai,
+            // A Light server's window lists the agent rows, greyed (instance.rs).
+            post_ai: !self.ai_controls_drawn(),
             editor_shown: self.editor_shown(),
             editor_hidden: self.editor_hidden(),
             remote: self.remote_host().map(str::to_owned),
+            windows: (self.windows.entries() == super::windows::Entries::Shown).then(|| {
+                self.windows
+                    .others()
+                    .into_iter()
+                    .map(|group| (group.id.clone(), group.title.clone()))
+                    .collect()
+            }),
         };
         let query = self.palette_state.query.text();
         let mut found = entries(&context, query);
@@ -316,6 +329,7 @@ impl MainWindow {
             Command::ToggleSideTabs => self.toggle_side_tabs(cx),
             Command::OpenSettings => self.open_settings_from_palette(window, cx),
             Command::OpenAccounts => self.open_accounts(window, cx),
+            Command::OpenServers => self.open_servers(window, cx),
             Command::CompactConversation => self.compact_focused(window, cx),
             Command::OpenHelpWindow => self.open_help_window(window, cx),
             Command::About => self.open_about(window, cx),
@@ -328,7 +342,8 @@ impl MainWindow {
                     cx.notify();
                 }
             },
-            Command::RestartServer => self.ask_server(true, window, cx),
+            Command::RestartServer => self.restart_server(window, cx),
+            Command::ResetServer => self.ask_server(true, window, cx),
             Command::MoveProject(up) => self.move_shown_project(up, window, cx),
             Command::StopServer => self.ask_server(false, window, cx),
             Command::UpdateServer => self.update_server(window, cx),
@@ -337,6 +352,10 @@ impl MainWindow {
             Command::ConnectHost => self.open_host_picker(window, cx),
             Command::Disconnect => self.disconnect(cx),
             Command::StopRemoteServer => self.ask_stop_remote(window, cx),
+            Command::MoveTabToNewWindow => self.move_shown_tab(None, window, cx),
+            Command::MoveTabToWindow(id) => self.move_shown_tab(Some(&id), window, cx),
+            Command::MergeWindows => self.merge_windows_here(window, cx),
+            Command::ReopenClosedWindow => self.open_closed_windows(window, cx),
             Command::SearchHistory => {
                 if let Some(pane) = pane {
                     let query = self
@@ -381,11 +400,18 @@ impl MainWindow {
 
     /// Why a palette command does nothing here: what a remote window does not offer yet, or an agent feature in a
     /// Classic `pane`.
-    fn palette_refusal(&self, command: &Command, pane: Option<&str>) -> Option<&'static str> {
-        self.remote_refusal(command).or_else(|| match command {
-            Command::Action(action) => self.classic_refuses(*action, pane),
-            _ => None,
-        })
+    /// On a Light server the agent and AI commands are listed greyed with the Light reason, which wins over a remote
+    /// window's.
+    fn palette_refusal(&self, command: &Command, pane: Option<&str>) -> Option<String> {
+        if let Some(reason) = self.light_refusal(command) {
+            return Some(reason);
+        }
+        self.remote_refusal(command)
+            .or_else(|| match command {
+                Command::Action(action) => self.classic_refuses(*action, pane),
+                _ => None,
+            })
+            .map(str::to_owned)
     }
 
     /// How many rows the palette shows: up to `PALETTE_VISIBLE_ROWS`, fewer when the window has less room below the

@@ -178,6 +178,8 @@ pub struct Control {
     icon: Option<Icon>,
     enabled: bool,
     primary: bool,
+    /// A button whose action ends something: filled with the theme's error colour (`--err`).
+    danger: bool,
     /// A tab's active state, a switch's value, a segment's selection.
     checked: Option<bool>,
     group: Option<Group>,
@@ -290,6 +292,7 @@ impl Control {
             icon: None,
             enabled: true,
             primary: false,
+            danger: false,
             checked: if kind == Kind::Switch {
                 Some(false)
             } else {
@@ -459,6 +462,14 @@ impl Control {
     #[must_use]
     pub fn primary(mut self) -> Self {
         self.primary = true;
+        self
+    }
+
+    /// A button that ends something (End N shells): the theme's error colour as its fill, its text in the primary
+    /// button's ink.
+    #[must_use]
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
         self
     }
 
@@ -692,6 +703,20 @@ impl Kit {
         Some((stop.screen, stop.id, stop.bounds.get()?))
     }
 
+    /// Whether `focus` is one of the window's controls (as last drawn), not a pane or a field of its own.
+    pub fn is_control(&self, focus: &FocusHandle) -> bool {
+        self.stops.borrow().iter().any(|stop| stop.focus == *focus)
+    }
+
+    /// The focus of control `id` as last drawn where `drawn` says (its box): the one of that id in that place when ids
+    /// repeat across screens, else the first of that id.
+    pub fn control_focus(&self, id: u32, drawn: impl Fn(Bounds<Pixels>) -> bool) -> Option<FocusHandle> {
+        let stops = self.stops.borrow();
+        let mut same_id = stops.iter().filter(|stop| stop.id == id);
+        let first = same_id.clone().next().map(|stop| stop.focus.clone());
+        same_id.find(|stop| stop.bounds.get().is_some_and(&drawn)).map(|stop| stop.focus.clone()).or(first)
+    }
+
     /// Whether the keyboard is on one of a group's controls built so far in this frame. Unlike `focused_control`, it
     /// answers during the frame that builds them, before any is drawn.
     pub fn group_has_focus(&self, screen: &'static str, group: Group, window: &Window) -> bool {
@@ -791,6 +816,30 @@ impl Kit {
         self.focus_in_group(screen, group, 0, window, cx);
     }
 
+    /// The planted fault `disabled-label-full-ink`: a disabled button, segment or chip drawn as usual (the whole of it at
+    /// the disabled opacity), with its label drawn again on top at full ink, centred as theirs is.
+    fn label_at_full_ink(&self, control: &Control, body: AnyElement) -> AnyElement {
+        let kind = control.kind;
+        let ink = label_ink(control, &self.colors);
+        let label = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .font_family(interface_font())
+                    .text_size(px(kind.text_size()))
+                    .text_color(paint(ink, 1.0))
+                    .child(control.label.clone()),
+            );
+        div().relative().flex_none().child(body).child(label).into_any_element()
+    }
+
     /// The control, drawn in its state and wired to the pointer and the keyboard.
     pub fn build(
         &self,
@@ -850,6 +899,10 @@ impl Kit {
         let cursor = self.cursor_of(&control);
         let mut control = control;
         let mut extra = std::mem::take(&mut control.extra);
+        // A button that ends something says so in the record, which then expects its err fill in every state.
+        if control.danger {
+            extra.insert("danger".into(), serde_json::json!(true));
+        }
         if control.card.is_some() {
             let (shown, lines) = theme_card::fit_name(window, &control.label, &self.record);
             extra.insert("name_shown".into(), serde_json::json!(shown.to_string()));
@@ -953,6 +1006,13 @@ impl Kit {
         } else if self.record.faults().disabled_full_opacity() {
             // The planted fault: a disabled control drawn at full opacity, as an enabled one at rest.
             body.into_any_element()
+        } else if self.record.faults().is("disabled-label-full-ink")
+            && matches!(
+                control.kind,
+                Kind::Segment | Kind::Button | Kind::ButtonSmall | Kind::ButtonBar | Kind::ButtonLarge | Kind::Chip
+            )
+        {
+            self.label_at_full_ink(&control, body.opacity(t::DISABLED_OPACITY).into_any_element())
         } else {
             body.opacity(t::DISABLED_OPACITY).into_any_element()
         };
@@ -1319,7 +1379,7 @@ impl Kit {
             (_, Some(width)) => body.w(px(width)),
             (Kind::Switch, None) => body.w(px(t::SWITCH_CONTROL_WIDTH)),
             (Kind::Slider, None) => body.w(px(t::SETTINGS_SLIDER_WIDTH)),
-            (Kind::IconButton | Kind::IconButtonInline, None) => body.w(px(height)),
+            (Kind::IconButton | Kind::IconButtonInline | Kind::CardButton, None) => body.w(px(height)),
             (
                 Kind::MenuItem
                 | Kind::ListRow
@@ -1348,13 +1408,15 @@ impl Kit {
         } else if let Some((share, _)) = &control.knob {
             // A switch's track blends from off's colour to on's as its knob slides.
             Some(motion::blend(colors.accent, colors.primary, *share))
+        } else if control.danger && kind == Kind::Button && state != State::Disabled {
+            Some(colors.err)
         } else {
             fill(kind, state, control.primary, control.checked, colors)
         };
         if let Some(fill) = own_fill {
             // A switch's track is not a hover fill: it keeps one look in every state.
             let strength =
-                if state == State::Hover && !control.primary && !pill && kind != Kind::Switch {
+                if state == State::Hover && !control.primary && !control.danger && !pill && kind != Kind::Switch {
                     hover
                 } else {
                     1.0
@@ -1472,7 +1534,8 @@ impl Kit {
     /// The pointer's shape over a control: its kind's while it is enabled, not-allowed while it is disabled.
     fn cursor_of(&self, control: &Control) -> CursorStyle {
         let faults = self.record.faults();
-        if !control.enabled && !faults.disabled_keeps_cursor() {
+        // The planted fault `light-cursor-pointer` shows the pointing hand over a disabled control.
+        if !control.enabled && !faults.disabled_keeps_cursor() && !faults.is("light-cursor-pointer") {
             return CursorStyle::OperationNotAllowed;
         }
         match control.kind.cursor() {
@@ -1731,17 +1794,7 @@ impl Kit {
         if kind == Kind::Slider {
             return slider_knob(control.slider, scale, colors);
         }
-        let ink = if control.primary {
-            colors.primary_foreground
-        } else if kind == Kind::Field {
-            // A field without content shows its name as a placeholder.
-            colors.muted_foreground
-        } else if kind == Kind::Segment && control.checked != Some(true) {
-            // Only the selected segment's text is at full strength.
-            colors.muted_foreground
-        } else {
-            colors.foreground
-        };
+        let ink = label_ink(control, colors);
         let row_like = kind.is_row() || matches!(kind, Kind::Field | Kind::TextArea);
         let mut inner = div()
             .flex()
@@ -2093,6 +2146,23 @@ fn slider_knob(value: Option<[f64; 3]>, scale: f32, colors: &Colors) -> AnyEleme
                 .bg(paint(colors.foreground, 1.0)),
         )
         .into_any_element()
+}
+
+/// A control's label colour: the primary button's ink, a muted one for a field's placeholder and an unselected segment,
+/// else the foreground.
+fn label_ink(control: &Control, colors: &Colors) -> Color {
+    let kind = control.kind;
+    if control.primary || (control.danger && kind == Kind::Button) {
+        colors.primary_foreground
+    } else if kind == Kind::Field {
+        // A field without content shows its name as a placeholder.
+        colors.muted_foreground
+    } else if kind == Kind::Segment && control.checked != Some(true) {
+        // Only the selected segment's text is at full strength.
+        colors.muted_foreground
+    } else {
+        colors.foreground
+    }
 }
 
 #[cfg(test)]

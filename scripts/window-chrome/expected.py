@@ -29,6 +29,7 @@ NO_TEXT_KINDS = (
     "slider",
     "icon-button",
     "icon-button-inline",
+    "card-button",
 )  # no label of their own (rulebook:227)
 
 

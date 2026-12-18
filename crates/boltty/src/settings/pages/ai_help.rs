@@ -19,8 +19,19 @@ use crate::settings::{
 /// What a model choice row shows when it follows the default model.
 pub const SAME_AS_DEFAULT: &str = "Same as default";
 
-/// The AI help page's rows, in the mockup's order.
+/// The AI help page's rows, in the mockup's order. On a Light window's server AI help is off: the page says so first, and its rows stay to edit, for Full servers.
 pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
+    let rows = page_rows(context);
+    match context.light {
+        Some(name) => std::iter::once(super::servers::light_note(name, "Changes here apply to Full servers."))
+            .chain(rows)
+            .collect(),
+        None => rows,
+    }
+}
+
+/// The AI help page's own rows.
+fn page_rows(context: &PageContext<'_>) -> Vec<Row> {
     let ai = &context.config.ai;
     let mut rows = vec![
         model_choice(

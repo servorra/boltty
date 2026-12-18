@@ -7,8 +7,8 @@ A flag that needs a value, with nothing after it, is an error. Paths below follo
 ## boltty
 
 ```text
-boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec CMD]
-boltty --connect HOST [--session NAME] [--config FILE] [--size WxH]
+boltty [--config FILE] [--socket PATH | --instance NAME] [--post-ai] [--size WxH] [--exec CMD]
+boltty --connect HOST [--instance NAME] [--session NAME] [--config FILE] [--size WxH]
 boltty --version
 boltty -V
 boltty --help
@@ -21,6 +21,7 @@ With no command, it opens a window. If no session server is running, the window 
 | --- | --- |
 | `--config` | Read this config file instead of the usual one |
 | `--socket` | Use this session socket instead of the default |
+| `--instance` | Open a window for [server instance](sessions.md#more-than-one-server) NAME, started when it does not run; with `--connect`, for that instance on the host. Not with `--socket`. A name the config does not list is refused, as in `boltty-cli`. See [a window for a server instance](terminal.md#a-window-for-a-server-instance) |
 | `--size` | Window size in logical pixels, `WIDTHxHEIGHT`. Each side is a whole number from 200 to 16384. The default is 1240 by 760. Example: `--size` `1240x760` |
 | `--exec` | Run `bash -c` on the text that follows, in the pane, instead of your shell. The pane stays open after the command ends. The working directory is the server's home |
 | `--post-ai` | Turn AI features off for this run. It is not written to the config file. Agents are refused |
@@ -31,9 +32,9 @@ With no command, it opens a window. If no session server is running, the window 
 
 The build version is `git describe` of this tree, without a leading `v`, or the name in `BUILD-VERSION` when there is no git history, or the Cargo version when neither is there.
 
-There is no command on `boltty` itself. An unknown argument prints `boltty: unknown argument: ...` and `Commands are in boltty-cli (boltty-cli --help).` and exits 2. A flag that needs a value and has none exits 2. `--size` that is not `WIDTHxHEIGHT`, or a side outside 200 to 16384, exits 2. A window that cannot open prints `boltty: ...` and exits 1. A window that opens and later closes exits 0.
+There is no command on `boltty` itself. An unknown argument prints `boltty: unknown argument: ...` and `Commands are in boltty-cli (boltty-cli --help).` and exits 2. A flag that needs a value and has none exits 2. `--size` that is not `WIDTHxHEIGHT`, or a side outside 200 to 16384, exits 2. A window that cannot open prints `boltty: ...` and exits 1. A window that opens and later closes exits 0. A window started inside a Boltty pane does not open: it prints `boltty: cannot open a window inside a Boltty pane (session server at SOCKET). Open Boltty from your desktop's app menu, or from a terminal outside Boltty.` and exits 1 (see [a window inside a pane](terminal.md#a-window-inside-a-pane)).
 
-If the running server is not the `boltty-server` installed beside the window, the window says `Session server is another vVERSION build. Restart it to update (boltty-cli server restart or the palette); that closes its shells.` When the hello has no version it says `an older build` in that sentence.
+If the running server is not the `boltty-server` installed beside the window, the window says `Session server is another vVERSION build. Restart it to update (boltty-cli server restart or the palette); its shells keep running.` A server older than 2.1 cannot hand its shells over, so for it the window says `Reset it to update (boltty-cli server reset or the palette); that ends its shells.` instead, and so does a hello with no version, which says `an older build`.
 
 ## boltty-cli
 

@@ -18,6 +18,8 @@ pub enum Kind {
     IconButton,
     /// A small icon button inside another control (a tab's close).
     IconButtonInline,
+    /// An icon button among a card's small buttons (a server card's More), as high as they are.
+    CardButton,
     Chip,
     Tab,
     Switch,
@@ -61,6 +63,7 @@ impl Kind {
             Kind::Button => "button",
             Kind::ButtonLarge => "button-large",
             Kind::IconButton => "icon-button",
+            Kind::CardButton => "card-button",
             Kind::IconButtonInline => "icon-button-inline",
             Kind::Chip => "chip",
             Kind::Tab => "tab",
@@ -94,6 +97,7 @@ impl Kind {
             Kind::Button => t::BUTTON_HEIGHT_DEFAULT,
             Kind::ButtonLarge => t::BUTTON_HEIGHT_LARGE,
             Kind::IconButton => t::ICON_BUTTON_HEIGHT_BAR,
+            Kind::CardButton => t::BUTTON_HEIGHT_SMALL,
             Kind::IconButtonInline => t::ICON_BUTTON_INLINE_SIZE,
             Kind::Chip => t::CHIP_HEIGHT,
             Kind::Tab => t::TAB_HEIGHT,
@@ -122,7 +126,7 @@ impl Kind {
             Kind::Field | Kind::TextArea => t::RADIUS_FIELD,
             Kind::ListRow | Kind::PaletteRow | Kind::AgentRow => t::RADIUS_ROW,
             Kind::ThemeCard => t::RADIUS_MEDIUM,
-            Kind::Chip | Kind::MenuItem | Kind::IconButtonInline | Kind::EditorBarItem => {
+            Kind::Chip | Kind::MenuItem | Kind::IconButtonInline | Kind::EditorBarItem | Kind::CardButton => {
                 t::RADIUS_SMALL
             }
             Kind::Segment => t::RADIUS_SEGMENT,
@@ -184,7 +188,7 @@ impl Kind {
     }
 
     pub fn is_icon_only(self) -> bool {
-        matches!(self, Kind::IconButton | Kind::IconButtonInline)
+        matches!(self, Kind::IconButton | Kind::IconButtonInline | Kind::CardButton)
     }
 
     fn look(self) -> Look {
@@ -406,6 +410,7 @@ mod tests {
             (Kind::ButtonLarge, "button-large", 36.0, 8.0),
             (Kind::IconButton, "icon-button", 28.0, 8.0),
             (Kind::IconButtonInline, "icon-button-inline", 24.0, 6.0),
+            (Kind::CardButton, "card-button", 24.0, 6.0),
             (Kind::Chip, "chip", 28.0, 6.0),
             (Kind::Tab, "tab", 28.0, 8.0),
             (Kind::Switch, "switch", 24.0, 12.0),
@@ -553,6 +558,7 @@ mod tests {
             Kind::ButtonLarge,
             Kind::IconButton,
             Kind::IconButtonInline,
+            Kind::CardButton,
             Kind::Chip,
             Kind::Tab,
             Kind::Switch,

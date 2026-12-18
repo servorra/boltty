@@ -159,6 +159,12 @@ FAULTS = {
     "rename-ends-on-drag-out": "release",
     # A window fault (real window, --screens settings-appearance): theme cards wider than a sixth of the content.
     "theme-cards-wide": "card-size",
+    # The windows screens' window faults (real window, --screens closed-windows or end-shells).
+    "closed-dialog-hit-mismatch": "hit-box",
+    "end-shells-wrong-focus": "tab-order",
+    # A window fault (real window): a disabled control's label drawn at full strength, in the dark and the light
+    # theme (--screens settings-sessions has disabled segments).
+    "disabled-label-full-ink": "disabled",
 }
 # The cursor theme's images (cursor_shape.Shapes), loaded in main for a real window.
 SHAPES = None
@@ -192,7 +198,7 @@ import chrome_pixels
 import cursor_shape
 import expected as expected_values
 import expected_floating
-from chrome_harness import Fail, RealWindow, until
+from chrome_harness import Conn, Fail, RealWindow, until
 from chrome_pixels import blend, grey, interior_mode
 from chrome_pixels import corner_area_radius as corner_radius
 from simulated_window import SimWindow
@@ -207,7 +213,8 @@ CONFIG = dict(
     history=False,
     animations=False,
     cursor_blink="off",
-    theme="dark",
+    # The window's mode follows --theme, so a light run draws the light theme its expected values are for.
+    theme="light" if THEME.endswith("-light") else "dark",
     # The agent picker's tools: two found on PATH and one that is not installed. Fake Tool, which the controls gate
     # fires, ends the shell of the pane it starts in, so the pane closes again and the window keeps one wide pane.
     agents=[
@@ -228,6 +235,8 @@ GHOST = {
     "icon-button-inline",
     "button-bar",
     "segment",
+    # The server card's icon button (mockups/instances-windows.html .iconbtn.sm): an icon-button 24 high.
+    "card-button",
 }
 OUTLINED = {"button-small", "button", "button-large", "chip"}
 ROWS = {"menu-item", "list-row", "palette-row"}
@@ -244,7 +253,7 @@ THEME_CARD_HEIGHTS = (69, 84)
 THEME_CARD_RADIUS = 8
 KINDS = {}
 INLINE_FILL_ALPHA = {}  # state -> share of the foreground over the container, for the tab close button
-BACKGROUND = CARD = ACCENT = PRESSED = RING = FOREGROUND = PRIMARY = PRIMARY_PRESSED = 0
+BACKGROUND = CARD = ACCENT = PRESSED = RING = FOREGROUND = PRIMARY = PRIMARY_PRESSED = ERR = 0
 BORDER_OVER = BORDER_ALPHA = 0
 RING_ALPHA = DISABLED_ALPHA = TAB_ACTIVE_FILL = TAB_RING_ALPHA = INPUT_OVER = (
     INPUT_ALPHA
@@ -303,6 +312,7 @@ def use_expected(scale, theme):
         FOREGROUND, \
         PRIMARY, \
         PRIMARY_PRESSED, \
+        ERR, \
         RING_ALPHA, \
         DISABLED_ALPHA
     global \
@@ -344,6 +354,7 @@ def use_expected(scale, theme):
     FOREGROUND, PRIMARY, PRIMARY_PRESSED = (
         grey_of(EXPECTED, r) for r in ("foreground", "primary", "primary_pressed")
     )
+    ERR = grey_of(EXPECTED, "err")
     INLINE_FILL_ALPHA = {
         state: EXPECTED["controls"]["icon-button-inline"]["fill_alpha"][state]
         for state in ("hover", "pressed")
@@ -676,6 +687,7 @@ SETTINGS_PAGES = (
     "Keys",
     "AI help",
     "Accounts & models",
+    "Servers",
 )
 SETTINGS_SCREENS = {
     f"settings-{page.lower()}": dict(
@@ -862,6 +874,313 @@ DIALOG_SCREENS = {
 for screen_name in arg("--screens", "" if SIMULATE else ",".join(DIALOG_SCREENS)).split(","):
     if screen_name in DIALOG_SCREENS:
         SCREENS[screen_name] = DIALOG_SCREENS[screen_name]
+
+
+# ---------------------------------------------------------------- the windows screens (window groups)
+
+# The project of the second open window's one tab: a git repository of its own, so the window's title is its name.
+OTHER_PROJECT = "other-proj"
+
+
+def owner_token(win):
+    return Path(str(win.work / "window.sock") + ".owner").read_text().strip()
+
+
+def windowed_conn(win, client):
+    """An owner connection that claims a new window group, as a window process does (hello with a client and window
+    "new"); the group stays open while the connection does."""
+    conn = Conn(win.work / "window.sock")
+    conn.call(3, "auth", token=owner_token(win))
+    window_id = conn.call(3, "hello", client=client, window="new")["window"]
+    return conn, window_id
+
+
+def shell_tab(conn, cwd):
+    """A shell that stays in `cwd`: without the harness's .bashrc, which ends with `cd ~/HIH` for the window's own
+    panes. The server titles a window by its shells' live folders."""
+    tab = conn.call(1, "open_tab", rows=24, cols=80, allow_agent=True)["tab_id"]
+    conn.call(1, "run", tab_id=tab, argv=["bash", "--norc", "-i"], cwd=str(cwd))
+    return tab
+
+
+def windows_state(win):
+    """Once per window: a second open window with one tab in the repository OTHER_PROJECT, which Move tab to window
+    and the project switcher offer, and a closed window with two shells, which Reopen closed window… lists and End its
+    shells… asks about. Both are made through the owner API as a window process makes them."""
+    if getattr(win, "windows_state", None):
+        return
+    folder = win.work / "home" / OTHER_PROJECT
+    folder.mkdir(exist_ok=True)
+    env = dict(
+        os.environ,
+        HOME=str(win.work / "home"),
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_AUTHOR_NAME="Gate",
+        GIT_AUTHOR_EMAIL="gate@example.invalid",
+        GIT_COMMITTER_NAME="Gate",
+        GIT_COMMITTER_EMAIL="gate@example.invalid",
+    )
+    if not (folder / ".git").exists():
+        for command in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "start")):
+            subprocess.run(["git", "-C", str(folder), *command], env=env, check=True)
+    other, other_id = windowed_conn(win, "gate-controls-other")
+    # Named, so the window's title is known whatever the server learns of the tab's folder (contract section 1.4: the
+    # project, or the first tab's name).
+    other.call(3, "tab_rename", tab_id=shell_tab(other, folder), name=OTHER_PROJECT)
+    closed, closed_id = windowed_conn(win, "gate-controls-closed")
+    for _ in range(2):
+        shell_tab(closed, win.work / "home")
+    closed.call(3, "window_close", window=closed_id)
+    closed.stream.close()
+    primary_id = None
+
+    def primary():
+        listed = win.owner.call(3, "windows_list")["windows"]
+        return next(
+            (w["id"] for w in listed if w["state"] == "open" and w["id"] != other_id),
+            None,
+        )
+
+    primary_id = until(primary, "the window's own group in windows_list", 10)
+    until(
+        lambda: any(
+            w["id"] == closed_id and w["state"] == "closed" for w in win.owner.call(3, "windows_list")["windows"]
+        ),
+        "the closed window in windows_list",
+        10,
+    )
+    win.windows_state = dict(other=other, other_id=other_id, closed_id=closed_id, primary_id=primary_id)
+    time.sleep(1)  # the window learns of the groups on its own time
+
+
+def click_control(win, screen, label, button="1"):
+    control = until(
+        lambda: next(
+            (c for c in (win.screen(screen) or {}).get("controls", []) if c["label"] == label and c["enabled"]),
+            None,
+        ),
+        f"{label} on {screen}",
+        5,
+    )
+    win.move(*centre(control["box"]))
+    time.sleep(0.2)
+    win.x("click", button)
+    return control
+
+
+def open_app_menu(win):
+    windows_state(win)
+    click_control(win, "main-window", "Boltty menu")
+    until(lambda: (win.screen("app-menu") or {}).get("controls"), "the app menu opens", 5)
+
+
+def about_shown(win):
+    """The About dialog is drawn on the main window: its card's landmark "about" has a size while it shows."""
+    return any(box[2] for box in win.landmarks().get("about") or [])
+
+
+def close_about(win, terminals):
+    """About Boltty, the app menu's harmless row, opens the About dialog: Escape closes it again."""
+    until(lambda: about_shown(win), "About opens", 3)
+    for _ in range(3):
+        if not about_shown(win):
+            return
+        win.key("Escape")
+        time.sleep(0.4)
+    until(lambda: not about_shown(win), "About closes", 3)
+
+
+def side_rows(win):
+    return win.landmarks().get("side-tab-row") or []
+
+
+def side_tabs_on(win):
+    """The side tabs, switched on from the palette as a person would, when they are not on yet: a tab's menu and the
+    project switcher belong to them."""
+    if any(box[2] for box in side_rows(win)):
+        return
+    win.key("ctrl+shift+p")
+    until(lambda: (win.screen("palette") or {}).get("popover"), "the palette opens", 3)
+    win.type("switch to side tabs")
+    time.sleep(0.4)
+    win.key("Return")
+    until(lambda: any(box[2] for box in side_rows(win)), "the side tabs show", 5)
+    time.sleep(0.5)
+
+
+def open_tab_menu(win):
+    """A tab's menu opens on a right-click on its row in the side tabs."""
+    windows_state(win)
+    side_tabs_on(win)
+    box = next(box for box in side_rows(win) if box[2])
+    x, y = centre(box)
+    win.x("mousemove", "--window", win.wid, str(int(x)), str(int(y)))
+    time.sleep(0.2)
+    win.x("click", "3")
+    until(lambda: (win.screen("tab-menu") or {}).get("controls"), "the tab menu opens", 5)
+
+
+def open_move_menu(win):
+    if not (win.screen("tab-menu") or {}).get("controls"):
+        open_tab_menu(win)
+    click_control(win, "tab-menu", "Move tab to window")
+    until(lambda: (win.screen("move-to-window") or {}).get("controls"), "Move tab to window opens", 5)
+
+
+def close_menus(win):
+    for _ in range(3):
+        if not any((win.screen(s) or {}).get("controls") for s in ("move-to-window", "tab-menu")):
+            return
+        win.key("Escape")
+        time.sleep(0.3)
+
+
+def move_tabs_back(win, terminals):
+    """The move menu's harmless row moves the tab into the other window: the owner moves every tab but the other
+    window's own back, so the window is as it was."""
+    state = win.windows_state
+    listed = {w["id"]: w for w in win.owner.call(3, "windows_list")["windows"]}
+    own = listed[state["other_id"]]["tabs"][:1]
+    for tab in listed[state["other_id"]]["tabs"]:
+        if tab not in own:
+            win.owner.call(3, "tab_move", tab_id=tab, window=state["primary_id"])
+    close_menus(win)
+    time.sleep(0.5)
+
+
+def open_closed_windows(win):
+    if (win.screen("closed-windows") or {}).get("controls"):
+        return
+    open_app_menu(win)
+    click_control(win, "app-menu", "Reopen closed window…")
+    until(lambda: (win.screen("closed-windows") or {}).get("controls"), "Closed windows opens", 5)
+
+
+def question_open(win):
+    return any(in_close_question(c) for c in main_controls(win))
+
+
+def keep_shells(win, terminals):
+    """End its shells…, the list's harmless button, opens the question: Escape keeps the shells and goes back."""
+    for _ in range(3):
+        if not question_open(win):
+            return
+        win.key("Escape")
+        time.sleep(0.4)
+    until(lambda: not question_open(win), "the question closes", 3)
+
+
+def open_end_shells(win):
+    """End its shells… reached by keyboard, as the close question is reached with Ctrl+Shift+W: Ctrl+F6 into the
+    list, Tab to the button, Enter. A question opened by a click shows no focus ring until a key is pressed (the
+    window's rule for every control), so the ring checks need it opened from the keyboard."""
+    if question_open(win):
+        return
+    open_closed_windows(win)
+
+    def focused_label():
+        record = win.screen("closed-windows") or {}
+        focus = record.get("focus")
+        return next((c["label"] for c in record.get("controls", []) if c["id"] == focus), None)
+
+    win.key("ctrl+F6")
+    until(lambda: focused_label() is not None, "the keyboard in the closed windows list", 3)
+    for _ in range(4):
+        if focused_label() == "End its shells…":
+            break
+        win.key("Tab")
+        time.sleep(0.2)
+    until(lambda: focused_label() == "End its shells…", "End its shells… reached by Tab", 2)
+    win.key("Return")
+    until(lambda: question_open(win), "End its shells asks", 5)
+
+
+def close_end_shells(win):
+    """Escape keeps the shells and goes back to the list; a second Escape closes the list."""
+    for _ in range(4):
+        if not question_open(win) and not (win.screen("closed-windows") or {}).get("controls"):
+            return
+        win.key("Escape")
+        time.sleep(0.4)
+
+
+def open_project_switcher(win):
+    windows_state(win)
+    side_tabs_on(win)
+    win.key("ctrl+alt+p")
+    until(lambda: (win.screen("project-switcher") or {}).get("controls"), "the project switcher opens", 5)
+
+
+# The screens the windows gate (scripts/windows/gate_windows_ui.py WC2) names, each set up as a person reaches it.
+# "width" is the dialog's landmark and its width in logical px (contract-windows.md section 5).
+WINDOWS_SCREENS = {
+    "app-menu": dict(
+        open=open_app_menu,
+        close=close_with_escape,
+        container="card",
+        harmless="About Boltty",
+        settle=close_about,
+    ),
+    "tab-menu": dict(
+        open=open_tab_menu,
+        close=close_menus,
+        container="card",
+        harmless="Copy attach command",
+    ),
+    "move-to-window": dict(
+        open=open_move_menu,
+        close=close_menus,
+        container="card",
+        harmless=OTHER_PROJECT,
+        settle=move_tabs_back,
+    ),
+    "closed-windows": dict(
+        open=open_closed_windows,
+        close=close_with_escape,
+        # The selected row is filled (contract: rows with "selected"), so its buttons' ground is read beside them.
+        container=None,
+        harmless="End its shells…",
+        settle=keep_shells,
+        adjacent=False,
+        width=("closed-windows", 540),
+    ),
+    "end-shells": dict(
+        record="main-window",
+        open=open_end_shells,
+        close=close_end_shells,
+        container="dialog",
+        harmless="Keep it",
+        only=in_close_question,
+        opens_on="Keep it",
+        adjacent=False,
+        width=("close-question", 480),
+    ),
+    "project-switcher": dict(
+        open=open_project_switcher,
+        close=close_with_escape,
+        container="card",
+        # The row of the project this window shows (its tabs are in no repository): choosing it changes nothing.
+        harmless="Other",
+        adjacent=False,
+    ),
+    "settings-sessions": dict(
+        record="settings",
+        open=open_settings_page("Sessions"),
+        close=close_with_escape,
+        container=None,
+        harmless="Sessions",
+        scroll=True,
+        roundtrip="Sessions",
+    ),
+}
+# Named only: they need a second open window and a closed one, which no other screen expects. A Settings page named
+# in --screens counts too, without --settings (which also selects the Settings simulation).
+for screen_name in arg("--screens", "").split(","):
+    if screen_name in WINDOWS_SCREENS:
+        SCREENS[screen_name] = WINDOWS_SCREENS[screen_name]
+    elif screen_name in SETTINGS_SCREENS and not SIMULATE:
+        SCREENS[screen_name] = SETTINGS_SCREENS[screen_name]
 
 
 def ask_segment_checked(win):
@@ -1302,6 +1621,10 @@ def enabled_fill(ctl, state, container):
         return (
             PRIMARY if ctl.get("checked") else ACCENT
         )  # one look in every state (rulebook, Amendments)
+    if ctl.get("danger") and kind == "button":
+        # A button that ends something (End N shells): the theme's error colour in every state (contract-windows.md
+        # section 5, "danger fill --err").
+        return ERR
     if ctl.get("primary"):
         return {
             "rest": PRIMARY,
@@ -1568,6 +1891,39 @@ class Screen:
             pass
 
     # Each check below reads the record taken when the screen opened.
+    def dialog_width(self, a):
+        """The dialog card's drawn width, border included, measured in the screenshot across its middle row: from
+        just inside each side of its landmark outward to the first pixel of the scrim around it. A landmark may lie on
+        the border or just inside it; the pixels decide."""
+        width = self.spec.get("width")
+        if not width:
+            return
+        landmark, logical = width
+        box = (self.win.landmarks().get(landmark) or [None])[0]
+        if not box or not box[2]:
+            self.ok("dialog-width", False, landmark, f"{logical} logical px", "no landmark")
+            return
+        x, y, w, h = box
+        row = y + h // 2
+        inset = round(6 * self.s)  # inside the card's padding, clear of any text
+
+        def edge(start, step, outside):
+            pos = start
+            while abs(grey(a, pos, row) - outside) > COLOUR_TOL and abs(pos - start) < 4 * inset:
+                pos += step
+            return pos - step
+
+        left = edge(x + inset, -1, grey(a, x - 4 * inset, row))
+        right = edge(x + w - 1 - inset, 1, grey(a, x + w - 1 + 4 * inset, row))
+        drawn = right - left + 1
+        self.ok(
+            "dialog-width",
+            abs(drawn - logical * self.s) <= 1,
+            landmark,
+            f"{logical} logical px, {logical * self.s:g} px with its border",
+            drawn,
+        )
+
     def static_checks(self):
         r = self.record
         for c in r["controls"]:
@@ -1663,6 +2019,7 @@ class Screen:
         self.win.away(self.rest_point())
         time.sleep(0.3)
         a = self.win.shot(f"{self.name}-rest")
+        self.dialog_width(a)
         for c in self.controls():
             if c["kind"] not in KINDS:
                 continue
@@ -1697,7 +2054,7 @@ class Screen:
                     c["icon"][2:],
                 )
                 off = icon_centre_offset(a, c, fill)
-                across = c["kind"] == "icon-button"
+                across = c["kind"] in ("icon-button", "card-button")
                 # The rulebook's +-0.5 px, in logical px as every size it gives: a 14 px icon in a 28 px button is
                 # 21 device px in 42 at 1.5, whose edges on whole pixels leave it exactly half a device pixel off
                 # centre, so a device-pixel tolerance of 0.5 left no room for the ink's antialiased edges.
@@ -1718,15 +2075,18 @@ class Screen:
                 x, y, w, h = c["box"]
                 lx, _, lw, _ = c["label_box"]
                 region = a[int(y) : int(y + h), int(lx) : int(lx + lw)].mean(axis=2)
-                peak = int(region.max()) if region.size else 0
                 limit = round(blend(bg, FOREGROUND, DISABLED_ALPHA))
-                self.ok(
-                    "disabled",
-                    peak <= limit + COLOUR_TOL and peak >= bg + 20,
-                    name_of(c) + " label ink",
-                    f"brightest at most {limit} (+{COLOUR_TOL}) and drawn",
-                    peak,
-                )
+                # The ink's strongest pixel is the one farthest from the ground toward the foreground: the brightest
+                # in a dark theme, the darkest in a light one. It reaches at most the disabled blend, and is drawn.
+                if FOREGROUND >= bg:
+                    peak = int(region.max()) if region.size else 0
+                    good = peak <= limit + COLOUR_TOL and peak >= bg + 20
+                    want = f"brightest at most {limit} (+{COLOUR_TOL}) and drawn"
+                else:
+                    peak = int(region.min()) if region.size else 255
+                    good = peak >= limit - COLOUR_TOL and peak <= bg - 20
+                    want = f"darkest at least {limit} (-{COLOUR_TOL}) and drawn"
+                self.ok("disabled", good, name_of(c) + " label ink", want, peak)
 
     def hover_checks(self):
         for c in self.record["controls"]:
@@ -3326,6 +3686,10 @@ class Screen:
                 "rename-ends-on-drag-out": [self.press_checks],
                 # The cards are below the first screenful: the scrolled views are where they are judged.
                 "theme-cards-wide": [self.static_checks, self.scroll_checks],
+                "closed-dialog-hit-mismatch": [self.static_checks, self.hover_checks],
+                "end-shells-wrong-focus": [self.tab_checks],
+                # The page's disabled rows are below the first screenful: the scrolled views judge them too.
+                "disabled-label-full-ink": [self.rest_checks, self.scroll_checks],
             }[FAULT]
         for step in steps:
             try:

@@ -18,6 +18,7 @@
 
 use std::{
     collections::HashMap,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -125,6 +126,17 @@ pub(super) struct AgentCards {
     most: u32,
     /// The timer that draws the frame in which the next card leaves.
     timer: Option<Task<()>>,
+    /// The window's connection now, for the events thread to open its next lane from after a reconnect.
+    current: Arc<Mutex<Option<boltty_api::Client>>>,
+}
+
+impl AgentCards {
+    /// The window talks through `client` from now on (a reconnect): the events thread's next lane comes from it.
+    pub(super) fn follow_client(&self, client: &boltty_api::Client) {
+        if let Ok(mut current) = self.current.lock() {
+            *current = Some(client.clone());
+        }
+    }
 }
 
 /// An option's button label: its first letter in capitals ("yes" is "Yes").
@@ -168,6 +180,8 @@ impl MainWindow {
         let Ok(mut lane) = self.client.fork_owner() else {
             return;
         };
+        self.agent_cards.follow_client(&self.client);
+        let current = Arc::clone(&self.agent_cards.current);
         let (sender, receiver) = async_channel::unbounded::<Vec<Value>>();
         let started = std::thread::Builder::new()
             .name("agent-events".into())
@@ -194,8 +208,12 @@ impl MainWindow {
                         // connection once this one has closed (an update replaces the server in place).
                         Err(_) => {
                             std::thread::sleep(Duration::from_millis(POLL_MS));
+                            // A new lane comes from the window's connection of now, which names this window as
+                            // it does; the closed lane's own client would claim it with what it had before.
+                            let now = current.lock().ok().and_then(|current| current.clone());
                             if lane.is_closed()
-                                && let Ok(fresh) = lane.fork_owner()
+                                && let Some(now) = now.filter(|now| !now.is_closed())
+                                && let Ok(fresh) = now.fork_owner()
                             {
                                 lane = fresh;
                             }

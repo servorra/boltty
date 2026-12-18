@@ -37,9 +37,9 @@ Installing a new package replaces the binaries. It does not replace a session se
 
 The status line says:
 
-`Session server is another v<version> build. Restart it to update (boltty-cli server restart or the palette); that closes its shells.`
+`Session server is another v<version> build. Restart it to update (boltty-cli server restart or the palette); its shells keep running.`
 
-If the running server reports no version, that line says `an older build` instead.
+A server older than 2.1 cannot hand its shells over: for it, and for a server that reports no version (`an older build`), the line says `Reset it to update (boltty-cli server reset or the palette); that ends its shells.`
 
 Update it from another terminal, not from inside a pane of that server. This keeps its shells:
 

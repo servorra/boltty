@@ -110,7 +110,7 @@ impl MainWindow {
     /// Whether the input offers Agent mode: not in Post-AI mode (the planted fault `postai-agent-mode` offers it
     /// there too).
     pub(super) fn agent_mode_offered(&self) -> bool {
-        !self.post_ai || self.kit.record().faults().postai_agent_mode()
+        self.ai_controls_drawn() || self.kit.record().faults().postai_agent_mode()
     }
 
     /// The name of configured agent tool `index`.
@@ -717,4 +717,3 @@ fn check_installed(tool: &AgentTool) -> Result<(), String> {
         boltty_client::agent_launch::program(command)
     ))
 }
-

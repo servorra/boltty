@@ -14,14 +14,15 @@ OLD's process; otherwise the check fails as "setup". W1 and W2 open a second tab
 
 Expected results, fixed before the run:
   N1 notice-old    on OLD's server, within 5 s of the window's first frame, the landmark window-notice's "text" is
-                   exactly "Session server is another vV build. Restart it to update (boltty-cli server restart or
-                   the palette); that closes its shells.", V the "version" of the "build" in the server's v3 hello;
-                   when the hello has no build version, "Session server is an older build. Restart it to update
-                   (boltty-cli server restart or the palette); that closes its shells." (the text of
-                   boltty_client::session::server_build_notice, which names the restart command since the server
-                   commands came in).
+                   exactly "Session server is another vV build. Reset it to update (boltty-cli server reset or the
+                   palette); that ends its shells.", V the "version" of the "build" in the server's v3 hello;
+                   when the hello has no build version, "Session server is an older build. Reset it to update
+                   (boltty-cli server reset or the palette); that ends its shells." (the text of
+                   boltty_client::session::server_build_notice). Since 2.5 `server restart` hands a server of 2.1 or
+                   later over with its shells kept; OLD is older than 2.1 and cannot hand them over, so its notice
+                   names `server reset`, which ends them (agreed with the window's builder, 2026-12-17).
   N2 notice-own    on the server the window starts itself (its own build): no window-notice text holding
-                   "Restart it to update" in the 5 s after the first frame.
+                   "Restart it to update" or "Reset it to update" in the 5 s after the first frame.
   W1 ctrl-tab      on OLD's server, top tabs: Ctrl+Tab 4 times, 0.5 s apart: after each, workspace_get's "active" is
                    the other tab within 1 s, and the window shows it (its checked tab control) within 1 s.
   W2 side-click    on OLD's server, side tabs: a click on the other tab's row (the list-row in group side-tabs under
@@ -69,8 +70,8 @@ ONLY = [n.strip() for n in arg("--only", ",".join(ORDER)).split(",") if n.strip(
 NAMES = {"N1": "notice-old", "N2": "notice-own", "W1": "ctrl-tab", "W2": "side-click"}
 SHOWN_LIMIT = 1.0
 NOTICE_LIMIT = 5.0
-RESTART_WORDS = "Restart it to update"
-TAIL = ". Restart it to update (boltty-cli server restart or the palette); that closes its shells."
+BUILD_WORDS = ("Restart it to update", "Reset it to update")
+TAIL = ". Reset it to update (boltty-cli server reset or the palette); that ends its shells."
 SWITCHES = 4
 LOOK_EVERY = 0.02
 CONFIG = {
@@ -226,14 +227,14 @@ def n2(work):
     try:
         seen = []
         while time.monotonic() < win.first + NOTICE_LIMIT:
-            if RESTART_WORDS in notice(win):
+            if any(words in notice(win) for words in BUILD_WORDS):
                 seen.append(notice(win))
                 break
             time.sleep(0.1)
         check(
             "N2",
             not seen,
-            f"a restart notice on the window's own server: {seen[0] if seen else ''!r}",
+            f"a build notice on the window's own server: {seen[0] if seen else ''!r}",
         )
     finally:
         win.close()

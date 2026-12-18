@@ -148,6 +148,8 @@ pub enum Page {
     Appearance,
     Terminal,
     Sessions,
+    /// Settings > Servers: the session server instances, their profiles and their windows.
+    Servers,
     Editor,
     Agents,
     AiHelp,
@@ -156,12 +158,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 10] = [
+    pub const ALL: [Page; 11] = [
         Page::General,
         Page::Accounts,
         Page::Appearance,
         Page::Terminal,
         Page::Sessions,
+        Page::Servers,
         Page::Editor,
         Page::Agents,
         Page::AiHelp,
@@ -177,6 +180,8 @@ impl Page {
             .into_iter()
             .filter(|page| *page != Page::AiHelp || !post_ai || faults.postai_ai_page())
             .filter(|page| *page != Page::Accounts || !post_ai || faults.is("postai-accounts-page"))
+            // The planted fault `servers-page-missing` leaves Settings > Servers out.
+            .filter(|page| *page != Page::Servers || !faults.is("servers-page-missing"))
             .collect();
         if faults.is("accounts-page-last")
             && let Some(at) = pages.iter().position(|page| *page == Page::Accounts)
@@ -195,6 +200,7 @@ impl Page {
             Page::Appearance => "Appearance",
             Page::Terminal => "Terminal",
             Page::Sessions => "Sessions",
+            Page::Servers => "Servers",
             Page::Editor => "Editor",
             Page::Agents => "Agents",
             Page::AiHelp => "AI help",
@@ -211,6 +217,7 @@ impl Page {
             Page::Appearance => Icon::Palette,
             Page::Terminal => Icon::Terminal,
             Page::Sessions => Icon::Link,
+            Page::Servers => Icon::Terminal,
             Page::Editor => Icon::Edit,
             Page::Agents => Icon::Agent,
             Page::AiHelp => Icon::Message,
@@ -227,6 +234,7 @@ impl Page {
             Page::Appearance => pages::appearance::rows(context),
             Page::Terminal => pages::terminal::rows(context),
             Page::Sessions => pages::sessions::rows(context),
+            Page::Servers => pages::servers::rows(context),
             Page::Editor => pages::editor::rows(context),
             Page::Agents => pages::agents::rows(context),
             Page::AiHelp => pages::ai_help::rows(context),
@@ -270,6 +278,10 @@ pub struct PageContext<'a> {
     pub file_servers: Option<&'a Value>,
     /// The colour schemes `boltty-cli import-colors` kept next to the settings file, by name.
     pub imported_schemes: &'a [boltty_state::terminal_schemes::Scheme],
+    /// The window's server is the Light instance of this name: its AI and agent pages say so.
+    pub light: Option<&'a str>,
+    /// What Settings > Servers shows of the servers besides the settings file.
+    pub servers: &'a pages::servers::ServersView,
 }
 
 /// What a sheet opened in place does when it is applied.
@@ -330,6 +342,10 @@ pub enum ButtonAction {
     OpenFile,
     /// One of Accounts & models' buttons and switches.
     Account(pages::accounts::Action),
+    /// Shows another page of Settings (a Light window's notes open Settings > Servers).
+    OpenPage(Page),
+    /// One of Settings > Servers' buttons and switches.
+    Server(pages::servers::ServerButton),
 }
 
 /// One row of a list: what it shows and the value choosing it stores.
@@ -1065,6 +1081,12 @@ fn on_step(value: f64, step: f64) -> f64 {
     (stepped * 1e6).round() / 1e6
 }
 
+/// The instance name and field of a server instance's own setting, keyed `instance:NAME:FIELD` (Settings > Servers).
+pub fn instance_key(key: &str) -> Option<(&str, &str)> {
+    let rest = key.strip_prefix("instance:")?;
+    rest.split_once(':')
+}
+
 /// The record's group of a segmented row, `row:KEY`. Group names live as long as the window, so each is made once.
 fn row_group(key: &'static str) -> &'static str {
     thread_local! {
@@ -1198,6 +1220,10 @@ pub struct SettingsWindow {
     reveal_editor: bool,
     /// The colour schemes imported next to the settings file, read again at each look at the file.
     imported_schemes: Vec<boltty_state::terminal_schemes::Scheme>,
+    /// The window's server is the Light instance of this name.
+    light: Option<String>,
+    /// Settings > Servers' servers, open cards and lines (main_window/servers_page.rs keeps them).
+    servers: pages::servers::ServersView,
 }
 
 impl SettingsWindow {
@@ -1251,6 +1277,8 @@ impl SettingsWindow {
             marks: Vec::new(),
             reveal_editor: false,
             imported_schemes,
+            light: None,
+            servers: pages::servers::ServersView::default(),
         }
         .with_set_keys()
     }
@@ -1473,6 +1501,11 @@ impl SettingsWindow {
             {
                 add((row.key, None), &mut changes);
             }
+        }
+        // The planted fault `servers-reset-wipes-list` takes Settings > Servers' list of servers out too, with their
+        // profiles and drivers.
+        if self.page == Page::Servers && self.faults.is("servers-reset-wipes-list") {
+            add(("instances", None), &mut changes);
         }
         if self.faults.page_reset_clears_models() {
             let data: &[&'static str] = match self.page {
@@ -1875,11 +1908,35 @@ impl SettingsWindow {
 
     /// Post-AI mode as the window applies it, and whether the server holds it on until it restarts; the General
     /// page's switch and the Keys page follow it.
+    /// Settings > Servers' servers, open cards and lines, for the window to change.
+    pub fn servers(&mut self) -> &mut pages::servers::ServersView {
+        &mut self.servers
+    }
+
+    /// The control id of server `place`'s card button `act` on the page shown now, where a popover opens beside it
+    /// (the menu of More).
+    pub fn server_button_id(&self, place: u8, act: pages::servers::ServerAct) -> Option<u32> {
+        self.rows().iter().enumerate().find_map(|(index, row)| {
+            let RowControl::Buttons(buttons) = &row.control else {
+                return None;
+            };
+            buttons.iter().position(|(_, action)| {
+                matches!(action, ButtonAction::Server(button) if button.place == place && button.act == act)
+            })
+            .map(|at| FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32 + at as u32)
+        })
+    }
+
+    /// The window's server is the Light instance `name` (None: it is not Light).
+    pub fn set_light(&mut self, name: Option<String>) {
+        self.light = name;
+    }
+
     pub fn set_post_ai(&mut self, applied: bool, locked: bool) {
         self.post_ai = applied;
         self.post_ai_locked = locked;
         // AI help goes from the section list; Settings showing it moves to General.
-        if !Page::shown(applied, self.faults).contains(&self.page) {
+        if !Page::shown(applied && self.light.is_none(), self.faults).contains(&self.page) {
             self.page = Page::General;
             self.scroll = 0.0;
             self.edit = None;
@@ -1964,6 +2021,8 @@ impl SettingsWindow {
                 .ok()
                 .and_then(|store| store.document().get("language_servers")),
             imported_schemes: &self.imported_schemes,
+            light: self.light.as_deref(),
+            servers: &self.servers,
         })
     }
 
@@ -1977,9 +2036,24 @@ impl SettingsWindow {
             }
         };
         let before = store.config().clone();
-        match store.set_many(changes) {
+        // A server instance's own settings (Settings > Servers) are keyed `instance:NAME:FIELD` and live in that
+        // instance's entry of the file's instance list; every other key is a top-level setting.
+        let (own, top): (Vec<_>, Vec<_>) = changes.iter().cloned().partition(|(key, _)| instance_key(key).is_some());
+        let written = own
+            .into_iter()
+            .try_for_each(|(key, value)| {
+                let (name, field) = instance_key(key).expect("partitioned by instance_key");
+                store.set_instance(name, field, value)
+            })
+            .and_then(|()| {
+                if top.is_empty() {
+                    Ok(store.config().clone())
+                } else {
+                    store.set_many(&top).cloned()
+                }
+            });
+        match written {
             Ok(after) => {
-                let after = after.clone();
                 self.problem = None;
                 self.set_keys = self.keys_set();
                 Some((before, after))
@@ -2169,10 +2243,16 @@ impl SettingsWindow {
                         .as_u64()
                         .is_some_and(|number| (least..=most).contains(&number))
                 {
-                    self.problem = Some(row.range_problem.map_or_else(
-                        || format!("{}: from {least} to {most}", row.label),
-                        str::to_owned,
-                    ));
+                    let problem = row
+                        .range_problem
+                        .map_or_else(|| format!("{}: from {least} to {most}", row.label), str::to_owned);
+                    // A page may say it under the row too (Settings > Servers' Terminals at most); a server's field
+                    // then stays open with what was typed, to be put right.
+                    self.accounts.row_errors.insert(row.key, problem.clone());
+                    self.problem = Some(problem);
+                    if row.key.starts_with("instance:") {
+                        self.edit = Some(edit);
+                    }
                     return None;
                 }
                 Some(row.changes(value))
@@ -2273,7 +2353,7 @@ impl SettingsWindow {
             Key::PageDown | Key::PageUp
                 if chord.mods.ctrl && !chord.mods.alt && !chord.mods.shift =>
             {
-                let pages = Page::shown(self.post_ai, self.faults);
+                let pages = Page::shown(self.post_ai && self.light.is_none(), self.faults);
                 if let Some(at) = pages.iter().position(|page| *page == self.page) {
                     let next = if chord.key == Key::PageDown {
                         pages.get(at + 1)
@@ -2845,7 +2925,8 @@ impl SettingsWindow {
                     .child("Settings")
                     .child(record.landmark_with_text("settings-nav-heading", 0, "Settings".into())),
             );
-        let mut shown = Page::shown(self.post_ai, self.faults);
+        // A Light window keeps Accounts & models and AI help in the list: AI help says it applies to Full servers.
+        let mut shown = Page::shown(self.post_ai && self.light.is_none(), self.faults);
         if self.faults.nav_drops_page() {
             shown.pop();
         }
@@ -3154,7 +3235,10 @@ impl SettingsWindow {
                     FIRST_OPTION_ID + OPTIONS_PER_ROW * place + RESET_PLACE,
                     "Reset to default",
                 )
-                .group(Group::horizontal(row_group(row.key)))
+                // A server's own setting keeps its Reset in the group its controls are recorded in.
+                .group(Group::horizontal(
+                    row.record_group.filter(|group| group.starts_with("instance:")).unwrap_or_else(|| row_group(row.key)),
+                ))
                 .tooltip(format!("Reset to default: {}", default.1))
                 .scrolls()
                 .on_click(move |window, cx| host(Request::ResetRow(index), window, cx));
@@ -3169,6 +3253,8 @@ impl SettingsWindow {
                 "Remove",
             )
             .group(Group::horizontal(row_group(row.key)))
+            // A locked row (Settings > Agents on a Light server) takes no Remove either.
+            .enabled(row.enabled)
             .scrolls()
             .on_click(move |window, cx| {
                 host(
@@ -3338,6 +3424,9 @@ impl SettingsWindow {
         } else {
             face.items_center()
         };
+        // The row's own control is built before its chevron, which is drawn after it at the row's right end: Settings
+        // walks Tab in build order, so the keyboard reaches them as they are drawn.
+        let control = self.control(index, row, kit, colors, host, window, cx);
         // The fold chevron at the row's right end, pointing down while open and right while folded.
         let chevron = row.chevron.as_ref().map(|(label, open, action)| {
             let host = Rc::clone(host);
@@ -3351,7 +3440,8 @@ impl SettingsWindow {
             .enabled(row.enabled)
             .scrolls()
             .on_click(move |window, cx| host(Request::Button(action), window, cx));
-            if let Some(group) = row.record_group {
+            // A server card's chevron folds the card; it is not one of the card's buttons, which its group names.
+            if let Some(group) = row.record_group.filter(|group| !group.starts_with("instance-card:")) {
                 button = button.group(Group::horizontal(group));
             }
             kit.build(SCREEN, button, window, cx)
@@ -3379,7 +3469,7 @@ impl SettingsWindow {
             // click on a stepper's + after the first must not land on Reset.
             .children(reset)
             .children(remove)
-            .child(self.control(index, row, kit, colors, host, window, cx))
+            .child(control)
             .children(chevron)
             .child(record.landmark_with_fields("settings-row", place, fields))
             .children(
@@ -3463,7 +3553,7 @@ impl SettingsWindow {
                     .p(px(t::SPACE_2))
                     .rounded_surface(kit.record(), "settings-pill", t::SETTINGS_PILL_RADIUS)
                     .bg(paint(colors.muted, t::SWITCHER_FILL_OPACITY));
-                let group = Group::horizontal(row_group(row.key));
+                let group = Group::horizontal(row.record_group.unwrap_or_else(|| row_group(row.key)));
                 // A locked row's segments are drawn disabled and take no click (General's "On the same side" while
                 // the panels sit apart).
                 let enabled = row.enabled;
@@ -3689,6 +3779,7 @@ impl SettingsWindow {
                 let host = Rc::clone(host);
                 let opener = Control::new(Kind::Button, id, text.clone())
                     .group(Group::horizontal(row_group(row.key)))
+                    .enabled(row.enabled)
                     .trailing(
                         gpui::svg()
                             .data(Icon::ChevronDown.svg())
@@ -3797,11 +3888,24 @@ impl SettingsWindow {
             let action = *action;
             let button_id = FIRST_OPTION_ID + OPTIONS_PER_ROW * index as u32 + place as u32;
             let enabled = row.enabled;
-            // Accounts & models' buttons are the small ones of its cards (24 high).
-            let kind = if matches!(action, ButtonAction::Account(_)) {
-                Kind::ButtonSmall
-            } else {
-                Kind::Button
+            // Accounts & models' and Settings > Servers' buttons are the small ones of their cards (24 high); a server
+            // card's menu is a card button, an icon button of that height. The planted fault
+            // `servers-control-wrong-height` draws the server cards' buttons at the default height.
+            let server = match action {
+                ButtonAction::Server(server) => Some(server),
+                _ => None,
+            };
+            let kind = match server {
+                Some(server) if server.act == pages::servers::ServerAct::More
+                    && self.faults.is("servers-control-wrong-height") =>
+                {
+                    Kind::IconButton
+                }
+                Some(server) if server.act == pages::servers::ServerAct::More => Kind::CardButton,
+                Some(_) if self.faults.is("servers-control-wrong-height") => Kind::Button,
+                Some(_) => Kind::ButtonSmall,
+                None if matches!(action, ButtonAction::Account(_)) => Kind::ButtonSmall,
+                None => Kind::Button,
             };
             let mut button = Control::new(kind, button_id, text.clone())
                 .scrolls()
@@ -3814,8 +3918,12 @@ impl SettingsWindow {
             let primary = match action {
                 ButtonAction::Apply => true,
                 ButtonAction::Account(account) => account.primary(),
+                ButtonAction::Server(server) => server.primary,
                 _ => false,
             };
+            if server.is_some_and(|server| server.act == pages::servers::ServerAct::More) {
+                button = button.icon(Icon::More);
+            }
             if primary {
                 button = button.primary();
             }

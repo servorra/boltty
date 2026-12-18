@@ -567,6 +567,48 @@ pub enum Faults {
     ImportedSchemesIgnored,
     KeyringNoticeChatgptOnly,
     PreviewPanelSticky,
+    AllModeShowsMove,
+    OldServerMoveEnabled,
+    ReopenAllIgnored,
+    /// A disabled control's label is drawn at full ink; its fill and edge are dimmed as usual.
+    DisabledLabelFullInk,
+    /// The client learns of a closed connection only when a request fails; the window looks for it once a tick.
+    ClientNoCloseWatch,
+    /// A line from the input bar whose send failed is not put back.
+    InputClearedOnFailedSend,
+    /// Keys typed into a program while the connection is down are not held for the reconnect.
+    GapKeysDropped,
+    /// The keys held during a reconnect go out twice.
+    GapKeysTwice,
+    /// A window that reconnects to the same server sends a bare hello, naming neither its client nor its window.
+    WindowReconnectUnnamed,
+    /// The closed windows list's buttons take presses outside what they draw.
+    ClosedDialogHitMismatch,
+    /// A window whose last tab was moved away from outside stays open (main_window.rs take_change).
+    EmptiedWindowStays,
+    EndShellsWrongFocus,
+    EndShellsNotDanger,
+    FoldsSharedAcrossWindows,
+    NumbersGlobal,
+    SwitcherMissesOtherWindows,
+    LightWindowNotGreyed,
+    LightShowsAiCard,
+    PaletteRestartResets,
+    NewWindowDropsInstance,
+    WindowOpensInPane,
+    WindowViewAll,
+    ClosedWindowEndsShells,
+    ServersPageMissing,
+    ServersWrongCardOrder,
+    RemoveEnabledWithPanes,
+    AddDialogAcceptsBadName,
+    ServersControlWrongHeight,
+    ProfileDialogMissing,
+    ResetWithoutAsk,
+    ServersRestartAsksOrEnds,
+    ServersResetWipesList,
+    LightCursorPointer,
+    RemoteLightNotGreyed,
     FilesHoldTheLook,
     IgnoredChildrenPlain,
     BrokenKeepsOldCount,
@@ -1521,6 +1563,40 @@ impl Faults {
             "imported-schemes-ignored" => Self::ImportedSchemesIgnored,
             "keyring-notice-chatgpt-only" => Self::KeyringNoticeChatgptOnly,
             "preview-panel-sticky" => Self::PreviewPanelSticky,
+            "all-mode-shows-move" => Self::AllModeShowsMove,
+            "old-server-move-enabled" => Self::OldServerMoveEnabled,
+            "reopen-all-ignored" => Self::ReopenAllIgnored,
+            "disabled-label-full-ink" => Self::DisabledLabelFullInk,
+            "client-no-close-watch" => Self::ClientNoCloseWatch,
+            "input-cleared-on-failed-send" => Self::InputClearedOnFailedSend,
+            "gap-keys-dropped" => Self::GapKeysDropped,
+            "gap-keys-twice" => Self::GapKeysTwice,
+            "window-reconnect-unnamed" => Self::WindowReconnectUnnamed,
+            "closed-dialog-hit-mismatch" => Self::ClosedDialogHitMismatch,
+            "emptied-window-stays" => Self::EmptiedWindowStays,
+            "end-shells-wrong-focus" => Self::EndShellsWrongFocus,
+            "end-shells-not-danger" => Self::EndShellsNotDanger,
+            "folds-shared-across-windows" => Self::FoldsSharedAcrossWindows,
+            "numbers-global" => Self::NumbersGlobal,
+            "switcher-misses-other-windows" => Self::SwitcherMissesOtherWindows,
+            "light-window-not-greyed" => Self::LightWindowNotGreyed,
+            "light-shows-ai-card" => Self::LightShowsAiCard,
+            "palette-restart-resets" => Self::PaletteRestartResets,
+            "new-window-drops-instance" => Self::NewWindowDropsInstance,
+            "window-opens-in-pane" => Self::WindowOpensInPane,
+            "window-view-all" => Self::WindowViewAll,
+            "closed-window-ends-shells" => Self::ClosedWindowEndsShells,
+            "servers-page-missing" => Self::ServersPageMissing,
+            "servers-wrong-card-order" => Self::ServersWrongCardOrder,
+            "remove-enabled-with-panes" => Self::RemoveEnabledWithPanes,
+            "add-dialog-accepts-bad-name" => Self::AddDialogAcceptsBadName,
+            "servers-control-wrong-height" => Self::ServersControlWrongHeight,
+            "profile-dialog-missing" => Self::ProfileDialogMissing,
+            "reset-without-ask" => Self::ResetWithoutAsk,
+            "servers-restart-asks-or-ends" => Self::ServersRestartAsksOrEnds,
+            "servers-reset-wipes-list" => Self::ServersResetWipesList,
+            "light-cursor-pointer" => Self::LightCursorPointer,
+            "remote-light-not-greyed" => Self::RemoteLightNotGreyed,
             "files-hold-the-look" => Self::FilesHoldTheLook,
             "ignored-children-plain" => Self::IgnoredChildrenPlain,
             "broken-keeps-old-count" => Self::BrokenKeepsOldCount,
@@ -4696,7 +4772,13 @@ impl ControlRecord {
         let Some(writer) = self.0.clone() else {
             return control.into_any_element();
         };
-        let faults = self.faults();
+        // The planted `closed-dialog-hit-mismatch` grows the closed windows list's hit boxes past what is drawn, as
+        // `hit-larger` does for every control.
+        let faults = if spec.screen == "closed-windows" && self.faults().is("closed-dialog-hit-mismatch") {
+            Faults::HitLarger
+        } else {
+            self.faults()
+        };
         let overlay = canvas(
             move |bounds, window, _| {
                 let scale = window.scale_factor();

@@ -199,6 +199,7 @@ impl MainWindow {
             let _ = self.close_terminals(&all);
         }
         let _ = window;
+        self.close_window_group();
         cx.quit();
     }
 

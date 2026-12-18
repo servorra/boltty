@@ -47,14 +47,19 @@ Expected results, fixed before the run:
                   Correction, made before the gate was proven: this first compared tab IDs (the new server must
                   not list the old tab's ID), which was worked out wrong, since every server numbers its tabs
                   from t1; the marker is the sign that the old pane is gone.
-  C9 ask-first    one window with 2 tabs (2 shells). The palette (Ctrl+Shift+P, "restart session server" typed, Return
-                  on the first row "Restart session server"): within 3 s the landmark close-question shows with
-                  "text" exactly "This ends 2 shells and agents." and a button "Keep it" in group close-question;
+  C9 ask-first    one window with 2 tabs (2 shells). The palette (Ctrl+Shift+P, "reset session server" typed, Return
+                  on the first row "Reset session server…"): within 3 s the landmark close-question shows with
+                  "text" exactly "This ends 2 shells and agents." and buttons "Keep it" and "Reset server" in group
+                  close-question;
                   Escape: within 2 s close-question is gone, and 2 s later the server_pid is the same, both tabs are
                   there and the window runs. Then the same for "stop session server" ("Stop session server"), kept
-                  with Return (the keyboard starts on Keep it): the same results.
-  C10 app-menu    the window's app menu (the "Boltty menu" button) lists menu-items "Restart session server" and
-                  "Stop session server".
+                  with Return (the keyboard starts on Keep it): the same results (its buttons "Keep it" only checked).
+  C9b restart-keeps  right after C9, in the same window: the palette's "Restart session server" (typed "restart
+                  session server") shows no close-question within 2 s; within 10 s the window-notice "text" is exactly
+                  "Session server restarted (version V). 2 shells kept running.", and then the server_pid and the tab
+                  IDs are the ones from before.
+  C10 app-menu    the window's app menu (the "Boltty menu" button) lists menu-items "Restart session server",
+                  "Reset session server…" and "Stop session server".
 
 Since 2.5 `server restart` hands the server over and keeps its shells (scripts/instances/gate_restart_handover.py);
 `server reset` is what restart was before, so C6 and C8 run it, with their expected results unchanged otherwise.
@@ -66,7 +71,10 @@ must fail:
   restart-keeps-server       `server reset` prints its line but leaves the old server running            C6 C8
   stop-op-for-anyone         server_stop is carried out for a client that is not the owner               C7
   window-no-reconnect        a window whose server was reset does not reconnect                          C8
-  palette-no-ask             the two entries act at once, without the question                           C9
+  palette-no-ask             the reset and stop entries act at once, without the question               C9 (C9b)
+  palette-restart-resets     the palette's Restart session server resets (asks, then ends the shells)  C9b
+
+(C9b) fails as well under palette-no-ask: C9's Stop then stops the server at once.
 
 Prints one "PASS Cn name" or "FAIL Cn name: why" line per check, then PASS (exit 0) or FAIL (exit 1).
 """
@@ -122,6 +130,7 @@ NAMES = {
     "C7": "refused",
     "C8": "reconnect",
     "C9": "ask-first",
+    "C9b": "restart-keeps",
     "C10": "app-menu",
 }
 FAULTS = (
@@ -131,6 +140,7 @@ FAULTS = (
     "stop-op-for-anyone",
     "window-no-reconnect",
     "palette-no-ask",
+    "palette-restart-resets",
 )
 STOPPED = "Session server stopped."
 NONE = "No session server is running."
@@ -658,7 +668,7 @@ def palette_pick(win: SideWindow, words: str, label: str) -> None:
     win.key("Return")
 
 
-def asks_and_keeps(win: SideWindow, words: str, label: str, keep_key: str) -> list[str]:
+def asks_and_keeps(win: SideWindow, words: str, label: str, keep_key: str, go: str | None = None) -> list[str]:
     sock = window_socket(win)
     pid, tabs = hello_pid(sock), tab_ids(sock)
     palette_pick(win, words, label)
@@ -681,6 +691,10 @@ def asks_and_keeps(win: SideWindow, words: str, label: str, keep_key: str) -> li
     ]
     if not keep and not wrong:
         wrong.append(f"{label}: no Keep it button in the question")
+    if go and not wrong and not any(
+        c.get("group") == "close-question" and c.get("label") == go for c in all_controls(win)
+    ):
+        wrong.append(f"{label}: no {go} button in the question")
     win.key(keep_key)
     try:
         until(lambda: not landmark(win, "close-question"), "the question gone", 2)
@@ -698,6 +712,30 @@ def asks_and_keeps(win: SideWindow, words: str, label: str, keep_key: str) -> li
     return wrong
 
 
+def restart_keeps(win: SideWindow) -> None:
+    """C9b: the palette's Restart hands the server over: no question, the restarted notice, same pid and tabs."""
+    sock = window_socket(win)
+    pid, tabs = hello_pid(sock), tab_ids(sock)
+    want = f"Session server restarted (version {version()}). 2 shells kept running."
+    palette_pick(win, "restart session server", "Restart session server")
+    wrong = []
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if landmark(win, "close-question"):
+            wrong.append(f"a close-question showed: {landmark(win, 'close-question')!r}")
+            win.key("Escape")
+            break
+        time.sleep(0.1)
+    if not wrong:
+        try:
+            until(lambda: landmark(win, "window-notice").get("text") == want, "the restarted notice", 10)
+        except Fail:
+            wrong.append(f"window-notice {landmark(win, 'window-notice').get('text')!r}, want {want!r}")
+    if hello_pid(sock) != pid or tab_ids(sock) != tabs:
+        wrong.append(f"the server is {hello_pid(sock)} (was {pid}), tabs {tab_ids(sock)} (were {tabs})")
+    report("C9b", wrong, "handed over, shells kept")
+
+
 def check_ask_first(work: Path) -> None:
     win = None
     try:
@@ -710,14 +748,16 @@ def check_ask_first(work: Path) -> None:
             menu_check(win)
         if wanted("C9"):
             wrong = asks_and_keeps(
-                win, "restart session server", "Restart session server", "Escape"
+                win, "reset session server", "Reset session server\u2026", "Escape", "Reset server"
             )
             wrong += asks_and_keeps(
                 win, "stop session server", "Stop session server", "Return"
             )
             report("C9", wrong, "both asked; Escape and Return kept everything")
+        if wanted("C9b"):
+            restart_keeps(win)
     except (Fail, OSError, KeyError, ValueError) as error:
-        for number in ("C9", "C10"):
+        for number in ("C9", "C9b", "C10"):
             if wanted(number) and number not in results:
                 report(number, [stopped(error)])
     finally:
@@ -741,14 +781,14 @@ def menu_check(win: SideWindow) -> None:
             for c in all_controls(win)
             if c.get("kind") == "menu-item" and c.get("group") == "app-menu"
         ]
-        if len(items) >= 2:
+        if len(items) >= 3:
             break
         time.sleep(0.1)
     win.key("Escape")
     time.sleep(0.5)
     missing = [
         label
-        for label in ("Restart session server", "Stop session server")
+        for label in ("Restart session server", "Reset session server\u2026", "Stop session server")
         if label not in items
     ]
     report("C10", [f"the app menu {items} lacks {missing}"] if missing else [])
@@ -783,7 +823,7 @@ def main() -> int:
             finally:
                 if not KEEP:
                     shutil.rmtree(work, ignore_errors=True)
-    if wanted("C9") or wanted("C10"):
+    if wanted("C9") or wanted("C9b") or wanted("C10"):
         work = Path(tempfile.mkdtemp(prefix="boltty-srvcmd-"))
         try:
             private_folder(work)

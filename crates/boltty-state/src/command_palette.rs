@@ -53,8 +53,10 @@ pub enum Command {
     NewWorktree(bool),
     /// The repository's worktrees.
     Worktrees,
-    /// Stop the session server, which ends every shell and agent, and start a new one (asks first).
+    /// Restart the session server: it hands its shells over to the installed build, so nothing ends and nothing asks.
     RestartServer,
+    /// Reset the session server: ends every shell and agent and starts it afresh (asks first).
+    ResetServer,
     /// Move the session server to the installed build, keeping its shells (asks first when that ends them).
     UpdateServer,
     /// Stop the session server, which ends every shell and agent (asks first).
@@ -67,6 +69,16 @@ pub enum Command {
     Disconnect,
     /// A remote window: stop the host's session server, which ends its shells (asks first).
     StopRemoteServer,
+    /// Settings on its Servers page: the session server instances.
+    OpenServers,
+    /// Windows that own their tabs: move the shown tab into a new window of its own.
+    MoveTabToNewWindow,
+    /// Windows that own their tabs: move the shown tab into the open window of this id.
+    MoveTabToWindow(String),
+    /// Windows that own their tabs: move every other open window's tabs into this window.
+    MergeWindows,
+    /// Windows that own their tabs: the list of closed windows, to reopen one or end its shells.
+    ReopenClosedWindow,
 }
 
 /// One row of the palette.
@@ -96,6 +108,10 @@ pub struct Context {
     /// The host of a remote window: its server is left or stopped there, and this computer's session server and
     /// worktrees are not offered.
     pub remote: Option<String>,
+    /// The window entries (moving tabs between windows, merging, reopening), when the window offers them: the other
+    /// open windows by id and title, most recently used first. None while it shows every tab or its server keeps no
+    /// window groups.
+    pub windows: Option<Vec<(String, String)>>,
 }
 
 /// Every other action that has a shortcut, so the palette offers all of them: its name, as Settings' Keys page
@@ -106,6 +122,7 @@ const SHORTCUT_COMMANDS: &[(Action, &str, bool)] = &[
     (Action::RenameTab, "Rename tab", false),
     (Action::MoveTabUp, "Move tab up", false),
     (Action::MoveTabDown, "Move tab down", false),
+    (Action::NewWindow, "New window", false),
     (Action::SwitchProject, "Switch project", false),
     (Action::FocusLeft, "Pane to the left", false),
     (Action::FocusRight, "Pane to the right", false),
@@ -163,6 +180,8 @@ fn commands(context: &Context) -> Vec<Entry> {
         },
         entry("Settings", Action::ToggleSettings, Command::OpenSettings),
         Entry { label: "Accounts & models\u{2026}".to_owned(), keys: None, command: Command::OpenAccounts },
+        // No default shortcut (the servers mockup).
+        Entry { label: "Servers\u{2026}".to_owned(), keys: None, command: Command::OpenServers },
         Entry { label: "Compact the conversation".to_owned(), keys: None, command: Command::CompactConversation },
         // Ctrl+R is the command input's key, not a window shortcut, so it is named here.
         Entry {
@@ -258,6 +277,11 @@ fn commands(context: &Context) -> Vec<Entry> {
             command: Command::RestartServer,
         });
         out.push(Entry {
+            label: "Reset session server\u{2026}".to_owned(),
+            keys: None,
+            command: Command::ResetServer,
+        });
+        out.push(Entry {
             label: "Update the session server".to_owned(),
             keys: None,
             command: Command::UpdateServer,
@@ -266,6 +290,26 @@ fn commands(context: &Context) -> Vec<Entry> {
             label: "Stop session server".to_owned(),
             keys: None,
             command: Command::StopServer,
+        });
+    }
+    if let Some(others) = &context.windows {
+        out.push(Entry { label: "Move tab to new window".to_owned(), keys: None, command: Command::MoveTabToNewWindow });
+        for (id, title) in others {
+            out.push(Entry {
+                label: format!("Move tab to window: {title}"),
+                keys: None,
+                command: Command::MoveTabToWindow(id.clone()),
+            });
+        }
+        out.push(Entry {
+            label: "Merge all windows into this one".to_owned(),
+            keys: None,
+            command: Command::MergeWindows,
+        });
+        out.push(Entry {
+            label: "Reopen closed window\u{2026}".to_owned(),
+            keys: None,
+            command: Command::ReopenClosedWindow,
         });
     }
     for (index, (title, active)) in context.tabs.iter().enumerate() {
@@ -457,6 +501,7 @@ mod tests {
                 "Switch to side tabs",
                 "Settings",
                 "Accounts & models\u{2026}",
+                "Servers\u{2026}",
                 "Compact the conversation",
                 "Search history",
                 "New worktree tab",
@@ -468,6 +513,7 @@ mod tests {
                 "Rename tab",
                 "Move tab up",
                 "Move tab down",
+                "New window",
                 "Switch project",
                 "Pane to the left",
                 "Pane to the right",
@@ -495,6 +541,7 @@ mod tests {
                 "Move project up",
                 "Move project down",
                 "Restart session server",
+                "Reset session server\u{2026}",
                 "Update the session server",
                 "Stop session server",
                 "Go to lotus"
@@ -533,7 +580,7 @@ mod tests {
         // host), "tab" (Rename tab),
         // "to"/"the", "text", "the" (Update the session server) and "to" start words;
         // "split", "settings", "accounts", "history", "start", "worktrees", "about", "next", "switch"/"project", "paste", "reset", "controls", "start", "agent",
-        // "stop", "restart" and "stop" (Stop session server) only hold one.
+        // "stop", "restart", "reset" (Reset session server…) and "stop" (Stop session server) only hold one.
         assert_eq!(
             labels(&two_tabs(), "t"),
             [
@@ -572,18 +619,20 @@ mod tests {
                 "Move project up",
                 "Move project down",
                 "Restart session server",
+                "Reset session server\u{2026}",
                 "Stop session server",
                 "Run \u{201c}t\u{201d} in boltty \u{b7} pane 1"
             ]
         );
-        // "ne": "New tab", "New worktree tab" and "Next session" start with it, "new" in "Start an agent in a new
-        // worktree" starts a word; "pane", "panel" and "Connect" only hold it.
+        // "ne": "New tab", "New worktree tab", "Next session" and "New window" start with it, "new" in "Start an agent
+        // in a new worktree" starts a word; "pane", "panel" and "Connect" only hold it.
         assert_eq!(
             labels(&two_tabs(), "NE"),
             [
                 "New tab",
                 "New worktree tab",
                 "Next session",
+                "New window",
                 "Start an agent in a new worktree",
                 "Close pane",
                 "Show or hide the tools panel",
@@ -697,6 +746,7 @@ mod tests {
                 Some("Ctrl+,"),
                 None,
                 None,
+                None,
                 Some("Ctrl+R"),
                 None,
                 None,
@@ -707,6 +757,7 @@ mod tests {
                 Some("Ctrl+Shift+R"),
                 Some("Ctrl+Shift+Page Up"),
                 Some("Ctrl+Shift+Page Down"),
+                Some("Ctrl+Shift+N"),
                 Some("Ctrl+Alt+P"),
                 Some("Ctrl+Alt+Left"),
                 Some("Ctrl+Alt+Right"),
@@ -729,8 +780,6 @@ mod tests {
                 Some("Ctrl+Shift+S"),
                 Some("Ctrl+Shift+A"),
                 Some("Ctrl+Shift+Escape"),
-                // Resume agents, Pane Classic mode, Move project up and down, Restart session server, Update the session
-                // server, Stop session server, Go to lotus.
                 None,
                 None,
                 None,
@@ -738,7 +787,8 @@ mod tests {
                 None,
                 None,
                 None,
-                None
+                None,
+                None,
             ]
         );
     }

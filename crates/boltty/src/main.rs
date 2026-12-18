@@ -1,15 +1,16 @@
 //! Boltty's window, drawn with gpui-ce, as a client of the session server.
 //!
 //! ```text
-//!   boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec "CMD"]
-//!   boltty --connect HOST [--session NAME] [--config FILE] [--size WxH]
+//!   boltty [--config FILE] [--socket PATH | --instance NAME] [--post-ai] [--size WxH] [--exec "CMD"]
+//!   boltty --connect HOST [--instance NAME] [--session NAME] [--config FILE] [--size WxH]
 //!   boltty --version
 //! ```
 //!
 //! The commands are `boltty-cli`'s. When no session server runs, the window starts `boltty-server`, the program
 //! beside its own. --size is the window's size in logical pixels; --exec runs CMD with bash -c instead of the
 //! user's shell, and the pane stays open after it ends. --connect opens a window for the session server on HOST,
-//! reached over the system's ssh (connect_view.rs);
+//! reached over the system's ssh (connect_view.rs); --instance names the server instance the window is for, here or
+//! on that host (`main` without it);
 //! --session shows the session of that name first.
 
 // Pixel arithmetic converts between float positions and cell counts all through this crate. The values are
@@ -94,8 +95,8 @@ use crate::{
 /// The window's title.
 pub(crate) const TITLE: &str = "Boltty";
 const USAGE: &str =
-    "usage: boltty [--config FILE] [--socket PATH] [--post-ai] [--size WxH] [--exec \"CMD\"]
-       boltty --connect HOST [--session NAME] [--config FILE] [--size WxH]
+    "usage: boltty [--config FILE] [--socket PATH | --instance NAME] [--post-ai] [--size WxH] [--exec \"CMD\"]
+       boltty --connect HOST [--instance NAME] [--session NAME] [--config FILE] [--size WxH]
        boltty --version
 Commands are in boltty-cli (boltty-cli --help).";
 /// The window's application id: xdg_toplevel app_id on Wayland, WM_CLASS on X11. It matches the desktop file's
@@ -113,6 +114,12 @@ struct Arguments {
     connect: Option<String>,
     /// The session the window shows first (--session), by its exact name.
     session: Option<String>,
+    /// The server instance the window is for (--instance), on this computer or on the --connect host.
+    instance: Option<String>,
+    /// The window group the window takes (--window, not in the usage: a moved tab's new window, a reopened one).
+    window: Option<String>,
+    /// The group is a closed window brought back (--reopened, with --window): the window's banner says so.
+    reopened: bool,
 }
 
 fn parse_size(text: &str) -> Result<(f32, f32), String> {
@@ -147,6 +154,9 @@ fn parse_arguments() -> Result<Arguments, Refused> {
         overrides: StartupOverrides::default(),
         connect: None,
         session: None,
+        instance: None,
+        window: None,
+        reopened: false,
     };
     let mut items = std::env::args().skip(1);
     while let Some(item) = items.next() {
@@ -160,6 +170,13 @@ fn parse_arguments() -> Result<Arguments, Refused> {
             "--config" => args.config = Some(PathBuf::from(value("--config")?)),
             "--size" => args.size = parse_size(&value("--size")?).map_err(Refused::Value)?,
             "--exec" => args.exec = Some(value("--exec")?),
+            "--window" => args.window = Some(value("--window")?),
+            "--reopened" => args.reopened = true,
+            "--instance" => {
+                let name = value("--instance")?;
+                boltty_client::instance::check_name(&name).map_err(|error| Refused::Value(error.to_string()))?;
+                args.instance = Some(name);
+            }
             "--connect" => {
                 let host = value("--connect")?;
                 if let Some(problem) = boltty_client::remote::host_problem(&host)
@@ -579,6 +596,8 @@ pub(crate) struct Prepared {
     omarchy: omarchy_follow::Follow,
     theme: boltty_state::themes::Theme,
     session: Option<String>,
+    window: Option<String>,
+    reopened: bool,
 }
 
 impl Prepared {
@@ -669,6 +688,8 @@ fn prepare(args: &Arguments, config: Config, cx: &mut App) -> Result<Prepared, S
         omarchy,
         theme,
         session: args.session.clone(),
+        window: args.window.clone(),
+        reopened: args.reopened,
     })
 }
 
@@ -734,15 +755,22 @@ pub(crate) fn finish(
         omarchy,
         theme,
         session,
+        window,
+        reopened,
     } = prepared;
-    // Each window is a client of its own to the server: its own current tab, focus and detached sessions. The lanes
-    // it forks later name themselves the same. A server without client views is not told (it would refuse).
-    if let Err(error) = client.name_client(&window_client_id()) {
-        eprintln!(
-            "boltty: naming this window to the session server: {}",
-            error.message
-        );
-    }
+    // Each window is a client of its own to the server, with its own window group of tabs (windows.rs): it claims
+    // the group --window names, else the last session's windows come back, else it gets a new one. The lanes it forks
+    // later name themselves the same. A window that cannot claim its group (open in another window) does not open.
+    let every_tab = config.window_tabs == boltty_state::config::WindowTabs::All;
+    main_window::claim_window(
+        &client,
+        &window_client_id(),
+        window.as_deref(),
+        every_tab,
+        config.reopen_windows && remote.is_none(),
+        &socket,
+        config_file.as_deref(),
+    )?;
     let policy = client
         .exchange(
             4,
@@ -816,6 +844,7 @@ pub(crate) fn finish(
     let live = LiveSettings::from_config(&config);
     smooth_scroll::configure(config.smooth_scrolling, config.animations);
     Ok(WindowSetup {
+        reopened,
         client,
         palette: Palette::from_config(&config, &theme),
         text,
@@ -892,6 +921,18 @@ pub(crate) fn window_options(sides: (f32, f32), title: &str) -> WindowOptions {
     }
 }
 
+/// Why a window inside a pane of a session server does not open, and what to do instead.
+fn in_pane_refusal(above: &boltty_core::platform::ServerAbove) -> String {
+    let server = match above {
+        boltty_core::platform::ServerAbove::Socket(socket) => format!("session server at {}", socket.display()),
+        boltty_core::platform::ServerAbove::MarkedCgroup(cgroup) => format!("a session server's unit, cgroup {cgroup}"),
+    };
+    format!(
+        "cannot open a window inside a Boltty pane ({server}). Open Boltty from your desktop's app menu, or from a \
+         terminal outside Boltty."
+    )
+}
+
 fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     // The session faults the window's own process reads: with `stale-socket-refused` a stale socket starts no server,
     // and with `workspace-name-null` the workspace the window sends names unnamed tabs as null.
@@ -901,9 +942,28 @@ fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
     {
         boltty_core::faults::plant(name);
     }
-    let socket = match &args.socket {
-        Some(path) => path.clone(),
-        None => boltty_core::platform::default_socket()
+    // A window inside a pane of a session server would be no server's owner, so it does not open: it says why and
+    // how to open Boltty instead. The planted fault `window-opens-in-pane` opens it anyway.
+    if args.connect.is_none()
+        && !control_record::Faults::from_environment().is("window-opens-in-pane")
+        && let Ok(Some(above)) = boltty_core::platform::server_above_self()
+    {
+        return Err(in_pane_refusal(&above));
+    }
+    // On a host, --instance names the server there; here it is resolved with --socket and the settings file.
+    if args.connect.is_some()
+        && let Some(name) = &args.instance
+    {
+        boltty_client::remote::set_remote_instance(name);
+    }
+    let socket = match (&args.socket, &args.instance) {
+        (_, Some(_)) | (Some(_), None) if args.connect.is_none() => {
+            boltty_client::instance::resolve_configured(args.socket.clone(), args.instance.as_deref(), args.config.as_deref())
+                .map_err(|error| error.to_string())?
+                .socket
+        }
+        (Some(path), _) => path.clone(),
+        (None, _) => boltty_core::platform::default_socket()
             .map_err(|e| without_fix(format!("finding the session socket: {e}")))?,
     };
     // A window for a host opens at once and connects in its connect view (connect_view.rs).

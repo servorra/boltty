@@ -44,8 +44,27 @@ Normal use:
       `ESC[31mRED ESC[0m`, and the row reads exactly RED
   U7  every saved sample: `--check-state` exit 0, stdout "ok <its version>"; the newest is the build's state_format; a
       copy with version 999: exit 1 and the exact newer-version line; a copy cut in half: exit 1, "state unreadable: "
-  U9  a window with two tabs: within 5 s the same two tabs, text typed in the window reaches the shell, no notice
-      holds "restarted"
+  U9  a window with two tabs: within 5 s the same two tabs and the window back on the server (a tab's "clients",
+      read on a connection named gate-u9-watch, at least 1 again, as before the update), then text typed in the
+      window reaches the shell, no notice holds "restarted"; and its session-client landmark (client and window
+      group) is the same as before the update, both non-empty
+  U16 a window with two tabs: 5 update-server runs and 5 `boltty-cli server restart` runs; after each, the window's
+      reconnect gap, from the new server answering a fresh hello (its "image" not the one before: the old server
+      still answers for a moment after the update reply) to the window counted as a client again
+      (gate-u9-watch), both polled every 2 ms, is at most 100 ms in every run (Y319 C targets about 10 ms; before it
+      about 1 s). The clock starts at the update reply, or for a restart when the old server stops answering (the
+      command runs in the background); the server's own start (from there to its first answer) is printed, not
+      limited: it is not the window's gap (corrected 2026-12-18 before the gate was proven; it first timed from the
+      update reply and the restart command's return).
+  U17 (BOLTTY_GATE_HOLD_RECONNECT_MS=600, a control-faults hook that holds the window off the socket) a line typed in
+      the input bar and sent with Enter during the gap: 3 s after the window is back the bar still holds exactly that
+      line and no pane shows its output; Enter then runs it, its output showing exactly once
+  U18 (the same hold) a raw-mode program in the pane that writes every byte it reads to a file: "pre" typed before the
+      update, "gapkeys42" typed during the gap (the window not yet back when the typing ends); 2 s after the window is
+      back the file holds exactly "pregapkeys42"
+  U19 (BOLTTY_GATE_HOLD_RECONNECT_MS=2000, past the 1 s / 4 KiB bound on held keys) the same program: "pre" before
+      the update, "dropped9" (8 keys) typed at the start of the gap; 2 s after the window is back the file holds
+      exactly "pre", and a pane-notice reads exactly "8 keys typed while reconnecting were not sent"
 Refusals:
   U4  the server file replaced by a script that (a) exits 1, (b) kills itself with SIGSEGV, (c) prints "ok 2": the
       exact refusal ("The new server reads state version 2; this server wrote version N. ...", N the state
@@ -96,6 +115,9 @@ Planted faults (BOLTTY_CONTROL_FAULT), each with the checks that must FAIL; all 
   handover-state-file U6         handover-leak-fd U12           handover-token-in-env U13   handover-ignore-acp U11
   handover-setting-ignored S2 S3  handover-no-layout-hold S3 (the end-shells path)
   end-shells-new-pid S2 (the fresh start after end_shells forks a second reaper, so the server takes a new pid)
+  window-reconnect-unnamed U9 (the window reconnects after an update with a bare hello, naming no client)
+  client-no-close-watch U16 (the client notices a closed connection only when a request fails)
+  input-cleared-on-failed-send U17   gap-keys-dropped U18   gap-keys-twice U18 (the held keys go out twice)
   layout-save-not-held S3b (the stop's hold; on a build without restore after a restart it fails S3 too, as the
   end-shells update then leaves the emptied file; with restore the new build saves the restored tabs again)
 On 2.0.x (no handover): every check FAILs.
@@ -127,7 +149,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "window-chrome"))
 from gate_sessions_p1 import Headless, Manual, Sessions, error_of, front, raw_call
-from pane_gate_kit import Conn, Expect, PaneWindow, need, take_lock, until, wait
+from pane_gate_kit import Conn, Expect, Fail, PaneWindow, need, take_lock, until, wait
 
 GATE = "gate-handover"
 FAKE_ACP = REPO / "scripts/agent-view/fake_acp_agent.py"
@@ -351,6 +373,25 @@ class Handover(Sessions):
         extra = {"BOLTTY_CONTROL_FAULT": self.fault} if self.fault else {}
         with self.window(config, extra_env=extra) as win:
             yield win
+
+
+def send_update(win: PaneWindow) -> tuple[dict[str, Any], float]:
+    """Puts a fresh build at the path of the window's server and asks for the update over the gate's own owner
+    connection, without waiting for the server to come back: (the reply, the moment it arrived). The connection then
+    needs reconnect_owner."""
+    pid = int(win.owner.call(3, "hello")["server_pid"])
+    path = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
+    staged = path.with_name(".staged")
+    shutil.copy2(path, staged)
+    os.replace(staged, path)
+    reply = raw_call(win.owner, 3, "update_server")
+    return reply, time.monotonic()
+
+
+def reconnect_owner(win: PaneWindow, pid: int) -> None:
+    """The gate's owner connection again, to the server with `pid` (an update or a handover keeps the pid)."""
+    sock = win.work / "window.sock"
+    win.owner = reconnect(sock, Path(str(sock) + ".owner").read_text().strip(), pid, 5.0)
 
 
 def update_window_server(suite: Handover, win: PaneWindow, **arguments: Any) -> tuple[dict[str, Any], int]:
@@ -648,11 +689,45 @@ def check_state(exe: Path, sample: Path, fault: str | None = None) -> tuple[int,
     return done.returncode, done.stdout.strip(), done.stderr.strip()
 
 
+def session_client(win: PaneWindow) -> tuple[str, str]:
+    """(client, window) of the window's latest session-client landmark: the names its connection gave the server."""
+    line = win.landmark_lines("session-client").get(0) or {}
+    return str(line.get("client") or ""), str(line.get("window") or "")
+
+
+def window_shown(win: PaneWindow, old_image: str | None = None) -> bool:
+    """Whether another client shows a tab of the window's server: the window itself, in U9. A workspace answer counts
+    the other clients of each tab only for a connection that names a client, so this asks on one of its own. With
+    `old_image`, only a server of another image counts (after an update, not the old one before its exec)."""
+    sock = win.work / "window.sock"
+    try:
+        conn = Conn(sock)
+        try:
+            conn.call(3, "auth", token=Path(str(sock) + ".owner").read_text().strip())
+            hello = conn.call(3, "hello", client="gate-u9-watch")
+            groups = conn.call(3, "workspace_get").get("groups", [])
+        finally:
+            conn.stream.close()
+        if old_image is not None and str(hello.get("image") or "") == old_image:
+            return False
+        return any(int(group.get("clients") or 0) >= 1 for group in groups)
+    except (Fail, OSError, ValueError):
+        return False
+
+
 def u9(suite: Handover, expect: Expect) -> None:
     with suite.window_on({"tab_style": "vertical"}) as win:
         win.open_tab()
         groups = len(win.workspace()["groups"])
         need(groups == 2, f"{groups} tabs before the update")
+        # The window shows on the server as another client of its tabs; this is how the check sees it come back after
+        # the update before it types. Calibrated here: before the update the count must say so.
+        need(window_shown(win), "before the update: the server counts no window showing the tabs")
+        # The window names itself again after the update: its session-client landmark (client and window group) is
+        # the same as before; a window that came back with a bare hello records both empty.
+        named = session_client(win)
+        need(named[0] and named[1], f"before the update: the window's session-client landmark is {named!r}")
+
         # Calibration: typing in the window reaches the shell before the update, so a failure after it is the
         # update's. The text is looked for in every pane of the window: the window has a current tab of its own
         # (since 2.1 a window is a client with its own view), which the gate's shared view does not follow.
@@ -663,9 +738,15 @@ def u9(suite: Handover, expect: Expect) -> None:
             wait(lambda: any("ok8" in row for pane in win.panes() for row in snapshot_rows(win.owner, pane)), 5),
             "before the update: typing in the window does not reach the shell",
         )
+        old = image_of(win)
         reply, _ = update_window_server(suite, win)
         need(reply.get("ok") is True, f"update: {reply}")
         expect.that(wait(lambda: len(win.workspace()["groups"]) == 2, 5), "the window lost its tabs")
+        # The update closes every client connection; typing before the window has reconnected would test the gate's
+        # timing, not the update. Within the same 5 s the window must be back on the server.
+        expect.that(wait(lambda: window_shown(win, old), 5), "the window did not come back to the server within 5 s")
+        expect.that(wait(lambda: session_client(win) == named, 5),
+                    f"after the update the window names itself {session_client(win)!r}, before {named!r}")
         win.x("windowfocus", "--sync", win.wid)
         win.type("printf ok%s 9")
         win.key("Return")
@@ -675,6 +756,185 @@ def u9(suite: Handover, expect: Expect) -> None:
         )
         notices = " | ".join(str(line.get("text")) for line in win.lines_of("notice"))
         expect.that("restarted" not in notices.lower(), f"notice {notices!r}")
+
+
+GAP_LIMIT_S = 0.100  # Y319 C: about 10 ms; today's gap is 82 to 1111 ms (median 1062), measured 2026-12-17
+GAP_RUNS = 5  # of each: update-server, server restart
+HOLD_MS = 600  # BOLTTY_GATE_HOLD_RECONNECT_MS for U17 and U18: inside the 1 s hold bound, typed in its first 300 ms
+RAW_READER = (
+    "import os, sys, termios, tty\n"
+    "out = open(sys.argv[1], 'ab', buffering=0)\n"
+    "tty.setraw(0)\n"
+    "while True:\n"
+    "    data = os.read(0, 64)\n"
+    "    if not data:\n"
+    "        break\n"
+    "    out.write(data)\n"
+)
+
+
+def restart_window_server(suite: Handover, win: PaneWindow) -> tuple[float, subprocess.Popen[str]]:
+    """Starts `boltty-cli server restart` on the window's server (a handover since 2.5) in the background and waits
+    until the old server stops answering; (that moment, the command). The gap is timed from there, as for an update
+    from its reply, so the window's reconnect is never half done before the clock starts."""
+    cli = need(suite.cli, "no boltty-cli given (--cli)")
+    sock = win.work / "window.sock"
+    command = subprocess.Popen(
+        [str(cli), "server", "restart", "--socket", str(sock)], env=win.env, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True,
+    )
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and serving(win, "") and command.poll() is None:
+        time.sleep(0.001)
+    return time.monotonic(), command
+
+
+def image_of(win: PaneWindow) -> str:
+    """The server's image (hello's "image"): it changes at the exec of an update or a restart's handover."""
+    return str(win.owner.call(3, "hello").get("image") or "")
+
+
+def serving(win: PaneWindow, old_image: str) -> bool:
+    """Whether the window's server answers a fresh owner connection's hello from a new image (not `old_image`): the
+    old server still answers for a moment after its update reply, before the exec."""
+    sock = win.work / "window.sock"
+    try:
+        conn = Conn(sock)
+        try:
+            conn.call(3, "auth", token=Path(str(sock) + ".owner").read_text().strip())
+            image = str(conn.call(3, "hello").get("image") or "")
+        finally:
+            conn.stream.close()
+        return image != old_image
+    except (Fail, OSError, ValueError):
+        return False
+
+
+def gap_after(start: float, win: PaneWindow, old_image: str, limit: float = 5.0) -> tuple[float, float]:
+    """(seconds from `start` until the new server answers, seconds from then until the window counts as a client of
+    its tabs again), polled every 2 ms. The second is the window's reconnect gap; the first is the server's own start."""
+    deadline = start + limit
+    while time.monotonic() < deadline and not serving(win, old_image):
+        time.sleep(0.002)
+    served = time.monotonic()
+    while time.monotonic() < deadline:
+        if window_shown(win, old_image):
+            return served - start, time.monotonic() - served
+        time.sleep(0.002)
+    return served - start, float("inf")
+
+
+def u16(suite: Handover, expect: Expect) -> None:
+    with suite.window_on({"tab_style": "vertical"}) as win:
+        win.open_tab()
+        need(window_shown(win), "before the updates: the server counts no window showing the tabs")
+        gaps: list[tuple[str, tuple[float, float]]] = []
+        for n in range(GAP_RUNS):
+            old = image_of(win)
+            pid = int(win.owner.call(3, "hello")["server_pid"])
+            reply, start = send_update(win)
+            need(reply.get("ok") is True, f"update {n + 1}: {reply}")
+            gaps.append((f"update {n + 1}", gap_after(start, win, old)))
+            reconnect_owner(win, pid)
+            time.sleep(0.5)
+        sock = win.work / "window.sock"
+        for n in range(GAP_RUNS):
+            pid = int(win.owner.call(3, "hello")["server_pid"])
+            old = image_of(win)
+            start, command = restart_window_server(suite, win)
+            gaps.append((f"restart {n + 1}", gap_after(start, win, old)))
+            _, err = command.communicate(timeout=30)
+            need(command.returncode == 0, f"server restart: exit {command.returncode}, {err.strip()[:200]!r}")
+            # A restart hands the server over in its own process: the same pid answers again.
+            win.owner = reconnect(sock, Path(str(sock) + ".owner").read_text().strip(), pid, 5.0)
+            time.sleep(0.5)
+        worst = max(gap for _, (_, gap) in gaps)
+        shown = ", ".join(f"{label} {serve * 1000:.0f}+{gap * 1000:.0f} ms" for label, (serve, gap) in gaps)
+        print(f"measured U16: {shown}", flush=True)
+        expect.that(worst <= GAP_LIMIT_S, f"worst reconnect gap {worst * 1000:.0f} ms, limit {GAP_LIMIT_S * 1000:.0f} ms")
+
+
+def in_gap(suite: Handover, win: PaneWindow, act: Callable[[], None], label: str) -> None:
+    """Updates the window's server and runs `act` while the window is held off the socket; fails the check's setup
+    when the window was already back when `act` finished (the keys would not have been typed in the gap)."""
+    old = image_of(win)
+    reply, _ = update_window_server(suite, win)
+    need(reply.get("ok") is True, f"{label}: update {reply}")
+    act()
+    need(not window_shown(win, old), f"{label}: the window was back before the typing ended; the hold did not cover it")
+
+
+def u17(suite: Handover, expect: Expect) -> None:
+    hold = {"BOLTTY_GATE_HOLD_RECONNECT_MS": str(HOLD_MS)}
+    extra = {"BOLTTY_CONTROL_FAULT": suite.fault} if suite.fault else {}
+    with suite.window({"tab_style": "vertical"}, extra_env={**extra, **hold}) as win:
+        win.x("windowfocus", "--sync", win.wid)
+        line = "printf kept%s 17"
+
+        def send_line() -> None:
+            win.type(line)
+            win.key("Return")
+
+        in_gap(suite, win, send_line, "U17")
+        expect.that(wait(lambda: window_shown(win), 5), "the window did not come back after the hold")
+        time.sleep(3)
+        shown_text = str((win.landmark_lines("command-input").get(0) or {}).get("text") or "")
+        expect.equal("the input bar after a failed send", shown_text, line)
+        ran = any("kept17" in row for pane in win.panes() for row in snapshot_rows(win.owner, pane))
+        expect.that(not ran, "the line sent in the gap ran by itself")
+        win.x("windowfocus", "--sync", win.wid)
+        win.key("Return")
+        expect.that(
+            wait(lambda: sum(row.count("kept17") for pane in win.panes() for row in snapshot_rows(win.owner, pane))
+                 == 1, 5),
+            "Enter after the reconnect did not run the line exactly once",
+        )
+
+
+def u18(suite: Handover, expect: Expect) -> None:
+    hold = {"BOLTTY_GATE_HOLD_RECONNECT_MS": str(HOLD_MS)}
+    extra = {"BOLTTY_CONTROL_FAULT": suite.fault} if suite.fault else {}
+    with suite.window({"tab_style": "vertical"}, extra_env={**extra, **hold}) as win:
+        got = win.home / "u18.bytes"
+        reader = win.home / "u18_reader.py"
+        reader.write_text(RAW_READER, encoding="utf-8")
+        pane = win.pane_of(0)
+        win.input_to(pane, f"python3 {reader} {got}\r")
+        need(wait(lambda: got.exists(), 5), "the raw reader did not start")
+        win.x("windowfocus", "--sync", win.wid)
+        win.type("pre")
+        need(wait(lambda: got.read_bytes() == b"pre", 5), f"before the update the reader got {got.read_bytes()!r}")
+
+        in_gap(suite, win, lambda: win.type("gapkeys42"), "U18")
+        expect.that(wait(lambda: window_shown(win), 5), "the window did not come back after the hold")
+        time.sleep(2)
+        expect.equal("what the program read", got.read_bytes(), b"pregapkeys42")
+
+
+DROP_HOLD_MS = 2000  # U19: past the 1 s bound, so the keys held from the start are dropped
+DROPPED = "{n} keys typed while reconnecting were not sent"
+
+
+def u19(suite: Handover, expect: Expect) -> None:
+    hold = {"BOLTTY_GATE_HOLD_RECONNECT_MS": str(DROP_HOLD_MS)}
+    extra = {"BOLTTY_CONTROL_FAULT": suite.fault} if suite.fault else {}
+    with suite.window({"tab_style": "vertical"}, extra_env={**extra, **hold}) as win:
+        got = win.home / "u19.bytes"
+        reader = win.home / "u19_reader.py"
+        reader.write_text(RAW_READER, encoding="utf-8")
+        pane = win.pane_of(0)
+        win.input_to(pane, f"python3 {reader} {got}\r")
+        need(wait(lambda: got.exists(), 5), "the raw reader did not start")
+        win.x("windowfocus", "--sync", win.wid)
+        win.type("pre")
+        need(wait(lambda: got.read_bytes() == b"pre", 5), f"before the update the reader got {got.read_bytes()!r}")
+
+        in_gap(suite, win, lambda: win.type("dropped9"), "U19")
+        expect.that(wait(lambda: window_shown(win), 6), "the window did not come back after the hold")
+        time.sleep(2)
+        expect.equal("what the program read", got.read_bytes(), b"pre")
+        notices = [str(line.get("text") or "") for line in win.lines_of("pane-notice")]
+        expect.that(DROPPED.format(n=8) in notices, f"pane notices {notices!r}, want {DROPPED.format(n=8)!r}")
 
 
 # ---------------------------------------------------------------- refusals
@@ -1230,6 +1490,10 @@ CHECKS: dict[str, tuple[str, Callable[[Handover, Expect], None]]] = {
     "U3": ("split-sequence", u3),
     "U7": ("saved-samples", u7),
     "U9": ("window-stays", u9),
+    "U16": ("reconnect-gap", u16),
+    "U17": ("failed-send-kept", u17),
+    "U18": ("gap-keys-once", u18),
+    "U19": ("gap-keys-bound", u19),
     "U4": ("bad-build-refused", u4),
     "U5": ("only-the-owner", u5),
     "U10": ("old-server", u10),
@@ -1267,6 +1531,11 @@ FAULTS: dict[str, list[str]] = {
     "layout-save-not-held": ["S3b"],
     "handover-no-layout-hold": ["S3"],
     "end-shells-new-pid": ["S2"],
+    "window-reconnect-unnamed": ["U9"],
+    "client-no-close-watch": ["U16"],
+    "input-cleared-on-failed-send": ["U17"],
+    "gap-keys-dropped": ["U18"],
+    "gap-keys-twice": ["U18"],
     "started-from-dropped": ["H1"],
     "check-reports-newest": ["H2", "H4"],
     "v1-refused": ["H2", "H4"],

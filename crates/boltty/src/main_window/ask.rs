@@ -53,12 +53,12 @@ impl MainWindow {
     /// `postai-calls-model` offer it there too).
     pub(super) fn ask_offered(&self) -> bool {
         let faults = self.kit.record().faults();
-        !self.post_ai || faults.postai_ask_segment() || faults.postai_calls_model()
+        self.ai_controls_drawn() || faults.postai_ask_segment() || faults.postai_calls_model()
     }
 
     /// Whether Ask can be used here: offered, and not in a remote window, where it is shown greyed.
     pub(super) fn ask_usable(&self) -> bool {
-        self.ask_offered() && self.remote.is_none()
+        self.ask_offered() && self.remote.is_none() && self.light_reason().is_none()
     }
 
     fn ai(&self) -> AiConfig {

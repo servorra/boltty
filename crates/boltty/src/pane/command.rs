@@ -676,13 +676,32 @@ impl TerminalPane {
         let Some(input) = self.input.as_mut() else {
             return;
         };
+        let (text, seq) = (input.model.text().to_owned(), input.model.sent_seq());
         let bytes = input.shared.clone().history(target, shared, |history| {
             input.model.submit_line(bracketed, history)
         });
         if let Some(bytes) = bytes {
             input.sent_at = Some(Instant::now());
             self.trace.borrow_mut().key_event();
-            self.send(&bytes);
+            self.send_line(&bytes, &text, seq);
+        }
+    }
+
+    /// Sends a line from the input bar. When it cannot go (the connection to the session server is down, as during
+    /// a reconnect after an update), the line goes back into the bar with a note, for the person to send again: it
+    /// is never held and sent later on its own. The planted fault `input-cleared-on-failed-send` leaves the bar empty.
+    fn send_line(&mut self, bytes: &[u8], text: &str, seq: u64) {
+        let (_, sent) = self.deliver(bytes, false);
+        if sent || self.record.faults().is("input-cleared-on-failed-send") {
+            return;
+        }
+        if let Some(input) = self.input.as_mut() {
+            input.sent_at = None;
+            input.model.unsend(
+                text,
+                seq,
+                "Not sent: the session server is reconnecting. Press Enter to send it again.".to_owned(),
+            );
         }
     }
 
@@ -738,13 +757,14 @@ impl TerminalPane {
         let Some(input) = self.input.as_mut() else {
             return;
         };
+        let (text, before) = (input.model.text().to_owned(), input.model.sent_seq());
         let bytes = input
             .model
             .submit(bracketed, seq, &mut input.shared.history.borrow_mut());
         if let Some(bytes) = bytes {
             input.sent_at = Some(Instant::now());
             self.trace.borrow_mut().key_event();
-            self.send(&bytes);
+            self.send_line(&bytes, &text, before);
         }
     }
 

@@ -58,11 +58,13 @@ pub(crate) fn pane_commands_label(value: &str) -> &'static str {
 pub(super) const NEVER_DETACH: &str = "Off in Settings: Detached windows is Never";
 
 impl MainWindow {
-    /// The record's `session-client` line, measured on the panes' area: the id this window gives itself as a client of
-    /// the server (empty while the server keeps no views per client).
+    /// The record's `session-client` line, measured on the panes' area: the id this window's connection gave itself as
+    /// a client of the server (empty while the server keeps no views per client, or after a bare reconnect), and the
+    /// window group it holds (empty when none).
     pub(super) fn session_client_record(&self) -> AnyElement {
         let mut fields = Map::new();
         fields.insert("client".into(), json!(self.client.client_id().unwrap_or_default()));
+        fields.insert("window".into(), json!(self.client.window().unwrap_or_default()));
         self.kit.record().landmark_with_fields("session-client", 0, fields)
     }
 
