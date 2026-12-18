@@ -429,13 +429,17 @@ def bare_env(folder: Path) -> dict[str, str]:
     return env
 
 
-def processes_of(program: Path) -> set[int]:
-    """Pids whose executable is `program`."""
+def processes_of(program: Path, reapers: bool = True) -> set[int]:
+    """Pids whose executable is `program`. With `reapers` false, a server's reaper (the same program, `--reaper` in
+    its command line, which a server without a unit of its own keeps above itself) is left out, so one server counts
+    once."""
     found = set()
     for entry in Path("/proc").iterdir():
         if entry.name.isdigit():
             try:
-                if os.readlink(entry / "exe") == str(program):
+                if os.readlink(entry / "exe") == str(program) and (
+                    reapers or b"--reaper" not in (entry / "cmdline").read_bytes().split(b"\0")
+                ):
                     found.add(int(entry.name))
             except OSError:
                 continue
@@ -457,7 +461,7 @@ def c4(suite: Suite, expect: Expect) -> None:
         expect.that(not sock.exists() and not processes_of(suite.server_app), "a server was started")
         done = suite.cli(None, "new", "-d", "-s", "x", env=env, socket_path=sock)
         expect.equal("new", done.returncode, 0)
-        servers = processes_of(suite.server_app)
+        servers = processes_of(suite.server_app, reapers=False)
         expect.that(len(servers) == 1, f"servers of the pinned boltty-server: {servers}")
         expect.equal("window processes", processes_of(suite.app) - windows, set())
     finally:

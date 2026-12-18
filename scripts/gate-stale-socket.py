@@ -338,6 +338,36 @@ def drawn(record: Path) -> bool:
     return False
 
 
+def served_by(spawned: int) -> int:
+    """The session server a started boltty-server runs: the started process itself, or, when that process is the
+    server's reaper (`--reaper` in its command line, a server without a unit of its own), its child running the same
+    program. A process that cannot be read is returned as it is."""
+    try:
+        argv = Path(f"/proc/{spawned}/cmdline").read_bytes().split(b"\0")
+        exe = os.readlink(f"/proc/{spawned}/exe")
+    except OSError:
+        return spawned
+    if b"--reaper" not in argv:
+        return spawned
+    found = []
+    for task in Path(f"/proc/{spawned}/task").iterdir():
+        for child in (task / "children").read_text().split():
+            try:
+                if os.readlink(f"/proc/{child}/exe") == exe:
+                    found.append(int(child))
+            except OSError:
+                continue
+    return found[0] if len(found) == 1 else spawned
+
+
+def live(pid: int) -> bool:
+    """Whether `pid` is a live process (a zombie counts as gone)."""
+    try:
+        return "State:\tZ" not in Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return False
+
+
 def opened(case: Case, windows: list[tuple[subprocess.Popen[bytes], Path, Path]], before: object) -> list[str]:
     """The problems with "these windows opened on this socket", which held the file `before`."""
     state = ["nothing yet"]
@@ -425,6 +455,11 @@ def real_leftover(suite: Suite) -> list[str]:
     server = case.live_server()
     tab = ask(case.sock, [(1, "open_tab", {"allow_agent": False})])[0]["tab_id"]
     ask(case.sock, [(1, "run", {"tab_id": tab, "argv": ["sleep", "60"], "cwd": str(case.folder)})])
+    # SIGKILL to the started process (the server's reaper) would reach the server as a SIGTERM, a clean stop, so the
+    # server hello names is killed itself, then the reaper.
+    pid = served_by(server.pid)
+    os.kill(pid, signal.SIGKILL)
+    until(lambda: not live(pid), "the killed server is gone", 5)
     server.kill()
     server.wait(timeout=5)
     left = [Path(f"{case.sock}{suffix}") for suffix in ("", ".owner", ".lock")]
@@ -458,7 +493,7 @@ def server_direct(suite: Suite) -> list[str]:
             hello = ask(case.sock, [(3, "hello", {})])[0]
         except (OSError, ValueError, Fail):
             return False
-        return bool(hello["server_pid"] == process.pid)
+        return bool(hello["server_pid"] == served_by(process.pid))
 
     try:
         until(answers, "the server answers hello", 5)
@@ -491,8 +526,9 @@ def live_boltty(suite: Suite) -> list[str]:
     if server.poll() is not None:
         return [*problems, "the live server ended"]
     hello, tabs = ask(case.sock, [(3, "hello", {}), (1, "list_tabs", {})])
-    if hello["server_pid"] != server.pid or case.servers() != [server.pid]:
-        problems.append(f"another server: hello {hello['server_pid']}, processes {case.servers()}, not {server.pid}")
+    pid = served_by(server.pid)
+    if hello["server_pid"] != pid or case.servers() != [pid]:
+        problems.append(f"another server: hello {hello['server_pid']}, processes {case.servers()}, not {pid}")
     if tab not in [entry["tab_id"] for entry in tabs["tabs"]]:
         problems.append(f"its tab {tab} is gone")
     if identity(case.sock) != before:

@@ -56,7 +56,6 @@ COMMANDS: dict[str, tuple[str, list[str], str]] = {
     "edit": ("boltty", ["edit"], ""),
     "server-status": ("gui", ["server", "status", "--socket", "<WORK>/none.sock"], ""),
     "server-stop": ("gui", ["server", "stop", "--socket", "<WORK>/none.sock"], ""),
-    "server-usage": ("gui", ["server"], ""),
     "hook-ask": ("gui", ["hook", "ask", "--pane", "x", "--text", "q"], ""),
     "size": ("gui", ["--size", "10x10"], ""),
     "logo": ("gui", ["+logo", "--then", "true"], ""),
@@ -69,6 +68,19 @@ NEW_PROGRAM = {"size": "boltty"}
 # Commands whose 2.1 result is fixed here rather than recorded (the contract's written list): id -> (program,
 # arguments, the exit status, a regular expression stdout must match in full, one stderr must match in full).
 EXCEPTIONS: dict[str, tuple[str, list[str], int, str, str]] = {
+    # 2.5 adds instances (`--instance NAME`, `server start`) and `server reset`, with restart's `--end-shells`; the
+    # usage line names them. The exit status is 2.0's.
+    "server-usage": (
+        "boltty-cli",
+        ["server"],
+        2,
+        "",
+        (
+            r"boltty-cli server: say what to do\n"
+            r"usage: boltty-cli \[--instance NAME\] server start\|stop\|restart \[--end-shells\]\|reset\|status"
+            r" \[--socket PATH\]\n"
+        ),
+    ),
     "cli-version": ("boltty-cli", ["--version"], 0, r"boltty-cli \S+\n", ""),
     "cli-version-short": ("boltty-cli", ["-V"], 0, r"boltty-cli \S+\n", ""),
     "cli-unknown": (
@@ -165,6 +177,14 @@ ADDED_DEFAULTS = (
     "ai_conversation_mib",
     # Smooth scrolling (2.4, Settings > General).
     "smooth_scrolling",
+    # Windows of one server (2.5): which tabs a window shows, and reopening closed windows at start.
+    "window_tabs",
+    "reopen_windows",
+    # Session logs (2.5, Settings > Sessions): logging, its folder, file size and how long files are kept.
+    "log",
+    "log_folder",
+    "log_file_mib",
+    "log_keep_days",
 )
 # 2.0 settings retired since, by name: P1 checks they are gone from `--print-defaults` and does not compare their 2.0
 # values. The conversation keeps every turn since 2.3 (compaction instead of a turn and size limit), so the two limits on

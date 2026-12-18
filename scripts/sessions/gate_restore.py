@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import datetime
 import json
 import os
@@ -179,6 +180,7 @@ class Server:
         self.umask = options.get("umask")
         self.process: subprocess.Popen | None = None
         self.owner: Conn | None = None
+        self.pid = 0
 
     @property
     def restore_folder(self) -> Path:
@@ -226,6 +228,8 @@ class Server:
         need(wait(lambda: self.sock.exists() and token.exists(), 20), "the server did not open its socket")
         self.owner = Conn(self.sock)
         self.owner.call(3, "auth", token=token.read_text().strip())
+        # The spawned process is the server's reaper; the server itself is the one hello names.
+        self.pid = int(self.owner.call(3, "hello")["server_pid"])
         return self
 
     def attach(self, client: str) -> Conn:
@@ -238,6 +242,11 @@ class Server:
     def kill(self) -> None:
         """The reboot's first half: the server and every process of its panes killed, the socket gone."""
         if self.process and self.process.poll() is None:
+            # SIGKILL to the reaper would reach the server as a SIGTERM (a clean stop), so the server is killed
+            # itself first, and the reaper, which may hold orphans, after it.
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(self.pid, signal.SIGKILL)
+            need(wait(lambda: not running(self.pid), 10), f"the server {self.pid} outlived SIGKILL")
             self.process.kill()
             self.process.wait(10)
         for pid in processes(["sleep", "3001"]) + processes(["sleep", "3002"]) + processes(["sleep", "3003"]):
@@ -422,6 +431,15 @@ def saved_minute(server: Server) -> str:
     """'today HH:MM' of state.json's last write, the time the restored line must show."""
     stamp = datetime.datetime.fromtimestamp((server.restore_folder / "state.json").stat().st_mtime)
     return f"today {stamp:%H:%M}"
+
+
+def running(pid: int) -> bool:
+    """Whether `pid` is a live process (a zombie counts as gone)."""
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return False
+    return "State:\tZ" not in status
 
 
 def started(argv: list[str], server: Server) -> list[int]:

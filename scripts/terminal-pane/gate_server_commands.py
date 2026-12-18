@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate for the session server's stop, restart and status commands, its owner-only server_stop operation, and the
+"""Gate for the session server's stop, reset and status commands, its owner-only server_stop operation, and the
 window's "Restart session server" and "Stop session server" entries (Marc, Y192).
 
 Usage: gate_server_commands.py [--app PATH] [--only C1,C2,...] [--fault NAME] [--keep]
@@ -27,16 +27,19 @@ Expected results, fixed before the run:
                   server's process ID (the v3 hello's server_pid) and the pane count 3, each as a whole word (the
                   version's own text left out before the numbers are looked for). After `server stop`: `server
                   status` prints exactly "No session server is running." and exits 3.
-  C6 restart      a server with 2 tabs: `server restart` prints exactly "Session server restarted (version V)." (V the
-                  version) and exits 0 within 10 s; the old server is gone; the socket answers a v3 hello with a
-                  server_pid other than the old one, whose /proc exe is the same file as the command's; the new
-                  server holds none of the old tabs; `server status` then names the new process ID and V.
+  C6 reset        a server with 2 tabs: `server reset` prints exactly "Session server reset (version V). Its shells
+                  were ended." (V the version) and exits 0 within 10 s; the old server is gone; the socket answers a v3 hello with a
+                  server_pid other than the old one, whose /proc exe is the same file as the command's; neither old
+                  pane's shell process is alive; `server status` then names the new process ID and V. Correction,
+                  made 2026-12-17 as C8's was: this compared tab IDs, which every server numbers from t1, and the
+                  restore after a reset brings the layout and the saved text back by design, so neither tab IDs nor
+                  old output can tell; the old shells' processes can.
   C7 refused      a server with 1 tab running the shell: from inside that pane (the program the pane runs, which the
                   server counts as an agent, not the owner) both `boltty-cli server stop` (BOLTTY_SOCKET from the
                   pane's environment) and a raw v3 `server_stop` request on BOLTTY_SOCKET are refused: the command
                   exits non-zero and the request's reply has "ok": false. 2 s later the server is the same process
                   and its socket answers.
-  C8 reconnect    one window (side_window.SideWindow) on its own server with 1 tab: `server restart` on the window's
+  C8 reconnect    one window (side_window.SideWindow) on its own server with 1 tab: `server reset` on the window's
                   socket; within 10 s the socket's server_pid is new, the window process still runs, the landmark
                   window-notice has a non-empty "text", the server lists at least one tab, no tab's screen or
                   scrollback holds OLD42PANE (printed by the old pane's shell before the restart with
@@ -53,13 +56,16 @@ Expected results, fixed before the run:
   C10 app-menu    the window's app menu (the "Boltty menu" button) lists menu-items "Restart session server" and
                   "Stop session server".
 
+Since 2.5 `server restart` hands the server over and keeps its shells (scripts/instances/gate_restart_handover.py);
+`server reset` is what restart was before, so C6 and C8 run it, with their expected results unchanged otherwise.
+
 Planted faults (BOLTTY_CONTROL_FAULT in the command and in the server and window it starts), each with the checks it
 must fail:
   stop-skips-wait            `server stop` prints and exits without waiting for the socket to go          C1 C2 C3
   status-none-exit-0         `server status` with no server exits 0 instead of 3                         C5
-  restart-keeps-server       `server restart` prints its line but leaves the old server running          C6 C8
+  restart-keeps-server       `server reset` prints its line but leaves the old server running            C6 C8
   stop-op-for-anyone         server_stop is carried out for a client that is not the owner               C7
-  window-no-reconnect        a window whose server was restarted does not reconnect                      C8
+  window-no-reconnect        a window whose server was reset does not reconnect                          C8
   palette-no-ask             the two entries act at once, without the question                           C9
 
 Prints one "PASS Cn name" or "FAIL Cn name: why" line per check, then PASS (exit 0) or FAIL (exit 1).
@@ -112,7 +118,7 @@ NAMES = {
     "C3": "stop-30",
     "C4": "stop-none",
     "C5": "status",
-    "C6": "restart",
+    "C6": "reset",
     "C7": "refused",
     "C8": "reconnect",
     "C9": "ask-first",
@@ -246,7 +252,8 @@ class Server:
             20,
         )
         self.owner = owner_of(self.sock)
-        self.pid = self.process.pid
+        # The started process is the server's reaper; the server is the process hello names.
+        self.pid = int(self.owner.call(3, "hello")["server_pid"])
 
     def shell_tab(self) -> tuple[str, int]:
         """A tab running the shell; (tab, the shell's process ID), found by its program among the server's children
@@ -272,7 +279,8 @@ class Server:
         )
 
     def kill(self) -> None:
-        for pid in [self.pid, *(p for p, _ in children(self.pid))]:
+        reaper = self.process.pid
+        for pid in [self.pid, *(p for p, _ in children(self.pid)), reaper, *(p for p, _ in children(reaper))]:
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
@@ -408,11 +416,11 @@ def check_restart(work: Path) -> None:
     new_pid = None
     try:
         server = Server(work)
-        old_tabs = [server.shell_tab()[0] for _ in range(2)]
+        old_shells = [server.shell_tab()[1] for _ in range(2)]
         want = version()
-        code, said, took = command(server.env, "restart", "--socket", str(server.sock))
+        code, said, took = command(server.env, "reset", "--socket", str(server.sock))
         wrong = []
-        line = f"Session server restarted (version {want})."
+        line = f"Session server reset (version {want}). Its shells were ended."
         if said != line or code != 0:
             wrong.append(f"exit {code}, said {said!r} (want exit 0, {line!r})")
         if took > RESTART_LIMIT:
@@ -433,14 +441,14 @@ def check_restart(work: Path) -> None:
                 wrong.append(
                     f"the new server {new_pid} runs another program than {server_binary(APP)}"
                 )
-            kept = [t for t in tab_ids(server.sock) if t in old_tabs]
+            kept = [pid for pid in old_shells if alive(pid)]
             if kept:
-                wrong.append(f"the new server holds old tabs {kept}")
+                wrong.append(f"the old panes' shells {kept} still run after the reset")
             code, said, _ = command(server.env, "status", "--socket", str(server.sock))
             if code != 0 or not re.search(rf"\b{new_pid}\b", said) or want not in said:
                 wrong.append(f"status after the restart: exit {code}, {said!r}")
         report(
-            "C6", wrong, f"restarted in {took:.2f} s, server {server.pid} -> {new_pid}"
+            "C6", wrong, f"reset in {took:.2f} s, server {server.pid} -> {new_pid}"
         )
     except (Fail, OSError, KeyError, ValueError, subprocess.TimeoutExpired) as error:
         report("C6", [stopped(error)])
@@ -559,10 +567,10 @@ def check_reconnect(work: Path) -> None:
             "the old pane prints its marker",
             10,
         )
-        code, said, _ = command(window_env(win), "restart", "--socket", str(sock))
+        code, said, _ = command(window_env(win), "reset", "--socket", str(sock))
         wrong = []
         if code != 0:
-            wrong.append(f"`server restart` exited {code}: {said!r}")
+            wrong.append(f"`server reset` exited {code}: {said!r}")
         deadline = time.monotonic() + RESTART_LIMIT
         state = {}
         while time.monotonic() < deadline:

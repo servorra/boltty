@@ -334,6 +334,8 @@ class Server:
         reply = self.owner.authenticate()
         if not reply.get("ok"):
             raise Fail(f"the gate itself cannot become the owner: {reply.get('error')}")
+        # The spawned process is the server's reaper, which reaps what reaches it; the server is the one hello names.
+        self.pid = int(self.owner.result(3, "hello")["server_pid"])
 
     def start(self, argv: list[str]) -> tuple[str, str]:
         """A new tab running `argv`; returns the tab's and the command's ids."""
@@ -515,7 +517,7 @@ def reaping_check(server: Server) -> list[str]:
     except Fail:
         return [*problems, f"only {len(list(markers.iterdir()))} of {ORPHANS} detached processes ended"]
     time.sleep(2.0)
-    zombies = zombie_children(server.process.pid)
+    zombies = zombie_children(server.pid)
     if zombies:
         problems.append(f"{len(zombies)} zombie children of the server after 2 s: {zombies[:3]}")
     return problems
@@ -538,9 +540,11 @@ def shutdown_check(server: Server) -> list[str]:
     with contextlib.suppress(Fail, OSError):  # the server may go before its last reply arrives
         server.owner.ask(1, "close_tab", tab_id=tabs[-1])
     problems = []
-    try:
-        server.process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
+    # The server, not the started process: that is the server's reaper, which stays while the sleeper lives.
+    deadline = time.monotonic() + 5
+    while start_time(server.pid) is not None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if start_time(server.pid) is not None:
         problems.append("the server still runs 5 s after its last tab closed")
     if start_time(pid) != started:
         problems.append("the detached sleeper died with the server")

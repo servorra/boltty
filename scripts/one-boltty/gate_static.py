@@ -247,6 +247,28 @@ def lanes_check(rig: Rig, work: Path) -> list[str]:
     return wrong
 
 
+def served_by(spawned: int) -> int:
+    """The session server a started boltty-server runs: the started process itself, or, when that process is the
+    server's reaper (`--reaper` in its command line, a server without a unit of its own), its child running the same
+    program. A process that cannot be read is returned as it is."""
+    try:
+        argv = Path(f"/proc/{spawned}/cmdline").read_bytes().split(b"\0")
+        exe = os.readlink(f"/proc/{spawned}/exe")
+    except OSError:
+        return spawned
+    if b"--reaper" not in argv:
+        return spawned
+    found = []
+    for task in Path(f"/proc/{spawned}/task").iterdir():
+        for child in (task / "children").read_text().split():
+            try:
+                if os.readlink(f"/proc/{child}/exe") == exe:
+                    found.append(int(child))
+            except OSError:
+                continue
+    return found[0] if len(found) == 1 else spawned
+
+
 def serve_check(rig: Rig, work: Path) -> list[str]:
     server = rig.program("boltty-server")
     sock = work / "serve.sock"
@@ -280,12 +302,13 @@ def serve_check(rig: Rig, work: Path) -> list[str]:
             reply = json.loads(line)
         except ValueError:
             reply = {}
+        pid = served_by(process.pid)
         if (
             reply.get("ok") is not True
-            or reply.get("result", {}).get("server_pid") != process.pid
+            or reply.get("result", {}).get("server_pid") != pid
         ):
             return [
-                f"--stdio hello: {line[:160]!r}, want ok true and server_pid {process.pid}"
+                f"--stdio hello: {line[:160]!r}, want ok true and server_pid {pid}"
             ]
         return []
     finally:

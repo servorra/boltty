@@ -55,30 +55,34 @@ Expected results, fixed before the build:
                 hello; `boltty-cli server status --socket S` (same env) exits 0 naming 1 pane; `boltty-cli server
                 stop --socket S` exits 0, and then S and the process are gone.
   S3 sibling    a decoy boltty-server (a script that writes a marker and sleeps) first in PATH: a window started
-                from --bin runs a server whose /proc exe is --bin's boltty-server; `boltty-cli server restart
+                from --bin runs a server whose /proc exe is --bin's boltty-server; `boltty-cli server reset
                 --socket` (same PATH) gives a new server with that exe too; the marker never appears.
   S4 notice     a window on the server it started: no window-notice text holding "boltty-cli server restart" within
                 5 s of the first frame; a window from --bin on a server started from a copy of --bin in another
                 folder: within 5 s the window-notice text holds "boltty-cli server restart".
   S5 old-server a --old-server server (`boltty-gui --server --socket S`): `boltty-cli server status --socket S`
                 names its version; a window from --bin attaches to it (its hello's server_pid is that server's, and
-                the window draws a side-tab-row or tab); `boltty-cli server restart --socket S` exits 0, the old
-                process is gone, and the new server's exe is --bin's boltty-server. The same restart on an
-                --older-server server (no server_stop operation, so the restart uses SIGTERM): the same results.
+                the window draws a side-tab-row or tab); `boltty-cli server reset --socket S` exits 0, the old
+                process is gone, and the new server's exe is --bin's boltty-server. The same reset on an
+                --older-server server (no server_stop operation, so the reset uses SIGTERM): the same results.
   S6 unit       a unit boltty-server-gate-<pid>.service written for the user manager (ExecStart=--bin's
                 boltty-server --socket S, Restart=on-failure, KillMode=process), BOLTTY_UNIT naming it for the
                 programs: `systemctl --user start` makes it active; `boltty-cli server status --socket S` holds "Run
-                by boltty-server-gate-<pid>.service."; `boltty-cli server restart --socket S` gives a hello
+                by boltty-server-gate-<pid>.service."; `boltty-cli server reset --socket S` gives a hello
                 server_pid equal to the unit's new MainPID, other than before; a window on S runs no server of its
                 own (its hello's server_pid is MainPID); a pane's `setsid sleep 3001 &` starts within 15 s and
                 survives `boltty-cli server stop --socket S`, which leaves the unit inactive and S gone; `boltty-cli
-                server restart` typed in a pane (not the owner) exits non-zero and MainPID is unchanged. The unit is
+                server reset` typed in a pane (not the owner) exits non-zero and MainPID is unchanged. The unit is
                 removed afterwards.
+  Since 2.5 `server restart` hands the server over in its own process with its shells kept
+  (scripts/instances/gate_restart_handover.py); `server reset` is what restart was before, so S3, S5 and S6 run it,
+  with their expected results unchanged otherwise. S4's notice still names `boltty-cli server restart`: a server of
+  the same build in another folder can be handed over.
 
 Planted faults:
   in the programs (BOLTTY_CONTROL_FAULT): parity-command-missing (P1: import-colors unknown), no-focus-report (P4),
-  server-needs-display (S2), server-from-path (S3), notice-own-file (S4), restart-keeps-server (S5),
-  restart-beside-unit (S6).
+  server-needs-display (S2), server-from-path (S3 S5), notice-own-file (S4), restart-keeps-server (S3 S5),
+  restart-beside-unit (S6). (S3 and S5 both run `server reset`, so its two faults reach both; measured 2026-12-17.)
   planted by the gate on its own copy of what it reads: name-added (P2: a README line naming boltty-gui),
   stale-exception (P2: an exception for a file with no hit), winit-back (P3: a winit package in Cargo.lock),
   old-link-kept (P5: usr/bin/boltty-gui in package boltty), unit-enabled (P5: a default.target.wants link),
@@ -303,6 +307,28 @@ def exe_of(pid: int) -> str:
         return ""
 
 
+def served_by(spawned: int) -> int:
+    """The session server a started boltty-server runs: the started process itself, or, when that process is the
+    server's reaper (`--reaper` in its command line, a server without a unit of its own), its child running the same
+    program. A process that cannot be read is returned as it is."""
+    try:
+        argv = Path(f"/proc/{spawned}/cmdline").read_bytes().split(b"\0")
+        exe = os.readlink(f"/proc/{spawned}/exe")
+    except OSError:
+        return spawned
+    if b"--reaper" not in argv:
+        return spawned
+    found = []
+    for task in Path(f"/proc/{spawned}/task").iterdir():
+        for child in (task / "children").read_text().split():
+            try:
+                if os.readlink(f"/proc/{child}/exe") == exe:
+                    found.append(int(child))
+            except OSError:
+                continue
+    return found[0] if len(found) == 1 else spawned
+
+
 @contextmanager
 def scratch(run: Run) -> Iterator[Path]:
     work = Path(tempfile.mkdtemp(prefix="boltty-one-"))
@@ -459,6 +485,8 @@ def p1(run: Run) -> list[str]:
     recorded = json.loads(parity.RECORDING.read_text(encoding="utf-8"))["commands"]
     wrong = []
     for ident, want in recorded.items():
+        if ident in parity.EXCEPTIONS:
+            continue  # its later result is fixed in EXCEPTIONS and checked below
         got = parity.run_one(
             run.program(want["program"]),
             want["argv"],
@@ -513,9 +541,9 @@ def p1(run: Run) -> list[str]:
                 reply = {}
             if (
                 reply.get("ok") is not True
-                or reply.get("result", {}).get("server_pid") != server.pid
+                or reply.get("result", {}).get("server_pid") != served_by(server.pid)
             ):
-                wrong.append(f"--stdio hello: {line!r:.200} (server {server.pid})")
+                wrong.append(f"--stdio hello: {line!r:.200} (server {served_by(server.pid)})")
         finally:
             kill_group(server.pid)
     m9 = subprocess.run(
@@ -922,12 +950,11 @@ def s2(run: Run) -> list[str]:
             code, said = cli(run, env, "server", "status", "--socket", str(sock))
             if code != 0 or not re.search(r"\b1 pane", said):
                 wrong.append(f"status: exit {code}, {said.strip()!r:.200}")
+            pid = served_by(server.pid)
             code, said = cli(run, env, "server", "stop", "--socket", str(sock))
-            if code != 0 or not wait(
-                lambda: not sock.exists() and not alive(server.pid), 5
-            ):
+            if code != 0 or not wait(lambda: not sock.exists() and not alive(pid), 5):
                 wrong.append(
-                    f"stop: exit {code}, socket there {sock.exists()}, server alive {alive(server.pid)}"
+                    f"stop: exit {code}, socket there {sock.exists()}, server alive {alive(pid)}"
                 )
         finally:
             kill_group(server.pid)
@@ -953,7 +980,7 @@ def s3(run: Run) -> list[str]:
             if not first or exe_of(first) != str(run.program("boltty-server")):
                 wrong.append(f"the window's server {first} runs {exe_of(first or 0)!r}")
             env = {**win.env, "PATH": path}
-            code, said = cli(run, env, "server", "restart", "--socket", str(sock))
+            code, said = cli(run, env, "server", "reset", "--socket", str(sock))
             new_pid = wait(lambda: (p := hello_pid(sock)) and p != first and p, 10)
             if (
                 code != 0
@@ -961,7 +988,7 @@ def s3(run: Run) -> list[str]:
                 or exe_of(int(new_pid)) != str(run.program("boltty-server"))
             ):
                 wrong.append(
-                    f"restart: exit {code} {said.strip()!r:.120}, new server {new_pid} runs {exe_of(int(new_pid or 0))!r}"
+                    f"reset: exit {code} {said.strip()!r:.120}, new server {new_pid} runs {exe_of(int(new_pid or 0))!r}"
                 )
             if marker.exists():
                 wrong.append("the decoy in PATH ran")
@@ -1042,7 +1069,7 @@ def s5(run: Run) -> list[str]:
                         wrong.append(
                             f"{label}: the window did not attach to the old server"
                         )
-                code, said = cli(run, env, "server", "restart", "--socket", str(sock))
+                code, said = cli(run, env, "server", "reset", "--socket", str(sock))
                 old_pid = server.pid
                 gone = wait(lambda old_pid=old_pid: not alive(old_pid), 10)
                 new_pid = wait(
@@ -1058,7 +1085,7 @@ def s5(run: Run) -> list[str]:
                     or exe_of(int(new_pid)) != str(run.program("boltty-server"))
                 ):
                     wrong.append(
-                        f"{label}: restart exit {code} {said.strip()!r:.120}, old gone {bool(gone)}, "
+                        f"{label}: reset exit {code} {said.strip()!r:.120}, old gone {bool(gone)}, "
                         f"new {new_pid} runs {exe_of(int(new_pid or 0))!r}"
                     )
             finally:
@@ -1126,11 +1153,11 @@ def s6(run: Run) -> list[str]:
             if f"Run by {unit}." not in said:
                 wrong.append(f"status: {said.strip()!r:.200}")
             before = main_pid(unit)
-            code, said = cli(run, env, "server", "restart", "--socket", str(sock))
+            code, said = cli(run, env, "server", "reset", "--socket", str(sock))
             after = wait(lambda: (p := main_pid(unit)) != before and p, 10)
             if code != 0 or not after or hello_pid(sock) != after:
                 wrong.append(
-                    f"restart: exit {code}, MainPID {before} -> {after}, hello {hello_pid(sock)}"
+                    f"reset: exit {code}, MainPID {before} -> {after}, hello {hello_pid(sock)}"
                 )
             owner = owner_of(sock)
             tab = owner.call(1, "open_tab", allow_agent=True)["tab_id"]
@@ -1158,7 +1185,7 @@ def s6(run: Run) -> list[str]:
                 argv=[
                     str(run.program("boltty-cli")),
                     "server",
-                    "restart",
+                    "reset",
                     "--socket",
                     str(sock),
                 ],
@@ -1167,7 +1194,7 @@ def s6(run: Run) -> list[str]:
             time.sleep(3)
             if main_pid(unit) != after:
                 wrong.append(
-                    f"a pane's restart changed MainPID to {main_pid(unit)} ({pane_cli})"
+                    f"a pane's reset changed MainPID to {main_pid(unit)} ({pane_cli})"
                 )
             # What the sleeper is, right before the stop: its process group and session against the pane shell's.
             # A sleeper still in the pane's session would end with the pane, which is no fault of the stop.

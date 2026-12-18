@@ -196,6 +196,13 @@ def owner_of(sock):
     return owner
 
 
+def served(sock):
+    """The session server's process ID, as its hello names it. A server started without a unit of its own runs
+    below a reaper, the process the gate started, which forwards SIGTERM but outlives the server while any program
+    that left a pane lives."""
+    return int(Conn(sock).call(3, "hello")["server_pid"])
+
+
 # ---------------------------------------------------------------- with a window
 
 
@@ -409,7 +416,7 @@ def pending_wait(number, work):
             raise Fail(
                 f"the wait was answered at once: {agent.reader.readline(1 << 20)[:300]!r}"
             )
-        stop = Stop(server.pid, sock)
+        stop = Stop(served(sock), sock)
         stop.watch(WATCH)
         report(number, stop.wrong(), "" if stop.wrong() else stop.note())
     except (Fail, KeyError, IndexError, TypeError, ValueError, OSError) as error:
@@ -461,7 +468,8 @@ def shell_tab(owner, server, work):
     shell's (the server adds its shell integration arguments, so only the first word is compared). The server is a
     child subreaper, so a process that left a pane (a setsid sleep whose parent exited) becomes its child too and must
     not be taken for the new tab's shell."""
-    before = {pid for pid, info in processes().items() if info[0] == server.pid}
+    parent = int(owner.call(3, "hello")["server_pid"])
+    before = {pid for pid, info in processes().items() if info[0] == parent}
     shell = owner.call(3, "shell_defaults")["argv"]
     program = shell[0]
     tab = owner.call(1, "open_tab", allow_agent=False)["tab_id"]
@@ -470,7 +478,7 @@ def shell_tab(owner, server, work):
         lambda: [
             pid
             for pid, info in processes().items()
-            if info[0] == server.pid
+            if info[0] == parent
             and pid not in before
             and info[3].split(" ")[0] == program
         ],
@@ -519,7 +527,7 @@ def many_panes(work):
         now = processes()
         sessions = {now[pid][2] for pid in shells if pid in now}
         own = [pid for pid, info in now.items() if info[3] in sleeps[PANES_EACH:]]
-        stop = Stop(server.pid, sock)
+        stop = Stop(served(sock), sock)
         stop.watch(WATCH)
         wrong = stop.wrong()
         gone_at = time.monotonic()
