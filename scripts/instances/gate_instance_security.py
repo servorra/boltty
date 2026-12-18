@@ -75,6 +75,15 @@ Checks, expected results fixed before the build:
                               unit of its own (systemd-run --user, not a Boltty unit) reads
                               `main`'s `.owner` token: v3 `auth` is ok and `hello` answers
                               (the cgroup check refuses only other servers' units).
+  S15 deep-json-refused       a request line nested 100,000 deep (in a v3 hello's field, in a v1
+                              list_tabs's field, open arrays, open objects), each on a fresh connection
+                              to `main`, and RUSTSEC-2026-0650's raw-value payload at 200 and 400
+                              layers in a v3 hello's field (nesting through the "$serde_json::private::
+                              RawValue" key, around serde_json's recursion limit), gets an error answer
+                              ("ok": false) or a closed connection; after
+                              each the server is the same live pid and a fresh v3 hello answers ok; the
+                              same v3 line through `boltty-server --stdio` gets no ok answer and the bridge
+                              is not killed by a signal, and `main` lives on.
   S14 reaper-lifecycle        plain `b` (no unit), an orphan detaches from its pane, `b` stops:
                               the orphan is alive (Y207); at least one process running the
                               pinned boltty-server program other than `main` and `main`'s own
@@ -111,6 +120,7 @@ import argparse
 import base64
 import contextlib
 import fcntl
+import json
 import os
 import pwd
 import shutil
@@ -1217,6 +1227,99 @@ def check_s13(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
             raise Fail(f"S13 hello after auth failed: {res['hello']!r}")
 
 
+DEEP = 100_000  # S15: nesting far past any parser's stack, sent in one request line
+
+
+def _raw_value_payload(layers: int) -> str:
+    """RUSTSEC-2026-0650's input: nesting carried through the `$serde_json::private::RawValue` key, which goes around
+    serde_json's recursion limit when its raw_value feature is on (built as the advisory builds it)."""
+    nested = "1"
+    for _ in range(layers):
+        text = ("[" * 120 + nested + "]" * 120).replace("\\", "\\u005c").replace('"', "\\u0022")
+        nested = '{"$serde_json::private::RawValue":"' + text + '"}'
+    return nested
+
+
+def _deep_lines() -> dict[str, bytes]:
+    """The S15 requests: deep nesting where a request's JSON is parsed, each one line."""
+    nested = "[" * DEEP + "]" * DEEP
+    return {
+        "v3 field": ('{"v":3,"id":"1","op":"hello","x":' + nested + "}\n").encode(),
+        "v1 field": ('{"v":1,"id":"1","op":"list_tabs","x":' + nested + "}\n").encode(),
+        "open arrays": ("[" * DEEP + "\n").encode(),
+        "open objects": ('{"a":' * DEEP + "\n").encode(),
+        "raw value 200": ('{"v":3,"id":"1","op":"hello","x":' + _raw_value_payload(200) + "}\n").encode(),
+        "raw value 400": ('{"v":3,"id":"1","op":"hello","x":' + _raw_value_payload(400) + "}\n").encode(),
+    }
+
+
+def _send_raw(sock: Path, line: bytes, timeout: float = 10.0) -> str:
+    """Sends one line on a fresh connection; what came back: the reply line, 'closed', or 'no reply'."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(timeout)
+        conn.connect(str(sock))
+        try:
+            conn.sendall(line)
+        except OSError:
+            return "closed"
+        data = b""
+        try:
+            while not data.endswith(b"\n"):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    return "closed" if not data else data.decode(errors="replace")
+                data += chunk
+        except TimeoutError:
+            return "no reply"
+        except OSError:
+            return "closed"
+    return data.decode(errors="replace").strip()
+
+
+def check_s15(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S15: deeply nested JSON on the socket and through --stdio is refused, and the server stays up."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        sb.start_server(instance="main")
+        sock = sb.socket_path("main")
+        pid = server_pid_of(sock)
+        problems = []
+        for label, line in _deep_lines().items():
+            got = _send_raw(sock, line)
+            refused = got == "closed"
+            if not refused:
+                try:
+                    reply = json.loads(got)
+                    refused = reply.get("ok") is False
+                except ValueError:
+                    refused = False
+            if not refused:
+                problems.append(f"{label}: answer {got[:120]!r}, want an error or a closed connection")
+            if not process_alive(pid) or server_pid_of(sock) != pid:
+                raise Fail(f"S15 the server {pid} did not survive {label} ({got[:80]!r})")
+            with RpcConn(sock) as conn:
+                hello = conn.raw_call(3, "hello")
+            if hello.get("ok") is not True:
+                problems.append(f"after {label}: a fresh hello got {hello}")
+        done = subprocess.run(
+            [str(bins.server), "--stdio", "--socket", str(sock)],
+            input=_deep_lines()["v3 field"], capture_output=True, timeout=30, env=sb.env(), check=False,
+        )
+        first = done.stdout.decode(errors="replace").strip().split("\n")[0] if done.stdout else ""
+        if first.startswith("{"):
+            try:
+                ok = json.loads(first).get("ok")
+            except ValueError:
+                ok = None
+            if ok is not False:
+                problems.append(f"--stdio: answer {first[:120]!r}, want an error")
+        if done.returncode < 0:
+            problems.append(f"--stdio: the bridge died of signal {-done.returncode}")
+        if not process_alive(pid) or server_pid_of(sock) != pid:
+            raise Fail(f"S15 the server {pid} did not survive the --stdio request")
+        if problems:
+            raise Fail("S15 " + "; ".join(problems))
+
+
 def check_s14(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
     """S14: a server without a unit keeps a small reaper while its orphans live, and none after the last exits."""
     with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
@@ -1274,6 +1377,7 @@ CHECKS = [
     ("S12u", "orphan-outlives-unit", check_s12u),
     ("S13", "own-unit-owner", check_s13),
     ("S14", "reaper-lifecycle", check_s14),
+    ("S15", "deep-json-refused", check_s15),
 ]
 
 

@@ -338,9 +338,9 @@ dependencies = [
 
 [[package]]
 name = "async-executor"
-version = "1.14.0"
+version = "1.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c96bf972d85afc50bf5ab8fe2d54d1586b4e0b46c97c50a0c9e71e2f7bcd812a"
+checksum = "f426a31126c735126297bc5ea7a521263c9faff4f63ca415267ee625651c4f37"
 dependencies = [
  "async-task",
  "concurrent-queue",
@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "boltty"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "async-channel",
  "boltty-api",
@@ -761,7 +761,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-acp"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "agent-client-protocol",
  "boltty-transcript",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-api"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "base64 0.23.1",
  "boltty-core",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-cli"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-client"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "boltty-api",
  "boltty-core",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-core"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "base64 0.23.1",
  "boltty-acp",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-edit"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "libc",
  "ropey",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-editor"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "boltty-edit",
  "boltty-syntax",
@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-git"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "gix",
  "libc",
@@ -855,7 +855,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-lsp"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "libc",
  "lsp-types",
@@ -865,11 +865,11 @@ dependencies = [
 
 [[package]]
 name = "boltty-mask"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 
 [[package]]
 name = "boltty-model"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "httparse",
  "ring",
@@ -880,7 +880,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-server"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "boltty-api",
  "boltty-client",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-state"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "base64 0.23.1",
  "boltty-api",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-syntax"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "boltty-edit",
  "tree-sitter",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "boltty-transcript"
-version = "2.5.0-dev.20"
+version = "2.5.0-dev.21"
 dependencies = [
  "serde",
  "serde_json",
@@ -2209,9 +2209,9 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -5814,9 +5814,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"
@@ -6701,9 +6701,9 @@ dependencies = [
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -6721,18 +6721,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6761,9 +6761,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash 0.2.0",
  "indexmap 2.14.2",
@@ -8004,9 +8004,9 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
@@ -8346,9 +8346,9 @@ dependencies = [
 
 [[package]]
 name = "webpki-root-certs"
-version = "1.0.1"
+version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86138b15b2b7d561bc4469e77027b8dd005a43dc502e9031d1f5afc8ce1f280e"
+checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
 dependencies = [
  "rustls-pki-types",
 ]

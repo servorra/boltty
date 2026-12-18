@@ -126,6 +126,11 @@
   other server runs below a small `boltty-server --reaper` process that holds such programs until the last one
   ends. The programs themselves keep running, as before (docs/sessions.md). An update that ends the shells starts the
   new build in the same process, under the same reaper, so the server keeps its pid.
+- A request whose JSON nests a crafted raw value hundreds of levels deep no longer overflows the session server's
+  stack and ends it: serde_json 1.0.157 keeps its nesting limit for that input too (RUSTSEC-2026-0650), and with it
+  RUSTSEC-2026-0649 and 0659 are fixed. url 2.5.9 (RUSTSEC-2026-0592) and webpki-root-certs 1.0.12, which no longer
+  trusts the distrusted emSign intermediates (RUSTSEC-2026-0383), are updated too, and serde, async-executor and
+  pin-project-lite move off yanked versions.
 
 ## 2.4.1 - 2026-12-16
 
