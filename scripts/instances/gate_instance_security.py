@@ -33,6 +33,11 @@ Checks, expected results fixed before the build:
                               none (non-transitive). From part 2 on, the gate holds a tab of
                               its own on `a`, since a server whose last pane closes ends itself
                               (the driver's kills close both of its sessions).
+  S5b driver-hello-claims     `a` with `driven_from = [b]`, both running, a tab of the gate's own on `a`: from a
+                              live pane of `b`, a raw v3 `hello` to `a` is ok with "driver": true; a v3 `hello`
+                              with "client": "gate-client" and one with "window": "w1" are each refused with
+                              code `permission_denied` and message exactly "a program in a pane of b may use only
+                              session commands here" (windows and their views are the owner's).
   S6  cross-instance-tabs     agent granted on tab `t1` of Full `a` sends v4 `screen` and
                               `send_key` with `t1` to Full `b` (`not_found` / `permission_denied`)
                               and Light `c` (Light refusal); `a`'s `t1` receives zero bytes.
@@ -84,6 +89,7 @@ Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
   peer-exe-counted               S4
   driver-gets-owner              S5
   driver-orphan-allowed          S5 (a program that left its pane still drives `a`)
+  driver-hello-claims            S5b (a driver's hello may name a client or claim a window)
   tab-ids-shared                 S6
   log-follows-link               S7
   instance-config-unchecked      S8
@@ -450,6 +456,43 @@ def check_s5(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
         if c_res["new"][0] == 0 or c_res["ls"][0] == 0:
             raise Fail(f"S5 non-transitive check failed: pane of c drove a: {c_res!r}")
         keeper.close()
+
+
+def check_s5b(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """S5b: a driver's v3 hello is served, but one that names a client or claims a window is refused."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        sb.write_config({}, instances=[{"name": "a", "profile": "light", "driven_from": ["b"]}, {"name": "b"}])
+        sb.start_server(instance="a")
+        sb.start_server(instance="b")
+        a_sock, b_sock = sb.socket_path("a"), sb.socket_path("b")
+        # A tab of the gate's own keeps `a` up (a server whose last pane closes ends itself).
+        with RpcConn.connect_owner(a_sock) as keeper:
+            keeper.call(1, "open_tab", allow_agent=False)
+            script = (
+                "import json, socket, sys\n"
+                "from pathlib import Path\n"
+                "out, a_sock = Path(sys.argv[1]), sys.argv[2]\n"
+                "s = socket.socket(socket.AF_UNIX)\n"
+                "s.settimeout(5)\n"
+                "s.connect(a_sock)\n"
+                "r = s.makefile('rb')\n"
+                "replies = {}\n"
+                "for n, (key, extra) in enumerate([('plain', {}), ('client', {'client': 'gate-client'}),\n"
+                "                                  ('window', {'window': 'w1'})], 1):\n"
+                "    s.sendall((json.dumps({'v': 3, 'id': str(n), 'op': 'hello', **extra}) + '\\n').encode())\n"
+                "    line = r.readline()\n"
+                "    replies[key] = json.loads(line) if line else {'closed': True}\n"
+                "out.write_text(json.dumps(replies))\n"
+            )
+            res, _ = run_python_in_pane(b_sock, script, sb.work / "s5b.json", args=[str(a_sock)])
+        plain = res["plain"]
+        if plain.get("ok") is not True or (plain.get("result") or {}).get("driver") is not True:
+            raise Fail(f"S5b a driver's plain v3 hello: want ok with driver true, got {plain!r}")
+        want = ("permission_denied", "a program in a pane of b may use only session commands here")
+        for key in ("client", "window"):
+            error = res[key].get("error") or {}
+            if res[key].get("ok") is not False or (error.get("code"), error.get("message")) != want:
+                raise Fail(f"S5b a driver's v3 hello with {key}: want refused {want!r}, got {res[key]!r}")
 
 
 def check_s6(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
@@ -1220,6 +1263,7 @@ CHECKS = [
     ("S3", "outside-boltty-owner", check_s3),
     ("S4", "stdio-from-pane", check_s4),
     ("S5", "driven-from-rights", check_s5),
+    ("S5b", "driver-hello-claims", check_s5b),
     ("S6", "cross-instance-tabs", check_s6),
     ("S7", "permissions-nofollow", check_s7),
     ("S8", "bad-input-api-config", check_s8),

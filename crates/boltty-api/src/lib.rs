@@ -439,10 +439,18 @@ fn driver_of(stream: &LocalStream, own: &Path) -> Option<String> {
 }
 
 /// Whether a driver may make `request`: the session commands (new, ls, has, rename, send, capture, wait, detach,
-/// run, kill) and what they read on the way, and nothing about the server, its profile, AI help, windows, the
-/// workspace layout or agent access.
+/// run, kill) and what they read on the way, and nothing about the server, its profile, AI help, windows (a hello
+/// that names a client or a window included), the workspace layout or agent access.
 fn driver_request(request: &Value) -> bool {
     let op = request["op"].as_str().unwrap_or_default();
+    // A driver's hello names no client and claims no window: windows and their views are the owner's. The planted
+    // fault `driver-hello-claims` lets such a hello through.
+    if op == "hello"
+        && (request.get("client").is_some() || request.get("window").is_some())
+        && !boltty_core::faults::driver_hello_claims()
+    {
+        return false;
+    }
     match request["v"].as_u64() {
         Some(1) => matches!(op, "hello" | "list_tabs" | "close_tab" | "wait" | "get_exit_code" | "get_output"),
         Some(3) => matches!(

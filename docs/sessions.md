@@ -51,8 +51,8 @@ stop` is refused.
 
 ### Full and Light
 
-Each server is Full or Light. `main` is always Full; a new instance is Light unless you ask for Full
-(`boltty-cli instance new NAME --profile full`).
+Each server is Full or Light. `main` is Full unless you make it Light (`profile` in the config, or `boltty-cli instance
+profile main light`); a new instance is Light unless you ask for Full (`boltty-cli instance new NAME --profile full`).
 
 - **Full** has everything: AI help, coding agents in Blocks view, agent cards and the agent API.
 - **Light** has sessions, `attach`, `capture`, `send`, `wait`, [`run`](cli.md#run), logs, updates that keep the shells

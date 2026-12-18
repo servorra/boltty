@@ -118,6 +118,9 @@ pub struct Config {
     pub log_file_mib: u32,
     /// After how many days a session's log folder is removed, as the server starts; 0 keeps every one.
     pub log_keep_days: u32,
+    /// `main`'s profile (`profile`): Full unless the settings make it Light. Every other instance has its own in its
+    /// `<instance>` entry.
+    pub profile: crate::instances::Profile,
     /// Terminal cell width and height multipliers (VTE's cell-width/height-scale), 1.0–2.0.
     pub cell_width_scale: f32,
     pub cell_height_scale: f32,
@@ -572,6 +575,7 @@ impl Default for Config {
             log_folder: None,
             log_file_mib: 64,
             log_keep_days: 0,
+            profile: crate::instances::Profile::Full,
             cell_width_scale: 1.0,
             cell_height_scale: 1.0,
             terminal_colors: TerminalColors::default(),
@@ -1198,6 +1202,10 @@ impl Config {
                     config.log_file_mib = value.as_u64().filter(|n| (1..=4096).contains(n))
                         .ok_or("log_file_mib must be an integer between 1 and 4096")? as u32;
                 }
+                "profile" => {
+                    config.profile = value.as_str().and_then(crate::instances::Profile::named)
+                        .ok_or("profile must be \"full\" or \"light\" (main's profile)")?;
+                }
                 "log_keep_days" => {
                     config.log_keep_days = value.as_u64().filter(|n| *n <= 36_500)
                         .ok_or("log_keep_days must be an integer between 0 (keep every log) and 36500")? as u32;
@@ -1562,6 +1570,7 @@ pub const DEFAULTS: &[SettingDefault] = {
         setting("extended_keys", Bool(true), Free),
         // Sessions
         setting("keep_shells_on_upgrade", Bool(true), Free),
+        setting("profile", Text("full"), Choices(&["full", "light"])),
         setting("log", Text("off"), Choices(&["off", "commands", "commands_and_output"])),
         setting("log_folder", Unset, Free),
         setting("log_file_mib", Whole(64), Range::Whole(1, 4096)),

@@ -73,6 +73,16 @@ Checks, expected results fixed before the build:
                                disabled with "Not for a remote host yet"; Ask, Agent, Help panel, Agent access and
                                Agents tab disabled with "Off on the Light server agents" (Light reason wins on
                                overlap); XFixes pointer over disabled Ask is OperationNotAllowed.
+  L13 main-profile-switch      main (no instances configured) with a shell: owner v3 profile_set {profile: "light"}
+                               replies profile "light" and post_ai true; then owner hello says profile "light", a
+                               non-owner v1 hello says profile "light" with capabilities [], non-owner v1 list_tabs is
+                               permission_denied with the Light refusal text for main, and config.xml's top-level
+                               <profile> is "light". It stays so after `boltty-cli server restart` (same server pid,
+                               the shell alive) and after `boltty-cli server reset` (a new server, read from the
+                               config). profile_set {profile: "full"} replies profile "full" and post_ai false; then
+                               hello says "full", non-owner capabilities are not empty, list_tabs is ok and the
+                               top-level <profile> is "full". `boltty-cli instance profile main light` and then
+                               `... main full` (exit 0 each) give the same two states on the running server.
 
 Planted faults (BOLTTY_CONTROL_FAULT / BOLTTY_GATE_FAULT), each with the check that must FAIL:
   light-agent-allowed          L1
@@ -87,6 +97,7 @@ Planted faults (BOLTTY_CONTROL_FAULT / BOLTTY_GATE_FAULT), each with the check t
   light-shows-ai-card          L10
   profile-dialog-missing       L11
   remote-light-not-greyed      L12
+  main-profile-ignored         L13
 
 Prints "PASS Ln name" or "FAIL Ln name: why" per check, then "gate-profiles: PASS" (exit 0) or
 "gate-profiles: FAIL ..." (exit 1).
@@ -104,6 +115,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
@@ -455,6 +467,65 @@ def check_l8(suite: InstanceSuite, expect: Expect) -> None:
         expect.equal("post-handover agent list_tabs", error_of(raw_call(agent, 1, "list_tabs")), ("permission_denied", refusal))
 
 
+def _main_profile_in_config(path: Path) -> str | None:
+    """The top-level <profile> of config.xml (main's own profile), or None when there is none."""
+    element = ElementTree.parse(path).getroot().find("profile")
+    return (element.text or "").strip() if element is not None else None
+
+
+def _main_state(env: Any, expect: Expect, label: str, profile: str) -> None:
+    """main as `profile` says, seen by its owner, by a non-owner and in config.xml."""
+    refusal = light_refusal("main")
+    owner = reconnect(env.sock("main"), "", seconds=10.0)
+    env.conns.append(owner)
+    expect.equal(f"{label}: owner hello profile", owner.call(3, "hello").get("profile"), profile)
+    agent = env.agent_conn("main")
+    hello = raw_call(agent, 1, "hello").get("result") or {}
+    expect.equal(f"{label}: non-owner hello profile", hello.get("profile"), profile)
+    tabs = raw_call(agent, 1, "list_tabs")
+    if profile == "light":
+        expect.equal(f"{label}: non-owner capabilities", hello.get("capabilities"), [])
+        expect.equal(f"{label}: non-owner list_tabs", error_of(tabs), ("permission_denied", refusal))
+    else:
+        expect.that(bool(hello.get("capabilities")), f"{label}: non-owner capabilities empty on Full: {hello}")
+        expect.that(tabs.get("ok") is True, f"{label}: non-owner list_tabs refused on Full: {tabs}")
+    expect.equal(f"{label}: config.xml <profile>", _main_profile_in_config(env.config_path), profile)
+
+
+def check_l13(suite: InstanceSuite, expect: Expect) -> None:
+    with suite.env() as env:
+        _, owner, srv_pid = env.start_server("main")
+        tab = env.open_shell(owner, name="keep-me")
+        sh_pid = shell_pid(owner, env.home, tab)
+
+        reply = raw_call(owner, 3, "profile_set", profile="light")
+        result = reply.get("result") or {}
+        expect.equal("profile_set light reply", (reply.get("ok"), result.get("profile"), result.get("post_ai")), (True, "light", True))
+        _main_state(env, expect, "after profile_set light", "light")
+
+        done = env.cli("server", "restart")
+        expect.equal("server restart exit", done.returncode, 0)
+        _main_state(env, expect, "after server restart", "light")
+        expect.equal("server pid after restart", int(reconnect(env.sock("main"), "").call(3, "hello")["server_pid"]), srv_pid)
+        expect.that(alive(sh_pid), f"the shell {sh_pid} ended in the restart")
+
+        done = env.cli("server", "reset")
+        expect.equal("server reset exit", done.returncode, 0)
+        _main_state(env, expect, "after server reset", "light")
+
+        owner = reconnect(env.sock("main"), "", seconds=10.0)
+        env.conns.append(owner)
+        reply = raw_call(owner, 3, "profile_set", profile="full")
+        result = reply.get("result") or {}
+        expect.equal("profile_set full reply", (reply.get("ok"), result.get("profile"), result.get("post_ai")), (True, "full", False))
+        _main_state(env, expect, "after profile_set full", "full")
+
+        for profile in ("light", "full"):
+            done = env.cli("instance", "profile", "main", profile)
+            expect.equal(f"instance profile main {profile} exit", (done.returncode, done.stderr.strip()), (0, ""))
+            _main_state(env, expect, f"after instance profile main {profile}", profile)
+
+
 # ---------------------------------------------------------------- L9 to L12 (windows)
 
 
@@ -750,6 +821,7 @@ CHECKS: dict[str, tuple[str, Callable[[InstanceSuite, Expect], None]]] = {
     "L10": ("light-no-ai-card", check_l10),
     "L11": ("profile-switch-dialog", check_l11),
     "L12": ("remote-light-window", check_l12),
+    "L13": ("main-profile-switch", check_l13),
 }
 
 FAULTS: dict[str, list[str]] = {
@@ -765,6 +837,7 @@ FAULTS: dict[str, list[str]] = {
     "light-shows-ai-card": ["L10"],
     "profile-dialog-missing": ["L11"],
     "remote-light-not-greyed": ["L12"],
+    "main-profile-ignored": ["L13"],
 }
 
 

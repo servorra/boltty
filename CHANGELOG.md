@@ -39,7 +39,7 @@
   features stay off whatever a window asks. Sessions, `run`, logs and updates work as on Full. `profile_set` (and
   `boltty-cli instance profile`) switches a running server at once: to Light it ends ACP agents, agent access and AI
   streams and keeps the shells. A Light server takes 8 agent connections at once, a Full one 32 (docs/sessions.md,
-  "Full and Light").
+  "Full and Light"). `main` can be Light too, through the top-level `profile` key (Full by default).
 - `driven_from`: a program in a live pane of an instance listed there may run the session commands on this one,
   `run` included, without the owner token, and nothing else; it may start the server when it is stopped
   (docs/sessions.md, "Driving one server from another").

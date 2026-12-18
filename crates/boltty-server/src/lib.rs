@@ -86,7 +86,10 @@ pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: c
 }
 /// Gives the engine instance `instance`'s profile (Full when `full_anyway`) and the instances it is driven from.
 fn apply_entry(engine: &Engine, config: &config::Config, instance: &str, full_anyway: bool) {
-    let light = boltty_client::servers::profile_of(config, instance) == boltty_state::instances::Profile::Light;
+    // The planted fault `main-profile-ignored` keeps `main` Full whatever its config says.
+    let ignored = instance == boltty_core::instance::MAIN && boltty_core::faults::main_profile_ignored();
+    let light =
+        boltty_client::servers::profile_of(config, instance) == boltty_state::instances::Profile::Light && !ignored;
     if engine.light() != (light && !full_anyway) {
         engine.set_light(light && !full_anyway);
     }
@@ -162,7 +165,13 @@ fn run_server_with(
     if let Some(path) = settings_path {
         engine.0.set_profile_writer(Box::new(move |light| {
             let mut settings = settings::Settings::open(&path)?;
-            settings.set_instance(instance, "profile", Some(serde_json::json!(if light { "light" } else { "full" })))
+            let profile = serde_json::json!(if light { "light" } else { "full" });
+            // `main`'s profile is the top-level key, another instance's the one in its entry.
+            if instance == boltty_core::instance::MAIN {
+                settings.set("profile", profile).map(|_| ())
+            } else {
+                settings.set_instance(instance, "profile", Some(profile))
+            }
         }));
     }
     // The secrets the keyring holds for AI help (the ChatGPT sign-in's tokens) go to the masker before any pane runs.

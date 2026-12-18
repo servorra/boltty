@@ -377,6 +377,16 @@ pub fn driver_gets_owner() -> bool {
     planted("driver-gets-owner")
 }
 
+/// `main` stays Full whatever its top-level `profile` says.
+pub fn main_profile_ignored() -> bool {
+    planted("main-profile-ignored")
+}
+
+/// A driver's hello may name a client or claim a window, as the owner's does.
+pub fn driver_hello_claims() -> bool {
+    planted("driver-hello-claims")
+}
+
 /// A program that left its pane (after setsid, or whose pane closed) still drives as if it sat in it.
 pub fn driver_orphan_allowed() -> bool {
     planted("driver-orphan-allowed")

@@ -73,10 +73,11 @@ impl Restarted {
     }
 }
 
-/// The profile of instance `name` in `config`: `main` is always Full.
+/// The profile of instance `name` in `config`: `main`'s is the top-level `profile` (Full by default), another
+/// instance's the `profile` of its entry (Light by default).
 pub fn profile_of(config: &Config, name: &str) -> Profile {
     if name == MAIN {
-        return Profile::Full;
+        return config.profile;
     }
     config.instance(name).map_or(Profile::default(), |entry| entry.profile)
 }

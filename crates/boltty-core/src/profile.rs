@@ -3,8 +3,8 @@
 //! A server is Full (everything) or Light: sessions, attach, capture, send and wait, `run`, logs, update handover and
 //! restore, with AI help, the agent API, Blocks and agent cards off. Light holds the AI features switch on as the
 //! command line's `--post-ai` does, and no window can lift it; the owner's AI help and agent requests are refused with
-//! [`Engine::light_reason`]. `main` is always Full; the profile of another instance comes from its config entry, and
-//! `profile_set` switches a running server.
+//! [`Engine::light_reason`]. `main`'s profile is the config's top-level `profile` (Full by default), another
+//! instance's the `profile` of its entry (Light by default), and `profile_set` switches a running server.
 //!
 //! A program in a live pane of another instance that this one lists under `driven_from` is a driver: it may use the
 //! session commands (new, ls, has, rename, send, capture, wait, detach, run, kill) without the owner token, and
@@ -69,7 +69,7 @@ impl Engine {
     }
 
     /// `profile_set`: `{"profile": "full" | "light"}`. The settings file is written first, then the server switches;
-    /// answers `{profile, post_ai, ended_agents}`. `main` is always Full.
+    /// answers `{profile, post_ai, ended_agents}`. `main` may be switched as any other instance.
     pub(super) fn profile_set(&self, args: &Value) -> Result<Value, CoreError> {
         fields(args, &["profile"])?;
         let light = match args.get("profile").and_then(Value::as_str) {
@@ -77,9 +77,6 @@ impl Engine {
             Some("light") => true,
             _ => return Err(invalid("profile must be \"full\" or \"light\"")),
         };
-        if light && crate::instance::is_main() {
-            return Err(invalid("main is always a Full server"));
-        }
         if let Some(writer) = &*self.0.1.profile_writer.lock().unwrap() {
             writer(light).map_err(|message| error("internal", format!("writing the profile: {message}")))?;
         }
