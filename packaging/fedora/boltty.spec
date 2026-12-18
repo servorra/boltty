@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.5.1~dev.3
+Version:        2.5.1
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -62,8 +62,11 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
-* Fri Dec 18 2026 Marc Mironescu <marcm@servorra.com> - 2.5.1~dev.3-1
-- Development build.
+* Fri Dec 18 2026 Marc Mironescu <marcm@servorra.com> - 2.5.1-1
+- Closing a pane gives the keyboard to its neighbour.
+- Settings > Servers keeps a running server's name on its card.
+- The side shell's bar shows ~ for the home folder.
+- A window reconnects after an update without waiting for its own drawing.
 
 * Fri Dec 18 2026 Marc Mironescu <marcm@servorra.com> - 2.5.0-1
 - Server instances with Full and Light profiles, and driving one server from another.
