@@ -1194,7 +1194,7 @@ impl Config {
                 "log_folder" => {
                     let folder = PathBuf::from(value.as_str().ok_or("log_folder must be a folder's path")?);
                     if !folder.is_absolute() {
-                        return Err("log_folder must be an absolute path, such as /home/you/boltty-logs".into());
+                        return Err("log_folder must be an absolute path, such as /srv/boltty-logs".into());
                     }
                     config.log_folder = Some(folder);
                 }
