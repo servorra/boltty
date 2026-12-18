@@ -1,0 +1,823 @@
+//! Window groups: which window holds each tab (designs/instances-windows-plan.md part 5).
+//!
+//! The server keeps them beside the workspace, never inside a workspace group, so a window or a state file from before
+//! them reads every workspace as it always did. Each pane of a windowed tab maps to its window's id (`w1`, `w2`, ...,
+//! never reused while the server runs); a tab belongs to the window of its panes, and a tab whose panes map to none is
+//! loose until the next window takes it. A tab's id in every reply is its group's first pane, as `session_list` names
+//! it.
+//!
+//! A window names its group in its v3 `hello` (`window: "new"` or an id). The group stays open while a connection of
+//! that client holds it and for 10 s after the last one drops, so a window that lost its link takes its own group
+//! back; then it is closed, with its tabs and shells running. A window that sees its own group gets only that group's
+//! tabs from `workspace_get`, with a revision of the group's own, and its `workspace_set` is merged back into the
+//! slots its tabs hold in the one global order, so windows never conflict with each other.
+//!
+//! Everything here runs under the engine's state lock, so a move, a merge, an end and a reopen are each atomic
+//! against the others. The groups' timed changes (a grace running out) are made when the groups are next read.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde_json::{Value, json};
+
+use super::{CoreError, Engine, State, error, fields, invalid, sessions::request_client, string};
+use crate::{faults, session::WorkspaceGroup};
+
+/// How long a group stays open, held for its window, after the window's last connection drops; and how long a
+/// group made for a window that has not connected yet waits for it.
+pub(crate) const GRACE: Duration = Duration::from_secs(10);
+/// The most window groups a server keeps, open and closed.
+const MAX_GROUPS: usize = 256;
+/// The most window groups under the planted fault `windows-limit-low`.
+const LOW_GROUPS: usize = 8;
+/// The longest window id a request may name.
+const ID_MAX: usize = 64;
+
+/// One window group.
+pub(crate) struct Group {
+    pub(crate) id: String,
+    pub(crate) open: bool,
+    /// The client (window process) that holds it; None while it waits for a window to claim it, and while closed.
+    pub(crate) holder: Option<String>,
+    /// When an open group without a live holder closes.
+    pub(crate) grace_until: Option<Instant>,
+    /// When its window last asked for its tabs or set them, in Unix seconds.
+    pub(crate) focused_at: u64,
+    /// When it closed, in Unix seconds; None while open.
+    pub(crate) closed_at: Option<u64>,
+    /// Its own workspace revision: it changes whenever its own tabs do, and never for another window's.
+    pub(crate) revision: u64,
+    /// Its tabs as they were last seen, to tell when they changed.
+    signature: String,
+    /// Whether it has had a tab: one that loses its last tab goes away, a new one waits for its first.
+    pub(crate) had_tabs: bool,
+}
+
+/// Every window group of the server and the window of each windowed pane.
+#[derive(Default)]
+pub(crate) struct Windows {
+    pub(crate) next: u64,
+    pub(crate) groups: Vec<Group>,
+    pub(crate) pane_window: BTreeMap<String, String>,
+    /// Panes whose window was ended and that are closing: no window takes them.
+    ending: BTreeSet<String>,
+}
+
+/// Unix seconds now.
+pub(crate) fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Whether `id` may name a window: 1 to 64 printable ASCII characters other than space and `/`. The planted fault
+/// `window-id-unchecked` takes any id.
+pub(crate) fn valid_id(id: &str) -> bool {
+    if faults::planted("window-id-unchecked") {
+        return true;
+    }
+    (1..=ID_MAX).contains(&id.len()) && id.bytes().all(|b| (0x21..=0x7e).contains(&b) && b != b'/')
+}
+
+/// A window id from a request field, checked.
+fn id_field<'a>(args: &'a Value, key: &str) -> Result<&'a str, CoreError> {
+    let id = string(args, key)?;
+    if !valid_id(id) {
+        return Err(invalid(format!("{key} must be a window id: 1 to 64 printable ASCII characters, no space or /")));
+    }
+    Ok(id)
+}
+
+/// The refusal for an open group another window holds.
+fn held_elsewhere(id: &str) -> CoreError {
+    error("conflict", format!("window {id} is open in another window"))
+}
+
+impl Group {
+    fn new(id: String, holder: Option<String>, now: Instant) -> Self {
+        let grace_until = holder.is_none().then(|| now + GRACE);
+        Self {
+            id,
+            open: true,
+            holder,
+            grace_until,
+            focused_at: now_secs(),
+            closed_at: None,
+            revision: 1,
+            signature: String::new(),
+            had_tabs: false,
+        }
+    }
+
+    fn close(&mut self) {
+        self.open = false;
+        self.holder = None;
+        self.grace_until = None;
+        self.closed_at = Some(now_secs());
+    }
+}
+
+impl Windows {
+    fn limit() -> usize {
+        if faults::planted("windows-limit-low") { LOW_GROUPS } else { MAX_GROUPS }
+    }
+
+    pub(crate) fn group(&self, id: &str) -> Option<&Group> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+
+    fn group_mut(&mut self, id: &str) -> Option<&mut Group> {
+        self.groups.iter_mut().find(|g| g.id == id)
+    }
+
+    /// The open group `client` holds.
+    pub(crate) fn held_by(&self, client: &str) -> Option<&str> {
+        if client.is_empty() {
+            return None;
+        }
+        self.groups.iter().find(|g| g.open && g.holder.as_deref() == Some(client)).map(|g| g.id.as_str())
+    }
+
+    /// The window of workspace group `group`: its first pane's.
+    pub(crate) fn of_group(&self, group: &WorkspaceGroup) -> Option<&str> {
+        group.layout.leaves().into_iter().find_map(|pane| self.pane_window.get(&pane)).map(String::as_str)
+    }
+
+    /// The open group with a holder that was focused last; ties go to the newest.
+    fn most_recent_open(&self) -> Option<&str> {
+        self.groups
+            .iter()
+            .filter(|g| g.open && g.holder.is_some())
+            .max_by_key(|g| g.focused_at)
+            .map(|g| g.id.as_str())
+    }
+
+    /// A new group, open: held by `holder`, or waiting [`GRACE`] for a window to claim it.
+    fn create(&mut self, holder: Option<String>, now: Instant) -> Result<String, CoreError> {
+        if self.groups.len() >= Self::limit() {
+            return Err(error("resource_limit", format!("at most {} windows", Self::limit())));
+        }
+        self.next += 1;
+        let id = format!("w{}", self.next);
+        self.groups.push(Group::new(id.clone(), holder, now));
+        Ok(id)
+    }
+
+    /// Gives every loose pane of `groups` to window `id`.
+    fn take_loose(&mut self, groups: &[WorkspaceGroup], id: &str) {
+        for group in groups {
+            for pane in group.layout.leaves() {
+                if !self.pane_window.contains_key(&pane) && !self.ending.contains(&pane) {
+                    self.pane_window.insert(pane, id.to_owned());
+                }
+            }
+        }
+    }
+
+    /// Puts every pane of workspace group `group` in window `id`.
+    fn assign(&mut self, group: &WorkspaceGroup, id: &str) {
+        for pane in group.layout.leaves() {
+            self.pane_window.insert(pane, id.to_owned());
+        }
+    }
+
+    /// Brings the groups up to date with the workspace and the clock: forgets ended panes, closes groups whose grace
+    /// ran out, removes groups that lost their last live tab (a tab whose shells all exited counts as gone: its
+    /// window would close it), and gives a group whose tabs changed a new revision.
+    pub(crate) fn tidy(
+        &mut self,
+        groups: &[WorkspaceGroup],
+        has_view: &dyn Fn(&str) -> bool,
+        finished: &dyn Fn(&str) -> bool,
+        now: Instant,
+    ) {
+        let live: BTreeSet<String> = groups.iter().flat_map(|g| g.layout.leaves()).collect();
+        self.pane_window.retain(|pane, _| live.contains(pane));
+        self.ending.retain(|pane| live.contains(pane));
+        let never_closes = faults::planted("grace-never-closes");
+        let stuck_open = faults::planted("new-window-stuck-open");
+        for group in &mut self.groups {
+            if !group.open {
+                continue;
+            }
+            match &group.holder {
+                Some(holder) if has_view(holder) => group.grace_until = None,
+                Some(_) => {
+                    let until = *group.grace_until.get_or_insert(now + GRACE);
+                    if until <= now && !never_closes {
+                        group.close();
+                    }
+                }
+                None => {
+                    if group.grace_until.is_some_and(|until| until <= now) && !stuck_open {
+                        group.close();
+                    }
+                }
+            }
+        }
+        let keep_empty = faults::planted("last-tab-keeps-empty-window");
+        let mut own: BTreeMap<String, Vec<&WorkspaceGroup>> = BTreeMap::new();
+        for group in groups {
+            if let Some(id) = self.of_group(group) {
+                own.entry(id.to_owned()).or_default().push(group);
+            }
+        }
+        let mut gone: Vec<String> = Vec::new();
+        self.groups.retain_mut(|group| {
+            let tabs = own.get(&group.id).map_or(&[][..], Vec::as_slice);
+            let live = tabs.iter().any(|tab| tab.layout.leaves().iter().any(|pane| !finished(pane)));
+            if !live {
+                let keep = !group.had_tabs || keep_empty;
+                if !keep {
+                    gone.push(group.id.clone());
+                }
+                return keep;
+            }
+            group.had_tabs = true;
+            let signature = serde_json::to_string(tabs).unwrap_or_default();
+            if signature != group.signature {
+                group.signature = signature;
+                group.revision += 1;
+            }
+            true
+        });
+        if !gone.is_empty() {
+            self.pane_window.retain(|_, window| !gone.contains(window));
+        }
+    }
+
+    /// The client `client`'s last connection closed: the open groups it holds start their grace. The planted fault
+    /// `move-orphans-on-close` drops those groups' tabs from every window instead.
+    pub(crate) fn client_left(&mut self, client: &str, now: Instant) {
+        let mut left = Vec::new();
+        for group in self.groups.iter_mut().filter(|g| g.open && g.holder.as_deref() == Some(client)) {
+            group.grace_until = Some(now + GRACE);
+            left.push(group.id.clone());
+        }
+        if faults::planted("move-orphans-on-close") {
+            self.pane_window.retain(|_, window| !left.contains(window));
+        }
+    }
+}
+
+/// A tab's project, for a window's title: the folder of the git repository its folder is in, else its folder's name.
+fn project_of(cwd: &str) -> Option<String> {
+    let mut path = Path::new(cwd);
+    loop {
+        if path.join(".git").exists() {
+            return path.file_name().map(|n| n.to_string_lossy().into_owned());
+        }
+        match path.parent() {
+            Some(parent) => path = parent,
+            None => break,
+        }
+    }
+    Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned())
+}
+
+/// `text` without control characters (below 0x20, 0x7f, C1) and bidi controls.
+fn printable(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}')
+        })
+        .collect()
+}
+
+impl Engine {
+    /// Whether this server offers window groups (its hello says `window_groups`). The planted fault
+    /// `window-groups-disabled` turns them off.
+    pub fn window_groups_enabled(&self) -> bool {
+        !faults::planted("window-groups-disabled")
+    }
+
+    /// Brings `s.windows` up to date (see [`Windows::tidy`]).
+    pub(super) fn windows_tidy(s: &mut State) {
+        let State { windows, workspace, clients, tabs, .. } = s;
+        windows.tidy(
+            &workspace.groups,
+            &|client| clients.has_view(client),
+            &|pane| tabs.get(pane).is_some_and(|tab| tab.shell_finished()),
+            Instant::now(),
+        );
+    }
+
+    /// The v3 hello's `window` from client `client`: `"new"` makes a group for it, an id claims that group. A group
+    /// open for another client that still has a connection, or is within its grace, is refused with `conflict`. A
+    /// claimed group takes every loose tab. Gives the group's id.
+    pub fn window_hello(&self, client: &str, window: &str) -> Result<String, CoreError> {
+        if window != "new" && !valid_id(window) {
+            return Err(invalid("window must be \"new\" or a window id: 1 to 64 printable ASCII characters"));
+        }
+        // The planted fault `reopen-race-double-claim` checks the group, lets go of the lock and claims it later
+        // without looking again, so two windows racing for one closed group can both win.
+        let racy = faults::planted("reopen-race-double-claim") && window != "new";
+        let mut s = self.0.0.lock().unwrap();
+        Self::windows_tidy(&mut s);
+        let now = Instant::now();
+        let id = if window == "new" {
+            s.windows.create(Some(client.to_owned()), now)?
+        } else {
+            let alive = |holder: &str| s.clients.has_view(holder);
+            let group = s.windows.group(window).ok_or_else(|| error("not_found", format!("no window {window}")))?;
+            if group.open
+                && let Some(holder) = group.holder.as_deref()
+                && holder != client
+                && (alive(holder) || group.grace_until.is_some_and(|until| until > now))
+                && !faults::planted("window-steals-group")
+            {
+                return Err(held_elsewhere(window));
+            }
+            if racy {
+                drop(s);
+                std::thread::sleep(Duration::from_millis(50));
+                s = self.0.0.lock().unwrap();
+            }
+            let group = s.windows.group_mut(window).ok_or_else(|| error("not_found", format!("no window {window}")))?;
+            group.open = true;
+            group.holder = Some(client.to_owned());
+            group.grace_until = None;
+            group.closed_at = None;
+            group.focused_at = now_secs();
+            window.to_owned()
+        };
+        let State { windows, workspace, .. } = &mut *s;
+        windows.take_loose(&workspace.groups, &id);
+        Self::windows_tidy(&mut s);
+        drop(s);
+        self.0.1.workspace_signal.notify();
+        Ok(id)
+    }
+
+    /// The window the requesting client holds open, if any.
+    pub(super) fn request_window(s: &State) -> Option<String> {
+        s.windows.held_by(&request_client()).map(str::to_owned)
+    }
+
+    /// After a new tab whose pane is `pane`: it joins the requesting client's window, else the window focused last,
+    /// else it stays loose for the next window.
+    pub(super) fn place_new_tab(s: &mut State, pane: &str) {
+        let target = Self::request_window(s).or_else(|| s.windows.most_recent_open().map(str::to_owned));
+        if let Some(id) = target {
+            s.windows.pane_window.insert(pane.to_owned(), id);
+        }
+    }
+
+    /// Puts the tab holding `pane` in window `id`, when that window is open (a pane's new session, `new --window`).
+    pub(super) fn place_tab_in(s: &mut State, pane: &str, id: &str) {
+        if !s.windows.group(id).is_some_and(|g| g.open) {
+            return;
+        }
+        if let Some(group) = s.workspace.groups.iter().find(|g| g.layout.contains(pane)).cloned() {
+            s.windows.assign(&group, id);
+        }
+    }
+
+    /// The window of the tab holding `pane`.
+    pub(super) fn window_of_pane(s: &State, pane: &str) -> Option<String> {
+        s.windows.pane_window.get(pane).cloned()
+    }
+
+    /// The workspace as window `id` sees it: its own tabs in the global order, its own revision, and `active` as an
+    /// index into its own tabs. The planted fault `window-view-all` shows every tab.
+    pub(super) fn window_view(&self, s: &State, id: &str) -> Value {
+        let mut value = self.workspace_view(s);
+        if faults::planted("window-view-all") {
+            return value;
+        }
+        let own: Vec<usize> = s
+            .workspace
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| s.windows.of_group(g) == Some(id))
+            .map(|(index, _)| index)
+            .collect();
+        let global_active = value["active"].as_u64().map_or(s.workspace.active, |a| a as usize);
+        let groups: Vec<Value> = own.iter().map(|index| value["groups"][*index].clone()).collect();
+        let own_panes: BTreeSet<String> =
+            own.iter().flat_map(|index| s.workspace.groups[*index].layout.leaves()).collect();
+        if let Some(detached) = value["detached"].as_array() {
+            let kept: Vec<Value> =
+                detached.iter().filter(|p| p.as_str().is_some_and(|p| own_panes.contains(p))).cloned().collect();
+            value["detached"] = json!(kept);
+        }
+        value["groups"] = json!(groups);
+        value["active"] = json!(own.iter().position(|index| *index == global_active).unwrap_or(0));
+        value["revision"] = json!(s.windows.group(id).map_or(0, |g| g.revision));
+        value
+    }
+
+    /// The unwindowed workspace. The planted fault `old-call-filtered` filters it to the window focused last.
+    pub(super) fn plain_workspace_view(&self, s: &State) -> Value {
+        if faults::planted("old-call-filtered")
+            && let Some(id) = s.windows.most_recent_open()
+        {
+            return self.window_view(s, id);
+        }
+        self.workspace_view(s)
+    }
+
+    /// Window `id`'s `workspace_set`: its own tabs, checked against its own panes and its own revision, merged back
+    /// into the global slots its tabs hold. Gives the window's new view.
+    pub(super) fn window_set(&self, s: &mut State, id: &str, args: &Value) -> Result<Value, CoreError> {
+        let revision = super::number(args, "revision", 0, u64::MAX)?;
+        let own_revision = s.windows.group(id).map_or(0, |g| g.revision);
+        let checked = if faults::planted("revision-stays-global") { s.workspace.revision } else { own_revision };
+        if revision != checked && !faults::planted("per-window-revision-unchecked") {
+            return Err(error("conflict", "workspace revision changed"));
+        }
+        // A window may send its tabs back as its view gave them: the view's own count of other clients showing a tab
+        // is read-only and left out here.
+        let mut groups = args.get("groups").cloned().unwrap_or(Value::Null);
+        if let Some(list) = groups.as_array_mut() {
+            for group in list.iter_mut().filter_map(Value::as_object_mut) {
+                group.remove("clients");
+            }
+        }
+        let submitted: crate::session::Workspace =
+            serde_json::from_value(json!({"revision": 0, "groups": groups, "active": args.get("active")}))
+                .map_err(|_| invalid("invalid workspace"))?;
+        let slots: Vec<usize> = s
+            .workspace
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| s.windows.of_group(g) == Some(id))
+            .map(|(index, _)| index)
+            .collect();
+        if !faults::planted("workspace-set-crosses-window") {
+            let own: BTreeSet<String> = slots.iter().flat_map(|i| s.workspace.groups[*i].layout.leaves()).collect();
+            let given: Vec<String> = submitted.groups.iter().flat_map(|g| g.layout.leaves()).collect();
+            let unique: BTreeSet<String> = given.iter().cloned().collect();
+            if unique.len() != given.len() || unique != own {
+                return Err(invalid("a window's workspace holds exactly its own panes, each once"));
+            }
+            if (submitted.groups.is_empty() && submitted.active != 0)
+                || (!submitted.groups.is_empty() && submitted.active >= submitted.groups.len())
+            {
+                return Err(invalid("active is not one of the window's tabs"));
+            }
+        }
+        // Each submitted tab goes into the next slot this window's tabs held; fewer tabs leave the last slots out,
+        // more go after the last slot. The planted fault `merge-reorders` puts them all at the end.
+        let mut merged: Vec<WorkspaceGroup> = Vec::with_capacity(s.workspace.groups.len() + submitted.groups.len());
+        let mut given = submitted.groups.clone().into_iter();
+        let reorder = faults::planted("merge-reorders");
+        let last = slots.last().copied();
+        for (index, group) in s.workspace.groups.iter().enumerate() {
+            if slots.contains(&index) {
+                if !reorder && let Some(next) = given.next() {
+                    merged.push(next);
+                }
+            } else {
+                merged.push(group.clone());
+            }
+            if !reorder && Some(index) == last {
+                merged.extend(given.by_ref());
+            }
+        }
+        merged.extend(given);
+        let focus = submitted.groups.get(submitted.active).map(|g| g.focus.clone());
+        let active = focus
+            .and_then(|pane| merged.iter().position(|g| g.layout.contains(&pane)))
+            .unwrap_or(s.workspace.active.min(merged.len().saturating_sub(1)));
+        let workspace = crate::session::Workspace {
+            revision: s
+                .workspace
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| error("resource_limit", "workspace revision exhausted"))?,
+            groups: merged,
+            active,
+        };
+        if !workspace.valid(s.tabs.keys()) {
+            return Err(invalid("invalid workspace layout, focus or active group"));
+        }
+        // A pane the window took into one of its tabs is the window's.
+        for group in &submitted.groups {
+            s.windows.assign(group, id);
+        }
+        s.workspace = workspace;
+        self.workspace_chosen(s);
+        Self::windows_tidy(s);
+        if let Some(group) = s.windows.group_mut(id) {
+            // Its own set is always a new revision, also when it changed nothing.
+            group.revision += 1;
+            group.focused_at = now_secs();
+        }
+        Ok(self.window_view(s, id))
+    }
+
+    /// A window asked for its tabs: it is the window focused last.
+    pub(super) fn window_touched(s: &mut State, id: &str) {
+        if let Some(group) = s.windows.group_mut(id) {
+            group.focused_at = now_secs();
+        }
+    }
+
+    /// The v3 window operations (owner only): `windows_list`, `window_close`, `tab_move`, `windows_merge`,
+    /// `window_reopen` and `window_end`. None for any other operation.
+    pub(super) fn window_request(&self, op: &str, args: &Value) -> Option<Result<Value, CoreError>> {
+        let allowed: &[&str] = match op {
+            "windows_list" => &[],
+            "window_close" | "window_reopen" | "window_end" => &["window"],
+            "tab_move" => &["tab_id", "window"],
+            "windows_merge" => &["into"],
+            _ => return None,
+        };
+        let unchecked = faults::planted("window-ops-unchecked");
+        if !unchecked && let Err(problem) = fields(args, allowed) {
+            return Some(Err(problem));
+        }
+        Some(match op {
+            "windows_list" => Ok(self.windows_list()),
+            "window_close" => self.window_close(args),
+            "tab_move" => self.tab_move(args, unchecked),
+            "windows_merge" => self.windows_merge(args, unchecked),
+            "window_reopen" => self.window_reopen(args),
+            _ => self.window_end(args, unchecked),
+        })
+    }
+
+    /// `windows_list`: open groups in the order they were made, then closed ones, last closed first.
+    pub(crate) fn windows_list(&self) -> Value {
+        // The groups are read under the state lock; the tabs' folders after it, since reading one locks the terminal.
+        struct Listed {
+            id: String,
+            open: bool,
+            focused_at: u64,
+            closed_at: Option<u64>,
+            tabs: Vec<String>,
+            /// Each tab's name and terminal, for the title.
+            named: Vec<(Option<String>, Option<std::sync::Arc<super::Tab>>, String)>,
+        }
+        let mut listed: Vec<Listed> = {
+            let mut s = self.0.0.lock().unwrap();
+            Self::windows_tidy(&mut s);
+            let mut listed: Vec<Listed> = s
+                .windows
+                .groups
+                .iter()
+                .map(|g| Listed {
+                    id: g.id.clone(),
+                    open: g.open,
+                    focused_at: g.focused_at,
+                    closed_at: g.closed_at,
+                    tabs: Vec::new(),
+                    named: Vec::new(),
+                })
+                .collect();
+            for group in &s.workspace.groups {
+                if let Some(id) = s.windows.of_group(group)
+                    && let Some(entry) = listed.iter_mut().find(|l| l.id == id)
+                {
+                    let first = group.layout.leaves().into_iter().next().unwrap_or_default();
+                    entry.tabs.push(first.clone());
+                    entry.named.push((group.name.clone(), s.tabs.get(&group.focus).cloned(), first));
+                }
+            }
+            listed
+        };
+        let number = |id: &str| id[1..].parse::<u64>().unwrap_or(u64::MAX);
+        let (mut open, mut closed): (Vec<Listed>, Vec<Listed>) = listed.drain(..).partition(|l| l.open);
+        open.sort_by_key(|l| number(&l.id));
+        closed.sort_by(|a, b| b.closed_at.cmp(&a.closed_at).then_with(|| number(&b.id).cmp(&number(&a.id))));
+        if faults::planted("closed-list-truncated") {
+            closed.truncate(10);
+        }
+        let mut seen_titles: BTreeMap<String, usize> = BTreeMap::new();
+        let windows: Vec<Value> = open
+            .into_iter()
+            .chain(closed)
+            .map(|entry| {
+                let tabs: Vec<(Option<String>, String)> = entry
+                    .named
+                    .iter()
+                    .map(|(name, tab, pane)| {
+                        let cwd = tab.as_ref().and_then(|tab| tab.terminal.lock().unwrap().cwd());
+                        (name.clone(), cwd.unwrap_or_else(|| name.clone().unwrap_or_else(|| pane.clone())))
+                    })
+                    .collect();
+                let base = Self::window_title(&tabs);
+                let count = seen_titles.entry(base.clone()).or_insert(0);
+                *count += 1;
+                let title = if *count == 1 { base } else { format!("{base} {count}") };
+                json!({
+                    "id": entry.id,
+                    "state": if entry.open { "open" } else { "closed" },
+                    "title": title,
+                    "tabs": entry.tabs,
+                    "focused_at": entry.focused_at,
+                    "closed_at": entry.closed_at,
+                })
+            })
+            .collect();
+        json!({"windows": windows})
+    }
+
+    /// A window's title from its tabs, in order (each a user's name for the tab, or its folder): the projects of the
+    /// first ones, up to three, then "and N more"; printable characters only.
+    fn window_title(tabs: &[(Option<String>, String)]) -> String {
+        let mut names: Vec<String> = Vec::new();
+        for (name, cwd) in tabs {
+            let project = project_of(cwd).or_else(|| name.clone()).unwrap_or_else(|| cwd.clone());
+            let project = printable(&project);
+            if !project.is_empty() && !names.contains(&project) {
+                names.push(project);
+            }
+        }
+        match names.len() {
+            0 => "Boltty".to_owned(),
+            1..=3 => names.join(", "),
+            n => format!("{} and {} more", names[..3].join(", "), n - 3),
+        }
+    }
+
+    fn window_close(&self, args: &Value) -> Result<Value, CoreError> {
+        let id = id_field(args, "window")?;
+        let mut s = self.0.0.lock().unwrap();
+        Self::windows_tidy(&mut s);
+        let group = s.windows.group_mut(id).ok_or_else(|| error("not_found", format!("no window {id}")))?;
+        if group.open {
+            group.close();
+        }
+        // The planted fault `move-orphans-on-close` drops the closed window's tabs from every window.
+        if faults::planted("move-orphans-on-close") {
+            s.windows.pane_window.retain(|_, window| window != id);
+        }
+        drop(s);
+        self.0.1.workspace_signal.notify();
+        Ok(json!({"window": id, "state": "closed"}))
+    }
+
+    fn tab_move(&self, args: &Value, unchecked: bool) -> Result<Value, CoreError> {
+        let tab = string(args, "tab_id")?;
+        let target = string(args, "window")?;
+        if target != "new" && !valid_id(target) {
+            return Err(invalid("window must be \"new\" or a window id: 1 to 64 printable ASCII characters"));
+        }
+        let mut s = self.0.0.lock().unwrap();
+        Self::windows_tidy(&mut s);
+        let group = s
+            .workspace
+            .groups
+            .iter()
+            .find(|g| g.layout.contains(tab))
+            .cloned()
+            .ok_or_else(|| error("not_found", format!("no tab {tab}")))?;
+        let now = Instant::now();
+        let id = if target == "new" {
+            s.windows.create(None, now)?
+        } else {
+            let found = s.windows.group(target).ok_or_else(|| error("not_found", format!("no window {target}")))?;
+            if !found.open && !unchecked {
+                return Err(invalid(format!("window {target} is closed")));
+            }
+            target.to_owned()
+        };
+        if s.windows.of_group(&group) == Some(id.as_str()) {
+            return Ok(json!({"window": id}));
+        }
+        // The planted fault `move-non-atomic` takes the tab out, lets go of the lock and puts it in later; when another
+        // move placed it meanwhile, that one is undone and the tab is left in no window.
+        if faults::planted("move-non-atomic") {
+            for pane in group.layout.leaves() {
+                s.windows.pane_window.remove(&pane);
+            }
+            drop(s);
+            std::thread::sleep(Duration::from_millis(30));
+            s = self.0.0.lock().unwrap();
+            if s.windows.of_group(&group).is_some() {
+                for pane in group.layout.leaves() {
+                    s.windows.pane_window.remove(&pane);
+                }
+                return Ok(json!({"window": id}));
+            }
+        }
+        s.windows.assign(&group, &id);
+        Self::windows_tidy(&mut s);
+        drop(s);
+        self.0.1.workspace_signal.notify();
+        self.0.1.window_signal.notify();
+        Ok(json!({"window": id}))
+    }
+
+    fn windows_merge(&self, args: &Value, unchecked: bool) -> Result<Value, CoreError> {
+        let into = id_field(args, "into")?.to_owned();
+        let mut s = self.0.0.lock().unwrap();
+        Self::windows_tidy(&mut s);
+        let target = s.windows.group(&into).ok_or_else(|| error("not_found", format!("no window {into}")))?;
+        if !target.open && !unchecked {
+            return Err(invalid(format!("window {into} is closed")));
+        }
+        // The others, focused last first, then by id.
+        let mut others: Vec<(u64, u64, String)> = s
+            .windows
+            .groups
+            .iter()
+            .filter(|g| g.open && g.id != into)
+            .map(|g| (g.focused_at, g.id[1..].parse::<u64>().unwrap_or(u64::MAX), g.id.clone()))
+            .collect();
+        others.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        // The planted fault `merge-deadlocks-or-loses` lets go of the lock between choosing and moving, so two merges
+        // racing each other can both go ahead.
+        if faults::planted("merge-deadlocks-or-loses") {
+            drop(s);
+            std::thread::sleep(Duration::from_millis(50));
+            s = self.0.0.lock().unwrap();
+        }
+        let order: Vec<String> = others.into_iter().map(|(_, _, id)| id).collect();
+        // The moved tabs go right after the target's last tab, window by window, each in its own order.
+        let mut moved: Vec<WorkspaceGroup> = Vec::new();
+        for id in &order {
+            moved.extend(s.workspace.groups.iter().filter(|g| s.windows.of_group(g) == Some(id.as_str())).cloned());
+        }
+        let moved_panes: BTreeSet<String> = moved.iter().flat_map(|g| g.layout.leaves()).collect();
+        let active_pane = s.workspace.groups.get(s.workspace.active).map(|g| g.focus.clone());
+        let mut kept: Vec<WorkspaceGroup> =
+            s.workspace.groups.iter().filter(|g| !g.layout.leaves().iter().any(|p| moved_panes.contains(p))).cloned().collect();
+        let after = kept.iter().rposition(|g| s.windows.of_group(g) == Some(into.as_str())).map_or(kept.len(), |i| i + 1);
+        let tail = kept.split_off(after);
+        kept.extend(moved.iter().cloned());
+        kept.extend(tail);
+        for group in &moved {
+            s.windows.assign(group, &into);
+        }
+        s.windows.groups.retain(|g| !order.contains(&g.id));
+        s.workspace.active = active_pane.and_then(|p| kept.iter().position(|g| g.layout.contains(&p))).unwrap_or(0);
+        s.workspace.groups = kept;
+        s.workspace.revision += 1;
+        Self::windows_tidy(&mut s);
+        let tabs = s.workspace.groups.iter().filter(|g| s.windows.of_group(g) == Some(into.as_str())).count();
+        drop(s);
+        self.0.1.workspace_signal.notify();
+        self.0.1.window_signal.notify();
+        Ok(json!({"window": into, "merged_windows": order.len(), "tabs": tabs}))
+    }
+
+    fn window_reopen(&self, args: &Value) -> Result<Value, CoreError> {
+        let id = id_field(args, "window")?;
+        let mut s = self.0.0.lock().unwrap();
+        Self::windows_tidy(&mut s);
+        let group = s.windows.group_mut(id).ok_or_else(|| error("not_found", format!("no window {id}")))?;
+        if group.open {
+            return Err(held_elsewhere(id));
+        }
+        group.open = true;
+        group.holder = None;
+        group.closed_at = None;
+        group.grace_until = Some(Instant::now() + GRACE);
+        Ok(json!({"window": id}))
+    }
+
+    fn window_end(&self, args: &Value, unchecked: bool) -> Result<Value, CoreError> {
+        let id = id_field(args, "window")?.to_owned();
+        let mut s = self.0.0.lock().unwrap();
+        Self::windows_tidy(&mut s);
+        let group = s.windows.group(&id).ok_or_else(|| error("not_found", format!("no window {id}")))?;
+        // The planted fault `end-races-with-reopen` takes a window that was reopened but that no window has claimed yet
+        // for a closed one, so an end racing a reopen ends the reopened window's shells.
+        let open = if faults::planted("end-races-with-reopen") { group.open && group.holder.is_some() } else { group.open };
+        if open && !unchecked {
+            return Err(invalid(format!("window {id} is open: close it first")));
+        }
+        let panes: Vec<String> =
+            s.windows.pane_window.iter().filter(|(_, w)| **w == id).map(|(pane, _)| pane.clone()).collect();
+        let ended = s.workspace.groups.iter().filter(|g| s.windows.of_group(g) == Some(id.as_str())).count();
+        for pane in &panes {
+            s.windows.pane_window.remove(pane);
+            s.windows.ending.insert(pane.clone());
+        }
+        s.windows.groups.retain(|g| g.id != id);
+        drop(s);
+        for pane in &panes {
+            let _ = self.request("close_tab", &json!({"tab_id": pane}), true);
+        }
+        self.0.1.workspace_signal.notify();
+        Ok(json!({"ended": ended}))
+    }
+
+    /// `session_list {windows: true}`: each entry gains the window of its tab (null for a loose tab).
+    pub(super) fn session_list_windows(&self, mut list: Value) -> Value {
+        let mut s = self.0.0.lock().unwrap();
+        Self::windows_tidy(&mut s);
+        if let Some(sessions) = list["sessions"].as_array_mut() {
+            for entry in sessions {
+                let window = entry["tab_id"].as_str().and_then(|pane| s.windows.pane_window.get(pane)).cloned();
+                entry["window"] = json!(window);
+            }
+        }
+        list
+    }
+
+    /// A pane's `session_switch` from window `id`: the named session's tab joins that window.
+    pub(super) fn pull_into_window(s: &mut State, index: usize, id: &str) {
+        if let Some(group) = s.workspace.groups.get(index).cloned()
+            && s.windows.group(id).is_some_and(|g| g.open)
+        {
+            s.windows.assign(&group, id);
+        }
+    }
+}

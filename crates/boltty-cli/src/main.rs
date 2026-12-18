@@ -15,6 +15,7 @@ const USAGE: &str = "usage: boltty-cli [--instance NAME] COMMAND
   server stop [--socket PATH]: stop the session server and its shells
   server restart [--socket PATH]: stop it and start a new one
   instance list|new|remove|profile|enable|disable: the session server instances (--instance NAME picks one for any command)
+  windows [--json] | windows move SESSION ID|new | windows merge ID | windows end ID: the server's windows
   connect HOST [SESSION]: a window for the session server on HOST, over ssh (SESSION shown first); without a display, its version, pid and pane count, or SESSION attached in this terminal
   update-server [--end-shells] [--socket PATH]: move the session server to the installed build, keeping its shells
   attach [NAME] [-d] [--socket PATH]: show a session in this terminal (no name: the picker)
@@ -80,7 +81,7 @@ fn main() -> ExitCode {
     // A session command may come after `--socket PATH`, as tmux takes `-S PATH` first.
     if first == "--socket"
         && let Some(command) =
-            args.get(2).filter(|command| sessions::handles(command) || matches!(command.as_str(), "attach" | "run"))
+            args.get(2).filter(|command| sessions::handles(command) || matches!(command.as_str(), "attach" | "run" | "windows"))
     {
         let rest: Vec<String> = args[..2].iter().chain(&args[3..]).cloned().collect();
         if command == "attach" {
@@ -88,6 +89,9 @@ fn main() -> ExitCode {
         }
         if command == "run" {
             return run::run(&rest);
+        }
+        if command == "windows" {
+            return boltty_cli::windows::run(&rest);
         }
         return sessions::run(command, &rest);
     }
@@ -109,6 +113,7 @@ fn main() -> ExitCode {
         "history" => status(history_cli::main(rest)),
         "hook" => hook::run(rest),
         "instance" => instance_cli::run(rest),
+        "windows" => boltty_cli::windows::run(rest),
         "run" => run::run(rest),
         "import-colors" => status(colours::import_colors(rest)),
         "server" => server_command::run(rest),

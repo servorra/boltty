@@ -15,6 +15,7 @@ mod sessions_pane;
 pub mod update_command;
 pub mod tui;
 pub mod instance_cli;
+pub mod windows;
 
 use std::{path::PathBuf, sync::OnceLock};
 

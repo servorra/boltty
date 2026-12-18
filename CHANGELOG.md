@@ -25,6 +25,12 @@
 - The settings `window_tabs` and `reopen_windows`, for the windows that own their tabs.
 - `boltty-cli server reset` ends every shell and starts the session server afresh, which is what `server restart`
   did before.
+- Window groups in the session server: each window that names one in its hello sees and arranges only its own tabs,
+  and two windows no longer conflict when both change their tabs. A closed window keeps its tabs and shells running
+  and can be opened again; tabs move between windows and windows merge (`windows_list`, `window_close`, `tab_move`,
+  `windows_merge`, `window_reopen`, `window_end`, and `session_list` with `windows`). `boltty-cli windows` lists them
+  and moves, merges and ends them, and `boltty-cli new --window ID` opens a session in a window. A window or script
+  that names no window sees every tab, as before.
 - Logs: a server can keep, per session, a `commands.log` with one record per command (who ran it, the command, its
   output and exit status) and `raw/` with everything each pane printed, masked before anything is written, folders
   0700 and files 0600. `log` turns it on for `main` and is on for Light instances; `log_folder`, `log_file_mib` and

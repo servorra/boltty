@@ -307,8 +307,9 @@ impl Engine {
         // The session settings are read again from the config by the new build; the clients' views belong to their
         // connections and are built again when they connect. Of the pane door only `started_from` is kept (after the
         // tabs); grants and questions end with the server that gave them, as they do at a restart. Side shells are not
-        // carried: like a restart, an update ends them.
-        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _, pane_door, sides: _ } =
+        // carried: like a restart, an update ends them. Window groups are not carried either: the new build starts with
+        // none, and each window claims a new one.
+        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _, pane_door, sides: _, windows: _ } =
             &*state;
         w.u64(*next_tab);
         w.u64(*next_command);
@@ -402,6 +403,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
                 settings: super::sessions::SessionSettings::default(),
                 pane_door,
                 sides: BTreeMap::new(),
+                windows: super::window_groups::Windows::default(),
             }),
             safety,
             Mutex::new(None),

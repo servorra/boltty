@@ -23,6 +23,8 @@ mod status;
 pub use status::set_request_connection;
 #[path = "window_changes.rs"]
 mod window_changes;
+#[path = "window_groups.rs"]
+pub(crate) mod window_groups;
 #[path = "readiness.rs"]
 mod readiness;
 #[path = "question.rs"]
@@ -595,6 +597,8 @@ struct State {
     pane_door: sessions_pane::PaneDoor,
     /// The panes' side shells, by their own id (`<pane>~side`); not tabs: never listed, laid out or restored.
     sides: BTreeMap<String, Arc<Tab>>,
+    /// Which window holds each tab (window_groups.rs).
+    windows: window_groups::Windows,
 }
 struct Inner(
     Mutex<State>,
@@ -638,6 +642,7 @@ impl Engine {
                 settings: sessions::SessionSettings::default(),
                 pane_door: sessions_pane::PaneDoor::default(),
                 sides: BTreeMap::new(),
+                windows: window_groups::Windows::default(),
             }),
             Arc::new(events::Safety::new()),
             Mutex::new(None),
@@ -1023,15 +1028,19 @@ impl Engine {
     /// Owner-only operations. The transport must authenticate before calling.
     /// Deliberately separate from the unprivileged v1/v2 dispatcher.
     pub fn owner_request(&self, op: &str, args: &Value) -> Result<Value, CoreError> {
+        if let Some(result) = self.window_request(op, args) {
+            return result;
+        }
         let allowed: &[&str] = match op {
             "workspace_get" | "shell_defaults" | "look_state" | "finished_shells" => &[],
             "workspace_set" => &["revision", "groups", "active"],
             "workspace_wait" => &["after", "timeout_ms"],
             "status" => &["tab_ids"],
             "tab_rename" => &["tab_id", "name", "handle"],
-            "session_new" => &["name", "handle", "title", "cwd", "argv", "rows", "cols"],
+            "session_new" => &["name", "handle", "title", "cwd", "argv", "rows", "cols", "window"],
             "session_get" => &["name"],
-            "session_list" | "session_handles" | "pane_commands_state" | "session_access_list" => &[],
+            "session_list" => &["windows"],
+            "session_handles" | "pane_commands_state" | "session_access_list" => &[],
             "pane_commands_confirm" => &["value", "forward_clipboard"],
             "session_access_end" => &["tab_id"],
             "session_detach_others" | "session_show" | "session_detach" => &["tab_id"],
@@ -1079,7 +1088,14 @@ impl Engine {
             "run_output" => return self.run_output(args),
             "session_new" => return self.session_new(args),
             "session_get" => return self.session_get(args),
-            "session_list" => return Ok(self.session_list(true)),
+            "session_list" => {
+                let windows = match args.get("windows") {
+                    None => false,
+                    Some(value) => value.as_bool().ok_or_else(|| invalid("windows must be boolean"))?,
+                };
+                let list = self.session_list(true);
+                return Ok(if windows { self.session_list_windows(list) } else { list });
+            }
             "session_handles" => return Ok(self.session_handles()),
             "session_detach_others" => return self.session_detach_others(args),
             "session_detach" => return self.session_detach(args),
@@ -1177,11 +1193,17 @@ impl Engine {
             return Ok(json!({"argv":[shell],"cwd":cwd,"home":home}));
         }
         if op == "workspace_get" {
-            let s = self.0.0.lock().unwrap();
+            let mut s = self.0.0.lock().unwrap();
             if s.shutdown || self.0.1.stopping() {
                 return Err(stopping_error());
             }
-            return Ok(self.workspace_view(&s));
+            Self::windows_tidy(&mut s);
+            // A window that named its group sees its own tabs; every other caller sees them all, as before.
+            if let Some(id) = Self::request_window(&s) {
+                Self::window_touched(&mut s, &id);
+                return Ok(self.window_view(&s, &id));
+            }
+            return Ok(self.plain_workspace_view(&s));
         }
         if op == "status" {
             return self.status_request(args);
@@ -1195,15 +1217,25 @@ impl Engine {
             loop {
                 let seen = self.0.1.workspace_signal.current();
                 {
-                    let s = self.0.0.lock().unwrap();
+                    let mut s = self.0.0.lock().unwrap();
                     let left = deadline.saturating_duration_since(Instant::now());
                     // A stopping server has emptied its workspace: a window must not take that for its last tab
                     // closing (and close itself) when the server ends under it.
                     if s.shutdown || self.0.1.stopping() {
                         return Err(stopping_error());
                     }
-                    if s.workspace.revision != after || left.is_zero() {
-                        return Ok(self.workspace_view(&s));
+                    Self::windows_tidy(&mut s);
+                    // A window waits on its own group's revision, every other caller on the global one.
+                    let window = Self::request_window(&s);
+                    let revision = match &window {
+                        Some(id) => s.windows.group(id).map_or(0, |g| g.revision),
+                        None => s.workspace.revision,
+                    };
+                    if revision != after || left.is_zero() {
+                        return Ok(match &window {
+                            Some(id) => self.window_view(&s, id),
+                            None => self.plain_workspace_view(&s),
+                        });
                     }
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -1217,6 +1249,19 @@ impl Engine {
         if op == "workspace_set" {
             let revision = number(args, "revision", 0, u64::MAX)?;
             let mut s = self.0.0.lock().unwrap();
+            Self::windows_tidy(&mut s);
+            // A window's own tabs, merged into the global order (window_groups.rs).
+            if let Some(id) = Self::request_window(&s) {
+                let reply = self.window_set(&mut s, &id, args)?;
+                drop(s);
+                self.apply_sizes();
+                self.0.1.window_signal.notify();
+                self.0.1.workspace_signal.notify();
+                if let Some(logs) = self.0.1.logs.get() {
+                    logs.names_changed();
+                }
+                return Ok(reply);
+            }
             if revision != s.workspace.revision {
                 return Err(error("conflict", "workspace revision changed"));
             }
@@ -1641,6 +1686,7 @@ impl Engine {
             Arc::new(Tab::new(rows, cols, allow, id.clone(), self.0.1.clone(), self.0.3.clone(), history, extended_keys)),
         );
         s.workspace.add(id.clone());
+        Self::place_new_tab(s, &id);
         Ok(id)
     }
 

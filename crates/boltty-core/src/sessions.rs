@@ -205,6 +205,11 @@ pub(super) struct Clients {
 }
 
 impl Clients {
+    /// Whether client `client` has a connection now.
+    pub(super) fn has_view(&self, client: &str) -> bool {
+        self.views.contains_key(client)
+    }
+
     /// The index of the group `client` has as its current tab.
     fn active(&self, workspace: &Workspace, client: &str) -> usize {
         if client == LEGACY || faults::shared_view() {
@@ -451,6 +456,9 @@ impl Engine {
                 if client != LEGACY {
                     clients.left += 1;
                 }
+                // The window groups it holds stay its own for their grace (window_groups.rs).
+                s.windows.client_left(&client, std::time::Instant::now());
+                let clients = &mut s.clients;
                 clients.views.remove(&client);
                 for sizes in clients.panes.values_mut() {
                     sizes.grids.remove(&client);
@@ -682,6 +690,22 @@ impl Engine {
         };
         let (rows, cols) = (size("rows", 24)?, size("cols", 80)?);
         super::dimensions(rows, cols)?;
+        // `window`: the open window the new session joins (`boltty-cli new --window`); refused before anything starts.
+        let window = match args.get("window") {
+            None | Some(Value::Null) => None,
+            Some(value) => {
+                let id = value
+                    .as_str()
+                    .filter(|id| super::window_groups::valid_id(id))
+                    .ok_or_else(|| invalid("window must be a window id: 1 to 64 printable ASCII characters"))?;
+                let s = self.0.0.lock().unwrap();
+                match s.windows.group(id) {
+                    None => return Err(error("not_found", format!("no window {id}"))),
+                    Some(group) if !group.open => return Err(invalid(format!("window {id} is closed"))),
+                    Some(_) => Some(id.to_owned()),
+                }
+            }
+        };
         let defaults = self.owner_request("shell_defaults", &json!({}))?;
         let argv = match args.get("argv") {
             None | Some(Value::Null) => defaults["argv"].clone(),
@@ -712,6 +736,9 @@ impl Engine {
             group.name = name;
             if let Some(handle) = handle {
                 s.clients.handles.insert(id.clone(), handle);
+            }
+            if let Some(window) = &window {
+                Self::place_tab_in(&mut s, &id, window);
             }
             self.0.1.workspace_signal.notify();
             self.0.1.window_signal.notify();

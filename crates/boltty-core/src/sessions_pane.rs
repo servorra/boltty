@@ -408,11 +408,26 @@ impl Engine {
     /// `session_switch` and `session_detach_own`: the window whose focus is in `pane` moves to the named session, or
     /// gets `pane`'s session detached.
     fn pane_move_window(&self, pane: &str, op: &str, args: &Value) -> Result<Value, CoreError> {
+        // The planted fault `unfocused-pane-moves-tab` pulls the session into the pane's window before the focus
+        // check.
+        if op == "session_switch" && faults::planted("unfocused-pane-moves-tab") {
+            let mut s = self.0.0.lock().unwrap();
+            if let Some(name) = args["name"].as_str()
+                && let Some(index) = self.find_session(&s, name)
+                && let Some(window) = Self::window_of_pane(&s, pane)
+            {
+                Self::pull_into_window(&mut s, index, &window);
+            }
+        }
         let client = self.focused_client(pane)?;
         let mut s = self.0.0.lock().unwrap();
         if op == "session_switch" {
             let name = string(args, "name")?;
             let index = self.find_session(&s, name).ok_or_else(|| error("not_found", format!("no session named {name}")))?;
+            // A session in another window, open or closed, joins this pane's window first (D11).
+            if let Some(window) = Self::window_of_pane(&s, pane) {
+                Self::pull_into_window(&mut s, index, &window);
+            }
             s.set_client_active(&client, index);
         } else {
             if !Self::sessions_settings(&s).detach_others {
@@ -452,7 +467,12 @@ impl Engine {
         }
         let reply = self.session_new(args)?;
         if let Some(id) = reply["tab_id"].as_str() {
-            self.0.0.lock().unwrap().pane_door.started_from.insert(id.to_owned(), pane.to_owned());
+            let mut s = self.0.0.lock().unwrap();
+            s.pane_door.started_from.insert(id.to_owned(), pane.to_owned());
+            // The new session joins the window of the pane that asked for it.
+            if let Some(window) = Self::window_of_pane(&s, pane) {
+                Self::place_tab_in(&mut s, id, &window);
+            }
         }
         Ok(reply)
     }

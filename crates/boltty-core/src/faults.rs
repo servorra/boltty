@@ -145,6 +145,12 @@ pub(crate) fn pidns_unseen_peer_trusted() -> bool {
     planted("pidns-unseen-peer-trusted")
 }
 
+/// A connection that is not the owner may call the window operations (`windows_list`, `window_close`, `tab_move`,
+/// `windows_merge`, `window_reopen`, `window_end`).
+pub fn non_owner_window_op() -> bool {
+    planted("non-owner-window-op")
+}
+
 /// The owner walk does not look for other Boltty session servers above the peer, as before instances: a program in
 /// another server's pane is the owner here.
 pub(crate) fn other_server_ancestor_trusted() -> bool {

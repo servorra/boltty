@@ -50,10 +50,14 @@ boltty-cli instance remove NAME
 boltty-cli instance profile NAME full|light
 boltty-cli instance enable NAME
 boltty-cli instance disable NAME
+boltty-cli windows [--json]
+boltty-cli windows move SESSION ID|new
+boltty-cli windows merge ID
+boltty-cli windows end ID
 boltty-cli connect HOST [SESSION]
 boltty-cli update-server [--end-shells] [--socket PATH]
 boltty-cli attach [NAME] [-d] [--socket PATH]
-boltty-cli new [-d] [-s NAME] [--title TITLE] [-c DIR] [-- COMMAND...]
+boltty-cli new [-d] [-s NAME] [--title TITLE] [-c DIR] [--window ID] [-- COMMAND...]
 boltty-cli has NAME
 boltty-cli ls [--json]
 boltty-cli rename OLD NEW
@@ -221,6 +225,19 @@ Every command that talks to a session server takes `--instance NAME`, before or 
 | `remove NAME` | Takes it out of the config and deletes its restore folder and AI conversations. Its logs stay. A server running without panes is stopped first | 0, or 1 for `main` (`main cannot be removed`) and while it runs with panes (`stop it first: boltty-cli --instance NAME server stop`) |
 | `profile NAME full\|light` | Writes the profile. A running server that can switch does so now; otherwise it applies at its next start, and the line says so | 0, or 2 for another profile name |
 | `enable NAME`, `disable NAME` | Whether its user unit (`boltty-server.service` for `main`, `boltty-server@NAME.service` for the others) starts with your login | 0, or 1 without a systemd user manager |
+
+### windows
+
+`windows` lists the session server's windows and moves tabs between them. A window is a group of tabs that one Boltty window shows; a closed window keeps its tabs and their shells running until it is opened again or ended.
+
+| Command | What it does | Exit |
+| --- | --- | --- |
+| `windows` | One row per window, open ones first, then closed ones, the last closed first: `ID  STATE  TITLE  N tabs` (`1 tab`), in aligned columns. Nothing when there are none. `--json` prints the server's `windows_list` answer | 0 |
+| `windows move SESSION ID` | Moves the session's tab, with its splits and programs, to open window ID; `new` instead of an id makes a new window for it, which waits 10 seconds for a window to open on it and is closed after that | 0, or 1 when the window is closed or unknown |
+| `windows merge ID` | Every other open window's tabs join window ID, the windows used last first | 0 |
+| `windows end ID` | Ends the shells of closed window ID and removes it. It does not ask | 0, or 1 when the window is open |
+
+`new --window ID` opens the new session in open window ID; a closed one is refused with exit 1 before anything starts. A window id has 1 to 64 printable ASCII characters, no space and no `/`; another prints one `boltty-cli: ` line and exits 2. Every other error is one `boltty-cli: ` line and exit 1.
 
 ### server
 

@@ -387,7 +387,15 @@ fn need_server(parsed: &Arguments) -> Result<Client, Problem> {
 
 /// `new`: a session (a named tab) running COMMAND in DIR; prints its id.
 fn new(args: &[String]) -> Result<ExitCode, Problem> {
-    let parsed = Arguments::parse(args, &["-d"], &["-s", "--title", "-c"], None)?;
+    let parsed = Arguments::parse(args, &["-d"], &["-s", "--title", "-c", "--window"], None)?;
+    // `--window ID`: the open window the session joins. A malformed id is one line and status 2, as `windows` says it.
+    let window = parsed.value("--window").map(str::to_owned);
+    if let Some(window) = &window
+        && !crate::windows::valid_window_id(window)
+    {
+        eprintln!("{PREFIX}: {window:?} is not a window id: 1 to 64 printable ASCII characters, no space or /");
+        return Ok(ExitCode::from(2));
+    }
     if !parsed.words.is_empty() {
         return Err(usage(format!("unexpected {}; put the command after --", parsed.words[0])));
     }
@@ -413,6 +421,9 @@ fn new(args: &[String]) -> Result<ExitCode, Problem> {
     let id = match name {
         Some(name) => {
             let mut request = json!({"cwd": cwd, "argv": argv});
+            if let Some(window) = &window {
+                request["window"] = json!(window);
+            }
             match title {
                 Some(title) => {
                     request["handle"] = json!(name);
@@ -431,6 +442,18 @@ fn new(args: &[String]) -> Result<ExitCode, Problem> {
         }
         // No name: a tab of its own, as a window's new tab, addressed by its id.
         None => {
+            // A window that is not open refuses before the tab is made.
+            if let Some(window) = &window {
+                let listed = client.exchange(3, "windows_list", &json!({})).map_err(|e| failed(said(&e)))?;
+                let open = listed["windows"].as_array().into_iter().flatten().find(|w| w["id"] == json!(window));
+                match open {
+                    None => return Err(failed(format!("there is no window {window}"))),
+                    Some(found) if found["state"] != "open" => {
+                        return Err(failed(format!("window {window} is closed")));
+                    }
+                    Some(_) => {}
+                }
+            }
             let tab = client
                 .request("open_tab", &json!({"rows": 24, "cols": 80, "allow_agent": false}), true)
                 .map_err(|e| failed(said(&e)))?;
@@ -438,6 +461,9 @@ fn new(args: &[String]) -> Result<ExitCode, Problem> {
             if let Err(error) = client.request("run", &json!({"tab_id": id, "argv": argv, "cwd": cwd}), true) {
                 let _ = client.request("close_tab", &json!({"tab_id": id}), true);
                 return Err(failed(said(&error)));
+            }
+            if let Some(window) = &window {
+                client.exchange(3, "tab_move", &json!({"tab_id": id, "window": window})).map_err(|e| failed(said(&e)))?;
             }
             id
         }

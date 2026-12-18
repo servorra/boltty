@@ -561,9 +561,17 @@ fn dispatch(
         return error(id, "permission_denied", boltty_core::POST_AI_REASON);
     }
     if op == "hello" {
-        if obj.keys().any(|k| !matches!(k.as_str(), "v" | "id" | "op" | "client_name" | "model" | "client")) {
-            return error(id, "invalid_request", "Unknown hello field");
+        if let Some(unknown) =
+            obj.keys().find(|k| !matches!(k.as_str(), "v" | "id" | "op" | "client_name" | "model" | "client" | "window"))
+        {
+            return error(id, "invalid_request", &format!("Unknown hello field: {unknown}"));
         }
+        // A window names its window group: "new", or the id of one to take (v3, owner, with `client`).
+        let window = match obj.get("window") {
+            None => None,
+            Some(Value::String(window)) => Some(window.as_str()),
+            Some(_) => return error(id, "invalid_request", "window must be \"new\" or a window id"),
+        };
         // A window names itself as a client so the server keeps a view of the workspace for it (v3, owner only;
         // anyone else's is checked for form and then ignored).
         if let Some(client) = obj.get("client") {
@@ -598,6 +606,19 @@ fn dispatch(
                 "capabilities":offered(json!(["agent_control","events","masked_reads","audit","revoke"]))}});
         }
         if version == 3 {
+            let groups = engine.window_groups_enabled();
+            let claimed = match window {
+                Some(window) if groups => {
+                    let Some(client) = named.as_deref().filter(|_| *owner) else {
+                        return error(id, "invalid_request", "window needs the owner's hello with a client");
+                    };
+                    match engine.window_hello(client, window) {
+                        Ok(claimed) => Some(claimed),
+                        Err(err) => return error(id, &err.code, &err.message),
+                    }
+                }
+                _ => None,
+            };
             let mut hello = json!({"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner","handover"],"state_format":boltty_core::handover::written_version(),
                 "image":boltty_core::handover::update::image_id(),
                 "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,
@@ -605,6 +626,12 @@ fn dispatch(
                 "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true,"client_view":true,
                 "oldest_window":OLDEST_WINDOW,"instance":boltty_core::instance::name(),"profile":profile,
                 "post_ai":engine.post_ai()});
+            if groups {
+                hello["window_groups"] = json!(true);
+            }
+            if let Some(claimed) = claimed {
+                hello["window"] = json!(claimed);
+            }
             // The systemd user unit this server is the main process of: stop and restart go through it.
             if let Some(unit) = boltty_core::platform::own_unit() {
                 hello["unit"] = json!(unit);
@@ -683,7 +710,9 @@ fn dispatch(
             return json!({"id":id,"ok":true,"result":{"authenticated":true}});
         }
         // The planted fault `stop-op-for-anyone` takes server_stop from any client.
-        let anyone = op == "server_stop" && boltty_core::faults::stop_op_for_anyone();
+        let anyone = op == "server_stop" && boltty_core::faults::stop_op_for_anyone()
+            || boltty_core::faults::non_owner_window_op()
+                && matches!(op, "windows_list" | "window_close" | "tab_move" | "windows_merge" | "window_reopen" | "window_end");
         if !*owner && !anyone {
             return error(id, "permission_denied", "Owner authentication required");
         }

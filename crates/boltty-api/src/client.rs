@@ -137,6 +137,8 @@ struct Inner {
     client_view: AtomicBool,
     /// The client id this connection named itself with; lanes forked from it name themselves the same.
     client_id: Mutex<Option<String>>,
+    /// The window group this client claimed; lanes forked from it claim the same one.
+    window: Mutex<Option<String>>,
     /// This client's own view, as the last workspace reply gave it.
     view: Mutex<Option<SessionView>>,
     sender: Option<SyncSender<Call>>,
@@ -242,10 +244,36 @@ impl Client {
             None=>Err(io::Error::new(io::ErrorKind::PermissionDenied,"No owner endpoint")),
         }?;
         let id = self.0.client_id.lock().unwrap().clone();
-        if let Some(id) = id {
-            lane.name_client(&id).map_err(io_error)?;
+        let window = self.0.window.lock().unwrap().clone();
+        match (id, window) {
+            (Some(id), Some(window)) => {
+                lane.name_client_window(&id, &window).map_err(io_error)?;
+            }
+            (Some(id), None) => {
+                lane.name_client(&id).map_err(io_error)?;
+            }
+            _ => {}
         }
         Ok(lane)
+    }
+    /// Names this connection as client `id` holding window group `window` (`"new"` for a new group, else its id), and
+    /// gives the group's id. The client keeps the id: its forked lanes claim that group, never a new one, and a window
+    /// that reconnects after losing its link passes it again to take its own group back within the server's grace.
+    /// A group open in another window is refused with code `conflict`; a server without window groups answers
+    /// `unsupported_operation`.
+    pub fn name_client_window(&self, id: &str, window: &str) -> Result<String, CoreError> {
+        let hello = self.exchange(3, "hello", &json!({"client": id, "window": window}))?;
+        let claimed = hello["window"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| fail("unsupported_operation", "The session server has no window groups"))?;
+        *self.0.client_id.lock().unwrap() = Some(id.to_owned());
+        *self.0.window.lock().unwrap() = Some(claimed.clone());
+        Ok(claimed)
+    }
+    /// The window group this client claimed, if it claimed one.
+    pub fn window(&self) -> Option<String> {
+        self.0.window.lock().unwrap().clone()
     }
     /// Names this connection as client `id`, so the server keeps this window's own current tab, focus and detached
     /// sessions. Only a server whose hello offered client views is told (an older one refuses the field); false then.
@@ -392,6 +420,7 @@ impl Client {
             endpoint: Mutex::new(None),
             client_view: AtomicBool::new(false),
             client_id: Mutex::new(None),
+            window: Mutex::new(None),
             view: Mutex::new(None),
             sender: Some(tx),
             control,
