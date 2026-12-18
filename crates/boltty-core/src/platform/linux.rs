@@ -2097,6 +2097,23 @@ pub fn run_reaper(server: i32) -> i32 {
     }
 }
 
+/// Whether this process's parent is its own reaper: `boltty-server --reaper PID` naming this process. True for a server
+/// an update with end_shells started afresh in the process it already had, which keeps its reaper (and its pid).
+pub fn under_own_reaper() -> bool {
+    // The planted fault `end-shells-new-pid` never sees it, so the fresh start forks a second reaper.
+    if crate::faults::planted("end-shells-new-pid") {
+        return false;
+    }
+    // SAFETY: getppid takes no arguments and cannot fail.
+    let parent = unsafe { libc::getppid() };
+    if parent <= 1 || !runs_server_binary(parent) {
+        return false;
+    }
+    let args = arguments_of(parent);
+    args.get(1).map(String::as_str) == Some("--reaper")
+        && args.get(2).and_then(|pid| pid.parse::<u32>().ok()) == Some(std::process::id())
+}
+
 /// The parent of process `pid`, for a launcher that started a server and finds its reaper between them.
 pub fn parent_of(pid: u32) -> Option<u32> {
     let identity = process_identity(i32::try_from(pid).ok()?).ok()?;

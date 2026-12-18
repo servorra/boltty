@@ -95,6 +95,7 @@ Planted faults (BOLTTY_CONTROL_FAULT), each with the checks that must FAIL; all 
   handover-skip-mode U2          handover-drop-parser U3        handover-skip-check U4      handover-honour-path U5
   handover-state-file U6         handover-leak-fd U12           handover-token-in-env U13   handover-ignore-acp U11
   handover-setting-ignored S2 S3  handover-no-layout-hold S3 (the end-shells path)
+  end-shells-new-pid S2 (the fresh start after end_shells forks a second reaper, so the server takes a new pid)
   layout-save-not-held S3b (the stop's hold; on a build without restore after a restart it fails S3 too, as the
   end-shells update then leaves the emptied file; with restore the new build saves the restored tabs again)
 On 2.0.x (no handover): every check FAILs.
@@ -1265,6 +1266,7 @@ FAULTS: dict[str, list[str]] = {
     "handover-setting-ignored": ["S2", "S3"],
     "layout-save-not-held": ["S3b"],
     "handover-no-layout-hold": ["S3"],
+    "end-shells-new-pid": ["S2"],
     "started-from-dropped": ["H1"],
     "check-reports-newest": ["H2", "H4"],
     "v1-refused": ["H2", "H4"],

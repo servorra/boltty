@@ -145,9 +145,17 @@ fn main() -> ExitCode {
         return usage("--lanes goes with --stdio");
     }
     // A server under a systemd unit of its own marks the unit's cgroup; any other runs below a reaper, so what leaves
-    // its panes never loses a session server above it (the owner check refuses both). A takeover keeps its reaper.
+    // its panes never loses a session server above it (the owner check refuses both). A takeover keeps its reaper, and so
+    // does a server that an update with end_shells started afresh in the same process: its parent is already its own
+    // reaper, and the pid the window waits for stays the server's (the planted fault `end-shells-new-pid` forks again).
+    #[cfg(feature = "control-faults")]
+    if let Ok(name) = std::env::var("BOLTTY_CONTROL_FAULT") {
+        boltty_core::faults::plant(&name);
+    }
+    let reaped = boltty_core::platform::under_own_reaper();
     if !stdio
         && take_over.is_none()
+        && !reaped
         && !boltty_core::platform::mark_own_cgroup()
         && let Err(error) = boltty_core::platform::start_reaper(&socket)
     {
