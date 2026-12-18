@@ -90,6 +90,7 @@ them. The program sees nothing of it, and no agent can list, read or type into i
   Over a program that is not an agent (and over every program with AI features off) the same button reads **Paste
   into pane** and does the same paste. It is greyed while an agent's question bar shows, while a password is being
   typed, and when the program's terminal does not take a bracketed paste.
+- The bar starts with the side shell's folder, the home folder written as `~`, as the pane's folder chip does.
 - When the program moves to another folder, the side shell stays where it is and **Sync folder** offers to follow.
 - **Log** is off by default, per pane. On, each finished block is appended, masked, to
   `$XDG_STATE_HOME/boltty/side-shell/<pane>.log` (folder mode 0700, file 0600). Typed keys are never logged.

@@ -54,6 +54,9 @@ Checks (exact expected results fixed before the run):
   SS16 bare-prompt            In a plain pane at its shell prompt, Ctrl+Shift+S opens no side-shell-bar (0 landmarks
                               shown 0.5 s later) and the keys typed next reach the shell: `echo ss16-$((2*8))` then
                               Enter prints ss16-16 in the pane's text within 3 s.
+  SS17 folder-home-short      With the side shell open in the agent's folder (under the window's HOME), within 2.5 s
+                              the side-shell-bar landmark's text, the folder as the bar draws it, is exactly "~"
+                              followed by the folder's path below HOME (the pane chip's form) and holds no HOME path.
 
 Planted faults (BOLTTY_CONTROL_FAULT):
   side-shell-missing, side-shell-steals-split, side-shell-runs-in-agent, side-shell-fold-broken,
@@ -62,7 +65,8 @@ Planted faults (BOLTTY_CONTROL_FAULT):
   side-shell-send-during-question, side-shell-auto-cd, side-shell-closes-on-agent-exit, side-shell-acp-submits,
   side-shell-agent-only (Ctrl+Shift+S does nothing without an agent: SS15, SS14), side-shell-paste-presses-enter
   (the non-agent paste ends with Enter: SS15), side-shell-label-says-agent (the non-agent button reads "Send to
-  agent": SS15, SS14), side-shell-opens-at-prompt (Ctrl+Shift+S opens the bar at a bare shell prompt: SS16, SS1).
+  agent": SS15, SS14), side-shell-opens-at-prompt (Ctrl+Shift+S opens the bar at a bare shell prompt: SS16, SS1),
+  side-folder-full-path (the bar prints the folder in full: SS17).
   A run with --fault ends with "fault run: failed checks [...]".
 """
 
@@ -117,6 +121,7 @@ NAMES = {
     "SS14": "post-ai-off",
     "SS15": "non-agent-paste",
     "SS16": "bare-prompt",
+    "SS17": "folder-home-short",
 }
 
 FAULTS = (
@@ -140,6 +145,7 @@ FAULTS = (
     "side-shell-paste-presses-enter",
     "side-shell-label-says-agent",
     "side-shell-opens-at-prompt",
+    "side-folder-full-path",
 )
 PASTE_LABEL = "Paste into pane"
 AGENT_LABEL = "Send to agent"
@@ -777,6 +783,26 @@ def check_ss11(win, agent_pane: str, probe: ProbeFiles) -> tuple[bool, str]:
     return True, ""
 
 
+def check_ss17(win, agent_pane: str, probe: ProbeFiles) -> tuple[bool, str]:
+    ensure_side_shell_open(win, agent_pane)
+    home = (win.work / "home").resolve()
+    cwd = Path(probe.ready()["cwd"]).resolve()
+    if home != cwd and home not in cwd.parents:
+        return False, f"setup: the agent's folder {cwd} is not under HOME {home}"
+    want = "~" + str(cwd)[len(str(home)) :]
+
+    def text() -> str:
+        return str((landmark(win, "side-shell-bar", pane=agent_pane) or {}).get("text") or "")
+
+    wait_for(lambda: text() == want, SHORT_WAIT)
+    got = text()
+    if got != want:
+        return False, f"side-shell-bar text {got!r}, want {want!r}"
+    if str(home) in got:
+        return False, f"side-shell-bar text {got!r} holds the home path {home}"
+    return True, ""
+
+
 def check_ss12(win, agent_pane: str, probe: ProbeFiles) -> tuple[bool, str]:
     ensure_side_shell_open(win, agent_pane)
     probe.quit()
@@ -1025,6 +1051,7 @@ def main() -> int:
                     "SS10": lambda: check_ss10(win, probe, agent_pane, hook_argv),
                     "SS11": lambda: check_ss11(win, agent_pane, probe),
                     "SS12": lambda: check_ss12(win, agent_pane, probe),
+                    "SS17": lambda: check_ss17(win, agent_pane, probe),
                 }
                 for cid in main_ids:
                     if cid == "SS1":

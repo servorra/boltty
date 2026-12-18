@@ -3342,6 +3342,13 @@ impl SettingsWindow {
                         "settings-row-title",
                         place,
                         row.label.to_string(),
+                    ))
+                    .children(card_text(
+                        record,
+                        row,
+                        "server-card-name",
+                        &row.label,
+                        shaped_width(window, &row.label, t::TEXT_TITLE, t::WEIGHT_MEDIUM),
                     )),
             )
             .child(description)
@@ -3391,13 +3398,21 @@ impl SettingsWindow {
                 )
                 .child(
                     div()
+                        .relative()
                         .min_w_0()
                         .overflow_hidden()
                         .text_ellipsis()
                         .whitespace_nowrap()
                         .text_size(px(t::TEXT_DESCRIPTION))
                         .text_color(paint(colors.muted_foreground, 1.0))
-                        .child(words.clone()),
+                        .child(words.clone())
+                        .children(card_text(
+                            record,
+                            row,
+                            "server-card-state",
+                            words,
+                            shaped_width(window, words, t::TEXT_DESCRIPTION, t::WEIGHT_REGULAR),
+                        )),
                 )
         });
         // Accounts & models' rows wrap in a narrow window: the words keep a readable width, and the state, the buttons
@@ -3411,8 +3426,16 @@ impl SettingsWindow {
         } else {
             face
         };
+        // A server card's head (Settings > Servers) keeps its name and state on the first line, the name at least
+        // SERVER_NAME_MIN_WIDTH wide, and its buttons on a line of their own under them, as the approved mockup draws
+        // it (the planted `server-card-name-hidden` puts them back beside the name, which then shrinks away).
+        let server_card = row.record_group.is_some_and(|group| group.starts_with("instance-card:"))
+            && !self.faults.is("server-card-name-hidden");
+        let face = if server_card { face.flex_wrap() } else { face };
         let words = if wraps {
             words.min_w(px(t::ACCOUNT_WORDS_MIN_WIDTH))
+        } else if server_card {
+            words.min_w(px(t::SERVER_NAME_MIN_WIDTH))
         } else {
             words
         };
@@ -3426,7 +3449,8 @@ impl SettingsWindow {
         };
         // The row's own control is built before its chevron, which is drawn after it at the row's right end: Settings
         // walks Tab in build order, so the keyboard reaches them as they are drawn.
-        let control = self.control(index, row, kit, colors, host, window, cx);
+        // A server card's chevron ends its first line, before the buttons under it, and Tab reaches it first.
+        let control = (!server_card).then(|| self.control(index, row, kit, colors, host, window, cx));
         // The fold chevron at the row's right end, pointing down while open and right while folded.
         let chevron = row.chevron.as_ref().map(|(label, open, action)| {
             let host = Rc::clone(host);
@@ -3446,6 +3470,9 @@ impl SettingsWindow {
             }
             kit.build(SCREEN, button, window, cx)
         });
+        let under_line = control
+            .is_none()
+            .then(|| div().w_full().flex().child(self.control(index, row, kit, colors, host, window, cx)));
         // A provider card's header band, for the record.
         let header_boxes: Vec<AnyElement> = row
             .landmarks
@@ -3469,12 +3496,14 @@ impl SettingsWindow {
             // click on a stepper's + after the first must not land on Reset.
             .children(reset)
             .children(remove)
-            .child(control)
+            .children(control)
             .children(chevron)
+            .children(under_line)
             .child(record.landmark_with_fields("settings-row", place, fields))
             .children(
                 row.landmarks
                     .iter()
+                    .filter(|(name, _, _)| !CARD_TEXTS.contains(name))
                     .cloned()
                     .map(|(name, index, fields)| record.landmark_with_fields(name, index, fields)),
             )
@@ -4169,6 +4198,37 @@ pub(crate) fn group_digits(count: usize) -> String {
         out.push(digit);
     }
     out
+}
+
+/// The landmarks a Settings > Servers card draws over its name's and its state's own text rather than over the row.
+const CARD_TEXTS: [&str; 2] = ["server-card-name", "server-card-state"];
+
+/// A server card's `name` landmark (one of [`CARD_TEXTS`], when the row carries it) over the element it is drawn in:
+/// its whole `text` and `text_width`, the text's shaped width before any ellipsis, so a check can tell a cut one.
+fn card_text(record: &ControlRecord, row: &Row, name: &str, text: &str, text_width: f32) -> Option<AnyElement> {
+    let (name, index, mut fields) = row.landmarks.iter().find(|(mark, _, _)| *mark == name).cloned()?;
+    fields.insert("text_width".into(), json!(text_width));
+    record.set_landmark_text(name, index, text.to_owned());
+    Some(record.landmark_with_fields(name, index, fields))
+}
+
+/// The width of `text` in logical pixels, in the interface font at `size` and `weight`.
+fn shaped_width(window: &Window, text: &str, size: f32, weight: u16) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let mut font = gpui::font(interface_font());
+    font.weight = FontWeight(f32::from(weight));
+    let runs = [gpui::TextRun {
+        len: text.len(),
+        font,
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+        letter_spacing: None,
+    }];
+    f32::from(window.text_system().shape_line(SharedString::from(text.to_owned()), px(size), &runs).width)
 }
 
 #[cfg(test)]

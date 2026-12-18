@@ -1237,7 +1237,15 @@ impl MainWindow {
         let muted = paint(colors.muted_foreground, 1.0);
         let focused = shell.focus.is_focused(window);
         let secret = shell.look.secret;
+        // The folder as the pane's own folder chip names it: "~" for the home folder (the planted
+        // `side-folder-full-path` writes it in full).
         let cwd = shell.look.cwd.clone().unwrap_or_default();
+        let cwd = if faults.is("side-folder-full-path") {
+            cwd
+        } else {
+            let home = boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+            boltty_state::blocks::home_short(&cwd, home.as_deref())
+        };
         // During a password the field shows nothing (the planted `side-shell-password-leaks` shows what was typed).
         let shown = if secret {
             if faults.is("side-shell-password-leaks") {

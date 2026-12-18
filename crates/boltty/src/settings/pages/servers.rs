@@ -197,6 +197,8 @@ fn head(context: &PageContext<'_>, place: usize, state: &ServerState) -> Row {
         .chevron(chevron, open, button(place, ServerAct::Fold, false))
         .landmark("server-card", index, fields)
         .landmark("server-card-head", index, Map::new())
+        .landmark("server-card-name", index, Map::from_iter([("instance".to_owned(), json!(name))]))
+        .landmark("server-card-state", index, Map::from_iter([("instance".to_owned(), json!(name))]))
         .user_data();
     row.status = Some((dot, format!("{words} \u{b7} {panes}")));
     row.min_height = Some(crate::tokens::SERVER_CARD_HEAD_HEIGHT);

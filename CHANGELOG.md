@@ -6,6 +6,9 @@
 
 - Closing a pane gives the keyboard to the pane next to it, the one it was split from, instead of the tab's first
   pane.
+- Settings > Servers keeps a running server's name and its whole state line on its card: the card's buttons sit on a
+  line of their own under them, as the mockup draws it, instead of pushing the name out.
+- The side shell's bar names the home folder "~", as the pane's folder chip does, instead of writing it in full.
 
 ## 2.5.0 - 2026-12-18
 

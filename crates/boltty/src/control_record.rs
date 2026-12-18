@@ -572,6 +572,10 @@ pub enum Faults {
     ReopenAllIgnored,
     /// After an update the window links its panes again one after another on its own thread.
     RelinkPerPane,
+    /// A Settings > Servers card's buttons sit beside its name and state, which shrink away, as before.
+    ServerCardNameHidden,
+    /// The side shell's bar writes its folder in full, the home folder too.
+    SideFolderFullPath,
     /// A disabled control's label is drawn at full ink; its fill and edge are dimmed as usual.
     DisabledLabelFullInk,
     /// The client learns of a closed connection only when a request fails; the window looks for it once a tick.
@@ -1579,6 +1583,8 @@ impl Faults {
             "old-server-move-enabled" => Self::OldServerMoveEnabled,
             "reopen-all-ignored" => Self::ReopenAllIgnored,
             "relink-per-pane" => Self::RelinkPerPane,
+            "server-card-name-hidden" => Self::ServerCardNameHidden,
+            "side-folder-full-path" => Self::SideFolderFullPath,
             "disabled-label-full-ink" => Self::DisabledLabelFullInk,
             "client-no-close-watch" => Self::ClientNoCloseWatch,
             "input-cleared-on-failed-send" => Self::InputClearedOnFailedSend,

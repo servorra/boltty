@@ -52,6 +52,14 @@ Checks, expected results fixed before the build:
                                newline, SOCKET being main's socket path. Since 2.5's owner rule (a server refuses owner rights to a peer below another
                                Boltty server) such a window could never open, so it refuses and says why (decided
                                2026-12-17; the not-owner page it replaced is gone).
+  SV7 card-name-and-state      At the panel's default 780 px, scale 1, with agents (Light, running) and zeta (Light,
+                               stopped) beside main (Full, running): on each card the server-card-name landmark's
+                               text is the server's name and the server-card-state landmark's text starts "Running "
+                               (main, agents) or "Stopped" (zeta); each of the two boxes is at least as wide as its
+                               text_width less 1 px (the whole text shown, nothing cut or ellipsized); every one of the
+                               card's buttons has its top at or below the bottom of both boxes, and the leftmost
+                               button's left edge is within 2 px of the name box's (the mockup's .pacts line under the
+                               name and state).
   SV6 controls-docs-and-cursor Layout geometry (panel 780x600, section list 200, card head >= 64, row >= 64, card
                                buttons 24, dialog buttons 28, dialog width 480, title chip 24) and XFixes cursor
                                shapes (OperationNotAllowed on disabled controls, PointingHand on enabled buttons,
@@ -68,6 +76,7 @@ Planted faults (BOLTTY_CONTROL_FAULT / BOLTTY_GATE_FAULT), each with the check t
   window-opens-in-pane          SV5
   servers-control-wrong-height  SV6
   light-cursor-pointer          SV6
+  server-card-name-hidden       SV7
 
 Prints "PASS SVn name" or "FAIL SVn name: why" per check, then "gate-servers-ui: PASS" (exit 0) or
 "gate-servers-ui: FAIL ..." (exit 1).
@@ -664,6 +673,40 @@ def check_sv6(suite: InstanceSuite, expect: Expect) -> None:
 # ---------------------------------------------------------------- runner
 
 
+def check_sv7(suite: InstanceSuite, expect: Expect) -> None:
+    instances = [{"name": "agents", "profile": "light"}, {"name": "zeta", "profile": "light"}]
+    with suite.env(config=BASE_WINDOW_CFG, instances=instances) as env:
+        env.start_server("agents")
+        win = env.open_window("main")
+        win.open_settings("Servers")
+        time.sleep(0.5)
+        for inst, state_prefix in (("main", "Running "), ("agents", "Running "), ("zeta", "Stopped")):
+            more = win.scroll_settings_to_control(f"More for {inst}", group=f"instance-card:{inst}")
+            need(more, f"{inst}: no card buttons")
+            time.sleep(0.3)
+            name = next((c for c in win.lines_of("server-card-name") if c.get("instance") == inst), None)
+            state = next((c for c in win.lines_of("server-card-state") if c.get("instance") == inst), None)
+            if not expect.that(name is not None and state is not None,
+                               f"{inst}: server-card-name {name is not None}, server-card-state {state is not None}"):
+                continue
+            assert name is not None and state is not None
+            expect.equal(f"{inst} name text", name.get("text"), inst)
+            expect.that(str(state.get("text") or "").startswith(state_prefix),
+                        f"{inst} state text {state.get('text')!r} does not start with {state_prefix!r}")
+            for what, line in (("name", name), ("state", state)):
+                width, need_width = int(line["box"][2]), float(line.get("text_width") or 0)
+                expect.that(need_width > 0 and width >= need_width - 1,
+                            f"{inst} {what} {line.get('text')!r}: box {width} px wide, its text needs {need_width:g}")
+            buttons = win.controls(screen="settings", group=f"instance-card:{inst}")
+            under = max(name["box"][1] + name["box"][3], state["box"][1] + state["box"][3])
+            above = [str(b.get("label")) for b in buttons if b["box"][1] < under]
+            expect.that(not above, f"{inst}: buttons {above} start above the name and state's bottom ({under})")
+            if buttons:
+                left = min(b["box"][0] for b in buttons)
+                expect.that(abs(left - name["box"][0]) <= 2,
+                            f"{inst}: the buttons start at x {left}, the name at {name['box'][0]}")
+
+
 CHECKS: dict[str, tuple[str, Callable[[InstanceSuite, Expect], None]]] = {
     "SV1": ("servers-page-entry", check_sv1),
     "SV2": ("cards-order-and-actions", check_sv2),
@@ -671,6 +714,7 @@ CHECKS: dict[str, tuple[str, Callable[[InstanceSuite, Expect], None]]] = {
     "SV4": ("settings-s0-and-reset", check_sv4),
     "SV5": ("in-pane-window-refused", check_sv5),
     "SV6": ("controls-docs-and-cursor", check_sv6),
+    "SV7": ("card-name-and-state", check_sv7),
 }
 
 FAULTS: dict[str, list[str]] = {
@@ -682,6 +726,7 @@ FAULTS: dict[str, list[str]] = {
     "window-opens-in-pane": ["SV5"],
     "servers-control-wrong-height": ["SV6"],
     "light-cursor-pointer": ["SV6"],
+    "server-card-name-hidden": ["SV7"],
 }
 
 

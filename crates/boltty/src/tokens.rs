@@ -237,6 +237,8 @@ pub const STATUS_HEIGHT: f32 = 32.0;
 pub const BUTTON_HEIGHT_SMALL: f32 = 24.0;
 /// A Settings > Servers card's head: at least this high (the servers mockup).
 pub const SERVER_CARD_HEAD_HEIGHT: f32 = 64.0;
+/// The narrowest a server card's name and profile get beside its state (the mockup's `.pname`, 150 px).
+pub const SERVER_NAME_MIN_WIDTH: f32 = 150.0;
 pub const BUTTON_HEIGHT_BAR: f32 = 28.0;
 pub const BUTTON_HEIGHT_DEFAULT: f32 = 32.0;
 pub const BUTTON_HEIGHT_LARGE: f32 = 36.0;
