@@ -207,6 +207,9 @@ fn run_server_with(
     });
     let monitor_keeper = keeper.clone();
     let stop = Arc::new(AtomicBool::new(false));
+    // Set once the server takes connections: the monitor then makes the save a takeover left.
+    let serving = Arc::new(AtomicBool::new(false));
+    let monitor_serving = serving.clone();
     let monitor_stop = stop.clone();
     let monitor_engine = engine.0.clone();
     let monitor = thread::spawn(move || {
@@ -231,8 +234,12 @@ fn run_server_with(
                 }
             }
             // What a restart brings back is kept up to date (held while an update ends the shells and while the
-            // server stops, when the workspace empties without the user closing anything).
+            // server stops, when the workspace empties without the user closing anything). After a takeover the
+            // first save waits until the server serves, so the first client is not kept waiting behind it.
             if let Some(keeper) = &monitor_keeper {
+                if monitor_serving.load(std::sync::atomic::Ordering::Acquire) {
+                    keeper.save_after_takeover();
+                }
                 keeper.tick();
             }
             thread::park_timeout(Duration::from_millis(250));
@@ -249,10 +256,16 @@ fn run_server_with(
     let served = match taken_listener {
         Some(fd) => {
             if let Some(keeper) = &keeper {
-                keeper.restore_at_start();
+                keeper.take_over_at_start();
             }
-            platform::LocalListener::take_over(fd, socket)
-                .and_then(|listener| boltty_api::serve_owned_taken(engine.0.clone(), listener, stop.clone(), token))
+            let monitor_thread = monitor.thread().clone();
+            let started = move || {
+                serving.store(true, std::sync::atomic::Ordering::Release);
+                monitor_thread.unpark();
+            };
+            platform::LocalListener::take_over(fd, socket).and_then(|listener| {
+                boltty_api::serve_owned_taken(engine.0.clone(), listener, stop.clone(), token, started)
+            })
         }
         None => boltty_api::serve_owned_prepared(engine.0.clone(), socket, stop.clone(), token, &lock, restore),
     };

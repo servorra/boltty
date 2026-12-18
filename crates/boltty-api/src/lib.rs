@@ -42,7 +42,7 @@ mod close_tests;
 /// Serve v1 terminal operations and additive v2 actions until `stop` is set.
 /// Platform owns socket security/cleanup.
 pub fn serve(engine: Engine, path: &Path, stop: Arc<AtomicBool>) -> io::Result<()> {
-    serve_inner(engine, path, stop, None, None, None)
+    serve_inner(engine, path, stop, None, None, None, || {})
 }
 
 /// As `serve_owned`, for a server that holds the instance lock `lock` of `path`: a stale socket left there by an ended
@@ -71,21 +71,23 @@ pub fn serve_owned_prepared(
         .add_mask_literal("BOLTTY_OWNER_TOKEN", &owner_token)
         .map_err(|_| io::Error::other("Mask policy initialization failed"))?;
     prepare(&engine);
-    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), Some(lock), None)
+    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), Some(lock), None, || {})
 }
 
 /// As `serve_owned_locked`, for a server that took over from an earlier build of itself in the same process: it
 /// serves on the listening socket that build kept open, so no client ever finds the socket missing. Nothing is
-/// prepared: the panes and the saved layout's tabs came over with the state.
+/// prepared: the panes and the saved layout's tabs came over with the state. `serving` runs once, as the server starts
+/// taking connections; work that can wait for it (the restore's first save) is left until then.
 pub fn serve_owned_taken(
     engine: Engine,
     listener: LocalListener,
     stop: Arc<AtomicBool>,
     owner_token: String,
+    serving: impl FnOnce(),
 ) -> io::Result<()> {
     // The owner token is already among the masking literals the earlier build handed over with its panes.
     let path = listener.path().to_owned();
-    serve_inner(engine, &path, stop, Some(Arc::new(owner_token)), None, Some(listener))
+    serve_inner(engine, &path, stop, Some(Arc::new(owner_token)), None, Some(listener), serving)
 }
 
 pub fn serve_owned(
@@ -97,7 +99,7 @@ pub fn serve_owned(
     engine
         .add_mask_literal("BOLTTY_OWNER_TOKEN", &owner_token)
         .map_err(|_| io::Error::other("Mask policy initialization failed"))?;
-    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), None, None)
+    serve_inner(engine, path, stop, Some(Arc::new(owner_token)), None, None, || {})
 }
 
 fn serve_inner(
@@ -107,6 +109,7 @@ fn serve_inner(
     token: Option<Arc<String>>,
     lock: Option<&platform::ServerLock>,
     taken: Option<LocalListener>,
+    serving: impl FnOnce(),
 ) -> io::Result<()> {
     let listener = match (taken, lock) {
         (Some(listener), _) => listener,
@@ -115,6 +118,7 @@ fn serve_inner(
     };
     // An update hands this socket to the next build, so a client never finds it missing.
     boltty_core::handover::update::keep_listener(listener.raw_fd());
+    serving();
     let started = Instant::now();
     let mut empty_since = None;
     // Each client's control stream, its thread, and whether it counts against the agents' limit.
@@ -195,9 +199,9 @@ fn serve_inner(
                     Err(err) => break Err(err),
                 }
             }
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(10))
-            }
+            // Nothing waiting: wait for the next connection, looking at the stop and idle checks above at least
+            // every 10 ms.
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => listener.wait_for_connection(Duration::from_millis(10)),
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             // A peer the server refuses (another user, or a process outside its pid namespace that it cannot see)
             // is dropped; the server goes on serving the others.

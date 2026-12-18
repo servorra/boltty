@@ -341,6 +341,9 @@ struct Kept {
     ready: bool,
     /// Saves were held at the last look (an update ending the shells, or the server stopping).
     held: bool,
+    /// The save that follows a takeover waits until the server serves (`save_after_takeover`); nothing is saved
+    /// before it.
+    save_due: bool,
     /// The panes open at the last look: one gone since, with nothing held, was closed.
     panes: BTreeSet<String>,
 }
@@ -374,6 +377,7 @@ impl Restore {
                 released: false,
                 ready: false,
                 held: false,
+                save_due: false,
                 panes: BTreeSet::new(),
             }),
         })
@@ -443,6 +447,26 @@ impl Restore {
     /// nothing open (a server that took over a running one has its panes already). Says in a notice what could not
     /// come back.
     pub fn restore_at_start(&self) {
+        self.start(false);
+    }
+
+    /// As `restore_at_start`, for a server that took over a running one: everything but the save that follows, which
+    /// reads every pane's processes and output. That save is left to `save_after_takeover`, once the server serves, so
+    /// the first client after an update is not kept waiting for it. The planted `session-members-full-scan` saves
+    /// here, before the server serves, as it once did.
+    pub fn take_over_at_start(&self) {
+        self.start(!fault("session-members-full-scan"));
+    }
+
+    /// The save `take_over_at_start` left, if it is still due. The server calls this once it serves.
+    pub fn save_after_takeover(&self) {
+        let due = std::mem::take(&mut self.kept.lock().unwrap().save_due);
+        if due {
+            self.save_now(true);
+        }
+    }
+
+    fn start(&self, defer_save: bool) {
         let result = self.restore_inner();
         self.engine.conversations_at_start();
         let mut kept = self.kept.lock().unwrap();
@@ -462,7 +486,11 @@ impl Restore {
                 }
             }
         }
-        self.save_now(true);
+        if defer_save {
+            self.kept.lock().unwrap().save_due = true;
+        } else {
+            self.save_now(true);
+        }
     }
 
     fn restore_inner(&self) -> Result<(), String> {
@@ -791,7 +819,7 @@ impl Restore {
     /// pane's file goes; and the starts that wait for the first client.
     pub fn tick(&self) {
         let mut kept = self.kept.lock().unwrap();
-        if !kept.ready {
+        if !kept.ready || kept.save_due {
             return;
         }
         // While an update ends the shells, or the server stops, the panes go without the user closing them: nothing

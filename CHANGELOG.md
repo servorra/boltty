@@ -107,6 +107,11 @@
 - Menus and dialogs with the keyboard: Enter on a menu row reached with Tab fires that row, Escape gives the keyboard
   back to the control that opened the menu, and the end-shells question and the closed windows list take Tab, the
   arrows, Enter and Space.
+- After `update-server` or `server restart` the new server answers its first client within a few milliseconds instead
+  of about 20 ms more for each tab running a program. Finding a pane's processes reads only that pane's own process
+  tree instead of every process on the machine, which also makes the regular save of what a restart brings back
+  cheaper; the save that follows a handover runs once the server is serving; and a connection is taken the moment it
+  arrives instead of at the next 10 ms look.
 
 ### Security
 

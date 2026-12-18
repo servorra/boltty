@@ -56,6 +56,13 @@ Normal use:
       command runs in the background); the server's own start (from there to its first answer) is printed, not
       limited: it is not the window's gap (corrected 2026-12-18 before the gate was proven; it first timed from the
       update reply and the restart command's return).
+  U16b the same 5 updates (and 5 restarts, printed only) with 6 more tabs, each opened with v1 open_tab and run argv
+      ["sleep", "600"] (the pane's process is the program, no shell marks a command: the server names its running
+      program from its processes when it saves after a takeover); the new server's start, from the update reply to the
+      first answer from the new image, is at most 50 ms in every update, with restore_layout on (the save after a
+      takeover runs only with it) (before the trim a scan of every process per
+      such pane: about 110 ms with 6 tabs at about 1,000 processes; after it about 8 ms, measured 2026-12-18). The
+      window's part is U16's limit and is only printed here.
   U17 (BOLTTY_GATE_HOLD_RECONNECT_MS=600, a control-faults hook that holds the window off the socket) a line typed in
       the input bar and sent with Enter during the gap: 3 s after the window is back the bar still holds exactly that
       line and no pane shows its output; Enter then runs it, its output showing exactly once
@@ -117,6 +124,7 @@ Planted faults (BOLTTY_CONTROL_FAULT), each with the checks that must FAIL; all 
   end-shells-new-pid S2 (the fresh start after end_shells forks a second reaper, so the server takes a new pid)
   window-reconnect-unnamed U9 (the window reconnects after an update with a bare hello, naming no client)
   client-no-close-watch U16 (the client notices a closed connection only when a request fails)
+  session-members-full-scan U16b (the new server's start-up scans every session for each pane, as before the trim)
   input-cleared-on-failed-send U17   gap-keys-dropped U18   gap-keys-twice U18 (the held keys go out twice)
   layout-save-not-held S3b (the stop's hold; on a build without restore after a restart it fails S3 too, as the
   end-shells update then leaves the emptied file; with restore the new build saves the restored tabs again)
@@ -758,6 +766,7 @@ def u9(suite: Handover, expect: Expect) -> None:
         expect.that("restarted" not in notices.lower(), f"notice {notices!r}")
 
 
+START_LIMIT_S = 0.050  # U16b: update reply to the new image's first answer; 7-10 ms trimmed, ~110 ms before
 GAP_LIMIT_S = 0.100  # Y319 C: about 10 ms; today's gap is 82 to 1111 ms (median 1062), measured 2026-12-17
 GAP_RUNS = 5  # of each: update-server, server restart
 HOLD_MS = 600  # BOLTTY_GATE_HOLD_RECONNECT_MS for U17 and U18: inside the 1 s hold bound, typed in its first 300 ms
@@ -825,8 +834,43 @@ def gap_after(start: float, win: PaneWindow, old_image: str, limit: float = 5.0)
 
 
 def u16(suite: Handover, expect: Expect) -> None:
-    with suite.window_on({"tab_style": "vertical"}) as win:
-        win.open_tab()
+    reconnect_gaps(suite, expect, tabs=2, whole=False)
+
+
+def u16b(suite: Handover, expect: Expect) -> None:
+    reconnect_gaps(suite, expect, tabs=6, whole=True, busy=True)
+
+
+def reconnect_gaps(suite: Handover, expect: Expect, tabs: int, whole: bool, busy: bool = False) -> None:
+    """U16 and U16b: 5 updates and 5 restarts of the window's server with `tabs` tabs open. `whole` limits the server's
+    start-up and the window's reconnect together; otherwise only the window's reconnect. `busy` runs a program in
+    every tab (not at a prompt), the panes whose running program the server names when it saves after a takeover;
+    it turns restore_layout on (the harness turns it off), since that save only runs with it."""
+    config: dict[str, Any] = {"tab_style": "vertical"}
+    if busy:
+        config["restore_layout"] = True
+    with suite.window_on(config) as win:
+        if busy:
+            # Tabs whose pane process is the program itself (v1 open_tab + run argv), so no shell marks a command:
+            # the save after a takeover then names each one's running program from its processes.
+            for _ in range(tabs):
+                tab = win.owner.call(1, "open_tab", allow_agent=False)["tab_id"]
+                win.owner.call(1, "run", tab_id=tab, argv=["sleep", "600"], cwd=str(win.home))
+            want = tabs + 1  # and the window's own first tab
+            if suite.fault:
+                # A planted server fault must reach the server the window uses: only that one variable is read.
+                pid = int(win.owner.call(3, "hello")["server_pid"])
+                entries = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+                planted = [e for e in entries if e.startswith(b"BOLTTY_CONTROL_FAULT=")]
+                need(planted == [f"BOLTTY_CONTROL_FAULT={suite.fault}".encode()],
+                     f"setup: the server {pid} does not carry the fault {suite.fault!r}")
+        else:
+            for _ in range(tabs - 1):
+                win.open_tab()
+            want = tabs
+        need(wait(lambda: len(win.workspace()["groups"]) == want, 5),
+             f"{len(win.workspace()['groups'])} tabs, want {want}")
+        time.sleep(1.0)
         need(window_shown(win), "before the updates: the server counts no window showing the tabs")
         gaps: list[tuple[str, tuple[float, float]]] = []
         for n in range(GAP_RUNS):
@@ -848,10 +892,16 @@ def u16(suite: Handover, expect: Expect) -> None:
             # A restart hands the server over in its own process: the same pid answers again.
             win.owner = reconnect(sock, Path(str(sock) + ".owner").read_text().strip(), pid, 5.0)
             time.sleep(0.5)
-        worst = max(gap for _, (_, gap) in gaps)
         shown = ", ".join(f"{label} {serve * 1000:.0f}+{gap * 1000:.0f} ms" for label, (serve, gap) in gaps)
-        print(f"measured U16: {shown}", flush=True)
-        expect.that(worst <= GAP_LIMIT_S, f"worst reconnect gap {worst * 1000:.0f} ms, limit {GAP_LIMIT_S * 1000:.0f} ms")
+        print(f"measured U16{'b' if whole else ''} ({tabs} tabs): {shown}", flush=True)
+        if whole:
+            # U16b limits only the new server's start; the window's part is U16's and is printed here.
+            worst = max(serve for label, (serve, _) in gaps if label.startswith("update"))
+            expect.that(worst <= START_LIMIT_S,
+                        f"worst start of the new server {worst * 1000:.0f} ms, limit {START_LIMIT_S * 1000:.0f} ms")
+        else:
+            worst = max(gap for _, (_, gap) in gaps)
+            expect.that(worst <= GAP_LIMIT_S, f"worst reconnect gap {worst * 1000:.0f} ms, limit {GAP_LIMIT_S * 1000:.0f} ms")
 
 
 def in_gap(suite: Handover, win: PaneWindow, act: Callable[[], None], label: str) -> None:
@@ -1491,6 +1541,7 @@ CHECKS: dict[str, tuple[str, Callable[[Handover, Expect], None]]] = {
     "U7": ("saved-samples", u7),
     "U9": ("window-stays", u9),
     "U16": ("reconnect-gap", u16),
+    "U16b": ("update-path-six-tabs", u16b),
     "U17": ("failed-send-kept", u17),
     "U18": ("gap-keys-once", u18),
     "U19": ("gap-keys-bound", u19),
@@ -1533,6 +1584,7 @@ FAULTS: dict[str, list[str]] = {
     "end-shells-new-pid": ["S2"],
     "window-reconnect-unnamed": ["U9"],
     "client-no-close-watch": ["U16"],
+    "session-members-full-scan": ["U16b"],
     "input-cleared-on-failed-send": ["U17"],
     "gap-keys-dropped": ["U18"],
     "gap-keys-twice": ["U18"],

@@ -401,6 +401,14 @@ impl LocalListener {
         inner.set_nonblocking(true)?;
         Ok(Self { inner, path: path.into(), dev: meta.dev(), ino: meta.ino() })
     }
+    /// Waits until a connection is waiting to be accepted or `timeout` has passed, whichever comes first, so a
+    /// connection is taken the moment it arrives rather than at the next look.
+    pub fn wait_for_connection(&self, timeout: Duration) {
+        let mut fd = libc::pollfd { fd: self.inner.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let millis = libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX);
+        // SAFETY: `fd` outlives the call and the count is 1. An interrupted or failed poll only ends the wait early.
+        unsafe { libc::poll(&mut fd, 1, millis) };
+    }
     pub fn accept(&self) -> io::Result<LocalStream> {
         let (stream, _) = self.inner.accept()?;
         let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -822,10 +830,7 @@ impl Process {
             .and_then(|text| text.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()))
             .unwrap_or(0.0);
         let mut members = Vec::new();
-        for entry in fs::read_dir("/proc")?.flatten().take(1 << 18) {
-            let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<i32>().ok()) else {
-                continue;
-            };
+        for pid in session_candidates(shell)? {
             if pid == shell.pid {
                 continue;
             }
@@ -1566,6 +1571,36 @@ struct ProcessIdentity {
     session: i32,
     start: u64,
 }
+/// The processes that can be in `shell`'s session, for `session_members`: the shell's descendants, and the processes
+/// this server adopted (it is a child subreaper, so a program that left the pane's tree by a double fork is its child)
+/// with theirs when they are still in the shell's session. The caller checks each one's session. Walking these reads a few files per process in Boltty's panes instead of one per process on the machine;
+/// a kernel without the children lists (or the planted `session-members-full-scan`) falls back to every process.
+fn session_candidates(shell: ProcessIdentity) -> io::Result<Vec<i32>> {
+    let walked = if crate::faults::session_members_full_scan() { None } else { descendants(shell.pid) };
+    let Some(mut pids) = walked else {
+        return Ok(fs::read_dir("/proc")?
+            .flatten()
+            .take(1 << 18)
+            .filter_map(|entry| entry.file_name().to_str().and_then(|name| name.parse::<i32>().ok()))
+            .collect());
+    };
+    let me = std::process::id() as i32;
+    for pid in own_children() {
+        if pid == shell.pid || pids.contains(&pid) {
+            continue;
+        }
+        let Ok(child) = process_identity(pid) else { continue };
+        if child.parent != me || child.session != shell.session {
+            continue;
+        }
+        pids.push(pid);
+        pids.extend(descendants(pid).unwrap_or_default());
+    }
+    pids.sort_unstable();
+    pids.dedup();
+    Ok(pids)
+}
+
 /// The processes below `root` (not `root` itself), breadth first, from each thread's `children` list, at most 4096.
 /// None when `root`'s own lists cannot be read (a kernel built without them, or `root` gone).
 fn descendants(root: i32) -> Option<Vec<i32>> {

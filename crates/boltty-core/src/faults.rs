@@ -49,6 +49,14 @@ pub(crate) fn proc_walk() -> bool {
     planted("proc-walk")
 }
 
+/// A pane's session members are looked for in every process on the machine, as they once were, instead of in the
+/// pane's own process tree, and the restore's save after an update runs before the new server serves (the restore
+/// plants this part itself): that save then reads one file per process on the machine for each pane running a
+/// program before the first client is answered.
+pub(crate) fn session_members_full_scan() -> bool {
+    planted("session-members-full-scan")
+}
+
 /// A pane's cached readiness answer is kept for a long time whatever happens in the pane, so a program that starts
 /// reading after typed input is not seen.
 pub(crate) fn stale_input_cache() -> bool {
