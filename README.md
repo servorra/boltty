@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/badge-release.svg" alt="Release 2.4.0">
+  <img src="docs/media/badge-release.svg" alt="Release 2.5.0">
   <img src="docs/media/badge-platform.svg" alt="Platform: Linux, Arch (Omarchy) first">
   <img src="docs/media/badge-license.svg" alt="Licence: MIT or Apache-2.0">
 </p>
@@ -38,7 +38,7 @@ they keep running. There is nothing to set up: a window starts the server when n
 would give `tmux`, on this machine or on one you reach over `ssh`.
 
 - **They outlive the window, updates and reboots.** `boltty-cli update-server` moves the running server to a newly
-  installed version and keeps your shells and what runs in them. After a reboot, tabs and splits come back in their
+  installed version and keeps your shells and what runs in them, and so does `boltty-cli server restart`. After a reboot, tabs and splits come back in their
   folders with their last 2,000 lines of output, secrets masked. Running programs end with the machine: only those you
   list, and agents with a resume command, are started again. [More](docs/sessions.md#updates-keep-your-shells).
 - **Sessions, as in tmux.** A tab with a name is a session. Start one from any terminal, and come back to it from
@@ -62,6 +62,14 @@ would give `tmux`, on this machine or on one you reach over `ssh`.
   It goes over your own `ssh`, with your keys and config, and attaches the session in this terminal when there is no
   display. If a window's link drops, its panes stay on screen and it reconnects by itself.
   [Step by step](docs/sessions.md#a-server-on-another-machine).
+
+- **More than one server.** Run named instances beside `main`, each with its own socket, sessions and settings, for
+  example one for agents and scripts: `boltty-cli instance new agents`. A server is Full or Light; a Light one keeps
+  sessions, `run`, logs and updates and has no AI help and no agent API. Settings > Servers manages them, and a
+  program in one server's panes is never the owner of another. [More](docs/sessions.md#more-than-one-server).
+- **Logs, and commands that wait for their result.** A server can log every command and its output, masked, per
+  session. `boltty-cli run SESSION -- COMMAND` runs a command in a session of its own and returns its output and exit
+  status, as a script would get them. [More](docs/sessions.md#logs).
 
 All of it is in [Sessions and remote machines](docs/sessions.md), also on
 [boltty.org](https://boltty.org/docs/sessions/).
@@ -196,6 +204,12 @@ your own themes as JSON, and give the terminal its own colour scheme from 40 bui
 
 ## Everything else
 
+- **Windows with their own tabs.** Each window shows its own tabs. `Ctrl+Shift+N` opens another; a tab moves to
+  another window from its menu or, on Wayland, by dragging it there; a closed window keeps its tabs until you reopen
+  it. [More](docs/terminal.md#windows).
+- **Commands behind your agent.** While an agent, or any program, runs in a pane, `Ctrl+Shift+S` opens a shell of the
+  pane's own at its foot, for what you would rather not ask the agent, `sudo` among them. The agent sees none of it
+  unless you paste a result to it. [More](docs/agent-pane.md#commands-behind-an-agent-the-side-shell).
 - **Classic panes.** A pane's Classic switch drops the editing line and agent support, so keys go straight to the
   shell, as in any terminal. [More](docs/terminal.md#classic-panes).
 - **Smooth and calm.** Switches slide, menus and dialogs fade, and the wheel glides; the terminal still comes to rest

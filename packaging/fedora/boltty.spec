@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.5.0~dev.25
+Version:        2.5.0
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -62,8 +62,12 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
-* Fri Dec 18 2026 Marc Mironescu <marcm@servorra.com> - 2.5.0~dev.25-1
-- Development build.
+* Fri Dec 18 2026 Marc Mironescu <marcm@servorra.com> - 2.5.0-1
+- Server instances with Full and Light profiles, and driving one server from another.
+- Windows that own their tabs; move, merge and reopen them, and drag tabs between windows on Wayland.
+- A shell of the pane's own behind a coding agent (Ctrl+Shift+S).
+- Session logs and boltty-cli run; server restart keeps the shells.
+- Security updates for serde_json, url and the bundled root certificates.
 
 * Wed Dec 16 2026 Marc Mironescu <marcm@servorra.com> - 2.4.1-1
 - The documentation checked against the code and brought up to 2.4.
