@@ -57,6 +57,16 @@ Checks, expected results fixed before the build:
                               ExecReload, Restart=on-failure, KillMode=process, WantedBy; package
                               archives (when --package given) match with no .wants/ links.
 
+  I10b connection-limit-burst cap + 16 non-owner connections from a pane, all at once (a barrier), each
+                              sending a v1 hello: exactly cap are served (Light 8, Full 32), the rest
+                              refused; an owner connection still answers.
+  I17 relink-checks-parallel  a settled server with 20 tabs (bash -i): 5 rounds of every pane relinked at
+                              once as a window does (per pane two owner connections: connect, auth,
+                              hello, hello naming a client; then a hello and a snapshot rows_format runs):
+                              the median connect-to-auth time over all connections is at most 2 ms and
+                              the median whole relink at most 10 ms (2026-12-18, checks in the accept
+                              loop: connect-to-auth median 4.2 ms, relink 12.5-14.9 ms at load 6).
+
 Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
   instance-socket-shared      I1
   main-moved                  I2
@@ -74,6 +84,8 @@ Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
   instance-stale-refused      I14
   remote-instance-ignored     I15
   package-missing-template    I16 (gate-planted on its copy)
+  agent-limit-racy            I10b (the non-owner count taken without its lock)
+  accept-checks-serial        I17 (the owner checks one at a time, as in the accept loop before)
 
 Prints "PASS In name", "FAIL In name: why" or "MANUAL In name: why" per check,
 then "gate-instances: PASS" (exit 0) or "gate-instances: FAIL ..." (exit 1).
@@ -96,8 +108,10 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -1235,6 +1249,152 @@ def check_i16(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
 # ------------------------------------------------------------------ entrypoint
 
 
+RELINK_TABS = 20
+RELINK_ROUNDS = 5
+RELINK_LIMIT_MS = 10.0  # the whole settled relink, median of the rounds (about 5 ms with the checks in parallel)
+AUTH_WAIT_LIMIT_MS = 2.0  # connect to the auth answer, median over every connection (one check is 0.3-0.5 ms)
+
+
+def _relink_round(sock: Path, token: str, tabs: list[str]) -> tuple[float, list[float]]:
+    """Every pane relinked at once as a window does it: per pane two owner connections (connect, auth, hello,
+    hello naming the client), then a hello on one and a snapshot on the other. (whole ms, connect-to-auth ms each)."""
+    waits: list[float] = []
+    lock = threading.Lock()
+    failures: list[str] = []
+
+    ids: dict[int, int] = {}
+
+    def call(conn: socket.socket, reader: Any, op: str, **args: Any) -> None:
+        # An owner connection's request ids must increase.
+        ids[conn.fileno()] = ids.get(conn.fileno(), 0) + 1
+        conn.sendall((json.dumps({"v": 3, "id": str(ids[conn.fileno()]), "op": op, **args}) + "\n").encode())
+        reply = json.loads(reader.readline())
+        if reply.get("ok") is not True:
+            raise Fail(f"{op}: {reply.get('error')}")
+
+    def owner() -> tuple[socket.socket, Any]:
+        conn = socket.socket(socket.AF_UNIX)
+        conn.settimeout(10)
+        started = time.monotonic()
+        conn.connect(str(sock))
+        reader = conn.makefile("r")
+        call(conn, reader, "auth", token=token)
+        with lock:
+            waits.append((time.monotonic() - started) * 1000)
+        call(conn, reader, "hello")
+        call(conn, reader, "hello", client="gate-relink")
+        return conn, reader
+
+    def pane(tab: str) -> None:
+        try:
+            lane, lane_reader = owner()
+            fetch, fetch_reader = owner()
+            call(lane, lane_reader, "hello")
+            call(fetch, fetch_reader, "snapshot", tab_id=tab, rows_format="runs")
+            lane.close()
+            fetch.close()
+        except (OSError, ValueError, Fail) as error:
+            with lock:
+                failures.append(f"{tab}: {error}")
+
+    threads = [threading.Thread(target=pane, args=(tab,)) for tab in tabs]
+    started = time.monotonic()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    whole = (time.monotonic() - started) * 1000
+    if failures:
+        raise Fail(f"I17 relink failed: {failures[:3]}")
+    return whole, waits
+
+
+def check_i17(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """I17: a settled 20-pane relink, every pane at once: the owner checks run side by side."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        sb.start_server(instance="main")
+        sock = sb.socket_path("main")
+        with RpcConn.connect_owner(sock) as conn:
+            tabs = []
+            for _ in range(RELINK_TABS):
+                tab = str(conn.call(1, "open_tab", allow_agent=False)["tab_id"])
+                conn.call(1, "run", tab_id=tab, argv=["/bin/bash", "-i"], cwd=str(sb.home))
+                tabs.append(tab)
+        time.sleep(1.0)
+        token = Path(str(sock) + ".owner").read_text(encoding="utf-8").strip()
+        rounds = [_relink_round(sock, token, tabs) for _ in range(RELINK_ROUNDS)]
+        wholes = sorted(whole for whole, _ in rounds)
+        waits = sorted(w for _, each in rounds for w in each)
+        whole = wholes[len(wholes) // 2]
+        wait_median = waits[len(waits) // 2]
+        print(
+            f"measured I17: relink of {RELINK_TABS} panes median {whole:.1f} ms (rounds {[round(w, 1) for w in wholes]}); "
+            f"connect-to-auth median {wait_median:.2f} ms, max {waits[-1]:.2f} ms",
+            flush=True,
+        )
+        problems = []
+        if wait_median > AUTH_WAIT_LIMIT_MS:
+            problems.append(f"connect-to-auth median {wait_median:.2f} ms, limit {AUTH_WAIT_LIMIT_MS:g}")
+        if whole > RELINK_LIMIT_MS:
+            problems.append(f"relink median {whole:.1f} ms, limit {RELINK_LIMIT_MS:g}")
+        if problems:
+            raise Fail("I17 " + "; ".join(problems))
+
+
+def check_i10b(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """I10b: a burst of non-owner connections at once is held to the agent limit exactly (Light 8, Full 32)."""
+    helper = (
+        "import json, socket, sys, threading, time\n"
+        "from pathlib import Path\n"
+        "out, sock_path, count, stop_file = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), Path(sys.argv[4])\n"
+        "barrier = threading.Barrier(count)\n"
+        "states, held, lock = [], [], threading.Lock()\n"
+        "def one():\n"
+        "    s = socket.socket(socket.AF_UNIX)\n"
+        "    s.settimeout(5)\n"
+        "    barrier.wait()\n"
+        "    try:\n"
+        "        s.connect(sock_path)\n"
+        "        s.sendall(b'{\"v\":1,\"id\":\"1\",\"op\":\"hello\"}\\n')\n"
+        "        reply = s.makefile('rb').readline()\n"
+        "        state = 'ok' if reply.strip().startswith(b'{') else 'refused'\n"
+        "    except OSError:\n"
+        "        state = 'refused'\n"
+        "    with lock:\n"
+        "        states.append(state)\n"
+        "        held.append(s)\n"
+        "threads = [threading.Thread(target=one) for _ in range(count)]\n"
+        "[t.start() for t in threads]\n"
+        "[t.join() for t in threads]\n"
+        "out.write_text(json.dumps(states))\n"
+        "deadline = time.monotonic() + 30\n"
+        "while not stop_file.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.05)\n"
+    )
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        _create_instance(sb, "agents", profile="light")
+        sb.start_server(instance="agents")
+        sb.start_server(instance="main")
+        for inst_name, cap in (("agents", AGENT_LIMIT_LIGHT), ("main", AGENT_LIMIT_FULL)):
+            sock = sb.socket_path(inst_name)
+            stop_file = sb.work / f"burst-stop-{inst_name}"
+            out_file = sb.work / f"burst-{inst_name}.json"
+            states, tab_id = run_python_in_pane(
+                sock, helper, out_file, args=[str(sock), str(cap + 16), str(stop_file)], keep_tab=True, timeout=30.0
+            )
+            try:
+                served = states.count("ok")
+                if served != cap or len(states) != cap + 16:
+                    raise Fail(f"I10b {inst_name}: a burst of {cap + 16} non-owner connections got {served} served, "
+                               f"want exactly {cap}")
+                with RpcConn.connect_owner(sock) as owner:
+                    owner.call(3, "hello")
+            finally:
+                stop_file.write_text("stop\n", encoding="utf-8")
+                with contextlib.suppress(OSError, Fail), RpcConn.connect_owner(sock) as c:
+                    c.call(1, "close_tab", tab_id=tab_id)
+
+
 CHECKS = [
     ("I1", "instance-isolation", check_i1),
     ("I2", "main-compat", check_i2),
@@ -1246,12 +1406,14 @@ CHECKS = [
     ("I8", "systemd-unit-template", check_i8),
     ("I9", "instance-remove", check_i9),
     ("I10", "connection-limits", check_i10),
+    ("I10b", "connection-limit-burst", check_i10b),
     ("I11", "shared-history", check_i11),
     ("I12", "per-instance-ai-store", check_i12),
     ("I13", "instance-cli-lifecycle", check_i13),
     ("I14", "stale-socket-recovery", check_i14),
     ("I15", "remote-instance-ssh", check_i15),
     ("I16", "packaging-units", check_i16),
+    ("I17", "relink-checks-parallel", check_i17),
 ]
 
 

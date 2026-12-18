@@ -110,8 +110,9 @@ fn memfd(bytes: &[u8]) -> io::Result<OwnedFd> {
     Ok(OwnedFd::from(file))
 }
 
-/// Runs `<exe> --check-state` with the state on fd 3 and returns the version it read, or why it could not.
-fn check(exe: &PathBuf, state: &OwnedFd) -> std::result::Result<u32, String> {
+/// Runs `<exe> --check-state` with the state on fd 3 and returns the version it read and the build it is (from its
+/// `build VERSION` line on standard error, None from a build that does not say), or why it could not.
+fn check(exe: &PathBuf, state: &OwnedFd) -> std::result::Result<(u32, Option<String>), String> {
     let fd = state.as_raw_fd();
     let mut command = Command::new(exe);
     command.arg("--check-state").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -135,7 +136,8 @@ fn check(exe: &PathBuf, state: &OwnedFd) -> std::result::Result<u32, String> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            // A check takes a few milliseconds: a 10 ms step here would add most of one to every update.
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -161,10 +163,13 @@ fn check(exe: &PathBuf, state: &OwnedFd) -> std::result::Result<u32, String> {
             None => "its check crashed".into(),
         });
     }
-    out.trim()
+    let version = out
+        .trim()
         .strip_prefix("ok ")
         .and_then(|version| version.parse().ok())
-        .ok_or_else(|| "its check gave no answer".into())
+        .ok_or_else(|| "its check gave no answer".to_owned())?;
+    let build = err.lines().find_map(|line| line.strip_prefix("build ")).map(|build| build.trim().to_owned());
+    Ok((version, build.filter(|build| !build.is_empty())))
 }
 
 /// The installed build's version line (`boltty-server 2.1.0-dev.3`), for the reply.
@@ -253,10 +258,12 @@ fn prepare(engine: &Engine, args: &Value, honour_path: bool) -> std::result::Res
         let dir = std::env::var_os("TMPDIR").unwrap_or_else(|| OsString::from("/tmp"));
         let _ = std::fs::write(PathBuf::from(dir).join("boltty-handover.state"), &bytes);
     }
+    // The check names the new build, so the reply needs no second start of it (`--version`) unless it did not.
+    let mut checked_build = None;
     if !crate::faults::planted("handover-skip-check") {
         match check(&exe, &state) {
-            Ok(version) if version == VERSION => {},
-            Ok(version) => {
+            Ok((version, build)) if version == VERSION => checked_build = build,
+            Ok((version, _)) => {
                 return Err(undo(handover, format!(
                     "The new server reads state version {version}; this server wrote version {VERSION}. Nothing changed."
                 )));
@@ -267,7 +274,7 @@ fn prepare(engine: &Engine, args: &Value, honour_path: bool) -> std::result::Res
         }
     }
     let panes = engine.tab_ids().len();
-    let to = build_version(&exe);
+    let to = checked_build.unwrap_or_else(|| build_version(&exe));
     *PENDING.lock().unwrap() = Some(Pending::Keep { handover, state, exe });
     let from = BUILD.lock().unwrap().clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
     Ok(json!({"updating": true, "pid": std::process::id(), "panes": panes, "from": from, "to": to}))

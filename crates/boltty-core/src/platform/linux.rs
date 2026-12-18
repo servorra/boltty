@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command as HelperCommand, Stdio},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
@@ -1255,7 +1255,7 @@ pub(crate) fn spawn(
     // Reserve registry space before creating any child. Never discard roots:
     // descendants can outlive both their shell and its terminal tab.
     let mut roots = pty_roots()
-        .lock()
+        .write()
         .map_err(|_| io::Error::other("PTY registry unavailable"))?;
     if roots.len() >= MAX_PTY_ROOTS {
         return Err(io::Error::other("PTY ancestry registry full"));
@@ -1361,7 +1361,7 @@ pub(crate) fn adopt(
 /// agent checks trace a caller's ancestry to. A server update carries them, or a program started before it would
 /// stop counting as one of the server's.
 pub(crate) fn pty_roots_export() -> Vec<(i32, Option<u64>)> {
-    pty_roots().lock().map(|roots| roots.iter().map(|root| (root.pid, root.start)).collect()).unwrap_or_default()
+    pty_roots().read().map(|roots| roots.iter().map(|root| (root.pid, root.start)).collect()).unwrap_or_default()
 }
 
 /// Puts back the roots a previous build of this process exported ([`pty_roots_export`]).
@@ -1369,7 +1369,7 @@ pub(crate) fn pty_roots_import(roots: Vec<(i32, Option<u64>)>) -> io::Result<()>
     if roots.len() > MAX_PTY_ROOTS {
         return Err(io::Error::other("PTY ancestry registry full"));
     }
-    let mut held = pty_roots().lock().map_err(|_| io::Error::other("PTY registry unavailable"))?;
+    let mut held = pty_roots().write().map_err(|_| io::Error::other("PTY registry unavailable"))?;
     *held = roots.into_iter().map(|(pid, start)| PtyRoot { pid, start }).collect();
     Ok(())
 }
@@ -1542,9 +1542,44 @@ struct PtyRoot {
     pid: i32,
     start: Option<u64>,
 }
-fn pty_roots() -> &'static Mutex<Vec<PtyRoot>> {
-    static ROOTS: OnceLock<Mutex<Vec<PtyRoot>>> = OnceLock::new();
-    ROOTS.get_or_init(|| Mutex::new(Vec::new()))
+/// The registry of pane roots. `spawn` (and the handover's import) take it to write and hold it from before a pane's
+/// program starts until it is registered; everything that only reads it (the owner check, the peer record, the
+/// reaper) shares it, so owner checks of connections opened together run side by side and still never overlap a
+/// pane being started.
+fn pty_roots() -> &'static RwLock<Vec<PtyRoot>> {
+    static ROOTS: OnceLock<RwLock<Vec<PtyRoot>>> = OnceLock::new();
+    ROOTS.get_or_init(|| RwLock::new(Vec::new()))
+}
+
+/// The registry to read. The planted `accept-checks-serial` takes it to write instead, so owner checks wait for each
+/// other again, as when it was a plain lock.
+fn roots_read() -> std::sync::LockResult<RootsGuard> {
+    if crate::faults::accept_checks_serial() {
+        return match pty_roots().write() {
+            Ok(guard) => Ok(RootsGuard::Write(guard)),
+            Err(poisoned) => Err(std::sync::PoisonError::new(RootsGuard::Write(poisoned.into_inner()))),
+        };
+    }
+    match pty_roots().read() {
+        Ok(guard) => Ok(RootsGuard::Read(guard)),
+        Err(poisoned) => Err(std::sync::PoisonError::new(RootsGuard::Read(poisoned.into_inner()))),
+    }
+}
+
+/// A read of the registry, held either way.
+enum RootsGuard {
+    Read(std::sync::RwLockReadGuard<'static, Vec<PtyRoot>>),
+    Write(std::sync::RwLockWriteGuard<'static, Vec<PtyRoot>>),
+}
+
+impl std::ops::Deref for RootsGuard {
+    type Target = Vec<PtyRoot>;
+    fn deref(&self) -> &Vec<PtyRoot> {
+        match self {
+            RootsGuard::Read(guard) => guard,
+            RootsGuard::Write(guard) => guard,
+        }
+    }
 }
 
 /// A process in a terminal's session, for the window's question before a close ([`Process::session_members`]).
@@ -1809,7 +1844,7 @@ pub fn agent_peer(stream: &LocalStream) -> io::Result<AgentPeer> {
     if process_identity(peer.pid).ok() != Some(peer) {
         return Err(invalid());
     }
-    let roots = pty_roots().lock().map_err(|_| invalid())?;
+    let roots = roots_read().map_err(|_| invalid())?;
     let mut chain: Vec<ProcessIdentity> = Vec::new();
     let mut terminal_roots = Vec::new();
     let mut pid = peer.pid;
@@ -1938,7 +1973,7 @@ fn own_children() -> Vec<i32> {
 /// thread waits for it and reports its exit status). The registry's lock is held while deciding, as `spawn` holds it
 /// from before a pane's program starts until it is registered, so a pane's program is never mistaken for an orphan.
 fn reap_adopted() {
-    let Ok(roots) = pty_roots().lock() else {
+    let Ok(roots) = pty_roots().read() else {
         return;
     };
     let Ok(server) = process_identity(std::process::id() as i32) else {
@@ -2226,9 +2261,7 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
     }
     // Synchronize with spawn registration; the server ancestor check also
     // denies children during the interval before a root can be recorded.
-    let roots = pty_roots()
-        .lock()
-        .map_err(|_| io::Error::other("PTY registry unavailable"))?;
+    let roots = roots_read().map_err(|_| io::Error::other("PTY registry unavailable"))?;
     let Some(peer) = stream.1 else {
         return Ok(false);
     };

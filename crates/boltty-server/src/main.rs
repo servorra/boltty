@@ -40,6 +40,8 @@ fn main() -> ExitCode {
         return match boltty_core::handover::update::check_state() {
             Ok(version) => {
                 println!("ok {version}");
+                // Which build this is, for the update's reply, so the running server need not start it again.
+                eprintln!("build {BUILD_VERSION}");
                 ExitCode::SUCCESS
             },
             Err(error) => {

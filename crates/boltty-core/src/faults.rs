@@ -57,6 +57,17 @@ pub(crate) fn session_members_full_scan() -> bool {
     planted("session-members-full-scan")
 }
 
+/// The session server checks new connections one at a time again (owner check, peer, driver), as its accept loop
+/// once did, so connections opened together wait for each other.
+pub fn accept_checks_serial() -> bool {
+    planted("accept-checks-serial")
+}
+
+/// The agents' connection limit is checked and counted in two steps, so connections arriving together get past it.
+pub fn agent_limit_racy() -> bool {
+    planted("agent-limit-racy")
+}
+
 /// A pane's cached readiness answer is kept for a long time whatever happens in the pane, so a program that starts
 /// reading after typed input is not seen.
 pub(crate) fn stale_input_cache() -> bool {

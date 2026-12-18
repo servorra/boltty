@@ -121,13 +121,15 @@ fn serve_inner(
     serving();
     let started = Instant::now();
     let mut empty_since = None;
-    // Each client's control stream, its thread, and whether it counts against the agents' limit.
-    let mut clients: Vec<(LocalStream, thread::JoinHandle<()>, bool)> = Vec::new();
+    // Each client's control stream and its thread. Whether a connection counts against the agents' limit is decided
+    // in its own thread, which holds one of `seats` while it does.
+    let mut clients: Vec<(LocalStream, thread::JoinHandle<()>)> = Vec::new();
+    let seats = Arc::new(Seats::default());
     let result = loop {
         let mut i = 0;
         while i < clients.len() {
             if clients[i].1.is_finished() {
-                let (_, handle, _) = clients.swap_remove(i);
+                let (_, handle) = clients.swap_remove(i);
                 let _ = handle.join();
             } else {
                 i += 1;
@@ -151,21 +153,10 @@ fn serve_inner(
         }
         match listener.accept() {
             Ok(stream) => {
-                // Failure to prove ancestry is a permanent agent classification.
-                let eligible = platform::owner_eligible(&stream).unwrap_or(false);
-                // The planted fault `owners-count-as-agents` counts every connection against the agents' limit.
-                let as_agent = !eligible || boltty_core::faults::owners_count_as_agents();
-                let agents = if boltty_core::faults::owners_count_as_agents() {
-                    clients.len()
-                } else {
-                    clients.iter().filter(|(_, _, agent)| *agent).count()
-                };
                 // At most this many connections at once in all: owner-eligible connections (a window holds two per
-                // pane) count only against this, which grows with `max_terminals`.
-                let all = engine.connection_limit();
-                let agents_full =
-                    as_agent && agents >= engine.agent_connection_limit() && !boltty_core::faults::pane_unbounded();
-                if clients.len() >= all || agents_full {
+                // pane) count only against this, which grows with `max_terminals`. The agents' own limit is taken in
+                // the connection's thread, once it knows what the peer is.
+                if clients.len() >= engine.connection_limit() {
                     let _ = stream.shutdown();
                     continue;
                 }
@@ -178,24 +169,18 @@ fn serve_inner(
                     Ok(s) => s,
                     Err(_) => continue,
                 };
-                let peer = match platform::agent_peer(&stream) {
-                    Ok(peer) => peer,
-                    Err(_) => {
-                        let _ = stream.shutdown();
-                        continue;
-                    }
-                };
                 let connection_id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
-                let driver = if eligible { None } else { driver_of(&stream, path) };
                 let token = token.clone();
                 let engine = engine.clone();
                 let stop = stop.clone();
+                let seats = seats.clone();
+                let own = path.to_owned();
+                // The owner check walks the peer's processes, a few files each: done here, it would make every
+                // connection wait for the ones before it (a window relinking its panes opens two per pane at once).
                 match thread::Builder::new()
                     .name("agent-client".into())
-                    .spawn(move || {
-                        client(stream, engine, stop, token, eligible, peer, connection_id, driver)
-                    }) {
-                    Ok(handle) => clients.push((control, handle, as_agent)),
+                    .spawn(move || admit(stream, engine, stop, token, connection_id, &own, &seats)) {
+                    Ok(handle) => clients.push((control, handle)),
                     Err(err) => break Err(err),
                 }
             }
@@ -215,15 +200,94 @@ fn serve_inner(
         stop.store(true, Ordering::Release);
         engine.shutdown();
     }
-    for (stream, _, _) in &clients {
+    for (stream, _) in &clients {
         let _ = stream.shutdown();
     }
     // Engine::shutdown above ends every long wait (window_changes, workspace_wait, events, wait_input, wait), so each
     // client thread answers and ends within one look instead of at its wait's deadline.
-    for (_, handle, _) in clients {
+    for (_, handle) in clients {
         let _ = handle.join();
     }
     result
+}
+
+/// How many connections hold an agent's seat now: those that are not owner-eligible, which the agents' limit counts.
+#[derive(Default)]
+struct Seats {
+    agents: std::sync::Mutex<usize>,
+}
+
+/// One agent's seat, given back when the connection ends.
+struct Seat<'a>(&'a Seats);
+
+impl Drop for Seat<'_> {
+    fn drop(&mut self) {
+        let mut agents = self.0.agents.lock().unwrap();
+        *agents = agents.saturating_sub(1);
+    }
+}
+
+impl Seats {
+    /// A seat while fewer than `limit` are taken, else None. The check and the count are one step under the lock (the
+    /// planted `agent-limit-racy` lets go of it between them, so a burst of connections gets past the limit).
+    fn take(&self, limit: usize) -> Option<Seat<'_>> {
+        if boltty_core::faults::agent_limit_racy() {
+            let free = *self.agents.lock().unwrap() < limit;
+            thread::sleep(Duration::from_millis(5));
+            if !free {
+                return None;
+            }
+            *self.agents.lock().unwrap() += 1;
+            return Some(Seat(self));
+        }
+        let mut agents = self.agents.lock().unwrap();
+        if *agents >= limit {
+            return None;
+        }
+        *agents += 1;
+        Some(Seat(self))
+    }
+}
+
+/// Serialises the admission checks for the planted `accept-checks-serial`, as when the accept loop made them.
+static SERIAL_CHECKS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A new connection's own thread: decides what the peer is (owner-eligible, its peer record, a driving instance),
+/// takes an agent's seat when it counts as one, and serves it. A peer it cannot place, or an agent over the limit, is
+/// shut out.
+fn admit(
+    stream: LocalStream,
+    engine: Engine,
+    stop: Arc<AtomicBool>,
+    token: Option<Arc<String>>,
+    connection_id: u64,
+    own: &Path,
+    seats: &Seats,
+) {
+    let serial = boltty_core::faults::accept_checks_serial().then(|| SERIAL_CHECKS.lock().unwrap());
+    // Failure to prove ancestry is a permanent agent classification.
+    let eligible = platform::owner_eligible(&stream).unwrap_or(false);
+    let Ok(peer) = platform::agent_peer(&stream) else {
+        let _ = stream.shutdown();
+        return;
+    };
+    let driver = if eligible { None } else { driver_of(&stream, own) };
+    drop(serial);
+    // The planted fault `owners-count-as-agents` counts every connection against the agents' limit.
+    let as_agent = !eligible || boltty_core::faults::owners_count_as_agents();
+    let unbounded = boltty_core::faults::pane_unbounded();
+    let _seat = if as_agent && !unbounded {
+        match seats.take(engine.agent_connection_limit()) {
+            Some(seat) => Some(seat),
+            None => {
+                let _ = stream.shutdown();
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    client(stream, engine, stop, token, eligible, peer, connection_id, driver);
 }
 
 /// The oldest window this server talks to, in the v3 hello: an older window says it must be updated rather than

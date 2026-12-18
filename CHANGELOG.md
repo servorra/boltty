@@ -115,6 +115,10 @@
   tree instead of every process on the machine, which also makes the regular save of what a restart brings back
   cheaper; the save that follows a handover runs once the server is serving; and a connection is taken the moment it
   arrives instead of at the next 10 ms look.
+- A window with many tabs relinks faster after an update or restart: the session server checks new connections side by
+  side, in each connection's own thread and sharing the panes' registry instead of taking turns at it, so the two
+  connections per pane a window opens no longer wait for each other (with 20 tabs, from about 11 ms to under 9 ms).
+  An update also starts the new build once instead of twice to check it, and notices sooner that the check is done.
 
 ### Security
 
