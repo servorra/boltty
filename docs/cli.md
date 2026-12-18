@@ -178,8 +178,8 @@ masked, on standard output, and its exit status as `run`'s own (128 + N when sig
 session whose pane has no shell: each run is that pane's program in turn, so `attach SESSION` or a window can watch it.
 
 ```text
-boltty-cli run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
-boltty-cli run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] -
+boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
+boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -
 boltty-cli run --result SESSION
 ```
 
@@ -190,9 +190,16 @@ boltty-cli run --result SESSION
   (boltty-cli run SESSION --new makes one)` and exit 2; that shell is never touched.
 - It runs in DIR, the current folder by default, and passes on only `PATH`, `HOME` and `LANG` from your environment;
   the server's panes add `BOLTTY_SOCKET`, `BOLTTY_INSTANCE` and `TERM`.
+- A run has no keyboard, so nothing in it may wait in a pager: it gets `TERM=dumb`, and `PAGER`, `GIT_PAGER`,
+  `MANPAGER`, `SYSTEMD_PAGER` and `GH_PAGER` set to `cat`. `git log` and `man` then print everything and return, and
+  programs that colour only on a terminal they know print plain text. `--tty` keeps the full terminal instead
+  (`TERM=xterm-256color` and no pager variables), for a program that needs one; a pager in it then waits for keys
+  that never come.
 - Runs in one session wait their turn, in the order they came. Runs in different sessions do not wait for each other.
-- `-t SECONDS` (1 to 86400) stops waiting after that long: it prints `[still running after S s; boltty-cli run --result
-  SESSION]` and exits 124, and the command goes on. `--no-wait` queues the run and exits 0 at once. `--result SESSION`
+- `-t SECONDS` (1 to 86400) stops waiting after that long: it prints `[still running after S s; last line: TEXT;
+  boltty-cli run --result SESSION]` and exits 124, and the command goes on. TEXT is the last line the run has printed
+  so far, as a terminal would show it (escape sequences left out, at most 200 characters); a run that has printed
+  nothing yet gets `[still running after S s; boltty-cli run --result SESSION]`. `--no-wait` queues the run and exits 0 at once. `--result SESSION`
   waits for the session's latest run and prints its output and status as if `run` had waited.
 - At most 8 MiB of output is printed. Past that, the last line is `[output cut at 8 MiB; the whole of it is in
   FILE]`, the run's log, when the server logs (see [Logs](sessions.md#logs)).

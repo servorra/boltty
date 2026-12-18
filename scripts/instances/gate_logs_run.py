@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate for per-instance masked logs and `boltty-cli run` (G1 to G12).
+"""Gate for per-instance masked logs and `boltty-cli run` (G1 to G16).
 
 Usage:
   gate_logs_run.py [--app WINDOW] [--bin DIR] [--only G1,G3] [--fault NAME]
@@ -41,6 +41,19 @@ Checks, expected results fixed before the build:
                              followed (`O_NOFOLLOW`); non-owner pane on another instance
                              is refused `run` with `permission_denied`.
 
+  G13 run-git-log-no-pager   (Y321 A) `git log --oneline --color=auto` over a 2,000-commit scratch repository
+                             through `run -t 20` exits 0 within 10 s, prints no ESC byte and exactly
+                             2,000 lines, the first `... commit 2000`.
+  G14 run-pagers-are-cat     inside a run PAGER, GIT_PAGER, MANPAGER, SYSTEMD_PAGER and GH_PAGER are
+                             each exactly `cat` and TERM is `dumb`.
+  G15 run-tty-keeps-terminal with `run --tty` none of the five is set and TERM is `xterm-256color`.
+  G16 run-note-last-line     `run -t 1` exits 124 and its last stdout line is exactly
+                             `[still running after 1 s; last line: TEXT; boltty-cli run --result S]`, TEXT the
+                             last non-empty line so far as a terminal shows it: `echo first; printf 'step 2 of
+                             3\\r'; printf (bold) 'step 3 of 3\\n'` gives `step 3 of 3`; a 254-character line
+                             gives its last 200 characters; `printf 'abcdef\\rXY'` gives `XYcdef`; with nothing
+                             printed the note is `[still running after 1 s; boltty-cli run --result S]`.
+
 Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
   run-exit-lost              G1
   run-has-stdin              G2
@@ -55,6 +68,9 @@ Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
   run-env-leaked             G11
   log-follows-link           G12
   run-allows-non-owner       G12
+  run-keeps-pager            G13, G14 (a run gets no pager variables and the panes' TERM, as before Y321)
+  run-tty-ignored            G15 (--tty runs as a plain run)
+  run-note-no-last-line      G16 (the note without the last line)
 
 Prints "PASS Gn name", "FAIL Gn name: why" or "MANUAL Gn name: why" per check,
 then "gate-logs-run: PASS" (exit 0) or "gate-logs-run: FAIL ..." (exit 1).
@@ -842,6 +858,113 @@ with open(out_path, "w", encoding="utf-8") as fh:
 # ------------------------------------------------------------------ entrypoint
 
 
+PAGER_VARS = ("PAGER", "GIT_PAGER", "MANPAGER", "SYSTEMD_PAGER", "GH_PAGER")
+G13_COMMITS = 2000
+G13_SECONDS = 10.0
+SHOW_PAGERS = (
+    'printf "%s|%s|%s|%s|%s|%s\\n" '
+    + " ".join(f'"${{{name}-unset}}"' for name in PAGER_VARS)
+    + ' "${TERM-unset}"'
+)
+
+
+def _commit_repo(path: Path, commits: int) -> None:
+    """A git repository with `commits` commits on master, written by fast-import (no identity or hooks needed)."""
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(path.parent),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+    }
+    subprocess.run(["git", "init", "-q", "-b", "master", str(path)], env=env, check=True)
+    stream = []
+    for n in range(1, commits + 1):
+        message = f"commit {n}\n"
+        stream.append(
+            f"commit refs/heads/master\nmark :{n}\ncommitter Gate <gate@example.invalid> {1700000000 + n} +0000\n"
+            f"data {len(message)}\n{message}" + (f"from :{n - 1}\n" if n > 1 else "") + "\n"
+        )
+    subprocess.run(
+        ["git", "-C", str(path), "fast-import", "--quiet"], input="".join(stream).encode(), env=env, check=True
+    )
+
+
+def check_g13(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """G13: `git log` over 2,000 commits through run returns at once, plain, whole (no pager waits, no colour)."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        _write_light_config(sb, "agents")
+        sb.start_server(instance="agents")
+        repo = sb.work / "g13repo"
+        _commit_repo(repo, G13_COMMITS)
+        started = time.monotonic()
+        log = sb.cli(
+            "--instance", "agents", "run", "g", "--new", "-t", "20", "-c", str(repo), "--",
+            "git", "log", "--oneline", "--color=auto",
+            timeout=40.0,
+        )
+        took = time.monotonic() - started
+        if log.returncode != 0:
+            raise Fail(f"git log through run: exit {log.returncode} after {took:.1f} s (a pager waiting?): "
+                       f"{log.stdout[-200:]!r}")
+        if took > G13_SECONDS:
+            raise Fail(f"git log through run took {took:.1f} s, limit {G13_SECONDS:g} s")
+        if "\x1b" in log.stdout:
+            raise Fail(f"git log through run printed escape codes: {log.stdout[:120]!r}")
+        lines = log.stdout.rstrip("\n").split("\n")
+        if len(lines) != G13_COMMITS or not lines[0].endswith(f"commit {G13_COMMITS}"):
+            raise Fail(f"git log through run gave {len(lines)} lines, first {lines[0][:60]!r}, want {G13_COMMITS}")
+
+
+def check_g14(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """G14: inside a run the five pager variables are exactly `cat` and TERM is `dumb`."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        _write_light_config(sb, "agents")
+        got = sb.cli("--instance", "agents", "run", "e", "--new", "--", "sh", "-c", SHOW_PAGERS)
+        want = "|".join(["cat"] * len(PAGER_VARS)) + "|dumb"
+        if (got.returncode, got.stdout.strip()) != (0, want):
+            raise Fail(f"pagers and TERM in a run: exit {got.returncode}, {got.stdout.strip()!r}, want {want!r}")
+
+
+def check_g15(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """G15: `run --tty` keeps the full terminal: TERM=xterm-256color and none of the five pager variables set."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        _write_light_config(sb, "agents")
+        got = sb.cli("--instance", "agents", "run", "t", "--new", "--tty", "--", "sh", "-c", SHOW_PAGERS)
+        want = "|".join(["unset"] * len(PAGER_VARS)) + "|xterm-256color"
+        if (got.returncode, got.stdout.strip()) != (0, want):
+            raise Fail(f"pagers and TERM in a --tty run: exit {got.returncode}, {got.stdout.strip()!r}, want {want!r}")
+
+
+G16_CASES = (
+    # (session, the run's script, the note's last-line text or None for the old form)
+    ("s16a", "echo first; printf 'step 2 of 3\\r'; printf '\\033[1mstep 3 of 3\\033[0m\\n'; sleep 5", "step 3 of 3"),
+    ("s16b", "sleep 5", None),
+    ("s16c", "printf '%s\\n' \"$(printf 'a%.0s' $(seq 250))TAIL\"; sleep 5", "a" * 196 + "TAIL"),
+    ("s16d", "printf 'abcdef\\rXY'; sleep 5", "XYcdef"),
+)
+
+
+def check_g16(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
+    """G16: -t's note names the run's last line so far: escapes out, a carriage return overwriting, the last 200
+    characters; with nothing printed it keeps the old form."""
+    with Sandbox(work, bins, ns.fault, keep=ns.keep) as sb:
+        _write_light_config(sb, "agents")
+        sb.start_server(instance="agents")
+        problems = []
+        for session, script, last in G16_CASES:
+            got = sb.cli("--instance", "agents", "run", session, "--new", "-t", "1", "--", "sh", "-c", script,
+                         timeout=30.0)
+            if last is None:
+                want = f"[still running after 1 s; boltty-cli run --result {session}]"
+            else:
+                want = f"[still running after 1 s; last line: {last}; boltty-cli run --result {session}]"
+            note = got.stdout.rstrip("\n").split("\n")[-1] if got.stdout else ""
+            if got.returncode != 124 or note != want:
+                problems.append(f"{session}: exit {got.returncode}, note {note[:240]!r}, want {want[:240]!r}")
+        if problems:
+            raise Fail("G16 " + "; ".join(problems))
+
+
 CHECKS = [
     ("G1", "run-exit-and-signal", check_g1),
     ("G2", "run-stdin-bash-cwd", check_g2),
@@ -855,6 +978,10 @@ CHECKS = [
     ("G10", "logs-low-disk-pause", check_g10),
     ("G11", "run-limits-and-env", check_g11),
     ("G12", "logs-symlink-and-auth", check_g12),
+    ("G13", "run-git-log-no-pager", check_g13),
+    ("G14", "run-pagers-are-cat", check_g14),
+    ("G15", "run-tty-keeps-terminal", check_g15),
+    ("G16", "run-note-last-line", check_g16),
 ]
 
 
@@ -864,7 +991,7 @@ def _extra_args(parser: argparse.ArgumentParser) -> None:
 
 
 def main() -> int:
-    parser = kit.make_arg_parser("Gate for Boltty 2.5 logs and boltty-cli run (G1 to G12)", extra=_extra_args)
+    parser = kit.make_arg_parser("Gate for Boltty 2.5 logs and boltty-cli run (G1 to G16)", extra=_extra_args)
     ns = parser.parse_args()
     return kit.run_suite("gate-logs-run", "BOLTTY_LOGS_RUN_WORK", "boltty-logs-run-", CHECKS, ns)
 

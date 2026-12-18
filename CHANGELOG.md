@@ -45,6 +45,9 @@
   session, a session with no shell, and waits for it: masked output on standard output, the command's exit status as
   its own, `-t` to stop waiting, `--no-wait` and `--result`. Runs in one session wait their turn; a shell session is
   never touched (docs/cli.md, "run").
+- A run gets `TERM=dumb` and `PAGER`, `GIT_PAGER`, `MANPAGER`, `SYSTEMD_PAGER` and `GH_PAGER` set to `cat`, so `git log`
+  or `man` in a run prints everything and returns instead of waiting in a pager for keys that never come; `run --tty`
+  keeps the full terminal. When `-t` stops waiting, its note shows the run's last line so far.
 - Light servers: a Light instance offers agents nothing. Its hello says `profile: "light"` with no capabilities, every
   agent request and the owner's AI help and agent starts are refused with the reason and how to change it, and AI
   features stay off whatever a window asks. Sessions, `run`, logs and updates work as on Full. `profile_set` (and

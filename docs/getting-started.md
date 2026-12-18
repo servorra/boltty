@@ -64,7 +64,7 @@ If nothing is listening, the window starts the `boltty-server` beside it, unless
 
 The server listens on `$XDG_RUNTIME_DIR/boltty/server.sock`. If `XDG_RUNTIME_DIR` is unset, that is `/run/user/<uid>/boltty/server.sock`.
 
-After an upgrade, a server that is still running is the old program until you update or restart it. The status line says so. `boltty-cli update-server`, or **Update the session server** in the palette, moves it to the new build and keeps its shells. `boltty-cli server restart` or **Restart session server** starts a new one and closes the shells. See [Install](install.md#upgrade).
+After an upgrade, a server that is still running is the old program until you update or restart it. The status line says so. `boltty-cli update-server`, or **Update the session server** in the palette, moves it to the new build and keeps its shells. `boltty-cli server restart` or **Restart session server** does the same and keeps the shells too; `boltty-cli server reset` or **Reset session server…** starts a new one and ends them. See [Install](install.md#upgrade).
 
 A session can be shown in any terminal with `boltty-cli attach NAME`, and a server on another machine in a window with
 `boltty-cli connect HOST` (see [Sessions and remote machines](sessions.md)).

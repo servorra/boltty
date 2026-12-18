@@ -16,10 +16,12 @@ use serde_json::{Value, json};
 use crate::sessions::{Arguments, Problem, connect, failed, said, usage};
 
 /// What `boltty-cli run --help` prints, and what a mistake is answered with.
-pub const USAGE: &str = "usage: boltty-cli run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
-       boltty-cli run SESSION [--new] [-c DIR] [-t SECONDS] [--no-wait] -   (a bash script on standard input)
+pub const USAGE: &str = "usage: boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
+       boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -   (a bash script on standard input)
        boltty-cli run --result SESSION
   --new: make SESSION a runner session first when there is none
+  --tty: keep the full terminal (TERM=xterm-256color, the program's own pager); by default a run gets TERM=dumb and
+         PAGER, GIT_PAGER, MANPAGER, SYSTEMD_PAGER and GH_PAGER set to cat, so nothing waits in a pager
   -c DIR: the folder it runs in (the current folder by default)
   -t SECONDS: stop waiting after 1 to 86400 s and exit 124; the command goes on
   --no-wait: queue it and return at once
@@ -35,6 +37,11 @@ const CUT_LINE_ROOM: usize = 4096;
 const WAIT_STEP: Duration = Duration::from_secs(8);
 /// The variables a run takes from the caller; nothing else of the caller's environment reaches it.
 const PASSED: [&str; 3] = ["PATH", "HOME", "LANG"];
+/// The pager variables a run gets as `cat` unless `--tty` is given: a run has no keyboard, so a pager would wait for
+/// keys that never come.
+const PAGERS: [&str; 5] = ["PAGER", "GIT_PAGER", "MANPAGER", "SYSTEMD_PAGER", "GH_PAGER"];
+/// The longest last line the `-t` note shows, in characters.
+const LAST_LINE_MOST: usize = 200;
 /// The most bytes of output one page brings.
 const PAGE: u64 = 1024 * 1024;
 
@@ -62,7 +69,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
     let faults = Faults::from_environment();
-    let parsed = Arguments::parse(args, &["--new", "--no-wait", "--result"], &["-c", "-t"], None)?;
+    let parsed = Arguments::parse(args, &["--new", "--no-wait", "--result", "--tty"], &["-c", "-t"], None)?;
     let result_only = parsed.flag("--result");
     let Some(session) = parsed.words.first().cloned() else {
         return Err(usage("say which session: boltty-cli run SESSION ..."));
@@ -101,7 +108,8 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
         .ok_or_else(|| failed(format!("no session named {session}")))?;
     let started = client
         .exchange(3, "run_start", &json!({
-            "session": session, "new": parsed.flag("--new"), "cwd": path_text(&cwd)?, "argv": argv, "env": environment(&faults),
+            "session": session, "new": parsed.flag("--new"), "cwd": path_text(&cwd)?, "argv": argv,
+            "env": environment(&faults, parsed.flag("--tty")),
         }))
         .map_err(|error| match error.code.as_str() {
             "not_runner" | "invalid_request" => usage(said(&error)),
@@ -116,7 +124,13 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
         Some(run) => finished(&client, &session, &run, &faults),
         None => {
             let seconds = timeout.unwrap_or_default();
-            println!("[still running after {seconds} s; boltty-cli run --result {session}]");
+            // The run's last line of output so far, so the caller sees where it is (none when it printed nothing).
+            // The planted fault `run-note-no-last-line` prints the note without it, as before.
+            let shown = if faults.is("run-note-no-last-line") { None } else { last_line(&client, &session, &run_id) };
+            match shown {
+                Some(line) => println!("[still running after {seconds} s; last line: {line}; boltty-cli run --result {session}]"),
+                None => println!("[still running after {seconds} s; boltty-cli run --result {session}]"),
+            }
             // The planted fault `run-timeout-kills` ends the run with the wait.
             if faults.is("run-timeout-kills")
                 && let Some(tab) = started["tab_id"].as_str()
@@ -150,9 +164,11 @@ fn script_argv(faults: &Faults) -> Result<Vec<String>, Problem> {
     })
 }
 
-/// The caller's PATH, HOME and LANG, the only variables a run takes from it. The planted fault `run-env-leaked`
-/// passes the caller's whole environment (as much as the server takes).
-fn environment(faults: &Faults) -> Value {
+/// The caller's PATH, HOME and LANG, the only variables a run takes from it, and unless `tty` TERM=dumb and the pager
+/// variables set to `cat` (the run's TERM then overrides the pane's). The planted fault `run-env-leaked` passes the
+/// caller's whole environment (as much as the server takes); `run-keeps-pager` leaves out TERM and the pagers, as
+/// before; `run-tty-ignored` sets them even with `--tty`.
+fn environment(faults: &Faults, tty: bool) -> Value {
     let mut env = serde_json::Map::new();
     if faults.is("run-env-leaked") {
         for (key, value) in std::env::vars().take(64) {
@@ -165,7 +181,84 @@ fn environment(faults: &Faults) -> Value {
             env.insert(key.to_owned(), json!(value));
         }
     }
+    let plain = (!tty || faults.is("run-tty-ignored")) && !faults.is("run-keeps-pager");
+    if plain {
+        for key in PAGERS {
+            env.insert(key.to_owned(), json!("cat"));
+        }
+        env.insert("TERM".to_owned(), json!("dumb"));
+    }
     Value::Object(env)
+}
+
+/// The last line run `run` of `session` printed so far, as plain text: escape sequences and control characters left
+/// out, at most [`LAST_LINE_MOST`] characters (the end kept). None when it printed no visible line yet or the server
+/// does not say.
+fn last_line(client: &boltty_api::Client, session: &str, run: &str) -> Option<String> {
+    let ask = |offset: u64, limit: u64| {
+        client.exchange(3, "run_output", &json!({"session": session, "run": run, "offset": offset, "limit": limit})).ok()
+    };
+    let total = ask(0, 1)?["total"].as_u64()?;
+    let page = ask(total.saturating_sub(8192), 8192)?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(page["data"].as_str()?).ok()?;
+    let text = strip_escapes(&String::from_utf8_lossy(&bytes));
+    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+    let kept: Vec<char> = line.chars().collect();
+    let start = kept.len().saturating_sub(LAST_LINE_MOST);
+    Some(kept[start..].iter().collect())
+}
+
+/// `text` as a terminal would leave its lines: ANSI escape sequences (CSI, OSC and two-byte escapes) and other control
+/// characters left out, a carriage return going back to the line's first column so what follows overwrites it in
+/// place, and an erase to the end of the line (`ESC [ K`) cutting the line at the cursor.
+fn strip_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut line: Vec<char> = Vec::new();
+    let mut column = 0;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                Some('[') => {
+                    let mut last = None;
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            last = Some(next);
+                            break;
+                        }
+                    }
+                    if last == Some('K') {
+                        line.truncate(column);
+                    }
+                }
+                Some(']') => {
+                    while let Some(next) = chars.next() {
+                        if next == '\u{7}' || (next == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\r' => column = 0,
+            '\n' => {
+                out.extend(line.drain(..));
+                out.push('\n');
+                column = 0;
+            }
+            c if c.is_control() => {}
+            c => {
+                if column < line.len() {
+                    line[column] = c;
+                } else {
+                    line.push(c);
+                }
+                column += 1;
+            }
+        }
+    }
+    out.extend(line);
+    out
 }
 
 fn path_text(path: &Path) -> Result<&str, Problem> {
@@ -258,4 +351,17 @@ fn crlf_to_lf(bytes: &[u8]) -> Vec<u8> {
         out.push(byte);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_escapes;
+
+    #[test]
+    fn the_last_line_is_shown_as_the_terminal_would_draw_it() {
+        let text = "\u{1b}[1;32mok\u{1b}[0m 3\r\n\u{1b}]0;title\u{7}building 10%\rbuilding 40%\u{1b}[K\n";
+        assert_eq!(strip_escapes(text), "ok 3\nbuilding 40%\n");
+        assert_eq!(strip_escapes("abcdef\rXY"), "XYcdef");
+        assert_eq!(strip_escapes("long line\rab\u{1b}[K"), "ab");
+    }
 }
