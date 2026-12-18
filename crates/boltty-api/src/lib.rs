@@ -20,9 +20,6 @@ const MAX_LINE: usize = 1024 * 1024;
 const MAX_IDS: usize = 4096;
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 const MAX_REPLY: usize = 128 * 1024 * 1024;
-/// At most this many connections at once from peers that are not owner-eligible (agents, programs in panes): each
-/// connection is a thread of the server's, so an agent cannot make it start threads without end.
-const AGENT_CONNECTIONS: usize = 32;
 /// The most bytes a client id may have (`client` in a v3 `hello`).
 const MAX_CLIENT_ID: usize = 64;
 struct ConnectionGuard { engine: Engine, connection: u64 }
@@ -160,7 +157,8 @@ fn serve_inner(
                 // At most this many connections at once in all: owner-eligible connections (a window holds two per
                 // pane) count only against this, which grows with `max_terminals`.
                 let all = engine.connection_limit();
-                let agents_full = as_agent && agents >= AGENT_CONNECTIONS && !boltty_core::faults::pane_unbounded();
+                let agents_full =
+                    as_agent && agents >= engine.agent_connection_limit() && !boltty_core::faults::pane_unbounded();
                 if clients.len() >= all || agents_full {
                     let _ = stream.shutdown();
                     continue;
@@ -182,13 +180,14 @@ fn serve_inner(
                     }
                 };
                 let connection_id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
+                let driver = if eligible { None } else { driver_of(&stream, path) };
                 let token = token.clone();
                 let engine = engine.clone();
                 let stop = stop.clone();
                 match thread::Builder::new()
                     .name("agent-client".into())
                     .spawn(move || {
-                        client(stream, engine, stop, token, eligible, peer, connection_id)
+                        client(stream, engine, stop, token, eligible, peer, connection_id, driver)
                     }) {
                     Ok(handle) => clients.push((control, handle, as_agent)),
                     Err(err) => break Err(err),
@@ -239,6 +238,7 @@ fn send(stream: &mut LocalStream, value: &Value) -> io::Result<()> {
     stream.flush()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn client(
     stream: LocalStream,
     engine: Engine,
@@ -247,6 +247,7 @@ fn client(
     eligible: bool,
     peer: platform::AgentPeer,
     connection_id: u64,
+    driver: Option<String>,
 ) {
     let connection = connection_id;
     // Saved history names the agent whose input submitted a command line.
@@ -261,6 +262,8 @@ fn client(
     let mut last_id = None;
     // The client this connection named in its hello, if any; its view starts once the connection is the owner.
     let mut named: Option<String> = None;
+    // The last request came from a driver (see `driver_of`).
+    let mut driving = false;
     while !stop.load(Ordering::Acquire) && (owner || ids.len() < MAX_IDS) {
         let mut deadline = Instant::now() + Duration::from_secs(30);
         let mut line = Vec::new();
@@ -313,21 +316,41 @@ fn client(
         let response = match serde_json::from_slice::<Value>(&line) {
             Ok(request) => {
                 let was_owner = owner;
+                // A program in a pane of an instance this one is driven from: its session commands are served as the
+                // owner's, anything else is refused. `driven_from` is read for every request, so taking an instance
+                // off it ends what an open connection may do at once.
+                driving = !owner && driver.as_deref().is_some_and(|name| engine.drives(name));
+                let as_driver = driving && (boltty_core::faults::driver_gets_owner() || driver_request(&request));
                 // The engine serves this request as the client this connection is (none unless it is the owner).
-                boltty_core::set_request_client(owner.then(|| named.as_deref().unwrap_or("")));
+                boltty_core::set_request_client((owner || as_driver).then(|| named.as_deref().unwrap_or("")));
                 engine.agent_connection_busy(connection, true);
-                let mut response = dispatch(
-                    &engine,
-                    &request,
-                    connection,
-                    &mut ids,
-                    &mut owner,
-                    &mut eligible,
-                    &mut last_id,
-                    &mut named,
-                    token.as_deref().map(String::as_str),
-                    reader.get_ref(),
-                );
+                let mut acting = true;
+                let mut response = if driving && !as_driver {
+                    error(
+                        request.get("id").cloned().unwrap_or(Value::Null),
+                        "permission_denied",
+                        &format!(
+                            "a program in a pane of {} may use only session commands here",
+                            driver.as_deref().unwrap_or_default()
+                        ),
+                    )
+                } else {
+                    dispatch(
+                        &engine,
+                        &request,
+                        connection,
+                        &mut ids,
+                        if as_driver { &mut acting } else { &mut owner },
+                        &mut eligible,
+                        &mut last_id,
+                        &mut named,
+                        token.as_deref().map(String::as_str),
+                        reader.get_ref(),
+                    )
+                };
+                if as_driver && request["v"] == 3 && request["op"] == "hello" && response["ok"] == true {
+                    response["result"]["driver"] = json!(true);
+                }
                 if was_owner != owner {
                     engine.agent_connection_role(connection, &peer, owner);
                 }
@@ -393,7 +416,56 @@ fn client(
         if sent.is_err() {
             return;
         }
-        if !owner && engine.post_ai() { return; }
+        // AI features off ends an agent's connection after its answer; a Light server keeps it, since everything it
+        // asks is refused anyway, and a driver's connection carries session commands.
+        if !owner && !driving && engine.post_ai() && !engine.light() { return; }
+    }
+}
+
+/// The instance whose live pane a peer runs in, when that is another Boltty server beside this one (in the same
+/// folder of sockets), named as `--instance` names it: `main` for `server.sock`, NAME for `instance-NAME.sock`. Such a
+/// peer may drive this server if it lists that instance under `driven_from`. A program that left its pane (an orphan
+/// after setsid, or one whose pane closed) drives nothing.
+fn driver_of(stream: &LocalStream, own: &Path) -> Option<String> {
+    let (socket, in_pane) = platform::server_ancestor_pane(stream).ok()??;
+    if (!in_pane && !boltty_core::faults::driver_orphan_allowed()) || socket == own || socket.parent() != own.parent() {
+        return None;
+    }
+    let name = socket.file_name()?.to_str()?;
+    if name == "server.sock" {
+        return Some("main".to_owned());
+    }
+    name.strip_prefix("instance-")?.strip_suffix(".sock").map(str::to_owned)
+}
+
+/// Whether a driver may make `request`: the session commands (new, ls, has, rename, send, capture, wait, detach,
+/// run, kill) and what they read on the way, and nothing about the server, its profile, AI help, windows, the
+/// workspace layout or agent access.
+fn driver_request(request: &Value) -> bool {
+    let op = request["op"].as_str().unwrap_or_default();
+    match request["v"].as_u64() {
+        Some(1) => matches!(op, "hello" | "list_tabs" | "close_tab" | "wait" | "get_exit_code" | "get_output"),
+        Some(3) => matches!(
+            op,
+            "hello"
+                | "session_new"
+                | "session_get"
+                | "session_list"
+                | "session_handles"
+                | "session_detach"
+                | "shell_defaults"
+                | "tab_rename"
+                | "workspace_get"
+                | "input"
+                | "snapshot"
+                | "history"
+                | "rows"
+                | "run_start"
+                | "run_wait"
+                | "run_output"
+        ),
+        Some(4) => matches!(op, "hello" | "wait_input"),
+        _ => false,
     }
 }
 
@@ -462,8 +534,21 @@ fn dispatch(
     // `verbs-blocked-ai-off` refuses it as every agent request is refused then.
     let pane_op = version == 4 && !*owner && boltty_core::PANE_OPS.contains(&op);
     let pane_door = pane_op && !boltty_core::faults::verbs_blocked_ai_off();
-    if !*owner && !(version == 3 && op == "auth") && engine.post_ai() && !(question && engine.questions_in_post_ai())
+    // A Light server answers a non-owner's hello (with no capabilities) and commands typed in its panes, and refuses
+    // everything else with its reason, `ask` included. The planted fault `light-agent-allowed` leaves that to the
+    // post-AI refusal below.
+    let light = !*owner && engine.light();
+    if light
+        && op != "hello"
+        && !(version == 3 && op == "auth")
         && !pane_door
+        && !boltty_core::faults::light_agent_allowed()
+    {
+        return error(id, "permission_denied", &engine.light_reason());
+    }
+    if !*owner && !(version == 3 && op == "auth") && engine.post_ai() && !(question && engine.questions_in_post_ai() && !light)
+        && !pane_door
+        && !(light && op == "hello")
     {
         return error(id, "permission_denied", boltty_core::POST_AI_REASON);
     }
@@ -497,8 +582,12 @@ fn dispatch(
         if !*owner {
             engine.agent_connection_identity(connection,obj.get("client_name").and_then(Value::as_str),obj.get("model").and_then(Value::as_str));
         }
+        // Every hello names the profile; a Light server offers agents nothing.
+        let profile = if engine.light() { "light" } else { "full" };
+        let offered = |capabilities: Value| if engine.light() && !*owner { json!([]) } else { capabilities };
         if version == 4 {
-            return json!({"id":id,"ok":true,"result":{"version":4,"capabilities":["agent_control","events","masked_reads","audit","revoke"]}});
+            return json!({"id":id,"ok":true,"result":{"version":4,"profile":profile,
+                "capabilities":offered(json!(["agent_control","events","masked_reads","audit","revoke"]))}});
         }
         if version == 3 {
             let mut hello = json!({"version":3,"server_pid":std::process::id(),"capabilities":["sessions","owner","handover"],"state_format":boltty_core::handover::written_version(),
@@ -506,7 +595,8 @@ fn dispatch(
                 "build":{"version":env!("CARGO_PKG_VERSION"),"executable":boltty_core::platform::executable_identity()},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,
                 "pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,
                 "logo_first":boltty_core::shell::logo_program().is_some(),"server_stop":true,"client_view":true,
-                "oldest_window":OLDEST_WINDOW,"instance":boltty_core::instance::name()});
+                "oldest_window":OLDEST_WINDOW,"instance":boltty_core::instance::name(),"profile":profile,
+                "post_ai":engine.post_ai()});
             // The systemd user unit this server is the main process of: stop and restart go through it.
             if let Some(unit) = boltty_core::platform::own_unit() {
                 hello["unit"] = json!(unit);
@@ -517,9 +607,11 @@ fn dispatch(
             return json!({"id":id,"ok":true,"result":hello});
         }
         if version == 2 {
-            return json!({"id":id,"ok":true,"result":{"version":2,"capabilities":["block_actions","tasks","palette"]}});
+            return json!({"id":id,"ok":true,"result":{"version":2,"profile":profile,
+                "capabilities":offered(json!(["block_actions","tasks","palette"]))}});
         }
-        return json!({"id":id,"ok":true,"result":{"version":1,"capabilities":["tabs","commands","blocks"]}});
+        return json!({"id":id,"ok":true,"result":{"version":1,"profile":profile,
+            "capabilities":offered(json!(["tabs","commands","blocks"]))}});
     }
     if op.starts_with("v2.") || op.starts_with("v3.") || op.starts_with("v4.") {
         return error(id, "unknown_operation", "Use an explicit protocol version");

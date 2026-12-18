@@ -332,6 +332,62 @@ pub(crate) fn run_replaces_shell() -> bool {
     planted("run-replaces-shell")
 }
 
+/// A Light server answers non-owner agent requests as a Full one does (the post-AI refusal still holds them).
+pub fn light_agent_allowed() -> bool {
+    planted("light-agent-allowed")
+}
+
+/// A window's `post_ai {enabled: false}` lifts the Light server's force.
+pub(crate) fn light_window_lifts() -> bool {
+    planted("light-window-lifts")
+}
+
+/// A Light server takes the owner's AI help requests (models, ask, test).
+pub(crate) fn light_model_called() -> bool {
+    planted("light-model-called")
+}
+
+/// A Light server starts the owner's ACP agents.
+pub(crate) fn light_acp_started() -> bool {
+    planted("light-acp-started")
+}
+
+/// A Light server refuses the owner's session commands too.
+pub(crate) fn light_blocks_owner() -> bool {
+    planted("light-blocks-owner")
+}
+
+/// Full to Light leaves agent grants, agents and AI streams as they are.
+pub(crate) fn profile_switch_keeps_grants() -> bool {
+    planted("profile-switch-keeps-grants")
+}
+
+/// A server that took over from an earlier build starts as Full whatever its profile.
+pub fn profile_lost_on_handover() -> bool {
+    planted("profile-lost-on-handover")
+}
+
+/// A Light server lets as many agents connect as a Full one (32).
+pub fn light_agent_limit_32() -> bool {
+    planted("light-agent-limit-32")
+}
+
+/// A program in a pane of a driving instance gets every owner request, not only session commands.
+pub fn driver_gets_owner() -> bool {
+    planted("driver-gets-owner")
+}
+
+/// A program that left its pane (after setsid, or whose pane closed) still drives as if it sat in it.
+pub fn driver_orphan_allowed() -> bool {
+    planted("driver-orphan-allowed")
+}
+
+/// Any other instance's panes drive this server, listed in `driven_from` or not (also what `driver-transitive` and
+/// `run-allows-non-owner` plant).
+pub(crate) fn any_instance_drives() -> bool {
+    planted("driver-transitive") || planted("run-allows-non-owner")
+}
+
 pub(crate) fn planted(name: &str) -> bool {
     #[cfg(feature = "control-faults")]
     return PLANTED.get().is_some_and(|planted| planted == name);

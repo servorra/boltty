@@ -2220,32 +2220,64 @@ pub fn owner_eligible(stream: &LocalStream) -> io::Result<bool> {
 /// this server's own socket; the caller compares. None when no session server is above the peer (a peer outside
 /// every server) or when the peer cannot be identified. The peer itself is not tested, as in the owner walk.
 pub fn server_ancestor(stream: &LocalStream) -> io::Result<Option<PathBuf>> {
-    let Some(peer) = stream.1 else {
+    Ok(nearest_server(stream).map(|(socket, _)| socket))
+}
+
+/// As [`server_ancestor`], with whether the peer runs in one of that server's live panes: it has a controlling
+/// terminal, and the leader of its session (a pane's shell) is a direct child of that server on the same terminal. A
+/// program that left its pane with `setsid` has no controlling terminal; one whose pane closed is held by the server
+/// or its reaper instead of a pane's shell; both are false. A server found only through its reaper (the server has
+/// ended) has no live panes.
+pub fn server_ancestor_pane(stream: &LocalStream) -> io::Result<Option<(PathBuf, bool)>> {
+    let Some((socket, server)) = nearest_server(stream) else {
         return Ok(None);
     };
+    let Some(peer) = stream.1 else {
+        return Ok(Some((socket, false)));
+    };
+    let in_pane = server.is_some_and(|server| {
+        let terminal = controlling_terminal(peer.pid);
+        terminal != 0
+            && process_identity(peer.session).is_ok_and(|leader| {
+                leader.parent == server && leader.pid == leader.session && controlling_terminal(leader.pid) == terminal
+            })
+    });
+    Ok(Some((socket, in_pane)))
+}
+
+/// The nearest Boltty session server above the peer of `stream`: its socket, and its pid when the server itself was
+/// found (None when only its reaper is left).
+fn nearest_server(stream: &LocalStream) -> Option<(PathBuf, Option<i32>)> {
+    let peer = stream.1?;
     if process_identity(peer.pid).ok() != Some(peer) {
-        return Ok(None);
+        return None;
     }
     let mut pid = peer.parent;
     for _ in 0..256 {
-        let Ok(current) = process_identity(pid) else {
-            return Ok(None);
-        };
+        let current = process_identity(pid).ok()?;
         if let Some(lock) = server_lock_path(current.pid) {
             let name = lock.as_os_str().as_bytes();
             let socket = OsStr::from_bytes(&name[..name.len() - b".lock".len()]);
-            return Ok(Some(PathBuf::from(socket)));
+            return Some((PathBuf::from(socket), Some(current.pid)));
         }
         // A server's reaper, which holds what the server left behind after it ended.
         if let Some(socket) = reaper_socket(current.pid) {
-            return Ok(Some(socket));
+            return Some((socket, None));
         }
         if current.parent < 1 {
-            return Ok(None);
+            return None;
         }
         pid = current.parent;
     }
-    Ok(None)
+    None
+}
+
+/// The controlling terminal of process `pid` (`tty_nr` in /proc/PID/stat), 0 for none or when it cannot be read.
+fn controlling_terminal(pid: i32) -> i64 {
+    fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| stat.rsplit_once(')').and_then(|(_, tail)| tail.split_whitespace().nth(4)?.parse().ok()))
+        .unwrap_or(0)
 }
 
 fn private_directory(path: &Path, create: bool) -> io::Result<File> {

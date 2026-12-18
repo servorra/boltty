@@ -49,6 +49,38 @@ without it. See [Command line](cli.md#which-server) and [Config](config.md#serve
 server's panes is never the owner of another server: from inside a pane of `main`, `boltty-cli --instance agents server
 stop` is refused.
 
+### Full and Light
+
+Each server is Full or Light. `main` is always Full; a new instance is Light unless you ask for Full
+(`boltty-cli instance new NAME --profile full`).
+
+- **Full** has everything: AI help, coding agents in Blocks view, agent cards and the agent API.
+- **Light** has sessions, `attach`, `capture`, `send`, `wait`, [`run`](cli.md#run), logs, updates that keep the shells
+  and restore after a reboot, and nothing of AI: AI help, the agent API, Blocks and agent cards are off, and no
+  window or setting turns them on while it is Light. An agent that connects gets nothing but the reason:
+  `This server is a Light instance (NAME): the agent API and AI help are off. Settings > Servers changes its profile.`
+  `boltty-cli mcp` exits 2 with it, and `boltty-cli hook ask` answers `ask` at once.
+
+`boltty-cli instance profile NAME light` (or `full`) switches a running server at once, with no restart. Going Light
+ends what turning AI features off ends: agents in Blocks view, agent access given to panes, and answers still coming
+from a model. Shells keep running. Going back to Full, agent access stays off until you give it again.
+
+### Driving one server from another
+
+A program in a pane of one instance may run session commands on another, if that one lists it under `driven_from`
+([Config](config.md#server-instances)). With `agents` driven from `main`, a script in a `main` pane can run:
+
+```sh
+boltty-cli --instance agents run build --new -- make
+boltty-cli --instance agents capture build
+```
+
+A driver may use every session command (`new`, `ls`, `has`, `rename`, `send`, `capture`, `wait`, `detach`, `run`,
+`kill`) and may start the server when it is stopped, and nothing else: no `server stop`, no profile, no AI help,
+no windows. It must still be in a live pane: a program that left its pane, or whose pane closed, gets nothing.
+Driving does not pass through: `c` driving `b` driving `a` does not let `c` drive `a`. Taking an instance off
+`driven_from` takes effect at once, also for a connection already open.
+
 ### Logs
 
 A server can keep a log of what its sessions ran and printed, as `script` or `tmux pipe-pane` would. `main` logs

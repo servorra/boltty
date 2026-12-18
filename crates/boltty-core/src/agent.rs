@@ -138,6 +138,10 @@ impl Tab {
         state
     }
 }
+/// The owner's requests a Light server refuses: starting an agent in Blocks view, and AI help's model requests.
+const LIGHT_ACP: [&str; 1] = ["agent_start"];
+const LIGHT_AI: [&str; 3] = ["ai_models_set", "ai_ask", "ai_test"];
+
 impl Engine {
     pub fn post_ai(&self) -> bool { self.0.1.post_ai.load(Ordering::Acquire) }
     pub fn post_ai_epoch(&self) -> u64 { self.0.1.post_ai_epoch.load(Ordering::Acquire) }
@@ -152,9 +156,12 @@ impl Engine {
     }
     /// Owner policy change. Revoke all leases and wake waits before returning.
     /// Turning the mode off does not restore old tab permissions or the revoke latch.
+    /// A Light server holds it on whatever is asked (profile.rs); what was asked is kept for a switch back to Full.
     pub fn set_post_ai(&self, enabled: bool) -> bool {
         let _authority = self.0.1.authority.lock().unwrap();
-        let enabled = enabled || self.0.1.post_ai_forced.load(Ordering::Acquire);
+        self.0.1.post_ai_chosen.store(enabled, Ordering::Release);
+        let light = self.light() && !crate::faults::light_window_lifts();
+        let enabled = enabled || light || self.0.1.post_ai_forced.load(Ordering::Acquire);
         if self.0.1.post_ai.swap(enabled, Ordering::AcqRel) != enabled {
             if enabled {
                 self.0.1.post_ai_epoch.fetch_add(1, Ordering::AcqRel);
@@ -256,6 +263,18 @@ impl Engine {
             || (op == "agent_answer" && !crate::faults::planted("answer-any-client"));
         if owner_only && !trusted {
             return Err(error("permission_denied", "owner operation"));
+        }
+        // A Light server has no AI help and no agents in Blocks view: the owner's requests for them are refused with
+        // the reason, and its agent cards have no events.
+        if self.light() {
+            if op == "agent_events" {
+                return Ok(json!({"events": [], "light": true}));
+            }
+            let refused = (LIGHT_ACP.contains(&op) && !crate::faults::light_acp_started())
+                || (LIGHT_AI.contains(&op) && !crate::faults::light_model_called());
+            if refused {
+                return Err(error("permission_denied", self.light_reason()));
+            }
         }
         if op == "agent_events" {
             return self.agent_events_request(args);

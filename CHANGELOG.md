@@ -34,6 +34,15 @@
   session, a session with no shell, and waits for it: masked output on standard output, the command's exit status as
   its own, `-t` to stop waiting, `--no-wait` and `--result`. Runs in one session wait their turn; a shell session is
   never touched (docs/cli.md, "run").
+- Light servers: a Light instance offers agents nothing. Its hello says `profile: "light"` with no capabilities, every
+  agent request and the owner's AI help and agent starts are refused with the reason and how to change it, and AI
+  features stay off whatever a window asks. Sessions, `run`, logs and updates work as on Full. `profile_set` (and
+  `boltty-cli instance profile`) switches a running server at once: to Light it ends ACP agents, agent access and AI
+  streams and keeps the shells. A Light server takes 8 agent connections at once, a Full one 32 (docs/sessions.md,
+  "Full and Light").
+- `driven_from`: a program in a live pane of an instance listed there may run the session commands on this one,
+  `run` included, without the owner token, and nothing else; it may start the server when it is stopped
+  (docs/sessions.md, "Driving one server from another").
 
 ### Changed
 

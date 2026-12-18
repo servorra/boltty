@@ -26,8 +26,13 @@ Checks, expected results fixed before the build:
                               live pane of `b` auto-starts stopped `a` and runs all session
                               verbs (new, ls, has, rename, send, capture, wait, detach, run,
                               kill); all server/profile/AI/window/workspace/permission ops are
-                              `permission_denied`; `setsid` orphan of closed pane of `b` is
-                              `permission_denied`; pane of `c` gets none (non-transitive).
+                              `permission_denied`; a `setsid` orphan of a closed pane of `b`
+                              doing what the driver did (`boltty-cli --instance a new -d -s
+                              orphan`) exits non-zero and `a` has no session `orphan`, and its
+                              raw v4 `session_new` is `permission_denied`; pane of `c` gets
+                              none (non-transitive). From part 2 on, the gate holds a tab of
+                              its own on `a`, since a server whose last pane closes ends itself
+                              (the driver's kills close both of its sessions).
   S6  cross-instance-tabs     agent granted on tab `t1` of Full `a` sends v4 `screen` and
                               `send_key` with `t1` to Full `b` (`not_found` / `permission_denied`)
                               and Light `c` (Light refusal); `a`'s `t1` receives zero bytes.
@@ -78,6 +83,7 @@ Planted faults (BOLTTY_CONTROL_FAULT), each failing its named check:
   outside-refused                S3
   peer-exe-counted               S4
   driver-gets-owner              S5
+  driver-orphan-allowed          S5 (a program that left its pane still drives `a`)
   tab-ids-shared                 S6
   log-follows-link               S7
   instance-config-unchecked      S8
@@ -384,14 +390,18 @@ def check_s5(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
         if server_pid_of(a_sock) != a_pid:
             raise Fail("S5 forbidden ops stopped or restarted target `a`")
 
-        # 2. D4: setsid + double-forked orphan whose pane in `b` was closed must be refused on `a`.
+        # 2. D4: setsid + double-forked orphan whose pane in `b` was closed must be refused on `a`. The driver's kills
+        # closed both of a's sessions, and a server whose last pane closes ends itself, so the gate keeps a tab of its
+        # own on `a` for the rest of the check: the orphan must meet a running `a` and be refused by it.
+        keeper = RpcConn.connect_owner(a_sock)
+        keeper.call(1, "open_tab", allow_agent=False)
         trigger = sb.work / "s5-orphan-go"
         orphan_out = sb.work / "s5-orphan.json"
         orphan_ready = sb.work / "s5-orphan-ready.json"
         orphan_script = (
-            "import json, os, socket, sys, time\n"
+            "import json, os, socket, subprocess, sys, time\n"
             "from pathlib import Path\n"
-            "ready, go, out, a_sock = [Path(x) for x in sys.argv[1:5]]\n"
+            "ready, go, out, a_sock, cli = [Path(x) for x in sys.argv[1:6]]\n"
             "if os.fork() > 0:\n"
             "    sys.exit(0)\n"
             "os.setsid()\n"
@@ -401,23 +411,31 @@ def check_s5(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
             "deadline = time.monotonic() + 15\n"
             "while not go.exists() and time.monotonic() < deadline:\n"
             "    time.sleep(0.05)\n"
+            "p = subprocess.run([str(cli), '--instance', 'a', 'new', '-d', '-s', 'orphan'], capture_output=True,\n"
+            "                   text=True, timeout=15)\n"
             "s = socket.socket(socket.AF_UNIX)\n"
             "s.settimeout(5)\n"
             "s.connect(str(a_sock))\n"
-            "s.sendall((json.dumps({'v': 3, 'id': '1', 'op': 'session_new', 'name': 'orphan'}) + '\\n').encode())\n"
+            "s.sendall((json.dumps({'v': 4, 'id': '1', 'op': 'session_new', 'name': 'orphan-raw'}) + '\\n').encode())\n"
             "line = s.makefile('rb').readline()\n"
-            "out.write_text(line.decode() if line else json.dumps({'closed': True}))\n"
+            "raw = json.loads(line) if line else {'closed': True}\n"
+            "out.write_text(json.dumps({'cli': [p.returncode, p.stdout, p.stderr], 'raw': raw}))\n"
         )
         run_python_in_pane(
             b_sock,
             orphan_script,
             orphan_ready,
-            args=[str(trigger), str(orphan_out), str(a_sock)],
+            args=[str(trigger), str(orphan_out), str(a_sock), str(bins.cli)],
             keep_tab=False,  # closes the pane before `trigger` is written!
         )
         trigger.write_text("go\n", encoding="utf-8")
-        orphan_reply = wait_for_file_json(orphan_out, "S5 orphan did not write result", timeout=10.0)
-        _assert_perm_denied(orphan_reply, "S5 setsid orphan from closed pane of b")
+        orphan_reply = wait_for_file_json(orphan_out, "S5 orphan did not write result", timeout=20.0)
+        if orphan_reply["cli"][0] == 0:
+            raise Fail(f"S5 setsid orphan from closed pane of b drove a: {orphan_reply['cli']!r}")
+        _assert_perm_denied(orphan_reply["raw"], "S5 setsid orphan's raw v4 session_new")
+        names = [s.get("name") for s in keeper.call(3, "session_list").get("sessions", [])]
+        if "orphan" in names or "orphan-raw" in names:
+            raise Fail(f"S5 the orphan made a session on a: {names}")
 
         # 3. Non-transitivity: pane of `c` (which can drive `b`) gets NOTHING on `a`.
         c_script = (
@@ -431,6 +449,7 @@ def check_s5(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
         c_res, _ = run_python_in_pane(c_sock, c_script, sb.work / "s5-c.json", args=[str(bins.cli)])
         if c_res["new"][0] == 0 or c_res["ls"][0] == 0:
             raise Fail(f"S5 non-transitive check failed: pane of c drove a: {c_res!r}")
+        keeper.close()
 
 
 def check_s6(work: Path, bins: Bins, ns: argparse.Namespace) -> None:

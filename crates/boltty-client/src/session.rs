@@ -148,10 +148,16 @@ fn connect_start(socket: &Path) -> io::Result<(Client, bool)> {
 pub fn connect_agent_or_start(socket: &Path) -> Result<Client, String> {
     let (client, _) = connect_start_with(socket, false)
         .map_err(|_| "cannot connect agent session".to_string())?;
-    client.exchange(4, "hello", &json!({})).map_err(|error| {
+    let hello = client.exchange(4, "hello", &json!({})).map_err(|error| {
         if error.message == boltty_core::POST_AI_REASON { error.message }
         else { "cannot connect agent session".to_owned() }
     })?;
+    // A Light server offers agents nothing: its refusal of an agent request says why (the planted fault
+    // `light-mcp-allowed` goes on as if it were Full).
+    if hello["profile"] == "light" && !crate::faults::Faults::from_environment().is("light-mcp-allowed") {
+        let refusal = client.exchange(1, "list_tabs", &json!({})).err().map(|error| error.message);
+        return Err(refusal.unwrap_or_else(|| "this session server offers agents nothing".to_owned()));
+    }
     Ok(client)
 }
 

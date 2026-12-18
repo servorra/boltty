@@ -85,6 +85,15 @@ pub(super) struct Safety {
     pub latched: AtomicBool,
     pub post_ai: AtomicBool,
     pub post_ai_forced: AtomicBool,
+    /// The AI features switch as the config and the windows last asked for it, before any force (Light, the
+    /// command line): what a server switched back from Light to Full goes back to.
+    pub post_ai_chosen: AtomicBool,
+    /// The server's profile is Light (profile.rs): AI help, the agent API, Blocks and agent cards are off.
+    pub light: AtomicBool,
+    /// The instances whose panes may drive this server with session rights (`driven_from`), as the config says now.
+    pub driven_from: Mutex<Vec<String>>,
+    /// Writes a profile change to the settings file (the server gives it; none in a server without a file).
+    pub profile_writer: Mutex<Option<super::profile::ProfileWriter>>,
     pub post_ai_epoch: AtomicU64,
     pub stop: AtomicBool,
     events: Mutex<EventRing>,
@@ -125,6 +134,10 @@ impl Safety {
             latched: AtomicBool::new(false),
             post_ai: AtomicBool::new(false),
             post_ai_forced: AtomicBool::new(false),
+            post_ai_chosen: AtomicBool::new(false),
+            light: AtomicBool::new(false),
+            driven_from: Mutex::new(Vec::new()),
+            profile_writer: Mutex::new(None),
             post_ai_epoch: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             events: Mutex::new(EventRing::default()),

@@ -202,10 +202,14 @@ pub(crate) fn connect(socket: &Path, start_one: bool) -> Result<Option<Client>, 
         Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {}
         Err(error) => return Err(failed(error.to_string())),
     }
-    // The server refuses owner rights to a program inside one of its panes, however it started.
+    // The server refuses owner rights to a program inside one of its panes, however it started. A program in a live
+    // pane of an instance this server is driven from goes on as a driver, with the session commands only.
     if let Err(error) = Client::connect_owner(socket)
         && error.kind() == io::ErrorKind::PermissionDenied
     {
+        if let Some(client) = driver(socket) {
+            return Ok(Some(client));
+        }
         return Err(Problem::InPane(socket.to_owned()));
     }
     let server = running(socket).map_err(failed)?;
@@ -215,9 +219,23 @@ pub(crate) fn connect(socket: &Path, start_one: bool) -> Result<Option<Client>, 
     if !start_one {
         return Ok(None);
     }
-    let (client, _) =
-        start(socket, None, config::StartupOverrides::default()).map_err(failed)?;
-    Ok(Some(client))
+    // A driver may start a stopped server; it then talks to it as a driver, not as its owner.
+    match start(socket, None, config::StartupOverrides::default()) {
+        Ok((client, _)) => Ok(Some(client)),
+        Err(message) => driver(socket).map(Some).ok_or_else(|| failed(message)),
+    }
+}
+
+/// A driver's connection to the server at `socket`: this program runs in a live pane of an instance that server lists
+/// under `driven_from`, so the server serves its session commands as the owner's. None for anyone else.
+fn driver(socket: &Path) -> Option<Client> {
+    let client = Client::connect_agent(socket).ok()?;
+    let hello = client.exchange(3, "hello", &json!({})).ok()?;
+    if hello["driver"] == true {
+        return Some(client);
+    }
+    client.disconnect();
+    None
 }
 
 /// The error text a refused request gives: the server's, in the lower case the command line writes.

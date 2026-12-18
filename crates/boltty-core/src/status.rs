@@ -242,7 +242,9 @@ impl Engine {
             "agent_panes":agent_panes,"questions":questions,"pane_grants":pane_grants,"pane_commands":pane_commands,
             "started_from":started_from,
             // Logging paused for lack of disk space (logs.rs).
-            "log_paused":self.0.1.logs.get().is_some_and(crate::logs::Logs::paused)})
+            "log_paused":self.0.1.logs.get().is_some_and(crate::logs::Logs::paused),
+            // The profile, and the ACP agents a switch to Light would end (profile.rs).
+            "profile":if self.light() {"light"} else {"full"},"acp_agents":self.acp_agents()})
     }
 }
 

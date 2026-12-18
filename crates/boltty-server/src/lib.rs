@@ -84,6 +84,15 @@ pub fn run_server(socket: &Path) -> Result<(), String> {
 pub fn run_server_configured(socket: &Path, config_path: Option<&Path>, flags: config::StartupOverrides) -> Result<(), String> {
     run_server_with(socket, config_path, flags, None)
 }
+/// Gives the engine instance `instance`'s profile (Full when `full_anyway`) and the instances it is driven from.
+fn apply_entry(engine: &Engine, config: &config::Config, instance: &str, full_anyway: bool) {
+    let light = boltty_client::servers::profile_of(config, instance) == boltty_state::instances::Profile::Light;
+    if engine.light() != (light && !full_anyway) {
+        engine.set_light(light && !full_anyway);
+    }
+    engine.set_driven_from(config.instance(instance).map(|entry| entry.driven_from.clone()).unwrap_or_default());
+}
+
 /// Runs the server: a new one, or with `taken` the one an earlier build of this process handed over (same engine,
 /// shells, socket and lock).
 fn run_server_with(
@@ -101,7 +110,7 @@ fn run_server_with(
     let mut config = own(&config::Config::load(config_path)?);
     flags.apply(&mut config);
     let settings_path = config_path.map(Path::to_owned).or_else(boltty_state::platform::settings_path);
-    let mut settings = settings_path.map(settings::Settings::open).transpose()?;
+    let mut settings = settings_path.clone().map(settings::Settings::open).transpose()?;
     if let Some(settings) = &settings {
         config.post_ai = settings.config().post_ai;
         flags.apply(&mut config);
@@ -141,8 +150,20 @@ fn run_server_with(
     let took_over = taken_engine.is_some();
     let engine = Shutdown(taken_engine.unwrap_or_else(Engine::new));
     // A server that took over keeps the AI features switch and its latch as they were.
-    if !took_over {
+    if took_over {
+        engine.0.set_post_ai_choice(config.post_ai);
+    } else {
         engine.0.configure_post_ai(config.post_ai, flags.post_ai);
+    }
+    // The profile and who may drive this server come from its config entry; a server that took over reads them
+    // again, since a profile switch is written there. The planted fault `profile-lost-on-handover` starts it Full.
+    let entry_config = settings.as_ref().map_or_else(|| config.clone(), |s| own(s.config()));
+    apply_entry(&engine.0, &entry_config, instance, took_over && boltty_core::faults::profile_lost_on_handover());
+    if let Some(path) = settings_path {
+        engine.0.set_profile_writer(Box::new(move |light| {
+            let mut settings = settings::Settings::open(&path)?;
+            settings.set_instance(instance, "profile", Some(serde_json::json!(if light { "light" } else { "full" })))
+        }));
     }
     // The secrets the keyring holds for AI help (the ChatGPT sign-in's tokens) go to the masker before any pane runs.
     engine.0.learn_stored_secrets();
@@ -194,6 +215,7 @@ fn run_server_with(
                         boltty_core::shell::set_editor(editor(&config));
                         if let Some(history) = monitor_engine.history() { history.configure(config.history_settings()); }
                         monitor_engine.start_logs(config.log_settings(instance));
+                        apply_entry(&monitor_engine, &config, instance, false);
                     }
                     Err(error) => eprintln!("boltty: {error}"),
                     _ => (),

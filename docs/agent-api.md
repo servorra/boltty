@@ -90,7 +90,7 @@ eligible owner for use. V4 owner-only examples likewise show agent denials.
 
 ### Version 1: terminals and commands
 
-Request: `{"v":1,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":1,"capabilities":["tabs","commands","blocks"]}}`
+Request: `{"v":1,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":1,"profile":"full","capabilities":["tabs","commands","blocks"]}}`
 Request: `{"v":1,"id":"1","op":"open_tab","allow_agent":true}` Response: `{"id":"1","ok":true,"result":{"tab_id":"t1","allow_agent":true}}`
 Request: `{"v":1,"id":"1","op":"list_tabs"}` Response: `{"id":"1","ok":true,"result":{"tabs":[]}}`
 Request: `{"v":1,"id":"1","op":"run","tab_id":"t0","argv":["printf","hello"],"cwd":"/"}` Response: `{"id":"1","ok":false,"error":{"code":"not_found","message":"unknown tab"}}`
@@ -144,7 +144,7 @@ Closing a terminal terminates its processes; closing a client does not.
 
 ### Version 2: block actions and tasks
 
-Request: `{"v":2,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":2,"capabilities":["block_actions","tasks","palette"]}}`
+Request: `{"v":2,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":2,"profile":"full","capabilities":["block_actions","tasks","palette"]}}`
 Request: `{"v":2,"id":"1","op":"actions"}` Response: `{"id":"1","ok":true,"result":{"actions":["select","copy","collapse","rerun","send","task_update","view","tasks","task_get"]}}`
 Request: `{"v":2,"id":"1","op":"view","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"not_found","message":"unknown tab"}}`
 Request: `{"v":2,"id":"1","op":"select","tab_id":"t0","block_id":"b1","start":0,"end":3}` Response: `{"id":"1","ok":false,"error":{"code":"not_found","message":"unknown tab"}}`
@@ -169,7 +169,7 @@ limits include 128 tasks and 64 KiB per selected payload. See [block actions](de
 hello is public; auth attempts owner authentication. **Every other v3 operation
 below is owner-only**, including focus, metadata, search and clipboard operations.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":5,"image":"1234:1","build":{"version":"2.5.0-dev.8","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main"}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":5,"image":"1234:1","build":{"version":"2.5.0-dev.9","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -278,6 +278,7 @@ Request: `{"v":3,"id":"1","op":"session_list"}` Response: `{"id":"1","ok":false,
 Request: `{"v":3,"id":"1","op":"run_start","session":"build","new":true,"cwd":"/tmp","argv":["make"]}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"run_wait","session":"build","timeout_ms":1000}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"run_output","session":"build","run":"r1","offset":0,"limit":65536}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
+Request: `{"v":3,"id":"1","op":"profile_set","profile":"light"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"session_detach_others","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"pane_commands_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 Request: `{"v":3,"id":"1","op":"pane_commands_confirm","value":"verbs"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
@@ -298,7 +299,7 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | workspace_wait | `after` (a workspace revision) and optional timeout_ms 0–30,000 (default 30,000); returns the workspace, as workspace_get, once its revision differs from `after` (another owner switched, opened or closed a tab), or as it is when the timeout ends. Windows wait on a connection of their own |
 | update_server | Optional `end_shells` (boolean). Moves the server to the build installed at its own path, in its own process: the new build checks it can read the state (`boltty-server --check-state` answers `ok N`, N the version the state was written in, never the new build's own, so a server of an older format can hand over to a build that writes a newer one; a build reads every version back to the oldest it keeps), the reply `{"updating": true, "pid": PID, "panes": N, "from": VERSION, "to": VERSION}` is sent, and the server replaces itself; the connection then closes and the same pid answers again with every pane as it was. Refused with `update_refused` (nothing changes): "An agent in Blocks view is running in pane TAB; update between its turns.", "The new server could not take over: REASON. Nothing changed.", "The new server reads state version N; this server wrote version M. Nothing changed.", "No PROGRAM at PATH. Nothing changed.", "An update is already running.", and with `keep_shells_on_upgrade` off and no `end_shells` "This update ends N shells (M with a running command).". With `end_shells` the panes end and the new build starts afresh in the same process. A server's hello lists the capability `handover` and `state_format` when it takes the operation |
 | server_stop | No arguments. Answers `{"stopping": true, "server_pid": PID, "panes": N}` and then stops the server as SIGTERM does: every pane (shell or agent) ends at once and the socket goes. While it stops, workspace_get and workspace_wait answer `server_stopping`. The reply comes before the stop, so it is not a long wait; `boltty-cli server stop` watches the socket and the process itself. A server's hello says `"server_stop": true` when it takes the operation |
-| status | `tab_ids` (at most 1,024); one look for a window's status tick: `look` (look_state), `agent_look`, `workspace_revision` and `panes`, by tab id, each `{info, input, allow_agent}` (its terminal_info, input_state and agent access) or `{error}` for a tab that is gone; an `info` the terminal cannot give is `{error}` too |
+| status | `tab_ids` (at most 1,024); one look for a window's status tick: `look` (look_state), `agent_look`, `workspace_revision` and `panes`, by tab id, each `{info, input, allow_agent}` (its terminal_info, input_state and agent access) or `{error}` for a tab that is gone; an `info` the terminal cannot give is `{error}` too. Also `profile` (`"full"` or `"light"`) and `acp_agents`, the ACP agents running now (what a switch to Light would end) |
 | tab_rename | `tab_id` (any pane of the tab), `name` (a string, or null) and optional `handle`; names the window tab that holds the pane, or clears its name; returns `{"name": saved or null}`. See below for what is kept of a name |
 | session_new | `name` (or `handle` and `title` under `session_names` `title_and_handle`), optional `cwd`, `argv`, `rows`, `cols`: a new tab with that name running `argv` (the user's shell by default) in `cwd` (the home folder by default); returns `{tab_id}`. A name the rules would change or refuse is `invalid_request`, a taken one `conflict`, and nothing starts |
 | session_get | `name`: `{tab_id}` of the session with exactly that name, handle or pane id; else `not_found` "no session named NAME" |
@@ -310,6 +311,7 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | session_detach | `tab_id`: every window showing the session gets it in its `detached` list, the asking client's too (`boltty-cli detach NAME`). Returns `{detached: N}`; with `detached_window` `never`, `invalid_request` |
 | session_show | `tab_id`: takes the session out of this client's `detached` list and makes it its current tab; returns the workspace |
 | session_handles | The sessions' handles by tab id, `{handles}`, as the layout file saves them |
+| profile_set | `profile` (`"full"` or `"light"`): writes the profile to the settings file and switches the server now; answers `{profile, post_ai, ended_agents}`. To Light it ends what turning AI features off ends (agent grants, waits and connections, ACP agents, AI streams) and counts the ACP agents in `ended_agents`; back to Full AI features follow the config again and grants stay off. `main` is always Full: `light` there is `invalid_request` |
 | run_start | `session`, `argv` (a nonempty string array), `cwd` (an existing absolute folder), optional `new` (boolean) and `env` (an object of at most 64 strings added to the server's environment): queues a run in the runner session `session`, made first with `new` when no session has that name; answers at once with `{run, tab_id}`. A session that is not a runner is `not_runner` ("NAME is a shell session; run needs a runner session (boltty-cli run NAME --new makes one)"), a missing one `not_found`. Runs in one session start in turn; `boltty-cli run` uses it |
 | run_wait | `session`, optional `run` (its latest by default) and `timeout_ms` (0 to 30,000, default 0): `{run, done, exit_code, failed}` once the run ended (`exit_code` is 128 + N for signal N), else `{run, done: false, queued}` |
 | run_output | `session`, `run`, `offset`, `limit` (1 to 1 MiB): a page of the run's masked output, base64 `data`, with `offset`, `start` (the server keeps the last 8 MiB), `total` and `log_file` (the pane's raw log, or null) |
@@ -371,10 +373,33 @@ RGB-only cells are never classified by matching their colour values.
 ### Connection limits
 
 Each connection is served by a thread of the session server's, so the server limits how many it holds at once.
-Peers that are not owner-eligible (agents, and any program in a pane) share 32 connections; a connection past them is
-closed as soon as it is accepted. Owner-eligible peers (the window, which keeps two connections per pane for its
+Peers that are not owner-eligible (agents, and any program in a pane) share 32 connections on a Full server and 8 on a
+Light one; a connection past them is closed as soon as it is accepted. Owner-eligible peers (the window, which keeps two connections per pane for its
 updates) count only against the limit in all, four per terminal `max_terminals` allows plus 64 and never fewer than
 1024, so windows can hold many tabs while agents connect. A refused connection is closed without a reply; a client sees the socket end.
+
+### Light servers
+
+A Light server (see [server instances](sessions.md#full-and-light)) offers agents nothing. Every hello names the
+server's `profile` (`"full"` or `"light"`); on a Light server a non-owner's v1, v2 and v4 hello answers with
+`"capabilities": []`, and every other request a non-owner makes is refused with `permission_denied` and `This server
+is a Light instance (NAME): the agent API and AI help are off. Settings > Servers changes its profile.`, v4 `ask`
+included, whatever `questions_in_post_ai` says. Commands typed in its panes (below) still work, and so do drivers. The
+owner's `ai_models_set`, `ai_ask`, `ai_test` and `agent_start` get the same refusal, `agent_events` answers `{"events":
+[], "light": true}`, and AI features stay off: `post_ai {enabled: false}` answers `post_ai: true`. Its v3 hello adds
+`"profile": "light"` and `"post_ai": true`. The owner switches it with v3 `profile_set`.
+
+### Drivers
+
+A program in a live pane of another instance that this server lists under `driven_from` (see [Config](config.md#server-instances))
+is a driver: without the owner token it may make the requests the session commands need (v3 `hello`, `session_new`,
+`session_get`, `session_list`, `session_handles`, `session_detach`, `shell_defaults`, `tab_rename`, `workspace_get`,
+`input`, `snapshot`, `history`, `rows`, `run_start`, `run_wait` and `run_output`; v1 `hello`, `list_tabs`,
+`close_tab`, `wait`, `get_exit_code` and `get_output`; v4 `hello` and `wait_input`). Its v3 hello answers with
+`"driver": true`. Everything else is refused with `permission_denied`: the server, its profile, AI help, windows,
+`workspace_set` and agent access. `driven_from` is read for every request, so taking an instance off it ends what an
+open connection may do at once. Only the instance whose live pane the program runs in counts: a program that left its
+pane (after `setsid`, or one whose pane closed) is no driver, and driving does not pass through a second instance.
 
 ### Commands from inside a pane
 
@@ -401,7 +426,7 @@ events is permission-filtered. **audit, revoke_all, resume_agents and post_ai ar
 (after v3 authentication on the same connection). With AI features off, agents are refused,
 including at hello; owners authenticate before hello and keep access.
 
-Request: `{"v":4,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":4,"capabilities":["agent_control","events","masked_reads","audit","revoke"]}}`
+Request: `{"v":4,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":4,"profile":"full","capabilities":["agent_control","events","masked_reads","audit","revoke"]}}`
 Request: `{"v":4,"id":"1","op":"input_state","tab_id":"t0"}` Response: `{"id":"1","ok":false,"error":{"code":"not_found","message":"unknown tab"}}`
 Request: `{"v":4,"id":"1","op":"wait_input","tab_id":"t0","timeout_ms":1000}` Response: `{"id":"1","ok":false,"error":{"code":"not_found","message":"unknown tab"}}`
 Request: `{"v":4,"id":"1","op":"screen","tab_id":"t0","history_offset":0,"history_limit":64}` Response: `{"id":"1","ok":false,"error":{"code":"not_found","message":"unknown tab"}}`

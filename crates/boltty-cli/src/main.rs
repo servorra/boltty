@@ -221,7 +221,8 @@ fn options(args: &[String]) -> ExitCode {
     match mcp::serve(&socket) {
         Ok(()) => ExitCode::SUCCESS,
         // The server's own refusal, with the same words and status as the local one above.
-        Err(message) if message == boltty_core::POST_AI_REASON => {
+        // A Light server's refusal names the server and how to change its profile.
+        Err(message) if message == boltty_core::POST_AI_REASON || message.starts_with("This server is a Light instance") => {
             eprintln!("{message}");
             ExitCode::from(2)
         }

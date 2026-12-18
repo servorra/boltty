@@ -254,7 +254,7 @@ def dump_config_xml(
             inner = "".join(
                 f"<{k}>{escape(str(v))}</{k}>" for k, v in model.items() if v is not None
             )
-            parts.append(f"<model>{inner}</model>")
+            parts.append(f"<ai_model>{inner}</ai_model>")
         lines.append("  <ai_models>" + "".join(parts) + "</ai_models>")
     if instances:
         lines.append("  <instances>")

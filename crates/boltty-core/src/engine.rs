@@ -35,6 +35,8 @@ pub mod sessions;
 mod sessions_pane;
 #[path = "runner.rs"]
 mod runner;
+#[path = "profile.rs"]
+pub mod profile;
 
 /// For the handover tests: `pairs` as the pane door saves them, what reading them back as state `version` gives, and
 /// the bytes a save of that gives.
@@ -1059,10 +1061,19 @@ impl Engine {
             "run_start" => &["session", "new", "cwd", "argv", "env"],
             "run_wait" => &["session", "run", "timeout_ms"],
             "run_output" => &["session", "run", "offset", "limit"],
+            "profile_set" => &["profile"],
             _ => return Err(error("unknown_operation", "unknown operation")),
         };
         fields(args, allowed)?;
+        // The planted fault `light-blocks-owner` refuses the owner's session commands on a Light server too.
+        if self.light()
+            && crate::faults::light_blocks_owner()
+            && matches!(op, "session_new" | "session_get" | "session_list" | "tab_rename" | "input" | "run_start")
+        {
+            return Err(error("permission_denied", self.light_reason()));
+        }
         match op {
+            "profile_set" => return self.profile_set(args),
             "run_start" => return self.run_start(args),
             "run_wait" => return self.run_wait(args),
             "run_output" => return self.run_output(args),
