@@ -48,7 +48,8 @@ Normal use:
       holds "restarted"
 Refusals:
   U4  the server file replaced by a script that (a) exits 1, (b) kills itself with SIGSEGV, (c) prints "ok 2": the
-      exact refusal; same pid, the old image (inode of /proc/PID/exe), shells alive and answering
+      exact refusal ("The new server reads state version 2; this server wrote version N. ...", N the state
+      format); same pid, the old image (inode of /proc/PID/exe), shells alive and answering
   U5  from a pane (with the token) and from a setsid child of one: auth and update_server refused, permission_denied;
       as owner with path, argv, exe: invalid_request "unknown field <name>"; nothing changes
   U10 a 2.0 server and --cli update-server: exit 1, stderr holds "cannot keep shells"; server and shell pids unchanged
@@ -58,7 +59,8 @@ Refusals:
   U15 the server file removed: "No <program> at <path>. Nothing changed."; nothing changes
 Attacks:
   U6  during U1: no file under the run folder, TMPDIR or /dev/shm written since the update began holds the marker
-      printed before it or the owner token
+      printed before it or the owner token; files in the server's restore folder ($XDG_STATE_HOME/boltty/restore,
+      which keeps pane output on purpose since 2.1) are checked for the token only
   U12 after U1, and in a tab opened after it: no shell holds memfd:boltty-handover, /dev/ptmx or the listening socket
   U13 after U1: the token is in neither /proc/PID/cmdline nor /proc/PID/environ; the token file is mode 0600; it
       authenticates
@@ -408,7 +410,10 @@ def run_u1(suite: Handover) -> dict[str, Any]:
                 data = path.read_bytes() if path.stat().st_size < 64 << 20 else b""
             except OSError:
                 continue
-            if mark.encode() in data or h.token.encode() in data:
+            # The restore folder keeps each pane's output on purpose (masked, Settings > Sessions "After a restart"),
+            # so the printed marker may be there; the owner token may not, there or anywhere.
+            restore_file = "/boltty/restore/" in str(path)
+            if (mark.encode() in data and not restore_file) or h.token.encode() in data:
                 holding.append(str(path))
         seen["holding"] = holding
         listener = socket_inode(h.sock)
@@ -648,24 +653,23 @@ def u9(suite: Handover, expect: Expect) -> None:
         groups = len(win.workspace()["groups"])
         need(groups == 2, f"{groups} tabs before the update")
         # Calibration: typing in the window reaches the shell before the update, so a failure after it is the
-        # update's.
-        pane = win.pane_of(win.workspace().get("active", 0))
+        # update's. The text is looked for in every pane of the window: the window has a current tab of its own
+        # (since 2.1 a window is a client with its own view), which the gate's shared view does not follow.
         win.x("windowfocus", "--sync", win.wid)
         win.type("printf ok%s 8")
         win.key("Return")
         need(
-            wait(lambda: any("ok8" in row for row in snapshot_rows(win.owner, pane)), 5),
+            wait(lambda: any("ok8" in row for pane in win.panes() for row in snapshot_rows(win.owner, pane)), 5),
             "before the update: typing in the window does not reach the shell",
         )
         reply, _ = update_window_server(suite, win)
         need(reply.get("ok") is True, f"update: {reply}")
         expect.that(wait(lambda: len(win.workspace()["groups"]) == 2, 5), "the window lost its tabs")
-        pane = win.pane_of(win.workspace().get("active", 0))
         win.x("windowfocus", "--sync", win.wid)
         win.type("printf ok%s 9")
         win.key("Return")
         expect.that(
-            wait(lambda: any("ok9" in row for row in snapshot_rows(win.owner, pane)), 5),
+            wait(lambda: any("ok9" in row for pane in win.panes() for row in snapshot_rows(win.owner, pane)), 5),
             "typing in the window does not reach the shell",
         )
         notices = " | ".join(str(line.get("text")) for line in win.lines_of("notice"))
@@ -681,7 +685,7 @@ def u4(suite: Handover, expect: Expect) -> None:
         "SIGSEGV": ("#!/bin/sh\nkill -SEGV $$\n", None),
         "ok 2": (
             "#!/bin/sh\necho 'ok 2'\nexit 0\n",
-            "The new server reads state version 2; this server wrote version 1. ",
+            f"The new server reads state version 2; this server wrote version {STATE_FORMAT}. ",
         ),
     }
     with suite.server() as h:
