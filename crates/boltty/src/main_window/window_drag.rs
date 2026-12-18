@@ -1,0 +1,414 @@
+//! Dragging a tab from one window's side tabs to another window of the same server (Wayland).
+//!
+//! The source: a side-tab drag of a tab that leaves the window becomes a platform drag. The window asks its server for
+//! a single-use token for the tab (`tab_drag_token`) and offers `{instance, window, tab, token}` as JSON under
+//! [`MIME`]. What happens to the drag is the target's: a drop moves the tab, a drop on nothing or Esc changes nothing
+//! (Wayland cannot tell the two apart, so there is no tear-off by dragging; "Move tab to new window" tears off).
+//!
+//! The target: a window takes such a drag only from its own server (the `instance`, a hash of the server's socket
+//! path, matches its own) and only while it holds a window group. Over the side tabs it shows the drop line and the
+//! tab lands there; anywhere else in the window it joins as the last tab. The move is `tab_move` with the token, so a
+//! drag another program made up cannot move anything.
+//!
+//! A source window whose last tab left this way quits, as any window does whose group the server removed
+//! (`window_gone`).
+
+use std::sync::Once;
+
+use gpui::{
+    AnyElement, App, Bounds, Context, DispatchPhase, DragOutcome, ExternalData, ExternalDragPayload,
+    FileDropEvent, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, Styled, Window, canvas, deferred, div, px,
+};
+use serde_json::{Value, json};
+
+use super::{MainWindow, drag::Drag, side_drag::Moving};
+use crate::control_look::paint;
+
+/// The MIME type of a tab dragged between Boltty windows.
+pub(super) const MIME: &str = "application/x-boltty-tab-drag";
+/// The drop line's landmark, the same one an in-window drag draws.
+const DROP_LINE: &str = "side-drop-line";
+/// The drop line's thickness, in logical pixels.
+const LINE: f32 = 2.0;
+
+/// What a dragged tab carries between windows, as JSON.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Payload {
+    /// The server's instance: the first 16 hex digits of the SHA-256 of its socket path.
+    instance: String,
+    /// The source window's group.
+    window: String,
+    /// The tab, by its first pane.
+    tab: String,
+    /// The single-use token the source got for the tab.
+    token: String,
+}
+
+impl Payload {
+    fn to_bytes(&self) -> Vec<u8> {
+        json!({"instance": self.instance, "window": self.window, "tab": self.tab, "token": self.token}).to_string().into_bytes()
+    }
+
+    /// The payload in `bytes`: None unless every field is a string.
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let value: Value = serde_json::from_slice(bytes).ok()?;
+        let field = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
+        Some(Self { instance: field("instance")?, window: field("window")?, tab: field("tab")?, token: field("token")? })
+    }
+}
+
+/// A tab dragged in from another window, while it is over this one.
+#[derive(Clone, Debug)]
+struct Incoming {
+    payload: Payload,
+    /// Whether this window takes it: same server, and this window holds a group.
+    accepted: bool,
+    /// Esc in this window refused it for the rest of its pass over the window.
+    refused: bool,
+    /// Over the side tabs: the line's box, and the tab (by first pane) it lands before; None before the end.
+    line: Option<(Bounds<Pixels>, Option<String>)>,
+}
+
+/// The window's part in drags between windows.
+#[derive(Default)]
+pub(super) struct WindowDrag {
+    /// The tab (by first pane) this window is dragging out now.
+    outgoing: Option<String>,
+    incoming: Option<Incoming>,
+}
+
+/// The instance a drag names for the server at `socket`, as the server works it out from the same path.
+fn instance_of(socket: &std::path::Path) -> String {
+    let hash = boltty_model::sha256_hex(&socket.to_string_lossy());
+    hash.get(..16).unwrap_or(&hash).to_owned()
+}
+
+/// Where among the side rows a drop at `y` lands: the drawn rows in order, each with its box. The line sits at the top
+/// of the first row whose middle is below the pointer (the tab lands before it), else at the foot of the last row.
+fn place_at(rows: &[(String, Bounds<Pixels>)], y: f32) -> Option<(Bounds<Pixels>, Option<String>)> {
+    let (_, last) = rows.last()?;
+    for (first_pane, row) in rows {
+        let middle = f32::from(row.origin.y) + f32::from(row.size.height) / 2.0;
+        if y < middle {
+            let line = Bounds::new(row.origin, gpui::size(row.size.width, px(LINE)));
+            return Some((line, Some(first_pane.clone())));
+        }
+    }
+    let foot = gpui::point(last.origin.x, last.origin.y + last.size.height - px(LINE));
+    Some((Bounds::new(foot, gpui::size(last.size.width, px(LINE))), None))
+}
+
+impl MainWindow {
+    /// A side-tab drag of a tab whose pointer left the window becomes a platform drag (Wayland only). True when it
+    /// did: the in-window drag is over, and the platform has the pointer until the drag ends.
+    pub(super) fn hand_drag_to_platform(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+    ) -> bool {
+        let Some(Drag::Side(side)) = &self.drag else {
+            return false;
+        };
+        let Moving::Tab(tab) = &side.moving else {
+            return false;
+        };
+        let viewport = window.viewport_size();
+        let (x, y) = (f32::from(position.x), f32::from(position.y));
+        let inside = x >= 0.0
+            && y >= 0.0
+            && x < f32::from(viewport.width)
+            && y < f32::from(viewport.height);
+        if inside || !side.moved || self.side_drag_cancelled() || std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            return false;
+        }
+        let tab = tab.clone();
+        let Some(own) = self.windows.own.clone() else {
+            return false;
+        };
+        let Ok(reply) = crate::request_log::exchange(
+            &self.client,
+            3,
+            "tab_drag_token",
+            &json!({"tab_id": tab}),
+        ) else {
+            return false;
+        };
+        let (Some(token), Some(instance)) = (reply["token"].as_str(), reply["instance"].as_str()) else {
+            return false;
+        };
+        let payload = Payload {
+            instance: instance.to_owned(),
+            window: own,
+            tab: tab.clone(),
+            token: token.to_owned(),
+        };
+        let bytes = payload.to_bytes();
+        let held = self.drag.take();
+        if window.start_platform_drag(ExternalDragPayload::Data { mime: MIME.to_owned(), bytes }) {
+            self.window_drag.outgoing = Some(tab);
+            true
+        } else {
+            // No platform drag here (X11): the drag stays in the window, refused outside it.
+            self.drag = held;
+            false
+        }
+    }
+
+    /// Esc during a drag between windows, in whichever window has the keyboard: the window dragging a tab out cancels
+    /// the drag; a window a tab is dragged into refuses it, so the release there drops nothing and the drag ends as
+    /// cancelled. The planted `drag-cancel-still-moves` lets the window a tab is dragged into ignore it. True when the
+    /// key was taken.
+    pub(super) fn platform_drag_escape(&mut self, window: &mut Window) -> bool {
+        if self.window_drag.outgoing.is_some() {
+            window.cancel_platform_drag();
+            return true;
+        }
+        let still = self.kit.record().faults().is("drag-cancel-still-moves");
+        let Some(incoming) = self.window_drag.incoming.as_mut() else {
+            return false;
+        };
+        if !still {
+            incoming.refused = true;
+            incoming.line = None;
+            window.set_external_drop_accepted(false);
+        }
+        true
+    }
+
+    /// The drag this window started ended. A drop moved the tab (the target did it); a cancel, a drop on nothing or a
+    /// refused drop changes nothing. The planted `drop-on-nothing-tears-off` puts a cancelled tab in a new window.
+    fn outgoing_ended(&mut self, outcome: DragOutcome, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.window_drag.outgoing.take() else {
+            return;
+        };
+        if outcome == DragOutcome::Cancelled && self.kit.record().faults().is("drop-on-nothing-tears-off") {
+            self.act(window, cx, move |this, _, _| {
+                crate::request_log::exchange(&this.client, 3, "tab_move", &json!({"tab_id": tab, "window": "new"}))
+                    .map(drop)
+                    .map_err(|e| e.message)
+            });
+        }
+        cx.notify();
+    }
+
+    /// A tab's drag from another window is over this one at `position`: whether this window takes it, and where.
+    fn incoming_at(&mut self, data: &ExternalData, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let fresh = self
+            .window_drag
+            .incoming
+            .as_ref()
+            .is_none_or(|incoming| incoming.payload.to_bytes() != data.bytes);
+        if fresh {
+            let Some(payload) = Payload::from_bytes(&data.bytes) else {
+                window.set_external_drop_accepted(false);
+                return;
+            };
+            let own = instance_of(self.server.socket());
+            let other_ok = self.kit.record().faults().is("drag-accepts-other-instance");
+            let accepted = self.windows.own.is_some() && (payload.instance == own || other_ok);
+            self.window_drag.incoming = Some(Incoming { payload, accepted, refused: false, line: None });
+        }
+        let line = self.side_line_at(position);
+        let Some(incoming) = self.window_drag.incoming.as_mut() else {
+            return;
+        };
+        let takes = incoming.accepted && !incoming.refused;
+        incoming.line = if takes { line } else { None };
+        window.set_external_drop_accepted(takes);
+        cx.notify();
+    }
+
+    /// The drop line for a pointer at `position` over the side list: None outside it.
+    fn side_line_at(&self, position: Point<Pixels>) -> Option<(Bounds<Pixels>, Option<String>)> {
+        let list = self.side.scroll.bounds();
+        if !list.contains(&position) {
+            return None;
+        }
+        let mut rows: Vec<(String, Bounds<Pixels>)> = (0..self.workspace.groups.len())
+            .filter_map(|tab| Some((self.tab_key(tab)?, self.side_places.tab_box(tab)?)))
+            .collect();
+        rows.sort_by(|a, b| f32::from(a.1.origin.y).total_cmp(&f32::from(b.1.origin.y)));
+        place_at(&rows, f32::from(position.y))
+    }
+
+    /// The drag went away without a drop here (it left the window, or its source cancelled it). The planted
+    /// `drag-cancel-still-moves` takes a drag it had accepted as dropped all the same.
+    fn incoming_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let still = self.kit.record().faults().is("drag-cancel-still-moves");
+        match self.window_drag.incoming.take() {
+            Some(incoming) if still && incoming.accepted && !incoming.refused => self.land(incoming, window, cx),
+            _ => cx.notify(),
+        }
+    }
+
+    /// The drag was dropped here. The planted `drag-drop-ignored` drops nothing.
+    fn incoming_dropped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(incoming) = self.window_drag.incoming.take() else {
+            return;
+        };
+        if !incoming.accepted || incoming.refused || self.kit.record().faults().is("drag-drop-ignored") {
+            cx.notify();
+            return;
+        }
+        self.land(incoming, window, cx);
+    }
+
+    /// Moves the dragged tab into this window with its token: after this window's last tab, then before the tab the
+    /// drop line named, when it named one.
+    fn land(&mut self, incoming: Incoming, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(own) = self.windows.own.clone() else {
+            return;
+        };
+        let Payload { tab, token, .. } = incoming.payload;
+        let before = incoming.line.and_then(|(_, before)| before);
+        self.act(window, cx, move |this, window, cx| {
+            crate::request_log::exchange(
+                &this.client,
+                3,
+                "tab_move",
+                &json!({"tab_id": tab, "window": own, "token": token}),
+            )
+            .map_err(|e| e.message)?;
+            this.sync(window, cx)?;
+            if let Some(before) = before {
+                let count = this.workspace.groups.len();
+                let moved = (0..count).find(|&at| this.tab_key(at).as_deref() == Some(tab.as_str()));
+                let target = (0..count).find(|&at| this.tab_key(at).as_deref() == Some(before.as_str()));
+                if let (Some(moved), Some(target)) = (moved, target) {
+                    let mut order: Vec<usize> = (0..count).filter(|&at| at != moved).collect();
+                    let slot = order.iter().position(|&at| at == target).unwrap_or(order.len());
+                    order.insert(slot, moved);
+                    this.apply_side_order(&order, window, cx);
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// The drop line of a tab dragged in from another window, over the side tabs.
+    pub(super) fn window_drop_layer(&self) -> Option<AnyElement> {
+        let (line, _) = self.window_drag.incoming.as_ref()?.line.clone()?;
+        let record = self.kit.record();
+        Some(
+            deferred(
+                div().absolute().top_0().left_0().size_full().child(
+                    div()
+                        .absolute()
+                        .left(line.origin.x)
+                        .top(line.origin.y)
+                        .w(line.size.width)
+                        .h(line.size.height)
+                        .rounded(px(1.0))
+                        .bg(paint(self.tools.lines.colours.route(), 1.0))
+                        .child(record.landmark_with_fields(
+                            DROP_LINE,
+                            0,
+                            json!({"from": "window"}).as_object().cloned().unwrap_or_default(),
+                        )),
+                ),
+            )
+            .priority(2)
+            .into_any_element(),
+        )
+    }
+
+    /// The window-wide listener for drags between windows: a dragged tab over this window, its drop or its leaving,
+    /// and the end of a drag this window started.
+    pub(super) fn window_drag_listener(cx: &mut Context<Self>) -> AnyElement {
+        static ACCEPT: Once = Once::new();
+        ACCEPT.call_once(|| gpui::accept_external_drag_data([MIME]));
+        let (moves, drops, ends) = (cx.entity(), cx.entity(), cx.entity());
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                let moves = moves.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx: &mut App| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let Some(data) = dragged_tab(cx) else {
+                        return;
+                    };
+                    moves.update(cx, |this, cx| this.incoming_at(&data, event.position, window, cx));
+                });
+                let drops = drops.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx: &mut App| {
+                    if phase != DispatchPhase::Capture || event.button != MouseButton::Left || dragged_tab(cx).is_none() {
+                        return;
+                    }
+                    cx.stop_active_drag(window);
+                    drops.update(cx, |this, cx| this.incoming_dropped(window, cx));
+                    cx.stop_propagation();
+                });
+                let ends = ends.clone();
+                window.on_mouse_event(move |event: &FileDropEvent, phase, window, cx: &mut App| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    match event {
+                        FileDropEvent::Exited => ends.update(cx, |this, cx| this.incoming_left(window, cx)),
+                        FileDropEvent::Ended { outcome } => {
+                            ends.update(cx, |this, cx| this.outgoing_ended(*outcome, window, cx));
+                        }
+                        _ => {}
+                    }
+                });
+            },
+        )
+        .into_any_element()
+    }
+}
+
+/// The tab dragged in from another window, while the app's drag is one.
+fn dragged_tab(cx: &App) -> Option<ExternalData> {
+    cx.active_drag()
+        .and_then(|drag| drag.value.downcast_ref::<ExternalData>())
+        .filter(|data| data.mime == MIME)
+        .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size};
+
+    fn row(y: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(8.0), px(y)), size(px(200.0), px(40.0)))
+    }
+
+    #[test]
+    fn a_drop_lands_before_the_first_row_whose_middle_is_below_the_pointer() {
+        let rows = vec![("t1".to_owned(), row(100.0)), ("t2".to_owned(), row(140.0))];
+        // Above t1's middle (120): before t1, the line on t1's top.
+        let (line, before) = place_at(&rows, 110.0).unwrap();
+        assert_eq!((before.as_deref(), f32::from(line.origin.y)), (Some("t1"), 100.0));
+        // Between the middles: before t2.
+        let (line, before) = place_at(&rows, 150.0).unwrap();
+        assert_eq!((before.as_deref(), f32::from(line.origin.y)), (Some("t2"), 140.0));
+        // Below the last middle (160): after the last row, the line at its foot.
+        let (line, before) = place_at(&rows, 170.0).unwrap();
+        assert_eq!((before, f32::from(line.origin.y)), (None, 178.0));
+        assert!(place_at(&[], 10.0).is_none());
+    }
+
+    #[test]
+    fn a_payload_reads_back_and_a_damaged_one_reads_as_none() {
+        let bytes = br#"{"instance":"23cea415fd5bd945","window":"w2","tab":"t5","token":"00ff"}"#;
+        let payload = Payload::from_bytes(bytes).unwrap();
+        assert_eq!(
+            (payload.instance.as_str(), payload.window.as_str(), payload.tab.as_str(), payload.token.as_str()),
+            ("23cea415fd5bd945", "w2", "t5", "00ff")
+        );
+        assert_eq!(Payload::from_bytes(&payload.to_bytes()), Some(payload));
+        assert_eq!(Payload::from_bytes(br#"{"instance":"x","window":"w2","tab":"t5"}"#), None);
+        assert_eq!(Payload::from_bytes(b"not json"), None);
+    }
+
+    #[test]
+    fn the_instance_is_the_first_16_hex_of_the_socket_paths_sha256() {
+        // Worked out apart from this code: Python's hashlib.sha256 of each path, its first 16 hex digits.
+        assert_eq!(instance_of(std::path::Path::new("/run/user/1000/boltty/server.sock")), "23cea415fd5bd945");
+        assert_eq!(instance_of(std::path::Path::new("/tmp/a.sock")), "7a411c15c4b7d1b8");
+    }
+}

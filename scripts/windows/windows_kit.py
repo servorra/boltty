@@ -248,6 +248,7 @@ class WindowServer:
         config: dict[str, Any] | None = None,
         sock_name: str = "s.sock",
         instance: str | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         self.server_bin = server_bin
         self.cli_bin = cli_bin
@@ -291,6 +292,7 @@ class WindowServer:
         if fault:
             self.env["BOLTTY_CONTROL_FAULT"] = fault
             self.env["BOLTTY_GATE_FAULT"] = fault
+        self.env.update(extra_env or {})
         self.errors = work / "server.err"
         self.conns: list[RawConn] = []
         self.process: subprocess.Popen[bytes] | None = None

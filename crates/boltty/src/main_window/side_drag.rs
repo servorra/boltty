@@ -82,6 +82,9 @@ pub(super) struct SideDrag {
     pub(super) moved: bool,
     /// Esc or the window losing the keyboard ended it; the release only ends the press.
     cancelled: bool,
+    /// The window had the keyboard at some frame of the press. Only a window that had it can lose it: one that never
+    /// had it (a seat with no keyboard, a pointer-only setup) keeps its drag.
+    had_keyboard: bool,
     slot: Option<Slot>,
     /// Over a place a release changes nothing at (another project, outside the side tabs): "not allowed".
     pub(super) refused: bool,
@@ -151,7 +154,7 @@ impl SidePlaces {
         })
     }
 
-    fn tab_box(&self, tab: usize) -> Option<Bounds<Pixels>> {
+    pub(super) fn tab_box(&self, tab: usize) -> Option<Bounds<Pixels>> {
         self.tabs.borrow().get(&tab).copied()
     }
 
@@ -282,6 +285,7 @@ impl MainWindow {
             pointer: position,
             moved: false,
             cancelled: false,
+            had_keyboard: false,
             slot: None,
             refused: false,
             label,
@@ -594,7 +598,10 @@ impl MainWindow {
         }
         if !ignore {
             drag.cancelled = true;
-            drag.slot = None;
+            // The planted `drag-cancel-still-moves` keeps the slot, so the release still drops the tab there.
+            if !self.kit.record().faults().is("drag-cancel-still-moves") {
+                drag.slot = None;
+            }
             drag.edge = 0.0;
             cx.notify();
         }
@@ -606,11 +613,12 @@ impl MainWindow {
         if self.kit.record().faults().is("focus-loss-ignored") {
             return;
         }
-        if let Some(super::drag::Drag::Side(drag)) = &mut self.drag
-            && drag.moved
-            && !drag.cancelled
-            && !window.is_window_active()
-        {
+        let Some(super::drag::Drag::Side(drag)) = &mut self.drag else {
+            return;
+        };
+        if window.is_window_active() {
+            drag.had_keyboard = true;
+        } else if drag.had_keyboard && drag.moved && !drag.cancelled {
             drag.cancelled = true;
             drag.slot = None;
             drag.edge = 0.0;
@@ -626,6 +634,9 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> bool {
         if drag.cancelled {
+            if let Some(slot) = drag.slot.as_ref().filter(|_| self.kit.record().faults().is("drag-cancel-still-moves")) {
+                self.drop_side(&drag.moving, slot, window, cx);
+            }
             cx.notify();
             return true;
         }
@@ -651,6 +662,11 @@ impl MainWindow {
             }
             _ => None,
         }
+    }
+
+    /// Whether the side drag going on was cancelled (Esc, or the window lost the keyboard).
+    pub(super) fn side_drag_cancelled(&self) -> bool {
+        matches!(&self.drag, Some(super::drag::Drag::Side(drag)) if drag.cancelled)
     }
 
     /// Whether `moving` is being dragged now (its row draws dimmed).
@@ -784,7 +800,7 @@ impl MainWindow {
 
     /// Puts the workspace's tabs in `order` (old places, new order) and writes it to the server. The shown tab stays
     /// shown. The planted `order-not-kept` changes only the window's copy.
-    fn apply_side_order(&mut self, order: &[usize], window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_side_order(&mut self, order: &[usize], window: &mut Window, cx: &mut Context<Self>) {
         let count = self.workspace.groups.len();
         let mut seen = vec![false; count];
         if order.len() != count

@@ -782,7 +782,8 @@ fn dispatch(
         // The planted fault `stop-op-for-anyone` takes server_stop from any client.
         let anyone = op == "server_stop" && boltty_core::faults::stop_op_for_anyone()
             || boltty_core::faults::non_owner_window_op()
-                && matches!(op, "windows_list" | "window_close" | "tab_move" | "windows_merge" | "window_reopen" | "window_end");
+                && matches!(op, "windows_list" | "window_close" | "tab_move" | "windows_merge" | "window_reopen" | "window_end")
+            || boltty_core::faults::drag_token_grants_pane() && op == "tab_move" && obj.get("token").is_some_and(Value::is_string);
         if !*owner && !anyone {
             return error(id, "permission_denied", "Owner authentication required");
         }

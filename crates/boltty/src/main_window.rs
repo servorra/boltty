@@ -94,6 +94,7 @@ mod tab_switcher;
 #[cfg(feature = "test-popover")]
 mod test_popover;
 mod tools;
+mod window_drag;
 mod windows;
 mod worktree_tabs;
 
@@ -396,6 +397,8 @@ pub struct MainWindow {
     places: Places,
     /// Where the side tabs' rows and headers were drawn, for their drags (side_drag.rs).
     side_places: side_drag::SidePlaces,
+    /// Dragging tabs between windows (window_drag.rs).
+    window_drag: window_drag::WindowDrag,
     /// Compose-mark landmarks drawn this frame and the last one.
     compose_marks: std::cell::Cell<(u32, u32)>,
     tools: Tools,
@@ -775,6 +778,7 @@ impl MainWindow {
             controls_from: None,
             places: Places::default(),
             side_places: side_drag::SidePlaces::default(),
+            window_drag: window_drag::WindowDrag::default(),
             compose_marks: std::cell::Cell::default(),
             help: help_panel::HelpPanel::default(),
             side_shells: HashMap::new(),
@@ -1570,10 +1574,11 @@ impl MainWindow {
             cx.notify();
             return;
         }
-        // Esc while a tab or a project is dragged in the side tabs cancels the drag, whatever has the keyboard.
+        // Esc while a tab or a project is dragged in the side tabs, or a tab out to another window, cancels the drag,
+        // whatever has the keyboard.
         if chord_of(&event.keystroke)
             .is_some_and(|chord| chord.key == Key::Escape && chord.mods == Mods::NONE)
-            && self.side_drag_escape(cx)
+            && (self.side_drag_escape(cx) || self.platform_drag_escape(window))
         {
             cx.stop_propagation();
             return;
@@ -2381,7 +2386,9 @@ impl Render for MainWindow {
             .children(self.reconnect_layer())
             .child(crate::popover::shadow_warmup())
             .children(self.side_drag_layer())
+            .children(self.window_drop_layer())
             .child(Self::drag_listener(cx))
+            .child(Self::window_drag_listener(cx))
             .child(self.frame_end())
             .child(self.kit.record().flush())
     }

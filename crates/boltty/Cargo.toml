@@ -16,14 +16,15 @@ boltty-client = { path = "../boltty-client" }
 boltty-state = { path = "../boltty-state" }
 boltty-api = { path = "../boltty-api" }
 boltty-core = { path = "../boltty-core" }
+boltty-model = { path = "../boltty-model" }
 boltty-edit = { path = "../boltty-edit" }
 boltty-editor = { path = "../boltty-editor" }
 boltty-git = { path = "../boltty-git" }
 boltty-syntax = { path = "../boltty-syntax" }
 boltty-lsp = { path = "../boltty-lsp" }
 # Our copy of gpui-ce, pinned; never github.com (the copy exists so Boltty builds if upstream goes away).
-gpui = { package = "gpui-ce", git = "https://git.servorra.com/servorra/gpui-ce", rev = "b327731fe9b8afa857d67bd68a24e4127ef45d29" }
-gpui_platform = { package = "gpui_ce_platform", git = "https://git.servorra.com/servorra/gpui-ce", rev = "b327731fe9b8afa857d67bd68a24e4127ef45d29", features = ["x11", "wayland"] }
+gpui = { package = "gpui-ce", git = "https://git.servorra.com/servorra/gpui-ce", rev = "244005352e1b81c1c353113a41e209a5a0712fdb" }
+gpui_platform = { package = "gpui_ce_platform", git = "https://git.servorra.com/servorra/gpui-ce", rev = "244005352e1b81c1c353113a41e209a5a0712fdb", features = ["x11", "wayland"] }
 # The same channel gpui-ce itself uses: the session thread hands snapshots to the window's async task.
 async-channel = "=2.5.0"
 serde_json = "=1.0.157"

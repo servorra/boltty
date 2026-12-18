@@ -286,6 +286,11 @@ impl MainWindow {
     }
 
     fn drag_to(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        // A tab dragged out of the window goes on as a drag between windows (window_drag.rs).
+        if self.hand_drag_to_platform(position, window) {
+            cx.notify();
+            return;
+        }
         if matches!(self.drag, Some(Drag::Side(_))) {
             self.side_drag_to(position, window, cx);
             return;

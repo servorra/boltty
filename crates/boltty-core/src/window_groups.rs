@@ -83,6 +83,43 @@ pub(crate) struct Windows {
     gone: BTreeMap<String, (String, u64)>,
     /// The ids of removed groups, newest kept, so a hello naming one is told the window is gone.
     gone_ids: BTreeSet<String>,
+    /// Drag tokens not yet spent: each with the tab it moves (its first pane) and when it runs out. They live only in
+    /// this process: an update drops them, which ends a drag in flight.
+    drag_tokens: BTreeMap<String, (String, Instant)>,
+    /// Groups a drag's move emptied that the planted fault `drag-last-tab-keeps-closed` keeps (they close at the end
+    /// of their grace instead of going away).
+    kept_after_drag: BTreeSet<String>,
+}
+
+/// How many unspent drag tokens are kept; past it the one that runs out first goes.
+const DRAG_TOKENS: usize = 256;
+
+/// How long a drag token lasts: 30 s. A gate build takes another length, in ms, from BOLTTY_GATE_DRAG_TOKEN_MS.
+fn drag_token_life() -> Duration {
+    #[cfg(feature = "control-faults")]
+    if let Some(ms) = std::env::var("BOLTTY_GATE_DRAG_TOKEN_MS").ok().and_then(|ms| ms.parse::<u64>().ok()) {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_secs(30)
+}
+
+/// 16 random bytes in lower-case hex, from the kernel; an error when it gives none, never a guessable token.
+fn random_token() -> Result<String, CoreError> {
+    let mut bytes = [0_u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut random| std::io::Read::read_exact(&mut random, &mut bytes))
+        .map_err(|e| error("io_error", format!("no random bytes for a drag token: {e}")))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// This server's instance as a drag names it: the first 16 hex digits of the SHA-256 of its socket path, as the server
+/// was given it (BOLTTY_SOCKET, set before any thread starts). A window takes a drop only from its own server's tabs.
+fn drag_instance() -> &'static str {
+    static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    INSTANCE.get_or_init(|| {
+        let socket = std::env::var_os("BOLTTY_SOCKET").map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        boltty_model::sha256_hex(&socket)[..16].to_owned()
+    })
 }
 
 /// How many removed group ids are remembered for the hello's "is gone" answer.
@@ -251,7 +288,7 @@ impl Windows {
             let tabs = own.get(&group.id).map_or(&[][..], Vec::as_slice);
             let live = tabs.iter().any(|tab| tab.layout.leaves().iter().any(|pane| !finished(pane)));
             if !live {
-                let keep = !group.had_tabs || keep_empty;
+                let keep = !group.had_tabs || keep_empty || self.kept_after_drag.contains(&group.id);
                 if !keep {
                     gone.push(group.id.clone());
                     removed.push((group.open.then(|| group.holder.clone()).flatten(), group.id.clone(), group.revision));
@@ -669,7 +706,8 @@ impl Engine {
         let allowed: &[&str] = match op {
             "windows_list" => &[],
             "window_close" | "window_reopen" | "window_end" => &["window"],
-            "tab_move" => &["tab_id", "window"],
+            "tab_move" => &["tab_id", "window", "token"],
+            "tab_drag_token" => &["tab_id"],
             "windows_merge" => &["into"],
             _ => return None,
         };
@@ -681,6 +719,7 @@ impl Engine {
             "windows_list" => Ok(self.windows_list()),
             "window_close" => self.window_close(args),
             "tab_move" => self.tab_move(args, unchecked),
+            "tab_drag_token" => self.tab_drag_token(args),
             "windows_merge" => self.windows_merge(args, unchecked),
             "window_reopen" => self.window_reopen(args),
             _ => self.window_end(args, unchecked),
@@ -811,12 +850,72 @@ impl Engine {
         Ok(json!({"window": id, "state": "closed"}))
     }
 
+    /// `tab_drag_token`: a single-use token for moving the tab holding `tab_id` by a drag between windows, good for
+    /// 30 s. The window the tab is dropped on passes it to `tab_move`.
+    fn tab_drag_token(&self, args: &Value) -> Result<Value, CoreError> {
+        let tab = string(args, "tab_id")?;
+        let token = random_token()?;
+        let life = drag_token_life();
+        let mut s = self.0.0.lock().unwrap();
+        let first = s
+            .workspace
+            .groups
+            .iter()
+            .find(|g| g.layout.contains(tab))
+            .and_then(|g| g.layout.leaves().into_iter().next())
+            .ok_or_else(|| error("not_found", format!("no tab {tab}")))?;
+        let now = Instant::now();
+        let tokens = &mut s.windows.drag_tokens;
+        tokens.retain(|_, (_, until)| *until > now);
+        while tokens.len() >= DRAG_TOKENS {
+            let first_out = tokens.iter().min_by_key(|(_, (_, until))| *until).map(|(token, _)| token.clone());
+            match first_out {
+                Some(token) => tokens.remove(&token),
+                None => break,
+            };
+        }
+        tokens.insert(token.clone(), (first, now + life));
+        let expires_in = u64::try_from(life.as_millis().div_ceil(1000)).unwrap_or(u64::MAX);
+        Ok(json!({"token": token, "instance": drag_instance(), "expires_in": expires_in}))
+    }
+
+    /// Checks a drag token for moving `group` and spends it: one that is unknown, spent, run out or made for another
+    /// tab is refused with `permission_denied`. The planted faults `drag-token-reusable` (not spent),
+    /// `drag-token-any-tab` (any tab) and `drag-token-no-expiry` (never runs out) each skip one part.
+    fn spend_drag_token(windows: &mut Windows, token: &str, group: &WorkspaceGroup, now: Instant) -> Result<(), CoreError> {
+        let refused = || error("permission_denied", "the drag token is not valid for this tab");
+        let (pane, until) = windows.drag_tokens.get(token).cloned().ok_or_else(refused)?;
+        if until <= now && !faults::planted("drag-token-no-expiry") {
+            windows.drag_tokens.remove(token);
+            return Err(refused());
+        }
+        if group.layout.leaves().into_iter().next().as_deref() != Some(pane.as_str())
+            && !faults::planted("drag-token-any-tab")
+        {
+            return Err(refused());
+        }
+        if !faults::planted("drag-token-reusable") {
+            windows.drag_tokens.remove(token);
+        }
+        if faults::planted("drag-last-tab-keeps-closed")
+            && let Some(source) = windows.of_group(group).map(str::to_owned)
+        {
+            windows.kept_after_drag.insert(source);
+        }
+        Ok(())
+    }
+
     fn tab_move(&self, args: &Value, unchecked: bool) -> Result<Value, CoreError> {
         let tab = string(args, "tab_id")?;
         let target = string(args, "window")?;
         if target != "new" && !valid_id(target) {
             return Err(invalid("window must be \"new\" or a window id: 1 to 64 printable ASCII characters"));
         }
+        let token = match args.get("token") {
+            None => None,
+            Some(Value::String(token)) => Some(token.as_str()),
+            Some(_) => return Err(invalid("token must be a string")),
+        };
         let mut s = self.0.0.lock().unwrap();
         Self::windows_tidy(&mut s);
         let group = s
@@ -827,6 +926,10 @@ impl Engine {
             .cloned()
             .ok_or_else(|| error("not_found", format!("no tab {tab}")))?;
         let now = Instant::now();
+        // A move by a drag between windows carries the token the source window got for this tab.
+        if let Some(token) = token {
+            Self::spend_drag_token(&mut s.windows, token, &group, now)?;
+        }
         let id = if target == "new" {
             s.windows.create(None, now)?
         } else {

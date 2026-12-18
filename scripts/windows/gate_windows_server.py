@@ -55,6 +55,12 @@ Bad input and access control:
                            B's workspace_get is the empty view {groups: [], window_gone: true}, never every tab;
                            its workspace_set of the whole workspace and a new hello naming B both get not_found
                            "window <B> is gone", and A keeps its tabs.
+  WB9  drag-token          tab_drag_token {tab_id} (owner) gives {token: 32 lowercase hex, instance: the first 16
+                           hex of sha256 of the socket path, expires_in: 30}. tab_move with a token: refused
+                           (permission_denied, tab unmoved) from a pane program (v3; v4, which has no tab_move,
+                           permission_denied or unknown_operation) even with a valid
+                           token, with another tab's token, with a spent token, and after the token's lifetime
+                           (BOLTTY_GATE_DRAG_TOKEN_MS=800, used at 2 s); the owner with a valid token moves the tab.
 
 Limits:
   WL1  many-open           16 open windows x 4 tabs (64 tabs): 0 connection errors, windows_list returns 16
@@ -98,15 +104,18 @@ Planted faults (BOLTTY_CONTROL_FAULT, control-faults build):
   handover-drops-windows WL5          last-tab-keeps-empty-window WL6 revision-stays-global WR1
   per-window-revision-unchecked WR2   move-non-atomic WR3             merge-deadlocks-or-loses WR4
   reopen-race-double-claim WR5        end-races-with-reopen WR6       window-title-tab-id W17
-  gone-window-sees-all WB8
+  gone-window-sees-all WB8            drag-token-reusable WB9         drag-token-any-tab WB9
+  drag-token-no-expiry WB9            drag-token-grants-pane WB9
 
 Prints "<gate>: PASS" (exit 0) or "<gate>: FAIL ..." (exit 1) last.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -149,6 +158,7 @@ ORDER = (
     "WB6",
     "WB7",
     "WB8",
+    "WB9",
     "WL1",
     "WL2",
     "WL3",
@@ -179,6 +189,7 @@ NAMES = {
     "WB6": "corrupt-state",
     "WB7": "cli-bad-args",
     "WB8": "gone-window",
+    "WB9": "drag-token",
     "WL1": "many-open",
     "WL2": "many-closed",
     "WL3": "close-mid-move",
@@ -210,6 +221,10 @@ FAULTS: dict[str, tuple[str, ...]] = {
     "corrupt-windows-panics": ("WB6",),
     "cli-windows-no-usage-check": ("WB7",),
     "gone-window-sees-all": ("WB8",),
+    "drag-token-reusable": ("WB9",),
+    "drag-token-any-tab": ("WB9",),
+    "drag-token-no-expiry": ("WB9",),
+    "drag-token-grants-pane": ("WB9",),
     "windows-limit-low": ("WL1",),
     "closed-list-truncated": ("WL2",),
     "move-orphans-on-close": ("WL3",),
@@ -895,6 +910,86 @@ def check_wb8(suite: Suite) -> None:
         srv.close()
 
 
+def check_wb9(suite: Suite) -> None:
+    """A cross-window drag carries a token any Wayland client can read, so the token alone moves nothing: only the
+    owner moves a tab, and with a token only that tab, once, within the token's lifetime (D14)."""
+    srv = spawn_server(suite, "WB9")
+    try:
+        srv.require_window_groups()
+        assert srv.owner is not None
+        ca, wa = srv.open_window("wb9-a", "new")
+        cb, wb = srv.open_window("wb9-b", "new")
+        a1 = srv.open_tab(ca, name="a1")
+        a2 = srv.open_tab(ca, name="a2")
+        srv.open_tab(cb, name="b1")
+
+        def tabs_of(window: str) -> list[str]:
+            return list(windows_by_id(srv).get(window, {}).get("tabs", []))
+
+        def refused(reply: dict[str, Any], what: str) -> None:
+            err = error_of(reply)
+            need(err is not None and err[0] == "permission_denied", f"{what}: want permission_denied, got {reply}")
+
+        # The token's form.
+        issued = srv.owner.call(3, "tab_drag_token", tab_id=a1)
+        token = str(issued.get("token", ""))
+        instance = hashlib.sha256(str(srv.sock).encode()).hexdigest()[:16]
+        need(re.fullmatch(r"[0-9a-f]{32}", token) is not None, f"token not 32 lowercase hex: {issued}")
+        need(issued.get("instance") == instance, f"instance: want {instance} (sha256 of {srv.sock}), got {issued}")
+        need(issued.get("expires_in") == 30, f"expires_in: want 30, got {issued}")
+
+        # (a) A pane program with the valid token, as v3 and as v4: refused, a1 stays in A.
+        replies = srv.pane_requests(
+            [
+                {"v": 3, "op": "tab_move", "tab_id": a1, "window": wb, "token": token},
+                {"v": 4, "op": "tab_move", "tab_id": a1, "window": wb, "token": token},
+            ],
+            conn=cb,
+            name="wb9-pane",
+        )
+        need(len(replies) == 2 and all(isinstance(r, dict) for r in replies), f"pane replies: {replies}")
+        refused(replies[0], "pane program's v3 tab_move with a valid token")
+        # v4 has no tab_move at all: unknown_operation refuses it as surely as permission_denied.
+        err = error_of(replies[1])
+        need(
+            err is not None and err[0] in ("permission_denied", "unknown_operation"),
+            f"pane program's v4 tab_move with a valid token: want it refused, got {replies[1]}",
+        )
+        need(a1 in tabs_of(wa), f"a1 left A after a pane program's move: {windows_by_id(srv)}")
+
+        # (b) The owner with another tab's token: refused.
+        other = str(srv.owner.call(3, "tab_drag_token", tab_id=a2)["token"])
+        refused(srv.owner.exchange(3, "tab_move", tab_id=a1, window=wb, token=other), "a2's token used for a1")
+        need(a1 in tabs_of(wa), f"a1 moved with a2's token: {windows_by_id(srv)}")
+
+        # (c) The owner with a1's own token: moves. (d) The same token again: refused.
+        reply = srv.owner.exchange(3, "tab_move", tab_id=a1, window=wb, token=token)
+        need(error_of(reply) is None, f"the owner's move with a1's token failed: {reply}")
+        need(a1 in tabs_of(wb), f"a1 not in B after the owner's move: {windows_by_id(srv)}")
+        refused(srv.owner.exchange(3, "tab_move", tab_id=a1, window=wa, token=token), "a1's token used twice")
+        need(a1 in tabs_of(wb), f"a1 moved again with a spent token: {windows_by_id(srv)}")
+    finally:
+        srv.close()
+
+    # (e) A token past its lifetime, on a server whose tokens last 0.8 s: refused at 2 s.
+    short = spawn_server(suite, "WB9_expiry", extra_env={"BOLTTY_GATE_DRAG_TOKEN_MS": "800"})
+    try:
+        short.require_window_groups()
+        assert short.owner is not None
+        ca, wa = short.open_window("wb9-x-a", "new")
+        cb, wb = short.open_window("wb9-x-b", "new")
+        x1 = short.open_tab(ca, name="x1")
+        short.open_tab(cb, name="y1")
+        stale = str(short.owner.call(3, "tab_drag_token", tab_id=x1)["token"])
+        time.sleep(2.0)
+        reply = short.owner.exchange(3, "tab_move", tab_id=x1, window=wb, token=stale)
+        err = error_of(reply)
+        need(err is not None and err[0] == "permission_denied", f"a token used after its lifetime: want permission_denied, got {reply}")
+        need(x1 in windows_by_id(short).get(wa, {}).get("tabs", []), f"x1 moved with an expired token: {windows_by_id(short)}")
+    finally:
+        short.close()
+
+
 def check_wb7(suite: Suite) -> None:
     srv = spawn_server(suite, "WB7")
     try:
@@ -1522,6 +1617,7 @@ CHECKS = {
     "WB6": check_wb6,
     "WB7": check_wb7,
     "WB8": check_wb8,
+    "WB9": check_wb9,
     "WL1": check_wl1,
     "WL2": check_wl2,
     "WL3": check_wl3,

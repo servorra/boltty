@@ -170,6 +170,12 @@ pub fn non_owner_window_op() -> bool {
     planted("non-owner-window-op")
 }
 
+/// A drag token is taken as owner rights: a `tab_move` carrying one goes through for a client that is not the owner
+/// (a pane's program), as no move should.
+pub fn drag_token_grants_pane() -> bool {
+    planted("drag-token-grants-pane")
+}
+
 /// The owner walk does not look for other Boltty session servers above the peer, as before instances: a program in
 /// another server's pane is the owner here.
 pub(crate) fn other_server_ancestor_trusted() -> bool {

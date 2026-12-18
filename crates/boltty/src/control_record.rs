@@ -586,6 +586,16 @@ pub enum Faults {
     ClosedDialogHitMismatch,
     /// A window whose last tab was moved away from outside stays open (main_window.rs take_change).
     EmptiedWindowStays,
+    /// A tab dragged in from another window is not moved when it is dropped.
+    DragDropIgnored,
+    /// A tab dragged out and dropped on nothing (or cancelled) goes to a new window.
+    DropOnNothingTearsOff,
+    /// A drag from another window that is cancelled after this window accepted it moves the tab all the same.
+    DragCancelStillMoves,
+    /// A window takes a tab dragged from another server's window.
+    DragAcceptsOtherInstance,
+    /// The server keeps a window whose last tab a drag moved away, closed, instead of removing it.
+    DragLastTabKeepsClosed,
     EndShellsWrongFocus,
     EndShellsNotDanger,
     FoldsSharedAcrossWindows,
@@ -1574,6 +1584,11 @@ impl Faults {
             "window-reconnect-unnamed" => Self::WindowReconnectUnnamed,
             "closed-dialog-hit-mismatch" => Self::ClosedDialogHitMismatch,
             "emptied-window-stays" => Self::EmptiedWindowStays,
+            "drag-drop-ignored" => Self::DragDropIgnored,
+            "drop-on-nothing-tears-off" => Self::DropOnNothingTearsOff,
+            "drag-cancel-still-moves" => Self::DragCancelStillMoves,
+            "drag-accepts-other-instance" => Self::DragAcceptsOtherInstance,
+            "drag-last-tab-keeps-closed" => Self::DragLastTabKeepsClosed,
             "end-shells-wrong-focus" => Self::EndShellsWrongFocus,
             "end-shells-not-danger" => Self::EndShellsNotDanger,
             "folds-shared-across-windows" => Self::FoldsSharedAcrossWindows,

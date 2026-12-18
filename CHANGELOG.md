@@ -4,6 +4,10 @@
 
 ### Added
 
+- Tabs can be dragged from one window's side tabs to another window of the same server (Wayland): over the side tabs a
+  line shows where the tab lands, elsewhere in the window it joins last. Esc or a drop on nothing changes nothing, and
+  a window refuses tabs from another server instance. On X11 a tab drag stays inside its window for now.
+- `tab_drag_token` gives a window a single-use token, good for 30 s, for moving a tab by a drag to another window, and `tab_move` checks it when one is given, so only a drag that started in this server's own window can move the tab.
 - Commands behind a coding agent, or behind any program a pane runs: `Ctrl+Shift+S` (or Shell on an agent's strip)
   opens a bar at the pane's foot with a shell of the pane's own, in the program's folder, apart from its terminal.
   Its commands show as masked blocks in a drawer that folds into a strip; Ctrl+C and Stop interrupt only it, and a
@@ -90,6 +94,8 @@
 
 ### Fixed
 
+- A tab or project dragged in the side tabs of a window that never had the keyboard (a seat with a pointer only) is
+  no longer cancelled as soon as it moves; a drag still ends when its window loses the keyboard.
 - A tab moved to another window, or merged into it, goes after that window's last tab, so the window shows it last.
 - A window counts as focused when it puts its focus in one of its tabs, not when it reads them: a new tab made outside
   every window joins the window used last, not the one that last asked for its tabs.
