@@ -37,6 +37,12 @@ pub(crate) fn workspace_name_null() -> bool {
     planted("workspace-name-null")
 }
 
+/// Closing a pane gives the keyboard to its tab's first pane, as it once did, rather than to the closed pane's
+/// neighbour.
+pub(crate) fn close_focus_first_leaf() -> bool {
+    planted("close-focus-first-leaf")
+}
+
 /// A pane's wait for its own tab sleeps on the session-wide change signal, as it once did, so every tab's output
 /// wakes every waiting pane inside the server.
 pub(crate) fn pane_wait_session_wide() -> bool {

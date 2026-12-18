@@ -36,7 +36,7 @@ On Omarchy, if the settings file has not chosen a theme and Omarchy's current th
 
 A new terminal uses the focused terminal's folder. When that folder is unknown, it uses the session server's home directory. The shell is `$SHELL` when that is an absolute path to a file, otherwise `/bin/sh`.
 
-`Ctrl+Shift+W` closes the focused pane. If that would end a running command, a job, an agent, a compose draft or text typed into an agent's prompt, Boltty asks first. Enter and Escape keep it. A second, separate press of `Ctrl+Shift+W` closes. The last pane closes the window with it, and nothing is left running. Closing the window itself leaves every program running in the session server. Drafts in the window are the exception: those are not saved.
+`Ctrl+Shift+W` closes the focused pane. The keyboard goes to the pane next to it, the one it was split from. If that would end a running command, a job, an agent, a compose draft or text typed into an agent's prompt, Boltty asks first. Enter and Escape keep it. A second, separate press of `Ctrl+Shift+W` closes. The last pane closes the window with it, and nothing is left running. Closing the window itself leaves every program running in the session server. Drafts in the window are the exception: those are not saved.
 
 ## The input under a pane
 

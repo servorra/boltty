@@ -51,8 +51,14 @@ impl Workspace {
     pub(crate) fn remove(&mut self, id: &str) {
         let active_id = self.groups.get(self.active).map(|g| g.focus.clone());
         for group in &mut self.groups {
+            // The closed pane's neighbour takes the keyboard, not the tab's first pane (the planted fault
+            // `close-focus-first-leaf`).
+            let neighbour = group.layout.neighbour(id).filter(|_| !crate::faults::close_focus_first_leaf());
             if group.layout.remove(id) && !group.layout.contains(&group.focus) {
-                group.focus = group.layout.leaves().into_iter().next().unwrap_or_default();
+                group.focus = neighbour
+                    .filter(|next| group.layout.contains(next))
+                    .or_else(|| group.layout.leaves().into_iter().next())
+                    .unwrap_or_default();
             }
         }
         self.groups.retain(|g| !g.focus.is_empty());
@@ -103,5 +109,48 @@ impl Workspace {
             }
         }
         seen == live.collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Workspace, WorkspaceGroup};
+    use crate::layout::{Axis, Layout};
+
+    fn split(axis: Axis, first: Layout, second: Layout) -> Layout {
+        Layout::Split { axis, ratio: 0.5, first: Box::new(first), second: Box::new(second) }
+    }
+
+    /// A | (B / C), with `focus` focused.
+    fn three(focus: &str) -> Workspace {
+        let layout = split(
+            Axis::Columns,
+            Layout::leaf("A"),
+            split(Axis::Rows, Layout::leaf("B"), Layout::leaf("C")),
+        );
+        Workspace {
+            revision: 0,
+            groups: vec![WorkspaceGroup { layout, focus: focus.to_owned(), name: None }],
+            active: 0,
+        }
+    }
+
+    #[test]
+    fn a_closed_pane_hands_the_keyboard_to_its_neighbour() {
+        // C was split from B: closing C focuses B, not the tab's first pane A.
+        let mut workspace = three("C");
+        workspace.remove("C");
+        assert_eq!(workspace.groups[0].focus, "B");
+        // Closing the first half of a split focuses the second half's nearest leaf.
+        let mut workspace = three("B");
+        workspace.remove("B");
+        assert_eq!(workspace.groups[0].focus, "C");
+        let mut workspace = three("A");
+        workspace.remove("A");
+        assert_eq!(workspace.groups[0].focus, "B");
+        // A pane that did not have the keyboard closes without moving it.
+        let mut workspace = three("A");
+        workspace.remove("C");
+        assert_eq!(workspace.groups[0].focus, "A");
     }
 }

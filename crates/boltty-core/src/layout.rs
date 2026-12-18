@@ -309,6 +309,23 @@ impl Layout {
         }
     }
 
+    /// The leaf that takes a leaf's place when it closes: the nearest leaf of its sibling subtree. For the second half
+    /// of a split that is the last leaf of the first half (the pane it was split from, when that is still a leaf); for
+    /// the first half, the first leaf of the second. None when `id` is not a leaf of a split here.
+    pub fn neighbour(&self, id: &str) -> Option<String> {
+        let Self::Split { first, second, .. } = self else {
+            return None;
+        };
+        let is = |node: &Self| matches!(node, Self::Leaf(leaf) if !leaf.is_empty() && leaf == id);
+        if is(first) {
+            return second.leaves().into_iter().next();
+        }
+        if is(second) {
+            return first.leaves().pop();
+        }
+        first.neighbour(id).or_else(|| second.neighbour(id))
+    }
+
     /// Find the visible pane containing a cell; dividers and outside cells miss.
     pub fn hit_test(&self, rect: Rect, col: usize, row: usize) -> Option<String> {
         self.rectangles(rect).into_iter().find_map(|(id, pane)| {

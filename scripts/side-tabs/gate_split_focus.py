@@ -7,7 +7,7 @@ label, the tab's side-tab-row keeps its group and branch, the project's header s
 "Other" header appears. When focus moves to a split in another project, the tab goes straight from one project to the
 other, never through Other or a blank.
 
-Usage: gate_split_focus.py [--app PATH] [--only S1|S2] [--fault NAME] [--keep]
+Usage: gate_split_focus.py [--app PATH] [--only S1|S2|S3] [--fault NAME] [--keep]
 
 Windows: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) in the side tabs
 harness (side_window.py) at scale 1, config {tab_style vertical, tab_groups project, tools_panel off} (with the tools
@@ -36,11 +36,20 @@ Expected results, fixed before the run (seconds are the longest wait):
                     "Other". After each move, within 2 s the label and tab 0's row group are the newly focused pane's
                     project and its row's branch_drawn that project's branch, and they stay so to the end of that
                     move's watch.
+  S3 close-focus    a closed split gives the focus to the pane next to it in its sibling half: the pane it was
+                    split from when it was the second half. Panes close by `exit` typed through the owner API; each
+                    close is judged within 5 s and again 2 s later. Tab 0 as P0 | (P1 over P2), with Ctrl+Shift+D
+                    on the focused pane each time; the focus moved with Ctrl+Alt+arrows to P0, then back to P2.
+                    (a) P2 closes: tab 0 holds P0 and P1, focus P1 (not the first pane, not the one focused before).
+                    Tab 1 (Ctrl+Shift+T) as Q0 | (Q1 over Q2), the focus moved to Q1. (b) Q1 closes: tab 1 holds Q0
+                    and Q2, focus Q2. Q2 split again (Q3, focused). (d) Q0, which has no focus, closes: tab 1 holds
+                    Q2 and Q3, focus still Q3.
 
 Prints one "PASS Sn name" or "FAIL Sn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted fault
 (BOLTTY_CONTROL_FAULT): split-look-focus-only, the status tick builds the side-tab look, tab title and folder only for
 a split tab's focused pane, as 2.2.0 does, so a pane that has just taken the focus has no project or branch until the
-next tick. It must fail S1 and S2.
+next tick. It must fail S1 and S2. close-focus-first-leaf: a closed split gives its tab's focus to the tab's first
+pane, as 2.5.0 does; it must fail S3.
 """
 
 from __future__ import annotations
@@ -84,8 +93,9 @@ WATCH_SECONDS = 2.5
 SETTLE_SECONDS = 10
 STEADY_SECONDS = 2.0
 CHANGE_SECONDS = 2.0
-NAMES = {"S1": "same-project", "S2": "other-project"}
-FAULTS = {"split-look-focus-only": {"S1", "S2"}}
+NAMES = {"S1": "same-project", "S2": "other-project", "S3": "close-focus"}
+FAULTS = {"split-look-focus-only": {"S1", "S2"}, "close-focus-first-leaf": {"S3"}}
+CLOSE_SECONDS = 5.0
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
@@ -367,11 +377,98 @@ def s2(win, hih):
     check("S2", not problems, "; ".join(problems[:3]))
 
 
+def group_of(win, g):
+    return win.workspace()["groups"][g]
+
+
+def split_focused(win, g, count):
+    """Ctrl+Shift+D on tab `g`'s focused pane; returns the new pane, which has the focus."""
+    before = leaves(group_of(win, g)["layout"])
+    win.x("windowfocus", "--sync", win.wid)
+    win.key("ctrl+shift+d")
+    until(lambda: len(leaves(group_of(win, g)["layout"])) == count, f"split {count - 1} opens", 10)
+    (new,) = [pane for pane in leaves(group_of(win, g)["layout"]) if pane not in before]
+    until(lambda: group_of(win, g)["focus"] == new, "the new split has the focus", 2)
+    until(lambda: win.cwd(new).endswith("/HIH"), f"pane {new}'s shell", 20)
+    return new
+
+
+def focus_pane(win, g, target):
+    """Moves tab `g`'s focus with Ctrl+Alt+arrows until `target` has it."""
+    keys = [key for key in ("ctrl+alt+Left", "ctrl+alt+Right", "ctrl+alt+Up", "ctrl+alt+Down") for _ in range(3)]
+    for key in keys + keys:
+        if group_of(win, g)["focus"] == target:
+            return
+        win.x("windowfocus", "--sync", win.wid)
+        win.key(key)
+        time.sleep(0.3)
+    until(lambda: group_of(win, g)["focus"] == target, f"the focus reaches {target}", 1)
+
+
+def close_pane(win, g, closed, left, want, names, case):
+    """`exit` into `closed`; returns why tab `g` does not have the panes `left` with `want` focused within
+    CLOSE_SECONDS and still 2 s later, or None."""
+    win.owner.call(3, "input", tab_id=closed, data=base64.b64encode(b"exit\n").decode())
+
+    def done():
+        group = group_of(win, g)
+        return sorted(leaves(group["layout"])) == sorted(left) and group["focus"] == want
+
+    deadline = time.monotonic() + CLOSE_SECONDS
+    while time.monotonic() < deadline and not done():
+        time.sleep(0.05)
+    if done():
+        time.sleep(2.0)
+    group = group_of(win, g)
+    if not done():
+        return (f"({case}) after {names[closed]} closed: panes {[names.get(p, p) for p in leaves(group['layout'])]}, "
+                f"focus {names.get(group['focus'], group['focus'])}, want {names[want]}")
+    return None
+
+
+def s3(win, hih):
+    problems = []
+    # Tab 0 as P0 | (P1 over P2).
+    p0 = group_of(win, 0)["focus"]
+    until(lambda: win.cwd(p0).endswith("/HIH"), "tab 0's shell", 20)
+    p1 = split_focused(win, 0, 2)
+    p2 = split_focused(win, 0, 3)
+    names = {p0: "P0", p1: "P1", p2: "P2"}
+    # (a) the second half of a split, after P0 had the focus: back to P1, which it was split from.
+    focus_pane(win, 0, p0)
+    focus_pane(win, 0, p2)
+    why = close_pane(win, 0, p2, [p0, p1], p1, names, "a")
+    if why:
+        problems.append(why)
+    # A second tab, Q0 | (Q1 over Q2) again.
+    win.x("windowfocus", "--sync", win.wid)
+    win.key("ctrl+shift+t")
+    until(lambda: len(win.workspace()["groups"]) == 2, "a second tab opens", 10)
+    q0 = group_of(win, 1)["focus"]
+    until(lambda: win.cwd(q0).endswith("/HIH"), "tab 1's shell", 20)
+    q1 = split_focused(win, 1, 2)
+    q2 = split_focused(win, 1, 3)
+    # (b) the first half of a split, with the focus: to its sibling half's nearest pane Q2, not the first pane.
+    names.update({q0: "Q0", q1: "Q1", q2: "Q2"})
+    focus_pane(win, 1, q1)
+    why = close_pane(win, 1, q1, [q0, q2], q2, names, "b")
+    if why:
+        problems.append(why)
+    else:
+        # (d) a pane without the focus: Q2 split again (Q3, focused); Q0 closes; the focus stays on Q3.
+        q3 = split_focused(win, 1, 3)
+        names[q3] = "Q3"
+        why = close_pane(win, 1, q0, [q2, q3], q3, names, "d")
+        if why:
+            problems.append(why)
+    check("S3", not problems, "; ".join(problems))
+
+
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     if FAULT and FAULT not in FAULTS:
         raise SystemExit(f"unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
-    for number, step in (("S1", s1), ("S2", s2)):
+    for number, step in (("S1", s1), ("S2", s2), ("S3", s3)):
         if ONLY and number not in ONLY:
             continue
         try:

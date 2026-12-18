@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.1 - Unreleased
+
+### Fixed
+
+- Closing a pane gives the keyboard to the pane next to it, the one it was split from, instead of the tab's first
+  pane.
+
 ## 2.5.0 - 2026-12-18
 
 ### Added
