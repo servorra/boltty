@@ -444,9 +444,9 @@ class WindowServer:
     def kill_for_reboot(self) -> None:
         self._close_conns()
         if self.process is not None and self.process.poll() is None:
-            end_processes_under([self.work])
-            # The spawned process may be the server's reaper, which would end the server with a SIGTERM (a clean
-            # stop, not a reboot): kill the server itself first, by the pid its hello named, then the spawned one.
+            # A reboot: nothing gets to save. The server goes first, by the pid its hello named, with SIGKILL (a
+            # SIGTERM, to it or through its reaper, is a clean stop that saves the layout after the pane programs
+            # ended), then the spawned process (the reaper, or the server itself), and only then the pane programs.
             if self.pid and self.pid != self.process.pid:
                 try:
                     os.kill(self.pid, signal.SIGKILL)
@@ -455,6 +455,7 @@ class WindowServer:
                 until(lambda: not proc_alive(self.pid), f"server pid {self.pid} ends after SIGKILL", 10)
             self.process.kill()
             self.process.wait(timeout=10)
+            end_processes_under([self.work])
         self.sock.unlink(missing_ok=True)
         Path(f"{self.sock}.lock").unlink(missing_ok=True)
         Path(f"{self.sock}.owner").unlink(missing_ok=True)

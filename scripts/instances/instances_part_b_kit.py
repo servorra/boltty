@@ -52,7 +52,7 @@ else:
 
 SCREEN = "main-window"
 LOGICAL_W, LOGICAL_H = chrome_harness.LOGICAL_W, chrome_harness.LOGICAL_H
-STATE_FORMAT = 6
+STATE_FORMAT = 7
 
 # Fixed contract strings shared across the instance profile, handover and Servers UI gates.
 NAME_RULE_UI = (

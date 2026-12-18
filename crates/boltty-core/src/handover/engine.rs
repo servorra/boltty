@@ -307,9 +307,8 @@ impl Engine {
         // The session settings are read again from the config by the new build; the clients' views belong to their
         // connections and are built again when they connect. Of the pane door only `started_from` is kept (after the
         // tabs); grants and questions end with the server that gave them, as they do at a restart. Side shells are not
-        // carried: like a restart, an update ends them. Window groups are not carried either: the new build starts with
-        // none, and each window claims a new one.
-        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _, pane_door, sides: _, windows: _ } =
+        // carried: like a restart, an update ends them. From version 7 on the window groups follow, after the pane door.
+        let State { tabs, next_tab, next_command, shutdown: _, workspace, clients, settings: _, pane_door, sides: _, windows } =
             &*state;
         w.u64(*next_tab);
         w.u64(*next_command);
@@ -325,6 +324,9 @@ impl Engine {
             save_tab(w, tab, carried);
         });
         pane_door.save_carried(&mut w);
+        if crate::handover::written_version() >= 7 {
+            windows.save(&mut w);
+        }
         let fds = released.iter().map(|(_, _, back)| back.master.as_raw_fd()).collect();
         drop(state);
         Ok(Handover { state: w.into_bytes(), fds, released })
@@ -388,6 +390,13 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
         }
         // Read before a check stops here, so the bytes after it are the update's trailer.
         let pane_door = super::sessions_pane::PaneDoor::restore_carried(r, version)?;
+        // From version 7 on, the window groups; an older state's panes are loose until a window takes them.
+        let now = std::time::Instant::now();
+        let windows = if version >= 7 {
+            super::window_groups::Windows::restore(r, now)?
+        } else {
+            super::window_groups::Windows::before_groups(tabs.iter().map(|(id, _)| id.clone()), now)
+        };
         if fds.is_none() {
             return Ok((version, None));
         }
@@ -403,7 +412,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
                 settings: super::sessions::SessionSettings::default(),
                 pane_door,
                 sides: BTreeMap::new(),
-                windows: super::window_groups::Windows::default(),
+                windows,
             }),
             safety,
             Mutex::new(None),

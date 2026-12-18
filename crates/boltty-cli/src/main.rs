@@ -81,7 +81,7 @@ fn main() -> ExitCode {
     // A session command may come after `--socket PATH`, as tmux takes `-S PATH` first.
     if first == "--socket"
         && let Some(command) =
-            args.get(2).filter(|command| sessions::handles(command) || matches!(command.as_str(), "attach" | "run" | "windows"))
+            args.get(2).filter(|command| sessions::handles(command) || matches!(command.as_str(), "attach" | "run" | "windows" | "server" | "update-server"))
     {
         let rest: Vec<String> = args[..2].iter().chain(&args[3..]).cloned().collect();
         if command == "attach" {
@@ -92,6 +92,14 @@ fn main() -> ExitCode {
         }
         if command == "windows" {
             return boltty_cli::windows::run(&rest);
+        }
+        // `server` and `update-server` read their own arguments first and `--socket PATH` after them.
+        if command == "server" || command == "update-server" {
+            let moved: Vec<String> = args[3..].iter().chain(&args[..2]).cloned().collect();
+            if command == "server" {
+                return server_command::run(&moved);
+            }
+            return update_command::run(&moved);
         }
         return sessions::run(command, &rest);
     }

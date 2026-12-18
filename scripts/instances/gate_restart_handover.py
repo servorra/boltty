@@ -19,8 +19,9 @@ Fixed contract strings (from mockups/instances-windows.html and designs/2.5-deci
   Reset confirmation dialog (Settings > Servers, when panes > 0):
     title "Reset the server NAME?", body holds "This ends N shells and agents.", buttons "Keep it" (focused) and
     "Reset NAME".
-  State format version: 6 (v3 hello state_format == 6; saved samples v1.state through v6.state). Format 6 carries
-  session logs and runner sessions (H10); the number is fixed here, never read from the build under test.
+  State format version: 7 (v3 hello state_format == 7; saved samples v1.state through v7.state). Format 6 carries
+  session logs and runner sessions (H10), 7 window groups; the number is fixed here, never read from the build under
+  test.
 
 Checks, expected results fixed before the build:
   H1  restart-keeps-shells     boltty-cli server restart (on main) and boltty-cli --instance agents server restart
@@ -40,10 +41,10 @@ Checks, expected results fixed before the build:
                                shell pid and terminal modes; boltty-server@main refuses with
                                "main runs as boltty-server.service".
   H5  handover-keeps-state     Across boltty-cli --instance agents server restart, instance name, Light profile,
-                               state_format 6, log setting, driven_from list and window ownership all survive intact.
-  H6  state-format-v6          v3 hello reports state_format 6; crates/boltty-core/tests/handover/ holds v1.state
-                               through v6.state and --check-state accepts each with "ok N"; version 999 fails with
-                               "state version 999 is newer than this build reads (6)"; truncated v6.state fails with
+                               state_format 7, log setting, driven_from list and window ownership all survive intact.
+  H6  state-format-v7          v3 hello reports state_format 7; crates/boltty-core/tests/handover/ holds v1.state
+                               through v7.state and --check-state accepts each with "ok N"; version 999 fails with
+                               "state version 999 is newer than this build reads (7)"; truncated v7.state fails with
                                "state unreadable: ...".
   H7  keep-shells-off-restart  With keep_shells_on_upgrade = false on main and on agents, server restart exits 1 with
                                the exact --end-shells hint and leaves shells alive; server restart --end-shells ends
@@ -62,6 +63,19 @@ Checks, expected results fixed before the build:
                                session (boltty-cli run job --new makes one)"); after `server restart` exits 0 with the
                                pid unchanged, the same for "h10-three". Then within 5 s there is exactly one folder
                                *-job under logs/agents, and its commands.log holds h10-one, h10-two and h10-three.
+  H11 window-groups-handover   Server side only, no window process (a window's return after a handover, and the
+                               whole windows_list before and after, are the windows gate's WL5). On main, three owner
+                               connections each send a v3 hello with "client" win-a, win-b, win-c and "window": "new"
+                               and get "window" w1, w2 and w3; one named shell is moved into each group with tab_move;
+                               w3 is closed with window_close. After update-server (same server pid):
+                               - a new connection's hello with "client": "win-d", "window": "new" gets "window" "w4";
+                               - w3's shell runs with the same pid; window_reopen {window: "w3"} replies window "w3",
+                                 and a hello with "client": "win-e", "window": "w3" gets "window" "w3"; session_list
+                                 {windows: true} still has w3's shell in "w3", and the shell's pid is the same.
+                               With --v6-server (a dev.11 boltty-server, state format 6): its server holds two named
+                               shells; after update-server to this build (copied over the same path) windows_list
+                               has no windows, session_list {windows: true} gives both shells "window" null (loose),
+                               and both shell pids are the same. Without --v6-server that part is MANUAL.
 
 Planted faults (BOLTTY_CONTROL_FAULT / BOLTTY_GATE_FAULT), each with the check that must FAIL:
   restart-ends-shells           H1
@@ -74,6 +88,8 @@ Planted faults (BOLTTY_CONTROL_FAULT / BOLTTY_GATE_FAULT), each with the check t
   update-server-ignores-instance H8
   servers-restart-asks-or-ends  H9
   handover-drops-runners        H10
+  handover-drops-windows        H11 (and the windows gate's WL5)
+  v6-panes-not-loose            H11 (reading a v6 state puts its panes into a window group)
 
 Prints "PASS Hn name", "FAIL Hn name: why" or "MANUAL Hn name: why" per check, then "gate-restart-handover: PASS"
 (exit 0) or "gate-restart-handover: FAIL ..." (exit 1). A MANUAL line fails unless --manual-ok.
@@ -86,6 +102,7 @@ import base64
 import os
 import re
 import secrets
+import shutil
 import signal
 import struct
 import subprocess
@@ -671,6 +688,92 @@ def check_h10(suite: InstanceSuite, expect: Expect) -> None:
         expect.equal("logged runs", [word in text for word in words], [True, True, True])
 
 
+def _hello_window(env: Any, client: str, window: str) -> tuple[Conn, Any]:
+    """A new owner connection that names itself `client` and asks for window group `window`; (conn, reply)."""
+    conn = env.owner_conn("main")
+    reply = raw_call(conn, 3, "hello", client=client, window=window)
+    return conn, reply
+
+
+def _windows_of(conn: Conn) -> dict[str, Any]:
+    """{tab name: its window id or None} from session_list {windows: true}."""
+    sessions = conn.call(3, "session_list", windows=True).get("sessions", [])
+    return {s.get("name"): s.get("window") for s in sessions}
+
+
+def check_h11(suite: InstanceSuite, expect: Expect) -> None:
+    with suite.env(own_bin=True) as env:
+        _, owner, srv_pid = env.start_server("main")
+        shells: dict[str, str] = {}
+        holders: list[Conn] = []
+        for letter, want in (("a", "w1"), ("b", "w2"), ("c", "w3")):
+            conn, reply = _hello_window(env, f"win-{letter}", "new")
+            holders.append(conn)
+            expect.equal(f"win-{letter} hello window", (reply.get("result") or {}).get("window"), want)
+            tab = env.open_shell(owner, name=f"h11-{letter}")
+            moved = raw_call(owner, 3, "tab_move", tab_id=tab, window=want)
+            expect.equal(f"tab_move h11-{letter}", (moved.get("result") or {}).get("window"), want)
+            shells[letter] = shell_pid(owner, env.home, tab)
+        closed = raw_call(owner, 3, "window_close", window="w3")
+        expect.equal("window_close w3", (closed.get("result") or {}).get("state"), "closed")
+
+        stage_fresh_binary(env.server_bin)
+        update = env.cli("update-server")
+        expect.equal("update-server exit", update.returncode, 0)
+        owner2 = reconnect(env.sock("main"), "", seconds=10.0)
+        env.conns.append(owner2)
+        expect.equal("server pid after update-server", int(owner2.call(3, "hello")["server_pid"]), srv_pid)
+
+        conn_d, reply_d = _hello_window(env, "win-d", "new")
+        env.conns.append(conn_d)
+        expect.equal("the next window group's id", (reply_d.get("result") or {}).get("window"), "w4")
+
+        expect.that(alive(int(shells["c"])), f"w3's shell {shells['c']} ended in the handover")
+        reopened = raw_call(owner2, 3, "window_reopen", window="w3")
+        expect.equal("window_reopen w3", (reopened.get("result") or {}).get("window"), "w3")
+        conn_e, reply_e = _hello_window(env, "win-e", "w3")
+        env.conns.append(conn_e)
+        expect.equal("win-e takes w3", (reply_e.get("result") or {}).get("window"), "w3")
+        expect.equal("h11-c's window", _windows_of(owner2).get("h11-c"), "w3")
+        expect.equal("h11-c's shell pid", shell_pid(owner2, env.home, _tab_named(owner2, "h11-c")), shells["c"])
+
+    v6 = getattr(suite, "v6_server", None)
+    if v6 is None:
+        raise Manual("the v6 read-in needs --v6-server (a boltty-server that writes state format 6)")
+    with suite.env(own_bin=True) as env:
+        new_build = env.server_bin.with_name(".h11-new")
+        shutil.copy2(env.server_bin, new_build)
+        shutil.copy2(v6, env.server_bin)
+        _, owner, srv_pid = env.start_server("main")
+        expect.equal("the v6 server's state_format", owner.call(3, "hello").get("state_format"), 6)
+        pids = {}
+        for name in ("h11-v6-a", "h11-v6-b"):
+            tab = env.open_shell(owner, name=name)
+            pids[name] = shell_pid(owner, env.home, tab)
+        os.replace(new_build, env.server_bin)
+        update = env.cli("update-server")
+        expect.equal("update-server from v6 exit", update.returncode, 0)
+        owner2 = reconnect(env.sock("main"), "", seconds=10.0)
+        env.conns.append(owner2)
+        hello = owner2.call(3, "hello")
+        expect.equal("pid and state_format after the v6 read-in", (int(hello["server_pid"]), hello.get("state_format")),
+                     (srv_pid, STATE_FORMAT))
+        expect.equal("windows after the v6 read-in", owner2.call(3, "windows_list").get("windows"), [])
+        windows = _windows_of(owner2)
+        expect.equal("v6 shells' windows", [windows.get(name, "missing") for name in pids], [None, None])
+        expect.equal(
+            "v6 shells' pids",
+            [shell_pid(owner2, env.home, _tab_named(owner2, name)) for name in pids],
+            list(pids.values()),
+        )
+
+
+def _tab_named(conn: Conn, name: str) -> str:
+    """The tab id of the session called `name`."""
+    tabs = [str(s["tab_id"]) for s in conn.call(3, "session_list").get("sessions", []) if s.get("name") == name]
+    return str(need(tabs and tabs[0], f"no session named {name}"))
+
+
 # ---------------------------------------------------------------- runner
 
 
@@ -680,11 +783,12 @@ CHECKS: dict[str, tuple[str, Callable[[InstanceSuite, Expect], None]]] = {
     "H3": ("server-reset-and-confirm", check_h3),
     "H4": ("systemd-reload-handover", check_h4),
     "H5": ("handover-keeps-state", check_h5),
-    "H6": ("state-format-v6", check_h6),
+    "H6": ("state-format-v7", check_h6),
     "H7": ("keep-shells-off-restart", check_h7),
     "H8": ("update-server-instance", check_h8),
     "H9": ("servers-ui-restart", check_h9),
     "H10": ("runner-survives-handover", check_h10),
+    "H11": ("window-groups-handover", check_h11),
 }
 
 FAULTS: dict[str, list[str]] = {
@@ -698,6 +802,8 @@ FAULTS: dict[str, list[str]] = {
     "update-server-ignores-instance": ["H8"],
     "servers-restart-asks-or-ends": ["H9"],
     "handover-drops-runners": ["H10"],
+    "handover-drops-windows": ["H11"],
+    "v6-panes-not-loose": ["H11"],
 }
 
 
@@ -707,6 +813,7 @@ def main() -> int:
     parser.add_argument("--server", help="session server binary (defaults to sibling boltty-server)")
     parser.add_argument("--cli", help="CLI binary (defaults to sibling boltty-cli)")
     parser.add_argument("--samples", help="folder of saved handover state samples (H6)")
+    parser.add_argument("--v6-server", help="a boltty-server that writes state format 6, e.g. dev.11's (H11)")
     parser.add_argument("--fault", choices=sorted(FAULTS))
     parser.add_argument("--only", help="comma-separated check numbers, e.g. H1,H6")
     parser.add_argument("--systemd", action="store_true", help="run H4 under a transient user systemd unit")
@@ -730,6 +837,7 @@ def main() -> int:
     suite = InstanceSuite(GATE, "BOLTTY_HANDOVER_WORK", "restart-handover", app, server, cli, args.fault, args.keep)
     suite.systemd = args.systemd
     suite.samples = Path(args.samples).resolve() if args.samples else REPO / "crates/boltty-core/tests/handover"
+    suite.v6_server = Path(args.v6_server).resolve() if args.v6_server else None
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     for number in wanted:
         name, check = CHECKS[number]

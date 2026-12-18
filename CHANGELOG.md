@@ -31,6 +31,10 @@
   `windows_merge`, `window_reopen`, `window_end`, and `session_list` with `windows`). `boltty-cli windows` lists them
   and moves, merges and ends them, and `boltty-cli new --window ID` opens a session in a window. A window or script
   that names no window sees every tab, as before.
+- Window groups survive an update and a restart: `update-server` and `server restart` carry them (state format 7),
+  with each window's 10 seconds to reconnect, and a restart after a reboot or a crash brings back the open and the
+  closed windows with their tabs (beside the groups in the state file, so an older server still reads it). Programs to
+  start again in a closed window wait until it is reopened.
 - Logs: a server can keep, per session, a `commands.log` with one record per command (who ran it, the command, its
   output and exit status) and `raw/` with everything each pane printed, masked before anything is written, folders
   0700 and files 0600. `log` turns it on for `main` and is on for Light instances; `log_folder`, `log_file_mib` and
@@ -57,6 +61,16 @@
   as `update-server` does, and it prints how many shells kept running. When the handover is refused (a coding agent
   mid-turn in Blocks view, or `keep_shells_on_upgrade` off) it changes nothing and names `server reset` or
   `--end-shells`; it never ends the shells on its own. The handover state now names the server's instance (format 5).
+
+### Fixed
+
+- A tab moved to another window, or merged into it, goes after that window's last tab, so the window shows it last.
+- A window counts as focused when it puts its focus in one of its tabs, not when it reads them: a new tab made outside
+  every window joins the window used last, not the one that last asked for its tabs.
+- A window's title names a tab's project even when its shell has not reported its folder, and a tab outside a
+  repository gives its own name, or its folder's, instead of its pane id.
+- A window whose group was removed (its last tab moved to another window, merged, ended) gets an empty view marked
+  `window_gone` instead of every tab, so it closes, and a hello naming the removed group is told it is gone.
 
 ### Security
 

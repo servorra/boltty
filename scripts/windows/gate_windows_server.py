@@ -29,6 +29,10 @@ Core server model, compatibility, restore and grace:
   W13  grace-reclaim       Client 1 drops socket without closing; at 2 s Client 2 naming w1 gets conflict
                            "window w1 is open in another window"; at 5 s Client 1 reclaims w1; after 11 s drop
                            w1 transitions to closed (shell alive) and Client 2 can open it.
+  W17  titles-server       windows_list titles of one-tab windows made with no window process (contract 1.4):
+                           a tab named other-name in repository repo-x gives "repo-x", a second window there
+                           "repo-x 2", a tab named named-tab outside any repository "named-tab", an unnamed tab in
+                           folder plain-folder "plain-folder"; never a tab id.
 
 Bad input and access control:
   WB1  unknown-fields      Unknown field "extra" on windows_list, tab_move, windows_merge, window_reopen,
@@ -47,6 +51,10 @@ Bad input and access control:
                            valid tabs without crashing; truncated state.json starts fresh with restore notice.
   WB7  cli-bad-args        boltty-cli windows move (missing args), windows bogus, windows end (missing id):
                            exit 2 with "boltty-cli: " stderr line and zero state change.
+  WB8  gone-window         B's group is removed (its one tab moved to A) while B's client stays connected:
+                           B's workspace_get is the empty view {groups: [], window_gone: true}, never every tab;
+                           its workspace_set of the whole workspace and a new hello naming B both get not_found
+                           "window <B> is gone", and A keeps its tabs.
 
 Limits:
   WL1  many-open           16 open windows x 4 tabs (64 tabs): 0 connection errors, windows_list returns 16
@@ -89,7 +97,8 @@ Planted faults (BOLTTY_CONTROL_FAULT, control-faults build):
   closed-list-truncated WL2           move-orphans-on-close WL3       new-window-stuck-open WL4
   handover-drops-windows WL5          last-tab-keeps-empty-window WL6 revision-stays-global WR1
   per-window-revision-unchecked WR2   move-non-atomic WR3             merge-deadlocks-or-loses WR4
-  reopen-race-double-claim WR5        end-races-with-reopen WR6
+  reopen-race-double-claim WR5        end-races-with-reopen WR6       window-title-tab-id W17
+  gone-window-sees-all WB8
 
 Prints "<gate>: PASS" (exit 0) or "<gate>: FAIL ..." (exit 1) last.
 """
@@ -97,6 +106,7 @@ Prints "<gate>: PASS" (exit 0) or "<gate>: FAIL ..." (exit 1) last.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -130,6 +140,7 @@ ORDER = (
     "W11",
     "W12",
     "W13",
+    "W17",
     "WB1",
     "WB2",
     "WB3",
@@ -137,6 +148,7 @@ ORDER = (
     "WB5",
     "WB6",
     "WB7",
+    "WB8",
     "WL1",
     "WL2",
     "WL3",
@@ -158,6 +170,7 @@ NAMES = {
     "W11": "restore-reboot",
     "W12": "state-forward",
     "W13": "grace-reclaim",
+    "W17": "titles-server",
     "WB1": "unknown-fields",
     "WB2": "bad-window-ids",
     "WB3": "illegal-targets",
@@ -165,6 +178,7 @@ NAMES = {
     "WB5": "bad-workspace-set",
     "WB6": "corrupt-state",
     "WB7": "cli-bad-args",
+    "WB8": "gone-window",
     "WL1": "many-open",
     "WL2": "many-closed",
     "WL3": "close-mid-move",
@@ -187,6 +201,7 @@ FAULTS: dict[str, tuple[str, ...]] = {
     "windows-inside-groups": ("W12",),
     "window-steals-group": ("W13",),
     "grace-never-closes": ("W13",),
+    "window-title-tab-id": ("W17",),
     "window-ops-unchecked": ("WB1", "WB3"),
     "window-id-unchecked": ("WB2",),
     "non-owner-window-op": ("WB4",),
@@ -194,6 +209,7 @@ FAULTS: dict[str, tuple[str, ...]] = {
     "workspace-set-crosses-window": ("WB5",),
     "corrupt-windows-panics": ("WB6",),
     "cli-windows-no-usage-check": ("WB7",),
+    "gone-window-sees-all": ("WB8",),
     "windows-limit-low": ("WL1",),
     "closed-list-truncated": ("WL2",),
     "move-orphans-on-close": ("WL3",),
@@ -414,9 +430,32 @@ def check_w11(suite: Suite) -> None:
         until(lambda: "C10" in srv.screen(c1), "c1 prints C10", 10)
         close_window_group(cc, wc)
 
+        # The server saves a second after the layout stops changing, and the file exists from before any tab: wait
+        # for a save that holds the three windows (contract section 3: "windows" beside "groups"), A and B open and C
+        # closed, each with its tabs, before the reboot.
         state_file = srv.restore_folder() / "state.json"
-        until(lambda: state_file.exists(), "state.json written", 10)
-        time.sleep(1.0)
+        want = {wa: "open", wb: "open", wc: "closed"}
+
+        def saved_windows() -> bool:
+            try:
+                saved = json.loads(state_file.read_text(encoding="utf-8")).get("windows") or []
+            except (OSError, ValueError):
+                return False
+            states = {w.get("id"): w.get("state") for w in saved if w.get("tabs")}
+            return all(states.get(wid) == state for wid, state in want.items())
+
+        until(saved_windows, "state.json holds windows A and B open and C closed", 15)
+        # A pane's output is saved on its own beat (restore_save_seconds, 5 here), not with the layout: wait for c1's
+        # file to hold C10 too, or the reboot loses it as a real one within those seconds would.
+        c1_saved = srv.restore_folder() / f"{c1}.scrollback"
+
+        def c1_output_saved() -> bool:
+            try:
+                return "C10" in c1_saved.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return False
+
+        until(c1_output_saved, f"{c1_saved.name} holds C10", 15)
         srv.kill_for_reboot()
 
         srv.start_server()
@@ -463,9 +502,18 @@ def check_w12(suite: Suite) -> None:
         srv.open_tab(cb, name="b1")
         close_window_group(cb, wb)
 
+        # The file exists from before any tab, and a reboot keeps only what was saved: wait for a save that holds
+        # the three tabs (the checks below then judge its windows field).
         state_file = srv.restore_folder() / "state.json"
-        until(lambda: state_file.exists(), "2.5 state.json written", 10)
-        raw = json.loads(state_file.read_text(encoding="utf-8"))
+
+        def saved_all() -> dict[str, Any] | None:
+            try:
+                state = json.loads(state_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+            return state if len(state.get("groups") or []) == 3 else None
+
+        raw = until(saved_all, "2.5 state.json holds a1, a2 and b1", 15)
         for grp in raw.get("groups", []):
             extra = set(grp.keys()) - {"layout", "focus", "name"}
             need(not extra, f"state.json wrote unknown field(s) {extra} inside WorkspaceGroup: {grp}")
@@ -765,8 +813,16 @@ def check_wb6(suite: Suite) -> None:
         srv.open_tab(ca, name="a1")
         srv.open_tab(ca, name="a2")
         state_file = srv.restore_folder() / "state.json"
-        until(lambda: state_file.exists(), "state.json written", 10)
-        original = json.loads(state_file.read_text(encoding="utf-8"))
+        # The first save can come before a1 and a2 opened: wait for one that holds both.
+
+        def saved_both() -> dict[str, Any] | None:
+            try:
+                state = json.loads(state_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+            return state if len(state.get("groups") or []) == 2 else None
+
+        original = until(saved_both, "state.json holds a1 and a2", 15)
         srv.kill_for_reboot()
 
         # Case (a): unknown pane id + duplicate pane in windows metadata -> tabs still restored, no crash.
@@ -788,6 +844,53 @@ def check_wb6(suite: Suite) -> None:
         srv.start_server()
         assert srv.owner is not None
         need(len(srv.owner.call(3, "workspace_get")["groups"]) == 0, "truncated state.json should restore 0 tabs")
+    finally:
+        srv.close()
+
+
+def check_wb8(suite: Suite) -> None:
+    """A window whose group was removed while it stayed connected sees nothing and can change nothing: it can never
+    fall through to the whole workspace an unwindowed caller gets."""
+    srv = spawn_server(suite, "WB8")
+    try:
+        srv.require_window_groups()
+        assert srv.owner is not None
+        ca, wa = srv.open_window("wb8-a", "new")
+        cb, wb = srv.open_window("wb8-b", "new")
+        a1 = srv.open_tab(ca, name="a1")
+        b1 = srv.open_tab(cb, name="b1")
+        srv.owner.call(3, "tab_move", tab_id=b1, window=wa)
+        need(wait(lambda: wb not in windows_by_id(srv), 5), f"emptied B still listed: {windows_by_id(srv)}")
+        gone_message = f"window {wb} is gone"
+
+        # (a) B's own view is empty and says so.
+        view = cb.call(3, "workspace_get")
+        need(
+            view.get("groups") == [] and view.get("window_gone") is True,
+            f"B's workspace_get after its group went: want groups [] and window_gone true, got {view}",
+        )
+
+        # (b) B sets the whole workspace as an unwindowed caller would: refused, and nothing changes.
+        whole = srv.owner.call(3, "workspace_get")
+        reply = cb.exchange(
+            3, "workspace_set", revision=view.get("revision", 0), groups=whole["groups"], active=0
+        )
+        err = error_of(reply)
+        need(
+            err is not None and err[0] == "not_found" and gone_message in err[1],
+            f"B's workspace_set: want not_found {gone_message!r}, got {reply}",
+        )
+        by_id = windows_by_id(srv)
+        need(by_id.get(wa, {}).get("tabs") == [a1, b1], f"A's tabs changed after B's refused set: {by_id}")
+
+        # (c) A new hello naming B is told it is gone.
+        other = srv.connect(owner=True)
+        reply = other.exchange(3, "hello", client="wb8-late", window=wb)
+        err = error_of(reply)
+        need(
+            err is not None and err[0] == "not_found" and gone_message in err[1],
+            f"hello naming gone {wb}: want not_found {gone_message!r}, got {reply}",
+        )
     finally:
         srv.close()
 
@@ -1353,6 +1456,56 @@ def check_wr6(suite: Suite) -> None:
         srv.close()
 
 
+def make_repository(folder: Path) -> None:
+    """A git repository with one commit, made with a git that reads no one's config."""
+    folder.mkdir(parents=True, exist_ok=True)
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(folder.parent),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_AUTHOR_NAME": "Gate",
+        "GIT_AUTHOR_EMAIL": "gate@example.invalid",
+        "GIT_COMMITTER_NAME": "Gate",
+        "GIT_COMMITTER_EMAIL": "gate@example.invalid",
+    }
+    for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "start")):
+        subprocess.run(["git", "-C", str(folder), *args], env=env, check=True, capture_output=True)
+
+
+def check_w17(suite: Suite) -> None:
+    """The server's window titles (contract section 1.4) for windows made through the owner API, with no window
+    process: the project's name inside a repository (a second window there numbered), outside any the first tab's
+    name, else its folder's name."""
+    srv = spawn_server(suite, "W17")
+    try:
+        srv.require_window_groups()
+        repo = srv.home / "repo-x"
+        make_repository(repo)
+        named_folder = srv.home / "named-folder"
+        plain_folder = srv.home / "plain-folder"
+        named_folder.mkdir()
+        plain_folder.mkdir()
+        c1, w1 = srv.open_window("w17-repo", "new")
+        srv.open_tab(c1, name="other-name", cwd=repo)
+        c2, w2 = srv.open_window("w17-repo-2", "new")
+        srv.open_tab(c2, cwd=repo)
+        c3, w3 = srv.open_window("w17-named", "new")
+        srv.open_tab(c3, name="named-tab", cwd=named_folder)
+        c4, w4 = srv.open_window("w17-plain", "new")
+        srv.open_tab(c4, cwd=plain_folder)
+        want = {w1: "repo-x", w2: "repo-x 2", w3: "named-tab", w4: "plain-folder"}
+
+        def titles() -> dict[str, Any]:
+            by_id = windows_by_id(srv)
+            return {wid: by_id.get(wid, {}).get("title") for wid in want}
+
+        # A tab's project and folder come from the server's look, about a second after the shell starts.
+        need(wait(lambda: titles() == want, 6), f"window titles: want {want}, got {titles()}")
+    finally:
+        srv.close()
+
+
 CHECKS = {
     "W0": check_w0,
     "W2": check_w2,
@@ -1360,6 +1513,7 @@ CHECKS = {
     "W11": check_w11,
     "W12": check_w12,
     "W13": check_w13,
+    "W17": check_w17,
     "WB1": check_wb1,
     "WB2": check_wb2,
     "WB3": check_wb3,
@@ -1367,6 +1521,7 @@ CHECKS = {
     "WB5": check_wb5,
     "WB6": check_wb6,
     "WB7": check_wb7,
+    "WB8": check_wb8,
     "WL1": check_wl1,
     "WL2": check_wl2,
     "WL3": check_wl3,

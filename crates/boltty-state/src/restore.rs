@@ -31,7 +31,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use boltty_core::{Engine, Workspace, WorkspaceGroup, platform};
+use boltty_core::{Engine, RestoredWindow, Workspace, WorkspaceGroup, platform};
 use serde_json::{Map, Value, json};
 
 use crate::config::{AgentTool, Config, RestoreWhen};
@@ -202,6 +202,49 @@ struct Saved {
     panes: BTreeMap<String, Pane>,
     handles: BTreeMap<String, String>,
     saved_at: i64,
+    /// The window groups, beside the groups (never inside one, so an older server reads the file as before).
+    windows: Vec<SavedWindow>,
+}
+
+/// A window group as the state file keeps it: its id, whether it was open, and its tabs by their first pane.
+struct SavedWindow {
+    id: String,
+    open: bool,
+    tabs: Vec<String>,
+    focused_at: u64,
+    closed_at: Option<u64>,
+}
+
+/// The state file's window groups. An entry that cannot be read is left out, and a tab that names no saved pane or is
+/// given twice is dropped from it: the tabs themselves come back either way, in no window. The planted fault
+/// `corrupt-windows-panics` refuses the whole file instead.
+fn saved_windows(value: &Value, panes: &BTreeMap<String, Pane>) -> Result<Vec<SavedWindow>, String> {
+    let mut windows = Vec::new();
+    let mut seen = BTreeSet::new();
+    for entry in value.as_array().into_iter().flatten() {
+        let (Some(id), Some(state)) = (entry["id"].as_str(), entry["state"].as_str()) else { continue };
+        if !matches!(state, "open" | "closed") {
+            continue;
+        }
+        let mut tabs = Vec::new();
+        for tab in entry["tabs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            if !panes.contains_key(tab) || !seen.insert(tab.to_owned()) {
+                if fault("corrupt-windows-panics") {
+                    return Err("invalid saved windows".into());
+                }
+                continue;
+            }
+            tabs.push(tab.to_owned());
+        }
+        windows.push(SavedWindow {
+            id: id.to_owned(),
+            open: state == "open",
+            tabs,
+            focused_at: entry["focused_at"].as_u64().unwrap_or(0),
+            closed_at: entry["closed_at"].as_u64(),
+        });
+    }
+    Ok(windows)
 }
 
 fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
@@ -265,10 +308,11 @@ fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
         }
     }
     let saved_at = value["saved_at"].as_i64().unwrap_or(0);
-    Ok(Saved { groups, active, panes, handles, saved_at })
+    let windows = saved_windows(&value["windows"], &panes)?;
+    Ok(Saved { groups, active, panes, handles, saved_at, windows })
 }
 
-/// A program or agent to start in a restored pane.
+/// A program or agent to start in a restored pane. One in a window that was closed waits until it is reopened.
 struct Start {
     tab: String,
     text: String,
@@ -289,8 +333,10 @@ struct Kept {
     /// The named clients that had arrived and left at the last look (the engine's counts).
     arrived: u64,
     gone: u64,
-    /// Starts waiting for the first client.
+    /// Starts waiting for the first client, and those of closed windows waiting for theirs to open.
     pending: Vec<Start>,
+    /// A client has connected since the restore: a waiting start goes once its window is open.
+    released: bool,
     /// The restore at start has run (nothing is saved before it, so an empty start never overwrites the saved state).
     ready: bool,
     /// Saves were held at the last look (an update ending the shells, or the server stopping).
@@ -325,6 +371,7 @@ impl Restore {
                 arrived: 0,
                 gone: 0,
                 pending: Vec::new(),
+                released: false,
                 ready: false,
                 held: false,
                 panes: BTreeSet::new(),
@@ -584,6 +631,28 @@ impl Restore {
                     let _ = engine.call("v3.tab_rename", json!({"tab_id": id, "handle": handle}));
                 }
             }
+            // The window groups, each with the panes of its tabs as they are now. The planted fault
+            // `restore-forgets-windows` leaves them out.
+            if !fault("restore-forgets-windows") {
+                let restored = saved
+                    .windows
+                    .iter()
+                    .map(|window| RestoredWindow {
+                        id: window.id.clone(),
+                        open: window.open,
+                        panes: saved
+                            .groups
+                            .iter()
+                            .filter(|g| g.layout.leaves().iter().any(|leaf| window.tabs.contains(leaf)))
+                            .flat_map(|g| g.layout.leaves())
+                            .filter_map(|old| ids.get(&old).cloned())
+                            .collect(),
+                        focused_at: window.focused_at,
+                        closed_at: window.closed_at,
+                    })
+                    .collect();
+                engine.windows_restored(restored);
+            }
             Ok(())
         })();
         if result.is_err() {
@@ -670,6 +739,21 @@ impl Restore {
             }
         }
         let mut value = json!({"version": 2, "saved_at": now_secs(), "active": workspace.active, "groups": workspace.groups, "terminals": terminals});
+        // The window groups go beside the groups. The planted fault `windows-inside-groups` writes each tab's window
+        // into its group, which an older server refuses.
+        let windows = engine.windows_saved();
+        if fault("windows-inside-groups") {
+            for window in windows.as_array().into_iter().flatten() {
+                for tab in window["tabs"].as_array().into_iter().flatten() {
+                    for group in value["groups"].as_array_mut().into_iter().flatten() {
+                        if group["focus"] == *tab || group["layout"].to_string().contains(&tab.to_string()) {
+                            group["window"] = window["id"].clone();
+                        }
+                    }
+                }
+            }
+        }
+        value["windows"] = windows;
         let handles = engine.call("v3.session_handles", json!({})).map(|v| v["handles"].clone()).unwrap_or(Value::Null);
         if handles.as_object().is_some_and(|h| !h.is_empty()) {
             value["handles"] = handles;
@@ -744,7 +828,15 @@ impl Restore {
         kept.arrived = arrived;
         kept.gone = gone;
         if first {
-            for start in std::mem::take(&mut kept.pending) {
+            kept.released = true;
+        }
+        // Once a client came, what waits starts, except in a window that is still closed (D12): that waits for it.
+        if kept.released && !kept.pending.is_empty() {
+            let (now, waiting): (Vec<Start>, Vec<Start>) = std::mem::take(&mut kept.pending)
+                .into_iter()
+                .partition(|start| self.engine.pane_window_open(&start.tab) != Some(false));
+            kept.pending = waiting;
+            for start in now {
                 self.engine.type_at_prompt(&start.tab, start.text, PROMPT_WAIT);
             }
         }

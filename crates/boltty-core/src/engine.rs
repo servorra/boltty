@@ -722,6 +722,7 @@ impl Engine {
         if let Some(id) = tab {
             self.tab(id, true)?;
             *self.0.3.lock().map_err(|_| error("internal", "focus state unavailable"))? = Some((connection, id.to_owned()));
+            self.window_focus_set(connection, id);
         } else {
             self.clear_window_focus(connection);
         }
@@ -1200,8 +1201,11 @@ impl Engine {
             Self::windows_tidy(&mut s);
             // A window that named its group sees its own tabs; every other caller sees them all, as before.
             if let Some(id) = Self::request_window(&s) {
-                Self::window_touched(&mut s, &id);
                 return Ok(self.window_view(&s, &id));
+            }
+            // A window whose group went away sees no tabs, not every tab.
+            if let Some((_, view)) = Self::gone_view(&s) {
+                return Ok(view);
             }
             return Ok(self.plain_workspace_view(&s));
         }
@@ -1227,14 +1231,18 @@ impl Engine {
                     Self::windows_tidy(&mut s);
                     // A window waits on its own group's revision, every other caller on the global one.
                     let window = Self::request_window(&s);
-                    let revision = match &window {
-                        Some(id) => s.windows.group(id).map_or(0, |g| g.revision),
-                        None => s.workspace.revision,
+                    // A window whose group went away waits on, and gets, its empty view.
+                    let gone = if window.is_none() { Self::gone_view(&s) } else { None };
+                    let revision = match (&window, &gone) {
+                        (Some(id), _) => s.windows.group(id).map_or(0, |g| g.revision),
+                        (None, Some((revision, _))) => *revision,
+                        (None, None) => s.workspace.revision,
                     };
                     if revision != after || left.is_zero() {
-                        return Ok(match &window {
-                            Some(id) => self.window_view(&s, id),
-                            None => self.plain_workspace_view(&s),
+                        return Ok(match (&window, gone) {
+                            (Some(id), _) => self.window_view(&s, id),
+                            (None, Some((_, view))) => view,
+                            (None, None) => self.plain_workspace_view(&s),
                         });
                     }
                 }
@@ -1261,6 +1269,10 @@ impl Engine {
                     logs.names_changed();
                 }
                 return Ok(reply);
+            }
+            // A window whose group went away sets nothing: its tabs are not the whole workspace.
+            if let Some((id, _)) = s.windows.gone_for(&sessions::request_client()) {
+                return Err(error("not_found", format!("window {id} is gone")));
             }
             if revision != s.workspace.revision {
                 return Err(error("conflict", "workspace revision changed"));

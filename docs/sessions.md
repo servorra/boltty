@@ -234,7 +234,8 @@ Installing a new Boltty does not touch a running server. Move it to the new buil
 boltty-cli update-server
 ```
 
-Your shells, the programs in them, their screens and their history stay, and open windows reconnect by themselves. The
+Your shells, the programs in them, their screens and their history stay, and open windows reconnect by themselves,
+each to its own tabs; closed windows stay closed, with their shells running. The
 palette's **Update the session server** does the same. The update is refused, and changes nothing, while a coding agent
 runs in Blocks view: update between its turns. `boltty-cli server restart` does the same handover; `boltty-cli server reset` is the other way, and it ends every
 shell.
@@ -248,11 +249,13 @@ server brings back what it can when it starts again:
 | Comes back | Does not |
 | --- | --- |
 | Every tab and split, with its name and Classic mode, in its folder, with a new shell | The processes that ran in them |
+| The windows: each open one waits for a window to show it, each closed one stays in Reopen closed window | |
 | Each pane's last 2,000 lines of output, with known secrets masked | A full-screen program's screen |
 | Programs on your **Programs to start again** list | Any command that is not on the list |
 | Agents that have a **Resume command** | Agents without one: their pane comes back as a shell |
 
-Listed programs and agents start when you first connect, so nothing runs unseen. A secret that Boltty does not
+Listed programs and agents start when you first connect, so nothing runs unseen; those in a window that was closed wait
+until you reopen it. A secret that Boltty does not
 recognise is saved as it was printed. The settings are in Settings > Sessions, and the details in
 [restore after a restart](terminal.md#restore-after-a-restart).
 

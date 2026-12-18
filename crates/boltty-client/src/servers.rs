@@ -225,8 +225,12 @@ pub fn restart_at(socket: &Path, name: &str, end_shells: bool, config: Option<&P
             reset_hint,
         ]);
     }
-    let keep = Config::load(config).ok().and_then(|config| config.for_instance(name)).is_none_or(|c| c.keep_shells_on_upgrade);
-    if !keep && faults.is("restart-ignores-keep-setting") {
+    // The server itself refuses a handover while `keep_shells_on_upgrade` is off (below), so the settings are not read
+    // here: reading them would also move an old config.json at the usual place to config.xml under a server started
+    // with that file. Only the planted fault `restart-ignores-keep-setting` reads them, to end the shells unasked.
+    if faults.is("restart-ignores-keep-setting")
+        && !Config::load(config).ok().and_then(|c| c.for_instance(name)).is_none_or(|c| c.keep_shells_on_upgrade)
+    {
         return reset_now(server);
     }
     match handover(server, socket) {

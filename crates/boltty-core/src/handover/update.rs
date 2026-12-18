@@ -467,6 +467,8 @@ mod tests {
     const SAMPLE_V5: &[u8] = include_bytes!("../../tests/handover/v5.state");
     /// Version 6: as version 5, with no logs' folders and no runner sessions (two empty strings) after the name.
     const SAMPLE_V6: &[u8] = include_bytes!("../../tests/handover/v6.state");
+    /// Version 7: as version 6, with the window groups (none here) after the pane door.
+    const SAMPLE_V7: &[u8] = include_bytes!("../../tests/handover/v7.state");
 
     fn check(bytes: &[u8]) -> StateResult<u32> {
         let mut r = Reader::new(bytes);
@@ -491,6 +493,8 @@ mod tests {
         assert_eq!(&SAMPLE_V5[8..12], &5u32.to_le_bytes());
         assert_eq!(check(SAMPLE_V6), Ok(6));
         assert_eq!(&SAMPLE_V6[8..12], &6u32.to_le_bytes());
+        assert_eq!(check(SAMPLE_V7), Ok(7));
+        assert_eq!(&SAMPLE_V7[8..12], &7u32.to_le_bytes());
     }
 
     #[test]

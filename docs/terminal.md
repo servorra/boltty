@@ -659,6 +659,9 @@ restores nothing, because nothing was lost: every program is still running.
 What comes back, with **Restore layout** on (Settings > Sessions, group **After a restart**):
 
 - Every tab and split, with its name, each pane in its folder with a new shell.
+- The windows' groups of tabs: a window that was open comes back open, waiting 10 seconds for a window to show it (and
+  closed after that), and one that was closed comes back closed. Programs on **Programs to start again** in a closed
+  window start only when it is reopened.
 - Each pane's last output, up to **Saved lines per pane** (2,000 by default, at most 1 MiB a pane), shown dimmed above
   a line such as `── Restored after restart · saved today 14:32 ──` ("yesterday", or the date for older saves). It is
   text in the pane, so every client that shows the pane shows it. Nothing is saved from a full-screen
