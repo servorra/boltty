@@ -9,6 +9,8 @@
 - Settings > Servers keeps a running server's name and its whole state line on its card: the card's buttons sit on a
   line of their own under them, as the mockup draws it, instead of pushing the name out.
 - The side shell's bar names the home folder "~", as the pane's folder chip does, instead of writing it in full.
+- A window reconnects after a server update without waiting for its own drawing: the watch over its connection runs
+  on a thread of its own, so the rare reconnect that took 4 to 12 ms longer than the rest no longer happens.
 
 ## 2.5.0 - 2026-12-18
 

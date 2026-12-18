@@ -19,6 +19,7 @@
 
 use std::{
     path::PathBuf,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -26,7 +27,7 @@ use boltty_api::Client;
 use boltty_client::lifecycle;
 use boltty_state::keys::{Chord, Key, Mods};
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, ParentElement, Styled, Task,
+    AnyElement, App, Context, FontWeight, IntoElement, KeyDownEvent, ParentElement, Styled, Task,
     Window, div, px,
 };
 use serde_json::{Value, json};
@@ -80,6 +81,7 @@ fn open_links(round: Vec<Wanted>, client: &Client) -> Vec<Opened> {
 /// What the window's watch knows before its connection closes, so that a reconnect can run to the end off the
 /// window's thread: waiting for that thread first costs 10 to 30 ms, more with more tabs (the dead connection keeps it
 /// busy).
+#[derive(Clone)]
 struct Plan {
     socket: std::path::PathBuf,
     pid: Option<u32>,
@@ -91,6 +93,85 @@ struct Plan {
     per_pane: bool,
     /// The shown tab's panes and the size each last told the server.
     shown: Vec<(Wanted, Option<SentSize>)>,
+}
+
+/// The watch's plan: a reconnect's [`Plan`], and how the watch behaves now.
+#[derive(Clone)]
+struct WatchPlan {
+    plan: Plan,
+    /// The planted fault `client-no-close-watch`: the watch looks for a close only once a tick.
+    ticks: bool,
+    /// The planted fault `watch-hops-to-window`: after each wait that runs out, the watch waits for the window's
+    /// thread to refresh its plan before it watches again, as it once did.
+    hops: bool,
+    /// The window reconnects by itself now (a remote window, a restart or stop under way, or `window-no-reconnect`).
+    skip: bool,
+}
+
+/// The watch's own thread: waits for the window's connection to close and reconnects to the end
+/// ([`reconnect_off_thread`]) without the window's thread, and hands the result back (`backs`). Until the window has
+/// taken a new connection and published it in its plan, the watch watches that connection itself, so an update soon
+/// after another does not wait for the window's thread either. The planted fault `watch-hops-to-window` waits for the
+/// window instead: after a reconnect until the window has applied it (`applied`), and after each wait that runs out
+/// until its next plan. Ends with the window.
+fn watch_connection(
+    shared: &Mutex<Option<(u64, WatchPlan)>>,
+    backs: &async_channel::Sender<Back>,
+    applied: &async_channel::Receiver<()>,
+) {
+    let read = || shared.lock().ok().and_then(|held| held.clone());
+    // Whether the last reconnect found no server: only then does the next try wait a little first.
+    let mut retrying = false;
+    // The connection a reconnect made, until the window's plan names it (its old one closed).
+    let mut made: Option<Client> = None;
+    while !backs.is_closed() {
+        let Some((generation, mut watch)) = read() else {
+            std::thread::sleep(RETRY_EVERY);
+            continue;
+        };
+        if watch.plan.old.is_closed() {
+            if let Some(made) = &made {
+                watch.plan.old = made.clone();
+            }
+        } else {
+            made = None;
+        }
+        let closed = if watch.ticks {
+            std::thread::sleep(WATCH_EVERY);
+            watch.plan.old.is_closed()
+        } else if watch.plan.old.is_closed() {
+            // Still closed after a try (the server is not back yet): the next try comes a little later. A connection
+            // that closed while the watch was not waiting is reconnected at once.
+            if retrying {
+                std::thread::sleep(RETRY_EVERY);
+            }
+            true
+        } else {
+            watch.plan.old.wait_closed(WATCH_EVERY)
+        };
+        if !closed {
+            if watch.hops {
+                while !backs.is_closed() && read().is_some_and(|(now, _)| now == generation) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            continue;
+        }
+        if watch.skip {
+            std::thread::sleep(RETRY_EVERY);
+            continue;
+        }
+        let hops = watch.hops;
+        let back = reconnect_off_thread(watch.plan);
+        retrying = matches!(back, Back::Nobody);
+        made = match &back {
+            Back::Nobody => made,
+            Back::Other(client, _) | Back::Unfinished(client) | Back::Same { client, .. } => Some(client.clone()),
+        };
+        if backs.send_blocking(back).is_err() || (hops && applied.recv_blocking().is_err()) {
+            return;
+        }
+    }
 }
 
 /// How a reconnect off the window's thread ended.
@@ -178,6 +259,9 @@ const CONNECT_AGAIN: Duration = Duration::from_millis(2);
 /// How long after the shown panes the hidden ones are linked again after a reconnect: no one sees them, and their
 /// connections opened at once would keep the server from answering for the shown ones.
 const HIDDEN_RELINK_AFTER: Duration = Duration::from_millis(100);
+/// How often the window's thread refreshes what a reconnect needs (the shown tab's panes and sizes, the connection),
+/// and links again a pane whose link could not be opened.
+const PLAN_EVERY: Duration = Duration::from_millis(200);
 /// How often a closed connection is tried again while the server is not back.
 const RETRY_EVERY: Duration = Duration::from_millis(100);
 const LOST_TEXT: &str = "The session server stopped, and its shells and agents have ended. Restart session server \
@@ -344,74 +428,47 @@ fn hello_pid(hello: &Value) -> Option<u32> {
 impl MainWindow {
     /// The watch over the window's server (see the module's comment). The planted fault `window-no-reconnect` leaves a
     /// window without its server for good.
+    ///
+    /// A thread of its own waits for the window's connection to close and reconnects at once ([`watch_connection`]):
+    /// no step of it waits for the window's thread, which may be drawing a frame or busy with what the dead connection
+    /// caused. The window's thread keeps the reconnect's plan fresh every [`PLAN_EVERY`] and applies what a reconnect
+    /// brings back.
     pub(super) fn watch_server(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn_in(window, async move |this, cx| {
-            // Whether the last reconnect found no server: only then does the next try wait a little first.
-            let mut retrying = false;
-            loop {
-                // What a reconnect needs, read now: once the connection closes, the reconnect runs to the end off
-                // the window's thread (reconnect_off_thread) and comes back to it once, to hand the panes their links.
-                let Ok((plan, ticks, busy, off)) = this.update(cx, |this, cx| {
-                    let faults = this.kit.record().faults();
-                    let shown = this
-                        .shown_pane_ids()
-                        .into_iter()
-                        .map(|id| {
-                            let size = this.panes.get(&id).and_then(|(pane, _)| pane.read(cx).sent_size());
-                            (this.wanted(id), size)
-                        })
-                        .collect();
-                    let plan = Plan {
-                        socket: this.server.socket.clone(),
-                        pid: this.server.pid,
-                        old: this.client.clone(),
-                        unnamed: faults.is("window-reconnect-unnamed"),
-                        per_pane: faults.is("relink-per-pane"),
-                        shown,
+        let shared: Arc<Mutex<Option<(u64, WatchPlan)>>> = Arc::default();
+        let (backs, arrivals) = async_channel::unbounded::<Back>();
+        let (applied, applied_wait) = async_channel::bounded::<()>(1);
+        {
+            let shared = Arc::clone(&shared);
+            let spawned = std::thread::Builder::new()
+                .name("server-watch".into())
+                .spawn(move || watch_connection(&shared, &backs, &applied_wait));
+            if let Err(error) = spawned {
+                eprintln!("boltty: cannot start the server watch: {error}");
+            }
+        }
+        let refresh = cx.spawn_in(window, {
+            let shared = Arc::clone(&shared);
+            async move |this, cx| {
+                // The gates hold the window's thread this long in each refresh, to show the watch does not wait for it.
+                #[cfg(feature = "control-faults")]
+                let hold = std::env::var("BOLTTY_GATE_HOLD_PLAN_MS")
+                    .ok()
+                    .and_then(|ms| ms.parse::<u64>().ok())
+                    .map(Duration::from_millis);
+                loop {
+                    let Ok((client, open)) = this.update(cx, |this, cx| {
+                        #[cfg(feature = "control-faults")]
+                        if let Some(hold) = hold {
+                            std::thread::sleep(hold);
+                        }
+                        this.publish_watch_plan(&shared, cx);
+                        let open = !this.client.is_closed() && !this.server.busy && this.remote.is_none();
+                        (this.client.clone(), open)
+                    }) else {
+                        return;
                     };
-                    // A remote window follows its link itself (remote_link.rs).
-                    let off = faults.window_no_reconnect() || this.remote.is_some();
-                    (plan, faults.is("client-no-close-watch"), this.server.busy, off)
-                }) else {
-                    return;
-                };
-                // Waits for the connection to close, at most one look's time, and reconnects at once, without coming
-                // back to the window's thread in between. The planted fault `client-no-close-watch` (the client's own,
-                // which the window follows too) looks once a tick, as the window did before it was told of a close at
-                // once.
-                let watched = plan.old.clone();
-                let skip = busy || off;
-                let waited = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let closed = if ticks {
-                            std::thread::sleep(WATCH_EVERY);
-                            watched.is_closed()
-                        } else if watched.is_closed() {
-                            // Still closed after a try (the server is not back yet): the next try comes a little later.
-                            // A connection that closed while the watch was not waiting is reconnected at once.
-                            if retrying {
-                                std::thread::sleep(RETRY_EVERY);
-                            }
-                            true
-                        } else {
-                            watched.wait_closed(WATCH_EVERY)
-                        };
-                        if !closed {
-                            return Err(plan);
-                        }
-                        Ok((!skip).then(|| reconnect_off_thread(plan)))
-                    })
-                    .await;
-                let back = match waited {
-                    Ok(Some(back)) => back,
-                    Ok(None) => continue,
-                    Err(plan) => {
-                        if skip {
-                            continue;
-                        }
-                        let client = plan.old.clone();
-                        if plan.pid.is_none() {
+                    if open {
+                        if this.update(cx, |this, _| this.server.pid.is_none()).unwrap_or(false) {
                             let hello = cx
                                 .background_executor()
                                 .spawn(async move { client.exchange(3, "hello", &json!({})) })
@@ -423,55 +480,100 @@ impl MainWindow {
                         // A pane whose new link could not be opened at the reconnect (the server was still taking
                         // over) is linked again now.
                         let _ = this.update_in(cx, |this, window, cx| this.relink_closed_panes(window, cx));
-                        continue;
                     }
-                };
-                retrying = matches!(back, Back::Nobody);
-                let applied = this.update_in(cx, |this, window, cx| {
-                    if this.server.busy {
-                        return;
-                    }
-                    match back {
-                        Back::Same { client, sized, links } => {
-                            this.windows.own = client.window().or(this.windows.own.take());
-                            this.use_client(client, cx);
-                            let mut linked = Vec::new();
-                            for opened in links {
-                                linked.push(opened.0.clone());
-                                let sized = sized.contains(&opened.0);
-                                this.take_links(opened, sized, window, cx);
-                            }
-                            let rest: Vec<Wanted> = this
-                                .panes
-                                .keys()
-                                .filter(|id| !linked.contains(id))
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .into_iter()
-                                .map(|id| this.wanted(id))
-                                .collect();
-                            this.relink_later(rest, window, cx);
-                            cx.notify();
-                        }
-                        Back::Unfinished(client) => {
-                            this.name_as_before(&client);
-                            this.use_client(client, cx);
-                            this.relink_panes(window, cx);
-                        }
-                        Back::Other(client, hello) => this.adopt_server(client, &hello, window, cx),
-                        Back::Nobody if !this.server.lost => {
-                            this.server.lost = true;
-                            this.notice = Some(LOST_TEXT.to_owned());
-                            cx.notify();
-                        }
-                        Back::Nobody => {}
-                    }
-                });
-                if applied.is_err() {
-                    return;
+                    cx.background_executor().timer(PLAN_EVERY).await;
                 }
             }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let _refresh = refresh;
+            while let Ok(back) = arrivals.recv().await {
+                let applied_now = this.update_in(cx, |this, window, cx| {
+                    if !this.server.busy {
+                        this.apply_reconnect(back, window, cx);
+                    }
+                    // The watch goes on with the connection the window has now, not the closed one it reconnected.
+                    this.publish_watch_plan(&shared, cx);
+                });
+                // Only the planted `watch-hops-to-window` waits for this; otherwise it is dropped unread.
+                if applied_now.is_err() || applied.is_closed() {
+                    return;
+                }
+                let _ = applied.try_send(());
+            }
         })
+    }
+
+    /// Puts what a reconnect needs now ([`WatchPlan`]) where the watch's thread reads it, one generation on.
+    fn publish_watch_plan(&self, shared: &Mutex<Option<(u64, WatchPlan)>>, cx: &App) {
+        let faults = self.kit.record().faults();
+        let shown = self
+            .shown_pane_ids()
+            .into_iter()
+            .map(|id| {
+                let size = self.panes.get(&id).and_then(|(pane, _)| pane.read(cx).sent_size());
+                (self.wanted(id), size)
+            })
+            .collect();
+        let plan = WatchPlan {
+            plan: Plan {
+                socket: self.server.socket.clone(),
+                pid: self.server.pid,
+                old: self.client.clone(),
+                unnamed: faults.is("window-reconnect-unnamed"),
+                per_pane: faults.is("relink-per-pane"),
+                shown,
+            },
+            ticks: faults.is("client-no-close-watch"),
+            hops: faults.is("watch-hops-to-window"),
+            // A remote window follows its link itself (remote_link.rs); a restart or stop asked in this window
+            // reconnects by itself too.
+            skip: self.server.busy || faults.window_no_reconnect() || self.remote.is_some(),
+        };
+        if let Ok(mut held) = shared.lock() {
+            let generation = held.as_ref().map_or(0, |(generation, _)| generation + 1);
+            *held = Some((generation, plan));
+        }
+    }
+
+    /// The window's part of a reconnect: the panes take the links opened for them, or the window moves to another
+    /// server, or says its server is gone.
+    fn apply_reconnect(&mut self, back: Back, window: &mut Window, cx: &mut Context<Self>) {
+        match back {
+            Back::Same { client, sized, links } => {
+                self.windows.own = client.window().or(self.windows.own.take());
+                self.use_client(client, cx);
+                let mut linked = Vec::new();
+                for opened in links {
+                    linked.push(opened.0.clone());
+                    let sized = sized.contains(&opened.0);
+                    self.take_links(opened, sized, window, cx);
+                }
+                let rest: Vec<Wanted> = self
+                    .panes
+                    .keys()
+                    .filter(|id| !linked.contains(id))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|id| self.wanted(id))
+                    .collect();
+                self.relink_later(rest, window, cx);
+                cx.notify();
+            }
+            Back::Unfinished(client) => {
+                self.name_as_before(&client);
+                self.use_client(client, cx);
+                self.relink_panes(window, cx);
+            }
+            Back::Other(client, hello) => self.adopt_server(client, &hello, window, cx),
+            Back::Nobody if !self.server.lost => {
+                self.server.lost = true;
+                self.notice = Some(LOST_TEXT.to_owned());
+                cx.notify();
+            }
+            Back::Nobody => {}
+        }
     }
 
     /// Talks to the server through `client` from now on: the window's requests, and the clipboard bridge's.
