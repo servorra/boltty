@@ -258,6 +258,10 @@ impl Engine {
     /// in Blocks view (its protocol connection cannot be carried) unless the planted fault `handover-ignore-acp`
     /// skips the check. On an error every terminal is already given back.
     pub fn handover_save(&self) -> std::result::Result<Handover, CoreError> {
+        // The logs write everything queued first, and their writer looks sessions up, so this comes before the lock.
+        let logs = self.logs_handover_state();
+        // The planted fault `handover-drops-runners` hands no runner sessions over.
+        let runners = if crate::faults::planted("handover-drops-runners") { String::new() } else { self.runners_handover_state() };
         let state = self.0.0.lock().unwrap();
         if !crate::faults::planted("handover-ignore-acp")
             && let Some(tab) = state.tabs.values().find(|tab| tab.agent.lock().unwrap().is_some())
@@ -293,6 +297,12 @@ impl Engine {
         if crate::handover::written_version() >= 5 {
             let name = if crate::faults::planted("handover-drops-profile") { crate::instance::MAIN } else { crate::instance::name() };
             w.str(name);
+        }
+        // From version 6 on, the logs' folders and the runner sessions' panes: the new build goes on writing in the
+        // same folders, and a runner session stays one.
+        if crate::handover::written_version() >= 6 {
+            w.str(&logs);
+            w.str(&runners);
         }
         // The session settings are read again from the config by the new build; the clients' views belong to their
         // connections and are built again when they connect. Of the pane door only `started_from` is kept (after the
@@ -347,6 +357,7 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
                 crate::instance::set_name(&name);
             }
         }
+        let (logs, runners) = if version >= 6 { (r.string()?, r.string()?) } else { (String::new(), String::new()) };
         let next_tab = r.u64()?;
         let next_command = r.u64()?;
         let workspace = restore_serde(r, "workspace")?;
@@ -358,6 +369,10 @@ fn restore_engine(r: &mut Reader<'_>, mut fds: Option<&mut Vec<RawFd>>) -> Resul
             Some(switches.borrow_mut().entry(tab_id.to_owned()).or_insert_with(|| Arc::new(AtomicBool::new(false))).clone())
         };
         let safety = Arc::new(events::Safety::restore(r, &switch)?);
+        // What the logs and the runner sessions need, kept until the server starts them (`start_logs`,
+        // `adopt_handed_runners`).
+        *safety.logs_handed.lock().unwrap() = Some(logs).filter(|state| !state.is_empty());
+        *safety.runners_handed.lock().unwrap() = Some(runners).filter(|state| !state.is_empty());
         let focus = Arc::new(Mutex::new(None));
         let mut adopt = Vec::new();
         let tabs = r.seq(64, |r| {

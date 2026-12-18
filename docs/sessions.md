@@ -115,7 +115,8 @@ the pane did.
   nothing, unless `log_keep_days` is set: then session folders older than that are removed when the server starts.
 - With less than 1 GiB free on the logs' disk, logging pauses and says so (`logging paused` in the server's log); it
   goes on above 2 GiB. The server and its shells are not affected.
-- Renaming a session renames its folder, and the log goes on there.
+- Renaming a session renames its folder, and the log goes on there. An update of the server (`update-server`,
+  `server restart`) goes on writing in the same folders and files.
 
 ### Runner sessions
 
@@ -127,7 +128,9 @@ boltty-cli --instance agents run build --new -- cargo build -j 4
 echo 'make test' | boltty-cli --instance agents run build -
 ```
 
-A runner session has no shell: each run is its pane's program. Watch one with `boltty-cli attach build`. See
+A runner session has no shell: each run is its pane's program. It stays a runner session through `update-server` and
+`server restart`; a run still waiting its turn then is not carried, and its caller loses the server. Watch one with
+`boltty-cli attach build`. See
 [Command line](cli.md#run).
 
 ### Start it with your login

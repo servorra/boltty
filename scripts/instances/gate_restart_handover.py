@@ -19,7 +19,8 @@ Fixed contract strings (from mockups/instances-windows.html and designs/2.5-deci
   Reset confirmation dialog (Settings > Servers, when panes > 0):
     title "Reset the server NAME?", body holds "This ends N shells and agents.", buttons "Keep it" (focused) and
     "Reset NAME".
-  State format version: 5 (v3 hello state_format == 5; saved samples v1.state through v5.state).
+  State format version: 6 (v3 hello state_format == 6; saved samples v1.state through v6.state). Format 6 carries
+  session logs and runner sessions (H10); the number is fixed here, never read from the build under test.
 
 Checks, expected results fixed before the build:
   H1  restart-keeps-shells     boltty-cli server restart (on main) and boltty-cli --instance agents server restart
@@ -39,10 +40,10 @@ Checks, expected results fixed before the build:
                                shell pid and terminal modes; boltty-server@main refuses with
                                "main runs as boltty-server.service".
   H5  handover-keeps-state     Across boltty-cli --instance agents server restart, instance name, Light profile,
-                               state_format 5, log setting, driven_from list and window ownership all survive intact.
-  H6  state-format-v5          v3 hello reports state_format 5; crates/boltty-core/tests/handover/ holds v1.state
-                               through v5.state and --check-state accepts each with "ok N"; version 999 fails with
-                               "state version 999 is newer than this build reads (5)"; truncated v5.state fails with
+                               state_format 6, log setting, driven_from list and window ownership all survive intact.
+  H6  state-format-v6          v3 hello reports state_format 6; crates/boltty-core/tests/handover/ holds v1.state
+                               through v6.state and --check-state accepts each with "ok N"; version 999 fails with
+                               "state version 999 is newer than this build reads (6)"; truncated v6.state fails with
                                "state unreadable: ...".
   H7  keep-shells-off-restart  With keep_shells_on_upgrade = false on main and on agents, server restart exits 1 with
                                the exact --end-shells hint and leaves shells alive; server restart --end-shells ends
@@ -53,6 +54,14 @@ Checks, expected results fixed before the build:
   H9  servers-ui-restart       Clicking Restart on agents in Settings > Servers asks no confirmation dialog, shows
                                "Session server restarted (version V). 2 shells kept running." on the card, and keeps
                                agents' server pid and both shell pids unchanged.
+  H10 runner-survives-handover On agents (Light, so it logs), `boltty-cli --instance agents run job --new -- sh -c
+                               'printf h10-one'` exits 0 printing exactly "h10-one"; after `update-server` (a fresh
+                               copy of the server program staged first) exits 0 with the server pid unchanged, `run
+                               job -- sh -c 'printf h10-two'` exits 0 printing exactly "h10-two" (a build that lost
+                               the session's runner mark exits 2 with "job is a shell session; run needs a runner
+                               session (boltty-cli run job --new makes one)"); after `server restart` exits 0 with the
+                               pid unchanged, the same for "h10-three". Then within 5 s there is exactly one folder
+                               *-job under logs/agents, and its commands.log holds h10-one, h10-two and h10-three.
 
 Planted faults (BOLTTY_CONTROL_FAULT / BOLTTY_GATE_FAULT), each with the check that must FAIL:
   restart-ends-shells           H1
@@ -64,6 +73,7 @@ Planted faults (BOLTTY_CONTROL_FAULT / BOLTTY_GATE_FAULT), each with the check t
   restart-ignores-keep-setting  H7
   update-server-ignores-instance H8
   servers-restart-asks-or-ends  H9
+  handover-drops-runners        H10
 
 Prints "PASS Hn name", "FAIL Hn name: why" or "MANUAL Hn name: why" per check, then "gate-restart-handover: PASS"
 (exit 0) or "gate-restart-handover: FAIL ..." (exit 1). A MANUAL line fails unless --manual-ok.
@@ -520,9 +530,9 @@ def check_h6(suite: InstanceSuite, expect: Expect) -> None:
                 expect.that(False, f"{sample.name} stderr: {err}")
 
         expect.equal("versions covered", sorted(versions), list(range(1, STATE_FORMAT + 1)))
-        v5_sample = samples_dir / f"v{STATE_FORMAT}.state"
-        if expect.that(v5_sample.is_file(), f"missing {v5_sample.name} sample"):
-            newest = v5_sample.read_bytes()
+        newest_sample = samples_dir / f"v{STATE_FORMAT}.state"
+        if expect.that(newest_sample.is_file(), f"missing {newest_sample.name} sample"):
+            newest = newest_sample.read_bytes()
             newer = env.work / "newer.state"
             newer.write_bytes(newest[:8] + struct.pack("<I", 999) + newest[12:])
             code, _, err = _check_state(env.server_bin, newer, suite.fault)
@@ -530,7 +540,7 @@ def check_h6(suite: InstanceSuite, expect: Expect) -> None:
             cut = env.work / "cut.state"
             cut.write_bytes(newest[: len(newest) // 2])
             code, _, err = _check_state(env.server_bin, cut, suite.fault)
-            expect.that(code == 1 and err.startswith("state unreadable: "), f"truncated v5.state: exit {code}, stderr {err!r}")
+            expect.that(code == 1 and err.startswith("state unreadable: "), f"truncated v{STATE_FORMAT}.state: exit {code}, stderr {err!r}")
 
 
 def check_h7(suite: InstanceSuite, expect: Expect) -> None:
@@ -620,6 +630,47 @@ def check_h9(suite: InstanceSuite, expect: Expect) -> None:
         expect.equal("agents shells alive after UI Restart", [alive(p) and parent_of(p) == ag_pid for p in ag_pids], [True, True])
 
 
+def check_h10(suite: InstanceSuite, expect: Expect) -> None:
+    with suite.env(instances=[{"name": "agents", "profile": "light"}], own_bin=True) as env:
+        _, _, ag_pid = env.start_server("agents")
+
+        def run_job(word: str, *new: str) -> None:
+            done = env.cli("run", "job", *new, "--", "sh", "-c", f"printf h10-{word}", instance="agents")
+            expect.equal(f"run {word}", (done.returncode, done.stdout, done.stderr.strip()), (0, f"h10-{word}", ""))
+
+        def server_pid() -> int:
+            conn = reconnect(env.sock("agents"), "", seconds=10.0)
+            env.conns.append(conn)
+            return int(conn.call(3, "hello")["server_pid"])
+
+        run_job("one", "--new")
+        new_ino = stage_fresh_binary(env.server_bin)
+        update = env.cli("update-server", instance="agents")
+        expect.equal("update-server exit", update.returncode, 0)
+        expect.equal("the new program runs", wait(lambda: exe_inode(ag_pid) == new_ino, 8.0), True)
+        expect.equal("server pid after update-server", server_pid(), ag_pid)
+        run_job("two")
+        restart = env.cli("server", "restart", instance="agents")
+        expect.equal("server restart exit", restart.returncode, 0)
+        expect.equal("server pid after restart", server_pid(), ag_pid)
+        run_job("three")
+
+        def logged() -> tuple[list[str], str]:
+            folders = sorted(env.logs_folder("agents").glob("*-job"))
+            text = "".join(
+                (folder / "commands.log").read_text(errors="replace")
+                for folder in folders
+                if (folder / "commands.log").is_file()
+            )
+            return [folder.name for folder in folders], text
+
+        words = ("h10-one", "h10-two", "h10-three")
+        wait(lambda: all(word in logged()[1] for word in words), 5.0)
+        folders, text = logged()
+        expect.equal("job log folders", len(folders), 1)
+        expect.equal("logged runs", [word in text for word in words], [True, True, True])
+
+
 # ---------------------------------------------------------------- runner
 
 
@@ -629,10 +680,11 @@ CHECKS: dict[str, tuple[str, Callable[[InstanceSuite, Expect], None]]] = {
     "H3": ("server-reset-and-confirm", check_h3),
     "H4": ("systemd-reload-handover", check_h4),
     "H5": ("handover-keeps-state", check_h5),
-    "H6": ("state-format-v5", check_h6),
+    "H6": ("state-format-v6", check_h6),
     "H7": ("keep-shells-off-restart", check_h7),
     "H8": ("update-server-instance", check_h8),
     "H9": ("servers-ui-restart", check_h9),
+    "H10": ("runner-survives-handover", check_h10),
 }
 
 FAULTS: dict[str, list[str]] = {
@@ -645,6 +697,7 @@ FAULTS: dict[str, list[str]] = {
     "restart-ignores-keep-setting": ["H7"],
     "update-server-ignores-instance": ["H8"],
     "servers-restart-asks-or-ends": ["H9"],
+    "handover-drops-runners": ["H10"],
 }
 
 

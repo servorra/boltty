@@ -24,7 +24,7 @@ The contract read here (fixed 2026-12-05):
              arguments> --take-over FD`): exit 0 and stdout exactly "ok <version>"; a newer version:
              exit 1, stderr "state version V is newer than this build reads (1)"; damage: exit 1, a line starting
              "state unreadable: ". State only in a memfd named boltty-handover; no file; no token in argv or environ.
-  hello      server_pid; capability "handover"; state_format 2 (format 2 carries started_from). Samples: crates/boltty-core/tests/handover/*.state,
+  hello      server_pid; capability "handover"; state_format 6 (format 2 added started_from). Samples: crates/boltty-core/tests/handover/*.state,
              magic BOLTTYHS then the version as a little-endian u32.
   faults     BOLTTY_CONTROL_FAULT, a control-faults build (kept across the exec): handover-skip-mode,
              handover-drop-parser, handover-skip-check,
@@ -72,11 +72,11 @@ started_from through an update (format 2):
       the started-from line kept
   H2  (--release-build) the 2.1.0 release's server updated to this build: same pid, shells kept, x without
       started_from (format 1 carries none)
-  H3  (--release-build) this build's server updated to 2.1.0: "The new server could not take over: state version 2 is
+  H3  (--release-build) this build's server updated to 2.1.0: "The new server could not take over: state version 6 is
       newer than this build reads (1) (exit 1). Nothing changed."; image and shells as before
   H4  --check-state on v1.state and v2.state: ok 1, ok 2
   H5  (--tree) cargo test -p boltty-core handover in the checkout under test passes
-  H6  hello's state_format is 2
+  H6  hello's state_format is 6
 Setting keep_shells_on_upgrade:
   S1  written as true: an update keeps three shells (same pids, server their parent)
   S2  false, window, three shells, one running sleep 60: the palette's "Update the session server" shows "This update
@@ -128,7 +128,9 @@ from pane_gate_kit import Conn, Expect, PaneWindow, need, take_lock, until, wait
 
 GATE = "gate-handover"
 FAKE_ACP = REPO / "scripts/agent-view/fake_acp_agent.py"
-STATE_FORMAT = 2
+# The handover state format this build writes and reads (2 added started_from; 6 carries session logs and runner
+# sessions). Fixed here, never read from the build under test.
+STATE_FORMAT = 6
 NOT_TAKEN = "The new server could not take over: "
 UNCHANGED = "Nothing changed."
 BUSY = "An update is already running."
@@ -1177,7 +1179,8 @@ def h3(suite: Handover, expect: Expect) -> None:
         expect.equal(
             "the refusal",
             (error_of(reply) or ("ok", ""))[1],
-            "The new server could not take over: state version 2 is newer than this build reads (1) (exit 1). Nothing changed.",
+            f"The new server could not take over: state version {STATE_FORMAT} is newer than this build reads (1) (exit 1). "
+            "Nothing changed.",
         )
         expect.equal("the image", h.image(), image)
         expect.equal("the shells", [alive(pid) for pid in shells], [True] * len(shells))

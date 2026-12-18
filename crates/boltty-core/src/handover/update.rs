@@ -465,6 +465,8 @@ mod tests {
     const SAMPLE_V4: &[u8] = include_bytes!("../../tests/handover/v4.state");
     /// Version 5: as version 4, with the instance's name (`main`) after the header.
     const SAMPLE_V5: &[u8] = include_bytes!("../../tests/handover/v5.state");
+    /// Version 6: as version 5, with no logs' folders and no runner sessions (two empty strings) after the name.
+    const SAMPLE_V6: &[u8] = include_bytes!("../../tests/handover/v6.state");
 
     fn check(bytes: &[u8]) -> StateResult<u32> {
         let mut r = Reader::new(bytes);
@@ -487,6 +489,8 @@ mod tests {
         assert_eq!(&SAMPLE_V4[8..12], &4u32.to_le_bytes());
         assert_eq!(check(SAMPLE_V5), Ok(5));
         assert_eq!(&SAMPLE_V5[8..12], &5u32.to_le_bytes());
+        assert_eq!(check(SAMPLE_V6), Ok(6));
+        assert_eq!(&SAMPLE_V6[8..12], &6u32.to_le_bytes());
     }
 
     #[test]
