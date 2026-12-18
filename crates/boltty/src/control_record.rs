@@ -570,6 +570,8 @@ pub enum Faults {
     AllModeShowsMove,
     OldServerMoveEnabled,
     ReopenAllIgnored,
+    /// After an update the window links its panes again one after another on its own thread.
+    RelinkPerPane,
     /// A disabled control's label is drawn at full ink; its fill and edge are dimmed as usual.
     DisabledLabelFullInk,
     /// The client learns of a closed connection only when a request fails; the window looks for it once a tick.
@@ -1576,6 +1578,7 @@ impl Faults {
             "all-mode-shows-move" => Self::AllModeShowsMove,
             "old-server-move-enabled" => Self::OldServerMoveEnabled,
             "reopen-all-ignored" => Self::ReopenAllIgnored,
+            "relink-per-pane" => Self::RelinkPerPane,
             "disabled-label-full-ink" => Self::DisabledLabelFullInk,
             "client-no-close-watch" => Self::ClientNoCloseWatch,
             "input-cleared-on-failed-send" => Self::InputClearedOnFailedSend,

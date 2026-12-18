@@ -1112,10 +1112,16 @@ impl MainWindow {
                         return;
                     }
                 }
-                // Each new lane comes from the window's connection of now, which a reconnect replaces.
+                // Each new lane comes from the window's connection of now, which a reconnect replaces. While that is
+                // closed the lane waits for the reconnect: a lane forked from the closed connection would name itself
+                // as the window before the reconnect has.
                 let Ok(opening) = this.update(cx, |this, _| this.client.clone()) else {
                     return;
                 };
+                if opening.is_closed() {
+                    cx.background_executor().timer(STATUS_INTERVAL / 10).await;
+                    continue;
+                }
                 let lane = cx
                     .background_executor()
                     .spawn(async move {

@@ -113,6 +113,10 @@
   are held and sent once, in order, when the window is back (at most 4 KiB and 1 s; past that they are dropped and
   the pane says how many). The window now reconnects as soon as the connection closes, and links its panes again
   without holding up drawing.
+- After an update the window is back about a millisecond after the server answers, with 1 tab or 20: the whole
+  reconnect (the new connection, its name, the shown tab's sizes and connections) runs off the window's thread, which
+  takes the result once, and the hidden tabs' connections follow a moment later, all opened together. Panes show no
+  "Connection closed" notice for the moment the connection is down.
 - Menus and dialogs with the keyboard: Enter on a menu row reached with Tab fires that row, Escape gives the keyboard
   back to the control that opened the menu, and the end-shells question and the closed windows list take Tab, the
   arrows, Enter and Space.

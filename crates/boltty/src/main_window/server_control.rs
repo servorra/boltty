@@ -44,6 +44,140 @@ use crate::{
 
 /// How often the window checks that its server still answers, and looks for a new one while it has none.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
+/// A pane to link again: its id, and whether its link reports its shell's exit.
+type Wanted = (String, bool);
+
+/// A pane's grid size (rows, columns) and cell size as last told to the server.
+type SentSize = ((usize, usize), (f32, f32));
+
+/// One pane's new connections, opened off the window's thread: its id, its update and screen lanes, its agent link.
+type Opened = (
+    String,
+    Result<(crate::link::Link, async_channel::Receiver<crate::link::Update>), String>,
+    Option<(crate::agent_link::AgentLink, async_channel::Receiver<crate::agent_link::AgentUpdate>)>,
+);
+
+/// Opens the panes' connections together, each pane's three at once (its two lanes and its agent link), and gives
+/// them when all are open.
+fn open_links(round: Vec<Wanted>, client: &Client) -> Vec<Opened> {
+    let threads: Vec<_> = round
+        .into_iter()
+        .map(|(id, watch_exit)| {
+            let client = client.clone();
+            std::thread::spawn(move || {
+                let agent = {
+                    let (client, id) = (client.clone(), id.clone());
+                    std::thread::spawn(move || crate::agent_link::AgentLink::start(&client, id).ok())
+                };
+                let started = crate::link::Link::start(&client, id.clone(), watch_exit);
+                (id, started, agent.join().ok().flatten())
+            })
+        })
+        .collect();
+    threads.into_iter().filter_map(|thread| thread.join().ok()).collect()
+}
+
+/// What the window's watch knows before its connection closes, so that a reconnect can run to the end off the
+/// window's thread: waiting for that thread first costs 10 to 30 ms, more with more tabs (the dead connection keeps it
+/// busy).
+struct Plan {
+    socket: std::path::PathBuf,
+    pid: Option<u32>,
+    /// The connection that closed: its client id and window group name the new one.
+    old: Client,
+    /// The planted fault `window-reconnect-unnamed`: the new connection is not named.
+    unnamed: bool,
+    /// The planted fault `relink-per-pane`: the reconnect goes back to the window's thread first, as before.
+    per_pane: bool,
+    /// The shown tab's panes and the size each last told the server.
+    shown: Vec<(Wanted, Option<SentSize>)>,
+}
+
+/// How a reconnect off the window's thread ended.
+enum Back {
+    /// No server answers yet.
+    Nobody,
+    /// Another server answers (its shells are not the window's): the window moves onto it.
+    Other(Client, Value),
+    /// The same server, for the window's thread to finish (the planted fault `relink-per-pane`).
+    Unfinished(Client),
+    /// The same server: the new connection is named, the shown panes' sizes are told and their links open.
+    Same { client: Client, sized: Vec<String>, links: Vec<Opened> },
+}
+
+/// Names a new connection as the old one was named: the same client, so the server keeps the window's view (its
+/// tab, focus and detached sessions), and the same window group; a group the server no longer has is claimed anew.
+fn name_like(old: &Client, new: &Client) {
+    match (old.client_id(), old.window()) {
+        (Some(id), Some(group)) => {
+            if new.name_client_window(&id, &group).is_err() {
+                let _ = new.name_client_window(&id, "new");
+            }
+        }
+        (Some(id), None) => {
+            let _ = new.name_client(&id);
+        }
+        _ => {}
+    }
+}
+
+/// The reconnect after the window's connection closed, to the end, off the window's thread: a new connection, named
+/// as before; the shown panes' sizes told through it, so the server counts the window as showing its tabs at once;
+/// the shown panes' links opened. The window's thread then only hands the panes their links.
+fn reconnect_off_thread(plan: Plan) -> Back {
+    // The gates widen the gap to type into it: the window waits this long after its connection closed.
+    #[cfg(feature = "control-faults")]
+    if let Some(hold) = std::env::var("BOLTTY_GATE_HOLD_RECONNECT_MS").ok().and_then(|ms| ms.parse::<u64>().ok()) {
+        std::thread::sleep(Duration::from_millis(hold));
+    }
+    // The close comes a moment before the new server listens (an update's exec): the connect is tried again at short
+    // intervals for a while, rather than a whole retry later.
+    let deadline = std::time::Instant::now() + CONNECT_PATIENCE;
+    let (client, hello) = loop {
+        let answered = Client::connect_owner(&plan.socket)
+            .ok()
+            .and_then(|client| client.exchange(3, "hello", &json!({})).ok().map(|hello| (client, hello)));
+        match answered {
+            Some(answered) => break answered,
+            None if std::time::Instant::now() < deadline => std::thread::sleep(CONNECT_AGAIN),
+            None => return Back::Nobody,
+        }
+    };
+    if plan.pid.is_none() || hello_pid(&hello) != plan.pid {
+        return Back::Other(client, hello);
+    }
+    if plan.per_pane {
+        return Back::Unfinished(client);
+    }
+    if !plan.unnamed {
+        name_like(&plan.old, &client);
+    }
+    let mut sized = Vec::new();
+    for ((id, _), size) in &plan.shown {
+        let Some(((rows, cols), cell)) = *size else {
+            continue;
+        };
+        let told = if cell.0 >= 1.0 && cell.1 >= 1.0 {
+            client.resize_cells(id, rows, cols, cell)
+        } else {
+            client.resize(id, rows, cols)
+        };
+        if told.is_ok() {
+            sized.push(id.clone());
+        }
+    }
+    let links = open_links(plan.shown.into_iter().map(|(wanted, _)| wanted).collect(), &client);
+    Back::Same { client, sized, links }
+}
+
+/// How long a reconnect keeps trying to connect, at `CONNECT_AGAIN` intervals, before it leaves the next try to the
+/// watch: an update's new server starts listening within a few milliseconds of the old one closing.
+const CONNECT_PATIENCE: Duration = Duration::from_millis(250);
+const CONNECT_AGAIN: Duration = Duration::from_millis(2);
+
+/// How long after the shown panes the hidden ones are linked again after a reconnect: no one sees them, and their
+/// connections opened at once would keep the server from answering for the shown ones.
+const HIDDEN_RELINK_AFTER: Duration = Duration::from_millis(100);
 /// How often a closed connection is tried again while the server is not back.
 const RETRY_EVERY: Duration = Duration::from_millis(100);
 const LOST_TEXT: &str = "The session server stopped, and its shells and agents have ended. Restart session server \
@@ -212,95 +346,125 @@ impl MainWindow {
     /// window without its server for good.
     pub(super) fn watch_server(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
+            // Whether the last reconnect found no server: only then does the next try wait a little first.
+            let mut retrying = false;
             loop {
-                // Waits for the connection to close, at most one look's time: a closed one is reconnected at once,
-                // so the gap after an update is the reconnect itself, not the rest of a tick.
-                // The planted fault `client-no-close-watch` (the client's own, which the window follows too) looks
-                // once a tick, as the window did before it was told of a close at once.
-                let Ok((watched, ticks)) = this.update(cx, |this, _| {
-                    (this.client.clone(), this.kit.record().faults().is("client-no-close-watch"))
-                }) else {
-                    return;
-                };
-                if ticks {
-                    cx.background_executor().timer(WATCH_EVERY).await;
-                } else if watched.is_closed() {
-                    // Still closed after a try (the server is not back yet): the next try comes a little later.
-                    cx.background_executor().timer(RETRY_EVERY).await;
-                } else {
-                    cx.background_executor()
-                        .spawn(async move {
-                            watched.wait_closed(WATCH_EVERY);
+                // What a reconnect needs, read now: once the connection closes, the reconnect runs to the end off
+                // the window's thread (reconnect_off_thread) and comes back to it once, to hand the panes their links.
+                let Ok((plan, ticks, busy, off)) = this.update(cx, |this, cx| {
+                    let faults = this.kit.record().faults();
+                    let shown = this
+                        .shown_pane_ids()
+                        .into_iter()
+                        .map(|id| {
+                            let size = this.panes.get(&id).and_then(|(pane, _)| pane.read(cx).sent_size());
+                            (this.wanted(id), size)
                         })
-                        .await;
-                }
-                let Ok((client, socket, pid, busy, off)) = this.update(cx, |this, _| {
-                    (
-                        this.client.clone(),
-                        this.server.socket.clone(),
-                        this.server.pid,
-                        this.server.busy,
-                        // A remote window follows its link itself (remote_link.rs).
-                        this.kit.record().faults().window_no_reconnect() || this.remote.is_some(),
-                    )
+                        .collect();
+                    let plan = Plan {
+                        socket: this.server.socket.clone(),
+                        pid: this.server.pid,
+                        old: this.client.clone(),
+                        unnamed: faults.is("window-reconnect-unnamed"),
+                        per_pane: faults.is("relink-per-pane"),
+                        shown,
+                    };
+                    // A remote window follows its link itself (remote_link.rs).
+                    let off = faults.window_no_reconnect() || this.remote.is_some();
+                    (plan, faults.is("client-no-close-watch"), this.server.busy, off)
                 }) else {
                     return;
                 };
-                if busy || off {
-                    continue;
-                }
-                if !client.is_closed() {
-                    if pid.is_none() {
-                        let hello = cx
-                            .background_executor()
-                            .spawn(async move { client.exchange(3, "hello", &json!({})) })
-                            .await;
-                        if let Ok(hello) = hello {
-                            let _ = this.update(cx, |this, _| this.server.pid = hello_pid(&hello));
-                        }
-                    }
-                    // A pane whose new link could not be opened at the reconnect (the server was still taking over)
-                    // is linked again now.
-                    let _ = this.update_in(cx, |this, window, cx| this.relink_closed_panes(window, cx));
-                    continue;
-                }
-                // The gates widen the gap to type into it: the window waits this long after its connection closed.
-                #[cfg(feature = "control-faults")]
-                if let Some(hold) = std::env::var("BOLTTY_GATE_HOLD_RECONNECT_MS")
-                    .ok()
-                    .and_then(|ms| ms.parse::<u64>().ok())
-                {
-                    cx.background_executor().timer(Duration::from_millis(hold)).await;
-                }
-                let found = cx
+                // Waits for the connection to close, at most one look's time, and reconnects at once, without coming
+                // back to the window's thread in between. The planted fault `client-no-close-watch` (the client's own,
+                // which the window follows too) looks once a tick, as the window did before it was told of a close at
+                // once.
+                let watched = plan.old.clone();
+                let skip = busy || off;
+                let waited = cx
                     .background_executor()
                     .spawn(async move {
-                        let client = Client::connect_owner(&socket).ok()?;
-                        let hello = client.exchange(3, "hello", &json!({})).ok()?;
-                        Some((client, hello))
+                        let closed = if ticks {
+                            std::thread::sleep(WATCH_EVERY);
+                            watched.is_closed()
+                        } else if watched.is_closed() {
+                            // Still closed after a try (the server is not back yet): the next try comes a little later.
+                            // A connection that closed while the watch was not waiting is reconnected at once.
+                            if retrying {
+                                std::thread::sleep(RETRY_EVERY);
+                            }
+                            true
+                        } else {
+                            watched.wait_closed(WATCH_EVERY)
+                        };
+                        if !closed {
+                            return Err(plan);
+                        }
+                        Ok((!skip).then(|| reconnect_off_thread(plan)))
                     })
                     .await;
+                let back = match waited {
+                    Ok(Some(back)) => back,
+                    Ok(None) => continue,
+                    Err(plan) => {
+                        if skip {
+                            continue;
+                        }
+                        let client = plan.old.clone();
+                        if plan.pid.is_none() {
+                            let hello = cx
+                                .background_executor()
+                                .spawn(async move { client.exchange(3, "hello", &json!({})) })
+                                .await;
+                            if let Ok(hello) = hello {
+                                let _ = this.update(cx, |this, _| this.server.pid = hello_pid(&hello));
+                            }
+                        }
+                        // A pane whose new link could not be opened at the reconnect (the server was still taking
+                        // over) is linked again now.
+                        let _ = this.update_in(cx, |this, window, cx| this.relink_closed_panes(window, cx));
+                        continue;
+                    }
+                };
+                retrying = matches!(back, Back::Nobody);
                 let applied = this.update_in(cx, |this, window, cx| {
                     if this.server.busy {
                         return;
                     }
-                    match found {
-                        // The same server: only the connection had broken.
-                        Some((client, hello))
-                            if this.server.pid.is_some()
-                                && hello_pid(&hello) == this.server.pid =>
-                        {
+                    match back {
+                        Back::Same { client, sized, links } => {
+                            this.windows.own = client.window().or(this.windows.own.take());
+                            this.use_client(client, cx);
+                            let mut linked = Vec::new();
+                            for opened in links {
+                                linked.push(opened.0.clone());
+                                let sized = sized.contains(&opened.0);
+                                this.take_links(opened, sized, window, cx);
+                            }
+                            let rest: Vec<Wanted> = this
+                                .panes
+                                .keys()
+                                .filter(|id| !linked.contains(id))
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .into_iter()
+                                .map(|id| this.wanted(id))
+                                .collect();
+                            this.relink_later(rest, window, cx);
+                            cx.notify();
+                        }
+                        Back::Unfinished(client) => {
                             this.name_as_before(&client);
                             this.use_client(client, cx);
                             this.relink_panes(window, cx);
                         }
-                        Some((client, hello)) => this.adopt_server(client, &hello, window, cx),
-                        None if !this.server.lost => {
+                        Back::Other(client, hello) => this.adopt_server(client, &hello, window, cx),
+                        Back::Nobody if !this.server.lost => {
                             this.server.lost = true;
                             this.notice = Some(LOST_TEXT.to_owned());
                             cx.notify();
                         }
-                        None => {}
+                        Back::Nobody => {}
                     }
                 });
                 if applied.is_err() {
@@ -337,17 +501,9 @@ impl MainWindow {
         if self.kit.record().faults().is("window-reconnect-unnamed") {
             return;
         }
-        match (self.client.client_id(), self.client.window()) {
-            (Some(id), Some(group)) => {
-                if client.name_client_window(&id, &group).is_err() {
-                    let _ = client.name_client_window(&id, "new");
-                }
-                self.windows.own = client.window();
-            }
-            (Some(id), None) => {
-                let _ = client.name_client(&id);
-            }
-            _ => {}
+        name_like(&self.client, client);
+        if self.client.window().is_some() {
+            self.windows.own = client.window();
         }
     }
 
@@ -371,40 +527,80 @@ impl MainWindow {
         }
     }
 
-    /// Gives panes `ids` new connections through the window's current one. The connections are opened together off
-    /// the window's thread (each takes a few round trips), then handed to the panes, so a reconnect after an update
-    /// costs about one pane's time and the window keeps drawing meanwhile. A pane whose link could not be opened keeps
-    /// its closed one, and the watch links it again later ([`Self::relink_closed_panes`]).
+    /// Gives panes `ids` new connections through the window's current one. Each pane's three connections (its update
+    /// and screen lanes and its agent link) open together. The shown tab's panes come first: their connections open in
+    /// one round and they take them, and tell the server their size, before this returns. The hidden panes open theirs
+    /// a moment later ([`Self::relink_later`]). A pane whose links could not be opened keeps its closed connection,
+    /// and the watch links it again later ([`Self::relink_closed_panes`]). The planted fault `relink-per-pane` links
+    /// the panes one after another, each connection in turn, on the window's thread.
     fn relink(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        let wanted: Vec<(String, bool)> =
-            ids.into_iter().map(|id| (id.clone(), self.exec_tab.as_deref() != Some(id.as_str()))).collect();
-        cx.spawn_in(window, async move |this, cx| {
-            let opening = client.clone();
-            let links = cx
-                .background_executor()
-                .spawn(async move {
-                    let started: Vec<_> = wanted
-                        .into_iter()
-                        .map(|(id, watch_exit)| {
-                            let client = opening.clone();
-                            std::thread::spawn(move || (crate::link::Link::start(&client, id.clone(), watch_exit), id))
-                        })
-                        .collect();
-                    started.into_iter().filter_map(|thread| thread.join().ok()).collect::<Vec<_>>()
-                })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                for (started, id) in links {
-                    let Ok((link, updates)) = started else {
-                        continue;
-                    };
+        if self.kit.record().faults().is("relink-per-pane") {
+            for id in ids {
+                let watch_exit = self.exec_tab.as_deref() != Some(id.as_str());
+                let Ok((link, updates)) = crate::link::Link::start(&client, id.clone(), watch_exit) else {
+                    continue;
+                };
+                if let Some((pane, _)) = self.panes.get(&id) {
                     let client = client.clone();
-                    if let Some((pane, _)) = this.panes.get(&id) {
-                        pane.update(cx, |pane, cx| pane.reconnect(client, link, updates, window, cx));
-                    }
+                    pane.update(cx, |pane, cx| pane.reconnect(client, link, updates, window, cx));
                 }
-            });
+            }
+            return;
+        }
+        let shown = self.shown_pane_ids();
+        let (first, rest): (Vec<Wanted>, Vec<Wanted>) =
+            ids.into_iter().map(|id| self.wanted(id)).partition(|(id, _)| shown.contains(id));
+        for opened in open_links(first, &client) {
+            self.take_links(opened, false, window, cx);
+        }
+        self.relink_later(rest, window, cx);
+    }
+
+    /// The panes of the tab the window shows.
+    fn shown_pane_ids(&self) -> Vec<String> {
+        self.workspace.groups.get(self.workspace.active).map(|group| group.layout.leaves()).unwrap_or_default()
+    }
+
+    /// A pane to link again, and whether its link reports its shell's exit (not for a window's `--exec` pane).
+    fn wanted(&self, id: String) -> Wanted {
+        let watch_exit = self.exec_tab.as_deref() != Some(id.as_str());
+        (id, watch_exit)
+    }
+
+    /// A pane takes the connections opened for it; with `sized`, its size already went out through them.
+    fn take_links(&mut self, opened: Opened, sized: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, started, agent) = opened;
+        let (Ok((link, updates)), Some((pane, _))) = (started, self.panes.get(&id)) else {
+            return;
+        };
+        let client = self.client.clone();
+        pane.update(cx, |pane, cx| {
+            pane.reconnect_linked(client, crate::pane::Relinked { link, updates, agent }, sized, window, cx);
+        });
+    }
+
+    /// The hidden panes are linked again a moment after the shown ones ([`HIDDEN_RELINK_AFTER`]), their connections
+    /// opened together in the background, and each takes them as they arrive: no one sees them, and their connections
+    /// opened at once would keep the server from answering for the shown ones.
+    fn relink_later(&mut self, rest: Vec<Wanted>, window: &mut Window, cx: &mut Context<Self>) {
+        if rest.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let (opened, arrivals) = async_channel::unbounded();
+        std::thread::spawn(move || {
+            std::thread::sleep(HIDDEN_RELINK_AFTER);
+            for links in open_links(rest, &client) {
+                let _ = opened.send_blocking(links);
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(links) = arrivals.recv().await {
+                if this.update_in(cx, |this, window, cx| this.take_links(links, false, window, cx)).is_err() {
+                    return;
+                }
+            }
         })
         .detach();
     }

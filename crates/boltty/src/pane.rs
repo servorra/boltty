@@ -76,6 +76,14 @@ fn wheel_notches(delta: ScrollDelta, scale: f32, line_height: f32) -> f32 {
     }
 }
 
+/// A pane's new connections after a reconnect, opened off the window's thread: its update and screen lanes and its
+/// agent link (None when that could not be opened).
+pub struct Relinked {
+    pub link: Link,
+    pub updates: async_channel::Receiver<Update>,
+    pub agent: Option<(crate::agent_link::AgentLink, async_channel::Receiver<crate::agent_link::AgentUpdate>)>,
+}
+
 pub struct TerminalPane {
     client: Client,
     tab: String,
@@ -373,6 +381,9 @@ impl TerminalPane {
                             pane.line_update(line, asked, cx);
                             return;
                         }
+                        // A link lost with the window's own connection is replaced by the reconnect under way: no
+                        // notice and no frame for it, in every pane at once.
+                        Update::Lost(_) if pane.client.is_closed() => return,
                         Update::Lost(message) => pane.notice = Some(message),
                         Update::Finished => cx.emit(PaneEvent::Finished),
                     }
@@ -392,8 +403,18 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<crate::agent_link::AgentLink>, Option<Task<()>>) {
-        match crate::agent_link::AgentLink::start(client, tab.to_owned()) {
-            Ok((link, updates)) => {
+        Self::follow_agent(crate::agent_link::AgentLink::start(client, tab.to_owned()).ok(), window, cx)
+    }
+
+    /// Follows an agent link already started (off the window's thread, as a reconnect opens every pane's links at
+    /// once): its updates are applied to the pane.
+    fn follow_agent(
+        started: Option<(crate::agent_link::AgentLink, async_channel::Receiver<crate::agent_link::AgentUpdate>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<crate::agent_link::AgentLink>, Option<Task<()>>) {
+        match started {
+            Some((link, updates)) => {
                 let task = cx.spawn_in(window, async move |pane, cx| {
                     while let Ok(update) = updates.recv().await {
                         // Everything already queued is applied before the next frame, so a streaming agent costs
@@ -414,7 +435,7 @@ impl TerminalPane {
                 });
                 (Some(link), Some(task))
             }
-            Err(_) => (None, None),
+            None => (None, None),
         }
     }
 
@@ -429,9 +450,29 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let agent = crate::agent_link::AgentLink::start(&client, self.tab.clone()).ok();
+        self.reconnect_linked(client, Relinked { link, updates, agent }, false, window, cx);
+    }
+
+    /// The grid size and cell size last told to the server; None before the pane was first laid out.
+    pub fn sent_size(&self) -> Option<((usize, usize), (f32, f32))> {
+        (self.size_sent.0 > 0 && self.size_sent.1 > 0).then_some((self.size_sent, self.cell_sent))
+    }
+
+    /// As [`TerminalPane::reconnect`], with the agent link already started off the window's thread. With `sized`,
+    /// the pane's size was already sent through `client` (by the reconnect, before the pane took its links).
+    pub fn reconnect_linked(
+        &mut self,
+        client: Client,
+        linked: Relinked,
+        sized: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Relinked { link, updates, agent } = linked;
         self._updates = Self::watch_updates(updates, window, cx);
         let old_link = std::mem::replace(&mut self._link, link);
-        let (agent_link, agent_updates) = Self::link_agent(&client, &self.tab, window, cx);
+        let (agent_link, agent_updates) = Self::follow_agent(agent, window, cx);
         let old_agent_link = std::mem::replace(&mut self._agent_link, agent_link);
         // The old links stop their threads on a thread of their own: each waits out its current wait, which would hold
         // the window (and the reconnect after an update) up to a fraction of a second per pane.
@@ -445,9 +486,11 @@ impl TerminalPane {
         self.lost_keys = 0;
         // The server hears the pane's size again at once: the new connection's view counts as drawing (a client of
         // its tabs) only once it has sent one. A pane not laid out yet sends it with its first frame.
-        let (rows, cols) = std::mem::take(&mut self.size_sent);
-        if rows > 0 && cols > 0 {
-            self.fit(rows, cols);
+        if !sized {
+            let (rows, cols) = std::mem::take(&mut self.size_sent);
+            if rows > 0 && cols > 0 {
+                self.fit(rows, cols);
+            }
         }
         cx.notify();
     }

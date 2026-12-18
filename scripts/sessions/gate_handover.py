@@ -63,7 +63,7 @@ Normal use:
       takeover runs only with it) (before the trim a scan of every process per
       such pane: about 110 ms with 6 tabs at about 1,000 processes; after it about 8 ms, measured 2026-12-18). The
       window's part is U16's limit and is only printed here.
-  U17 (BOLTTY_GATE_HOLD_RECONNECT_MS=600, a control-faults hook that holds the window off the socket) a line typed in
+  U17 (BOLTTY_GATE_HOLD_RECONNECT_MS=800, a control-faults hook that holds the window off the socket) a line typed in
       the input bar and sent with Enter during the gap: 3 s after the window is back the bar still holds exactly that
       line and no pane shows its output; Enter then runs it, its output showing exactly once
   U18 (the same hold) a raw-mode program in the pane that writes every byte it reads to a file: "pre" typed before the
@@ -72,6 +72,12 @@ Normal use:
   U19 (BOLTTY_GATE_HOLD_RECONNECT_MS=2000, past the 1 s / 4 KiB bound on held keys) the same program: "pre" before
       the update, "dropped9" (8 keys) typed at the start of the gap; 2 s after the window is back the file holds
       exactly "pre", and a pane-notice reads exactly "8 keys typed while reconnecting were not sent"
+  U16c (Y320 A: the window relinks all its panes in one round after an update) at 1, 7 and 20 tabs (idle shells), 5
+      update-server runs each: the window's part, from the new image's first answer to the window counted as a client
+      again (as U16 measures it), has a median of at most 10 ms over each tab count's runs, the worst printed (Marc
+      asked for about 10 ms; a rare clean run reaches 12 ms, so one run does not decide; before it 44-96 ms,
+      growing with tabs, and with the server's own trim the per-pane path still takes 17-21 ms at 20 tabs, measured
+      2026-12-18)
 Refusals:
   U4  the server file replaced by a script that (a) exits 1, (b) kills itself with SIGSEGV, (c) prints "ok 2": the
       exact refusal ("The new server reads state version 2; this server wrote version N. ...", N the state
@@ -126,6 +132,7 @@ Planted faults (BOLTTY_CONTROL_FAULT), each with the checks that must FAIL; all 
   client-no-close-watch U16 (the client notices a closed connection only when a request fails)
   session-members-full-scan U16b (the new server's start-up scans every session for each pane, as before the trim)
   input-cleared-on-failed-send U17   gap-keys-dropped U18   gap-keys-twice U18 (the held keys go out twice)
+  relink-per-pane U16c (after an update the window relinks its panes one round each, as before Y320)
   layout-save-not-held S3b (the stop's hold; on a build without restore after a restart it fails S3 too, as the
   end-shells update then leaves the emptied file; with restore the new build saves the restored tabs again)
 On 2.0.x (no handover): every check FAILs.
@@ -753,7 +760,14 @@ def u9(suite: Handover, expect: Expect) -> None:
         # The update closes every client connection; typing before the window has reconnected would test the gate's
         # timing, not the update. Within the same 5 s the window must be back on the server.
         expect.that(wait(lambda: window_shown(win, old), 5), "the window did not come back to the server within 5 s")
-        expect.that(wait(lambda: session_client(win) == named, 5),
+        # The server counts the window as soon as it connects, before the window draws the frame that would write its
+        # new names; the record writes a landmark line only when its values change, so a window named as before
+        # writes none. So: wait for a frame drawn after the window was seen back, give the redraw half a second
+        # more, and compare the last session-client line, whichever it is, with the names from before.
+        frames_back = win.record_frames()
+        wait(lambda: win.record_frames() > frames_back, 2)
+        time.sleep(0.5)
+        expect.that(session_client(win) == named,
                     f"after the update the window names itself {session_client(win)!r}, before {named!r}")
         win.x("windowfocus", "--sync", win.wid)
         win.type("printf ok%s 9")
@@ -769,7 +783,9 @@ def u9(suite: Handover, expect: Expect) -> None:
 START_LIMIT_S = 0.050  # U16b: update reply to the new image's first answer; 7-10 ms trimmed, ~110 ms before
 GAP_LIMIT_S = 0.100  # Y319 C: about 10 ms; today's gap is 82 to 1111 ms (median 1062), measured 2026-12-17
 GAP_RUNS = 5  # of each: update-server, server restart
-HOLD_MS = 600  # BOLTTY_GATE_HOLD_RECONNECT_MS for U17 and U18: inside the 1 s hold bound, typed in its first 300 ms
+# BOLTTY_GATE_HOLD_RECONNECT_MS for U17 and U18: inside the 1 s bound on held keys with 200 ms to spare, and 200 ms
+# past the end of U17's typing (about 580 ms through xdotool), when in_gap looks whether the window is back.
+HOLD_MS = 800
 RAW_READER = (
     "import os, sys, termios, tty\n"
     "out = open(sys.argv[1], 'ab', buffering=0)\n"
@@ -904,14 +920,54 @@ def reconnect_gaps(suite: Handover, expect: Expect, tabs: int, whole: bool, busy
             expect.that(worst <= GAP_LIMIT_S, f"worst reconnect gap {worst * 1000:.0f} ms, limit {GAP_LIMIT_S * 1000:.0f} ms")
 
 
+RELINK_LIMIT_S = 0.010  # U16c (Y320 A): about 10 ms whatever the tab count; the per-pane path takes 17-21 ms at 20
+RELINK_TABS = (1, 7, 20)
+
+
+def u16c(suite: Handover, expect: Expect) -> None:
+    """U16c: after each of 5 updates, at 1, 7 and 20 tabs, the window's part of the gap (from the new image's first
+    answer to the window counted as a client again) is at most RELINK_LIMIT_S."""
+    worst: list[str] = []
+    for tabs in RELINK_TABS:
+        with suite.window_on({"tab_style": "vertical"}) as win:
+            for _ in range(tabs - 1):
+                win.open_tab()
+            need(wait(lambda win=win, tabs=tabs: len(win.workspace()["groups"]) == tabs, 10),
+                 f"{len(win.workspace()['groups'])} tabs, want {tabs}")
+            need(window_shown(win), f"{tabs} tabs: before the updates the server counts no window showing the tabs")
+            time.sleep(1.0)
+            gaps = []
+            for n in range(GAP_RUNS):
+                old = image_of(win)
+                pid = int(win.owner.call(3, "hello")["server_pid"])
+                reply, start = send_update(win)
+                need(reply.get("ok") is True, f"{tabs} tabs, update {n + 1}: {reply}")
+                gaps.append(gap_after(start, win, old))
+                reconnect_owner(win, pid)
+                time.sleep(0.5)
+            shown = ", ".join(f"{serve * 1000:.0f}+{gap * 1000:.0f}" for serve, gap in gaps)
+            print(f"measured U16c ({tabs} tabs): updates {shown} ms", flush=True)
+            middle = sorted(gap for _, gap in gaps)[len(gaps) // 2]
+            print(f"measured U16c ({tabs} tabs): median {middle * 1000:.0f} ms, worst "
+                  f"{max(gap for _, gap in gaps) * 1000:.0f} ms", flush=True)
+            if middle > RELINK_LIMIT_S:
+                worst.append(f"{tabs} tabs median {middle * 1000:.0f} ms")
+    expect.that(not worst, f"window's relink over {RELINK_LIMIT_S * 1000:.0f} ms: {', '.join(worst)}")
+
+
 def in_gap(suite: Handover, win: PaneWindow, act: Callable[[], None], label: str) -> None:
     """Updates the window's server and runs `act` while the window is held off the socket; fails the check's setup
     when the window was already back when `act` finished (the keys would not have been typed in the gap)."""
     old = image_of(win)
-    reply, _ = update_window_server(suite, win)
+    pid = int(win.owner.call(3, "hello")["server_pid"])
+    # The gate's own connection is reconnected only after the typing: waiting for it first (up to about 110 ms)
+    # pushed the look below past the end of the hold.
+    reply, _ = send_update(win)
     need(reply.get("ok") is True, f"{label}: update {reply}")
     act()
-    need(not window_shown(win, old), f"{label}: the window was back before the typing ended; the hold did not cover it")
+    back = window_shown(win, old)
+    reconnect_owner(win, pid)
+    need(not back, f"{label}: the window was back before the typing ended; the hold did not cover it")
 
 
 def u17(suite: Handover, expect: Expect) -> None:
@@ -1545,6 +1601,7 @@ CHECKS: dict[str, tuple[str, Callable[[Handover, Expect], None]]] = {
     "U17": ("failed-send-kept", u17),
     "U18": ("gap-keys-once", u18),
     "U19": ("gap-keys-bound", u19),
+    "U16c": ("relink-one-round", u16c),
     "U4": ("bad-build-refused", u4),
     "U5": ("only-the-owner", u5),
     "U10": ("old-server", u10),
@@ -1588,6 +1645,7 @@ FAULTS: dict[str, list[str]] = {
     "input-cleared-on-failed-send": ["U17"],
     "gap-keys-dropped": ["U18"],
     "gap-keys-twice": ["U18"],
+    "relink-per-pane": ["U16c"],
     "started-from-dropped": ["H1"],
     "check-reports-newest": ["H2", "H4"],
     "v1-refused": ["H2", "H4"],
