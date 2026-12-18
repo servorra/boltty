@@ -369,9 +369,8 @@ fn clock() -> u64 {
 /// `BOLTTY_GATE_AI_BLOCKS=off`.
 fn blocks_readable() -> bool {
     #[cfg(feature = "control-faults")]
-    if std::env::var("BOLTTY_GATE_AI_BLOCKS").as_deref() == Ok("off") {
-        return false;
-    }
+    return std::env::var("BOLTTY_GATE_AI_BLOCKS").as_deref() != Ok("off");
+    #[cfg(not(feature = "control-faults"))]
     true
 }
 
