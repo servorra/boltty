@@ -527,6 +527,22 @@ impl Engine {
         Some((revision, json!({"revision": revision, "groups": [], "active": 0, "window_gone": true})))
     }
 
+    /// The workspace revision the requesting client's `workspace_get` answers with: its window's own, the gone view's,
+    /// or the global one. A window's status tick compares it with the revision it last read, so the two must be the
+    /// same number. The planted fault `status-global-revision` gives the global one to every caller.
+    pub(super) fn request_revision(s: &State) -> u64 {
+        if faults::planted("status-global-revision") || faults::planted("window-view-all") {
+            return s.workspace.revision;
+        }
+        if let Some(id) = Self::request_window(s) {
+            return s.windows.group(&id).map_or(0, |g| g.revision);
+        }
+        if let Some((revision, _)) = Self::gone_view(s) {
+            return revision;
+        }
+        s.workspace.revision
+    }
+
     /// The window the requesting client holds open, if any.
     pub(super) fn request_window(s: &State) -> Option<String> {
         s.windows.held_by(&request_client()).map(str::to_owned)

@@ -1645,7 +1645,7 @@ impl Engine {
     }
 
     /// One look for a window's status tick (`status`): the server's `look_state` and `agent_look`, the workspace's
-    /// revision, and for
+    /// revision as the caller's `workspace_get` gives it (a window's own group has its own), and for
     /// each pane asked for its `terminal_info`, `input_state` and agent access, so the tick is one request however
     /// many panes the window has. A pane that is gone, or whose terminal cannot say, answers its error instead.
     fn status_request(&self, args: &Value) -> Result<Value, CoreError> {
@@ -1674,7 +1674,7 @@ impl Engine {
                 "allow_agent": tab.allowed.load(Ordering::Acquire),
             }));
         }
-        let revision = self.0.0.lock().unwrap().workspace.revision;
+        let revision = Self::request_revision(&self.0.0.lock().unwrap());
         Ok(json!({"look": self.look_state(), "agent_look": self.agent_look(), "workspace_revision": revision,
             "panes": panes}))
     }

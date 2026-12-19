@@ -16,6 +16,9 @@
   ESC [ I when it gets the keyboard and ESC [ O when it loses it, to another pane or another window.
 - The "system" theme (Follow the system) follows the desktop's colour scheme: light when the desktop is light, dark
   when it is dark, and it switches as the desktop does. Before, it always showed dark.
+- An idle window no longer redraws itself once a second. Since 2.5 a window with its own tabs read one workspace
+  revision and its status tick compared another, so every tick took the window for changed elsewhere, read the
+  workspace and the window list again and drew a whole frame.
 
 ## 2.5.2 - 2026-12-18
 
