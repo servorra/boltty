@@ -48,6 +48,8 @@ pub struct RestoredWindow {
     pub panes: Vec<String>,
     pub focused_at: u64,
     pub closed_at: Option<u64>,
+    /// When the state was saved, in Unix seconds: an open group has waited for a window since then.
+    pub saved_at: Option<u64>,
 }
 
 /// One window group.
@@ -62,6 +64,9 @@ pub(crate) struct Group {
     pub(crate) focused_at: u64,
     /// When it closed, in Unix seconds; None while open.
     pub(crate) closed_at: Option<u64>,
+    /// When an open group without a holder began to wait for a window to claim it (made for a moved tab or a
+    /// reopen, or restored at a server start), in Unix seconds; None while a window holds it and while closed.
+    pub(crate) waiting_since: Option<u64>,
     /// Its own workspace revision: it changes whenever its own tabs do, and never for another window's.
     pub(crate) revision: u64,
     /// Its tabs as they were last seen, to tell when they changed.
@@ -156,6 +161,7 @@ fn held_elsewhere(id: &str) -> CoreError {
 impl Group {
     fn new(id: String, holder: Option<String>, now: Instant) -> Self {
         let grace_until = holder.is_none().then(|| now + GRACE);
+        let waiting_since = holder.is_none().then(now_secs);
         Self {
             id,
             open: true,
@@ -163,6 +169,7 @@ impl Group {
             grace_until,
             focused_at: now_secs(),
             closed_at: None,
+            waiting_since,
             revision: 1,
             signature: String::new(),
             had_tabs: false,
@@ -174,6 +181,7 @@ impl Group {
         self.holder = None;
         self.grace_until = None;
         self.closed_at = Some(now_secs());
+        self.waiting_since = None;
     }
 }
 
@@ -388,11 +396,13 @@ impl Windows {
             let closed_at = r.option(Reader::u64)?;
             let revision = r.u64()?;
             let had_tabs = r.bool()?;
+            let waiting_since = (open && holder.is_none()).then(now_secs);
             Ok(Group {
                 id,
                 open,
                 holder,
                 grace_until: open.then(|| now + GRACE),
+                waiting_since,
                 focused_at,
                 closed_at,
                 revision,
@@ -498,6 +508,7 @@ impl Engine {
             group.holder = Some(client.to_owned());
             group.grace_until = None;
             group.closed_at = None;
+            group.waiting_since = None;
             group.focused_at = now_secs();
             window.to_owned()
         };
@@ -748,8 +759,11 @@ impl Engine {
         struct Listed {
             id: String,
             open: bool,
+            /// A window holds it: connected, or within its grace after its last connection dropped.
+            held: bool,
             focused_at: u64,
             closed_at: Option<u64>,
+            waiting_since: Option<u64>,
             tabs: Vec<String>,
             /// Each tab's name and terminal, for the title.
             named: Vec<(Option<String>, Option<std::sync::Arc<super::Tab>>, String)>,
@@ -764,8 +778,10 @@ impl Engine {
                 .map(|g| Listed {
                     id: g.id.clone(),
                     open: g.open,
+                    held: g.open && g.holder.is_some(),
                     focused_at: g.focused_at,
                     closed_at: g.closed_at,
+                    waiting_since: g.waiting_since,
                     tabs: Vec::new(),
                     named: Vec::new(),
                 })
@@ -809,6 +825,8 @@ impl Engine {
                     "tabs": entry.tabs,
                     "focused_at": entry.focused_at,
                     "closed_at": entry.closed_at,
+                    "held": entry.held,
+                    "waiting_since": entry.waiting_since,
                 })
             })
             .collect();
@@ -975,6 +993,12 @@ impl Engine {
             }
         }
         s.windows.assign(&group, &id);
+        // The planted fault `tab-name-lost-on-move` drops the tab's name as it joins the window.
+        if faults::planted("tab-name-lost-on-move")
+            && let Some(moved) = s.workspace.groups.iter_mut().find(|g| g.layout.contains(tab))
+        {
+            moved.name = None;
+        }
         // In the global order the tab goes after the target window's last tab, so the target shows it last; a tab
         // moved to a new window keeps its place.
         if target != "new" {
@@ -1066,6 +1090,7 @@ impl Engine {
         group.open = true;
         group.holder = None;
         group.closed_at = None;
+        group.waiting_since = Some(now_secs());
         group.grace_until = Some(Instant::now() + GRACE);
         Ok(json!({"window": id}))
     }
@@ -1142,7 +1167,8 @@ impl Engine {
     }
 
     /// After a restore: brings back the saved window groups with their ids, each with the panes its tabs have now.
-    /// An open one waits [`GRACE`] for its window to come back; a closed one stays closed with its shells running. A
+    /// An open one waits [`GRACE`] for a window to take it back (the next window started does, D8: it is listed open and
+    /// not held, waiting since the state was saved), then closes; a closed one stays closed with its shells running. A
     /// group whose id is not a window id, given twice, or past the limit is left out, and so is a pane already given
     /// to another group: its tab stays loose for the next window.
     pub fn windows_restored(&self, restored: Vec<RestoredWindow>) {
@@ -1155,10 +1181,14 @@ impl Engine {
             }
             let mut group = Group::new(window.id.clone(), None, now);
             group.focused_at = window.focused_at;
-            if !window.open {
+            if window.open {
+                // It waits for the next window to take it back (D8), since the server stopped (or saved last).
+                group.waiting_since = Some(window.saved_at.unwrap_or_else(now_secs));
+            } else {
                 group.open = false;
                 group.grace_until = None;
                 group.closed_at = Some(window.closed_at.unwrap_or_else(now_secs));
+                group.waiting_since = None;
             }
             if let Some(number) = window.id.strip_prefix('w').and_then(|n| n.parse::<u64>().ok()) {
                 s.windows.next = s.windows.next.max(number);
@@ -1189,5 +1219,31 @@ impl Engine {
         {
             s.windows.assign(&group, id);
         }
+    }
+}
+
+#[cfg(test)]
+mod restored_tests {
+    use super::*;
+
+    #[test]
+    fn a_restored_open_group_is_open_and_not_held_until_a_window_takes_it() {
+        let engine = Engine::new();
+        engine.windows_restored(vec![RestoredWindow {
+            id: "w1".into(),
+            open: true,
+            panes: Vec::new(),
+            focused_at: 5,
+            closed_at: None,
+            saved_at: Some(1234),
+        }]);
+        let listed = |engine: &Engine| {
+            let list = engine.windows_list();
+            let w = &list["windows"][0];
+            (w["id"].clone(), w["state"].clone(), w["held"].clone(), w["waiting_since"].clone())
+        };
+        assert_eq!(listed(&engine), (json!("w1"), json!("open"), json!(false), json!(1234)));
+        assert_eq!(engine.window_hello("window-restored-test", "w1").unwrap(), "w1");
+        assert_eq!(listed(&engine), (json!("w1"), json!("open"), json!(true), Value::Null));
     }
 }

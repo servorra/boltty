@@ -649,7 +649,8 @@ impl Restore {
                     Ok(WorkspaceGroup {
                         layout: layout_store::remap(&g.layout, &ids)?,
                         focus: ids.get(&g.focus).ok_or("missing focus")?.clone(),
-                        name: g.name.clone(),
+                        // The planted fault `tab-name-lost-on-move` brings the tab back without its name.
+                        name: if fault("tab-name-lost-on-move") { None } else { g.name.clone() },
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
@@ -677,6 +678,7 @@ impl Restore {
                             .collect(),
                         focused_at: window.focused_at,
                         closed_at: window.closed_at,
+                        saved_at: u64::try_from(saved.saved_at).ok().filter(|&at| at > 0),
                     })
                     .collect();
                 engine.windows_restored(restored);

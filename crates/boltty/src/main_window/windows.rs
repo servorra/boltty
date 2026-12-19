@@ -55,6 +55,12 @@ pub(super) struct WindowGroup {
     pub focused_at: u64,
     /// When it was closed, in Unix seconds; None while open.
     pub closed_at: Option<u64>,
+    /// A window holds it (connected, or within its grace after its last connection dropped). An open group that is
+    /// not held waits for any window to take it, such as one the server restored at its start. A server older than
+    /// this says nothing, and every open group counts as held.
+    pub held: bool,
+    /// When an open group that is not held began to wait for a window, in Unix seconds.
+    pub waiting_since: Option<u64>,
 }
 
 impl WindowGroup {
@@ -70,6 +76,8 @@ impl WindowGroup {
                 .collect(),
             focused_at: value["focused_at"].as_u64().unwrap_or(0),
             closed_at: value["closed_at"].as_u64(),
+            held: value["held"].as_bool().unwrap_or(true),
+            waiting_since: value["waiting_since"].as_u64(),
         })
     }
 
@@ -142,22 +150,38 @@ pub(super) fn close(client: &Client, id: &str) -> Result<(), String> {
     request_log::exchange(client, 3, "window_close", &json!({"window": id})).map(drop).map_err(|e| said(&e))
 }
 
-/// The closed windows to bring back when a window starts with none open (D8), newest first: with `whole_session`
-/// (`reopen_windows` on) every window closed within [`SESSION_GAP`] of the newest close, else the newest alone. Under
-/// the planted fault `reopen-all-ignored` only the newest comes back either way.
-pub(super) fn reopen_set(groups: &[WindowGroup], whole_session: bool) -> Vec<String> {
-    let mut closed: Vec<(&WindowGroup, u64)> =
-        groups.iter().filter_map(|group| group.closed_at.filter(|_| !group.open).map(|at| (group, at))).collect();
-    closed.sort_by_key(|&(_, at)| std::cmp::Reverse(at));
-    let Some(&(_, newest)) = closed.first() else {
+/// One window of the last session to bring back at start: its group's id, and whether it is still open (waiting for a
+/// window, not held), which a window takes directly, or closed, which is reopened first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Comeback {
+    pub id: String,
+    pub open: bool,
+}
+
+/// The windows to bring back when a window starts with none held (D8), newest first: the closed windows, and the open
+/// ones no window holds (left open when the server stopped, and restored at its start), each at the time it closed or
+/// began to wait. With `whole_session` (`reopen_windows` on) every one within [`SESSION_GAP`] of the newest, else the
+/// newest alone; at the same time the one focused last goes first. Under the planted fault `reopen-all-ignored` only
+/// the newest comes back either way.
+pub(super) fn reopen_set(groups: &[WindowGroup], whole_session: bool, now: u64) -> Vec<Comeback> {
+    let mut gone: Vec<(&WindowGroup, u64)> = groups
+        .iter()
+        .filter_map(|group| match (group.open, group.held) {
+            (false, _) => group.closed_at.map(|at| (group, at)),
+            (true, false) => Some((group, group.waiting_since.unwrap_or(now))),
+            (true, true) => None,
+        })
+        .collect();
+    gone.sort_by_key(|&(group, at)| (std::cmp::Reverse(at), std::cmp::Reverse(group.focused_at)));
+    let Some(&(_, newest)) = gone.first() else {
         return Vec::new();
     };
     let take = if whole_session && !crate::control_record::Faults::from_environment().is("reopen-all-ignored") {
-        closed.iter().take_while(|(_, at)| newest - at <= SESSION_GAP).count()
+        gone.iter().take_while(|(_, at)| newest - at <= SESSION_GAP).count()
     } else {
         1
     };
-    closed.into_iter().take(take).map(|(group, _)| group.id.clone()).collect()
+    gone.into_iter().take(take).map(|(group, _)| Comeback { id: group.id.clone(), open: group.open }).collect()
 }
 
 /// The windows this process started, for each one's control record file (`<record>.<n>`).
@@ -695,18 +719,26 @@ pub(crate) fn claim_window(
         Some(id) => (id.to_owned(), Vec::new()),
         None => {
             let groups = list(client).unwrap_or_default();
-            let mut set = if groups.iter().any(|group| group.open) { Vec::new() } else { reopen_set(&groups, reopen_windows) };
-            if set.is_empty() { ("new".to_owned(), Vec::new()) } else { (set.remove(0), set) }
+            // An open group no window holds (one the server restored at its start) is the last session's, as a
+            // closed one is. The planted fault `restored-window-not-reclaimed` counts it as held, as before, so the
+            // window makes a new group and the restored one closes 10 s later with the old tabs.
+            let unheld_ignored = faults.is("restored-window-not-reclaimed");
+            let held = groups.iter().any(|group| group.open && (group.held || unheld_ignored));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let mut set = if held { Vec::new() } else { reopen_set(&groups, reopen_windows, now) };
+            if set.is_empty() { ("new".to_owned(), Vec::new()) } else { (set.remove(0).id, set) }
         }
     };
     match client.name_client_window(client_id, &wanted) {
         Ok(claimed) => {
             for other in others {
-                let started = reopen(client, &other).and_then(|()| {
-                    start(&Start { socket: Some(socket), config, window: Some(&other), reopened: true, ..Start::default() })
+                // A closed one is marked open for the window started for it; an open one is waiting for it already.
+                let marked = if other.open { Ok(()) } else { reopen(client, &other.id) };
+                let started = marked.and_then(|()| {
+                    start(&Start { socket: Some(socket), config, window: Some(&other.id), reopened: true, ..Start::default() })
                 });
                 if let Err(why) = started {
-                    eprintln!("boltty: reopening the window {other}: {why}");
+                    eprintln!("boltty: reopening the window {}: {why}", other.id);
                 }
             }
             Ok(Some(claimed))
@@ -800,5 +832,47 @@ pub(crate) fn close_on_signal(client: &Client) {
             libc::sigemptyset(&raw mut action.sa_mask);
             libc::sigaction(signal, &raw const action, std::ptr::null_mut());
         }
+    }
+}
+
+#[cfg(test)]
+mod reopen_tests {
+    use super::{Comeback, WindowGroup, reopen_set};
+
+    fn group(id: &str, open: bool, held: bool, at: Option<u64>, focused_at: u64) -> WindowGroup {
+        WindowGroup {
+            id: id.to_owned(),
+            open,
+            title: String::new(),
+            tabs: vec!["t1".to_owned()],
+            focused_at,
+            closed_at: if open { None } else { at },
+            held,
+            waiting_since: if open && !held { at } else { None },
+        }
+    }
+
+    fn ids(set: &[Comeback]) -> Vec<(&str, bool)> {
+        set.iter().map(|c| (c.id.as_str(), c.open)).collect()
+    }
+
+    #[test]
+    fn restored_open_groups_come_back_with_the_last_session() {
+        // w1 and w2 were open when the server stopped (saved at 1000), w3 closed 3 s before, w4 long before.
+        let groups = [
+            group("w1", true, false, Some(1000), 900),
+            group("w2", true, false, Some(1000), 950),
+            group("w3", false, false, Some(997), 800),
+            group("w4", false, false, Some(10), 100),
+        ];
+        assert_eq!(ids(&reopen_set(&groups, true, 2000)), [("w2", true), ("w1", true), ("w3", false)]);
+        // Reopen windows at start off: only the one focused last of the newest.
+        assert_eq!(ids(&reopen_set(&groups, false, 2000)), [("w2", true)]);
+    }
+
+    #[test]
+    fn a_held_open_group_is_never_taken() {
+        let groups = [group("w1", true, true, None, 900), group("w2", false, false, Some(1000), 800)];
+        assert_eq!(ids(&reopen_set(&groups, true, 2000)), [("w2", false)]);
     }
 }

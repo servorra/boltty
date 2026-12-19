@@ -431,7 +431,9 @@ tabs as closing them by hand does. A closed window whose tabs all ended goes awa
 
 **At start.** Starting Boltty with no window open brings back the windows that closed within 5 seconds of each other
 at the end of the last session (or at logout or reboot), each in a window of its own; windows closed one by one
-earlier stay in Reopen closed window…. With "Reopen windows at start" off, only the window closed last comes back. A
+earlier stay in Reopen closed window…. Windows still open when the session server stopped (a server stopped before
+its windows, as at logout) count as closed at that moment and come back the same way. With "Reopen windows at start"
+off, only the window closed last comes back (of windows open when the server stopped, the one used last). A
 window ended by a signal (SIGTERM, as at logout, SIGHUP, or Ctrl+C in the terminal that started it) closes as closing
 it does, so the next window takes its tabs back at once. A window that crashed counts as closed 10 seconds after it
 went away.

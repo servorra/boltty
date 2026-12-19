@@ -8,6 +8,12 @@
   each window keeps its own tabs; the tab names gate now reads the titles its pane rows draw, and shows a renamed tab
   in a second window by moving it there.
 
+### Fixed
+
+- Windows that were still open when the session server stopped (the server stopped before its windows, as can happen
+  at logout) come back when Boltty starts again, as windows closed at the end of a session do. Before, the first
+  window made a new empty window beside them, and their tabs ended up in closed windows 10 seconds later.
+
 ## 2.6.0 - 2026-12-18
 
 ### Added

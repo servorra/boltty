@@ -83,8 +83,8 @@ Expected results, fixed before the run (a rename shows within 1 s):
 Prints one "PASS Nn name" or "FAIL Nn name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted faults
 (BOLTTY_CONTROL_FAULT), each must fail exactly its check:
   rename-on-cross-click N1   field-keys-to-pane N2   no-trim N3   osc-overwrites-name N4   second-line-branch N5
-  window-title-auto N6       name-window-only N7     api-no-clear N8   raw-bidi-name N9    rename-names-panes N10
-  rename-row-not-drawn N11   rename-folded-opens-field N12
+  window-title-auto N6       api-no-clear N8         raw-bidi-name N9     rename-names-panes N10
+  rename-row-not-drawn N11   rename-folded-opens-field N12   restored-window-not-reclaimed N7   tab-name-lost-on-move N7
 """
 
 import base64
@@ -156,7 +156,8 @@ FAULTS = {
     "osc-overwrites-name": "N4",
     "second-line-branch": "N5",
     "window-title-auto": "N6",
-    "name-window-only": "N7",
+    "restored-window-not-reclaimed": "N7",
+    "tab-name-lost-on-move": "N7",
     "api-no-clear": "N8",
     "raw-bidi-name": "N9",
     "rename-names-panes": "N10",

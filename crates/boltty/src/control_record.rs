@@ -627,6 +627,9 @@ pub enum Faults {
     /// A window ended by SIGTERM, SIGHUP or SIGINT leaves its group open (held for a window that is gone) instead of
     /// closing it, so the next window started makes a new group.
     SignalKeepsWindowOpen,
+    /// A window starting with no window held counts an open group no window holds (one the server restored at its start)
+    /// as held: it makes a new group, and the restored one closes 10 s later with the last session's tabs.
+    RestoredWindowNotReclaimed,
     EndShellsWrongFocus,
     EndShellsNotDanger,
     FoldsSharedAcrossWindows,
@@ -1635,6 +1638,7 @@ impl Faults {
             "drag-accepts-other-instance" => Self::DragAcceptsOtherInstance,
             "drag-last-tab-keeps-closed" => Self::DragLastTabKeepsClosed,
             "signal-keeps-window-open" => Self::SignalKeepsWindowOpen,
+            "restored-window-not-reclaimed" => Self::RestoredWindowNotReclaimed,
             "end-shells-wrong-focus" => Self::EndShellsWrongFocus,
             "end-shells-not-danger" => Self::EndShellsNotDanger,
             "folds-shared-across-windows" => Self::FoldsSharedAcrossWindows,
