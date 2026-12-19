@@ -60,6 +60,14 @@ Checks (each prints "PASS Hn name" or "FAIL Hn name: why"):
                    window changes: in the pane, a git repository is made and a command prints a line and adds a file
                    five times, 0.4 s apart, then ends (its block is listed within 6 s). The help-window landmark's
                    frames count is the same before the command and 2 s after its block is listed: 0 frames.
+  H16-H18 title    The docked panel at its default 360 px, Ctrl+Shift+H; the answering model's id set in the
+                   config (the first model's) to "m1" (H16), "qwen3-8b-instruct" (H17) and "qwen3-coder-30b-a3b-
+                   instruct-2507-unsloth-dynamic-gguf-q4" (H18). The help-model landmark (the name as drawn: text =
+                   the full name, box, lines = the lines it takes, text_width = the whole text's shaped width): within
+                   3 s of the panel opening its lines is 1; its box lies inside help-header vertically; its right edge
+                   is at or left of the left edge of the leftmost help-panel control in the header band; and when
+                   text_width fits between the box's left edge and that control, the box is at least text_width - 1
+                   wide (the name drawn whole when it fits).
 
 Planted faults (BOLTTY_CONTROL_FAULT, a build with control-faults; the run ends with "fault run: failed checks [...]"
 and the check named must be among them):
@@ -68,7 +76,7 @@ and the check named must be among them):
   helpwin-not-following H5, helpwin-hotkey-docks H6, helpwin-putback-loses H7, helpwin-close-clears H8,
   helpwin-unmasked H9, helpwin-survives-postai H10, helpwin-remote-opens H11, helpwin-own-theme H12,
   helpwin-square-corners H12, helpwin-size-forgotten H13, helpwin-redraws H14, helpwin-ignores-animations H14,
-  helpwin-redraws-with-main H15.
+  helpwin-redraws-with-main H15, help-model-wraps H17 H18 (the model name wraps onto more lines than the header has).
 
 Prints PASS (exit 0) or FAIL (exit 1) last.
 """
@@ -115,7 +123,8 @@ HELP_X = 1250
 NAMES = {
     "H1": "offered", "H2": "leaves the column", "H3": "same thread", "H4": "window to main", "H5": "main to window",
     "H6": "Ctrl+Shift+H", "H7": "Put back", "H8": "close", "H9": "stays safe", "H10": "AI off", "H11": "remote",
-    "H12": "look", "H13": "size", "H14": "frames", "H15": "apart",
+    "H12": "look", "H13": "size", "H14": "frames", "H15": "apart", "H16": "short title", "H17": "title",
+    "H18": "long title",
 }
 # The Corner roundness table at Round (scripts/settings/gate_corner_roundness.py): kind -> base radius.
 KIND_BASE = {
@@ -769,8 +778,54 @@ def h15():
         return [] if after == before else [f"{after - before} help-window frames while only the main window changed"]
 
 
+TITLE_IDS = {
+    "H16": "m1",
+    "H17": "qwen3-8b-instruct",
+    "H18": "qwen3-coder-30b-a3b-instruct-2507-unsloth-dynamic-gguf-q4",
+}
+
+
+def title(number):
+    """H16 to H18: the model's name in the docked panel's header stays on one line, left of the header's buttons."""
+    wrong = []
+    with Rig(replace={kit.FAKE_MODEL_IDS[0]: TITLE_IDS[number]}) as rig:
+        rig.win.key("ctrl+shift+h")
+        need(wait(lambda: rig.mark("help-header"), 5), "the panel's help-header does not show")
+
+        def settled():
+            name = rig.mark("help-model")
+            return name if name and name.get("lines") == 1 else None
+
+        wait(settled, 3)
+        name, header = rig.mark("help-model"), rig.mark("help-header")
+        if not name:
+            return ["no help-model landmark"]
+        if TITLE_IDS[number] not in str(name.get("text")):
+            wrong.append(f"help-model text {name.get('text')!r} does not hold the model id {TITLE_IDS[number]!r}")
+        if name.get("lines") != 1:
+            wrong.append(f"the name takes {name.get('lines')} lines")
+        x, y, w, h = name["box"]
+        _, hy, _, hh = header["box"]
+        if y < hy or y + h > hy + hh:
+            wrong.append(f"name box {name['box']} outside the header {header['box']} vertically")
+        buttons = [c for c in rig.controls("main-window") if c.get("group") == "help-panel"
+                   and hy <= c["box"][1] and c["box"][1] + c["box"][3] <= hy + hh and c["box"][0] > x]
+        if not buttons:
+            return [*wrong, "no help-panel control in the header band right of the name"]
+        first = min(buttons, key=lambda c: c["box"][0])
+        if x + w > first["box"][0]:
+            wrong.append(f"name box right edge {x + w} past {first.get('label')!r} at {first['box'][0]}")
+        need_width = float(name.get("text_width") or 0)
+        if need_width <= 0:
+            wrong.append("help-model has no text_width")
+        elif need_width <= first["box"][0] - x and w < need_width - 1:
+            wrong.append(f"the name fits ({need_width:g} px of {first['box'][0] - x}) but is drawn {w} px wide")
+    return wrong
+
+
 CHECKS = {"H1": h1, "H2": h2, "H3": h3, "H4": h4, "H5": h5, "H6": h6, "H7": h7, "H8": h8, "H9": h9, "H10": h10,
-          "H11": h11, "H12": h12, "H13": h13, "H14": h14, "H15": h15}
+          "H11": h11, "H12": h12, "H13": h13, "H14": h14, "H15": h15, "H16": lambda: title("H16"),
+          "H17": lambda: title("H17"), "H18": lambda: title("H18")}
 
 
 def main():

@@ -572,6 +572,8 @@ pub enum Faults {
     ReopenAllIgnored,
     /// After an update the window links its panes again one after another on its own thread.
     RelinkPerPane,
+    /// The help panel's model name wraps inside its header, as before, instead of keeping to one line.
+    HelpModelWraps,
     /// A Settings > Servers card's buttons sit beside its name and state, which shrink away, as before.
     ServerCardNameHidden,
     /// The side shell's bar writes its folder in full, the home folder too.
@@ -1588,6 +1590,7 @@ impl Faults {
             "old-server-move-enabled" => Self::OldServerMoveEnabled,
             "reopen-all-ignored" => Self::ReopenAllIgnored,
             "relink-per-pane" => Self::RelinkPerPane,
+            "help-model-wraps" => Self::HelpModelWraps,
             "server-card-name-hidden" => Self::ServerCardNameHidden,
             "side-folder-full-path" => Self::SideFolderFullPath,
             "watch-hops-to-window" => Self::WatchHopsToWindow,

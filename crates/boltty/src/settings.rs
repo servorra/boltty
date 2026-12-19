@@ -4217,7 +4217,7 @@ fn card_text(record: &ControlRecord, row: &Row, name: &str, text: &str, text_wid
 }
 
 /// The width of `text` in logical pixels, in the interface font at `size` and `weight`.
-fn shaped_width(window: &Window, text: &str, size: f32, weight: u16) -> f32 {
+pub(crate) fn shaped_width(window: &Window, text: &str, size: f32, weight: u16) -> f32 {
     if text.is_empty() {
         return 0.0;
     }

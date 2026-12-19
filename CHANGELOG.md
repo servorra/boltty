@@ -10,6 +10,8 @@
 ### Fixed
 
 - Settings > Keys lists Rename tab (Ctrl+Shift+R).
+- The help panel keeps its model's name on one line in its header: whole when it fits, else cut with an ellipsis and
+  shown whole on hover, instead of breaking onto a second line that the header cuts off.
 
 ## 2.5.2 - 2026-12-18
 

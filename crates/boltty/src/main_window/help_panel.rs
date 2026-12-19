@@ -16,7 +16,7 @@ use boltty_state::keys::Key;
 use boltty_state::themes::Colors;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, Styled, Window, div, px,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -839,6 +839,7 @@ impl MainWindow {
 pub(super) fn write_gone(record: &ControlRecord, drawn: &mut (u32, u32), drawn_lines: &mut (u32, u32)) {
     record.landmark_absent("help-panel", 0);
     record.landmark_absent("help-header", 0);
+    record.landmark_absent("help-model", 0);
     record.landmark_absent("help-composer", 0);
     for index in 0..drawn.0 {
         record.landmark_absent("help-row", index);
@@ -983,13 +984,35 @@ impl HelpLook {
             .h(px(t::TITLE_BAR_HEIGHT))
             .px(px(t::SPACE_8))
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Help"))
-            .child(
-                div()
+            .child({
+                // The model's name on one line: whole when it fits, else cut with an ellipsis and whole in its
+                // tooltip (the planted `help-model-wraps` lets it wrap inside the header, as before).
+                let wraps = faults.is("help-model-wraps");
+                let mut fields = serde_json::Map::new();
+                fields.insert(
+                    "text_width".into(),
+                    json!(crate::settings::shaped_width(window, &self.model, t::TEXT_UI, t::WEIGHT_REGULAR)),
+                );
+                record.set_landmark_text("help-model", 0, self.model.clone());
+                let name = div()
+                    .id("help-model")
+                    .relative()
                     .min_w_0()
                     .overflow_hidden()
+                    .text_size(px(t::TEXT_UI))
+                    .line_height(px(t::TEXT_UI * t::INTER_LINE_SPAN))
                     .text_color(paint(colors.muted_foreground, 1.0))
-                    .child(self.model.clone()),
-            )
+                    .child(self.model.clone())
+                    .child(record.landmark_with_fields("help-model", 0, fields))
+                    .child(record.landmark_lines_field("help-model", 0, "lines", t::TEXT_UI * t::INTER_LINE_SPAN));
+                if wraps {
+                    name
+                } else {
+                    name.whitespace_nowrap()
+                        .text_ellipsis()
+                        .tooltip(crate::controls::tip_for(self.model.clone().into(), colors, record.clone()))
+                }
+            })
             .child(div().flex_1())
             .child(kit.build(screen, compact, window, cx))
             .child(kit.build(screen, new, window, cx));
