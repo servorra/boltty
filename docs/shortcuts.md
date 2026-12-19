@@ -2,7 +2,7 @@
 
 These are Boltty's own keys in the `boltty` window, not bindings your shell or a program in a pane sets. A key that is not listed here goes to the focused pane.
 
-You cannot change these keys. Settings > Keys shows them, read only, and there is no config key for them. That page lists Move tab up and Move tab down. It does not list Rename tab. The one exception is what `Ctrl+R` does at a shell prompt: see [History](#history).
+You cannot change these keys. Settings > Keys shows them, read only, and there is no config key for them. That page lists Move tab up, Move tab down and Rename tab. The one exception is what `Ctrl+R` does at a shell prompt: see [History](#history).
 
 `Ctrl+Shift+Escape` is taken before every dialog, field, Settings page and menu. It revokes agent access and cancels waits. It does not kill a running command. No new agent starts until you pick **Resume agents** in the command palette. Each pane is then allowed again with its Agent access switch, or with `Ctrl+Shift+A`.
 

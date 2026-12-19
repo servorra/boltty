@@ -579,6 +579,8 @@ pub enum Faults {
     /// The window's server watch refreshes its plan on the window's thread whenever a wait for a close runs out, and
     /// watches again only after that, so a close during the refresh waits for the window's thread.
     WatchHopsToWindow,
+    /// Settings > Keys has no Rename tab row, as before.
+    KeysNoRenameRow,
     /// A disabled control's label is drawn at full ink; its fill and edge are dimmed as usual.
     DisabledLabelFullInk,
     /// The client learns of a closed connection only when a request fails; the window looks for it once a tick.
@@ -1589,6 +1591,7 @@ impl Faults {
             "server-card-name-hidden" => Self::ServerCardNameHidden,
             "side-folder-full-path" => Self::SideFolderFullPath,
             "watch-hops-to-window" => Self::WatchHopsToWindow,
+            "keys-no-rename-row" => Self::KeysNoRenameRow,
             "disabled-label-full-ink" => Self::DisabledLabelFullInk,
             "client-no-close-watch" => Self::ClientNoCloseWatch,
             "input-cleared-on-failed-send" => Self::InputClearedOnFailedSend,

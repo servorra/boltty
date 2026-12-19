@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.0 - Unreleased
+
+### Fixed
+
+- Settings > Keys lists Rename tab (Ctrl+Shift+R).
+
 ## 2.5.2 - 2026-12-18
 
 ### Changed

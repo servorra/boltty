@@ -2677,6 +2677,7 @@ impl SettingsWindow {
                 "settings-row",
                 "settings-row-title",
                 "settings-row-description",
+                "settings-row-keys",
             ] {
                 record.landmark_absent(name, index);
             }
@@ -3885,12 +3886,15 @@ impl SettingsWindow {
                     .on_click(move |window, cx| host(Request::Slide(index), window, cx));
                 kit.build(SCREEN, slider, window, cx)
             }
+            // The keys as drawn, under the row's index, for the record.
             RowControl::Keys(keys) => div()
+                .relative()
                 .flex_none()
                 .font_family(t::TERMINAL_FONT_FAMILY)
                 .text_size(px(t::TEXT_UI))
                 .text_color(paint(colors.muted_foreground, 1.0))
                 .child(keys.clone())
+                .child(kit.record().landmark_with_text("settings-row-keys", index as u32, keys.to_string()))
                 .into_any_element(),
         }
     }

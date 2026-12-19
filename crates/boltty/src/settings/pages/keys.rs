@@ -82,6 +82,12 @@ const SHORTCUTS: &[Shortcut] = &[
         false,
     ),
     shortcut(
+        "Rename tab",
+        "Give the current tab a name of your own.",
+        Action::RenameTab,
+        false,
+    ),
+    shortcut(
         "Split columns",
         "Put a new pane beside the current one.",
         Action::SplitRight,
@@ -233,6 +239,8 @@ pub fn rows(context: &PageContext<'_>) -> Vec<Row> {
         .iter()
         .filter(|shortcut| !(post_ai && shortcut.agent))
         .filter(|shortcut| copy_mode || shortcut.action != Action::CopyMode)
+        // The planted `keys-no-rename-row` leaves Rename tab out, as the page did before.
+        .filter(|shortcut| !(context.faults.is("keys-no-rename-row") && shortcut.action == Action::RenameTab))
         .map(|shortcut| {
             // An action with two chords (Ctrl+= and Ctrl++) shows both, in the table's order.
             let keys = chords_for(shortcut.action)
