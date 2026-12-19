@@ -579,6 +579,14 @@ pub enum Faults {
     NoFocusInOut,
     /// A window on the "system" theme stays dark whatever the desktop's colour scheme, as before.
     SystemThemeAlwaysDark,
+    /// The editor menu's language server items stay enabled when the file has no server or it does not offer them.
+    EditorMenuLspEnabled,
+    /// A right-click outside the editor's selection leaves the cursor where it was.
+    EditorMenuKeepsCursor,
+    /// The editor menu's Toggle line comment selects every occurrence instead.
+    EditorMenuItemMisfires,
+    /// Esc does not close the editor menu.
+    EditorMenuEscKeepsOpen,
     /// A Settings > Servers card's buttons sit beside its name and state, which shrink away, as before.
     ServerCardNameHidden,
     /// The side shell's bar writes its folder in full, the home folder too.
@@ -1599,6 +1607,10 @@ impl Faults {
             "help-model-wraps" => Self::HelpModelWraps,
             "no-focus-in-out" => Self::NoFocusInOut,
             "system-theme-always-dark" => Self::SystemThemeAlwaysDark,
+            "editor-menu-lsp-enabled" => Self::EditorMenuLspEnabled,
+            "editor-menu-keeps-cursor" => Self::EditorMenuKeepsCursor,
+            "editor-menu-item-misfires" => Self::EditorMenuItemMisfires,
+            "editor-menu-esc-keeps-open" => Self::EditorMenuEscKeepsOpen,
             "server-card-name-hidden" => Self::ServerCardNameHidden,
             "side-folder-full-path" => Self::SideFolderFullPath,
             "watch-hops-to-window" => Self::WatchHopsToWindow,

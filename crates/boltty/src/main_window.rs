@@ -57,6 +57,7 @@ mod compose_box;
 mod context_menu;
 mod copy_mode;
 mod drag;
+mod editor_menu;
 mod editors;
 mod fades;
 mod files_git;
@@ -414,6 +415,7 @@ pub struct MainWindow {
     find: Option<find_bar::FindBar>,
     palette_state: command_palette::PaletteState,
     pane_menu: context_menu::PaneMenu,
+    editor_menu: editor_menu::EditorMenu,
     /// The agent tools the picker offers, and the one being started.
     agent_tools: AgentTools,
     /// The config's agent tools, which name a pane's program as an agent in the side tabs.
@@ -799,6 +801,7 @@ impl MainWindow {
             find: None,
             palette_state: command_palette::PaletteState::default(),
             pane_menu: context_menu::PaneMenu::default(),
+            editor_menu: editor_menu::EditorMenu::default(),
             editors: Editors::new(
                 setup.syntax,
                 crate::editor_pane::LspHub::new(

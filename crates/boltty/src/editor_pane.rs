@@ -93,6 +93,26 @@ pub enum EditorEvent {
     OpenSettings,
     /// The close question (Save, Don't save, Cancel) was answered, so the window can go on with a close it holds.
     CloseAnswered(CloseAnswer),
+    /// A right-click in the text, at this point in the window: the window opens the editor's menu there.
+    Menu(Point<Pixels>),
+}
+
+/// One item of the editor's right-click menu: its words, the key it stands for (the chord it runs, as the editor's
+/// keys write it, and as the menu shows it), whether it can run now and why not, and its section (the separators
+/// fall between sections).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuItem {
+    pub label: &'static str,
+    pub chord: &'static str,
+    pub keys: &'static str,
+    pub reason: Option<String>,
+    pub section: u8,
+}
+
+impl MenuItem {
+    pub fn enabled(&self) -> bool {
+        self.reason.is_none()
+    }
 }
 
 /// How the close question for an unsaved file was answered.
@@ -1082,40 +1102,45 @@ impl EditorView {
             chord.push_str("alt+");
         }
         chord.push_str(&keystroke.key);
+        if self.run_chord(&chord, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Runs the key `chord` ("ctrl+shift+l", "f12") as the editor's keys do: the language server's keys first, then
+    /// the fold keys, then the pane's own and the editor's. True when it was one of them. The right-click menu's items
+    /// run through here too, so each does exactly what its key does.
+    fn run_chord(&mut self, chord: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.trace.borrow_mut().key_event();
         self.keys += 1;
         self.notice = None;
         self.outline_note = None;
         // The language server's keys and its popups' keys come first.
-        if self.lsp_key(&chord, cx) {
-            cx.stop_propagation();
-            return;
+        if self.lsp_key(chord, cx) {
+            return true;
         }
-        if self.fold_key(&chord, window, cx) {
-            cx.stop_propagation();
-            return;
+        if self.fold_key(chord, window, cx) {
+            return true;
         }
-        let taken = match chord.as_str() {
+        let taken = match chord {
             "ctrl+s" => {
                 self.save_formatted(cx);
                 true
             }
             "ctrl+w" => {
                 self.close_tab(self.active, cx);
-                cx.stop_propagation();
-                return;
+                return true;
             }
             "ctrl+g" => {
                 self.goto = Some(String::new());
                 window.focus(&self.goto_focus, cx);
                 cx.notify();
-                cx.stop_propagation();
-                return;
+                return true;
             }
             "ctrl+c" | "ctrl+x" => {
                 // The editor works out what is copied (the selection, or the whole line without one); the system
                 // clipboard gets it, so other panes and programs can paste it.
-                let taken = self.tab_mut().editor.key(&chord);
+                let taken = self.tab_mut().editor.key(chord);
                 let copied = self.tab().editor.clipboard().to_owned();
                 if !copied.is_empty() {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied));
@@ -1129,12 +1154,11 @@ impl EditorView {
                 {
                     self.tab_mut().editor.set_clipboard(&text);
                 }
-                self.tab_mut().editor.key(&chord)
+                self.tab_mut().editor.key(chord)
             }
             "ctrl+f" | "ctrl+h" => {
                 self.open_find(chord == "ctrl+h", window, cx);
-                cx.stop_propagation();
-                return;
+                return true;
             }
             "f3" | "shift+f3" if !self.find.query.is_empty() => {
                 let query = self.find.query();
@@ -1153,7 +1177,7 @@ impl EditorView {
                 let rows = self.rows();
                 let tab = self.tab_mut();
                 tab.editor.set_view_lines(rows);
-                let taken = tab.editor.key(&chord);
+                let taken = tab.editor.key(chord);
                 // Up and Down step over folded lines (the planted `fold-cursor-enters` lands on them).
                 let key = chord.trim_start_matches("shift+");
                 if taken
@@ -1174,8 +1198,8 @@ impl EditorView {
         };
         if taken {
             self.changed(cx);
-            cx.stop_propagation();
         }
+        taken
     }
 
     /// Moves every cursor that stands on a hidden line to the nearest drawn one, going `down` or up.
@@ -1314,6 +1338,65 @@ impl EditorView {
             tab.editor.set_selections(&[(at, at)]);
             self.drag_anchor = Some(at);
         }
+        cx.notify();
+    }
+
+    /// A right-click in the text: outside every selection it moves the cursor there first, as VS Code does (the
+    /// planted `editor-menu-keeps-cursor` leaves it); inside one it keeps them. Then the window opens the menu.
+    fn on_right_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if let Some(at) = self.index_at(event.position)
+            && !self.faults.is("editor-menu-keeps-cursor")
+        {
+            let tab = self.tab_mut();
+            let inside = tab
+                .editor
+                .selections()
+                .iter()
+                .any(|&(anchor, head)| anchor != head && (anchor.min(head)..=anchor.max(head)).contains(&at));
+            if !inside {
+                tab.marked = None;
+                tab.editor.set_selections(&[(at, at)]);
+                self.drag_anchor = None;
+            }
+        }
+        cx.notify();
+        cx.emit(EditorEvent::Menu(event.position));
+        cx.stop_propagation();
+    }
+
+    /// The right-click menu's items for the active tab, VS Code's as the model, only what the editor does: the
+    /// language server's three (greyed with the reason when the file's server does not offer them; the planted
+    /// `editor-menu-lsp-enabled` never greys them), then text, the clipboard and Select all.
+    pub fn menu_items(&self) -> Vec<MenuItem> {
+        let lsp_enabled = self.faults.is("editor-menu-lsp-enabled");
+        let offer = |provider: &str| if lsp_enabled { None } else { self.lsp_offers(provider).err() };
+        let item = |label, chord, keys, reason, section| MenuItem { label, chord, keys, reason, section };
+        vec![
+            item("Go to definition", "f12", "F12", offer("definitionProvider"), 0),
+            item("Rename symbol", "f2", "F2", offer("renameProvider"), 0),
+            item("Code actions\u{2026}", "ctrl+.", "Ctrl+.", offer("codeActionProvider"), 0),
+            item("Select all occurrences", "ctrl+shift+l", "Ctrl+Shift+L", None, 1),
+            item("Toggle line comment", "ctrl+/", "Ctrl+/", None, 1),
+            item("Cut", "ctrl+x", "Ctrl+X", None, 2),
+            item("Copy", "ctrl+c", "Ctrl+C", None, 2),
+            item("Paste", "ctrl+v", "Ctrl+V", None, 2),
+            item("Select all", "ctrl+a", "Ctrl+A", None, 3),
+        ]
+    }
+
+    /// Runs a right-click menu item: what its key does (the planted `editor-menu-item-misfires` makes Toggle line
+    /// comment select every occurrence instead). The editor has the keyboard again by then.
+    pub fn run_menu_item(&mut self, item: &MenuItem, window: &mut Window, cx: &mut Context<Self>) {
+        if !item.enabled() {
+            return;
+        }
+        let chord = if item.chord == "ctrl+/" && self.faults.is("editor-menu-item-misfires") {
+            "ctrl+shift+l"
+        } else {
+            item.chord
+        };
+        self.run_chord(chord, window, cx);
         cx.notify();
     }
 
@@ -2805,6 +2888,7 @@ impl EditorView {
             .text_color(colour(plain))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .child(

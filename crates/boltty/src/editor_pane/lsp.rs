@@ -1031,6 +1031,22 @@ impl EditorView {
         });
     }
 
+    /// Whether the active tab's language server offers `provider` (`definitionProvider`, `renameProvider`,
+    /// `codeActionProvider`), for the right-click menu: Ok, or why the item is greyed.
+    pub(super) fn lsp_offers(&self, provider: &str) -> Result<(), String> {
+        let tab = &self.tabs[self.active];
+        let Some(client) = &tab.lsp.client else {
+            return Err("No language server runs for this file.".to_owned());
+        };
+        if client.offers(provider) {
+            Ok(())
+        } else if client.state() != "running" {
+            Err("The language server is not running yet.".to_owned())
+        } else {
+            Err("This file's language server does not offer it.".to_owned())
+        }
+    }
+
     fn start_rename(&mut self) {
         let tab = &self.tabs[self.active];
         if tab.lsp.client.is_none() {

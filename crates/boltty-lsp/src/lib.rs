@@ -283,6 +283,8 @@ struct Inner {
     ended: Option<String>,
     states: Vec<String>,
     encoding: Encoding,
+    /// What the running server said it offers in its initialize answer (`capabilities`); null before it answered.
+    capabilities: Value,
     next_id: i64,
     waiting: HashMap<i64, Waiting>,
     documents: HashMap<PathBuf, Document>,
@@ -333,6 +335,7 @@ impl Client {
                 ended: None,
                 states: Vec::new(),
                 encoding: Encoding::Utf16,
+                capabilities: Value::Null,
                 next_id: 0,
                 waiting: HashMap::new(),
                 documents: HashMap::new(),
@@ -647,6 +650,16 @@ impl Client {
         self.shared.lock().encoding
     }
 
+    /// Whether the running server offers `provider` (a server capability such as `definitionProvider`): true when its
+    /// initialize answer gives it as `true` or as an options object, false before it answered or when it does not.
+    pub fn offers(&self, provider: &str) -> bool {
+        match self.shared.lock().capabilities.get(provider) {
+            Some(Value::Bool(offered)) => *offered,
+            Some(Value::Object(_)) => true,
+            _ => false,
+        }
+    }
+
     /// +1 for every diagnostics report the server sent.
     pub fn diagnostics_revision(&self) -> u64 {
         self.shared.lock().diagnostics_revision
@@ -858,6 +871,7 @@ fn spawn(shared: &Arc<Shared>, inner: &mut Inner) {
     inner.session.generation += 1;
     let generation = inner.session.generation;
     inner.session.ready = false;
+    inner.capabilities = Value::Null;
     inner.session.writer = None;
     inner.session.pid = None;
     inner.session.exited = true;
@@ -1111,6 +1125,7 @@ fn answer(shared: &Shared, inner: &mut Inner, id: &Value, message: &Value) {
             } else {
                 Encoding::Utf16
             };
+            inner.capabilities = result.get("capabilities").cloned().unwrap_or(Value::Null);
             inner.session.ready = true;
             inner.states.push("running".to_owned());
             send(
@@ -1170,6 +1185,7 @@ fn wait_for(shared: &Arc<Shared>, generation: u64, mut child: Child) {
     inner.session.writer = None;
     let was_ready = inner.session.ready;
     inner.session.ready = false;
+    inner.capabilities = Value::Null;
     if let Some(reason) = inner.ended.clone() {
         fail_waiting(&mut inner, &reason);
         shared.changed.notify_all();

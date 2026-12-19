@@ -22,6 +22,9 @@ impl MainWindow {
         if self.history_escape(chord, cx) {
             return true;
         }
+        if self.editor_menu_keeps_escape(chord) {
+            return true;
+        }
         if self.popover.key(chord, &self.kit, window, cx) {
             cx.notify();
             return true;
@@ -113,6 +116,9 @@ impl MainWindow {
         }
         if screen == super::context_menu::SCREEN {
             return self.context_menu(window, cx);
+        }
+        if screen == super::editor_menu::SCREEN {
+            return self.editor_menu(window, cx);
         }
         if screen == super::tab_rename::MENU_SCREEN {
             return self.tab_menu(window, cx);

@@ -45,6 +45,7 @@ on `exit`; the project is editor_fixture.py's.
                   -32800 (RequestCancelled) and drops the late answer.
   crash           exits with status 101 on `initialized`.
   crash-on-hover  as basic, and exits with status 101 on the first hover.
+  no-actions      as basic, offering no code actions (no codeActionProvider).
   bad-length      answers initialize with `Content-Length: 12` and 40 bytes.
   no-length       answers initialize with a frame that has a Content-Type header and no Content-Length.
   not-json        answers initialize with `Content-Length: 9\\r\\n\\r\\n{not json`.
@@ -104,6 +105,8 @@ SCENARIOS = (
     "hover-fetch",
     "exec",
     "echo",
+    # As basic, but offering no code actions (the editor menu's Code actions… greys out).
+    "no-actions",
 )
 COMPLETION = ["alpha_one", "alpha_two", "beta"]
 HOVER = "**fn alpha_one()**\n\nReturns one."
@@ -346,6 +349,8 @@ class Server:
             "codeActionProvider": True,
             "executeCommandProvider": {"commands": ["fake.apply"]},
         }
+        if self.scenario == "no-actions":
+            del capabilities["codeActionProvider"]
         self.reply(
             request_id,
             {

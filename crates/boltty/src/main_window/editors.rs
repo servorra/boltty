@@ -327,6 +327,7 @@ impl MainWindow {
             }
             EditorEvent::OpenSettings => this.open_settings(window, cx),
             EditorEvent::CloseAnswered(answer) => this.close_answered(*answer, window, cx),
+            EditorEvent::Menu(at) => this.open_editor_menu(view, *at, window, cx),
         });
         let focus = view.read(cx).focus_handle().clone();
         window.focus(&focus, cx);

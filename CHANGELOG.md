@@ -6,6 +6,10 @@
 
 - Tabs can be dragged from one window's side tabs to another window of the same server on X11 too, as on Wayland.
   On X11 Esc cancels the drag over any window. A drop on nothing changes nothing there as well.
+- A right-click in the editor opens a menu, after VS Code's: Go to definition, Rename symbol and Code actions… (greyed,
+  with the reason, when the file's language server does not offer them), Select all occurrences, Toggle line comment,
+  Cut, Copy, Paste and Select all. Each item does what its key does. A right-click outside the selection moves the
+  cursor there first; inside it, the selection stays.
 
 ### Fixed
 

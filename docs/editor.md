@@ -46,6 +46,27 @@ These keys work in the editor pane. A key the editor does not take goes on to th
 
 Typing replaces the selection. Click places the caret. Shift+click extends. Drag selects. The wheel scrolls. With **Smooth scrolling** and **Animations** on, wheel notches and `Page Up` / `Page Down` glide.
 
+## The right-click menu
+
+A right-click in the text opens the editor's menu. Outside the selection the click moves the cursor there first;
+inside it, the selection stays. Each item does what its key does:
+
+| Item | Key |
+| --- | --- |
+| Go to definition | `F12` |
+| Rename symbol | `F2` |
+| Code actions… | `Ctrl+.` |
+| Select all occurrences | `Ctrl+Shift+L` |
+| Toggle line comment | `Ctrl+/` |
+| Cut | `Ctrl+X` |
+| Copy | `Ctrl+C` |
+| Paste | `Ctrl+V` |
+| Select all | `Ctrl+A` |
+
+The first three come from the file's language server. When it has none, or its server does not offer one of them,
+the item is greyed and the menu says why. Esc or a click outside closes the menu and leaves the keyboard in the
+editor.
+
 ## Several cursors
 
 | Key | Action |
