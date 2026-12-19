@@ -660,6 +660,8 @@ fn prepare(args: &Arguments, config: Config, cx: &mut App) -> Result<Prepared, S
         .config
         .clone()
         .or_else(boltty_state::platform::settings_path);
+    // "system" follows the desktop's colour scheme from the first frame.
+    window_theme::set_desktop_appearance(cx.window_appearance(), faults);
     let themes = window_theme::open_store(config_file.as_deref())
         .map_err(|e| format!("opening the themes folder: {e}"))?;
     let omarchy = omarchy_follow::Follow::start(faults);

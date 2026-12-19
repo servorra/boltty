@@ -8,6 +8,7 @@ use boltty_state::{
     themes::{Appearance, COLOR_TOKENS, Theme},
 };
 
+use crate::control_record::Faults;
 use crate::theme_card::{Detail, Miniature};
 
 /// Display order of the built-in themes in the picker (the mockup's columns).
@@ -96,14 +97,26 @@ pub fn open_store(config_file: Option<&std::path::Path>) -> Result<ThemeStore, S
     })
 }
 
-/// The appearance the window shows for the file's `theme`: light for "light", dark otherwise (the window does not
-/// follow the desktop's mode yet, so "system" shows dark).
+/// Whether the desktop asks for light colours (its color-scheme, which gpui reads from the desktop portal).
+static DESKTOP_LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Takes the desktop's appearance for "system"; true when that changes what "system" shows. The planted
+/// `system-theme-always-dark` keeps it dark, as before.
+pub fn set_desktop_appearance(appearance: gpui::WindowAppearance, faults: Faults) -> bool {
+    let light = matches!(appearance, gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight)
+        && !faults.is("system-theme-always-dark");
+    DESKTOP_LIGHT.swap(light, std::sync::atomic::Ordering::Relaxed) != light
+}
+
+/// The appearance the window shows for the file's `theme`: light for "light", dark for "dark", and for "system" the
+/// desktop's own (see [`set_desktop_appearance`]).
 pub fn shown_appearance(config: &Config) -> Appearance {
-    if config.theme == ThemePreference::Light {
-        Appearance::Light
-    } else {
-        Appearance::Dark
-    }
+    let light = match config.theme {
+        ThemePreference::Light => true,
+        ThemePreference::System | ThemePreference::Omarchy => DESKTOP_LIGHT.load(std::sync::atomic::Ordering::Relaxed),
+        _ => false,
+    };
+    if light { Appearance::Light } else { Appearance::Dark }
 }
 
 /// The id of the theme the file chooses for the appearance shown: its `theme_light` or `theme_dark` where it sets

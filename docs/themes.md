@@ -42,7 +42,7 @@ The format of a theme file is in [Theme JSON format](https://github.com/servorra
 
 Settings > Appearance > **Follow the system** is **On** or **Off**. On writes `theme` as `system`. Off writes `dark` or `light`, whichever the window is showing.
 
-`system` does not follow the desktop's light or dark mode. The window shows the dark theme. Choose **Off** and a light theme card, or set `<theme>light</theme>`, when you want the light palette. Choosing a theme card while Follow the system is off also sets `theme` to that card's appearance. While it is on, the card only fills `theme_dark` or `theme_light`.
+`system` follows the desktop's light or dark mode, as the desktop portal reports it, and switches when the desktop does. A desktop that reports no preference gets the dark theme. Choose **Off** and a theme card, or set `<theme>light</theme>` or `<theme>dark</theme>`, to keep one palette. Choosing a theme card while Follow the system is off also sets `theme` to that card's appearance. While it is on, the card only fills `theme_dark` or `theme_light`.
 
 On Omarchy, while the window follows Omarchy, Follow the system shows Off. Choosing Off keeps Omarchy's mode. Following Omarchy is that row's default there: **Reset to default** shows only while the window does not follow, and the reset leads back to following.
 

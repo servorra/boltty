@@ -14,6 +14,8 @@
   shown whole on hover, instead of breaking onto a second line that the header cuts off.
 - A program that asks for focus reports (DECSET 1004, as vim, tmux and many agents do) now hears them: a pane sends
   ESC [ I when it gets the keyboard and ESC [ O when it loses it, to another pane or another window.
+- The "system" theme (Follow the system) follows the desktop's colour scheme: light when the desktop is light, dark
+  when it is dark, and it switches as the desktop does. Before, it always showed dark.
 
 ## 2.5.2 - 2026-12-18
 

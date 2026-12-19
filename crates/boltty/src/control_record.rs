@@ -577,6 +577,8 @@ pub enum Faults {
     /// The panes never tell a program that asked for focus reports (DECSET 1004) that they gained or lost the
     /// keyboard, as before.
     NoFocusInOut,
+    /// A window on the "system" theme stays dark whatever the desktop's colour scheme, as before.
+    SystemThemeAlwaysDark,
     /// A Settings > Servers card's buttons sit beside its name and state, which shrink away, as before.
     ServerCardNameHidden,
     /// The side shell's bar writes its folder in full, the home folder too.
@@ -1595,6 +1597,7 @@ impl Faults {
             "relink-per-pane" => Self::RelinkPerPane,
             "help-model-wraps" => Self::HelpModelWraps,
             "no-focus-in-out" => Self::NoFocusInOut,
+            "system-theme-always-dark" => Self::SystemThemeAlwaysDark,
             "server-card-name-hidden" => Self::ServerCardNameHidden,
             "side-folder-full-path" => Self::SideFolderFullPath,
             "watch-hops-to-window" => Self::WatchHopsToWindow,

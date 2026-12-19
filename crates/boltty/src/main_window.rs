@@ -482,6 +482,7 @@ pub struct MainWindow {
     _motion_clock: Option<Task<()>>,
     /// Draws a frame when the window gains or loses focus, which starts or stops the badges' animation.
     _activation: Subscription,
+    _appearance: Subscription,
     /// The focus claim the session server last took from this window: the tab that has the keyboard, or none.
     published_focus: Option<Option<String>>,
     /// Agent sessions' states for the side tabs, status line and tools panel (agent_tabs.rs).
@@ -846,6 +847,14 @@ impl MainWindow {
                 let tab = this.focused_pane(window, cx);
                 this.publish_focus(window, tab);
                 cx.notify();
+            }),
+            // The desktop switched between dark and light: a window on "system" follows at once.
+            _appearance: cx.observe_window_appearance(window, |this, window, cx| {
+                let faults = this.kit.record().faults();
+                if crate::window_theme::set_desktop_appearance(window.appearance(), faults) {
+                    this.apply_theme(cx);
+                    cx.notify();
+                }
             }),
             published_focus: None,
             agent_tabs: agent_tabs::AgentTabs::start(window, cx),
