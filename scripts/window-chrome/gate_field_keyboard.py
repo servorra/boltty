@@ -131,6 +131,20 @@ SKIPPED = {"FK15": "the tab rename field is in the renaming layer, not on main y
 # ---------------------------------------------------------------- the window
 
 
+def own_view(win: PaneWindow) -> None:
+    """Makes the window's owner connection speak for the window: a hello naming the client id the window gave the
+    server (its record's session-client line). Since window groups, a workspace_set from a connection that names no
+    window moves only the shared view, not what this window shows, and workspace_get answers with that view."""
+    if getattr(win, "_named_conn", None) is win.owner:
+        return
+    need(wait(lambda: (win.landmark_lines("session-client").get(0) or {}).get("client"), 5),
+         "the window's session-client line")
+    client = win.landmark_lines("session-client")[0]["client"]
+    win.owner.call(3, "hello", client=client)
+    win._named_conn = win.owner  # type: ignore[attr-defined]
+
+
+
 def git(folder: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True)
 
@@ -188,6 +202,7 @@ class Window:
             self.spares.remove(pane)
 
     def same_workspace(self) -> None:
+        own_view(self.win)
         space = self.win.workspace()
         self.win.owner.call(
             3, "workspace_set", revision=space["revision"], groups=space["groups"], active=space["active"]
@@ -223,6 +238,7 @@ class Window:
             self.spares.remove(pane)
 
         def tab_1_active() -> None:
+            own_view(self.win)
             space = self.win.workspace()
             self.win.owner.call(3, "workspace_set", revision=space["revision"], groups=space["groups"], active=1)
             need(wait(lambda: self.win.workspace()["active"] == 1, 3), "D7: workspace_set did not make tab 1 active")
@@ -778,6 +794,7 @@ def fk1(suite: Suite, expect: Expect) -> None:
         win.click_terminal(0)
         need(wait(win.at_prompt, 5), "tab 0's input takes the keys")
         tab0 = win.input_text()
+        own_view(win)
         space = win.workspace()
         win.owner.call(3, "workspace_set", revision=space["revision"], groups=space["groups"], active=1)
         need(wait(lambda: win.workspace()["active"] == 1, 3), "workspace_set did not make tab 1 active")
@@ -806,6 +823,7 @@ def fk16(suite: Suite, expect: Expect) -> None:
             win.type(field.first)
             time.sleep(0.4)
             draft = field.text(w)
+            own_view(win)
             space = win.workspace()
             win.owner.call(3, "workspace_set", revision=space["revision"], groups=space["groups"], active=1)
             need(wait(lambda: win.workspace()["active"] == 1, 3), "workspace_set did not make tab 1 active")

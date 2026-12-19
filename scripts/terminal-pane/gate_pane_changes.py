@@ -104,6 +104,18 @@ from side_window import SideWindow
 ARGS = sys.argv[1:]
 
 
+def own_view(win: SideWindow) -> None:
+    """Makes the window's owner connection speak for the window: a hello naming the client id the window gave the
+    server (its record's session-client line). Since window groups, a workspace_set from a connection that names no
+    window moves only the shared view, not what this window shows, and workspace_get answers with that view."""
+    if getattr(win, "_named_conn", None) is win.owner:
+        return
+    client = until(lambda: (win.landmark_lines("session-client").get(0) or {}).get("client"),
+                   "the window's session-client line", 5)
+    win.owner.call(3, "hello", client=client)
+    win._named_conn = win.owner  # type: ignore[attr-defined]
+
+
 def arg(name: str, default: str | None = None) -> str | None:
     """The value after `name` on the command line, or `default`."""
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
@@ -254,7 +266,8 @@ def pane_pixels(win: SideWindow, label: str) -> Any:
 
 
 def activate(win: SideWindow, index: int) -> None:
-    """Makes tab `index` the active tab through the owner API."""
+    """Makes tab `index` the active tab through the owner API, for this window's own view."""
+    own_view(win)
     space = win.workspace()
     win.owner.call(
         3,

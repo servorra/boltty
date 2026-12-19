@@ -150,6 +150,18 @@ chrome_harness.LOGICAL_W, chrome_harness.LOGICAL_H = 2000, 1000
 ARGS = sys.argv[1:]
 
 
+def own_view(win):
+    """Makes the window's owner connection speak for the window: a hello naming the client id the window gave the
+    server (its record's session-client line). Since window groups, a workspace_set from a connection that names no
+    window moves only the shared view, not what this window shows, and workspace_get answers with that view."""
+    if getattr(win, "_named_conn", None) is win.owner:
+        return
+    client = until(lambda: (win.landmark_lines("session-client").get(0) or {}).get("client"),
+                   "the window's session-client line", 5)
+    win.owner.call(3, "hello", client=client)
+    win._named_conn = win.owner
+
+
 def arg(name, default=None):
     return ARGS[ARGS.index(name) + 1] if name in ARGS else default
 
@@ -538,6 +550,7 @@ class Window:
         return space["groups"][space["active"]]["focus"]
 
     def focus_tab(self, index):
+        own_view(self.win)
         space = self.win.workspace()
         self.win.owner.call(3, "workspace_set", revision=space["revision"], groups=space["groups"], active=index)
         until(lambda: self.win.workspace()["active"] == index, f"tab {index} active", 5)

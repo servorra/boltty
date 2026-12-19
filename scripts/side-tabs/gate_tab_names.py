@@ -59,14 +59,16 @@ Expected results, fixed before the run (a rename shows within 1 s):
                 each keep tab 0's row drawn and "nomatch" hides it; with top tabs the title-bar tab is labelled "Build";
                 from tab 1, Ctrl held and Tab: the switcher-row of tab 0 reads "Build"; the palette with "Build"
                 typed: a palette-row of tab 0 reads "Go to Build" (its tab rows are drawn "Go to <title>").
-  N7 restore    named "Build": a second window on the same server draws a row with text "Build" within 2 s; the
+  N7 restore    named "Build", then moved (tab_move) to a second window on the same server: that window draws a row
+                with text "Build" within 2 s (a window shows only its own tabs); moved back to the first window, the
                 first window closed and the server stopped, a new window on the same folders (restore_layout on)
-                draws tab 0's restored row with text "Build" within 10 s, and workspace_get's group says "Build".
+                draws the named tab's restored row with text "Build" within 10 s, and workspace_get's group says "Build".
   N8 API        tab_rename replies {"name": "Build"}; the window shows it within 1 s; "" and null clear (named false
                 within 1 s); an unknown pane is not_found; the agent API's tab_rename is refused.
   N9 attack     API "\\u202eabc" saved "abc"; OSC 0 "a\\u202eb\\x07c" (BEL ends OSC, so "a\\u202eb"): auto_title
                 "a\\ufffdb"; no record line written after it holds ESC, BEL or U+202E, and _NET_WM_NAME has none.
-  N10 panes     tab 0 split (Ctrl+Shift+D), named "Build": both side-pane-rows' "text" stay their automatic titles
+  N10 panes     tab 0 split (Ctrl+Shift+D), named "Build": both pane rows' titles (the labels of the side-panes
+                list-row controls drawn at tab 0's side-pane-row landmarks) stay their automatic titles
                 (neither "Build").
   N11 hidden    the active tab 0's row not drawn, Ctrl+Shift+R: within 1 s the rename field is drawn; "Hidden"
                 typed shows in it; Enter names tab 0 "Hidden" (workspace_get) and tab 1 stays unnamed. Made twice:
@@ -106,6 +108,18 @@ from chrome_harness import Conn, Fail, until
 from side_window import SideWindow, git
 
 ARGS = sys.argv[1:]
+
+
+def own_view(win):
+    """Makes the window's owner connection speak for the window: a hello naming the client id the window gave the
+    server (its record's session-client line). Since window groups, a workspace_set from a connection that names no
+    window moves only the shared view, not what this window shows, and workspace_get answers with that view."""
+    if getattr(win, "_named_conn", None) is win.owner:
+        return
+    client = until(lambda: (win.landmark_lines("session-client").get(0) or {}).get("client"),
+                   "the window's session-client line", 5)
+    win.owner.call(3, "hello", client=client)
+    win._named_conn = win.owner
 
 
 def arg(name, default=None):
@@ -331,6 +345,7 @@ class Names:
         )
 
     def focus(self, index):
+        own_view(self.win)
         space = self.win.workspace()
         self.win.owner.call(
             3,
@@ -869,15 +884,29 @@ def n10(s):
     s.api(0, "Build")
     s.saved(0, "Build")
     time.sleep(0.5)
-    lines = s.win.landmark_lines("side-pane-row")
-    panes = [line for line in lines.values() if drawn(line) and line.get("tab") == 0]
-    if len(panes) != 2:
-        wrong.append(f"{len(panes)} side-pane-rows drawn for tab 0, want 2")
-    if any(line.get("text") == "Build" for line in panes):
-        wrong.append(
-            f"pane rows {[line.get('text') for line in panes]}: a pane took the tab's name"
-        )
+    titles = pane_row_titles(s, 0)
+    if len(titles) != 2:
+        wrong.append(f"{len(titles)} side-pane-rows drawn for tab 0, want 2")
+    if any(not title for title in titles):
+        wrong.append(f"pane rows {titles}: a row without a drawn title")
+    if "Build" in titles:
+        wrong.append(f"pane rows {titles}: a pane took the tab's name")
     check("N10", not wrong, "; ".join(wrong))
+
+
+def pane_row_titles(s, tab):
+    """The titles drawn in tab `tab`'s pane rows, in list order. The side-pane-row landmark says which tab and pane
+    a row belongs to but not its text; the title is the label of the side-panes list-row control drawn there."""
+    rows = [line for _, line in sorted(s.win.landmark_lines("side-pane-row").items())
+            if drawn(line) and line.get("tab") == tab]
+    controls = [c for c in s.win.controls() if c.get("kind") == "list-row" and c.get("group") == "side-panes"]
+
+    def inside(control, box):
+        x = control["box"][0] + control["box"][2] / 2
+        y = control["box"][1] + control["box"][3] / 2
+        return box[0] <= x <= box[0] + box[2] and box[1] <= y <= box[1] + box[3]
+
+    return [next((c.get("label") for c in controls if inside(c, row["box"])), None) for row in rows]
 
 
 def filter_field(s):
@@ -1160,7 +1189,9 @@ def stopped(error):
 
 
 def second_window_row(s):
-    """Starts a second window on the first window's server; returns the texts of its side-tab-rows within 2 s."""
+    """Starts a second window on the first window's server and moves tab 0 to it; returns whether the second window
+    draws a "Build" row within 2 s of the move, and the texts of its side-tab-rows. Tab 0 is moved back to the first
+    window before the second one closes, so the layout saved for the restart is the first window's own."""
     win = s.win
     record = win.work / "record2.jsonl"
     # Its own record and frame trace: the first window created its trace file, and a second instance refuses to
@@ -1200,12 +1231,31 @@ def second_window_row(s):
             return []
         return [line.get("text") for line in found.values() if drawn(line)]
 
+    def window_of(path):
+        """The window id in the latest session-client line of the record at `path`."""
+        found = None
+        try:
+            for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if '"session-client"' in raw:
+                    found = json.loads(raw).get("window") or found
+        except (OSError, ValueError):
+            return None
+        return found
+
     deadline = time.monotonic() + 15
-    while time.monotonic() < deadline and not texts():
+    while time.monotonic() < deadline and not (texts() and window_of(record)):
         time.sleep(0.2)
+    second, home = window_of(record), window_of(win.record_path)
+    if not second or not home:
+        proc.terminate()
+        raise Fail(f"window ids: first {home!r}, second {second!r}")
+    tab = win.pane_of(0)
+    win.owner.call(3, "tab_move", tab_id=tab, window=second)
     got = wait(lambda: "Build" in texts(), 2)
+    shown = texts()
+    win.owner.call(3, "tab_move", tab_id=tab, window=home)
     proc.terminate()
-    return bool(got), texts()
+    return bool(got), shown
 
 
 def restore():
@@ -1221,11 +1271,16 @@ def restore():
             ok, texts = second_window_row(first)
             if not ok:
                 wrong.append(
-                    f"a second window's rows {texts}, want one 'Build' within 2 s"
+                    f"a second window's rows {texts} after the move, want one 'Build' within 2 s"
                 )
             time.sleep(2)  # the layout file is written when the workspace changes
         finally:
             first.close(remove=False)
+        # The restarted window gets a record of its own: in the first window's, a line of a tab index the new window
+        # never draws again would still read as drawn.
+        record = first.win.record_path
+        if record.exists():
+            record.rename(record.with_name("controls-first.jsonl"))
         again = Names(
             config(restore=True),
             work=work,

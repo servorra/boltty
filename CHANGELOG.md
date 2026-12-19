@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.1 - Unreleased
+
+### Changed
+
+- Four more window gates (tab names, worktree tabs, pane changes and field keyboard) switch the window's own tab, since
+  each window keeps its own tabs; the tab names gate now reads the titles its pane rows draw, and shows a renamed tab
+  in a second window by moving it there.
+
 ## 2.6.0 - 2026-12-18
 
 ### Added
