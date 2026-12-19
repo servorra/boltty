@@ -95,6 +95,9 @@ has the mouse and an I-beam over terminal text otherwise. Hold Shift to select o
 paste anyway; the pointer turns to the I-beam while Shift is held. In an attached terminal
 (`boltty-cli attach`), mode 1004 focus reporting is forwarded to the outer terminal.
 
+A program that turns on focus reporting (mode 1004) gets `ESC [I` when its pane gets the keyboard
+and `ESC [O` when the pane loses it, to another pane or because another window became active.
+
 Otherwise the mouse selects text, as in Ptyxis: drag for characters (Ctrl+drag for a rectangle),
 double-click for a word, triple-click for the line, Shift+click to extend. The selection is drawn
 in the theme's selection colour, works over the history, and goes to the PRIMARY selection, so

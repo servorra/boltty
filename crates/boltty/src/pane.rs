@@ -10,7 +10,7 @@ use std::{
 };
 
 use boltty_api::Client;
-use boltty_core::{MODE_ALT_SCREEN, MODE_BRACKETED_PASTE, TerminalSnapshot};
+use boltty_core::{MODE_ALT_SCREEN, MODE_BRACKETED_PASTE, MODE_FOCUS, TerminalSnapshot};
 use boltty_state::config::Zoom;
 use boltty_state::mouse::{self, Clicks, Kind, Mods, Pos, Selection};
 use boltty_state::{
@@ -184,6 +184,11 @@ pub struct TerminalPane {
     caret_task: Option<(Instant, Task<()>)>,
     window_active: bool,
     _activation: Subscription,
+    /// Whether the pane had the keyboard in an active window when that last changed: a program that asked for focus
+    /// reports (DECSET 1004) hears each change as ESC [ I or ESC [ O.
+    focus_reported: bool,
+    _focus_in: Subscription,
+    _focus_out: Subscription,
     _link: Link,
     _updates: Task<()>,
     /// The agent the session server runs for this pane over the Agent Client Protocol, while it has one.
@@ -270,6 +275,8 @@ impl TerminalPane {
         // The pane's agent, if the server runs one for it; the window draws it while it does.
         let (agent_link, agent_updates) = Self::link_agent(&setup.client, &setup.tab, window, cx);
         let focus = cx.focus_handle();
+        let focus_in = cx.on_focus_in(&focus, window, |pane, window, cx| pane.report_focus(window, cx));
+        let focus_out = cx.on_focus_out(&focus, window, |pane, _, window, cx| pane.report_focus(window, cx));
         Self {
             client: setup.client,
             tab: setup.tab,
@@ -331,8 +338,12 @@ impl TerminalPane {
                 pane.window_active = window.is_window_active();
                 pane.blink_start = crate::motion::current();
                 pane.blink_task = None;
+                pane.report_focus(window, cx);
                 cx.notify();
             }),
+            focus_reported: false,
+            _focus_in: focus_in,
+            _focus_out: focus_out,
             _link: setup.link,
             _updates: task,
             agent: None,
@@ -498,6 +509,24 @@ impl TerminalPane {
     /// Whether the pane still talks through a connection that has closed (it was not linked again yet).
     pub fn link_closed(&self) -> bool {
         self.client.is_closed()
+    }
+
+    /// Tells the program the pane gained or lost the keyboard (it, or its input bar, is focused in the active
+    /// window), when that changed and the program asked for focus reports (DECSET 1004). The planted
+    /// `no-focus-in-out` never tells it, as before. The report is not typing: it ends no selection and leaves the
+    /// view where it is, and it is not held while the connection is down.
+    fn report_focus(&mut self, window: &Window, cx: &App) {
+        let focused = self.window_active && self.focus.contains_focused(window, cx);
+        if focused == self.focus_reported {
+            return;
+        }
+        self.focus_reported = focused;
+        let wants = self.snapshot.as_ref().is_some_and(|s| s.modes & MODE_FOCUS != 0);
+        if !wants || self.blocked || self.client.is_closed() || self.record.faults().is("no-focus-in-out") {
+            return;
+        }
+        let report: &[u8] = if focused { b"\x1b[I" } else { b"\x1b[O" };
+        let _ = self.client.input(&self.tab, report);
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {

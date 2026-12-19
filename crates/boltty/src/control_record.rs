@@ -574,6 +574,9 @@ pub enum Faults {
     RelinkPerPane,
     /// The help panel's model name wraps inside its header, as before, instead of keeping to one line.
     HelpModelWraps,
+    /// The panes never tell a program that asked for focus reports (DECSET 1004) that they gained or lost the
+    /// keyboard, as before.
+    NoFocusInOut,
     /// A Settings > Servers card's buttons sit beside its name and state, which shrink away, as before.
     ServerCardNameHidden,
     /// The side shell's bar writes its folder in full, the home folder too.
@@ -1591,6 +1594,7 @@ impl Faults {
             "reopen-all-ignored" => Self::ReopenAllIgnored,
             "relink-per-pane" => Self::RelinkPerPane,
             "help-model-wraps" => Self::HelpModelWraps,
+            "no-focus-in-out" => Self::NoFocusInOut,
             "server-card-name-hidden" => Self::ServerCardNameHidden,
             "side-folder-full-path" => Self::SideFolderFullPath,
             "watch-hops-to-window" => Self::WatchHopsToWindow,
