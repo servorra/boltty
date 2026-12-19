@@ -9,7 +9,8 @@ Windows: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with
 side tabs harness (side_window.py) at scale 1, config {tab_style vertical, tab_groups project (J5: none), tools_panel
 on}. In ~/HIH the gate makes git repositories work/app, forks/app and tools (each with README and src/), a worktree
 of tools at wt (`git worktree add ../wt`, so it belongs to the project tools), and a plain folder plain. Tabs are opened with Ctrl+Shift+T and moved with
-`cd` typed through the owner API; a tab is focused by setting the workspace's active index (owner workspace_set).
+`cd` typed through the owner API; a tab is focused by setting the workspace's active index (owner workspace_set, on a connection that names
+the window's client id, so it moves this window's view).
 The core part is crates/boltty-state/tests/project_gate.rs (cargo test, run by this gate; its comment holds the
 contract of boltty_state::project).
 
@@ -198,7 +199,20 @@ def header(win, project):
     return next((h for h in headers(win) if h.get("project") == project), None)
 
 
+def own_view(win):
+    """Makes the window's owner connection speak for the window: a hello naming the client id the window gave the
+    server (its record's session-client line). Since window groups, a workspace_set from a connection that names no
+    window moves only the shared view, not what this window shows, and workspace_get answers with that view."""
+    if getattr(win, "_named_conn", None) is win.owner:
+        return
+    client = until(lambda: (win.landmark_lines("session-client").get(0) or {}).get("client"),
+                   "the window's session-client line", 5)
+    win.owner.call(3, "hello", client=client)
+    win._named_conn = win.owner
+
+
 def focus_tab(win, index):
+    own_view(win)
     space = win.workspace()
     win.owner.call(3, "workspace_set", revision=space["revision"], groups=space["groups"], active=index)
     until(lambda: win.workspace()["active"] == index, f"tab {index} active", 5)
