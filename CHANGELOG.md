@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.2 - Unreleased
+
+### Fixed
+
+- On Wayland, a tab dropped on another window where the session server refuses the move (an expired drag, or a tab or
+  window that is gone) is no longer reported as taken to the window it came from: the drop now waits for the move's
+  answer, as on X11, and a refused one ends as a cancel there, with the tab left where it was.
+
 ## 2.6.1 - 2026-12-18
 
 ### Changed

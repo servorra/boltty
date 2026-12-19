@@ -31,6 +31,12 @@ or "SKIP ID name: why"):
                            (MIME carries server instance and drag token), both servers unchanged.
   WD5  drag-last-tab       Window B holds only b1, Window A holds a1: drag b1 from B onto A's side tabs and
                            release: b1 moves into A (same pid), B exits 0 and is NOT kept as closed.
+  WD6  drag-refused        The server's drag tokens last 800 ms (BOLTTY_GATE_DRAG_TOKEN_MS, a control-faults build):
+                           drag a2 from A over B's side tabs (B's drop line shown), hold it there 2 s so its token runs
+                           out, release: the server refuses the move and the drop reaches A as not taken, exactly as a
+                           cancel: A records its drag ended "cancelled" within 3 s, windows_list is as before, A's rows
+                           keep their order with a2, B's rows stay ["b1"], and B's notice reads the server's refusal
+                           "the drag token is not valid for this tab" within 2 s.
 
   WX1  x11-esc-over-other (X11) Drag a2 over B's side tabs (B's drop line shown), Esc, release: nothing moves, A
                            records its drag ended "cancelled" (the dragging window holds the keyboard on X11).
@@ -48,7 +54,7 @@ or "SKIP ID name: why"):
 Planted faults (BOLTTY_CONTROL_FAULT, control-faults build):
   drag-drop-ignored WD1 WD5 WX3 WX4 WX5     drop-on-nothing-tears-off WD2 WD4 WX1 WX2 WX4
   drag-cancel-still-moves WD3 WX1           drag-accepts-other-instance WD4 WX3
-  drag-last-tab-keeps-closed WD5
+  drag-last-tab-keeps-closed WD5             drop-refusal-unreported WD6 WX3
 
 Prints "<gate>: PASS" (exit 0) or "<gate>: FAIL ..." (exit 1) last.
 """
@@ -91,7 +97,7 @@ from windows_kit import (
     wait,
 )
 
-ORDER = ("WD1", "WD2", "WD3", "WD4", "WD5")
+ORDER = ("WD1", "WD2", "WD3", "WD4", "WD5", "WD6")
 # The X11 checks, run with --x11 after WD1 to WD5 there.
 X11_ORDER = ("WX1", "WX2", "WX3", "WX4", "WX5")
 
@@ -101,6 +107,7 @@ NAMES = {
     "WD3": "drag-cancel",
     "WD4": "cross-instance",
     "WD5": "drag-last-tab",
+    "WD6": "drag-refused",
     "WX1": "x11-esc-over-other",
     "WX2": "x11-drop-on-plain",
     "WX3": "x11-foreign-source",
@@ -120,6 +127,9 @@ FAULTS: dict[str, tuple[str, ...]] = {
     # On X11 WX3's foreign source offers another instance's payload too.
     "drag-accepts-other-instance": ("WD4", "WX3"),
     "drag-last-tab-keeps-closed": ("WD5",),
+    # A move the server refuses is still reported to the platform as taken; on X11 that answers WX3's bad token as
+    # taken too.
+    "drop-refusal-unreported": ("WD6", "WX3"),
 }
 
 OUTPUT_W, OUTPUT_H = 2400, 900
@@ -153,6 +163,7 @@ class WaylandDragRig:
         app: Path,
         config: dict[str, Any] | None = None,
         fault: str | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         check_wayland_prereqs()
         self.work = work
@@ -202,6 +213,7 @@ class WaylandDragRig:
         if fault:
             env["BOLTTY_CONTROL_FAULT"] = fault
             env["BOLTTY_GATE_FAULT"] = fault
+        env.update(extra_env or {})
         # Never the desktop's compositor: sway gets no WAYLAND_DISPLAY, DISPLAY or SWAYSOCK of the caller's (a set
         # WAYLAND_DISPLAY would make it nest inside the user's session) and a runtime folder of the gate's own.
         need(
@@ -406,6 +418,7 @@ class X11DragRig(WaylandDragRig):
         app: Path,
         config: dict[str, Any] | None = None,
         fault: str | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         check_x11_prereqs()
         self.work = work
@@ -454,6 +467,7 @@ class X11DragRig(WaylandDragRig):
         if fault:
             env["BOLTTY_CONTROL_FAULT"] = fault
             env["BOLTTY_GATE_FAULT"] = fault
+        env.update(extra_env or {})
         # A display of the gate's own, never the desktop's: :300 up, and no Wayland at all, so the window is X11.
         boltty_gate_app.DISPLAY_FIRST, boltty_gate_app.DISPLAY_LAST = 300, 399
         xvfb, display = start_xvfb(f"{X11_SCREEN_W}x{X11_SCREEN_H}x24")
@@ -570,11 +584,18 @@ class X11DragRig(WaylandDragRig):
 PLATFORM = "wayland"
 
 
-def drag_rig(work: Path, app: Path, config: dict[str, Any] | None = None, fault: str | None = None) -> WaylandDragRig:
-    """The rig of the platform the gate runs on: --x11 picks the X11 one."""
+def drag_rig(
+    work: Path,
+    app: Path,
+    config: dict[str, Any] | None = None,
+    fault: str | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> WaylandDragRig:
+    """The rig of the platform the gate runs on: --x11 picks the X11 one. `extra_env` reaches the windows and the
+    server the first window starts."""
     if PLATFORM == "x11":
-        return X11DragRig(work, app, config=config, fault=fault)
-    return WaylandDragRig(work, app, config=config, fault=fault)
+        return X11DragRig(work, app, config=config, fault=fault, extra_env=extra_env)
+    return WaylandDragRig(work, app, config=config, fault=fault, extra_env=extra_env)
 
 
 def row_center(handle: WindowHandle, win_origin: tuple[int, int], tab_text: str) -> tuple[int, int]:
@@ -751,6 +772,48 @@ def check_wd5(suite: Suite) -> None:
 # ------------------------------------------------------------------ the X11 checks (--x11)
 
 
+# The server's drag token life in WD6, and how long the drag is held over B: long past it.
+REFUSED_TOKEN_MS = 800
+REFUSED_HOLD_S = 2.0
+REFUSAL = "the drag token is not valid for this tab"
+
+
+def check_wd6(suite: Suite) -> None:
+    """A drop the server refuses reaches the source as not taken, as a cancel, and the target says why."""
+    with drag_rig(
+        suite.check_folder("WD6"),
+        suite.app,
+        fault=suite.args.fault,
+        extra_env={"BOLTTY_GATE_DRAG_TOKEN_MS": str(REFUSED_TOKEN_MS)},
+    ) as rig:
+        a, b, _wa, _wb = two_windows(rig)
+        assert rig.owner is not None
+        before = placement(rig.owner)
+        rows_before = texts(a)
+        saw_line = [False]
+
+        def hold_over_b() -> None:
+            saw_line[0] = drawn(b.landmark("side-drop-line"))
+            time.sleep(REFUSED_HOLD_S)
+
+        rig.drag(row_center(a, (0, 0), "a2"), row_center(b, (1100, 0), "b1"), on_hover=hold_over_b)
+        need(saw_line[0], "no cross-window drag was under way over B (no drop line)")
+        line = need(wait(lambda: ended(a), 3), f"A recorded no end of its drag: {drag_lines(a)}")
+        problems = []
+        if line.get("outcome") != "cancelled":
+            problems.append(f"A's drag ended {line}, want outcome cancelled (a refused drop is not taken)")
+        if placement(rig.owner) != before:
+            problems.append(f"the refused drop changed the windows: before {before}, after {placement(rig.owner)}")
+        if not wait(lambda: texts(a) == rows_before, 2):
+            problems.append(f"A's rows {texts(a)} after the refused drop, were {rows_before}")
+        if texts(b) != ["b1"]:
+            problems.append(f"B's rows {texts(b)} after the refused drop, want ['b1']")
+        notice = wait(lambda: (b.landmark("notice") or {}).get("text") == REFUSAL and b.landmark("notice"), 2)
+        if not notice:
+            problems.append(f"B's notice {(b.landmark('notice') or {}).get('text')!r}, want {REFUSAL!r}")
+        need(not problems, "; ".join(problems))
+
+
 def texts(handle: WindowHandle) -> list[str]:
     return [str(r.get("text")) for r in handle.side_rows()]
 
@@ -902,6 +965,7 @@ CHECKS = {
     "WD3": check_wd3,
     "WD4": check_wd4,
     "WD5": check_wd5,
+    "WD6": check_wd6,
     "WX1": check_wx1,
     "WX2": check_wx2,
     "WX3": check_wx3,

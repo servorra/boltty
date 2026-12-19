@@ -274,7 +274,8 @@ impl MainWindow {
 
     /// Moves the dragged tab into this window with its token: after this window's last tab, then before the tab the
     /// drop line named, when it named one. The move runs inside the drop's own handling, so a move the server refuses
-    /// (a bad or spent token) refuses the drop too, and the drag's source hears it was not taken.
+    /// (a bad or spent token) refuses the drop too, and the drag's source hears it was not taken. The planted
+    /// `drop-refusal-unreported` keeps a refused drop accepted, so the source hears it was taken.
     fn land(&mut self, incoming: Incoming, window: &mut Window, cx: &mut Context<Self>) {
         let Some(own) = self.windows.own.clone() else {
             window.set_external_drop_accepted(false);
@@ -290,7 +291,9 @@ impl MainWindow {
                 &json!({"tab_id": tab, "window": own, "token": token}),
             )
             .map_err(|e| {
-                window.set_external_drop_accepted(false);
+                if !this.kit.record().faults().is("drop-refusal-unreported") {
+                    window.set_external_drop_accepted(false);
+                }
                 e.message
             })?;
             this.sync(window, cx)?;

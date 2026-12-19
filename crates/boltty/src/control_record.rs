@@ -624,6 +624,8 @@ pub enum Faults {
     DragAcceptsOtherInstance,
     /// The server keeps a window whose last tab a drag moved away, closed, instead of removing it.
     DragLastTabKeepsClosed,
+    /// A drop the server refused (its move failed) stays accepted, so the drag's source hears it was taken.
+    DropRefusalUnreported,
     /// A window ended by SIGTERM, SIGHUP or SIGINT leaves its group open (held for a window that is gone) instead of
     /// closing it, so the next window started makes a new group.
     SignalKeepsWindowOpen,
@@ -1639,6 +1641,7 @@ impl Faults {
             "drag-cancel-still-moves" => Self::DragCancelStillMoves,
             "drag-accepts-other-instance" => Self::DragAcceptsOtherInstance,
             "drag-last-tab-keeps-closed" => Self::DragLastTabKeepsClosed,
+            "drop-refusal-unreported" => Self::DropRefusalUnreported,
             "signal-keeps-window-open" => Self::SignalKeepsWindowOpen,
             "restored-window-not-reclaimed" => Self::RestoredWindowNotReclaimed,
             "end-shells-wrong-focus" => Self::EndShellsWrongFocus,

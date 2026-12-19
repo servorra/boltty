@@ -417,7 +417,9 @@ joins as the last tab. It keeps everything a moved tab keeps, and a window left 
 a tab from another server instance (no line shows) and from a drag that is not Boltty's own. On X11 Esc cancels the
 drag over any window, since the window the drag started in holds the keyboard until it ends. On Wayland Esc cancels
 it while it is over its own window; over another window it depends on the desktop, since some compositors keep keys
-from every window during a drag. A cancel, or a drop where no Boltty window takes it, changes nothing: a drag cannot
+from every window during a drag. A drop the session server refuses (the drag took too long, or the tab or window is
+gone) leaves the tab where it was, the window it was dropped on says why, and the window it came from treats it as a
+cancel. A cancel, or a drop where no Boltty window takes it, changes nothing: a drag cannot
 tear a tab off into a new window, since Wayland does not tell a drop on empty space from a cancel, so tearing off
 stays with **Move tab to new window**.
 
