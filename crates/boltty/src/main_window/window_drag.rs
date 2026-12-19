@@ -1,9 +1,10 @@
-//! Dragging a tab from one window's side tabs to another window of the same server (Wayland).
+//! Dragging a tab from one window's side tabs to another window of the same server (Wayland and X11).
 //!
 //! The source: a side-tab drag of a tab that leaves the window becomes a platform drag. The window asks its server for
 //! a single-use token for the tab (`tab_drag_token`) and offers `{instance, window, tab, token}` as JSON under
 //! [`MIME`]. What happens to the drag is the target's: a drop moves the tab, a drop on nothing or Esc changes nothing
-//! (Wayland cannot tell the two apart, so there is no tear-off by dragging; "Move tab to new window" tears off).
+//! (Wayland cannot tell the two apart, so there is no tear-off by dragging on either; "Move tab to new window" tears
+//! off).
 //!
 //! The target: a window takes such a drag only from its own server (the `instance`, a hash of the server's socket
 //! path, matches its own) and only while it holds a window group. Over the side tabs it shows the drop line and the
@@ -99,9 +100,23 @@ fn place_at(rows: &[(String, Bounds<Pixels>)], y: f32) -> Option<(Bounds<Pixels>
     Some((Bounds::new(foot, gpui::size(last.size.width, px(LINE))), None))
 }
 
+/// The control record's line for a platform drag this window started: `started` while it runs (no outcome), `ended`
+/// with `dropped` or `cancelled` once the platform said how it ended.
+fn platform_drag_line(tab: &str, outcome: Option<DragOutcome>) -> Value {
+    match outcome {
+        None => json!({"record": "platform-drag", "state": "started", "tab": tab}),
+        Some(outcome) => json!({
+            "record": "platform-drag",
+            "state": "ended",
+            "tab": tab,
+            "outcome": if outcome == DragOutcome::Dropped { "dropped" } else { "cancelled" },
+        }),
+    }
+}
+
 impl MainWindow {
-    /// A side-tab drag of a tab whose pointer left the window becomes a platform drag (Wayland only). True when it
-    /// did: the in-window drag is over, and the platform has the pointer until the drag ends.
+    /// A side-tab drag of a tab whose pointer left the window becomes a platform drag, where the platform can start
+    /// one. True when it did: the in-window drag is over, and the platform has the pointer until the drag ends.
     pub(super) fn hand_drag_to_platform(
         &mut self,
         position: Point<Pixels>,
@@ -119,7 +134,7 @@ impl MainWindow {
             && y >= 0.0
             && x < f32::from(viewport.width)
             && y < f32::from(viewport.height);
-        if inside || !side.moved || self.side_drag_cancelled() || std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        if inside || !side.moved || self.side_drag_cancelled() {
             return false;
         }
         let tab = tab.clone();
@@ -146,10 +161,11 @@ impl MainWindow {
         let bytes = payload.to_bytes();
         let held = self.drag.take();
         if window.start_platform_drag(ExternalDragPayload::Data { mime: MIME.to_owned(), bytes }) {
+            self.kit.record().theme(platform_drag_line(&tab, None));
             self.window_drag.outgoing = Some(tab);
             true
         } else {
-            // No platform drag here (X11): the drag stays in the window, refused outside it.
+            // The platform cannot start a drag now: the drag stays in the window, refused outside it.
             self.drag = held;
             false
         }
@@ -182,6 +198,8 @@ impl MainWindow {
         let Some(tab) = self.window_drag.outgoing.take() else {
             return;
         };
+        // Written first, so the line marks the moment the platform said the drag ended, before any fault acts.
+        self.kit.record().theme(platform_drag_line(&tab, Some(outcome)));
         if outcome == DragOutcome::Cancelled && self.kit.record().faults().is("drop-on-nothing-tears-off") {
             self.act(window, cx, move |this, _, _| {
                 crate::request_log::exchange(&this.client, 3, "tab_move", &json!({"tab_id": tab, "window": "new"}))
@@ -255,9 +273,11 @@ impl MainWindow {
     }
 
     /// Moves the dragged tab into this window with its token: after this window's last tab, then before the tab the
-    /// drop line named, when it named one.
+    /// drop line named, when it named one. The move runs inside the drop's own handling, so a move the server refuses
+    /// (a bad or spent token) refuses the drop too, and the drag's source hears it was not taken.
     fn land(&mut self, incoming: Incoming, window: &mut Window, cx: &mut Context<Self>) {
         let Some(own) = self.windows.own.clone() else {
+            window.set_external_drop_accepted(false);
             return;
         };
         let Payload { tab, token, .. } = incoming.payload;
@@ -269,7 +289,10 @@ impl MainWindow {
                 "tab_move",
                 &json!({"tab_id": tab, "window": own, "token": token}),
             )
-            .map_err(|e| e.message)?;
+            .map_err(|e| {
+                window.set_external_drop_accepted(false);
+                e.message
+            })?;
             this.sync(window, cx)?;
             if let Some(before) = before {
                 let count = this.workspace.groups.len();
@@ -372,6 +395,22 @@ fn dragged_tab(cx: &App) -> Option<ExternalData> {
 mod tests {
     use super::*;
     use gpui::{point, size};
+
+    #[test]
+    fn a_platform_drag_records_its_start_and_how_it_ended() {
+        assert_eq!(
+            platform_drag_line("t7", None),
+            json!({"record": "platform-drag", "state": "started", "tab": "t7"})
+        );
+        assert_eq!(
+            platform_drag_line("t7", Some(DragOutcome::Dropped)),
+            json!({"record": "platform-drag", "state": "ended", "tab": "t7", "outcome": "dropped"})
+        );
+        assert_eq!(
+            platform_drag_line("t7", Some(DragOutcome::Cancelled)),
+            json!({"record": "platform-drag", "state": "ended", "tab": "t7", "outcome": "cancelled"})
+        );
+    }
 
     fn row(y: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(8.0), px(y)), size(px(200.0), px(40.0)))

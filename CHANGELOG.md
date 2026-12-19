@@ -2,6 +2,11 @@
 
 ## 2.6.0 - Unreleased
 
+### Added
+
+- Tabs can be dragged from one window's side tabs to another window of the same server on X11 too, as on Wayland.
+  On X11 Esc cancels the drag over any window. A drop on nothing changes nothing there as well.
+
 ### Fixed
 
 - Settings > Keys lists Rename tab (Ctrl+Shift+R).

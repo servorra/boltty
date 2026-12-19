@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Cross-window Wayland tab drag gate for Boltty.
 
-Usage: gate_window_drag.py [--app PATH] [--server PATH] [--cli PATH]
+Usage: gate_window_drag.py [--x11] [--app PATH] [--server PATH] [--cli PATH]
                            [--fault NAME] [--only WD1,WD2,...] [--keep] [--manual-ok]
+
+With --x11 the same WD1 to WD5 run on a private Xvfb (:300 up, no window manager), the pointer and keys through
+XTEST (xdotool), then the X11 checks WX1 to WX5; their foreign X clients are xdnd_peer.py.
 
 Runs two Boltty windows side by side inside a private headless sway compositor driven by a virtual
 Wayland pointer (scripts/editor/virtual_pointer.py) and wtype. Prints SKIP (never PASS) when sway,
@@ -29,9 +32,23 @@ or "SKIP ID name: why"):
   WD5  drag-last-tab       Window B holds only b1, Window A holds a1: drag b1 from B onto A's side tabs and
                            release: b1 moves into A (same pid), B exits 0 and is NOT kept as closed.
 
+  WX1  x11-esc-over-other (X11) Drag a2 over B's side tabs (B's drop line shown), Esc, release: nothing moves, A
+                           records its drag ended "cancelled" (the dragging window holds the keyboard on X11).
+  WX2  x11-drop-on-plain   (X11) Drag a2 onto a foreign X window without XdndAware, release: A records its drag
+                           started and ended "cancelled", nothing moves.
+  WX3  x11-foreign-source  (X11) A foreign XDND source offers Boltty's type to B with another instance's hash, a
+                           bad token, and a 2 MiB payload: no XdndFinished reports success, every XdndStatus refuses
+                           (but for the bad token, which only the server judges at the drop), nothing moves, A and B
+                           stay up.
+  WX4  x11-silent-target   (X11) Drag a2 onto a foreign target that accepts and never sends XdndFinished: it sees
+                           the drop, A's drag ends within 6 s of the release, a2 stays; then a3 dragged into B lands.
+  WX5  x11-back-over-own   (X11) Drag a2 out of A (between the windows) and back to the top quarter of A's first
+                           row: A shows its drop line, a2 lands first.
+
 Planted faults (BOLTTY_CONTROL_FAULT, control-faults build):
-  drag-drop-ignored WD1 WD5      drop-on-nothing-tears-off WD2 WD4  drag-cancel-still-moves WD3
-  drag-accepts-other-instance WD4  drag-last-tab-keeps-closed WD5
+  drag-drop-ignored WD1 WD5 WX3 WX4 WX5     drop-on-nothing-tears-off WD2 WD4 WX1 WX2 WX4
+  drag-cancel-still-moves WD3 WX1           drag-accepts-other-instance WD4 WX3
+  drag-last-tab-keeps-closed WD5
 
 Prints "<gate>: PASS" (exit 0) or "<gate>: FAIL ..." (exit 1) last.
 """
@@ -39,6 +56,7 @@ Prints "<gate>: PASS" (exit 0) or "<gate>: FAIL ..." (exit 1) last.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import json
 import os
@@ -56,7 +74,8 @@ for _folder in (HERE, SCRIPTS, SCRIPTS / "window-chrome", SCRIPTS / "side-tabs",
         sys.path.insert(0, str(_folder))
 
 import boltty_config_xml
-from boltty_gate_app import render_env
+import boltty_gate_app
+from boltty_gate_app import render_env, start_xvfb
 from windows_kit import (
     MAIN_SCREEN,
     Fail,
@@ -73,6 +92,8 @@ from windows_kit import (
 )
 
 ORDER = ("WD1", "WD2", "WD3", "WD4", "WD5")
+# The X11 checks, run with --x11 after WD1 to WD5 there.
+X11_ORDER = ("WX1", "WX2", "WX3", "WX4", "WX5")
 
 NAMES = {
     "WD1": "drag-between",
@@ -80,15 +101,24 @@ NAMES = {
     "WD3": "drag-cancel",
     "WD4": "cross-instance",
     "WD5": "drag-last-tab",
+    "WX1": "x11-esc-over-other",
+    "WX2": "x11-drop-on-plain",
+    "WX3": "x11-foreign-source",
+    "WX4": "x11-silent-target",
+    "WX5": "x11-back-over-own",
 }
 
 FAULTS: dict[str, tuple[str, ...]] = {
-    # WD5 needs a drop into A to be taken as well.
-    "drag-drop-ignored": ("WD1", "WD5"),
-    # WD4's refused drop is a cancel at the source too, which the fault tears off.
-    "drop-on-nothing-tears-off": ("WD2", "WD4"),
-    "drag-cancel-still-moves": ("WD3",),
-    "drag-accepts-other-instance": ("WD4",),
+    # WD5 needs a drop into A to be taken as well; on X11 so do WX4's last drag and WX5's drop back over A, and an
+    # ignored drop is never refused, so WX3's bad token is answered as taken.
+    "drag-drop-ignored": ("WD1", "WD5", "WX3", "WX4", "WX5"),
+    # WD4's refused drop is a cancel at the source too, which the fault tears off; on X11 so are WX1's Esc, WX2's
+    # drop on a plain window and WX4's drop nobody finishes.
+    "drop-on-nothing-tears-off": ("WD2", "WD4", "WX1", "WX2", "WX4"),
+    # On X11 WX1's Esc over the other window is the same cancel.
+    "drag-cancel-still-moves": ("WD3", "WX1"),
+    # On X11 WX3's foreign source offers another instance's payload too.
+    "drag-accepts-other-instance": ("WD4", "WX3"),
     "drag-last-tab-keeps-closed": ("WD5",),
 }
 
@@ -221,6 +251,12 @@ class WaylandDragRig:
         self.sock = work / "window.sock"
         self.owner: RawConn | None = None
 
+    def focus(self, handle: WindowHandle) -> None:
+        """Gives window `handle` the keyboard: a key gives the headless sway a keyboard at all, then it is focused."""
+        subprocess.run(["wtype", "-s", "200", "-k", "Shift_L"], env=self.env, check=False)
+        self.swaymsg(f"[pid={handle.process.pid}] focus" if handle.process else "nop")
+        time.sleep(0.3)
+
     def swaymsg(self, *args: str) -> str:
         res = subprocess.run(["swaymsg", *args], env=self.env, capture_output=True, text=True, check=False)
         return res.stdout
@@ -348,6 +384,199 @@ class WaylandDragRig:
         return False
 
 
+X11_SCREEN_W, X11_SCREEN_H = 2200, 900
+# Where the foreign X11 peers put their windows: under both Boltty windows (WIN_H high), across the screen.
+PEER_GEOMETRY = (100, WIN_H + 30, 1900, X11_SCREEN_H - WIN_H - 50)
+PEER_POINT = (1050, WIN_H + 30 + (X11_SCREEN_H - WIN_H - 50) // 2)
+
+
+def check_x11_prereqs() -> None:
+    missing = [tool for tool in ("Xvfb", "xdotool") if not shutil.which(tool)]
+    if missing:
+        raise SkipCheck(f"{', '.join(missing)} not installed")
+
+
+class X11DragRig(WaylandDragRig):
+    """Two or more Boltty windows on a private Xvfb (:300 up, no window manager), the pointer and the keys driven
+    through XTEST by xdotool. The same calls as the Wayland rig, so WD1 to WD5 run unchanged."""
+
+    def __init__(
+        self,
+        work: Path,
+        app: Path,
+        config: dict[str, Any] | None = None,
+        fault: str | None = None,
+    ) -> None:
+        check_x11_prereqs()
+        self.work = work
+        self.app = app
+        self.fault = fault
+        self.procs: list[subprocess.Popen[bytes]] = []
+        for sub in ("home", "config/boltty", "data", "state", "cache", "runtime"):
+            folder = work / sub
+            folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+            folder.chmod(0o700)
+        self.home = work / "home"
+        self.runtime = work / "runtime"
+        (self.home / ".bashrc").write_text("unset PROMPT_COMMAND\nPS1='$ '\n", encoding="utf-8")
+        boltty_config_xml.mark_logo_shown(str(work / "state"))
+        self.config_path = work / "config/boltty/config.json"
+        base_cfg: dict[str, Any] = {
+            "post_ai": False,
+            "tab_style": "vertical",
+            "tab_groups": "project",
+            "tools_panel": "off",
+            "new_window_panes": 1,
+            "restore_layout": False,
+            "animations": False,
+            "cursor_blink": "off",
+            "ask_before_closing": False,
+        }
+        base_cfg.update(config or {})
+        self.config_path.write_text(json.dumps(base_cfg), encoding="utf-8")
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("XDG_", "BOLTTY", "WAYLAND", "DISPLAY", "DBUS", "SWAYSOCK", "GIT_"))
+        }
+        env.update(
+            HOME=str(self.home),
+            XDG_CONFIG_HOME=str(work / "config"),
+            XDG_DATA_HOME=str(work / "data"),
+            XDG_STATE_HOME=str(work / "state"),
+            XDG_CACHE_HOME=str(work / "cache"),
+            XDG_RUNTIME_DIR=str(self.runtime),
+            SHELL="/bin/bash",
+            TZ="UTC",
+            GSETTINGS_BACKEND="memory",
+        )
+        render_env(env)
+        if fault:
+            env["BOLTTY_CONTROL_FAULT"] = fault
+            env["BOLTTY_GATE_FAULT"] = fault
+        # A display of the gate's own, never the desktop's: :300 up, and no Wayland at all, so the window is X11.
+        boltty_gate_app.DISPLAY_FIRST, boltty_gate_app.DISPLAY_LAST = 300, 399
+        xvfb, display = start_xvfb(f"{X11_SCREEN_W}x{X11_SCREEN_H}x24")
+        self.procs.append(xvfb)
+        need(int(display.lstrip(":")) >= 300, f"the private X display is {display}, not :300 up")
+        env["DISPLAY"] = display
+        self.env = env
+        self.sock = work / "window.sock"
+        self.owner: RawConn | None = None
+        self.peers: list[subprocess.Popen[bytes]] = []
+        self.tabs: dict[str, str] = {}
+
+    def xdotool(self, *args: str) -> str:
+        done = subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True, check=False)
+        return done.stdout
+
+    def launch(
+        self,
+        name: str,
+        x: int,
+        y: int,
+        instance: str | None = None,
+    ) -> WindowHandle:
+        rec = self.work / f"controls-{name}.jsonl"
+        env = dict(self.env, BOLTTY_CONTROL_RECORD=str(rec), BOLTTY_FRAME_TRACE=str(self.work / f"frames-{name}.csv"))
+        cmd = [str(self.app), "--config", str(self.config_path), "--size", f"{WIN_W}x{WIN_H}"]
+        if instance:
+            cmd += ["--instance", instance]
+        else:
+            cmd += ["--socket", str(self.sock)]
+        proc = subprocess.Popen(
+            cmd,
+            env=env,
+            cwd=str(self.home),
+            stdout=subprocess.DEVNULL,
+            stderr=(self.work / f"win-{name}.err").open("wb"),
+        )
+        self.procs.append(proc)
+        if not instance:
+            until(lambda: proc.poll() is not None or self.sock.exists(), "window socket", 20)
+            need(proc.poll() is None, f"window {name} exited early")
+            if self.owner is None:
+                token = Path(f"{self.sock}.owner").read_text(encoding="utf-8").strip()
+                self.owner = RawConn(self.sock)
+                self.owner.auth(token)
+        wid = until(lambda: (self.xdotool("search", "--pid", str(proc.pid)).split() or [None])[0], f"window {name}", 20)
+        handle = WindowHandle(env, rec, proc, wid, self.owner)
+        need(wait(lambda: handle.screen(MAIN_SCREEN), 20), f"window {name} draws")
+        self.xdotool("windowsize", "--sync", wid, str(WIN_W), str(WIN_H))
+        self.xdotool("windowmove", "--sync", wid, str(x), str(y))
+        geometry = self.xdotool("getwindowgeometry", wid)
+        need(f"Position: {x},{y}" in geometry and f"Geometry: {WIN_W}x{WIN_H}" in geometry,
+             f"window {name} not placed at {x},{y} {WIN_W}x{WIN_H}: {geometry!r}")
+        time.sleep(0.3)
+        return handle
+
+    def focus(self, handle: WindowHandle) -> None:
+        self.xdotool("windowfocus", "--sync", str(handle.wid))
+        time.sleep(0.3)
+
+    def drag_path(self, points: list[tuple[int, int]], cancel_esc: bool = False, on_hover: Any = None) -> None:
+        """Presses at the first point, moves through the others in 4 px steps, then (Esc first, if asked) releases."""
+        sx, sy = points[0]
+        self.xdotool("mousemove", str(sx), str(sy))
+        time.sleep(0.1)
+        self.xdotool("mousedown", "1")
+        for ex, ey in points[1:]:
+            steps = max(10, int(max(abs(ex - sx), abs(ey - sy)) / 4))
+            for step in range(1, steps + 1):
+                self.xdotool("mousemove", str(int(sx + (ex - sx) * step / steps)), str(int(sy + (ey - sy) * step / steps)))
+                time.sleep(0.01)
+            sx, sy = ex, ey
+        time.sleep(0.3)
+        if on_hover is not None:
+            on_hover()
+        if cancel_esc:
+            self.xdotool("key", "Escape")
+            time.sleep(0.3)
+        self.xdotool("mouseup", "1")
+        time.sleep(0.4)
+
+    def drag(
+        self,
+        start: tuple[int, int],
+        end: tuple[int, int],
+        cancel_esc: bool = False,
+        on_hover: Any = None,
+    ) -> None:
+        self.drag_path([start, end], cancel_esc=cancel_esc, on_hover=on_hover)
+
+    def peer(self, *args: str) -> subprocess.Popen[bytes]:
+        """A foreign X11 client (xdnd_peer.py) on the gate's display."""
+        proc = subprocess.Popen([sys.executable, str(HERE / "xdnd_peer.py"), *args], env=self.env,
+                                stdout=subprocess.DEVNULL, stderr=(self.work / "peer.err").open("ab"))
+        self.peers.append(proc)
+        return proc
+
+    def close(self) -> None:
+        for proc in self.peers:
+            if proc.poll() is None:
+                proc.kill()
+        if self.owner is not None:
+            with contextlib.suppress(OSError):
+                self.owner.close()
+        for proc in reversed(self.procs):
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+PLATFORM = "wayland"
+
+
+def drag_rig(work: Path, app: Path, config: dict[str, Any] | None = None, fault: str | None = None) -> WaylandDragRig:
+    """The rig of the platform the gate runs on: --x11 picks the X11 one."""
+    if PLATFORM == "x11":
+        return X11DragRig(work, app, config=config, fault=fault)
+    return WaylandDragRig(work, app, config=config, fault=fault)
+
+
 def row_center(handle: WindowHandle, win_origin: tuple[int, int], tab_text: str) -> tuple[int, int]:
     row = need(next((r for r in handle.side_rows() if r.get("text") == tab_text), None), f"row {tab_text!r} missing")
     x, y, w, h = row["box"]
@@ -389,7 +618,7 @@ def require_support(rig: WaylandDragRig) -> None:
 
 
 def check_wd1(suite: Suite) -> None:
-    with WaylandDragRig(suite.check_folder("WD1"), suite.app, fault=suite.args.fault) as rig:
+    with drag_rig(suite.check_folder("WD1"), suite.app, fault=suite.args.fault) as rig:
         a = rig.launch("a", 0, 0)
         require_support(rig)
         b = rig.launch("b", 1100, 0)
@@ -422,7 +651,7 @@ def check_wd1(suite: Suite) -> None:
 
 
 def check_wd2(suite: Suite) -> None:
-    with WaylandDragRig(suite.check_folder("WD2"), suite.app, fault=suite.args.fault) as rig:
+    with drag_rig(suite.check_folder("WD2"), suite.app, fault=suite.args.fault) as rig:
         a = rig.launch("a", 0, 0)
         require_support(rig)
         rig.launch("b", 1100, 0)
@@ -441,7 +670,7 @@ def check_wd2(suite: Suite) -> None:
 
 
 def check_wd3(suite: Suite) -> None:
-    with WaylandDragRig(suite.check_folder("WD3"), suite.app, fault=suite.args.fault) as rig:
+    with drag_rig(suite.check_folder("WD3"), suite.app, fault=suite.args.fault) as rig:
         a = rig.launch("a", 0, 0)
         require_support(rig)
         b = rig.launch("b", 1100, 0)
@@ -453,10 +682,8 @@ def check_wd3(suite: Suite) -> None:
         before = placement(rig.owner)
 
         rows_before = [r.get("text") for r in a.side_rows()]
-        # A gets the keyboard: a key gives the headless sway a keyboard at all, then A is focused.
-        subprocess.run(["wtype", "-s", "200", "-k", "Shift_L"], env=rig.env, check=False)
-        rig.swaymsg(f"[pid={a.process.pid}] focus" if a.process else "nop")
-        time.sleep(0.3)
+        # A gets the keyboard.
+        rig.focus(a)
         saw_line = [False]
         # The top quarter of A's first row: the slot before it, where a drop would really move a2. The slot below a
         # row's middle is the one after it, a2's own place, where even a drop moves nothing.
@@ -478,7 +705,7 @@ def check_wd3(suite: Suite) -> None:
 
 def check_wd4(suite: Suite) -> None:
     cfg = {"instances": [{"name": "agents", "profile": "light"}]}
-    with WaylandDragRig(suite.check_folder("WD4"), suite.app, config=cfg, fault=suite.args.fault) as rig:
+    with drag_rig(suite.check_folder("WD4"), suite.app, config=cfg, fault=suite.args.fault) as rig:
         m = rig.launch("main", 0, 0, instance="main")
         g = rig.launch("agents", 1100, 0, instance="agents")
         main_sock = rig.runtime / "boltty/server.sock"
@@ -502,7 +729,7 @@ def check_wd4(suite: Suite) -> None:
 
 
 def check_wd5(suite: Suite) -> None:
-    with WaylandDragRig(suite.check_folder("WD5"), suite.app, fault=suite.args.fault) as rig:
+    with drag_rig(suite.check_folder("WD5"), suite.app, fault=suite.args.fault) as rig:
         a = rig.launch("a", 0, 0)
         require_support(rig)
         b = rig.launch("b", 1100, 0)
@@ -521,23 +748,183 @@ def check_wd5(suite: Suite) -> None:
         need(proc_alive(rig.owner.call(3, "hello")["server_pid"]), "server died")
 
 
+# ------------------------------------------------------------------ the X11 checks (--x11)
+
+
+def texts(handle: WindowHandle) -> list[str]:
+    return [str(r.get("text")) for r in handle.side_rows()]
+
+
+def two_windows(rig: X11DragRig) -> tuple[WindowHandle, WindowHandle, str, str]:
+    """A holds a1, a2 and a3, B holds b1; both windows placed side by side. rig.tabs maps the names to tab ids."""
+    a = rig.launch("a", 0, 0)
+    require_support(rig)
+    b = rig.launch("b", 1100, 0)
+    assert rig.owner is not None
+    wa, wb = window_of(a), window_of(b)
+    rig.owner.call(3, "tab_rename", tab_id=first_tab(rig.owner, wa), name="a1")
+    rig.tabs = {"a2": shell_tab_in(rig.owner, wa, "a2", rig.home), "a3": shell_tab_in(rig.owner, wa, "a3", rig.home)}
+    rig.owner.call(3, "tab_rename", tab_id=first_tab(rig.owner, wb), name="b1")
+    need(wait(lambda: texts(a) == ["a1", "a2", "a3"], 5), f"A rows not ready: {texts(a)}")
+    need(wait(lambda: texts(b) == ["b1"], 5), f"B rows not ready: {texts(b)}")
+    return a, b, wa, wb
+
+
+def drag_lines(handle: WindowHandle) -> list[dict[str, Any]]:
+    """The window's platform-drag record lines (started, ended with its outcome), oldest first."""
+    return [line for line in handle.records() if line.get("record") == "platform-drag"]
+
+
+def ended(handle: WindowHandle) -> dict[str, Any] | None:
+    return next((line for line in reversed(drag_lines(handle)) if line.get("state") == "ended"), None)
+
+
+def started_out(handle: WindowHandle) -> bool:
+    return any(line.get("state") == "started" for line in drag_lines(handle))
+
+
+def peer_log(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def check_wx1(suite: Suite) -> None:
+    """Esc while the drag is over the other window cancels it: on X11 the dragging window holds the keyboard."""
+    with drag_rig(suite.check_folder("WX1"), suite.app, fault=suite.args.fault) as rig:
+        a, b, _wa, _wb = two_windows(rig)
+        assert rig.owner is not None
+        before = placement(rig.owner)
+        rig.focus(a)
+        saw_line = [False]
+        rig.drag(row_center(a, (0, 0), "a2"), row_center(b, (1100, 0), "b1"), cancel_esc=True,
+                 on_hover=lambda: saw_line.__setitem__(0, drawn(b.landmark("side-drop-line"))))
+        need(saw_line[0], "no cross-window drag was under way before Esc (no drop line over B)")
+        need(placement(rig.owner) == before, f"Esc over B changed the windows: {placement(rig.owner)}")
+        line = need(wait(lambda: ended(a), 3), f"A recorded no end of its drag: {drag_lines(a)}")
+        need(line.get("outcome") == "cancelled", f"A's drag ended {line}, want cancelled")
+
+
+def check_wx2(suite: Suite) -> None:
+    """A drop on an X window without XdndAware moves nothing, and the source reports Cancelled."""
+    with drag_rig(suite.check_folder("WX2"), suite.app, fault=suite.args.fault) as rig:
+        a, _b, _wa, _wb = two_windows(rig)
+        assert isinstance(rig, X11DragRig) and rig.owner is not None
+        log = rig.work / "plain.log"
+        rig.peer("plain", "--log", str(log), "--geometry", ",".join(map(str, PEER_GEOMETRY)))
+        need(wait(lambda: peer_log(log), 5), "the plain window did not start")
+        before = placement(rig.owner)
+        rig.drag(row_center(a, (0, 0), "a2"), PEER_POINT)
+        need(wait(lambda: started_out(a), 2), f"A never handed the drag to X11 (no started line): {drag_lines(a)}")
+        line = need(wait(lambda: ended(a), 3), f"A recorded no end of its drag: {drag_lines(a)}")
+        need(line.get("outcome") == "cancelled", f"A's drag ended {line}, want cancelled")
+        need(placement(rig.owner) == before, f"a drop on a plain window changed the windows: {placement(rig.owner)}")
+        need("a2" in texts(a), f"a2 left A: {texts(a)}")
+
+
+def check_wx3(suite: Suite) -> None:
+    """A foreign XDND source offering Boltty's type with another instance's payload, a bad token, or 2 MiB: B
+    refuses each (every XdndStatus refuses), nothing moves, both windows stay up."""
+    with drag_rig(suite.check_folder("WX3"), suite.app, fault=suite.args.fault) as rig:
+        a, b, wa, _wb = two_windows(rig)
+        assert isinstance(rig, X11DragRig) and rig.owner is not None
+        a2 = rig.tabs["a2"]
+        own = hashlib.sha256(str(rig.sock).encode()).hexdigest()[:16]
+        good_token = str(rig.owner.call(3, "tab_drag_token", tab_id=a2)["token"])
+        payloads = {
+            "another instance": {"instance": "0" * 16, "window": wa, "tab": a2, "token": good_token},
+            "a bad token": {"instance": own, "window": wa, "tab": a2, "token": "f" * 32},
+            "2 MiB": {"instance": own, "window": wa, "tab": a2, "token": good_token, "pad": "x" * (2 << 20)},
+        }
+        before = placement(rig.owner)
+        at = row_center(b, (1100, 0), "b1")
+        for name, payload in payloads.items():
+            file = rig.work / f"payload-{len(name)}.json"
+            file.write_text(json.dumps(payload), encoding="utf-8")
+            log = rig.work / f"source-{len(name)}.log"
+            proc = rig.peer("source", "--log", str(log), "--target", str(b.wid), "--at", f"{at[0]},{at[1]}",
+                            "--payload", str(file))
+            need(wait(lambda proc=proc: proc.poll() is not None, 20), f"{name}: the foreign source did not finish")
+            events = peer_log(log)
+            statuses = [e for e in events if e.get("event") == "XdndStatus"]
+            finished = [e for e in events if e.get("event") == "XdndFinished"]
+            # Another instance's hash and an oversized payload are known to B before the drop: every answer refuses.
+            # A token only the server can judge, at the drop: B may accept while hovering, never report success.
+            if name != "a bad token":
+                need(all(not e["accept"] for e in statuses), f"{name}: B accepted the foreign drag: {statuses}")
+            need(not any(e["accept"] for e in finished), f"{name}: B reported a successful drop: {finished}")
+            need(placement(rig.owner) == before, f"{name}: the windows changed: {placement(rig.owner)}")
+            need(a.process is not None and a.process.poll() is None, f"{name}: window A exited")
+            need(b.process is not None and b.process.poll() is None, f"{name}: window B exited")
+
+
+def check_wx4(suite: Suite) -> None:
+    """A target that accepts and never sends XdndFinished: the source ends within 6 s and keeps working."""
+    with drag_rig(suite.check_folder("WX4"), suite.app, fault=suite.args.fault) as rig:
+        a, b, _wa, _wb = two_windows(rig)
+        assert isinstance(rig, X11DragRig) and rig.owner is not None
+        log = rig.work / "sink.log"
+        rig.peer("sink", "--log", str(log), "--geometry", ",".join(map(str, PEER_GEOMETRY)))
+        need(wait(lambda: peer_log(log), 5), "the sink did not start")
+        rig.drag(row_center(a, (0, 0), "a2"), PEER_POINT)
+        released = time.monotonic()
+        need(wait(lambda: any(e.get("event") == "XdndDrop" for e in peer_log(log)), 3),
+             f"the sink saw no XdndDrop: {peer_log(log)}")
+        line = wait(lambda: ended(a), 6.5)
+        took = time.monotonic() - released
+        need(line is not None and took <= 6.5, f"A's drag did not end within 6 s of the release ({took:.1f} s)")
+        need("a2" in texts(a), f"a2 left A after a drop nobody finished: {texts(a)}")
+        # A keeps working: a normal drag of a3 into B lands.
+        rig.drag(row_center(a, (0, 0), "a3"), row_center(b, (1100, 0), "b1"))
+        need(wait(lambda: "a3" in texts(b), 4), f"after the silent target, a3 did not move into B: {texts(b)}")
+
+
+def check_wx5(suite: Suite) -> None:
+    """Back over its own window after leaving it: the in-window drag resumes and the drop lands where shown."""
+    with drag_rig(suite.check_folder("WX5"), suite.app, fault=suite.args.fault) as rig:
+        a, _b, _wa, _wb = two_windows(rig)
+        assert isinstance(rig, X11DragRig) and rig.owner is not None
+        first = need(next((r for r in a.side_rows() if r.get("text") == "a1"), None), "A's first row")["box"]
+        before_first = (int(first[0] + first[2] / 2), int(first[1] + first[3] / 4))
+        start = row_center(a, (0, 0), "a2")
+        outside = (1050, start[1])  # between the windows: no window at all
+        saw_line = [False]
+        rig.drag_path([start, outside, before_first],
+                      on_hover=lambda: saw_line.__setitem__(0, drawn(a.landmark("side-drop-line"))))
+        need(started_out(a), f"the drag never left A (no started line): {drag_lines(a)}")
+        need(saw_line[0], "back over A, A showed no drop line")
+        need(wait(lambda: texts(a) == ["a2", "a1", "a3"], 3), f"a2 did not land before a1: {texts(a)}")
+
+
 CHECKS = {
     "WD1": check_wd1,
     "WD2": check_wd2,
     "WD3": check_wd3,
     "WD4": check_wd4,
     "WD5": check_wd5,
+    "WX1": check_wx1,
+    "WX2": check_wx2,
+    "WX3": check_wx3,
+    "WX4": check_wx4,
+    "WX5": check_wx5,
 }
 
 
 def main() -> int:
-    parser = make_parser("Boltty cross-window Wayland tab drag gate", ORDER)
+    global PLATFORM
+    # --x11 runs the gate on a private Xvfb: WD1 to WD5 there, then WX1 to WX5.
+    x11 = "--x11" in sys.argv
+    if x11:
+        sys.argv.remove("--x11")
+        PLATFORM = "x11"
+    order = ORDER + X11_ORDER if x11 else ORDER
+    parser = make_parser("Boltty cross-window tab drag gate (Wayland, or X11 with --x11)", order)
     args = parser.parse_args()
     if args.fault and args.fault not in FAULTS:
         print(f"FAIL: unknown fault {args.fault!r}; known faults: {', '.join(FAULTS)}", flush=True)
         return 1
-    suite = Suite("gate-window-drag", "BOLTTY_WINDOW_DRAG_WORK", ORDER, NAMES, FAULTS, args)
-    for cid in ORDER:
+    suite = Suite("gate-window-drag", "BOLTTY_WINDOW_DRAG_WORK", order, NAMES, FAULTS, args)
+    for cid in order:
         if cid in suite.selected:
             suite.run_check(cid, lambda fn=CHECKS[cid]: fn(suite))
     return suite.finish()

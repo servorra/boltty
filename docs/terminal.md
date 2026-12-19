@@ -408,14 +408,15 @@ open beside it stays in its window. A window left with no tabs closes. **Merge a
 own and in the order the windows were last used; it asks nothing, since nothing ends, and a line under the title bar
 says `Merged M windows into this one: N tabs.`
 
-**Dragging a tab to another window** (Wayland): drag a tab's row out of the side tabs and over another window of the
-same session server. Over that window's side tabs a line shows where it lands; anywhere else in the window it joins as
-the last tab. It keeps everything a moved tab keeps, and a window left with no tabs closes. A window refuses a tab
-from another server instance (no line shows) and from a drag that is not Boltty's own. Esc cancels the drag while
-it is over its own window; over another window it depends on the desktop, since some compositors keep keys from every
-window during a drag. A cancel, or a drop where no Boltty window takes it, changes nothing: a drag cannot tear a tab
-off into a new window, since Wayland does not tell a drop on empty space from a cancel, so tearing off stays with
-**Move tab to new window**. On X11 a tab drag stays inside its window; dragging between windows there comes later.
+**Dragging a tab to another window** (Wayland and X11): drag a tab's row out of the side tabs and over another window
+of the same session server. Over that window's side tabs a line shows where it lands; anywhere else in the window it
+joins as the last tab. It keeps everything a moved tab keeps, and a window left with no tabs closes. A window refuses
+a tab from another server instance (no line shows) and from a drag that is not Boltty's own. On X11 Esc cancels the
+drag over any window, since the window the drag started in holds the keyboard until it ends. On Wayland Esc cancels
+it while it is over its own window; over another window it depends on the desktop, since some compositors keep keys
+from every window during a drag. A cancel, or a drop where no Boltty window takes it, changes nothing: a drag cannot
+tear a tab off into a new window, since Wayland does not tell a drop on empty space from a cancel, so tearing off
+stays with **Move tab to new window**.
 
 **Closing a window** asks only about drafts (see [Closing](#closing)), then keeps its tabs in the session server as a
 closed window: its shells and agents run on. **Reopen closed window…** (the app menu, with the count of closed
