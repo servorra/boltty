@@ -572,6 +572,8 @@ pub enum Faults {
     ReopenAllIgnored,
     /// After an update the window links its panes again one after another on its own thread.
     RelinkPerPane,
+    /// A side tab reads a running command's pane as at its shell whenever the shell is the foreground program, as before.
+    RunningCommandAtShell,
     /// The help panel's model name wraps inside its header, as before, instead of keeping to one line.
     HelpModelWraps,
     /// The panes never tell a program that asked for focus reports (DECSET 1004) that they gained or lost the
@@ -1604,6 +1606,7 @@ impl Faults {
             "old-server-move-enabled" => Self::OldServerMoveEnabled,
             "reopen-all-ignored" => Self::ReopenAllIgnored,
             "relink-per-pane" => Self::RelinkPerPane,
+            "running-command-at-shell" => Self::RunningCommandAtShell,
             "help-model-wraps" => Self::HelpModelWraps,
             "no-focus-in-out" => Self::NoFocusInOut,
             "system-theme-always-dark" => Self::SystemThemeAlwaysDark,

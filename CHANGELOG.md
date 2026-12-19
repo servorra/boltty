@@ -13,6 +13,9 @@
 
 ### Fixed
 
+- A side tab running a typed command stays "working" for as long as the command runs. Before, a command such as a
+  shell loop flipped its row between working and quiet about once a second, while the shell ran between the loop's own
+  programs, and the window drew a frame for each flip even when the tab was hidden.
 - Settings > Keys lists Rename tab (Ctrl+Shift+R).
 - The help panel keeps its model's name on one line in its header: whole when it fits, else cut with an ellipsis and
   shown whole on hover, instead of breaking onto a second line that the header cuts off.

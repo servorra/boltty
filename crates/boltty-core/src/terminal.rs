@@ -771,6 +771,10 @@ impl Terminal {
     pub(crate) fn prompt_waiting(&self) -> bool {
         self.observer.prompt_waiting
     }
+    /// Whether a typed command runs now: the shell marked its start (OSC 133 C) and not yet its end (D).
+    pub(crate) fn command_running(&self) -> bool {
+        self.observer.active.is_some()
+    }
     /// Whether the shell has shown OSC 133 marks: a prompt, or a command block.
     pub(crate) fn shell_marked(&self) -> bool {
         self.observer.prompt_waiting || self.observer.active.is_some() || !self.observer.blocks.is_empty()

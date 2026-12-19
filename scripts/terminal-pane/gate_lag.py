@@ -1,27 +1,34 @@
 #!/usr/bin/env python3
 """Gate: a window with many panes costs a typed key what a window with two does, and idles without drawing.
 
-Usage: gate_lag.py [--app PATH] [--only L3] [--fault NAME] [--keep]
+Usage: gate_lag.py [--app PATH] [--only L3,L4] [--fault NAME] [--keep]
 
 Windows: boltty (--app, else $BOLTTY_BIN, else target/release/boltty, built with control-faults) in the side tabs
 harness (side_window.py: a private Xvfb, socket and session server), config {tab_style vertical, tools_panel off}.
 "41 panes" is 40 tabs, the last one split right with Ctrl+Shift+D. The window runs with BOLTTY_REQUEST_LOG, so it
-writes one line per request it sends to its server ("<operation> <pane id>"); frames drawn are the control record's
-frame lines.
+writes one line per request it sends to its server ("<operation> <pane id>"); frames drawn are the frame trace's
+`frame` lines (BOLTTY_FRAME_TRACE, one per frame presented). "Busy" tabs run
+`i=0; while :; do printf 'busy %d\n' $((i+=1)); sleep 0.005; done` as a typed command and are not shown.
 
 Expected results, fixed before the run:
   L3 idle-quiet   41 panes, the window's own window group. The window is unfocused (X focus None) and the pointer is
                   off it, so no caret blinks and nothing is hovered. After it settles (3 s without a drawn frame, at
                   most 30 s of waiting), for 10 s: 0 frames drawn, and 0 `workspace_get` and 0 `windows_list`
                   requests in the window's request log.
+  L4 busy-hidden  41 panes, tabs 1 to 8 busy (hidden; the last tab is shown), the window unfocused, the pointer off
+                  it. After it settles as in L3, for 10 s: 0 frames drawn.
 
 Prints one "PASS Ln name" or "FAIL Ln name: why" line per check, then PASS (exit 0) or FAIL (exit 1). Planted fault
 (BOLTTY_CONTROL_FAULT): status-global-revision, the server's status answers the global workspace revision whatever
 the caller's window group (as 2.5), so the window sees an outside change every status tick; it must fail L3.
+running-command-at-shell, a pane whose typed command is still running (its OSC 133 block open) counts as at the
+shell whenever the shell itself is its foreground program, between a loop's children, so a busy hidden tab's row
+flips between working and quiet (as 2.6.0-dev.7); it must fail L4.
 """
 
 from __future__ import annotations
 
+import base64
 import os
 import shutil
 import signal
@@ -48,8 +55,10 @@ APP = Path(arg("--app", os.environ.get("BOLTTY_BIN", str(REPO / "target/release/
 FAULT = arg("--fault")
 ONLY = set((arg("--only", "") or "").split(",")) - {""}
 KEEP = "--keep" in ARGS
-NAMES = {"L3": "idle-quiet"}
-FAULTS = {"status-global-revision": {"L3"}}
+NAMES = {"L3": "idle-quiet", "L4": "busy-hidden"}
+FAULTS = {"status-global-revision": {"L3"}, "running-command-at-shell": {"L4"}}
+BUSY_TABS = 8
+BUSY = "i=0; while :; do printf 'busy %d\\n' $((i+=1)); sleep 0.005; done\n"
 TABS = 40
 QUIET_SECONDS, SETTLE_LIMIT, WATCH_SECONDS = 3.0, 30.0, 10.0
 WATCHED_OPS = ("workspace_get", "windows_list")
@@ -104,19 +113,42 @@ def window_with_panes(work: Path, log: Path) -> SideWindow:
     return win
 
 
+def settle(win: SideWindow) -> None:
+    """Waits until the window has presented no frame for QUIET_SECONDS (at most SETTLE_LIMIT)."""
+    deadline = time.monotonic() + SETTLE_LIMIT
+    last, quiet_since = frames_presented(win), time.monotonic()
+    while time.monotonic() < deadline and time.monotonic() - quiet_since < QUIET_SECONDS:
+        time.sleep(0.2)
+        now = frames_presented(win)
+        if now != last:
+            last, quiet_since = now, time.monotonic()
+
+
+def l4(work: Path) -> None:
+    win = window_with_panes(work, work / "requests.log")
+    try:
+        for group in win.workspace()["groups"][1 : BUSY_TABS + 1]:
+            pane = leaves(group["layout"])[0]
+            win.owner.call(3, "input", tab_id=pane, data=base64.b64encode(BUSY.encode()).decode())
+        time.sleep(2.0)
+        win.unfocus()
+        win.away()
+        settle(win)
+        frames = frames_presented(win)
+        time.sleep(WATCH_SECONDS)
+        drawn = frames_presented(win) - frames
+        check("L4", drawn == 0, f"{drawn} frames drawn in {WATCH_SECONDS:g} s with {BUSY_TABS} busy hidden tabs")
+    finally:
+        win.close()
+
+
 def l3(work: Path) -> None:
     log = work / "requests.log"
     win = window_with_panes(work, log)
     try:
         win.unfocus()
         win.away()
-        deadline = time.monotonic() + SETTLE_LIMIT
-        last, quiet_since = frames_presented(win), time.monotonic()
-        while time.monotonic() < deadline and time.monotonic() - quiet_since < QUIET_SECONDS:
-            time.sleep(0.2)
-            now = frames_presented(win)
-            if now != last:
-                last, quiet_since = now, time.monotonic()
+        settle(win)
         frames, asked = frames_presented(win), len(requests(log))
         time.sleep(WATCH_SECONDS)
         drawn = frames_presented(win) - frames
@@ -135,7 +167,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     if FAULT and FAULT not in FAULTS:
         raise SystemExit(f"unknown fault {FAULT!r}; the faults are {', '.join(FAULTS)}")
-    for number, step in (("L3", l3),):
+    for number, step in (("L3", l3), ("L4", l4)):
         if ONLY and number not in ONLY:
             continue
         work = Path(tempfile.mkdtemp(prefix="boltty-lag-"))

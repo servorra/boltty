@@ -1590,7 +1590,10 @@ impl Engine {
                 let agent_tool = tab.agent_tool.lock().unwrap().clone();
                 let terminal = tab.terminal.lock().unwrap();
                 let title = terminal.title().map(|title| self.mask_message(&title));
-                Ok(json!({"cwd":cwd,"exe":exe,"program":program.map(|name|self.mask_message(&name)),"title":title,"rows":terminal.size.0,"cols":terminal.size.1,"agent_tool":agent_tool}))
+                // A typed command still running (its block open), even while the shell itself is the foreground
+                // program between the command's own children (a `while` loop between its `sleep`s).
+                let command_running = terminal.command_running();
+                Ok(json!({"cwd":cwd,"exe":exe,"program":program.map(|name|self.mask_message(&name)),"title":title,"rows":terminal.size.0,"cols":terminal.size.1,"agent_tool":agent_tool,"command_running":command_running}))
             }
             "close_info" => {
                 // What a close of this terminal would end, for the window's question: every process in its

@@ -180,7 +180,7 @@ window that held it, until it claims another group, gets an empty view from `wor
 and its `workspace_set` is refused with the same `not_found`. Its connections stay open. The window groups'
 operations are below.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":7,"image":"1234:1","build":{"version":"2.6.0-dev.7","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":7,"image":"1234:1","build":{"version":"2.6.0-dev.8","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 
@@ -353,7 +353,7 @@ Request: `{"v":3,"id":"7","op":"update_server","end_shells":false}` Response: `{
 | terminal_cwd | Absolute cwd or null; source osc7, proc or null; no guessed directory |
 | close_info | `members`: every process in the terminal's session besides its shell, each `{pid, name, argv, state, foreground, seconds}` (`name` is the kernel's name for it, `argv` its first 8 arguments masked like the screen, `state` R, S, D or T, `foreground` whether it is in the terminal's foreground group); `title` the title a program set, or null; the window asks it before a close |
 | focus_set | tab_id string or null; publish/clear this owner's focus claim, cleared on disconnect |
-| terminal_info | Process cwd/exe and rows/cols; no process or unavailable data is an error |
+| terminal_info | Process cwd/exe and rows/cols, the foreground `program`, and `command_running` (true while a typed command's block is open: OSC 133 C seen, D not yet); no process or unavailable data is an error |
 | block_events | Completion metadata, including duration/focus at completion; after/limit paging, no terminal text |
 | window_search | Literal query up to 256 bytes, optional after {row,col}/backwards; total, selected, snapshot and highlights; joins soft wraps |
 | clipboard_events | Drain at most one bounded event according to write/read booleans; write data is base64 |

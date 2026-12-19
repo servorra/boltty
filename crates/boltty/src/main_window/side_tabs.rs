@@ -484,9 +484,15 @@ pub(super) fn read_pane_look(
         .as_str()
         .and_then(|exe| Path::new(exe).file_name())
         .map(|name| name.to_string_lossy().into_owned());
-    let at_shell = program
-        .as_deref()
-        .is_none_or(|program| Some(program) == shell_name.as_deref() || SHELLS.contains(&program));
+    // A typed command that is still running keeps the row working while the shell is the foreground program between
+    // its children (a `while` loop between its `sleep`s), which would otherwise flip the row each time (the planted
+    // `running-command-at-shell` reads the foreground program alone, as before). An older server does not say.
+    let running = info["command_running"] == true
+        && !crate::control_record::Faults::from_environment().is("running-command-at-shell");
+    let at_shell = !running
+        && program
+            .as_deref()
+            .is_none_or(|program| Some(program) == shell_name.as_deref() || SHELLS.contains(&program));
     let waiting = input.as_ref().is_some_and(|reply| reply["waiting"] == true);
     let alternate = input
         .as_ref()
@@ -2921,6 +2927,23 @@ mod tests {
             "a\u{fffd}b\u{fffd}c\u{fffd}d\u{fffd}e\u{fffd}f\u{fffd}g"
         );
         assert_eq!(escape("plain ~/git/boltty"), "plain ~/git/boltty");
+    }
+
+    #[test]
+    fn a_running_command_stays_working_while_its_shell_is_in_front() {
+        let tools = [tool("pi", "/tmp/fake/pi")];
+        let read = |running: Option<bool>| {
+            let mut info = serde_json::json!({"cwd": "", "exe": "/usr/bin/bash", "program": "bash"});
+            if let Some(running) = running {
+                info["command_running"] = running.into();
+            }
+            read_pane_look(Some(&info), None, None, false, &mut DiskLooks::default())
+        };
+        // A `while` loop between its `sleep`s: bash is in front, but its block is open.
+        assert_eq!(state_of(&read(Some(true)), None, &tools, false), RowState::Working);
+        // Back at the prompt, and with a server that does not say.
+        assert_eq!(state_of(&read(Some(false)), None, &tools, false), RowState::Quiet);
+        assert_eq!(state_of(&read(None), None, &tools, false), RowState::Quiet);
     }
 
     #[test]
