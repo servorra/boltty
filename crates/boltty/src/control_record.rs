@@ -642,6 +642,8 @@ pub enum Faults {
     WindowOpensInPane,
     WindowViewAll,
     StatusGlobalRevision,
+    SideTabsUncached,
+    SideCacheKeyMissesState,
     ClosedWindowEndsShells,
     ServersPageMissing,
     ServersWrongCardOrder,
@@ -1651,6 +1653,8 @@ impl Faults {
             "window-opens-in-pane" => Self::WindowOpensInPane,
             "window-view-all" => Self::WindowViewAll,
             "status-global-revision" => Self::StatusGlobalRevision,
+            "side-tabs-uncached" => Self::SideTabsUncached,
+            "side-cache-key-misses-state" => Self::SideCacheKeyMissesState,
             "closed-window-ends-shells" => Self::ClosedWindowEndsShells,
             "servers-page-missing" => Self::ServersPageMissing,
             "servers-wrong-card-order" => Self::ServersWrongCardOrder,
@@ -4587,6 +4591,7 @@ pub enum Part {
 }
 
 /// What the builder of a control says about it; the rest is measured.
+#[derive(Clone, PartialEq)]
 pub struct ControlSpec {
     pub screen: &'static str,
     pub id: u32,
@@ -4641,6 +4646,7 @@ pub fn cursor_name(style: CursorStyle) -> &'static str {
 }
 
 /// One control as measured in the frame being drawn.
+#[derive(Clone, PartialEq)]
 struct Entry {
     spec: ControlSpec,
     painted: DeviceBox,
@@ -4651,7 +4657,7 @@ struct Entry {
 
 type Key = (&'static str, u32);
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Frame {
     controls: Vec<Entry>,
     parts: BTreeMap<(&'static str, u32, Part), DeviceBox>,
@@ -4682,6 +4688,86 @@ struct Frame {
     late: BTreeSet<String>,
 }
 
+impl Frame {
+    /// What this frame holds that `before` did not: the controls added since, and the entries added or changed. The
+    /// frame-wide fields (keyboard, scale, flushed, late) are left out.
+    fn written_since(&self, before: &Frame) -> Frame {
+        fn changed<K: Ord + Clone, V: PartialEq + Clone>(
+            now: &BTreeMap<K, V>,
+            before: &BTreeMap<K, V>,
+        ) -> BTreeMap<K, V> {
+            now.iter()
+                .filter(|(key, value)| before.get(*key) != Some(*value))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        }
+        Frame {
+            controls: self
+                .controls
+                .get(before.controls.len()..)
+                .unwrap_or_default()
+                .to_vec(),
+            parts: changed(&self.parts, &before.parts),
+            landmarks: changed(&self.landmarks, &before.landmarks),
+            surfaces: changed(&self.surfaces, &before.surfaces),
+            landmark_texts: changed(&self.landmark_texts, &before.landmark_texts),
+            landmark_fields: changed(&self.landmark_fields, &before.landmark_fields),
+            popovers: changed(&self.popovers, &before.popovers),
+            bodies: changed(&self.bodies, &before.bodies),
+            screen_fields: changed(&self.screen_fields, &before.screen_fields),
+            motions: changed(&self.motions, &before.motions),
+            motion_starts: changed(&self.motion_starts, &before.motion_starts),
+            ..Frame::default()
+        }
+    }
+
+    /// Adds what `written` holds: its controls at `at` among this frame's (at the end without a place), its entries
+    /// over this frame's.
+    fn add(&mut self, written: &Frame, at: Option<usize>) {
+        let at = at.unwrap_or(self.controls.len()).min(self.controls.len());
+        self.controls
+            .splice(at..at, written.controls.iter().cloned());
+        self.parts
+            .extend(written.parts.iter().map(|(k, v)| (*k, *v)));
+        self.landmarks
+            .extend(written.landmarks.iter().map(|(k, v)| (*k, *v)));
+        self.surfaces
+            .extend(written.surfaces.iter().map(|(k, v)| (*k, *v)));
+        self.landmark_texts
+            .extend(written.landmark_texts.iter().map(|(k, v)| (*k, v.clone())));
+        self.landmark_fields
+            .extend(written.landmark_fields.iter().map(|(k, v)| (*k, v.clone())));
+        self.popovers
+            .extend(written.popovers.iter().map(|(k, v)| (*k, v.clone())));
+        self.bodies
+            .extend(written.bodies.iter().map(|(k, v)| (*k, *v)));
+        self.screen_fields
+            .extend(written.screen_fields.iter().map(|(k, v)| (*k, v.clone())));
+        self.motions
+            .extend(written.motions.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.motion_starts
+            .extend(written.motion_starts.iter().map(|(k, v)| (k.clone(), *v)));
+    }
+}
+
+/// What a cached view writes into the record. A frame that reuses the view runs none of its code, so what it wrote
+/// the last time it was drawn is carried into that frame, at the place of its marker.
+#[derive(Default)]
+struct Slot {
+    /// What the view wrote the last frame it was drawn: its build and its paint.
+    kept: Frame,
+    /// What it has written in the frame being drawn, when that frame draws it.
+    written: Frame,
+    /// The frame being drawn draws the view (rather than reusing it).
+    drawn: bool,
+    /// The record as it was when the view's build or paint began.
+    before: Option<Frame>,
+    /// Where the view's controls go among the frame's controls: the number before its marker.
+    at: Option<usize>,
+    /// Under the cache check: this frame would have reused the view, so what it writes now must be what it kept.
+    expect_same: bool,
+}
+
 struct Writer {
     out: Box<dyn Write>,
     faults: Faults,
@@ -4698,6 +4784,8 @@ struct Writer {
     window: Option<&'static str>,
     /// Frames written under the test clock so far, for the `frame` lines' numbers.
     frames: u64,
+    /// Cached views' writes, by view (see [`Slot`]).
+    slots: BTreeMap<&'static str, Slot>,
 }
 
 /// The record's handle: cheap to clone, and inert when the record is off.
@@ -4743,6 +4831,7 @@ impl ControlRecord {
             late_before: BTreeSet::new(),
             window: None,
             frames: 0,
+            slots: BTreeMap::new(),
         };
         Self(Some(Rc::new(RefCell::new(writer))))
     }
@@ -4813,6 +4902,13 @@ impl ControlRecord {
                 .collect();
             *late_before = std::mem::take(&mut frame.late);
             writer.frame = Frame::default();
+            for slot in writer.slots.values_mut() {
+                slot.written = Frame::default();
+                slot.drawn = false;
+                slot.before = None;
+                slot.at = None;
+                slot.expect_same = false;
+            }
             for key in gone {
                 if let Err(error) = writer.write_gone(&key) {
                     eprintln!("writing the control record: {error}");
@@ -5270,6 +5366,7 @@ impl ControlRecord {
                 let mut writer = writer.borrow_mut();
                 writer.frame.keyboard = window.last_input_was_keyboard();
                 writer.frame.scale = window.scale_factor();
+                writer.settle_slots();
                 if let Err(error) = writer.write_changes().and_then(|()| writer.write_motions()) {
                     eprintln!("writing the control record: {error}");
                 }
@@ -5295,6 +5392,80 @@ impl ControlRecord {
         if let Err(error) = writer.borrow_mut().write_line(&line) {
             eprintln!("writing the control record: {error}");
         }
+    }
+
+    /// Cached view `name` begins writing (its build, or its paint): what it writes from here to
+    /// [`Self::slot_end`] is kept for the frames that reuse the view.
+    pub fn slot_begin(&self, name: &'static str) {
+        let Some(writer) = &self.0 else { return };
+        let mut writer = writer.borrow_mut();
+        let before = writer.frame.clone();
+        let slot = writer.slots.entry(name).or_default();
+        slot.drawn = true;
+        slot.before = Some(before);
+    }
+
+    /// Cached view `name` has finished writing its build or its paint.
+    pub fn slot_end(&self, name: &'static str) {
+        let Some(writer) = &self.0 else { return };
+        let mut writer = writer.borrow_mut();
+        let Writer { frame, slots, .. } = &mut *writer;
+        let Some(slot) = slots.get_mut(name) else {
+            return;
+        };
+        if let Some(before) = slot.before.take() {
+            let written = frame.written_since(&before);
+            slot.written.add(&written, None);
+        }
+    }
+
+    /// Placed right before cached view `name` in the window: where the view's controls go among the frame's.
+    pub fn slot_marker(&self, name: &'static str) -> AnyElement {
+        let Some(writer) = self.0.clone() else {
+            return div().into_any_element();
+        };
+        canvas(
+            |_, _, _| (),
+            move |_, (), _, _| {
+                let mut writer = writer.borrow_mut();
+                let at = writer.frame.controls.len();
+                writer.slots.entry(name).or_default().at = Some(at);
+            },
+        )
+        .absolute()
+        .into_any_element()
+    }
+
+    /// Placed first and last in cached view `name`'s content: its paint begins and ends there.
+    pub fn slot_paint_edge(&self, name: &'static str, begin: bool) -> AnyElement {
+        let record = self.clone();
+        if record.0.is_none() {
+            return div().into_any_element();
+        }
+        canvas(
+            |_, _, _| (),
+            move |_, (), _, _| {
+                if begin {
+                    record.slot_begin(name);
+                } else {
+                    record.slot_end(name);
+                }
+            },
+        )
+        .absolute()
+        .into_any_element()
+    }
+
+    /// Under the cache check (`BOLTTY_CACHE_CHECK`): the frame being drawn would have reused cached view `name` but
+    /// draws it anyway, and what it writes must be what the view kept, or a `stale-cache` line says what differs.
+    pub fn slot_expect_same(&self, name: &'static str) {
+        let Some(writer) = &self.0 else { return };
+        writer
+            .borrow_mut()
+            .slots
+            .entry(name)
+            .or_default()
+            .expect_same = true;
     }
 
     /// Writes an activation line. Nothing is written on press: a control fires on release or on a key.
@@ -5546,6 +5717,90 @@ fn control_state(enabled: bool, interaction: Interaction) -> &'static str {
 
 fn opt_box(measured: Option<&DeviceBox>) -> Value {
     measured.map_or(Value::Null, |b| json!(b))
+}
+
+impl Writer {
+    /// At the frame's end: a cached view drawn in this frame keeps what it wrote; one the frame reused (its marker was
+    /// drawn, the view not) has what it kept added to the frame, and one not in the frame at all adds nothing. Under the cache check a view drawn where it would have been reused must have written
+    /// what it kept.
+    fn settle_slots(&mut self) {
+        let mut stale = Vec::new();
+        let Writer { frame, slots, .. } = self;
+        for (name, slot) in slots.iter_mut() {
+            if slot.drawn {
+                if slot.expect_same && slot.written != slot.kept {
+                    stale.push(json!({"record": "stale-cache", "view": name,
+                        "differs": differences(&slot.kept, &slot.written)}));
+                }
+                slot.kept = std::mem::take(&mut slot.written);
+            } else if slot.at.is_some() {
+                // Reused: the view's marker was drawn, so the view is in the frame.
+                frame.add(&slot.kept, slot.at);
+            }
+        }
+        for line in stale {
+            if let Err(error) = self.write_line(&line) {
+                eprintln!("writing the control record: {error}");
+            }
+        }
+    }
+}
+
+/// The parts of two records of one cached view that differ, for a `stale-cache` line: each control whose line differs
+/// (kept, then drawn), each landmark field that differs (its old and new value), and the other parts by name.
+fn differences(kept: &Frame, written: &Frame) -> Vec<String> {
+    let mut parts = Vec::new();
+    let line = |entry: &Entry| {
+        format!(
+            "{}:{}:{}:{}:{:?}",
+            entry.spec.screen, entry.spec.id, entry.spec.label, entry.state, entry.hit
+        )
+    };
+    let old: Vec<String> = kept.controls.iter().map(line).collect();
+    let new: Vec<String> = written.controls.iter().map(line).collect();
+    for (index, drawn) in new.iter().enumerate() {
+        if old.get(index) != Some(drawn) {
+            let was = old.get(index).map_or("none", String::as_str);
+            parts.push(format!("control {was} -> {drawn}"));
+        }
+    }
+    if old.len() > new.len() {
+        parts.push(format!("{} controls fewer", old.len() - new.len()));
+    }
+    for ((name, index), fields) in &written.landmark_fields {
+        let before = kept.landmark_fields.get(&(*name, *index));
+        for (field, value) in fields {
+            let was = before.and_then(|before| before.get(field));
+            if was != Some(value) {
+                let was = was.map_or_else(|| "none".to_owned(), Value::to_string);
+                parts.push(format!("field {name} {index} {field}: {was} -> {value}"));
+            }
+        }
+    }
+    for ((name, index), drawn) in &written.landmarks {
+        if kept.landmarks.get(&(*name, *index)) != Some(drawn) {
+            parts.push(format!("landmark {name} {index}"));
+        }
+    }
+    if kept.landmark_texts != written.landmark_texts {
+        parts.push("landmark texts".into());
+    }
+    if kept.parts != written.parts {
+        parts.push("parts".into());
+    }
+    for ((name, key), line) in &written.motions {
+        if kept.motions.get(&(*name, key.clone())) != Some(line) {
+            parts.push(format!("motion {name} {key}"));
+        }
+    }
+    if kept.surfaces != written.surfaces
+        || kept.popovers != written.popovers
+        || kept.bodies != written.bodies
+        || kept.screen_fields != written.screen_fields
+    {
+        parts.push("screens".into());
+    }
+    parts
 }
 
 impl Writer {

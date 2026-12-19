@@ -136,6 +136,17 @@ pub(super) struct SideTabs {
     pub(super) head_keys: Vec<Option<PathBuf>>,
     /// The row or header that takes the keyboard at the next frame, after a key moved it.
     pub(super) refocus: Option<super::side_drag::Refocus>,
+    /// The projects and rows the window read for the frame being drawn, which the side view builds from.
+    drawn_data: Option<(Vec<Section>, Vec<Row>)>,
+    /// The key of what the rows last showed, for telling whether a frame reuses them (side_view.rs).
+    cache_key: Option<u64>,
+    /// Frames drawn so far, which the planted `side-tabs-uncached` and the cache check put in the key.
+    cache_frames: u64,
+    /// Something in the rows moved in their last build (a fold, the list's glide, a badge): they are drawn again in
+    /// every frame until it stops, since where it is depends on the frame's time.
+    cache_moving: bool,
+    /// Where the side column was laid out last, so the pointer over it is part of the cache key.
+    column_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
 /// The file the open and folded projects are kept in, in the state folder.
@@ -179,6 +190,7 @@ fn read_folds(window: Option<&str>) -> BTreeMap<String, bool> {
 }
 
 /// One project's group in the side column, in the order drawn: projects in the order of their first tab, Other last.
+#[derive(Debug)]
 pub(super) struct Section {
     /// The project's top folder; None for Other.
     pub(super) key: Option<PathBuf>,
@@ -230,6 +242,11 @@ impl SideTabs {
             scroll_laid: std::rc::Rc::default(),
             head_keys: Vec::new(),
             refocus: None,
+            drawn_data: None,
+            cache_key: None,
+            cache_frames: 0,
+            cache_moving: false,
+            column_bounds: std::rc::Rc::default(),
         }
     }
 }
@@ -647,6 +664,7 @@ fn mark_of(program: Option<&str>, tools: &[AgentTool]) -> (String, bool) {
 }
 
 /// One row as the column draws it.
+#[derive(Debug)]
 struct Row {
     tab: usize,
     title: String,
@@ -1770,11 +1788,8 @@ impl MainWindow {
     }
 
     /// The side column, and whether one of its badges moves (so the window draws its next step).
-    pub(super) fn side_column(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, bool) {
+    /// The projects and rows the side tabs show, read from the workspace, the last look and the panes.
+    fn side_data(&mut self, cx: &App) -> (Vec<Section>, Vec<Row>) {
         let sections = if self.grouped() {
             self.project_sections(cx)
         } else {
@@ -1782,6 +1797,195 @@ impl MainWindow {
         };
         self.tab_switcher_closed();
         let rows = self.side_rows(&sections, cx);
+        (sections, rows)
+    }
+
+    /// The side tabs in the window's body: their view, drawn from gpui's cache while what they show is unchanged
+    /// (side_view.rs). What they show is read here, in the window's render, and hashed into the view's key.
+    pub(super) fn side_column_cached(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use std::hash::Hasher as _;
+        let data = self.side_data(cx);
+        let faults = self.kit.record().faults();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.side_key(&data, window, cx, &mut hasher);
+        let key = hasher.finish();
+        self.side.drawn_data = Some(data);
+        self.side.cache_frames += 1;
+        let view = self.side_view.clone();
+        let reused = self.side.cache_key == Some(key)
+            && !self.side.cache_moving
+            && !window.is_refreshing()
+            && !window.is_view_dirty(view.entity_id());
+        self.side.cache_key = Some(key);
+        // The planted `side-tabs-uncached` draws the rows in every frame, as before the cache; the check draws them
+        // too, and a frame that would have reused them checks what it drew.
+        let mut given = key;
+        if self.side.cache_moving {
+            given ^= self.side.cache_frames.rotate_left(32);
+        }
+        if faults.is("side-tabs-uncached") || super::side_view::cache_check() {
+            given ^= self.side.cache_frames.rotate_left(32);
+            if reused && super::side_view::cache_check() {
+                self.kit.record().slot_expect_same(super::side_view::SLOT);
+            }
+        }
+        self.kit.slot_present(super::side_view::SLOT);
+        let width = self.side_width();
+        let mut style = gpui::StyleRefinement::default();
+        style.size.width = Some(px(width).into());
+        style.size.height = Some(gpui::relative(1.0).into());
+        style.flex_shrink = Some(0.0);
+        style.flex_grow = Some(0.0);
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .h_full()
+            .child(self.kit.record().slot_marker(super::side_view::SLOT))
+            .child({
+                let bounds = std::rc::Rc::clone(&self.side.column_bounds);
+                gpui::canvas(move |drawn, _, _| bounds.set(Some(drawn)), |_, (), _, _| {})
+                    .absolute()
+                    .size_full()
+            })
+            .child(gpui::AnyView::from(view).cached(style).cache_key(given))
+            .into_any_element()
+    }
+
+    /// What the side tabs show beyond their rows' data, hashed with it into their view's cache key: everything their
+    /// build reads that can change without the window being notified. The planted `side-cache-key-misses-state` leaves
+    /// the rows' states out.
+    fn side_key(
+        &self,
+        (sections, rows): &(Vec<Section>, Vec<Row>),
+        window: &Window,
+        cx: &App,
+        hasher: &mut impl std::hash::Hasher,
+    ) {
+        use std::fmt::Write as _;
+        let mut out = super::side_view::HashWriter(hasher);
+        let misses_state = self.kit.record().faults().is("side-cache-key-misses-state");
+        let _ = write!(out, "{sections:?}");
+        for row in rows {
+            if misses_state {
+                let _ = write!(
+                    out,
+                    "{} {} {} {} {:?} {}",
+                    row.tab, row.title, row.sub, row.mark, row.panes, row.changes
+                );
+            } else {
+                let _ = write!(out, "{row:?}");
+            }
+            let _ = write!(
+                out,
+                "{} {:?} {:?} {:?}",
+                self.tab_clients(row.tab),
+                self.tab_started_from(row.tab),
+                self.tab_grant(row.tab),
+                self.session_marks_field(row.tab)
+            );
+        }
+        let side = &self.side;
+        let _ = write!(
+            out,
+            "|{} {:?} {} {} {:?} {} {} {} {} {:?} {:?}",
+            side.folded,
+            side.filter,
+            side.filter_selected,
+            side.ctrl_held,
+            side.open,
+            side.switcher.is_some(),
+            side.most_rows,
+            side.most_groups,
+            side.most_panes,
+            side.most_nodes,
+            side.refocus,
+        );
+        let _ = write!(
+            out,
+            "|{:?} {:?} {} {} {} {} {:?}",
+            self.workspace,
+            self.renaming(),
+            self.side_width(),
+            window.is_window_active(),
+            window.scale_factor(),
+            self.kit.motion(),
+            self.colors,
+        );
+        let _ = write!(
+            out,
+            "|{:?} {} {}",
+            self.tools.lines,
+            self.side_drag_key(),
+            Self::fold_heights_key()
+        );
+        // How the rows' controls are drawn and recorded depends on the pointer over them (hover, measured where it
+        // is), the keyboard's focus and whether the last input was a key (focus rings): all three are in the key.
+        // The pointer counts only over the column, so a pointer resting over a pane leaves the rows cached.
+        let pointer = window.mouse_position();
+        let over = self
+            .side
+            .column_bounds
+            .get()
+            .is_some_and(|bounds| bounds.contains(&pointer));
+        let _ = write!(
+            out,
+            "|{:?} {:?} {}",
+            over.then_some(pointer),
+            window.focused(cx),
+            window.last_input_was_keyboard()
+        );
+        // A rename typed into a row, and the list's scroll (a wheel turn moves it without moving the pointer).
+        let _ = write!(
+            out,
+            "|{} {:?} {:?} {:?}",
+            self.rename_cache_key(),
+            self.side.scroll.offset(),
+            self.side.wheel.get(),
+            self.side.scroll_laid.get()
+        );
+    }
+
+    /// The rows as the side view builds them (side_view.rs): the column, with what its build leaves for later frames
+    /// kept by the kit and the record, and the badges' next step scheduled.
+    pub(super) fn side_column_drawn(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let record = self.kit.record().clone();
+        let slot = super::side_view::SLOT;
+        record.slot_begin(slot);
+        self.kit.slot_begin(slot);
+        self.side_places.clear();
+        let moves = crate::motion::moves();
+        let (column, animate) = self.side_column(window, cx);
+        self.side.cache_moving = crate::motion::moves() != moves;
+        self.kit.slot_end();
+        record.slot_end(slot);
+        self.side_schedule(animate, window, cx);
+        div()
+            .size_full()
+            .flex()
+            .child(record.slot_paint_edge(slot, true))
+            .child(column)
+            .child(record.slot_paint_edge(slot, false))
+            .into_any_element()
+    }
+
+    pub(super) fn side_column(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, bool) {
+        let (sections, rows) = match self.side.drawn_data.take() {
+            Some(data) => data,
+            None => self.side_data(cx),
+        };
         let filter = self.side.filter.clone();
         let plan = self.side_plan(&sections, &rows, &filter);
         let drawn: Vec<&Row> = plan

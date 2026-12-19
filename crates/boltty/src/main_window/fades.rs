@@ -173,6 +173,19 @@ impl MainWindow {
         (shown || !sample.done).then_some(sample)
     }
 
+    /// The rows' heights the folds last measured, for the side tabs' cache key: a build reads them, and they change
+    /// in a paint, not with anything the window is notified of.
+    pub(super) fn fold_heights_key() -> String {
+        FOLD_HEIGHTS.with(|heights| {
+            let sorted: std::collections::BTreeMap<_, _> = heights
+                .borrow()
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect();
+            format!("{sorted:?}")
+        })
+    }
+
     /// Fold `key` opening while `open` and shutting otherwise, over `MOTION_MEDIUM_MS` on the rulebook's curve both
     /// ways, or at once when it shuts and `shuts` is false (its rows are gone) and with the planted `fold-snaps`. Its
     /// rows' full height is the one [`fold_rows`] measured last. Writes the fold's line; a fold first seen rests as it

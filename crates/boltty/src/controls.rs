@@ -19,7 +19,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::Arc,
 };
@@ -567,6 +567,7 @@ struct Kept {
 type Groups = Rc<RefCell<BTreeMap<(&'static str, &'static str), Vec<FocusHandle>>>>;
 
 /// An enabled control Tab reaches: its screen and id, and its box as last drawn.
+#[derive(Clone)]
 struct Stop {
     screen: &'static str,
     id: u32,
@@ -595,7 +596,19 @@ pub struct Kit {
     /// Each switcher's plate in the frame being built, by screen and group: its first segment's id, and the plate
     /// that segment paints once the selected one has set it.
     plates: Plates,
+    /// The cached view whose controls are being built, if any: its stops and groups are kept apart, since a frame
+    /// that reuses the view builds none of them and keeps those of the last frame that drew it.
+    building: Rc<Cell<Option<&'static str>>>,
+    /// Each cached view's stops as last built.
+    slot_stops: Rc<RefCell<BTreeMap<&'static str, Vec<Stop>>>>,
+    /// Each cached view's groups as last built.
+    slot_groups: Rc<RefCell<BTreeMap<&'static str, GroupMap>>>,
+    /// The cached views in the frame being built (see [`Kit::slot_present`]): only theirs count.
+    present: Rc<RefCell<BTreeSet<&'static str>>>,
 }
+
+/// Controls by screen and group, as [`Groups`] holds them.
+type GroupMap = BTreeMap<(&'static str, &'static str), Vec<FocusHandle>>;
 
 /// See [`Kit::plates`].
 type Plates =
@@ -614,6 +627,10 @@ impl Kit {
             trap: Rc::default(),
             build_order: Rc::default(),
             plates: Rc::default(),
+            building: Rc::default(),
+            slot_stops: Rc::default(),
+            slot_groups: Rc::default(),
+            present: Rc::default(),
         }
     }
 
@@ -667,11 +684,55 @@ impl Kit {
     /// this kit's own groups and stops start again.
     pub fn begin_own_frame(&self) {
         self.groups.borrow_mut().clear();
+        self.present.borrow_mut().clear();
         self.tab_stops.set(0);
         self.stops.borrow_mut().clear();
         self.trap.set(None);
         self.build_order.set(false);
         self.plates.borrow_mut().clear();
+    }
+
+    /// Cached view `name` is in the frame being built: its controls as last built count, whether the frame draws the
+    /// view or reuses it. A view not marked present (the side tabs with top tabs) keeps its controls out of Tab's walk.
+    pub fn slot_present(&self, name: &'static str) {
+        self.present.borrow_mut().insert(name);
+        if let Some(kept) = self.slot_groups.borrow().get(name) {
+            self.groups
+                .borrow_mut()
+                .extend(kept.iter().map(|(key, handles)| (*key, handles.clone())));
+        }
+    }
+
+    /// Cached view `name` builds its controls from here to [`Kit::slot_end`]: they replace the ones it built last.
+    pub fn slot_begin(&self, name: &'static str) {
+        self.building.set(Some(name));
+        self.slot_stops
+            .borrow_mut()
+            .entry(name)
+            .or_default()
+            .clear();
+        let old = std::mem::take(self.slot_groups.borrow_mut().entry(name).or_default());
+        let mut groups = self.groups.borrow_mut();
+        for key in old.keys() {
+            groups.remove(key);
+        }
+    }
+
+    /// The cached view begun with [`Kit::slot_begin`] has built its controls.
+    pub fn slot_end(&self) {
+        self.building.set(None);
+    }
+
+    /// Every stop of the window as last built: this frame's and the cached views'.
+    fn all_stops(&self) -> Vec<Stop> {
+        let mut stops = self.stops.borrow().clone();
+        let present = self.present.borrow();
+        for (name, kept) in self.slot_stops.borrow().iter() {
+            if present.contains(name) {
+                stops.extend(kept.iter().cloned());
+            }
+        }
+        stops
     }
 
     /// Keeps the keyboard's walk among one screen's controls for this frame: the open popover's.
@@ -689,8 +750,7 @@ impl Kit {
 
     /// The box a control of the window was last drawn in, if Tab reaches it.
     pub fn bounds_of(&self, screen: &'static str, id: u32) -> Option<Bounds<Pixels>> {
-        self.stops
-            .borrow()
+        self.all_stops()
             .iter()
             .find(|stop| stop.screen == screen && stop.id == id)
             .and_then(|stop| stop.bounds.get())
@@ -698,20 +758,20 @@ impl Kit {
 
     /// The control that has the keyboard: its screen, id and last drawn box.
     pub fn focused_control(&self, window: &Window) -> Option<(&'static str, u32, Bounds<Pixels>)> {
-        let stops = self.stops.borrow();
+        let stops = self.all_stops();
         let stop = stops.iter().find(|stop| stop.focus.is_focused(window))?;
         Some((stop.screen, stop.id, stop.bounds.get()?))
     }
 
     /// Whether `focus` is one of the window's controls (as last drawn), not a pane or a field of its own.
     pub fn is_control(&self, focus: &FocusHandle) -> bool {
-        self.stops.borrow().iter().any(|stop| stop.focus == *focus)
+        self.all_stops().iter().any(|stop| stop.focus == *focus)
     }
 
     /// The focus of control `id` as last drawn where `drawn` says (its box): the one of that id in that place when ids
     /// repeat across screens, else the first of that id.
     pub fn control_focus(&self, id: u32, drawn: impl Fn(Bounds<Pixels>) -> bool) -> Option<FocusHandle> {
-        let stops = self.stops.borrow();
+        let stops = self.all_stops();
         let mut same_id = stops.iter().filter(|stop| stop.id == id);
         let first = same_id.clone().next().map(|stop| stop.focus.clone());
         same_id.find(|stop| stop.bounds.get().is_some_and(&drawn)).map(|stop| stop.focus.clone()).or(first)
@@ -749,7 +809,7 @@ impl Kit {
     /// scans the window. The centre, not the top, so controls of different heights side by side (a title bar's field,
     /// its buttons and a tab's inline close) read as one line. A control not drawn yet goes last.
     fn reading_order(&self) -> Vec<FocusHandle> {
-        let stops = self.stops.borrow();
+        let stops = self.all_stops();
         let trap = self.trap.get();
         let mut placed: Vec<(f32, f32, &FocusHandle)> = stops
             .iter()
@@ -775,8 +835,7 @@ impl Kit {
 
     /// Whether a control of the window has the keyboard.
     pub fn has_focus(&self, window: &Window) -> bool {
-        self.stops
-            .borrow()
+        self.all_stops()
             .iter()
             .any(|stop| stop.focus.is_focused(window))
     }
@@ -1561,12 +1620,21 @@ impl Kit {
         let mut body = body.track_focus(focus).tab_stop(reached);
         if reached {
             let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
-            self.stops.borrow_mut().push(Stop {
+            let stop = Stop {
                 screen,
                 id: control.id,
                 focus: focus.clone(),
                 bounds: Rc::clone(&bounds),
-            });
+            };
+            match self.building.get() {
+                Some(name) => self
+                    .slot_stops
+                    .borrow_mut()
+                    .entry(name)
+                    .or_default()
+                    .push(stop),
+                None => self.stops.borrow_mut().push(stop),
+            }
             body = body.child(
                 canvas(move |drawn, _, _| bounds.set(Some(drawn)), |_, (), _, _| {})
                     .absolute()
@@ -1580,6 +1648,15 @@ impl Kit {
                 .entry(key)
                 .or_default()
                 .push(focus.clone());
+            if let Some(name) = self.building.get() {
+                self.slot_groups
+                    .borrow_mut()
+                    .entry(name)
+                    .or_default()
+                    .entry(key)
+                    .or_default()
+                    .push(focus.clone());
+            }
             let groups = Rc::clone(&self.groups);
             let own = focus.clone();
             body = body.on_key_down(move |event: &KeyDownEvent, window, cx| {

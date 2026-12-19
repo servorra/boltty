@@ -609,6 +609,24 @@ impl MainWindow {
     }
 
     /// Before a frame: a drag ends when the window loses the keyboard (but under the planted `focus-loss-ignored`).
+    /// A side drag as the rows draw it, for the side view's cache key: empty without one.
+    pub(super) fn side_drag_key(&self) -> String {
+        match &self.drag {
+            Some(super::drag::Drag::Side(drag)) => format!(
+                "{:?} {} {} {} {:?} {} {:?} {:?}",
+                drag.moving,
+                drag.moved,
+                drag.cancelled,
+                drag.refused,
+                drag.slot,
+                drag.edge,
+                drag.pointer,
+                drag.label
+            ),
+            _ => String::new(),
+        }
+    }
+
     pub(super) fn side_drag_frame(&mut self, window: &Window) {
         if self.kit.record().faults().is("focus-loss-ignored") {
             return;

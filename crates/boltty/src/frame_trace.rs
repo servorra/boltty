@@ -27,10 +27,15 @@ impl FrameTrace {
             self.pending.push((self.sequence,time));
         }
     }
-    /// One line per drawn frame from a window that times its draw itself: when it ended and how long it took.
-    pub fn drawn(&mut self,draw_micros:u128){
-        if let Some(file)=&mut self.file{
-            let _=writeln!(file,"draw,{},{draw_micros}",self.started.elapsed().as_micros());
+    /// One line per drawn frame from a window that times its draw itself: when it ended, how long it took and how
+    /// many layout nodes it laid out (a cached view the frame reused counts as one).
+    pub fn drawn(&mut self, draw_micros: u128, nodes: usize) {
+        if let Some(file) = &mut self.file {
+            let _ = writeln!(
+                file,
+                "draw,{},{draw_micros},{nodes}",
+                self.started.elapsed().as_micros()
+            );
         }
     }
     pub fn presented(&mut self){

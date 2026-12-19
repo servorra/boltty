@@ -9,6 +9,7 @@ desktop session (a Wayland display, the D-Bus session bus) and nothing that look
 """
 
 import atexit
+import json
 import os
 import select
 import shutil
@@ -78,6 +79,10 @@ def render_env(env):
     if not _RENDER_SAID:
         print(f'render: lavapipe {icd}' if icd else 'render: default Vulkan drivers', file=sys.stderr, flush=True)
         _RENDER_SAID = True
+    # The side tabs' cache check (gate_lag.py L5): with BOLTTY_CACHE_CHECK in the gate's own environment every window
+    # also builds its cached views fresh each frame and records a `stale-cache` line on any difference.
+    if os.environ.get('BOLTTY_CACHE_CHECK'):
+        env['BOLTTY_CACHE_CHECK'] = os.environ['BOLTTY_CACHE_CHECK']
     return env
 
 
@@ -93,7 +98,8 @@ def abstract_x_displays():
     return found
 
 
-DISPLAY_FIRST, DISPLAY_LAST = 100, 199
+# Private displays from :300 up, clear of every desktop display and its lower test ranges.
+DISPLAY_FIRST, DISPLAY_LAST = 300, 399
 XVFB_READY_SECONDS = 20
 
 
@@ -230,9 +236,20 @@ def clean_up_on_exit(window):
 
 
 def closed(window):
-    """Takes `window` off the list of windows to close at exit."""
+    """Takes `window` off the list of windows to close at exit. With BOLTTY_GATE_STALE_LOG set (gate_lag.py L5), the
+    window's `stale-cache` record lines are appended to that file first, one JSON line each."""
     if window in _OPEN_WINDOWS:
         _OPEN_WINDOWS.remove(window)
+    log = os.environ.get('BOLTTY_GATE_STALE_LOG')
+    if log and hasattr(window, 'records'):
+        try:
+            stale = [line for line in window.records() if line.get('record') == 'stale-cache']
+        except (OSError, ValueError):
+            stale = []
+        if stale:
+            gate = Path(sys.argv[0]).name
+            with open(log, 'a', encoding='utf-8') as stream:
+                stream.writelines(json.dumps({'gate': gate, **line}) + '\n' for line in stale)
 
 
 def _close_open_windows():

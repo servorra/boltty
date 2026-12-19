@@ -4,6 +4,10 @@
 
 ### Changed
 
+- Typing stays quick in a window with many tabs. The side tabs are drawn again only when something they show
+  changes, so a key no longer lays out and paints every tab's row: with 41 panes a frame now takes about what it
+  takes with 2 (2.5 ms instead of 10 ms on the test rig), and the frame trace's draw lines say how many layout nodes
+  each frame laid out.
 - Four more window gates (tab names, worktree tabs, pane changes and field keyboard) switch the window's own tab, since
   each window keeps its own tabs; the tab names gate now reads the titles its pane rows draw, and shows a renamed tab
   in a second window by moving it there.

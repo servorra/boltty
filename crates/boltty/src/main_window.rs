@@ -90,6 +90,7 @@ mod side_drag;
 mod side_panels;
 mod side_shell;
 mod side_tabs;
+mod side_view;
 mod tab_rename;
 mod tab_switcher;
 #[cfg(feature = "test-popover")]
@@ -398,6 +399,8 @@ pub struct MainWindow {
     places: Places,
     /// Where the side tabs' rows and headers were drawn, for their drags (side_drag.rs).
     side_places: side_drag::SidePlaces,
+    /// The side tabs' view, drawn from gpui's cache (side_view.rs).
+    side_view: Entity<side_view::SideView>,
     /// Dragging tabs between windows (window_drag.rs).
     window_drag: window_drag::WindowDrag,
     /// Compose-mark landmarks drawn this frame and the last one.
@@ -781,6 +784,10 @@ impl MainWindow {
             controls_from: None,
             places: Places::default(),
             side_places: side_drag::SidePlaces::default(),
+            side_view: {
+                let main = cx.weak_entity();
+                cx.new(|_| side_view::SideView { main })
+            },
             window_drag: window_drag::WindowDrag::default(),
             compose_marks: std::cell::Cell::default(),
             help: help_panel::HelpPanel::default(),
@@ -2307,13 +2314,13 @@ impl MainWindow {
         let slow = self.kit.record().faults().slow_paint();
         canvas(
             |_, _, _| (),
-            move |_, (), _, _| {
+            move |_, (), window, _| {
                 if slow {
                     std::thread::sleep(std::time::Duration::from_millis(60));
                 }
                 let mut trace = trace.borrow_mut();
                 if let Some(started) = started {
-                    trace.drawn(started.elapsed().as_micros());
+                    trace.drawn(started.elapsed().as_micros(), window.layout_node_count());
                 }
                 trace.presented();
             },
@@ -2349,17 +2356,16 @@ impl Render for MainWindow {
             self.background = background;
         }
         self.places.clear();
-        self.side_places.clear();
         self.side_drag_frame(window);
         let scale = window.scale_factor();
         self.update_give_way(f32::from(window.viewport_size().width), scale, cx);
         self.side_tabs_frame(cx);
         let title_bar = self.title_bar(window, cx);
         // The side tabs and the tools panel on their sides around the panes and the help column (side_panels.rs).
-        let (body, animate) = self.side_panels_body(scale, window, cx);
+        let body = self.side_panels_body(scale, window, cx);
         self.side_shell_frame_end();
         self.compose_marks_frame_end();
-        self.side_schedule(animate, window, cx);
+        // The badges' next step is scheduled where the side tabs are built (side_view.rs).
         div()
             .size_full()
             .flex()

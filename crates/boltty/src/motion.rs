@@ -41,6 +41,14 @@ static TEST_CLOCK: AtomicU64 = AtomicU64::new(0);
 /// The motion time the current frame is drawn at, as f64 bits.
 static FRAME_NOW: AtomicU64 = AtomicU64::new(0);
 /// Whether something moved in the frame drawn last: a step of the test clock then draws a new frame.
+/// How many times anything has asked to keep moving, so a part of the window can tell whether its own build did.
+static MOVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A count that grows whenever something drawn asks to keep moving ([`keep_moving`]).
+pub fn moves() -> u64 {
+    MOVES.load(Ordering::Relaxed)
+}
+
 static MOVING: AtomicBool = AtomicBool::new(false);
 /// Whether anything has moved since the window opened.
 static MOVED: AtomicBool = AtomicBool::new(false);
@@ -158,6 +166,7 @@ pub fn ever_focused() -> bool {
 /// Something is in motion in this frame: on the real clock the window draws the next frame; on the test clock it
 /// draws one when the clock steps.
 pub fn keep_moving(window: &mut Window) {
+    MOVES.fetch_add(1, Ordering::Relaxed);
     MOVING.store(true, Ordering::Relaxed);
     MOVED.store(true, Ordering::Relaxed);
     if !test_clock() {

@@ -106,20 +106,17 @@ impl MainWindow {
 
     /// The window's body: the panels on the left (edge first, each followed by its divider), the panes with the help
     /// column, and the panels on the right (each after its divider, the edge one last). Writes the `side-tabs` and
-    /// `tools-panel` landmarks, absent for a panel not drawn; also whether a side tab's badge moves.
+    /// `tools-panel` landmarks, absent for a panel not drawn.
     pub(super) fn side_panels_body(
         &mut self,
         scale: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, bool) {
+    ) -> AnyElement {
         let record = self.kit.record().clone();
         let (left, right) = self.panel_sides();
-        let mut animate = false;
         let column = if self.vertical() {
-            let (column, moving) = self.side_column(window, cx);
-            animate = moving;
-            Some(column)
+            Some(self.side_column_cached(window, cx))
         } else {
             record.landmark_absent("side-tabs", 0);
             None
@@ -232,7 +229,7 @@ impl MainWindow {
             }
             body = body.child(panel);
         }
-        (body.into_any_element(), animate)
+        body.into_any_element()
     }
 
     /// The title bar's toggles of the panels on `side`, in the order of the panels on that side: the side tabs'

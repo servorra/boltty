@@ -118,6 +118,25 @@ impl State {
 }
 
 impl MainWindow {
+    /// The rename as a side tab's row draws it, for the side tabs' cache key: the tab, the text typed so far and
+    /// whether it is all selected; and which tab's menu is open, at which row.
+    pub(super) fn rename_cache_key(&self) -> String {
+        let open = self.rename.open.as_ref().map(|open| {
+            (
+                self.tab_of(&open.tab),
+                &open.text,
+                open.selected,
+                open.settled,
+            )
+        });
+        let menu = self
+            .rename
+            .menu
+            .as_ref()
+            .map(|menu| (self.tab_of(&menu.tab), menu.selected));
+        format!("{open:?} {menu:?}")
+    }
+
     /// The tab whose title is being renamed.
     pub(super) fn renaming(&self) -> Option<usize> {
         self.rename.open.as_ref().and_then(|open| self.tab_of(&open.tab))
