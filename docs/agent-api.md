@@ -172,7 +172,8 @@ below is owner-only**, including focus, metadata, search and clipboard operation
 A v3 hello always says `"window_groups": true`. A window names its window group in it, with `client` (its id) and
 `window`: `"new"` for a new group, or a group's id to take it back (a reopened window, or one that lost its link). The
 reply then has `window`, the group's id. A group open in another window, while that window has a connection or within
-10 s after its last one dropped, is refused with `conflict` `window ID is open in another window`. Tabs made while no
+10 s after its last one dropped, is refused with `conflict` `window ID is open in another window`. A connection
+that hangs up in the middle of a wait (`workspace_wait`, `window_changes` and the like) counts as dropped at once. Tabs made while no
 window holds them wait for the next window to claim a group. A group that lost its last tab (moved out, merged away,
 its shells ended, or ended) is removed: a hello naming it is refused with `not_found` `window ID is gone`, and the
 window that held it, until it claims another group, gets an empty view from `workspace_get` and `workspace_wait`
@@ -180,7 +181,7 @@ window that held it, until it claims another group, gets an empty view from `wor
 and its `workspace_set` is refused with the same `not_found`. Its connections stay open. The window groups'
 operations are below.
 
-Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":7,"image":"1234:1","build":{"version":"2.6.0-dev.9","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
+Request: `{"v":3,"id":"1","op":"hello"}` Response: `{"id":"1","ok":true,"result":{"version":3,"server_pid":1234,"capabilities":["sessions","owner","handover"],"state_format":7,"image":"1234:1","build":{"version":"2.6.0-dev.10","executable":"64768:1234567"},"row_delta":true,"rows_formats":["runs"],"pane_changes":true,"pane_finished":true,"status":true,"workspace_wait":true,"agent_started":true,"long_waits":true,"logo_first":true,"server_stop":true,"client_view":true,"oldest_window":"2.1.0","instance":"main","profile":"full","post_ai":false,"window_groups":true}}`
 Request: `{"v":3,"id":"1","op":"auth","token":"invalid"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication denied"}}`
 Request: `{"v":3,"id":"1","op":"look_state"}` Response: `{"id":"1","ok":false,"error":{"code":"permission_denied","message":"Owner authentication required"}}`
 

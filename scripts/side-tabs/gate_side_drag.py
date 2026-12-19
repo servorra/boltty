@@ -110,6 +110,10 @@ rows, headers and the server are as at the start of the check, read 1 s after th
   R2 server-restart  restore_layout true; D1's and D8's drops, then the window and the session server stopped, and a
                    new window started (a new server, restoring the layout): within 15 s headers B, C, A and rows B2 B3
                    B1 C1 A1 A2, and the server in that order.
+  R5 crash         R1's headers B, C, A, then the window's process killed (SIGKILL, as a crash: it closes nothing
+                   itself): within 13 s (the 10 s grace after the server sees the hangup, and 3 s) the server's
+                   windows_list has that window's group closed; then a new window started on the same socket: within
+                   10 s headers B, C, A and rows B1 B2 B3 C1 A1 A2.
   R3 outside       the owner API's v3 workspace_set moving C1's group to the front: within 1 s headers C, A, B.
   R4 empty-project a project with no tab draws no header, and Other is last: restore_layout true; D1's and D8's drops;
                    then the window and the server stopped, .bashrc ending in `cd ~/plain` (every restored shell starts
@@ -143,6 +147,8 @@ rows, headers and the server are as at the start of the check, read 1 s after th
   top-tabs-key-eaten     with top tabs the keys are taken from the program                     K4
   no-edge-scroll         the list does not scroll at its edge during a drag                     L3
   empty-project-shown    a project whose tabs all left it keeps its header                      R4
+  signal-keeps-window-open  a window ended by a signal (SIGTERM) leaves without closing its group  R1 R2 R4
+  wait-hangup-unseen     the server sees a window's hangup only when its long wait ends          R5
 
 Prints "PASS <check>" or "FAIL <check>: why" per check, then PASS (exit 0) or FAIL (exit 1).
 """
@@ -187,7 +193,7 @@ KEEP = "--keep" in ARGS
 
 CHECKS = (
     "D1", "D1@1.5", "D2", "D3", "D3@1.5", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12",
-    "O1", "F1", "F2", "G1", "K1", "K2", "K3", "K4", "K5", "N1", "N2", "R1", "R2", "R3", "R4", "L2", "L3",
+    "O1", "F1", "F2", "G1", "K1", "K2", "K3", "K4", "K5", "N1", "N2", "R1", "R2", "R3", "R4", "R5", "L2", "L3",
 )  # fmt: skip
 FAULTS = {
     "drag-crosses-projects": {"D6"},
@@ -205,7 +211,10 @@ FAULTS = {
     "top-tabs-key-eaten": {"K4"},
     "no-edge-scroll": {"L3"},
     "empty-project-shown": {"R4"},
+    "signal-keeps-window-open": {"R1", "R2", "R4"},
+    "wait-hangup-unseen": {"R5"},
 }
+CRASH_CLOSED_S = 13
 START = ["A1", "A2", "B1", "B2", "B3", "C1"]
 PROJECTS = {"A": ["A1", "A2"], "B": ["B1", "B2", "B3"], "C": ["C1"]}
 DOWN, UP = "ctrl+shift+Next", "ctrl+shift+Prior"
@@ -1063,15 +1072,19 @@ def n2(win: DragWindow) -> list[str]:
 
 
 def reopen(
-    win: DragWindow, stop_server: bool, between: Callable[[], None] | None = None
+    win: DragWindow, stop_server: bool, between: Callable[[], None] | None = None, crash: bool = False
 ) -> None:
     """Closes the window's process (and with stop_server its session server), runs `between` if given, then starts a
-    new window on the same socket and folders."""
+    new window on the same socket and folders. With `crash` the process is killed (SIGKILL) instead of terminated."""
     if win.pointer is not None:
         win.pointer.close()
         win.pointer = None
     for process in win.procs:
         if process.poll() is None:
+            if crash and process is win.process:
+                process.kill()
+                process.wait(timeout=10)
+                continue
             process.terminate()
             try:
                 process.wait(timeout=10)
@@ -1140,6 +1153,36 @@ def r1(win: DragWindow) -> list[str]:
     return (
         [] if ok else [f"after reattaching: headers {win.headers()}, rows {win.rows()}"]
     )
+
+
+def r5(win: DragWindow) -> list[str]:
+    header_down(win)
+    if not wait(lambda: win.headers() == ["B", "C", "A"], 1):
+        raise Fail(f"setup: headers {win.headers()}")
+    windows = win.owner.call(3, "windows_list")["windows"]
+    if len(windows) != 1:
+        raise Fail(f"setup: windows {windows}")
+    mine = windows[0]["id"]
+    wrong = []
+
+    def closed() -> bool:
+        listed = win.owner.call(3, "windows_list")["windows"]
+        return any(w["id"] == mine and w["state"] == "closed" for w in listed)
+
+    def wait_closed() -> None:
+        started = time.monotonic()
+        if not wait(closed, CRASH_CLOSED_S):
+            listed = win.owner.call(3, "windows_list")["windows"]
+            wrong.append(f"{CRASH_CLOSED_S} s after the kill the windows are "
+                         f"{[(w['id'], w['state']) for w in listed]}, want {mine} closed")
+        else:
+            print(f"measured R5: {mine} closed {time.monotonic() - started:.1f} s after the kill", flush=True)
+
+    reopen(win, stop_server=False, between=wait_closed, crash=True)
+    want = ["B1", "B2", "B3", "C1", "A1", "A2"]
+    if not wait(lambda: win.headers() == ["B", "C", "A"] and win.rows() == want, 10):
+        wrong.append(f"after the crash and a new window: headers {win.headers()}, rows {win.rows()}")
+    return wrong
 
 
 def r2(win: DragWindow) -> list[str]:
@@ -1346,6 +1389,7 @@ def main() -> int:
         ("R2", r2, settings(restore_layout=True)),
         ("R3", r3, None),
         ("R4", r4, settings(restore_layout=True)),
+        ("R5", r5, None),
         ("L2", l2, None),
         ("L3", l3, None),
     ]

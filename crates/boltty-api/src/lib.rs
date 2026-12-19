@@ -38,6 +38,8 @@ pub use client::{Client, SessionView};
 mod status_tests;
 #[cfg(test)]
 mod close_tests;
+#[cfg(test)]
+mod grace_tests;
 
 /// Serve v1 terminal operations and additive v2 actions until `stop` is set.
 /// Platform owns socket security/cleanup.
@@ -334,6 +336,8 @@ fn client(
     let mut named: Option<String> = None;
     // The last request came from a driver (see `driver_of`).
     let mut driving = false;
+    // The client hung up while a long wait of its was served (see the watch around `dispatch`).
+    let hung = AtomicBool::new(false);
     while !stop.load(Ordering::Acquire) && (owner || ids.len() < MAX_IDS) {
         let mut deadline = Instant::now() + Duration::from_secs(30);
         let mut line = Vec::new();
@@ -405,19 +409,50 @@ fn client(
                         ),
                     )
                 } else {
-                    dispatch(
-                        &engine,
-                        &request,
-                        connection,
-                        &mut ids,
-                        if as_driver { &mut acting } else { &mut owner },
-                        &mut eligible,
-                        &mut last_id,
-                        &mut named,
-                        token.as_deref().map(String::as_str),
-                        reader.get_ref(),
-                    )
+                    // A named client's long wait (a window's workspace_wait, up to 30 s) is watched for a hangup: a
+                    // window that ends during it leaves at once, so its window group's grace starts then, not when
+                    // the wait runs out and its answer cannot be sent. The planted fault `wait-hangup-unseen` leaves
+                    // it to the end of the wait, as before.
+                    let watched = owner
+                        && named.is_some()
+                        && request["timeout_ms"].as_u64().is_some_and(|ms| ms > 0)
+                        && !boltty_core::faults::wait_hangup_unseen();
+                    let wake = if watched { platform::HangupWake::new().ok() } else { None };
+                    let stream = reader.get_ref();
+                    thread::scope(|scope| {
+                        if let Some(wake) = &wake {
+                            let (engine, hung) = (&engine, &hung);
+                            scope.spawn(move || {
+                                if stream.wait_hangup(wake) {
+                                    hung.store(true, Ordering::Release);
+                                    engine.client_connection_closed(connection);
+                                }
+                            });
+                        }
+                        let response = dispatch(
+                            &engine,
+                            &request,
+                            connection,
+                            &mut ids,
+                            if as_driver { &mut acting } else { &mut owner },
+                            &mut eligible,
+                            &mut last_id,
+                            &mut named,
+                            token.as_deref().map(String::as_str),
+                            stream,
+                        );
+                        if let Some(wake) = &wake {
+                            wake.wake();
+                        }
+                        response
+                    })
                 };
+                // The client hung up during the wait and has left already: nothing is sent and it is not attached
+                // again.
+                if hung.load(Ordering::Acquire) {
+                    engine.agent_connection_busy(connection, false);
+                    return;
+                }
                 if as_driver && request["v"] == 3 && request["op"] == "hello" && response["ok"] == true {
                     response["result"]["driver"] = json!(true);
                 }

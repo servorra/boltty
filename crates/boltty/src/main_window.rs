@@ -120,7 +120,7 @@ use command_bar::{Chips, read_chips};
 use drag::{Drag, Places};
 use editors::Editors;
 use side_tabs::{DiskLooks, PaneLook, SideTabs, escape, looks_draw_other, read_pane_look};
-pub(crate) use windows::claim_window;
+pub(crate) use windows::{claim_window, close_on_signal};
 use tools::{Tools, ToolsData, ToolsQuery, read_tools};
 
 /// The main window's name in the control record.

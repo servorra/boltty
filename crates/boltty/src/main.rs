@@ -773,6 +773,9 @@ pub(crate) fn finish(
         &socket,
         config_file.as_deref(),
     )?;
+    // Ended by a signal (a logout, say), the window closes its group as a window close does, so the next window takes
+    // it back at once.
+    main_window::close_on_signal(&client);
     let policy = client
         .exchange(
             4,

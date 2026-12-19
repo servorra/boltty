@@ -26,6 +26,11 @@
 - An idle window no longer redraws itself once a second. Since 2.5 a window with its own tabs read one workspace
   revision and its status tick compared another, so every tick took the window for changed elsewhere, read the
   workspace and the window list again and drew a whole frame.
+- A window ended by a signal (SIGTERM at logout, SIGHUP, Ctrl+C) closes its window as closing it does, so the next
+  window started brings its tabs back at once, as "Reopen windows at start" says. Before, its window stayed open for
+  a window that was gone, and the next window started a new one while the old tabs sat in no window until a
+  half-minute later. The session server also sees a window that ends in the middle of a wait as gone at once, so a
+  crashed window's tabs count as a closed window 10 seconds later, not up to 40.
 
 ## 2.5.2 - 2026-12-18
 

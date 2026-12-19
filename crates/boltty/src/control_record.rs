@@ -624,6 +624,9 @@ pub enum Faults {
     DragAcceptsOtherInstance,
     /// The server keeps a window whose last tab a drag moved away, closed, instead of removing it.
     DragLastTabKeepsClosed,
+    /// A window ended by SIGTERM, SIGHUP or SIGINT leaves its group open (held for a window that is gone) instead of
+    /// closing it, so the next window started makes a new group.
+    SignalKeepsWindowOpen,
     EndShellsWrongFocus,
     EndShellsNotDanger,
     FoldsSharedAcrossWindows,
@@ -1631,6 +1634,7 @@ impl Faults {
             "drag-cancel-still-moves" => Self::DragCancelStillMoves,
             "drag-accepts-other-instance" => Self::DragAcceptsOtherInstance,
             "drag-last-tab-keeps-closed" => Self::DragLastTabKeepsClosed,
+            "signal-keeps-window-open" => Self::SignalKeepsWindowOpen,
             "end-shells-wrong-focus" => Self::EndShellsWrongFocus,
             "end-shells-not-danger" => Self::EndShellsNotDanger,
             "folds-shared-across-windows" => Self::FoldsSharedAcrossWindows,

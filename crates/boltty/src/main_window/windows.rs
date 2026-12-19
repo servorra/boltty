@@ -17,7 +17,8 @@
 use std::{
     path::Path,
     process::{Command as Process, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicI32, AtomicU32, Ordering},
+    time::Duration,
 };
 
 use boltty_api::Client;
@@ -713,5 +714,91 @@ pub(crate) fn claim_window(
         Err(error) if error.code == "conflict" => Err(error.message),
         Err(error) if error.code == "unsupported_operation" => plain(client),
         Err(error) => Err(format!("claiming this window's tabs on the session server: {}", error.message)),
+    }
+}
+
+/// The write end of the pipe the window's termination signals are reported through; -1 until
+/// [`close_on_signal`] sets it up.
+static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+/// How long a window that got a termination signal waits for the server to close its group before it ends anyway.
+const SIGNAL_CLOSE_WAIT: Duration = Duration::from_secs(2);
+
+/// The handler of SIGTERM, SIGHUP and SIGINT: reports the signal's number through [`SIGNAL_PIPE`], which is all a
+/// signal handler may safely do.
+extern "C" fn on_signal(signal: libc::c_int) {
+    let fd = SIGNAL_PIPE.load(Ordering::Relaxed);
+    if fd >= 0 {
+        let number = u8::try_from(signal).unwrap_or(0);
+        // SAFETY: write(2) is async-signal-safe; it reads one byte from a live local.
+        let _ = unsafe { libc::write(fd, (&raw const number).cast(), 1) };
+    }
+}
+
+/// Makes the window's group close as a window close does when the window is ended by SIGTERM (a logout, a session
+/// manager, a kill), SIGHUP or SIGINT, so the next window started takes it back (D8) at once instead of finding it
+/// held open by a window that is gone. The group's shells run on. The window then ends by the same signal. Without
+/// a claimed group (every tab, or a server without window groups) nothing is set up. The planted fault
+/// `signal-keeps-window-open` ends the window without closing its group, as before.
+pub(crate) fn close_on_signal(client: &Client) {
+    let Some(id) = client.window() else {
+        return;
+    };
+    let mut fds = [0 as libc::c_int; 2];
+    // SAFETY: pipe2 writes two fds into the live two-element array.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        eprintln!("boltty: no pipe for the window's signals: {}", std::io::Error::last_os_error());
+        return;
+    }
+    let [read_end, write_end] = fds;
+    SIGNAL_PIPE.store(write_end, Ordering::Relaxed);
+    let keeps_open = crate::control_record::Faults::from_environment().is("signal-keeps-window-open");
+    let client = client.clone();
+    let watch = move || {
+        let mut number = 0_u8;
+        loop {
+            // SAFETY: reads at most one byte into a live local from the pipe's read end, which stays open.
+            let read = unsafe { libc::read(read_end, (&raw mut number).cast(), 1) };
+            if read == 1 {
+                break;
+            }
+            if read < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return;
+        }
+        if !keeps_open {
+            // The close goes through its own thread, so a server that does not answer cannot keep the window alive.
+            let (done, closed) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new().name("close-on-signal-request".into()).spawn(move || {
+                let _ = done.send(close(&client, &id));
+            });
+            if let Ok(Err(why)) = closed.recv_timeout(SIGNAL_CLOSE_WAIT) {
+                eprintln!("boltty: closing this window's group on the session server: {why}");
+            }
+        }
+        let signal = libc::c_int::from(number);
+        // SAFETY: restores the default action for the signal and raises it again, so the window ends as the signal
+        // asked (its exit status says which).
+        unsafe {
+            libc::signal(signal, libc::SIG_DFL);
+            libc::raise(signal);
+        }
+        std::process::exit(128 + signal);
+    };
+    if let Err(why) = std::thread::Builder::new().name("close-on-signal".into()).spawn(watch) {
+        eprintln!("boltty: no thread for the window's signals: {why}");
+        return;
+    }
+    for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+        // SAFETY: installs a handler that only calls write(2), with an empty mask; the sigaction struct is zeroed and
+        // then filled, as sigaction(2) expects.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&raw mut action.sa_mask);
+            libc::sigaction(signal, &raw const action, std::ptr::null_mut());
+        }
     }
 }

@@ -430,6 +430,12 @@ pub fn driver_hello_claims() -> bool {
     planted("driver-hello-claims")
 }
 
+/// A client that hangs up during a long wait is seen as gone only when the wait ends and its answer cannot be sent,
+/// as before (up to 30 s later), so its window group starts its grace that late.
+pub fn wait_hangup_unseen() -> bool {
+    planted("wait-hangup-unseen")
+}
+
 /// A program that left its pane (after setsid, or whose pane closed) still drives as if it sat in it.
 pub fn driver_orphan_allowed() -> bool {
     planted("driver-orphan-allowed")
