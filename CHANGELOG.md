@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.2 - 2026-12-18
+
+### Changed
+
+- The README shows Settings > Servers, the side shell and a tab dragged between windows.
+
 ## 2.5.1 - 2026-12-18
 
 ### Fixed

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/badge-release.svg" alt="Release 2.5.0">
+  <img src="docs/media/badge-release.svg" alt="Release 2.5.2">
   <img src="docs/media/badge-platform.svg" alt="Platform: Linux, Arch (Omarchy) first">
   <img src="docs/media/badge-license.svg" alt="Licence: MIT or Apache-2.0">
 </p>
@@ -74,6 +74,10 @@ would give `tmux`, on this machine or on one you reach over `ssh`.
 All of it is in [Sessions and remote machines](docs/sessions.md), also on
 [boltty.org](https://boltty.org/docs/sessions/).
 
+<p align="center">
+  <img src="docs/media/settings-servers.png" width="70%" alt="Settings, Servers page: two running servers, main (Full) and agents (Light), each with its state, version, pid and panes, and Open window, Stop and Restart buttons, and Add a server below">
+</p>
+
 ## Install
 
 Boltty runs on Linux and is packaged for Arch (Omarchy) first:
@@ -116,6 +120,14 @@ they can reach. Agents connect through a local socket API or `boltty-cli mcp`, d
 When an agent in another tab needs you, is done or has stopped, a card shows in the window's corner with its answers
 on it, and a desktop notification goes out while the window is not focused.
 
+While an agent, or any program, runs in a pane, **Ctrl+Shift+S** opens a shell of the pane's own at its foot, for the
+commands you would rather not hand to the agent, `sudo` among them. A password is never shown, logged or sent, and the
+agent sees nothing of it unless you paste a result to it. [More](docs/agent-pane.md#commands-behind-an-agent-the-side-shell).
+
+<p align="center">
+  <img src="docs/media/side-shell.png" width="80%" alt="A coding agent at work in Blocks view; under it the side shell's drawer holds three commands: cd /etc/systemd/system, sudo systemctl restart nginx with its password prompt, and sudo journalctl output, each with Send to agent">
+</p>
+
 ## Your secrets stay hidden
 
 Common API keys, tokens and private keys are masked in what agents read, in what is sent to a model, and in copy,
@@ -133,6 +145,14 @@ Draw the lines as a Git graph, quiet, trace or cards, or turn them off. **Ctrl+A
 
 <p align="center">
   <img src="docs/media/hero-dark.png" alt="Boltty with side tabs drawing three projects as trees. In the middle a coding agent shows its edit as a diff and asks to apply it, with Accept, Always accept edits and Reject. On the right: git status, cat .env with the token shown as stars, and cargo test passing. A card in the corner says an agent in another project needs you.">
+</p>
+
+Each window shows its own tabs. **Ctrl+Shift+N** opens another, a tab moves to another window from its menu or, on
+Wayland, by dragging it there, and a closed window keeps its tabs until you reopen it.
+[More](docs/terminal.md#windows).
+
+<p align="center">
+  <img src="docs/media/drag-windows.gif" width="90%" alt="Two Boltty windows of one server side by side; a tab is dragged from the left window's side tabs into the right window, where a line shows where it lands, and it moves there">
 </p>
 
 ## Changes and an editor beside your agents
