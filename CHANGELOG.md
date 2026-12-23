@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.4 - 2026-12-23
+
+### Fixed
+
+- The side tabs scroll again with the wheel, a touchpad and a drag held at an edge, and end above the status line. Since
+  2.6.3 a list longer than the window could not be scrolled.
+
 ## 2.6.3 - 2026-12-23
 
 ### Fixed

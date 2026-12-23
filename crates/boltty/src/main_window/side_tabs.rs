@@ -3210,18 +3210,15 @@ impl MainWindow {
         self.kit
             .set_slot_children(sec_slot.clone(), sec_child_slots);
         record.child_slot_build_end(super::side_view::SLOT, sec_slot.clone());
-        if record.enabled() {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(record.child_slot_paint_edge(super::side_view::SLOT, sec_slot.clone(), true))
-                .child(col)
-                .child(record.child_slot_paint_edge(super::side_view::SLOT, sec_slot, false))
-                .into_any_element()
-        } else {
-            col.into_any_element()
-        }
+        // The wrapper gives the build its view's size, recorded or not: without it the content sets the height.
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(record.child_slot_paint_edge(super::side_view::SLOT, sec_slot.clone(), true))
+            .child(col)
+            .child(record.child_slot_paint_edge(super::side_view::SLOT, sec_slot, false))
+            .into_any_element()
     }
 
     /// Renders one cached tree-lines layer (`id`) when its lines view misses cache (side_view.rs).
@@ -3267,16 +3264,13 @@ impl MainWindow {
             faults: pending.faults,
         });
         record.child_slot_build_end(sec_slot.clone(), lines_slot.clone());
-        if record.enabled() {
-            div()
-                .size_full()
-                .child(record.child_slot_paint_edge(sec_slot.clone(), lines_slot.clone(), true))
-                .child(el)
-                .child(record.child_slot_paint_edge(sec_slot, lines_slot, false))
-                .into_any_element()
-        } else {
-            el
-        }
+        // The wrapper gives the build its view's size, recorded or not: without it the content sets the height.
+        div()
+            .size_full()
+            .child(record.child_slot_paint_edge(sec_slot.clone(), lines_slot.clone(), true))
+            .child(el)
+            .child(record.child_slot_paint_edge(sec_slot, lines_slot, false))
+            .into_any_element()
     }
 
     /// Renders one cached item (`id`) when its per-item view misses cache (side_view.rs).
@@ -3418,18 +3412,15 @@ impl MainWindow {
         }
         self.kit.slot_end();
         record.child_slot_build_end(parent_slot.clone(), slot_name.clone());
-        if record.enabled() {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(record.child_slot_paint_edge(parent_slot.clone(), slot_name.clone(), true))
-                .child(element)
-                .child(record.child_slot_paint_edge(parent_slot, slot_name, false))
-                .into_any_element()
-        } else {
-            element
-        }
+        // The wrapper gives the build its view's size, recorded or not: without it the content sets the height.
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(record.child_slot_paint_edge(parent_slot.clone(), slot_name.clone(), true))
+            .child(element)
+            .child(record.child_slot_paint_edge(parent_slot, slot_name, false))
+            .into_any_element()
     }
 
     /// The side column shell as the outer side view builds it (side_view.rs): builds lightweight cached section views
@@ -3452,17 +3443,14 @@ impl MainWindow {
         if record.faults().is("badge-frozen") {
             self.side_schedule(animate, window, cx);
         }
-        if record.enabled() {
-            div()
-                .size_full()
-                .flex()
-                .child(record.slot_paint_edge(slot, true))
-                .child(column)
-                .child(record.slot_paint_edge(slot, false))
-                .into_any_element()
-        } else {
-            column
-        }
+        // The wrapper gives the build its view's size, recorded or not: without it the content sets the height.
+        div()
+            .size_full()
+            .flex()
+            .child(record.slot_paint_edge(slot, true))
+            .child(column)
+            .child(record.slot_paint_edge(slot, false))
+            .into_any_element()
     }
 
     pub(super) fn side_column(

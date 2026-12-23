@@ -2,7 +2,7 @@
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/src/debug/
 
 Name:           boltty
-Version:        2.6.3
+Version:        2.6.4
 Release:        1%{?dist}
 Summary:        GPU-rendered terminal for coding agents
 # Boltty is MIT OR Apache-2.0; its bundled fonts are OFL-1.1 (Geist, Geist Mono, JetBrains Mono, Inter) and Bitstream-Vera (DejaVu).
@@ -62,6 +62,9 @@ find %{buildroot} -type d -exec chmod 00755 {} +
 %{_mandir}/man1/boltty.1*
 
 %changelog
+* Wed Dec 23 2026 Marc Mironescu <marcm@servorra.com> - 2.6.4-1
+- The side tabs scroll again
+
 * Wed Dec 23 2026 Marc Mironescu <marcm@servorra.com> - 2.6.3-1
 - Quick typing with many tabs open, and windows with many panes close at once
 
