@@ -119,6 +119,7 @@ fn check(exe: &PathBuf, state: &OwnedFd) -> std::result::Result<(u32, Option<Str
     // SAFETY: dup2 and lseek are async-signal-safe; the child only rearranges its own fds before exec.
     unsafe {
         command.pre_exec(move || {
+            crate::platform::restore_open_files_in_child();
             // dup2 onto itself would leave close-on-exec set, so an fd already at 3 only has the flag cleared.
             let moved = if fd == STATE_FD {
                 libc::fcntl(fd, libc::F_SETFD, 0)
@@ -174,10 +175,13 @@ fn check(exe: &PathBuf, state: &OwnedFd) -> std::result::Result<(u32, Option<Str
 
 /// The installed build's version line (`boltty-server 2.1.0-dev.3`), for the reply.
 fn build_version(exe: &PathBuf) -> String {
-    Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .arg("--version")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    crate::platform::restore_open_files(&mut command);
+    command
         .output()
         .ok()
         .and_then(|out| String::from_utf8(out.stdout).ok())

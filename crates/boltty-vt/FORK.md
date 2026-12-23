@@ -36,6 +36,8 @@ Licensed under Apache-2.0 (LICENSE-APACHE). Upstream's CHANGELOG.md is kept as i
   the pid either way; `Pty::child` returns `None` for an adopted program.
 - `src/tty/unix.rs`: `Pty::release` gives the master fd and pid back without SIGHUP or wait, for the update to
   hand to the next build. `src/term/snapshot.rs`: `Term::config`, so a restored terminal gets the same options.
+- `src/tty/mod.rs`, `src/tty/unix.rs`: `Options::open_files_limit` lets the caller restore `RLIMIT_NOFILE` in the
+  child before `exec` when the parent raised its own open-files soft limit.
 
 - `src/term/mod.rs`: extended keys. `TermMode::EXTENDED_KEYS` is set when a terminal is made with
   `Config::kitty_keyboard` and kept across resets and hand-overs (the modes are saved), and Kitty's keyboard protocol

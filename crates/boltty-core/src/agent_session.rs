@@ -224,8 +224,13 @@ impl Engine {
                 }
             }
         };
-        let client = boltty_acp::Client::spawn_observed(&argv, cwd, observer)
-            .map_err(|e| error("spawn_failed", e.to_string()))?;
+        let client = boltty_acp::Client::spawn_observed_with_before_exec(
+            &argv,
+            cwd,
+            observer,
+            Some(crate::platform::restore_open_files_in_child),
+        )
+        .map_err(|e| error("spawn_failed", e.to_string()))?;
         let pid = client.pid();
         let session = Arc::new(AgentSession {
             client,

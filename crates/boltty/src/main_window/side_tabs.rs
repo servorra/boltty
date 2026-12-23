@@ -17,19 +17,26 @@
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap},
+    hash::{Hash as _, Hasher as _},
     path::{Path, PathBuf},
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use boltty_state::config::{AgentTool, LineStyle, TabGroups};
 use boltty_state::{blocks::home_short, pane_input};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Task, Window,
-    div, px, svg,
+    AnyElement, App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled,
+    Task, Window, div, px, svg,
 };
 use serde_json::{Map, Value, json};
 
+use super::side_view::{ItemId, SectionId, SideItemView, SideLinesView, SideSectionView};
 use super::{MainWindow, NEW_TAB_ID, SCREEN};
 use crate::control_record::RoundedSurface;
 use crate::{
@@ -136,8 +143,6 @@ pub(super) struct SideTabs {
     pub(super) head_keys: Vec<Option<PathBuf>>,
     /// The row or header that takes the keyboard at the next frame, after a key moved it.
     pub(super) refocus: Option<super::side_drag::Refocus>,
-    /// The projects and rows the window read for the frame being drawn, which the side view builds from.
-    drawn_data: Option<(Vec<Section>, Vec<Row>)>,
     /// The key of what the rows last showed, for telling whether a frame reuses them (side_view.rs).
     cache_key: Option<u64>,
     /// Frames drawn so far, which the planted `side-tabs-uncached` and the cache check put in the key.
@@ -147,6 +152,312 @@ pub(super) struct SideTabs {
     cache_moving: bool,
     /// Where the side column was laid out last, so the pointer over it is part of the cache key.
     column_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Where the scrolling list viewport was laid out last, for culling off-screen project sections.
+    list_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Shared counter bumped by any pane when its side-tab-visible state changes.
+    pub(super) pane_rev: Arc<AtomicU64>,
+    /// Fast-path signature of the last full `side_tabs_frame` scan.
+    frame_sig: Option<(u64, u64, u64, u64)>,
+    /// Workspace hash computed once per frame in `side_tabs_frame` and reused in `side_data_sig`.
+    workspace_hash: u64,
+    /// Cached sections, rows, plan, and tab order; recomputed only when a data source changed.
+    cached_data: Option<CachedSideData>,
+    /// Per-section cached views, tree-lines views, and per-section invalidation counters.
+    sections: HashMap<SectionId, SectionCache>,
+    /// Per-item cached views, persistent tree-line slots, and per-item invalidation counters.
+    items: HashMap<ItemId, ItemCache>,
+    /// Active item ids in visual order from the last column build, for fast pointer hit-testing.
+    active_items: Vec<ItemId>,
+    /// Bumped whenever any side-tab control changes hover or pressed state.
+    interaction_rev: Rc<Cell<u64>>,
+    /// True while any item view is running a hover fade or other per-item animation.
+    any_item_moving: Rc<Cell<bool>>,
+    /// Structure/scroll signature; bumping `layout_gen` forces rows to re-measure when positions change.
+    layout_sig: Option<u64>,
+    layout_gen: u64,
+    /// Discrete 4 Hz step for moving badges in the frame being built.
+    badge_step: u64,
+    /// Whether moving badges are currently animating (active window, animations on, at least one drawn).
+    badge_animate: bool,
+    /// Last focused handle seen, and which side-tab item (if any) owns it.
+    last_focused: Option<FocusHandle>,
+    focused_slot: Option<ItemId>,
+    /// The side-tab item currently under the pointer, if any.
+    hovered_slot: Option<ItemId>,
+    /// Raw pointer position inside the side column (only set under `side-pointer-in-key`).
+    pointer_in_key: Option<gpui::Point<gpui::Pixels>>,
+    /// Light list of all headers and drawn tab rows (`ROWS` group) in visual order, including culled sections.
+    nav_rows: Vec<NavEntry>,
+    /// Light list of all split pane rows (`PANES` group) in visual order, including culled sections.
+    nav_panes: Vec<NavEntry>,
+    /// Combined visual-order list of all headers, drawn tabs, and split pane rows (for Tab / Shift+Tab).
+    nav_all: Vec<NavEntry>,
+    /// Total scrollable content height of the side list in logical px.
+    nav_content_height: f32,
+    /// True when at least one non-empty section was culled on the last build.
+    has_culled_sections: bool,
+    /// Scrolls the active tab (or its folded project header) into view on the next build.
+    scroll_to_active: bool,
+}
+
+/// Which kind of navigable row a [`NavEntry`] represents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum NavTarget {
+    Head { key: Option<PathBuf> },
+    Tab { tab: usize },
+    Pane { tab: usize, pane_index: usize },
+}
+
+/// Lightweight geometry entry for a header, tab row, or split pane row in the side list (drawn or culled).
+#[derive(Clone, Debug)]
+struct NavEntry {
+    target: NavTarget,
+    control_id: u32,
+    item_id: ItemId,
+    /// Top Y offset inside the scrolling list content (0.0 at top of first section), logical px.
+    y: f32,
+    /// Height in logical px.
+    height: f32,
+}
+
+/// Recorded control and landmark payload for a culled off-screen section when `BOLTTY_CONTROL_RECORD` is on.
+struct CulledItemRecord {
+    rel_y: f32,
+    height: f32,
+    control: crate::control_record::ControlSpec,
+    landmark_name: &'static str,
+    landmark_index: u32,
+    landmark_text: Option<String>,
+    landmark_fields: Map<String, Value>,
+    tree_node: Option<(u32, Map<String, Value>)>,
+    tab_number: Option<(u32, usize)>,
+}
+
+/// Cached side-tab data snapshot, rebuilt only when a contributing source changes.
+struct CachedSideData {
+    sections: Vec<Section>,
+    rows: Vec<Row>,
+    plan: Vec<Shown>,
+    order: Vec<usize>,
+    /// Per-tab base hash (row fields + clients/started_from/grant), computed once per data refresh.
+    row_base_hashes: Vec<u64>,
+    /// Per-plan-section base hash (header + drawn tabs' base hashes + pane counts + moving-badge flag).
+    plan_hashes: Vec<(u64, bool)>,
+    data_sig: u64,
+    content_key: u64,
+    shared_rows_hash: u64,
+    has_moving_drawn_badge: bool,
+}
+
+/// Parameters captured when an item misses its cache, consumed by [`MainWindow::side_item_drawn`].
+#[derive(Clone)]
+enum PendingItem {
+    Head {
+        inner: f32,
+    },
+    Group {
+        section_index: usize,
+        shown_index: usize,
+        turn: Option<f32>,
+        filtering: bool,
+        group_index: u32,
+        inner: f32,
+    },
+    Tab {
+        tab: usize,
+        place: u32,
+        inner: f32,
+        animate: bool,
+        number: Option<usize>,
+        squash: f32,
+    },
+    Pane {
+        tab: usize,
+        pane_index: usize,
+        focused: bool,
+        place: u32,
+        inner: f32,
+    },
+}
+
+/// One node of a section's cached tree-lines layer.
+#[derive(Clone)]
+struct PendingLineNode {
+    parent: Option<usize>,
+    level: usize,
+    branch: bool,
+    row: tree_lines::Slot,
+    anchor: tree_lines::Slot,
+    fields: Map<String, Value>,
+}
+
+/// Parameters captured for a section's cached [`SideLinesView`].
+#[derive(Clone)]
+struct PendingLines {
+    nodes: Vec<PendingLineNode>,
+    style: LineStyle,
+    current: Option<usize>,
+    current_hidden: bool,
+    index_offset: u32,
+    colours: tree_lines::Colours,
+    faults: tree_lines::Faults,
+}
+
+/// Parameters captured for a visible [`SideSectionView`].
+#[derive(Clone)]
+struct PendingSection {
+    fold_key: Option<String>,
+    fold: Option<super::fades::FoldLook>,
+    stretched: bool,
+    head: Option<(ItemId, u64, (f32, f32), PendingItem)>,
+    rows: Vec<(ItemId, u64, (f32, f32), PendingItem)>,
+    lines: Option<(u64, PendingLines)>,
+    inner: f32,
+    height: f32,
+}
+
+/// Per-section cached view state inside the side list.
+struct SectionCache {
+    view: gpui::Entity<SideSectionView>,
+    lines_view: gpui::Entity<SideLinesView>,
+    section_rev: Rc<Cell<u64>>,
+    any_item_moving: Rc<Cell<bool>>,
+    last_key: Option<u64>,
+    lines_last_key: Option<u64>,
+    /// Fast-path signature for skipping per-item hashing when nothing in this section changed.
+    fast_sig: Option<u64>,
+    /// Item ids, counts `(groups, rows, panes, nodes)` and head key from the last full build.
+    fast_items: Vec<ItemId>,
+    fast_counts: (u32, u32, u32, u32),
+    fast_head_key: Option<Option<PathBuf>>,
+    pending: Option<PendingSection>,
+    pending_lines: Option<PendingLines>,
+}
+
+/// A section's revision and whether any of its items is moving, shared with those items.
+type SectionState = (Rc<Cell<u64>>, Rc<Cell<bool>>);
+
+/// Per-item cached view state inside the side column.
+struct ItemCache {
+    view: gpui::Entity<SideItemView>,
+    row_slot: tree_lines::Slot,
+    anchor_slot: tree_lines::Slot,
+    item_rev: Rc<Cell<u64>>,
+    moving: Rc<Cell<bool>>,
+    parent_slot: crate::controls::SlotKey,
+    section_rev: Option<Rc<Cell<u64>>>,
+    section_moving: Option<Rc<Cell<bool>>>,
+    last_key: Option<u64>,
+    pending: Option<PendingItem>,
+}
+
+fn for_each_leaf<'a>(layout: &'a boltty_core::layout::Layout, f: &mut impl FnMut(&'a str)) {
+    match layout {
+        boltty_core::layout::Layout::Leaf(id) => f(id.as_str()),
+        boltty_core::layout::Layout::Split { first, second, .. } => {
+            for_each_leaf(first, f);
+            for_each_leaf(second, f);
+        }
+    }
+}
+
+fn hash_layout(layout: &boltty_core::layout::Layout, hasher: &mut impl std::hash::Hasher) {
+    match layout {
+        boltty_core::layout::Layout::Leaf(id) => {
+            0u8.hash(hasher);
+            id.hash(hasher);
+        }
+        boltty_core::layout::Layout::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } => {
+            1u8.hash(hasher);
+            (*axis as u8).hash(hasher);
+            ratio.to_bits().hash(hasher);
+            hash_layout(first, hasher);
+            hash_layout(second, hasher);
+        }
+    }
+}
+
+fn hash_workspace(workspace: &boltty_core::Workspace) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    workspace.revision.hash(&mut hasher);
+    workspace.active.hash(&mut hasher);
+    workspace.groups.len().hash(&mut hasher);
+    for group in &workspace.groups {
+        group.focus.hash(&mut hasher);
+        group.name.hash(&mut hasher);
+        hash_layout(&group.layout, &mut hasher);
+    }
+    hasher.finish()
+}
+
+fn current_badge_step(epoch: &Instant) -> u64 {
+    (epoch.elapsed().as_millis() as u64 * u64::from(t::SPINNER_STEPS_PER_SECOND)) / 1000
+}
+
+fn hash_row(row: &Row, misses_state: bool, hasher: &mut impl std::hash::Hasher) {
+    row.tab.hash(hasher);
+    row.title.hash(hasher);
+    row.sub.hash(hasher);
+    row.mark.hash(hasher);
+    row.panes.hash(hasher);
+    row.changes.hash(hasher);
+    if !misses_state {
+        row.named.hash(hasher);
+        row.auto_title.hash(hasher);
+        row.tooltip.hash(hasher);
+        row.auto_sub.hash(hasher);
+        row.branch.hash(hasher);
+        row.worktree.hash(hasher);
+        row.group.hash(hasher);
+        row.agent.hash(hasher);
+        row.state.hash(hasher);
+        row.needs_you.hash(hasher);
+        row.unread.hash(hasher);
+    }
+}
+
+fn step_nav_index(entries: &[NavEntry], cur: usize, key: &str, page_h: f32) -> usize {
+    if entries.is_empty() {
+        return 0;
+    }
+    let last = entries.len() - 1;
+    match key {
+        "up" => cur.saturating_sub(1),
+        "down" => (cur + 1).min(last),
+        "home" => 0,
+        "end" => last,
+        "pageup" => {
+            let target_y = (entries[cur].y - page_h).max(0.0);
+            let mut next = cur.saturating_sub(1);
+            while next > 0 && entries[next].y > target_y {
+                next -= 1;
+            }
+            next
+        }
+        "pagedown" => {
+            let target_y = entries[cur].y + page_h;
+            let mut next = (cur + 1).min(last);
+            while next < last && entries[next].y < target_y {
+                next += 1;
+            }
+            next
+        }
+        _ => cur,
+    }
+}
+
+fn item_style(width: f32, height: f32) -> gpui::StyleRefinement {
+    let mut style = gpui::StyleRefinement::default();
+    style.size.width = Some(px(width).into());
+    style.size.height = Some(px(height).into());
+    style.flex_shrink = Some(0.0);
+    style.flex_grow = Some(0.0);
+    style
 }
 
 /// The file the open and folded projects are kept in, in the state folder.
@@ -181,16 +492,24 @@ fn read_folds_file() -> serde_json::Map<String, serde_json::Value> {
 /// read.
 fn read_folds(window: Option<&str>) -> BTreeMap<String, bool> {
     let file = read_folds_file();
-    let mut folds: BTreeMap<String, bool> =
-        file.iter().filter_map(|(key, value)| value.as_bool().map(|open| (key.clone(), open))).collect();
-    if let Some(own) = window.and_then(|id| file.get(id)).and_then(serde_json::Value::as_object) {
-        folds.extend(own.iter().filter_map(|(key, value)| value.as_bool().map(|open| (key.clone(), open))));
+    let mut folds: BTreeMap<String, bool> = file
+        .iter()
+        .filter_map(|(key, value)| value.as_bool().map(|open| (key.clone(), open)))
+        .collect();
+    if let Some(own) = window
+        .and_then(|id| file.get(id))
+        .and_then(serde_json::Value::as_object)
+    {
+        folds.extend(
+            own.iter()
+                .filter_map(|(key, value)| value.as_bool().map(|open| (key.clone(), open))),
+        );
     }
     folds
 }
 
 /// One project's group in the side column, in the order drawn: projects in the order of their first tab, Other last.
-#[derive(Debug)]
+#[derive(Debug, Hash)]
 pub(super) struct Section {
     /// The project's top folder; None for Other.
     pub(super) key: Option<PathBuf>,
@@ -206,6 +525,25 @@ impl SideTabs {
     /// Whether the filter field has the keyboard.
     pub(super) fn filter_focused(&self, window: &Window) -> bool {
         self.field.is_focused(window)
+    }
+
+    pub(super) fn bump_pane_rev(&self) {
+        self.pane_rev.fetch_add(1, Ordering::Release);
+    }
+
+    /// The side-tab item whose last measured bounds contain `pointer`, if any.
+    fn hit_slot(&self, pointer: gpui::Point<gpui::Pixels>) -> Option<ItemId> {
+        for &id in &self.active_items {
+            if let Some(item) = self.items.get(&id)
+                && item
+                    .row_slot
+                    .get()
+                    .is_some_and(|bounds| bounds.contains(&pointer))
+            {
+                return Some(id);
+            }
+        }
+        None
     }
 
     pub(super) fn new(field: FocusHandle) -> Self {
@@ -242,11 +580,34 @@ impl SideTabs {
             scroll_laid: std::rc::Rc::default(),
             head_keys: Vec::new(),
             refocus: None,
-            drawn_data: None,
             cache_key: None,
             cache_frames: 0,
             cache_moving: false,
             column_bounds: std::rc::Rc::default(),
+            list_bounds: std::rc::Rc::default(),
+            pane_rev: Arc::new(AtomicU64::new(0)),
+            frame_sig: None,
+            workspace_hash: 0,
+            cached_data: None,
+            sections: HashMap::new(),
+            items: HashMap::new(),
+            active_items: Vec::new(),
+            interaction_rev: Rc::new(Cell::new(0)),
+            any_item_moving: Rc::new(Cell::new(false)),
+            layout_sig: None,
+            layout_gen: 0,
+            badge_step: 0,
+            badge_animate: false,
+            last_focused: None,
+            focused_slot: None,
+            hovered_slot: None,
+            pointer_in_key: None,
+            nav_rows: Vec::new(),
+            nav_panes: Vec::new(),
+            nav_all: Vec::new(),
+            nav_content_height: 0.0,
+            has_culled_sections: false,
+            scroll_to_active: false,
         }
     }
 }
@@ -349,7 +710,9 @@ pub(super) fn looks_draw_other(
         || before
             .iter()
             .zip(after)
-            .any(|((id, look), (other_id, other))| id != other_id || look.draws_other_than(other, tools))
+            .any(|((id, look), (other_id, other))| {
+                id != other_id || look.draws_other_than(other, tools)
+            })
 }
 
 impl PaneLook {
@@ -507,9 +870,9 @@ pub(super) fn read_pane_look(
     let running = info["command_running"] == true
         && !crate::control_record::Faults::from_environment().is("running-command-at-shell");
     let at_shell = !running
-        && program
-            .as_deref()
-            .is_none_or(|program| Some(program) == shell_name.as_deref() || SHELLS.contains(&program));
+        && program.as_deref().is_none_or(|program| {
+            Some(program) == shell_name.as_deref() || SHELLS.contains(&program)
+        });
     let waiting = input.as_ref().is_some_and(|reply| reply["waiting"] == true);
     let alternate = input
         .as_ref()
@@ -537,7 +900,7 @@ pub(super) fn read_pane_look(
 }
 
 /// A tab's state, as its badge and its words show it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum RowState {
     Quiet,
     Working,
@@ -1033,6 +1396,51 @@ impl MainWindow {
 
     /// Called at the start of every frame: the active tab's output counts as seen.
     pub(super) fn side_tabs_frame(&mut self, cx: &App) {
+        // Fast update for the active tab's panes (usually 1-2 panes) without allocating when unchanged.
+        let mut active_changed = false;
+        if let Some(group) = self.workspace.groups.get(self.workspace.active) {
+            let panes = &self.panes;
+            let seen = &mut self.side.seen;
+            let finished_seen = &mut self.side.finished_seen;
+            for_each_leaf(&group.layout, &mut |id| {
+                if let Some(pane) = panes.get(id) {
+                    let pane = pane.0.read(cx);
+                    let outputs = pane.outputs();
+                    if let Some(slot) = seen.get_mut(id) {
+                        *slot = outputs;
+                    } else {
+                        seen.insert(id.to_owned(), outputs);
+                    }
+                    let finished = pane.last_finished_id_ref();
+                    if let Some(slot) = finished_seen.get_mut(id) {
+                        if slot.as_deref() != finished {
+                            *slot = finished.map(str::to_owned);
+                            active_changed = true;
+                        }
+                    } else {
+                        finished_seen.insert(id.to_owned(), finished.map(str::to_owned));
+                        active_changed = true;
+                    }
+                }
+            });
+        }
+        let workspace_hash = hash_workspace(&self.workspace);
+        self.side.workspace_hash = workspace_hash;
+        let pane_rev = self.side.pane_rev.load(Ordering::Acquire);
+        let sig = (
+            workspace_hash,
+            pane_rev,
+            self.status_rev,
+            self.agent_tabs.rev,
+        );
+        if !active_changed
+            && self.side.frame_sig == Some(sig)
+            && (!self.grouped() || !self.side.known.is_empty())
+        {
+            self.agent_tabs_frame();
+            return;
+        }
+        self.side.frame_sig = Some(sig);
         // Only the active tab's panes are drawn; the others fetch their screens only now and then (link.rs).
         let shown = self
             .workspace
@@ -1042,51 +1450,75 @@ impl MainWindow {
             .unwrap_or_default();
         for (id, pane) in &self.panes {
             let pane = pane.0.read(cx);
-            pane.set_shown(shown.contains(id));
-            let finished = pane.last_finished_id();
-            if shown.contains(id) {
-                self.side.finished_seen.insert(id.clone(), finished);
-            } else {
+            let is_shown = shown.contains(id);
+            pane.set_shown(is_shown);
+            let finished = pane.last_finished_id_ref();
+            if is_shown {
+                if let Some(slot) = self.side.finished_seen.get_mut(id) {
+                    if slot.as_deref() != finished {
+                        *slot = finished.map(str::to_owned);
+                    }
+                } else {
+                    self.side
+                        .finished_seen
+                        .insert(id.clone(), finished.map(str::to_owned));
+                }
+            } else if !self.side.finished_seen.contains_key(id) {
                 self.side
                     .finished_seen
-                    .entry(id.clone())
-                    .or_insert(finished);
+                    .insert(id.clone(), finished.map(str::to_owned));
             }
         }
-        if let Some(group) = self.workspace.groups.get(self.workspace.active) {
-            for id in group.layout.leaves() {
-                if let Some(pane) = self.panes.get(&id) {
-                    self.side.seen.insert(id, pane.0.read(cx).outputs());
-                }
+        if let Some(group) = self.workspace.groups.get(self.workspace.active)
+            && self.side.active_pane.as_deref() != Some(group.focus.as_str())
+        {
+            let had_active = self.side.active_pane.is_some();
+            self.side.activation += 1;
+            self.side
+                .activations
+                .insert(group.focus.clone(), self.side.activation);
+            self.side.active_pane = Some(group.focus.clone());
+            if had_active {
+                self.side.scroll_to_active = true;
             }
-            if self.side.active_pane.as_deref() != Some(group.focus.as_str()) {
-                self.side.activation += 1;
-                self.side
-                    .activations
-                    .insert(group.focus.clone(), self.side.activation);
-                self.side.active_pane = Some(group.focus.clone());
-                // The planted `refold-on-switch` folds every project but the shown tab's, as the column once did.
-                if self.kit.record().faults().refold_on_switch() && !self.side.known.is_empty() {
-                    self.side.open = BTreeSet::from([self.tab_project(self.workspace.active)]);
-                }
+            // The planted `refold-on-switch` folds every project but the shown tab's, as the column once did.
+            if self.kit.record().faults().refold_on_switch() && !self.side.known.is_empty() {
+                self.side.open = BTreeSet::from([self.tab_project(self.workspace.active)]);
             }
         }
         for group in &self.workspace.groups {
-            if let Some(project) = self
-                .status
-                .side
-                .get(&group.focus)
-                .and_then(|look| look.project.clone())
+            if !self.side.first_project.contains_key(&group.focus)
+                && let Some(project) = self
+                    .status
+                    .side
+                    .get(&group.focus)
+                    .and_then(|look| look.project.clone())
             {
-                self.side
-                    .first_project
-                    .entry(group.focus.clone())
-                    .or_insert(project);
+                self.side.first_project.insert(group.focus.clone(), project);
             }
         }
         self.agent_tabs_frame();
         self.side.unread_shown = self.unread_tabs(cx);
         self.meet_projects(cx);
+    }
+
+    /// The label of project `key` for the title bar's project button, read from `cached_data` without rebuilding
+    /// all sections on every frame.
+    pub(super) fn cached_project_label(&self, key: &Option<PathBuf>, cx: &App) -> String {
+        if let Some(cached) = &self.side.cached_data
+            && cached.data_sig == self.side_data_sig(cx)
+            && !cached.sections.is_empty()
+        {
+            return cached
+                .sections
+                .iter()
+                .find(|section| section.key == *key)
+                .map_or_else(|| OTHER_GROUP.to_owned(), |section| section.label.clone());
+        }
+        self.project_sections(cx)
+            .into_iter()
+            .find(|section| section.key == *key)
+            .map_or_else(|| OTHER_GROUP.to_owned(), |section| section.label)
     }
 
     /// Keys while the filter field has the keyboard: typed text, Backspace, and Escape, which clears the field (and
@@ -1125,6 +1557,7 @@ impl MainWindow {
                 Some(number)
             };
             if let Some(tab) = number.and_then(|number| self.numbered_tab(number, cx)) {
+                self.side.scroll_to_active = true;
                 self.act(window, cx, move |this, _, _| this.select_tab(tab));
             }
             return true;
@@ -1138,7 +1571,7 @@ impl MainWindow {
             && !modifiers.alt
             && !modifiers.platform
             && !self.side.field.is_focused(window)
-            && (self.side_has_keyboard(window) || self.kit.record().faults().l_in_terminal())
+            && (self.side_has_keyboard(window, cx) || self.kit.record().faults().l_in_terminal())
         {
             let next = self
                 .tools
@@ -1146,6 +1579,11 @@ impl MainWindow {
                 .side_tabs
                 .step(modifiers.shift, LineStyle::SIDE_TABS);
             self.store_settings(&vec![("side_tab_lines", Some(json!(next.name())))], cx);
+            return true;
+        }
+        // Navigate the full side-tab row/pane list (including culled off-screen sections) with arrows, Home, End,
+        // PageUp, PageDown, and Tab/Shift+Tab.
+        if self.side_nav_key(event, window, cx) {
             return true;
         }
         if !self.vertical() || !self.side.field.is_focused(window) {
@@ -1189,6 +1627,7 @@ impl MainWindow {
                     if self.grouped() && self.side.open.insert(key) {
                         self.keep_folds();
                     }
+                    self.side.scroll_to_active = true;
                     // The change gives the keyboard to the tab's pane (after_change).
                     self.act(window, cx, move |this, _, _| this.select_tab(tab));
                 }
@@ -1208,13 +1647,8 @@ impl MainWindow {
         true
     }
 
-    /// Whether any drawn badge moves, and the window lets it: focused, with motion on.
-    fn side_animates(&self, rows: &[&Row], window: &Window) -> bool {
-        self.kit.motion() && window.is_window_active() && rows.iter().any(|row| row.state.moves())
-    }
-
-    /// After a frame that drew a moving badge: the next spinner step is drawn a step's time later. Nothing is
-    /// scheduled while no badge moves, so an idle window draws no frames.
+    /// After a frame that drew a moving badge: the next spinner step is drawn at the next 4 Hz boundary. Nothing is
+    /// scheduled while no badge moves, when Animations is off, or when the window is not focused.
     pub(super) fn side_schedule(
         &mut self,
         animate: bool,
@@ -1228,7 +1662,10 @@ impl MainWindow {
         if self.side.step.is_some() {
             return;
         }
-        let step = Duration::from_millis(u64::from(1000 / t::SPINNER_STEPS_PER_SECOND));
+        let period_ms = u64::from(1000 / t::SPINNER_STEPS_PER_SECOND);
+        let elapsed_ms = self.side.epoch.elapsed().as_millis() as u64;
+        let wait_ms = (period_ms - (elapsed_ms % period_ms)).max(1);
+        let step = Duration::from_millis(wait_ms);
         self.side.step = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(step).await;
             let _ = this.update(cx, |this, cx| {
@@ -1241,20 +1678,38 @@ impl MainWindow {
     /// A row for every tab, in tab order; `sections` (empty with grouping off) give each row its group's label.
     fn side_rows(&self, sections: &[Section], cx: &App) -> Vec<Row> {
         let grouped = self.grouped();
+        let faults = self.kit.record().faults();
+        let least = if faults.pane_rows_single() { 1 } else { 2 };
+        let second_line_branch = faults.second_line_branch();
+        let rename_names_panes = faults.rename_names_panes();
+        let default_look = PaneLook::default();
+        let mut tab_group: Vec<Option<&str>> = if grouped {
+            vec![None; self.workspace.groups.len()]
+        } else {
+            Vec::new()
+        };
+        if grouped {
+            for section in sections {
+                for &tab in &section.tabs {
+                    if let Some(slot) = tab_group.get_mut(tab) {
+                        *slot = Some(section.label.as_str());
+                    }
+                }
+            }
+        }
         (0..self.workspace.groups.len())
             .map(|index| {
-                let focus = &self.workspace.groups[index].focus;
-                let look = self.status.side.get(focus).cloned().unwrap_or_default();
+                let group = &self.workspace.groups[index];
+                let focus = &group.focus;
+                let look = self.status.side.get(focus).unwrap_or(&default_look);
                 let (mark, agent) = match self.acp_session(focus) {
                     Some(session) => session_mark(session.name.as_deref(), &self.agent_programs),
                     None => mark_of(look.program.as_deref(), &self.agent_programs),
                 };
                 // Pane rows only for a tab with two or more panes (every tab under the planted `pane-rows-single`).
-                let leaves = self.workspace.groups[index].layout.leaves();
-                let least = if self.kit.record().faults().pane_rows_single() {
-                    1
-                } else {
-                    2
+                let has_pane_rows = match &group.layout {
+                    boltty_core::layout::Layout::Leaf(_) => least <= 1,
+                    boltty_core::layout::Layout::Split { .. } => true,
                 };
                 let named = self.tab_named(index);
                 let auto_title = self.tab_auto_title(index);
@@ -1263,19 +1718,20 @@ impl MainWindow {
                 // title goes to the tooltip.
                 let auto_sub = named
                     && grouped
-                    && !self.kit.record().faults().second_line_branch()
+                    && !second_line_branch
                     && (!look.branch || look.project_branch.as_deref() == Some(look.sub.as_str()));
                 let tooltip = if named && !auto_sub {
                     format!("Automatic title: {auto_title}")
                 } else {
                     String::new()
                 };
-                let panes = if leaves.len() >= least {
-                    leaves
+                let panes = if has_pane_rows {
+                    group
+                        .layout
+                        .leaves()
                         .into_iter()
                         .map(|id| {
-                            let title = if named && self.kit.record().faults().rename_names_panes()
-                            {
+                            let title = if named && rename_names_panes {
                                 self.tab_title(index)
                             } else {
                                 self.status
@@ -1299,12 +1755,7 @@ impl MainWindow {
                     auto_sub,
                     changes: self.tab_count_text(index),
                     auto_title: auto_title.clone(),
-                    group: grouped.then(|| {
-                        sections
-                            .iter()
-                            .find(|section| section.tabs.contains(&index))
-                            .map_or_else(|| OTHER_GROUP.to_owned(), |section| section.label.clone())
-                    }),
+                    group: grouped.then(|| tab_group[index].unwrap_or(OTHER_GROUP).to_owned()),
                     sub: if auto_sub {
                         auto_title
                     } else {
@@ -1416,17 +1867,25 @@ impl MainWindow {
     /// How many tabs of other windows come before this window's first in the server's whole list (for the planted
     /// fault `numbers-global`).
     fn tabs_before_this_window(&self) -> usize {
-        let Some(first) = self.workspace.groups.first().map(|group| group.layout.leaves()) else {
+        let Some(first) = self
+            .workspace
+            .groups
+            .first()
+            .map(|group| group.layout.leaves())
+        else {
             return 0;
         };
-        let reply = crate::request_log::exchange(&self.client, 3, "session_list", &serde_json::json!({}))
-            .unwrap_or_default();
+        let reply =
+            crate::request_log::exchange(&self.client, 3, "session_list", &serde_json::json!({}))
+                .unwrap_or_default();
         reply["sessions"]
             .as_array()
             .and_then(|sessions| {
-                sessions
-                    .iter()
-                    .position(|session| session["tab_id"].as_str().is_some_and(|id| first.iter().any(|leaf| leaf == id)))
+                sessions.iter().position(|session| {
+                    session["tab_id"]
+                        .as_str()
+                        .is_some_and(|id| first.iter().any(|leaf| leaf == id))
+                })
             })
             .unwrap_or(0)
     }
@@ -1472,22 +1931,183 @@ impl MainWindow {
             .collect()
     }
 
+    /// Handles Up/Down/Home/End/PageUp/PageDown and Tab/Shift+Tab across all side-tab rows and panes,
+    /// including sections culled off-screen.
+    fn side_nav_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+        if !self.vertical()
+            || self.side.field.is_focused(window)
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+        {
+            return false;
+        }
+        let Some(focused_id) = self.side_focused_control_id(window, cx) else {
+            return false;
+        };
+        if !modifiers.shift
+            && matches!(
+                keystroke.key.as_str(),
+                "up" | "down" | "home" | "end" | "pageup" | "pagedown"
+            )
+        {
+            let page_h = self
+                .side
+                .list_bounds
+                .get()
+                .map_or(300.0, |b| f32::from(b.size.height))
+                .max(t::SIDE_TAB_ROW_HEIGHT);
+            let target = if let Some(cur) = self
+                .side
+                .nav_rows
+                .iter()
+                .position(|entry| entry.control_id == focused_id)
+            {
+                let next = step_nav_index(&self.side.nav_rows, cur, keystroke.key.as_str(), page_h);
+                self.side.nav_rows.get(next).cloned()
+            } else if let Some(cur) = self
+                .side
+                .nav_panes
+                .iter()
+                .position(|entry| entry.control_id == focused_id)
+            {
+                let next =
+                    step_nav_index(&self.side.nav_panes, cur, keystroke.key.as_str(), page_h);
+                self.side.nav_panes.get(next).cloned()
+            } else {
+                None
+            };
+            if let Some(entry) = target {
+                self.focus_side_nav_entry(&entry, window, cx);
+                return true;
+            }
+        } else if keystroke.key == "tab"
+            && self.side.has_culled_sections
+            && let Some(cur) = self
+                .side
+                .nav_all
+                .iter()
+                .position(|entry| entry.control_id == focused_id)
+        {
+            let next = if modifiers.shift {
+                cur.checked_sub(1)
+            } else {
+                (cur + 1 < self.side.nav_all.len()).then_some(cur + 1)
+            };
+            if let Some(next_idx) = next
+                && let Some(entry) = self.side.nav_all.get(next_idx).cloned()
+            {
+                self.focus_side_nav_entry(&entry, window, cx);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The control id of whichever side-tab header, tab row, or pane row holds keyboard focus.
+    fn side_focused_control_id(&self, window: &Window, cx: &App) -> Option<u32> {
+        let (screen, id) = self.kit.focused_control_id(window, cx)?;
+        (screen == SCREEN
+            && ((FIRST_ROW_ID..FIRST_CLOSE_ID).contains(&id)
+                || (FIRST_PANE_ID..FIRST_PANE_ID + MAX_PANE_ROWS).contains(&id)
+                || (FIRST_HEAD_ID..FIRST_HEAD_ID + MAX_HEADS).contains(&id)))
+        .then_some(id)
+    }
+
+    /// Scrolls the side list so `[y, y + height]` (in list content coordinates) is inside the viewport.
+    fn scroll_side_to_show(&mut self, y: f32, height: f32, window: &Window) {
+        let Some(vh) = self
+            .side
+            .list_bounds
+            .get()
+            .map(|bounds| f32::from(bounds.size.height))
+            .filter(|vh| *vh > 1.0)
+        else {
+            return;
+        };
+        let handle = &self.side.scroll;
+        let max =
+            f32::from(handle.max_offset().y).max((self.side.nav_content_height - vh).max(0.0));
+        let now = (-f32::from(handle.offset().y)).max(0.0);
+        let next = if y < now {
+            y
+        } else if y + height > now + vh {
+            (y + height - vh).max(0.0)
+        } else {
+            return;
+        }
+        .clamp(0.0, max);
+        if (next - now).abs() > 0.01 {
+            let scale = window.scale_factor();
+            handle.set_offset(gpui::point(handle.offset().x, px(-next)));
+            self.side.glide.jump((next * scale).round());
+            self.side.scroll_laid.set(Some(next));
+        }
+    }
+
+    /// Scrolls the side list so tab `tab` (or its folded project header) is in view.
+    pub(super) fn scroll_side_to_tab(&mut self, tab: usize, window: &Window) {
+        if let Some(entry) = self
+            .side
+            .nav_rows
+            .iter()
+            .find(|entry| entry.target == NavTarget::Tab { tab })
+            .cloned()
+        {
+            self.scroll_side_to_show(entry.y, entry.height, window);
+            return;
+        }
+        let project = self.tab_project(tab);
+        if let Some(entry) = self
+            .side
+            .nav_rows
+            .iter()
+            .find(|entry| {
+                entry.target
+                    == NavTarget::Head {
+                        key: project.clone(),
+                    }
+            })
+            .cloned()
+        {
+            self.scroll_side_to_show(entry.y, entry.height, window);
+        }
+    }
+
+    /// Scrolls `entry` into view and moves keyboard focus to it immediately so back-to-back key presses
+    /// step from the new control even before the next frame draws its section.
+    fn focus_side_nav_entry(
+        &mut self,
+        entry: &NavEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.scroll_side_to_show(entry.y, entry.height, window);
+        let handle = self
+            .kit
+            .focus_slot_control(SCREEN, entry.control_id, window, cx);
+        self.side.last_focused = Some(handle);
+        self.side.focused_slot = Some(entry.item_id);
+        cx.notify();
+    }
+
     /// The tab whose row has the keyboard, if one does (F2 renames it).
-    pub(super) fn side_keyboard_tab(&self, window: &Window) -> Option<usize> {
-        let (screen, id, _) = self.kit.focused_control(window)?;
-        (screen == SCREEN && (FIRST_ROW_ID..FIRST_CLOSE_ID).contains(&id))
+    pub(super) fn side_keyboard_tab(&self, window: &Window, cx: &App) -> Option<usize> {
+        let id = self.side_focused_control_id(window, cx)?;
+        (FIRST_ROW_ID..FIRST_CLOSE_ID)
+            .contains(&id)
             .then(|| (id - FIRST_ROW_ID) as usize)
     }
 
-    fn side_has_keyboard(&self, window: &Window) -> bool {
-        self.kit
-            .focused_control(window)
-            .is_some_and(|(screen, id, _)| {
-                screen == SCREEN
-                    && ((FIRST_ROW_ID..FIRST_CLOSE_ID).contains(&id)
-                        || (FIRST_PANE_ID..FIRST_PANE_ID + MAX_PANE_ROWS).contains(&id)
-                        || (FIRST_HEAD_ID..FIRST_HEAD_ID + MAX_HEADS).contains(&id))
-            })
+    fn side_has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.side_focused_control_id(window, cx).is_some()
     }
 
     /// Every pane of a tab with two or more panes, for the look to read their titles.
@@ -1561,17 +2181,31 @@ impl MainWindow {
         {
             folds.clone_from(kept);
         } else if own.is_none() {
-            folds = file.iter().filter(|(_, value)| value.is_boolean()).map(|(k, v)| (k.clone(), v.clone())).collect();
+            folds = file
+                .iter()
+                .filter(|(_, value)| value.is_boolean())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
         }
         for key in &self.side.known {
-            folds.insert(fold_name(key), serde_json::Value::Bool(self.side.open.contains(key)));
+            folds.insert(
+                fold_name(key),
+                serde_json::Value::Bool(self.side.open.contains(key)),
+            );
         }
         match own {
             Some(id) => {
                 // Only windows the server still lists keep their folds.
                 if !self.windows.groups.is_empty() {
-                    let live: Vec<&str> = self.windows.groups.iter().map(|group| group.id.as_str()).collect();
-                    file.retain(|key, value| value.is_boolean() || key == id || live.contains(&key.as_str()));
+                    let live: Vec<&str> = self
+                        .windows
+                        .groups
+                        .iter()
+                        .map(|group| group.id.as_str())
+                        .collect();
+                    file.retain(|key, value| {
+                        value.is_boolean() || key == id || live.contains(&key.as_str())
+                    });
                 }
                 file.insert(id.to_owned(), serde_json::Value::Object(folds));
             }
@@ -1615,8 +2249,19 @@ impl MainWindow {
         }
         let active = self.tab_project(self.workspace.active);
         let mut met = false;
-        for section in self.project_sections(cx) {
-            if !self.side.known.insert(section.key.clone()) {
+        let mut keys: Vec<Option<PathBuf>> = (0..self.workspace.groups.len())
+            .map(|index| self.tab_project(index))
+            .collect();
+        if faults.is("empty-project-shown") {
+            for name in &self.side.folds_at_start {
+                if !name.is_empty() {
+                    keys.push(Some(PathBuf::from(name)));
+                }
+            }
+        }
+        let _ = cx;
+        for key in keys {
+            if !self.side.known.insert(key.clone()) {
                 continue;
             }
             met = true;
@@ -1624,9 +2269,9 @@ impl MainWindow {
                 .side
                 .kept
                 .as_ref()
-                .and_then(|kept| kept.get(&fold_name(&section.key)).copied());
-            if kept.unwrap_or(section.key == active) {
-                self.side.open.insert(section.key);
+                .and_then(|kept| kept.get(&fold_name(&key)).copied());
+            if kept.unwrap_or(key == active) {
+                self.side.open.insert(key);
             }
         }
         if met {
@@ -1676,27 +2321,29 @@ impl MainWindow {
         } else {
             (section.tabs.len().to_string(), colors.muted_foreground)
         };
-        let mut fields = Map::new();
-        fields.insert("project".into(), json!(section.label));
-        fields.insert("folded".into(), json!(folded));
-        fields.insert("terminals".into(), json!(section.tabs.len()));
-        fields.insert(
-            "editors".into(),
-            json!(self.project_editors(&section.key, cx)),
-        );
-        fields.insert("needs_you".into(), json!(needs_you));
-        fields.insert("count".into(), json!(count));
         let moving = self.side_is_moving(&super::side_drag::Moving::Project(section.key.clone()));
-        fields.insert("moving".into(), json!(moving));
-        // The main folder's branch (a worktree's tabs show their own).
-        let branch = section
-            .key
-            .as_deref()
-            .and_then(pane_input::git_branch)
-            .map(|branch| escape(&branch));
-        fields.insert("branch".into(), json!(branch));
         let record = self.kit.record();
-        record.set_landmark_fields("side-tab-group", index, fields);
+        if record.enabled() {
+            let mut fields = Map::new();
+            fields.insert("project".into(), json!(section.label));
+            fields.insert("folded".into(), json!(folded));
+            fields.insert("terminals".into(), json!(section.tabs.len()));
+            fields.insert(
+                "editors".into(),
+                json!(self.project_editors(&section.key, cx)),
+            );
+            fields.insert("needs_you".into(), json!(needs_you));
+            fields.insert("count".into(), json!(count));
+            fields.insert("moving".into(), json!(moving));
+            // The main folder's branch (a worktree's tabs show their own).
+            let branch = section
+                .key
+                .as_deref()
+                .and_then(pane_input::git_branch)
+                .map(|branch| escape(&branch));
+            fields.insert("branch".into(), json!(branch));
+            record.set_landmark_fields("side-tab-group", index, fields);
+        }
         // While the rows fold the chevron turns from right (shut) to down (open).
         let icon = match turn {
             Some(degrees) => svg().data(Icon::ChevronRight.svg()).with_transformation(
@@ -1800,31 +2447,339 @@ impl MainWindow {
         (sections, rows)
     }
 
-    /// The side tabs in the window's body: their view, drawn from gpui's cache while what they show is unchanged
-    /// (side_view.rs). What they show is read here, in the window's render, and hashed into the view's key.
+    /// Computes the cheap O(1) signature of all data sources feeding `side_data` and `side_plan`.
+    fn side_data_sig(&self, cx: &App) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.side.workspace_hash.hash(&mut hasher);
+        self.status_rev.hash(&mut hasher);
+        self.changes.revision().hash(&mut hasher);
+        self.side.pane_rev.load(Ordering::Acquire).hash(&mut hasher);
+        self.agent_tabs.rev.hash(&mut hasher);
+        self.client.session_view_rev().hash(&mut hasher);
+        self.settings_rev.hash(&mut hasher);
+        self.post_ai.hash(&mut hasher);
+        self.tab_groups.hash(&mut hasher);
+        self.side_folded().hash(&mut hasher);
+        self.side.filter.hash(&mut hasher);
+        self.side.open.hash(&mut hasher);
+        self.side.known.len().hash(&mut hasher);
+        self.side.unread_shown.hash(&mut hasher);
+        self.renaming().hash(&mut hasher);
+        if !self.has_editors() {
+            0usize.hash(&mut hasher);
+        } else {
+            self.editor_files(cx).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Rebuilds the cached sections, rows, plan, tab order, and content keys when a data source changed.
+    fn refresh_side_data(&mut self, data_sig: u64, cx: &App) {
+        let (sections, rows) = self.side_data(cx);
+        let filter = self.side.filter.clone();
+        let plan = self.side_plan(&sections, &rows, &filter);
+        let order = self.list_order(&sections, &plan);
+        let has_moving_drawn_badge = plan
+            .iter()
+            .flat_map(|shown| shown.drawn.iter())
+            .any(|&tab| rows[tab].state.moves());
+        let faults = self.kit.record().faults();
+        let misses_state = faults.is("side-cache-key-misses-state");
+
+        let session_view = self.client.session_view();
+        let has_editors = self.has_editors();
+        let mut content = std::collections::hash_map::DefaultHasher::new();
+        sections.len().hash(&mut content);
+        let mut section_hashes: Vec<u64> = Vec::with_capacity(sections.len());
+        for section in &sections {
+            let mut sh = std::collections::hash_map::DefaultHasher::new();
+            section.key.hash(&mut sh);
+            section.label.hash(&mut sh);
+            section.tabs.hash(&mut sh);
+            if !misses_state {
+                section.needs_you.hash(&mut sh);
+            }
+            if self.grouped() && has_editors {
+                self.project_editors(&section.key, cx).hash(&mut sh);
+            }
+            let h = sh.finish();
+            h.hash(&mut content);
+            section_hashes.push(h);
+        }
+        let mut row_base_hashes: Vec<u64> = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let mut rh = std::collections::hash_map::DefaultHasher::new();
+            hash_row(row, misses_state, &mut rh);
+            let clients = session_view
+                .as_ref()
+                .and_then(|view| view.clients.get(row.tab).copied())
+                .unwrap_or(0);
+            clients.hash(&mut rh);
+            let started_from = self.tab_started_from(row.tab);
+            started_from.hash(&mut rh);
+            self.tab_grant(row.tab).hash(&mut rh);
+            if let Some(pane) = started_from {
+                self.started_from_title_hash(&pane, &mut rh);
+            }
+            let h = rh.finish();
+            h.hash(&mut content);
+            row_base_hashes.push(h);
+        }
+        let shared_rows_hash = content.finish();
+        // Precompute a per-plan-section hash so unchanged sections skip per-item hashing on misses.
+        let plan_hashes: Vec<(u64, bool)> = plan
+            .iter()
+            .map(|shown| {
+                let mut ph = std::collections::hash_map::DefaultHasher::new();
+                shown.section.map(|idx| section_hashes[idx]).hash(&mut ph);
+                shown.head.hash(&mut ph);
+                shown.open.hash(&mut ph);
+                shown.matched.hash(&mut ph);
+                shown.drawn.hash(&mut ph);
+                let mut has_moving = false;
+                for &tab in &shown.drawn {
+                    row_base_hashes[tab].hash(&mut ph);
+                    if rows[tab].state.moves() {
+                        has_moving = true;
+                    }
+                    if let Some(group) = self.workspace.groups.get(tab) {
+                        group.focus.hash(&mut ph);
+                    }
+                    for (pane_name, _) in &rows[tab].panes {
+                        self.pane_row_count_text(tab, pane_name).hash(&mut ph);
+                    }
+                }
+                (ph.finish(), has_moving)
+            })
+            .collect();
+        // Also fold structural/view inputs that affect the plan or workspace layout.
+        self.side.workspace_hash.hash(&mut content);
+        self.side_folded().hash(&mut content);
+        self.side.filter.hash(&mut content);
+        self.side.open.hash(&mut content);
+        self.tab_groups.hash(&mut content);
+        self.renaming().hash(&mut content);
+        let content_key = content.finish();
+
+        self.side.cached_data = Some(CachedSideData {
+            sections,
+            rows,
+            plan,
+            order,
+            row_base_hashes,
+            plan_hashes,
+            data_sig,
+            content_key,
+            shared_rows_hash,
+            has_moving_drawn_badge,
+        });
+    }
+
+    /// Maps a child slot name from [`Kit::child_slot_of_focus`] back to its [`ItemId`].
+    fn parse_item_slot(name: &str) -> Option<ItemId> {
+        if name == "side-head" {
+            return Some(ItemId::Head);
+        }
+        if let Some(rest) = name.strip_prefix("side-group:") {
+            return rest.parse().ok().map(ItemId::Group);
+        }
+        if let Some(rest) = name.strip_prefix("side-row:") {
+            return rest.parse().ok().map(ItemId::Tab);
+        }
+        if let Some(rest) = name.strip_prefix("side-pane:") {
+            return rest.parse().ok().map(ItemId::Pane);
+        }
+        None
+    }
+
+    /// The side tabs in the window's body: an outer cached view holding per-item cached views (side_view.rs).
+    /// On an idle frame, verifying nothing changed costs O(1) with no allocations or `{:?}` formatting.
     pub(super) fn side_column_cached(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use std::hash::Hasher as _;
-        let data = self.side_data(cx);
         let faults = self.kit.record().faults();
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.side_key(&data, window, cx, &mut hasher);
-        let key = hasher.finish();
-        self.side.drawn_data = Some(data);
+        let legacy_every_frame = faults.is("side-key-every-frame");
+        let pointer_fault = faults.is("side-pointer-in-key");
+        let badge_frozen = faults.is("badge-frozen");
+
+        // The planted `side-key-every-frame` fault rebuilds side_data() and hashes every row and the whole
+        // workspace with `{:?}` on every frame, reproducing the idle key-frame overhead.
+        let legacy_key = if legacy_every_frame {
+            let data = self.side_data(cx);
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            self.side_key_legacy(&data, window, cx, &mut hasher);
+            Some(hasher.finish())
+        } else {
+            None
+        };
+
+        let data_sig = self.side_data_sig(cx);
+        if self
+            .side
+            .cached_data
+            .as_ref()
+            .is_none_or(|cached| cached.data_sig != data_sig)
+        {
+            self.refresh_side_data(data_sig, cx);
+        }
+
+        // F5: working and waiting badges animate at 4 steps/s while visible, active, and Animations is on;
+        // scheduling runs here so cache hits never freeze the spinner (unless `badge-frozen` is planted).
+        let has_moving = self
+            .side
+            .cached_data
+            .as_ref()
+            .is_some_and(|cached| cached.has_moving_drawn_badge);
+        let animate = self.kit.motion() && window.is_window_active() && has_moving;
+        self.side.badge_animate = animate;
+        if badge_frozen {
+            self.side.badge_step = 0;
+        } else {
+            self.side.badge_step = if animate {
+                current_badge_step(&self.side.epoch)
+            } else {
+                0
+            };
+            self.side_schedule(animate, window, cx);
+        }
+
+        // F3: track which specific item the pointer is over instead of raw (x, y), unless `side-pointer-in-key`.
+        let pointer = window.mouse_position();
+        let over = self
+            .side
+            .column_bounds
+            .get()
+            .is_some_and(|bounds| bounds.contains(&pointer));
+        self.side.hovered_slot = if over {
+            self.side.hit_slot(pointer)
+        } else {
+            None
+        };
+        self.side.pointer_in_key = (pointer_fault && over).then_some(pointer);
+
+        // Track focus only when it enters or leaves a side-tab control, so pane focus changes do not rebuild rows.
+        let focused = window.focused(cx);
+        if focused != self.side.last_focused {
+            self.side.last_focused = focused.clone();
+            self.side.focused_slot = match focused.as_ref() {
+                Some(handle) if *handle == self.side.field => Some(ItemId::Head),
+                Some(handle) => self
+                    .kit
+                    .child_slot_of_focus(super::side_view::SLOT, handle)
+                    .and_then(|slot| Self::parse_item_slot(slot.as_ref()))
+                    .or_else(|| {
+                        let (screen, id) = self.kit.focused_control_id(window, cx)?;
+                        if screen != SCREEN {
+                            return None;
+                        }
+                        if (FIRST_HEAD_ID..FIRST_HEAD_ID + MAX_HEADS).contains(&id) {
+                            Some(ItemId::Group(id - FIRST_HEAD_ID))
+                        } else if (FIRST_ROW_ID..FIRST_CLOSE_ID).contains(&id) {
+                            Some(ItemId::Tab((id - FIRST_ROW_ID) as usize))
+                        } else if (FIRST_PANE_ID..FIRST_PANE_ID + MAX_PANE_ROWS).contains(&id) {
+                            Some(ItemId::Pane(id - FIRST_PANE_ID))
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| self.renaming().map(ItemId::Tab)),
+                None => None,
+            };
+        }
+        let focused_kbd = self.side.focused_slot.is_some() && window.last_input_was_keyboard();
+        let focused_contains = match self.side.focused_slot {
+            Some(ItemId::Tab(tab)) => self.kit.slot_control_contains_focused(
+                SCREEN,
+                FIRST_ROW_ID + tab as u32,
+                window,
+                cx,
+            ),
+            _ => false,
+        };
+
+        let key = if let Some(key) = legacy_key {
+            key
+        } else {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            let content_key = self
+                .side
+                .cached_data
+                .as_ref()
+                .map_or(0, |cached| cached.content_key);
+            content_key.hash(&mut hasher);
+            self.side.filter_selected.hash(&mut hasher);
+            self.side.ctrl_held.hash(&mut hasher);
+            self.side.switcher.is_some().hash(&mut hasher);
+            self.side.most_rows.hash(&mut hasher);
+            self.side.most_groups.hash(&mut hasher);
+            self.side.most_panes.hash(&mut hasher);
+            self.side.most_nodes.hash(&mut hasher);
+            self.side.refocus.hash(&mut hasher);
+            self.side.scroll_to_active.hash(&mut hasher);
+            self.menu_tab().hash(&mut hasher);
+            self.side_width().to_bits().hash(&mut hasher);
+            window.is_window_active().hash(&mut hasher);
+            window.scale_factor().to_bits().hash(&mut hasher);
+            self.kit.motion().hash(&mut hasher);
+            self.colors_rev.hash(&mut hasher);
+            self.tools.lines.hash(&mut hasher);
+            self.hash_side_drag(&mut hasher);
+            self.hash_rename_key(&mut hasher);
+            Self::fold_heights_rev().hash(&mut hasher);
+            match self.remote_host() {
+                Some(host) => {
+                    1u8.hash(&mut hasher);
+                    host.hash(&mut hasher);
+                    self.link_down().hash(&mut hasher);
+                }
+                None => 0u8.hash(&mut hasher),
+            }
+            let scroll = self.side.scroll.offset();
+            f32::from(scroll.x).to_bits().hash(&mut hasher);
+            f32::from(scroll.y).to_bits().hash(&mut hasher);
+            self.side.wheel.get().hash(&mut hasher);
+            self.side
+                .scroll_laid
+                .get()
+                .map(f32::to_bits)
+                .hash(&mut hasher);
+            self.side
+                .list_bounds
+                .get()
+                .map(|bounds| f32::from(bounds.size.height).to_bits())
+                .hash(&mut hasher);
+            self.side.focused_slot.hash(&mut hasher);
+            focused_kbd.hash(&mut hasher);
+            focused_contains.hash(&mut hasher);
+            self.side.hovered_slot.hash(&mut hasher);
+            self.side.interaction_rev.get().hash(&mut hasher);
+            if let Some(pos) = self.side.pointer_in_key {
+                1u8.hash(&mut hasher);
+                f32::from(pos.x).to_bits().hash(&mut hasher);
+                f32::from(pos.y).to_bits().hash(&mut hasher);
+            } else {
+                0u8.hash(&mut hasher);
+            }
+            if !badge_frozen && animate {
+                self.side.badge_step.hash(&mut hasher);
+            }
+            hasher.finish()
+        };
+
         self.side.cache_frames += 1;
         let view = self.side_view.clone();
+        let moving = self.side.cache_moving || self.side.any_item_moving.get();
         let reused = self.side.cache_key == Some(key)
-            && !self.side.cache_moving
+            && !moving
             && !window.is_refreshing()
             && !window.is_view_dirty(view.entity_id());
         self.side.cache_key = Some(key);
         // The planted `side-tabs-uncached` draws the rows in every frame, as before the cache; the check draws them
         // too, and a frame that would have reused them checks what it drew.
         let mut given = key;
-        if self.side.cache_moving {
+        if moving {
             given ^= self.side.cache_frames.rotate_left(32);
         }
         if faults.is("side-tabs-uncached") || super::side_view::cache_check() {
@@ -1856,10 +2811,8 @@ impl MainWindow {
             .into_any_element()
     }
 
-    /// What the side tabs show beyond their rows' data, hashed with it into their view's cache key: everything their
-    /// build reads that can change without the window being notified. The planted `side-cache-key-misses-state` leaves
-    /// the rows' states out.
-    fn side_key(
+    /// Legacy full `{:?}` cache key, retained only for the planted `side-key-every-frame` fault.
+    fn side_key_legacy(
         &self,
         (sections, rows): &(Vec<Section>, Vec<Row>),
         window: &Window,
@@ -1923,9 +2876,6 @@ impl MainWindow {
             self.side_drag_key(),
             Self::fold_heights_key()
         );
-        // How the rows' controls are drawn and recorded depends on the pointer over them (hover, measured where it
-        // is), the keyboard's focus and whether the last input was a key (focus rings): all three are in the key.
-        // The pointer counts only over the column, so a pointer resting over a pane leaves the rows cached.
         let pointer = window.mouse_position();
         let over = self
             .side
@@ -1939,7 +2889,6 @@ impl MainWindow {
             window.focused(cx),
             window.last_input_was_keyboard()
         );
-        // A rename typed into a row, and the list's scroll (a wheel turn moves it without moving the pointer).
         let _ = write!(
             out,
             "|{} {:?} {:?} {:?}",
@@ -1950,8 +2899,542 @@ impl MainWindow {
         );
     }
 
-    /// The rows as the side view builds them (side_view.rs): the column, with what its build leaves for later frames
-    /// kept by the kit and the record, and the badges' next step scheduled.
+    /// Returns the persistent [`SectionCache`] entry for `id`, creating its views once.
+    fn ensure_side_section(&mut self, id: SectionId, cx: &mut Context<Self>) -> SectionState {
+        let entry = self.side.sections.entry(id).or_insert_with(|| {
+            let main = cx.weak_entity();
+            let view = cx.new(|_| SideSectionView {
+                main: main.clone(),
+                id,
+            });
+            let lines_view = cx.new(|_| SideLinesView { main, id });
+            SectionCache {
+                view,
+                lines_view,
+                section_rev: Rc::new(Cell::new(0)),
+                any_item_moving: Rc::new(Cell::new(false)),
+                last_key: None,
+                lines_last_key: None,
+                fast_sig: None,
+                fast_items: Vec::new(),
+                fast_counts: (0, 0, 0, 0),
+                fast_head_key: None,
+                pending: None,
+                pending_lines: None,
+            }
+        });
+        (
+            Rc::clone(&entry.section_rev),
+            Rc::clone(&entry.any_item_moving),
+        )
+    }
+
+    /// Returns the persistent [`ItemCache`] entry for `id`, creating its [`SideItemView`] once.
+    fn ensure_side_item(
+        &mut self,
+        id: ItemId,
+        parent_slot: crate::controls::SlotKey,
+        section_state: Option<SectionState>,
+        cx: &mut Context<Self>,
+    ) -> (tree_lines::Slot, tree_lines::Slot, u64) {
+        let (section_rev, section_moving) = match section_state {
+            Some((rev, moving)) => (Some(rev), Some(moving)),
+            None => (None, None),
+        };
+        let entry = self.side.items.entry(id).or_insert_with(|| {
+            let main = cx.weak_entity();
+            let view = cx.new(|_| SideItemView { main, id });
+            ItemCache {
+                view,
+                row_slot: tree_lines::Slot::default(),
+                anchor_slot: tree_lines::Slot::default(),
+                item_rev: Rc::new(Cell::new(0)),
+                moving: Rc::new(Cell::new(false)),
+                parent_slot: parent_slot.clone(),
+                section_rev: section_rev.clone(),
+                section_moving: section_moving.clone(),
+                last_key: None,
+                pending: None,
+            }
+        });
+        entry.parent_slot = parent_slot;
+        entry.section_rev = section_rev;
+        entry.section_moving = section_moving;
+        (
+            entry.row_slot.clone(),
+            entry.anchor_slot.clone(),
+            entry.item_rev.get(),
+        )
+    }
+
+    /// Wraps one cached section (`id`) as a gpui cached view with its own cache key and control-record child marker.
+    fn cached_side_section(
+        &mut self,
+        id: SectionId,
+        section_key: u64,
+        (width, height): (f32, f32),
+        pending: PendingSection,
+        window: &Window,
+    ) -> AnyElement {
+        let faults = self.kit.record().faults();
+        let cache_frames = self.side.cache_frames;
+        let check = super::side_view::cache_check();
+        let slot_name = id.slot_name();
+        let sec = self
+            .side
+            .sections
+            .get_mut(&id)
+            .expect("ensure_side_section called first");
+        let sec_moving = sec.any_item_moving.get();
+        let reused = sec.last_key == Some(section_key)
+            && !sec_moving
+            && !window.is_refreshing()
+            && !window.is_view_dirty(sec.view.entity_id());
+        sec.last_key = Some(section_key);
+        sec.pending = Some(pending);
+        let view = sec.view.clone();
+        let mut given = section_key;
+        if sec_moving || faults.is("side-tabs-uncached") || check {
+            given ^= cache_frames.rotate_left(32);
+        }
+        if reused && check {
+            self.kit.record().slot_expect_same(slot_name.clone());
+        }
+        let style = item_style(width, height);
+        let cached = gpui::AnyView::from(view).cached(style).cache_key(given);
+        if self.kit.record().enabled() {
+            let marker = self
+                .kit
+                .record()
+                .child_slot_marker(super::side_view::SLOT, slot_name);
+            div()
+                .relative()
+                .flex_none()
+                .w(px(width))
+                .h(px(height))
+                .child(marker)
+                .child(cached)
+                .into_any_element()
+        } else {
+            cached.into_any_element()
+        }
+    }
+
+    /// Wraps one cached tree-lines layer (`id`) inside section `parent_slot`.
+    fn cached_side_lines(
+        &mut self,
+        parent_slot: crate::controls::SlotKey,
+        id: SectionId,
+        lines_key: u64,
+        (width, height): (f32, f32),
+        pending: PendingLines,
+        window: &Window,
+    ) -> AnyElement {
+        let faults = self.kit.record().faults();
+        let cache_frames = self.side.cache_frames;
+        let check = super::side_view::cache_check();
+        let slot_name = id.lines_slot_name();
+        let sec = self
+            .side
+            .sections
+            .get_mut(&id)
+            .expect("ensure_side_section called first");
+        let reused = sec.lines_last_key == Some(lines_key)
+            && !window.is_refreshing()
+            && !window.is_view_dirty(sec.lines_view.entity_id());
+        sec.lines_last_key = Some(lines_key);
+        sec.pending_lines = Some(pending);
+        let view = sec.lines_view.clone();
+        let mut given = lines_key;
+        if faults.is("side-tabs-uncached") || check {
+            given ^= cache_frames.rotate_left(32);
+        }
+        if reused && check {
+            self.kit.record().slot_expect_same(slot_name.clone());
+        }
+        let mut style = gpui::StyleRefinement::default();
+        style.size.width = Some(px(width).into());
+        style.size.height = Some(px(height).into());
+        let cached = gpui::AnyView::from(view).cached(style).cache_key(given);
+        if self.kit.record().enabled() {
+            let marker = self.kit.record().child_slot_marker(parent_slot, slot_name);
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(marker)
+                .child(cached)
+                .into_any_element()
+        } else {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(cached)
+                .into_any_element()
+        }
+    }
+
+    /// Wraps one cached item (`id`) as a gpui cached view with its own cache key and control-record child marker.
+    fn cached_side_item(
+        &mut self,
+        parent_slot: crate::controls::SlotKey,
+        id: ItemId,
+        item_key: u64,
+        (width, height): (f32, f32),
+        pending: PendingItem,
+        window: &Window,
+    ) -> AnyElement {
+        let faults = self.kit.record().faults();
+        let cache_frames = self.side.cache_frames;
+        let check = super::side_view::cache_check();
+        let slot_name = id.slot_name();
+        let item = self
+            .side
+            .items
+            .get_mut(&id)
+            .expect("ensure_side_item called first");
+        let item_moving = item.moving.get();
+        let reused = item.last_key == Some(item_key)
+            && !item_moving
+            && !window.is_refreshing()
+            && !window.is_view_dirty(item.view.entity_id());
+        item.last_key = Some(item_key);
+        item.pending = Some(pending);
+        let view = item.view.clone();
+        let mut given = item_key;
+        if item_moving || faults.is("side-tabs-uncached") || check {
+            given ^= cache_frames.rotate_left(32);
+        }
+        if reused && check {
+            self.kit.record().slot_expect_same(slot_name.clone());
+        }
+        let style = item_style(width, height);
+        let cached = gpui::AnyView::from(view).cached(style).cache_key(given);
+        if self.kit.record().enabled() {
+            let marker = self.kit.record().child_slot_marker(parent_slot, slot_name);
+            div()
+                .relative()
+                .flex_none()
+                .w(px(width))
+                .h(px(height))
+                .child(marker)
+                .child(cached)
+                .into_any_element()
+        } else {
+            cached.into_any_element()
+        }
+    }
+
+    /// Renders one cached project section (`id`) when its section view misses cache (side_view.rs).
+    pub(super) fn side_section_drawn(
+        &mut self,
+        id: SectionId,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((pending, section_moving)) = self
+            .side
+            .sections
+            .get(&id)
+            .and_then(|sec| Some((sec.pending.clone()?, Rc::clone(&sec.any_item_moving))))
+        else {
+            return gpui::Empty.into_any_element();
+        };
+        section_moving.set(false);
+        let sec_slot = id.slot_name();
+        let record = self.kit.record().clone();
+        record.child_slot_begin(super::side_view::SLOT, sec_slot.clone());
+
+        let mut sec_child_slots: Vec<crate::controls::SlotKey> =
+            Vec::with_capacity(pending.rows.len() + usize::from(pending.head.is_some()));
+        let mut col = div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(t::SPACE_2));
+
+        if let Some((head_id, head_key, head_size, head_pending)) = pending.head {
+            sec_child_slots.push(head_id.slot_name());
+            col = col.child(self.cached_side_item(
+                sec_slot.clone(),
+                head_id,
+                head_key,
+                head_size,
+                head_pending,
+                window,
+            ));
+        }
+
+        if !pending.rows.is_empty() {
+            let mut section_rows = Vec::with_capacity(pending.rows.len());
+            for (item_id, item_key, item_size, item_pending) in pending.rows {
+                sec_child_slots.push(item_id.slot_name());
+                section_rows.push(self.cached_side_item(
+                    sec_slot.clone(),
+                    item_id,
+                    item_key,
+                    item_size,
+                    item_pending,
+                    window,
+                ));
+            }
+            match (pending.fold_key, pending.fold) {
+                (Some(key), Some(fold)) => {
+                    col = col.child(super::fades::fold_rows(
+                        key,
+                        fold,
+                        section_rows,
+                        t::SPACE_2,
+                        pending.stretched,
+                    ));
+                }
+                _ => col = col.children(section_rows),
+            }
+        }
+
+        if let Some((lines_key, pending_lines)) = pending.lines {
+            col = col.child(self.cached_side_lines(
+                sec_slot.clone(),
+                id,
+                lines_key,
+                (pending.inner, pending.height),
+                pending_lines,
+                window,
+            ));
+        }
+
+        self.kit
+            .set_slot_children(sec_slot.clone(), sec_child_slots);
+        record.child_slot_build_end(super::side_view::SLOT, sec_slot.clone());
+        if record.enabled() {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(record.child_slot_paint_edge(super::side_view::SLOT, sec_slot.clone(), true))
+                .child(col)
+                .child(record.child_slot_paint_edge(super::side_view::SLOT, sec_slot, false))
+                .into_any_element()
+        } else {
+            col.into_any_element()
+        }
+    }
+
+    /// Renders one cached tree-lines layer (`id`) when its lines view misses cache (side_view.rs).
+    pub(super) fn side_lines_drawn(
+        &mut self,
+        id: SectionId,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(pending) = self
+            .side
+            .sections
+            .get(&id)
+            .and_then(|sec| sec.pending_lines.clone())
+        else {
+            return gpui::Empty.into_any_element();
+        };
+        let sec_slot = id.slot_name();
+        let lines_slot = id.lines_slot_name();
+        let record = self.kit.record().clone();
+        record.child_slot_begin(sec_slot.clone(), lines_slot.clone());
+        let nodes: Vec<tree_lines::Node> = pending
+            .nodes
+            .into_iter()
+            .map(|node| tree_lines::Node {
+                parent: node.parent,
+                level: node.level,
+                branch: node.branch,
+                row: node.row,
+                anchor: node.anchor,
+                fields: node.fields,
+            })
+            .collect();
+        let el = tree_lines::lines(tree_lines::Lines {
+            nodes,
+            style: pending.style,
+            current: pending.current,
+            current_hidden: pending.current_hidden,
+            colours: pending.colours,
+            landmark: NODES,
+            index_offset: pending.index_offset,
+            record: record.clone(),
+            faults: pending.faults,
+        });
+        record.child_slot_build_end(sec_slot.clone(), lines_slot.clone());
+        if record.enabled() {
+            div()
+                .size_full()
+                .child(record.child_slot_paint_edge(sec_slot.clone(), lines_slot.clone(), true))
+                .child(el)
+                .child(record.child_slot_paint_edge(sec_slot, lines_slot, false))
+                .into_any_element()
+        } else {
+            el
+        }
+    }
+
+    /// Renders one cached item (`id`) when its per-item view misses cache (side_view.rs).
+    pub(super) fn side_item_drawn(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((
+            pending,
+            row_slot,
+            anchor_slot,
+            item_rev,
+            moving,
+            parent_slot,
+            section_rev,
+            section_moving,
+        )) = self.side.items.get(&id).and_then(|item| {
+            Some((
+                item.pending.clone()?,
+                item.row_slot.clone(),
+                item.anchor_slot.clone(),
+                Rc::clone(&item.item_rev),
+                Rc::clone(&item.moving),
+                item.parent_slot.clone(),
+                item.section_rev.clone(),
+                item.section_moving.clone(),
+            ))
+        })
+        else {
+            return gpui::Empty.into_any_element();
+        };
+        let slot_name = id.slot_name();
+        let record = self.kit.record().clone();
+        record.child_slot_begin(parent_slot.clone(), slot_name.clone());
+        let parent_rev = Rc::clone(&self.side.interaction_rev);
+        let main_weak = cx.weak_entity();
+        let on_change: Rc<dyn Fn(&mut App)> = Rc::new(move |cx: &mut App| {
+            item_rev.set(item_rev.get().wrapping_add(1));
+            if let Some(sec_rev) = &section_rev {
+                sec_rev.set(sec_rev.get().wrapping_add(1));
+            }
+            parent_rev.set(parent_rev.get().wrapping_add(1));
+            let _ = main_weak.update(cx, |_, cx| cx.notify());
+        });
+        self.kit
+            .slot_begin_with_notify(slot_name.clone(), on_change);
+        let moves = crate::motion::moves();
+        let element = match pending {
+            PendingItem::Head { inner } => div()
+                .relative()
+                .w_full()
+                .h_full()
+                .child(self.side_head(inner, window, cx))
+                .child(tree_lines::measure(row_slot))
+                .into_any_element(),
+            PendingItem::Group {
+                section_index,
+                shown_index,
+                turn,
+                filtering,
+                group_index,
+                inner,
+            } => {
+                let data = self.side.cached_data.as_ref().expect("cached_data present");
+                let section = &data.sections[section_index];
+                let shown = &data.plan[shown_index];
+                self.side_group_head(
+                    section,
+                    (shown, turn),
+                    filtering,
+                    group_index,
+                    (row_slot, anchor_slot),
+                    inner,
+                    window,
+                    cx,
+                )
+            }
+            PendingItem::Tab {
+                tab,
+                place,
+                inner,
+                animate,
+                number,
+                squash,
+            } => {
+                ROW_SQUASH.with(|s| s.set(squash));
+                let data = self.side.cached_data.as_ref().expect("cached_data present");
+                let row = &data.rows[tab];
+                let el = self.side_row(
+                    row,
+                    place,
+                    inner,
+                    animate,
+                    ((row_slot, anchor_slot), number),
+                    window,
+                    cx,
+                );
+                ROW_SQUASH.with(|s| s.set(1.0));
+                el
+            }
+            PendingItem::Pane {
+                tab,
+                pane_index,
+                focused,
+                place,
+                inner,
+            } => {
+                let data = self.side.cached_data.as_ref().expect("cached_data present");
+                let (pane, title) = &data.rows[tab].panes[pane_index];
+                self.side_pane_row(
+                    tab,
+                    (pane, title),
+                    focused,
+                    place,
+                    inner,
+                    (row_slot, anchor_slot),
+                    cx,
+                    window,
+                )
+            }
+        };
+        let moved = crate::motion::moves() != moves;
+        moving.set(moved);
+        if moved {
+            if let Some(sec_moving) = &section_moving {
+                sec_moving.set(true);
+            }
+            self.side.any_item_moving.set(true);
+            // `motion::keep_moving` notifies the current view (`SideItemView`), not `MainWindow`.
+            // Schedule a next-frame notify on `MainWindow` so hover fades advance through `SideView`.
+            if !crate::motion::test_clock() {
+                let main_next = cx.weak_entity();
+                window.on_next_frame(move |_, cx| {
+                    let _ = main_next.update(cx, |_, cx| cx.notify());
+                });
+            }
+        }
+        self.kit.slot_end();
+        record.child_slot_build_end(parent_slot.clone(), slot_name.clone());
+        if record.enabled() {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(record.child_slot_paint_edge(parent_slot.clone(), slot_name.clone(), true))
+                .child(element)
+                .child(record.child_slot_paint_edge(parent_slot, slot_name, false))
+                .into_any_element()
+        } else {
+            element
+        }
+    }
+
+    /// The side column shell as the outer side view builds it (side_view.rs): builds lightweight cached section views
+    /// for visible project sections (and exact-height spacers for off-screen sections) so only changed sections and
+    /// items rebuild.
     pub(super) fn side_column_drawn(
         &mut self,
         window: &mut Window,
@@ -1960,21 +3443,26 @@ impl MainWindow {
         let record = self.kit.record().clone();
         let slot = super::side_view::SLOT;
         record.slot_begin(slot);
-        self.kit.slot_begin(slot);
-        self.side_places.clear();
+        self.side.any_item_moving.set(false);
         let moves = crate::motion::moves();
         let (column, animate) = self.side_column(window, cx);
         self.side.cache_moving = crate::motion::moves() != moves;
-        self.kit.slot_end();
         record.slot_end(slot);
-        self.side_schedule(animate, window, cx);
-        div()
-            .size_full()
-            .flex()
-            .child(record.slot_paint_edge(slot, true))
-            .child(column)
-            .child(record.slot_paint_edge(slot, false))
-            .into_any_element()
+        // Under the planted `badge-frozen` fault, scheduling runs only on outer cache miss (reproducing the freeze).
+        if record.faults().is("badge-frozen") {
+            self.side_schedule(animate, window, cx);
+        }
+        if record.enabled() {
+            div()
+                .size_full()
+                .flex()
+                .child(record.slot_paint_edge(slot, true))
+                .child(column)
+                .child(record.slot_paint_edge(slot, false))
+                .into_any_element()
+        } else {
+            column
+        }
     }
 
     pub(super) fn side_column(
@@ -1982,30 +3470,19 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, bool) {
-        let (sections, rows) = match self.side.drawn_data.take() {
-            Some(data) => data,
-            None => self.side_data(cx),
-        };
+        if self.side.cached_data.is_none() {
+            let sig = self.side_data_sig(cx);
+            self.refresh_side_data(sig, cx);
+        }
+        let faults = self.kit.record().faults();
+        let misses_state = faults.is("side-cache-key-misses-state");
+        let shared_row_key = faults.is("side-row-key-shared");
+        let badge_frozen = faults.is("badge-frozen");
         let filter = self.side.filter.clone();
-        let plan = self.side_plan(&sections, &rows, &filter);
-        let drawn: Vec<&Row> = plan
-            .iter()
-            .flat_map(|shown| shown.drawn.iter().map(|&tab| &rows[tab]))
-            .collect();
-        let animate = self.side_animates(&drawn, window);
+        let filtering = !filter.is_empty();
         let folded = self.side_folded();
-        // Each tab's number for Ctrl+1..9, in the list's order with folded tabs counted; shown while Ctrl is held and
-        // the window has the keyboard (a release while it had not never arrives).
-        let order = self.list_order(&sections, &plan);
-        let numbers_shown = self.side.ctrl_held && window.is_window_active() && !folded;
-        let number_of = |tab: usize| {
-            order
-                .iter()
-                .position(|&other| other == tab)
-                .map(|place| place + 1)
-                .filter(|&number| number <= 9)
-        };
-        let tree = self.grouped() && !folded;
+        let grouped = self.grouped();
+        let tree = grouped && !folded;
         let width = self.side_width();
         let pad_x = if folded {
             t::SPACE_6
@@ -2013,7 +3490,249 @@ impl MainWindow {
             t::SIDE_COLUMN_PADDING
         };
         let inner = width - 2.0 * pad_x;
+        let scale = window.scale_factor();
+        let animate = self.side.badge_animate;
+        let badge_step = self.side.badge_step;
+        let numbers_shown = self.side.ctrl_held && window.is_window_active() && !folded;
+        let shown_tab = self.workspace.active;
+        let cards = grouped && !folded && self.tools.lines.side_tabs == LineStyle::Cards;
+        let active_project = if cards {
+            self.tab_project(shown_tab)
+        } else {
+            None
+        };
+        let hovered_slot = self.side.hovered_slot;
+        let focused_slot = self.side.focused_slot;
+        let focused_kbd = focused_slot.is_some() && window.last_input_was_keyboard();
+        let pointer_in_key = self.side.pointer_in_key;
+        let host_line = self.host_line();
+        let has_host_line = host_line.is_some();
+        let renaming_tab = self.renaming();
+        let menu_tab = self.menu_tab();
+        let (dragged_tab, dragged_project) = self.side_drag_pinned();
+
         let record = self.kit.record().clone();
+        let recording = record.enabled();
+        let plan_len = self.side.cached_data.as_ref().unwrap().plan.len();
+        let fold_looks: Vec<(Option<String>, Option<super::fades::FoldLook>)> = (0..plan_len)
+            .map(|shown_index| {
+                let data = self.side.cached_data.as_ref().unwrap();
+                let shown = &data.plan[shown_index];
+                let fold_key = shown
+                    .section
+                    .filter(|_| !folded && shown.head)
+                    .map(|place| format!("side-tab-group:{}", data.sections[place].label));
+                let fold = fold_key
+                    .as_ref()
+                    .map(|key| self.fold_motion(key, shown.open, true, window));
+                (fold_key, fold)
+            })
+            .collect();
+
+        // Precompute exact per-section geometry and the light all-rows navigation index (including culled sections).
+        struct SectionGeom {
+            section_index: Option<usize>,
+            shown_open: bool,
+            shown_matched: usize,
+            drawn_tabs: Vec<usize>,
+            hidden_tabs: Vec<usize>,
+            moving: bool,
+            stretched: bool,
+            squash: f32,
+            has_head: bool,
+            total_rows: usize,
+            sec_pane_total: u32,
+            tab_heights: Vec<(f32, usize)>,
+            section_h: f32,
+            y_start: f32,
+            y_end: f32,
+        }
+        let mut section_geoms: Vec<SectionGeom> = Vec::with_capacity(plan_len);
+        let mut nav_rows: Vec<NavEntry> = Vec::with_capacity(plan_len * 2);
+        let mut nav_panes: Vec<NavEntry> = Vec::new();
+        let mut nav_all: Vec<NavEntry> = Vec::with_capacity(plan_len * 2);
+        let mut y_cursor = 0.0_f32;
+        let mut nav_group_idx = 0_u32;
+        let mut nav_pane_idx = 0_u32;
+        for shown_index in 0..plan_len {
+            let (fold_key, fold) = &fold_looks[shown_index];
+            let fold = *fold;
+            let moving = fold.is_some_and(|fold| fold.moving);
+            let (section_index, shown_head, shown_open, shown_matched, drawn_tabs, hidden_tabs) = {
+                let data = self.side.cached_data.as_ref().unwrap();
+                let shown = &data.plan[shown_index];
+                let drawn_tabs: Vec<usize> = if moving {
+                    let mut all: Vec<usize> =
+                        shown.drawn.iter().chain(&shown.hidden).copied().collect();
+                    all.sort_unstable();
+                    all.dedup();
+                    all
+                } else {
+                    shown.drawn.clone()
+                };
+                (
+                    shown.section,
+                    shown.head,
+                    shown.open,
+                    shown.matched,
+                    drawn_tabs,
+                    shown.hidden.clone(),
+                )
+            };
+            let stretched = moving && faults.is("fold-stretches");
+            let squash = if stretched {
+                fold.map_or(1.0, |fold| fold.share)
+            } else {
+                1.0
+            };
+            let has_head = section_index.is_some() && !folded && shown_head;
+            let mut total_rows = 0usize;
+            let mut rows_sum_h = 0.0f32;
+            let mut sec_pane_total = 0u32;
+            let mut tab_heights: Vec<(f32, usize)> = Vec::with_capacity(drawn_tabs.len());
+            for &tab in &drawn_tabs {
+                let card = cards && self.tab_project(tab) == active_project;
+                let one_line = cards && !card;
+                let row_h = squash
+                    * if card {
+                        t::SIDE_CARD_HEIGHT
+                    } else if one_line {
+                        t::SIDE_LINE_ROW_HEIGHT
+                    } else {
+                        t::SIDE_TAB_ROW_HEIGHT
+                    };
+                let box_h = if card {
+                    row_h + 2.0 * t::BORDER_WIDTH
+                } else {
+                    row_h
+                };
+                let panes_len = self.side.cached_data.as_ref().unwrap().rows[tab]
+                    .panes
+                    .len();
+                total_rows += 1 + panes_len;
+                rows_sum_h += box_h + panes_len as f32 * t::SIDE_PANE_ROW_HEIGHT;
+                sec_pane_total += panes_len as u32;
+                tab_heights.push((box_h, panes_len));
+            }
+            let rows_full_h = if total_rows > 0 {
+                rows_sum_h + t::SPACE_2 * (total_rows - 1) as f32
+            } else {
+                0.0
+            };
+            let rows_h = if total_rows > 0 && moving && !stretched && fold_key.is_some() {
+                fold.map_or(rows_full_h, |fold| fold.share * fold.full)
+            } else {
+                rows_full_h
+            };
+            let section_h = match (has_head, total_rows > 0) {
+                (true, true) => t::SIDE_TREE_HEAD_HEIGHT + t::SPACE_2 + rows_h,
+                (true, false) => t::SIDE_TREE_HEAD_HEIGHT,
+                (false, true) => rows_h,
+                (false, false) => 0.0,
+            };
+            let (y_start, y_end) = if section_h > 0.0 {
+                let ys = y_cursor;
+                let ye = ys + section_h;
+                y_cursor = ye + t::SPACE_2;
+                let mut row_y = ys;
+                if has_head {
+                    let key = section_index.and_then(|idx| {
+                        self.side.cached_data.as_ref().unwrap().sections[idx]
+                            .key
+                            .clone()
+                    });
+                    let entry = NavEntry {
+                        target: NavTarget::Head { key },
+                        control_id: FIRST_HEAD_ID + nav_group_idx,
+                        item_id: ItemId::Group(nav_group_idx),
+                        y: row_y,
+                        height: t::SIDE_TREE_HEAD_HEIGHT,
+                    };
+                    nav_rows.push(entry.clone());
+                    nav_all.push(entry);
+                    nav_group_idx += 1;
+                    row_y += t::SIDE_TREE_HEAD_HEIGHT + t::SPACE_2;
+                }
+                for (tab_idx, &tab) in drawn_tabs.iter().enumerate() {
+                    let (box_h, panes_len) = tab_heights[tab_idx];
+                    let entry = NavEntry {
+                        target: NavTarget::Tab { tab },
+                        control_id: FIRST_ROW_ID + tab as u32,
+                        item_id: ItemId::Tab(tab),
+                        y: row_y,
+                        height: box_h,
+                    };
+                    nav_rows.push(entry.clone());
+                    nav_all.push(entry);
+                    row_y += box_h + t::SPACE_2;
+                    for pane_index in 0..panes_len {
+                        let p_entry = NavEntry {
+                            target: NavTarget::Pane { tab, pane_index },
+                            control_id: FIRST_PANE_ID + nav_pane_idx,
+                            item_id: ItemId::Pane(nav_pane_idx),
+                            y: row_y,
+                            height: t::SIDE_PANE_ROW_HEIGHT,
+                        };
+                        nav_panes.push(p_entry.clone());
+                        nav_all.push(p_entry);
+                        nav_pane_idx += 1;
+                        row_y += t::SIDE_PANE_ROW_HEIGHT + t::SPACE_2;
+                    }
+                }
+                (ys, ye)
+            } else {
+                (y_cursor, y_cursor)
+            };
+            section_geoms.push(SectionGeom {
+                section_index,
+                shown_open,
+                shown_matched,
+                drawn_tabs,
+                hidden_tabs,
+                moving,
+                stretched,
+                squash,
+                has_head,
+                total_rows,
+                sec_pane_total,
+                tab_heights,
+                section_h,
+                y_start,
+                y_end,
+            });
+        }
+        self.side.nav_rows = nav_rows;
+        self.side.nav_panes = nav_panes;
+        self.side.nav_all = nav_all;
+        self.side.nav_content_height = (y_cursor - t::SPACE_2).max(0.0);
+
+        let refocus = self.side.refocus.take();
+        if self.side.list_bounds.get().is_some() {
+            if self.side.scroll_to_active {
+                self.side.scroll_to_active = false;
+                self.scroll_side_to_tab(shown_tab, window);
+            }
+            if let Some(refocus_target) = &refocus {
+                let target_entry = match refocus_target {
+                    super::side_drag::Refocus::Tab(t) => self
+                        .side
+                        .nav_rows
+                        .iter()
+                        .find(|entry| entry.target == NavTarget::Tab { tab: *t })
+                        .cloned(),
+                    super::side_drag::Refocus::Head(k) => self
+                        .side
+                        .nav_rows
+                        .iter()
+                        .find(|entry| entry.target == NavTarget::Head { key: k.clone() })
+                        .cloned(),
+                };
+                if let Some(entry) = target_entry {
+                    self.scroll_side_to_show(entry.y, entry.height, window);
+                }
+            }
+        }
+
         let mut list = div()
             .id("side-tabs-list")
             .relative()
@@ -2028,277 +3747,1261 @@ impl MainWindow {
             .overflow_y_scroll()
             .track_scroll(&self.side.scroll);
         list = self.side_list_glide(list, window);
-        // What the list holds, for the drags and keys that move tabs.
-        self.side.laid = plan
-            .iter()
-            .map(|shown| super::side_drag::Laid {
-                key: shown
+
+        // Compute layout_sig after side_list_glide updated scroll.offset(); bump layout_gen only when positions move.
+        let layout_sig = {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            let scroll = self.side.scroll.offset();
+            f32::from(scroll.x).to_bits().hash(&mut hasher);
+            f32::from(scroll.y).to_bits().hash(&mut hasher);
+            width.to_bits().hash(&mut hasher);
+            scale.to_bits().hash(&mut hasher);
+            folded.hash(&mut hasher);
+            grouped.hash(&mut hasher);
+            cards.hash(&mut hasher);
+            active_project.hash(&mut hasher);
+            has_host_line.hash(&mut hasher);
+            Self::fold_heights_rev().hash(&mut hasher);
+            let data = self.side.cached_data.as_ref().unwrap();
+            for (shown_index, shown) in data.plan.iter().enumerate() {
+                shown
                     .section
-                    .map(|place| sections[place].key.clone())
-                    .unwrap_or_default(),
-                head: shown.head,
-                open: shown.open,
-                tabs: shown.drawn.clone(),
-            })
-            .collect();
-        let refocus = self.side.refocus.take();
-        self.side.head_keys.clear();
-        let (mut row_count, mut group_count, mut pane_count) = (0_u32, 0_u32, 0_u32);
-        // The drawn tab rows so far: a row's place among the controls of its group.
-        let mut drawn_rows = 0_usize;
-        let mut nodes: Vec<tree_lines::Node> = Vec::new();
-        // The node Trace routes to: the shown tab's focused pane row, else its tab row, else its project's header.
-        let mut current: Option<(usize, u8)> = None;
-        let shown_tab = self.workspace.active;
-        let mut numbered = BTreeSet::new();
-        for shown in &plan {
-            let mut head_node = None;
-            let section = shown.section.map(|place| &sections[place]);
-            // A project's header folds its rows open and shut: the rows slide, clipped, the chevron turns.
-            let fold_key = section
-                .filter(|_| !folded && shown.head)
-                .map(|section| format!("side-tab-group:{}", section.label));
-            let fold = fold_key
-                .as_ref()
-                .map(|key| self.fold_motion(key, shown.open, true, window));
-            let moving = fold.is_some_and(|fold| fold.moving);
-            // While a fold moves its project's rows are all drawn, in their order, those it hides too.
-            let drawn_tabs: Vec<usize> = if moving {
-                let mut all: Vec<usize> =
-                    shown.drawn.iter().chain(&shown.hidden).copied().collect();
-                all.sort_unstable();
-                all.dedup();
-                all
-            } else {
-                shown.drawn.clone()
-            };
-            let stretched = moving && self.kit.record().faults().is("fold-stretches");
-            ROW_SQUASH.with(|squash| {
-                squash.set(if stretched {
-                    fold.map_or(1.0, |fold| fold.share)
-                } else {
-                    1.0
-                })
-            });
-            let mut section_rows: Vec<AnyElement> = Vec::new();
-            if let Some(section) = section.filter(|_| !folded && shown.head) {
-                let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
-                if refocus == Some(super::side_drag::Refocus::Head(section.key.clone())) {
-                    let place = drawn_rows;
-                    cx.defer_in(window, move |this, window, cx| {
-                        this.kit.focus_in_group(SCREEN, ROWS, place, window, cx);
-                    });
+                    .map(|p| &data.sections[p].key)
+                    .hash(&mut hasher);
+                shown.head.hash(&mut hasher);
+                shown.open.hash(&mut hasher);
+                let moving = fold_looks[shown_index].1.is_some_and(|f| f.moving);
+                moving.hash(&mut hasher);
+                if moving {
+                    fold_looks[shown_index]
+                        .1
+                        .map(|f| (f.share.to_bits(), f.full.to_bits()))
+                        .hash(&mut hasher);
                 }
-                self.side.head_keys.push(section.key.clone());
-                let head = self.side_group_head(
-                    section,
-                    (
-                        shown,
-                        fold.filter(|fold| fold.moving)
-                            .map(super::fades::FoldLook::turn),
-                    ),
-                    !filter.is_empty(),
-                    group_count,
-                    slots.clone(),
-                    inner,
-                    window,
-                    cx,
-                );
-                // The header is a control of the rows' group: the rows after it count it in their places.
-                drawn_rows += 1;
-                list = list.child(head);
-                group_count += 1;
-                if tree {
-                    let mut fields = Map::new();
-                    fields.insert("id".into(), json!(format!("p:{}", section.label)));
-                    fields.insert("kind".into(), json!("project"));
-                    fields.insert("project".into(), json!(section.label));
-                    head_node = Some(nodes.len());
-                    if section.tabs.contains(&shown_tab) && current.is_none_or(|(_, rank)| rank < 1)
-                    {
-                        current = Some((nodes.len(), 1));
-                    }
-                    nodes.push(tree_lines::Node {
-                        parent: None,
-                        level: 0,
-                        branch: true,
-                        row: slots.0,
-                        anchor: slots.1,
-                        fields,
-                    });
+                shown.drawn.hash(&mut hasher);
+                for &tab in &shown.drawn {
+                    data.rows[tab].panes.len().hash(&mut hasher);
                 }
             }
-            for row in drawn_tabs.iter().map(|&tab| &rows[tab]) {
-                let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
-                let number = number_of(row.tab).filter(|_| numbers_shown);
-                if let Some(number) = number {
-                    numbered.insert(number);
-                }
-                if refocus == Some(super::side_drag::Refocus::Tab(row.tab)) {
-                    let place = drawn_rows;
-                    cx.defer_in(window, move |this, window, cx| {
-                        this.kit.focus_in_group(SCREEN, ROWS, place, window, cx);
-                    });
-                }
-                section_rows.push(self.side_row(
-                    row,
-                    row_count,
-                    inner,
-                    animate,
-                    (slots.clone(), number, drawn_rows),
-                    window,
-                    cx,
-                ));
-                row_count += 1;
-                drawn_rows += 1;
-                let tab_node = nodes.len();
-                if tree {
-                    let mut fields = Map::new();
-                    fields.insert("id".into(), json!(format!("t:{}", row.tab)));
-                    fields.insert("kind".into(), json!("tab"));
-                    fields.insert("project".into(), json!(row.group));
-                    fields.insert("tab".into(), json!(row.tab));
-                    if row.tab == shown_tab && current.is_none_or(|(_, rank)| rank < 2) {
-                        current = Some((tab_node, 2));
-                    }
-                    nodes.push(tree_lines::Node {
-                        parent: head_node,
-                        level: 1,
-                        branch: !row.panes.is_empty(),
-                        row: slots.0,
-                        anchor: slots.1,
-                        fields,
-                    });
-                }
-                let focus = &self.workspace.groups[row.tab].focus;
-                for (pane, title) in &row.panes {
-                    let slots = (tree_lines::Slot::default(), tree_lines::Slot::default());
-                    let focused = pane == focus;
-                    section_rows.push(self.side_pane_row(
-                        row.tab,
-                        (pane, title),
-                        focused,
-                        pane_count,
-                        inner,
-                        slots.clone(),
-                        cx,
-                        window,
-                    ));
-                    pane_count += 1;
-                    if tree {
-                        let mut fields = Map::new();
-                        fields.insert("id".into(), json!(format!("pane:{pane}")));
-                        fields.insert("kind".into(), json!("pane"));
-                        fields.insert("project".into(), json!(row.group));
-                        fields.insert("tab".into(), json!(row.tab));
-                        fields.insert("pane".into(), json!(pane));
-                        if row.tab == shown_tab && focused {
-                            current = Some((nodes.len(), 3));
-                        }
-                        nodes.push(tree_lines::Node {
-                            parent: Some(tab_node),
-                            level: 2,
-                            branch: false,
-                            row: slots.0,
-                            anchor: slots.1,
-                            fields,
-                        });
-                    }
-                }
-            }
-            // A project's rows under its header lie in a column of their own, clipped while the header folds them.
-            match (fold_key, fold) {
-                (Some(key), Some(fold)) if !section_rows.is_empty() => {
-                    list = list.child(super::fades::fold_rows(
-                        key,
-                        fold,
-                        section_rows,
-                        t::SPACE_2,
-                        stretched,
-                    ));
-                }
-                _ => list = list.children(section_rows),
-            }
-            ROW_SQUASH.with(|squash| squash.set(1.0));
-            // A folded project's rows are written with an empty box, so the record still says where each tab is.
-            for row in shown
-                .hidden
-                .iter()
-                .filter(|tab| !drawn_tabs.contains(tab))
-                .map(|&tab| &rows[tab])
-            {
-                record.landmark_absent("side-tab-row", row_count);
-                let mut fields = row_fields(row);
-                fields.insert("clients".into(), json!(self.tab_clients(row.tab)));
-                fields.insert("started_from".into(), json!(self.tab_started_from(row.tab)));
-                fields.insert("grant".into(), json!(self.tab_grant(row.tab)));
-                fields.insert("marks".into(), self.session_marks_field(row.tab));
-                record.set_landmark_fields("side-tab-row", row_count, fields);
-                row_count += 1;
-            }
+            hasher.finish()
+        };
+        if self.side.layout_sig != Some(layout_sig) {
+            self.side.layout_sig = Some(layout_sig);
+            self.side.layout_gen = self.side.layout_gen.wrapping_add(1);
+            self.side_places.clear();
         }
-        for index in row_count..self.side.most_rows {
-            record.landmark_absent("side-tab-row", index);
-        }
-        for index in group_count..self.side.most_groups {
-            record.landmark_absent("side-tab-group", index);
-        }
-        for index in pane_count..self.side.most_panes {
-            record.landmark_absent("side-pane-row", index);
-        }
-        let node_count = nodes.len() as u32;
-        for index in node_count..self.side.most_nodes {
-            record.landmark_absent(NODES, index);
-        }
-        for number in (1..=9_usize).filter(|number| !numbered.contains(number)) {
-            record.landmark_absent("tab-number", number as u32);
-        }
-        self.side.most_rows = self.side.most_rows.max(row_count);
-        self.side.most_groups = self.side.most_groups.max(group_count);
-        self.side.most_panes = self.side.most_panes.max(pane_count);
-        self.side.most_nodes = self.side.most_nodes.max(node_count);
-        // The lines under the rows, and the style drawn now.
+        let layout_gen = self.side.layout_gen;
+        let shared_rows_hash = self.side.cached_data.as_ref().unwrap().shared_rows_hash;
+        let has_editors = self.has_editors();
+
+        // The lines style drawn for every visible section.
         let looks = self.tools.lines;
-        let faults = self.kit.record().faults();
-        // Cards and Off draw no lines (the planted `cards-draw-lines` and `off-draws-lines` draw Git graph's), and
-        // Cards records no tree nodes.
-        let style = match looks.side_tabs {
+        let lines_style = match looks.side_tabs {
             _ if !tree => LineStyle::Off,
             LineStyle::Cards if faults.cards_draw_lines() => LineStyle::Graph,
             LineStyle::Off if faults.off_draws_lines() => LineStyle::Graph,
             other => other,
         };
-        let nodes = if looks.side_tabs == LineStyle::Cards && !faults.cards_draw_lines() {
-            for index in 0..self.side.most_nodes {
-                record.landmark_absent(NODES, index);
-            }
-            Vec::new()
-        } else {
-            nodes
+        let draw_tree_nodes =
+            tree && (looks.side_tabs != LineStyle::Cards || faults.cards_draw_lines());
+        let line_faults = tree_lines::Faults {
+            colour_off_by_level: faults.lines_wrong_level_colour(),
+            full_opacity: faults.lines_full_opacity(),
+            guide_whole_pixel: faults.guide_off_half_pixel(),
+            turn_radius_4: faults.turn_radius_4(),
+            ..tree_lines::Faults::default()
         };
-        let mut drawn_style = Map::new();
-        drawn_style.insert("style".into(), json!(looks.side_tabs.name()));
-        let current_hidden = current.is_some_and(|(_, rank)| rank < 2);
-        // The planted `trace-route-missing` gives Trace nothing to route to.
-        let current = current.filter(|_| !faults.trace_route_missing());
-        list = list
-            .child(tree_lines::lines(tree_lines::Lines {
-                nodes,
-                style,
-                current: current.map(|(node, _)| node),
-                current_hidden,
-                colours: looks.colours,
-                landmark: NODES,
-                record: record.clone(),
-                faults: tree_lines::Faults {
-                    colour_off_by_level: faults.lines_wrong_level_colour(),
-                    full_opacity: faults.lines_full_opacity(),
-                    guide_whole_pixel: faults.guide_off_half_pixel(),
-                    turn_radius_4: faults.turn_radius_4(),
-                    ..tree_lines::Faults::default()
+        let line_faults_bits: u8 = u8::from(line_faults.colour_off_by_level)
+            | (u8::from(line_faults.full_opacity) << 1)
+            | (u8::from(line_faults.guide_whole_pixel) << 2)
+            | (u8::from(line_faults.turn_radius_4) << 3)
+            | (u8::from(faults.trace_route_missing()) << 4);
+
+        // What the list holds, for the drags and keys that move tabs.
+        self.side.laid = {
+            let data = self.side.cached_data.as_ref().unwrap();
+            data.plan
+                .iter()
+                .map(|shown| super::side_drag::Laid {
+                    key: shown
+                        .section
+                        .map(|place| data.sections[place].key.clone())
+                        .unwrap_or_default(),
+                    head: shown.head,
+                    open: shown.open,
+                    tabs: shown.drawn.clone(),
+                })
+                .collect()
+        };
+        self.side.head_keys.clear();
+
+        let mut active_items: Vec<ItemId> = Vec::with_capacity(64);
+        let mut top_child_slots: Vec<crate::controls::SlotKey> = Vec::with_capacity(plan_len + 1);
+
+        // Cached side_head (ItemId::Head).
+        let (_, _, head_rev) = self.ensure_side_item(
+            ItemId::Head,
+            std::borrow::Cow::Borrowed(super::side_view::SLOT),
+            None,
+            cx,
+        );
+        let head_key = {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            folded.hash(&mut hasher);
+            grouped.hash(&mut hasher);
+            self.side.filter.hash(&mut hasher);
+            self.side.filter_selected.hash(&mut hasher);
+            self.side.field.is_focused(window).hash(&mut hasher);
+            inner.to_bits().hash(&mut hasher);
+            scale.to_bits().hash(&mut hasher);
+            self.colors_rev.hash(&mut hasher);
+            layout_gen.hash(&mut hasher);
+            (hovered_slot == Some(ItemId::Head)).hash(&mut hasher);
+            let is_focused = focused_slot == Some(ItemId::Head);
+            is_focused.hash(&mut hasher);
+            (is_focused && focused_kbd).hash(&mut hasher);
+            head_rev.hash(&mut hasher);
+            if shared_row_key {
+                shared_rows_hash.hash(&mut hasher);
+            }
+            if let Some(pos) = pointer_in_key {
+                f32::from(pos.x).to_bits().hash(&mut hasher);
+                f32::from(pos.y).to_bits().hash(&mut hasher);
+            }
+            hasher.finish()
+        };
+        let head_el = self.cached_side_item(
+            std::borrow::Cow::Borrowed(super::side_view::SLOT),
+            ItemId::Head,
+            head_key,
+            (inner, t::SIDE_FILTER_HEIGHT),
+            PendingItem::Head { inner },
+            window,
+        );
+        active_items.push(ItemId::Head);
+        top_child_slots.push(ItemId::Head.slot_name());
+
+        const CULL_OVERSCAN: f32 = 4.0;
+        let scroll_y = (-f32::from(self.side.scroll.offset().y)).max(0.0);
+        let viewport_h = self
+            .side
+            .list_bounds
+            .get()
+            .map(|bounds| f32::from(bounds.size.height));
+        let disable_cull = faults.is("side-tabs-uncached")
+            || faults.is("side-row-key-shared")
+            || faults.is("side-pointer-in-key");
+
+        let (mut row_count, mut group_count, mut pane_count, mut node_count) =
+            (0_u32, 0_u32, 0_u32, 0_u32);
+        let mut numbered = BTreeSet::new();
+        let mut has_culled = false;
+
+        for (shown_index, geom) in section_geoms.into_iter().enumerate() {
+            let (fold_key, fold) = &fold_looks[shown_index];
+            let fold = *fold;
+            let SectionGeom {
+                section_index,
+                shown_open,
+                shown_matched,
+                drawn_tabs,
+                hidden_tabs,
+                moving,
+                stretched,
+                squash,
+                has_head,
+                total_rows,
+                sec_pane_total,
+                tab_heights,
+                section_h,
+                y_start,
+                y_end,
+            } = geom;
+
+            let sec_id = SectionId(shown_index);
+            if section_h == 0.0 {
+                if let Some(sec) = self.side.sections.get_mut(&sec_id) {
+                    sec.last_key = None;
+                    sec.lines_last_key = None;
+                }
+                for tab in hidden_tabs
+                    .into_iter()
+                    .filter(|tab| !drawn_tabs.contains(tab))
+                {
+                    if recording {
+                        record.landmark_absent("side-tab-row", row_count);
+                        let mut fields = {
+                            let data = self.side.cached_data.as_ref().unwrap();
+                            row_fields(&data.rows[tab])
+                        };
+                        fields.insert("clients".into(), json!(self.tab_clients(tab)));
+                        fields.insert("started_from".into(), json!(self.tab_started_from(tab)));
+                        fields.insert("grant".into(), json!(self.tab_grant(tab)));
+                        fields.insert("marks".into(), self.session_marks_field(tab));
+                        record.set_landmark_fields("side-tab-row", row_count, fields);
+                    }
+                    row_count += 1;
+                }
+                continue;
+            }
+
+            let sec_key_opt = section_index.map(|idx| {
+                self.side.cached_data.as_ref().unwrap().sections[idx]
+                    .key
+                    .clone()
+            });
+            let slot_in_section = |slot: Option<ItemId>| match slot {
+                Some(ItemId::Group(g)) => has_head && g == group_count,
+                Some(ItemId::Tab(t)) => drawn_tabs.contains(&t),
+                Some(ItemId::Pane(p)) => p >= pane_count && p < pane_count + sec_pane_total,
+                _ => false,
+            };
+            let has_refocus = match &refocus {
+                Some(super::side_drag::Refocus::Head(k)) => {
+                    has_head && sec_key_opt.as_ref() == Some(k)
+                }
+                Some(super::side_drag::Refocus::Tab(t)) => drawn_tabs.contains(t),
+                None => false,
+            };
+            let has_renaming = renaming_tab.is_some_and(|t| drawn_tabs.contains(&t));
+            let has_menu = menu_tab.is_some_and(|t| drawn_tabs.contains(&t));
+            let has_dragged = dragged_tab.is_some_and(|t| drawn_tabs.contains(&t))
+                || (has_head
+                    && dragged_project
+                        .as_ref()
+                        .is_some_and(|k| sec_key_opt.as_ref() == Some(k)));
+            let in_viewport = viewport_h.is_none_or(|vh| {
+                y_end > scroll_y - CULL_OVERSCAN && y_start < scroll_y + vh + CULL_OVERSCAN
+            });
+            let visible = disable_cull
+                || moving
+                || in_viewport
+                || slot_in_section(hovered_slot)
+                || slot_in_section(focused_slot)
+                || has_refocus
+                || has_renaming
+                || has_menu
+                || has_dragged;
+
+            if !visible {
+                has_culled = true;
+                if let Some(sec) = self.side.sections.get_mut(&sec_id) {
+                    sec.last_key = None;
+                    sec.lines_last_key = None;
+                }
+                let mut culled_records: Vec<CulledItemRecord> = if recording {
+                    Vec::with_capacity(total_rows + usize::from(has_head))
+                } else {
+                    Vec::new()
+                };
+                let mut rel_y = 0.0_f32;
+                if has_head {
+                    if let Some(key) = &sec_key_opt {
+                        self.side.head_keys.push(key.clone());
+                    }
+                    if let Some(item) = self.side.items.get_mut(&ItemId::Group(group_count)) {
+                        item.last_key = None;
+                    }
+                    if recording && let Some(sec_idx) = section_index {
+                        let (sec_key, sec_label, sec_tabs_len, sec_needs_you) = {
+                            let data = self.side.cached_data.as_ref().unwrap();
+                            let section = &data.sections[sec_idx];
+                            (
+                                section.key.clone(),
+                                section.label.clone(),
+                                section.tabs.len(),
+                                section.needs_you,
+                            )
+                        };
+                        let sec_folded = !shown_open;
+                        let needs_you = if sec_folded && faults.folded_hides_needs() {
+                            0
+                        } else {
+                            sec_needs_you
+                        };
+                        let count = if sec_folded && needs_you > 0 {
+                            needs_you_words(needs_you, faults.count_needs_singular())
+                        } else if filtering {
+                            format!("{shown_matched} of {sec_tabs_len}")
+                        } else {
+                            sec_tabs_len.to_string()
+                        };
+                        let mut fields = Map::new();
+                        fields.insert("project".into(), json!(sec_label));
+                        fields.insert("folded".into(), json!(sec_folded));
+                        fields.insert("terminals".into(), json!(sec_tabs_len));
+                        fields.insert("editors".into(), json!(self.project_editors(&sec_key, cx)));
+                        fields.insert("needs_you".into(), json!(needs_you));
+                        fields.insert("count".into(), json!(count));
+                        fields.insert(
+                            "moving".into(),
+                            json!(self.side_is_moving(&super::side_drag::Moving::Project(
+                                sec_key.clone()
+                            ))),
+                        );
+                        let branch = sec_key
+                            .as_deref()
+                            .and_then(pane_input::git_branch)
+                            .map(|branch| escape(&branch));
+                        fields.insert("branch".into(), json!(branch));
+                        let tree_node = draw_tree_nodes.then(|| {
+                            let mut nf = Map::new();
+                            nf.insert("id".into(), json!(format!("p:{sec_label}")));
+                            nf.insert("kind".into(), json!("project"));
+                            nf.insert("project".into(), json!(sec_label));
+                            (node_count, nf)
+                        });
+                        culled_records.push(CulledItemRecord {
+                            rel_y,
+                            height: t::SIDE_TREE_HEAD_HEIGHT,
+                            control: crate::control_record::ControlSpec {
+                                screen: SCREEN,
+                                id: FIRST_HEAD_ID + group_count,
+                                kind: Kind::ListRow.name(),
+                                label: sec_label.clone(),
+                                enabled: true,
+                                group: Some(ROWS.name),
+                                axis: Some("vertical"),
+                                checked: None,
+                                primary: false,
+                                focus: None,
+                                field_text: None,
+                                keys: None,
+                                detail: None,
+                                slider: None,
+                                scrolls: false,
+                                cursor: "pointer",
+                                tooltip: None,
+                                saved: None,
+                                radius: Kind::ListRow.corner(
+                                    t::SIDE_TREE_HEAD_HEIGHT,
+                                    Some(inner),
+                                    scale,
+                                ),
+                                shrinks: false,
+                                extra: Map::new(),
+                                fields: None,
+                            },
+                            landmark_name: "side-tab-group",
+                            landmark_index: group_count,
+                            landmark_text: Some(sec_label),
+                            landmark_fields: fields,
+                            tree_node,
+                            tab_number: None,
+                        });
+                        rel_y += t::SIDE_TREE_HEAD_HEIGHT + t::SPACE_2;
+                    }
+                    group_count += 1;
+                    if draw_tree_nodes {
+                        node_count += 1;
+                    }
+                }
+                for (tab_idx, &tab) in drawn_tabs.iter().enumerate() {
+                    if let Some(item) = self.side.items.get_mut(&ItemId::Tab(tab)) {
+                        item.last_key = None;
+                    }
+                    let (box_h, panes_len) = tab_heights[tab_idx];
+                    let number = if numbers_shown {
+                        self.side
+                            .cached_data
+                            .as_ref()
+                            .unwrap()
+                            .order
+                            .iter()
+                            .position(|&other| other == tab)
+                            .map(|place| place + 1)
+                            .filter(|&number| number <= 9)
+                    } else {
+                        None
+                    };
+                    if let Some(number) = number {
+                        numbered.insert(number);
+                    }
+                    if recording {
+                        let (title, tooltip, row_group, branch_drawn, mut fields) = {
+                            let data = self.side.cached_data.as_ref().unwrap();
+                            let row = &data.rows[tab];
+                            (
+                                row.title.clone(),
+                                row.tooltip.clone(),
+                                row.group.clone(),
+                                if row.branch {
+                                    row.sub.clone()
+                                } else {
+                                    String::new()
+                                },
+                                row_fields(row),
+                            )
+                        };
+                        fields.insert("branch_drawn".into(), json!(branch_drawn));
+                        fields.insert("clients".into(), json!(self.tab_clients(tab)));
+                        fields.insert("started_from".into(), json!(self.tab_started_from(tab)));
+                        fields.insert("grant".into(), json!(self.tab_grant(tab)));
+                        fields.insert("marks".into(), self.session_marks_field(tab));
+                        fields.insert("moving".into(), json!(self.side_row_moving(tab)));
+                        let tree_node = draw_tree_nodes.then(|| {
+                            let mut nf = Map::new();
+                            nf.insert("id".into(), json!(format!("t:{tab}")));
+                            nf.insert("kind".into(), json!("tab"));
+                            nf.insert("project".into(), json!(row_group));
+                            nf.insert("tab".into(), json!(tab));
+                            (node_count, nf)
+                        });
+                        culled_records.push(CulledItemRecord {
+                            rel_y,
+                            height: box_h,
+                            control: crate::control_record::ControlSpec {
+                                screen: SCREEN,
+                                id: FIRST_ROW_ID + tab as u32,
+                                kind: Kind::ListRow.name(),
+                                label: title,
+                                enabled: true,
+                                group: Some(ROWS.name),
+                                axis: Some("vertical"),
+                                checked: Some(tab == shown_tab),
+                                primary: false,
+                                focus: None,
+                                field_text: None,
+                                keys: None,
+                                detail: None,
+                                slider: None,
+                                scrolls: false,
+                                cursor: "pointer",
+                                tooltip: (!tooltip.is_empty()).then_some(tooltip),
+                                saved: None,
+                                radius: Kind::ListRow.corner(box_h, Some(inner), scale),
+                                shrinks: false,
+                                extra: Map::new(),
+                                fields: None,
+                            },
+                            landmark_name: "side-tab-row",
+                            landmark_index: row_count,
+                            landmark_text: None,
+                            landmark_fields: fields,
+                            tree_node,
+                            tab_number: number.map(|n| (n as u32, tab)),
+                        });
+                        rel_y += box_h + t::SPACE_2;
+                    }
+                    row_count += 1;
+                    if draw_tree_nodes {
+                        node_count += 1;
+                    }
+                    let focus = if recording && panes_len > 0 {
+                        Some(self.workspace.groups[tab].focus.clone())
+                    } else {
+                        None
+                    };
+                    for pane_index in 0..panes_len {
+                        if let Some(item) = self.side.items.get_mut(&ItemId::Pane(pane_count)) {
+                            item.last_key = None;
+                        }
+                        if recording {
+                            let (pane_name, pane_title, row_group) = {
+                                let data = self.side.cached_data.as_ref().unwrap();
+                                let row = &data.rows[tab];
+                                let (p, pt) = &row.panes[pane_index];
+                                (p.clone(), pt.clone(), row.group.clone())
+                            };
+                            let focused = focus.as_deref() == Some(pane_name.as_str());
+                            let shown_pane = focused && tab == shown_tab;
+                            let changes = self.pane_row_count_text(tab, &pane_name);
+                            let mut fields = Map::new();
+                            fields.insert("tab".into(), json!(tab));
+                            fields.insert("pane".into(), json!(pane_name));
+                            fields.insert("focused".into(), json!(focused));
+                            fields.insert("changes".into(), json!(changes));
+                            fields.insert("moving".into(), json!(self.side_row_moving(tab)));
+                            let tree_node = draw_tree_nodes.then(|| {
+                                let mut nf = Map::new();
+                                nf.insert("id".into(), json!(format!("pane:{pane_name}")));
+                                nf.insert("kind".into(), json!("pane"));
+                                nf.insert("project".into(), json!(row_group));
+                                nf.insert("tab".into(), json!(tab));
+                                nf.insert("pane".into(), json!(pane_name));
+                                (node_count, nf)
+                            });
+                            culled_records.push(CulledItemRecord {
+                                rel_y,
+                                height: t::SIDE_PANE_ROW_HEIGHT,
+                                control: crate::control_record::ControlSpec {
+                                    screen: SCREEN,
+                                    id: FIRST_PANE_ID + pane_count,
+                                    kind: Kind::ListRow.name(),
+                                    label: pane_title,
+                                    enabled: true,
+                                    group: Some(PANES.name),
+                                    axis: Some("vertical"),
+                                    checked: Some(shown_pane),
+                                    primary: false,
+                                    focus: None,
+                                    field_text: None,
+                                    keys: None,
+                                    detail: None,
+                                    slider: None,
+                                    scrolls: false,
+                                    cursor: "pointer",
+                                    tooltip: None,
+                                    saved: None,
+                                    radius: Kind::ListRow.corner(
+                                        t::SIDE_PANE_ROW_HEIGHT,
+                                        Some(inner),
+                                        scale,
+                                    ),
+                                    shrinks: false,
+                                    extra: Map::new(),
+                                    fields: None,
+                                },
+                                landmark_name: "side-pane-row",
+                                landmark_index: pane_count,
+                                landmark_text: None,
+                                landmark_fields: fields,
+                                tree_node,
+                                tab_number: None,
+                            });
+                            rel_y += t::SIDE_PANE_ROW_HEIGHT + t::SPACE_2;
+                        }
+                        pane_count += 1;
+                        if draw_tree_nodes {
+                            node_count += 1;
+                        }
+                    }
+                }
+                if recording && !culled_records.is_empty() {
+                    let rec = record.clone();
+                    list = list.child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .w(px(inner))
+                            .h(px(section_h))
+                            .child(
+                                gpui::canvas(
+                                    |_, _, _| (),
+                                    move |bounds, (), window, _| {
+                                        let scale = window.scale_factor();
+                                        for item in &culled_records {
+                                            let item_bounds = gpui::Bounds::new(
+                                                gpui::point(
+                                                    bounds.origin.x,
+                                                    bounds.origin.y + px(item.rel_y),
+                                                ),
+                                                gpui::size(bounds.size.width, px(item.height)),
+                                            );
+                                            rec.measured_control(
+                                                item.control.clone(),
+                                                item_bounds,
+                                                scale,
+                                            );
+                                            if let Some(text) = &item.landmark_text {
+                                                rec.measured_landmark_with_text_and_fields(
+                                                    item.landmark_name,
+                                                    item.landmark_index,
+                                                    item_bounds,
+                                                    scale,
+                                                    text.clone(),
+                                                    item.landmark_fields.clone(),
+                                                );
+                                            } else {
+                                                rec.measured_landmark(
+                                                    item.landmark_name,
+                                                    item.landmark_index,
+                                                    item_bounds,
+                                                    scale,
+                                                    item.landmark_fields.clone(),
+                                                );
+                                            }
+                                            if let Some((node_idx, node_fields)) = &item.tree_node {
+                                                rec.measured_landmark(
+                                                    NODES,
+                                                    *node_idx,
+                                                    item_bounds,
+                                                    scale,
+                                                    node_fields.clone(),
+                                                );
+                                            }
+                                            if let Some((num, tab)) = item.tab_number {
+                                                let num_x = bounds.origin.x + bounds.size.width
+                                                    - px(t::TAB_NUMBER_INSET + t::TAB_NUMBER_SIZE);
+                                                let num_y = bounds.origin.y
+                                                    + px(item.rel_y
+                                                        + (item.height - t::TAB_NUMBER_SIZE) / 2.0);
+                                                let num_bounds = gpui::Bounds::new(
+                                                    gpui::point(num_x, num_y),
+                                                    gpui::size(
+                                                        px(t::TAB_NUMBER_SIZE),
+                                                        px(t::TAB_NUMBER_SIZE),
+                                                    ),
+                                                );
+                                                let mut nf = Map::new();
+                                                nf.insert("tab".into(), json!(tab));
+                                                rec.measured_landmark(
+                                                    "tab-number",
+                                                    num,
+                                                    num_bounds,
+                                                    scale,
+                                                    nf,
+                                                );
+                                            }
+                                        }
+                                    },
+                                )
+                                .absolute()
+                                .size_full(),
+                            ),
+                    );
+                } else {
+                    // Off-screen section (control record off): 1-node exact-height spacer.
+                    list = list.child(div().flex_none().w(px(inner)).h(px(section_h)));
+                }
+                for tab in hidden_tabs
+                    .into_iter()
+                    .filter(|tab| !drawn_tabs.contains(tab))
+                {
+                    if recording {
+                        record.landmark_absent("side-tab-row", row_count);
+                        let mut fields = {
+                            let data = self.side.cached_data.as_ref().unwrap();
+                            row_fields(&data.rows[tab])
+                        };
+                        fields.insert("clients".into(), json!(self.tab_clients(tab)));
+                        fields.insert("started_from".into(), json!(self.tab_started_from(tab)));
+                        fields.insert("grant".into(), json!(self.tab_grant(tab)));
+                        fields.insert("marks".into(), self.session_marks_field(tab));
+                        record.set_landmark_fields("side-tab-row", row_count, fields);
+                    }
+                    row_count += 1;
+                }
+                continue;
+            }
+
+            // Visible section: fast-path skip hashing all items if nothing in this section changed.
+            let sec_slot = sec_id.slot_name();
+            let (sec_rev_cell, sec_moving_cell) = self.ensure_side_section(sec_id, cx);
+            let sec_rev = sec_rev_cell.get();
+            let (plan_hash, sec_has_moving_badge) =
+                self.side.cached_data.as_ref().unwrap().plan_hashes[shown_index];
+            let sec_interacted = slot_in_section(hovered_slot) || slot_in_section(focused_slot);
+            let sec_has_drag = self.drag.is_some();
+            let sec_fast_sig = {
+                let mut fh = std::collections::hash_map::DefaultHasher::new();
+                plan_hash.hash(&mut fh);
+                section_h.to_bits().hash(&mut fh);
+                inner.to_bits().hash(&mut fh);
+                scale.to_bits().hash(&mut fh);
+                layout_gen.hash(&mut fh);
+                self.colors_rev.hash(&mut fh);
+                sec_rev.hash(&mut fh);
+                drawn_tabs
+                    .iter()
+                    .position(|&t| t == shown_tab)
+                    .hash(&mut fh);
+                section_index
+                    .is_some_and(|idx| {
+                        self.side.cached_data.as_ref().unwrap().sections[idx]
+                            .tabs
+                            .contains(&shown_tab)
+                    })
+                    .hash(&mut fh);
+                (cards && sec_key_opt.as_ref() == Some(&active_project)).hash(&mut fh);
+                filtering.hash(&mut fh);
+                folded.hash(&mut fh);
+                grouped.hash(&mut fh);
+                cards.hash(&mut fh);
+                numbers_shown.hash(&mut fh);
+                lines_style.hash(&mut fh);
+                line_faults_bits.hash(&mut fh);
+                draw_tree_nodes.hash(&mut fh);
+                group_count.hash(&mut fh);
+                row_count.hash(&mut fh);
+                pane_count.hash(&mut fh);
+                node_count.hash(&mut fh);
+                sec_interacted.hash(&mut fh);
+                has_renaming.hash(&mut fh);
+                sec_has_drag.hash(&mut fh);
+                if sec_has_moving_badge && !badge_frozen {
+                    animate.hash(&mut fh);
+                    badge_step.hash(&mut fh);
+                }
+                fh.finish()
+            };
+            let can_fast_reuse = !sec_interacted
+                && !sec_moving_cell.get()
+                && !moving
+                && !has_refocus
+                && !has_renaming
+                && !sec_has_drag
+                && !numbers_shown
+                && !shared_row_key
+                && pointer_in_key.is_none()
+                && !super::side_view::cache_check()
+                && !faults.is("side-tabs-uncached")
+                && self.side.sections.get(&sec_id).is_some_and(|sec| {
+                    sec.fast_sig == Some(sec_fast_sig) && sec.last_key.is_some()
+                });
+            if can_fast_reuse {
+                let (section_key, fast_items, fast_counts, fast_head_key, view) = {
+                    let sec = self.side.sections.get(&sec_id).unwrap();
+                    (
+                        sec.last_key.unwrap(),
+                        sec.fast_items.clone(),
+                        sec.fast_counts,
+                        sec.fast_head_key.clone(),
+                        sec.view.clone(),
+                    )
+                };
+                if let Some(key) = fast_head_key {
+                    self.side.head_keys.push(key);
+                }
+                active_items.extend(fast_items);
+                top_child_slots.push(sec_slot.clone());
+                let style = item_style(inner, section_h);
+                let cached = gpui::AnyView::from(view)
+                    .cached(style)
+                    .cache_key(section_key);
+                let el = if recording {
+                    let marker = self
+                        .kit
+                        .record()
+                        .child_slot_marker(super::side_view::SLOT, sec_slot);
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(px(inner))
+                        .h(px(section_h))
+                        .child(marker)
+                        .child(cached)
+                        .into_any_element()
+                } else {
+                    cached.into_any_element()
+                };
+                list = list.child(el);
+                group_count += fast_counts.0;
+                row_count += fast_counts.1;
+                pane_count += fast_counts.2;
+                node_count += fast_counts.3;
+                for tab in hidden_tabs
+                    .into_iter()
+                    .filter(|tab| !drawn_tabs.contains(tab))
+                {
+                    if recording {
+                        record.landmark_absent("side-tab-row", row_count);
+                        let mut fields = {
+                            let data = self.side.cached_data.as_ref().unwrap();
+                            row_fields(&data.rows[tab])
+                        };
+                        fields.insert("clients".into(), json!(self.tab_clients(tab)));
+                        fields.insert("started_from".into(), json!(self.tab_started_from(tab)));
+                        fields.insert("grant".into(), json!(self.tab_grant(tab)));
+                        fields.insert("marks".into(), self.session_marks_field(tab));
+                        record.set_landmark_fields("side-tab-row", row_count, fields);
+                    }
+                    row_count += 1;
+                }
+                continue;
+            }
+            let start_counts = (group_count, row_count, pane_count, node_count);
+            let start_active_len = active_items.len();
+            let mut built_head_key: Option<Option<PathBuf>> = None;
+            let sec_node_start = node_count;
+            let mut sec_nodes: Vec<PendingLineNode> = Vec::new();
+            let mut sec_current: Option<(usize, u8)> = None;
+            let mut sec_node_fields_hasher = std::collections::hash_map::DefaultHasher::new();
+            let mut sec_key_hasher = std::collections::hash_map::DefaultHasher::new();
+            shown_index.hash(&mut sec_key_hasher);
+            section_h.to_bits().hash(&mut sec_key_hasher);
+            inner.to_bits().hash(&mut sec_key_hasher);
+            scale.to_bits().hash(&mut sec_key_hasher);
+            layout_gen.hash(&mut sec_key_hasher);
+            self.colors_rev.hash(&mut sec_key_hasher);
+            fold_key.hash(&mut sec_key_hasher);
+            moving.hash(&mut sec_key_hasher);
+            if moving {
+                fold.map(|f| (f.share.to_bits(), f.full.to_bits()))
+                    .hash(&mut sec_key_hasher);
+            }
+            stretched.hash(&mut sec_key_hasher);
+            sec_rev.hash(&mut sec_key_hasher);
+            if shared_row_key {
+                shared_rows_hash.hash(&mut sec_key_hasher);
+            }
+            if let Some(pos) = pointer_in_key {
+                f32::from(pos.x).to_bits().hash(&mut sec_key_hasher);
+                f32::from(pos.y).to_bits().hash(&mut sec_key_hasher);
+            }
+
+            let mut head_node = None;
+            let mut pending_head = None;
+            if let Some(sec_idx) = section_index.filter(|_| has_head) {
+                let id = ItemId::Group(group_count);
+                let (row_slot, anchor_slot, item_rev) = self.ensure_side_item(
+                    id,
+                    sec_slot.clone(),
+                    Some((Rc::clone(&sec_rev_cell), Rc::clone(&sec_moving_cell))),
+                    cx,
+                );
+                let (
+                    sec_key,
+                    sec_label,
+                    sec_tabs_len,
+                    sec_needs_you,
+                    sec_contains_shown,
+                    sec_branch,
+                ) = {
+                    let data = self.side.cached_data.as_ref().unwrap();
+                    let section = &data.sections[sec_idx];
+                    let branch = section
+                        .tabs
+                        .first()
+                        .and_then(|&tab| self.workspace.groups.get(tab))
+                        .and_then(|g| self.status.side.get(&g.focus))
+                        .and_then(|look| look.project_branch.clone());
+                    (
+                        section.key.clone(),
+                        section.label.clone(),
+                        section.tabs.len(),
+                        section.needs_you,
+                        section.tabs.contains(&shown_tab),
+                        branch,
+                    )
+                };
+                if refocus == Some(super::side_drag::Refocus::Head(sec_key.clone())) {
+                    let cid = FIRST_HEAD_ID + group_count;
+                    cx.defer_in(window, move |this, window, cx| {
+                        this.kit.focus_slot_control(SCREEN, cid, window, cx);
+                    });
+                }
+                self.side.head_keys.push(sec_key.clone());
+                built_head_key = Some(sec_key.clone());
+                let turn = fold
+                    .filter(|fold| fold.moving)
+                    .map(super::fades::FoldLook::turn);
+                let group_moving =
+                    self.side_is_moving(&super::side_drag::Moving::Project(sec_key.clone()));
+                let editors = if has_editors {
+                    self.project_editors(&sec_key, cx)
+                } else {
+                    0
+                };
+                let group_key = {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    sec_key.hash(&mut hasher);
+                    sec_label.hash(&mut hasher);
+                    sec_tabs_len.hash(&mut hasher);
+                    if !misses_state {
+                        sec_needs_you.hash(&mut hasher);
+                    }
+                    shown_open.hash(&mut hasher);
+                    shown_matched.hash(&mut hasher);
+                    filtering.hash(&mut hasher);
+                    turn.map(f32::to_bits).hash(&mut hasher);
+                    group_moving.hash(&mut hasher);
+                    editors.hash(&mut hasher);
+                    sec_branch.hash(&mut hasher);
+                    group_count.hash(&mut hasher);
+                    inner.to_bits().hash(&mut hasher);
+                    scale.to_bits().hash(&mut hasher);
+                    self.colors_rev.hash(&mut hasher);
+                    layout_gen.hash(&mut hasher);
+                    (hovered_slot == Some(id)).hash(&mut hasher);
+                    let is_focused = focused_slot == Some(id);
+                    is_focused.hash(&mut hasher);
+                    (is_focused && focused_kbd).hash(&mut hasher);
+                    item_rev.hash(&mut hasher);
+                    if shared_row_key {
+                        shared_rows_hash.hash(&mut hasher);
+                    }
+                    if let Some(pos) = pointer_in_key {
+                        f32::from(pos.x).to_bits().hash(&mut hasher);
+                        f32::from(pos.y).to_bits().hash(&mut hasher);
+                    }
+                    hasher.finish()
+                };
+                group_key.hash(&mut sec_key_hasher);
+                pending_head = Some((
+                    id,
+                    group_key,
+                    (inner, t::SIDE_TREE_HEAD_HEIGHT),
+                    PendingItem::Group {
+                        section_index: sec_idx,
+                        shown_index,
+                        turn,
+                        filtering,
+                        group_index: group_count,
+                        inner,
+                    },
+                ));
+                active_items.push(id);
+                group_count += 1;
+                if draw_tree_nodes {
+                    let mut fields = Map::new();
+                    if recording {
+                        fields.insert("id".into(), json!(format!("p:{sec_label}")));
+                        fields.insert("kind".into(), json!("project"));
+                        fields.insert("project".into(), json!(sec_label));
+                        sec_label.hash(&mut sec_node_fields_hasher);
+                    }
+                    head_node = Some(sec_nodes.len());
+                    if sec_contains_shown && sec_current.is_none_or(|(_, rank)| rank < 1) {
+                        sec_current = Some((sec_nodes.len(), 1));
+                    }
+                    sec_nodes.push(PendingLineNode {
+                        parent: None,
+                        level: 0,
+                        branch: true,
+                        row: row_slot,
+                        anchor: anchor_slot,
+                        fields,
+                    });
+                    node_count += 1;
+                }
+            }
+
+            let mut pending_rows: Vec<(ItemId, u64, (f32, f32), PendingItem)> =
+                Vec::with_capacity(total_rows);
+            for (tab_idx, &tab) in drawn_tabs.iter().enumerate() {
+                let id = ItemId::Tab(tab);
+                let (row_slot, anchor_slot, item_rev) = self.ensure_side_item(
+                    id,
+                    sec_slot.clone(),
+                    Some((Rc::clone(&sec_rev_cell), Rc::clone(&sec_moving_cell))),
+                    cx,
+                );
+                let number = if numbers_shown {
+                    self.side
+                        .cached_data
+                        .as_ref()
+                        .unwrap()
+                        .order
+                        .iter()
+                        .position(|&other| other == tab)
+                        .map(|place| place + 1)
+                        .filter(|&number| number <= 9)
+                } else {
+                    None
+                };
+                if let Some(number) = number {
+                    numbered.insert(number);
+                }
+                if refocus == Some(super::side_drag::Refocus::Tab(tab)) {
+                    let cid = FIRST_ROW_ID + tab as u32;
+                    cx.defer_in(window, move |this, window, cx| {
+                        this.kit.focus_slot_control(SCREEN, cid, window, cx);
+                    });
+                }
+                let active = tab == shown_tab;
+                let card = cards && self.tab_project(tab) == active_project;
+                let one_line = cards && !card;
+                let (box_h, panes_len) = tab_heights[tab_idx];
+                let (row_group, tab_key) = {
+                    let data = self.side.cached_data.as_ref().unwrap();
+                    let row = &data.rows[tab];
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    data.row_base_hashes[tab].hash(&mut hasher);
+                    row_count.hash(&mut hasher);
+                    active.hash(&mut hasher);
+                    folded.hash(&mut hasher);
+                    grouped.hash(&mut hasher);
+                    cards.hash(&mut hasher);
+                    card.hash(&mut hasher);
+                    one_line.hash(&mut hasher);
+                    inner.to_bits().hash(&mut hasher);
+                    scale.to_bits().hash(&mut hasher);
+                    self.colors_rev.hash(&mut hasher);
+                    self.side_row_moving(tab).hash(&mut hasher);
+                    number.hash(&mut hasher);
+                    squash.to_bits().hash(&mut hasher);
+                    self.hash_rename_for_tab(tab, &mut hasher);
+                    layout_gen.hash(&mut hasher);
+                    (hovered_slot == Some(id)).hash(&mut hasher);
+                    let is_focused = focused_slot == Some(id);
+                    is_focused.hash(&mut hasher);
+                    (is_focused && focused_kbd).hash(&mut hasher);
+                    (is_focused
+                        && self.kit.slot_control_contains_focused(
+                            SCREEN,
+                            FIRST_ROW_ID + tab as u32,
+                            window,
+                            cx,
+                        ))
+                    .hash(&mut hasher);
+                    item_rev.hash(&mut hasher);
+                    if row.state.moves() && !badge_frozen {
+                        animate.hash(&mut hasher);
+                        badge_step.hash(&mut hasher);
+                    }
+                    if shared_row_key {
+                        shared_rows_hash.hash(&mut hasher);
+                    }
+                    if let Some(pos) = pointer_in_key {
+                        f32::from(pos.x).to_bits().hash(&mut hasher);
+                        f32::from(pos.y).to_bits().hash(&mut hasher);
+                    }
+                    (row.group.clone(), hasher.finish())
+                };
+                tab_key.hash(&mut sec_key_hasher);
+                pending_rows.push((
+                    id,
+                    tab_key,
+                    (inner, box_h),
+                    PendingItem::Tab {
+                        tab,
+                        place: row_count,
+                        inner,
+                        animate,
+                        number,
+                        squash,
+                    },
+                ));
+                active_items.push(id);
+                row_count += 1;
+                let tab_node = sec_nodes.len();
+                if draw_tree_nodes {
+                    let mut fields = Map::new();
+                    if recording {
+                        fields.insert("id".into(), json!(format!("t:{tab}")));
+                        fields.insert("kind".into(), json!("tab"));
+                        fields.insert("project".into(), json!(row_group));
+                        fields.insert("tab".into(), json!(tab));
+                        tab.hash(&mut sec_node_fields_hasher);
+                        row_group.hash(&mut sec_node_fields_hasher);
+                    }
+                    if tab == shown_tab && sec_current.is_none_or(|(_, rank)| rank < 2) {
+                        sec_current = Some((tab_node, 2));
+                    }
+                    sec_nodes.push(PendingLineNode {
+                        parent: head_node,
+                        level: 1,
+                        branch: panes_len > 0,
+                        row: row_slot,
+                        anchor: anchor_slot,
+                        fields,
+                    });
+                    node_count += 1;
+                }
+                let focus = self.workspace.groups[tab].focus.clone();
+                for pane_index in 0..panes_len {
+                    let pane_id = ItemId::Pane(pane_count);
+                    let (p_row_slot, p_anchor_slot, p_rev) = self.ensure_side_item(
+                        pane_id,
+                        sec_slot.clone(),
+                        Some((Rc::clone(&sec_rev_cell), Rc::clone(&sec_moving_cell))),
+                        cx,
+                    );
+                    let (pane_name, pane_title) = {
+                        let data = self.side.cached_data.as_ref().unwrap();
+                        data.rows[tab].panes[pane_index].clone()
+                    };
+                    let focused = pane_name == focus;
+                    let shown_pane = focused && tab == shown_tab;
+                    let pane_changes = self.pane_row_count_text(tab, &pane_name);
+                    let pane_key = {
+                        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                        tab.hash(&mut hasher);
+                        pane_name.hash(&mut hasher);
+                        pane_title.hash(&mut hasher);
+                        focused.hash(&mut hasher);
+                        shown_pane.hash(&mut hasher);
+                        pane_changes.hash(&mut hasher);
+                        self.side_row_moving(tab).hash(&mut hasher);
+                        pane_count.hash(&mut hasher);
+                        inner.to_bits().hash(&mut hasher);
+                        scale.to_bits().hash(&mut hasher);
+                        self.colors_rev.hash(&mut hasher);
+                        layout_gen.hash(&mut hasher);
+                        (hovered_slot == Some(pane_id)).hash(&mut hasher);
+                        let is_focused = focused_slot == Some(pane_id);
+                        is_focused.hash(&mut hasher);
+                        (is_focused && focused_kbd).hash(&mut hasher);
+                        p_rev.hash(&mut hasher);
+                        if shared_row_key {
+                            shared_rows_hash.hash(&mut hasher);
+                        }
+                        if let Some(pos) = pointer_in_key {
+                            f32::from(pos.x).to_bits().hash(&mut hasher);
+                            f32::from(pos.y).to_bits().hash(&mut hasher);
+                        }
+                        hasher.finish()
+                    };
+                    pane_key.hash(&mut sec_key_hasher);
+                    pending_rows.push((
+                        pane_id,
+                        pane_key,
+                        (inner, t::SIDE_PANE_ROW_HEIGHT),
+                        PendingItem::Pane {
+                            tab,
+                            pane_index,
+                            focused,
+                            place: pane_count,
+                            inner,
+                        },
+                    ));
+                    active_items.push(pane_id);
+                    pane_count += 1;
+                    if draw_tree_nodes {
+                        let mut fields = Map::new();
+                        if recording {
+                            fields.insert("id".into(), json!(format!("pane:{pane_name}")));
+                            fields.insert("kind".into(), json!("pane"));
+                            fields.insert("project".into(), json!(row_group));
+                            fields.insert("tab".into(), json!(tab));
+                            fields.insert("pane".into(), json!(pane_name));
+                            pane_name.hash(&mut sec_node_fields_hasher);
+                        }
+                        if tab == shown_tab && focused {
+                            sec_current = Some((sec_nodes.len(), 3));
+                        }
+                        sec_nodes.push(PendingLineNode {
+                            parent: Some(tab_node),
+                            level: 2,
+                            branch: false,
+                            row: p_row_slot,
+                            anchor: p_anchor_slot,
+                            fields,
+                        });
+                        node_count += 1;
+                    }
+                }
+            }
+
+            let pending_lines = if draw_tree_nodes && !sec_nodes.is_empty() {
+                let sec_current_hidden = sec_current.is_some_and(|(_, rank)| rank < 2);
+                let sec_current_idx = sec_current
+                    .filter(|_| !faults.trace_route_missing())
+                    .map(|(node, _)| node);
+                let mut lhash = std::collections::hash_map::DefaultHasher::new();
+                layout_gen.hash(&mut lhash);
+                lines_style.hash(&mut lhash);
+                self.colors_rev.hash(&mut lhash);
+                sec_current_idx.hash(&mut lhash);
+                sec_current_hidden.hash(&mut lhash);
+                sec_node_start.hash(&mut lhash);
+                sec_nodes.len().hash(&mut lhash);
+                line_faults_bits.hash(&mut lhash);
+                if recording {
+                    sec_node_fields_hasher.finish().hash(&mut lhash);
+                }
+                let lines_key = lhash.finish();
+                lines_key.hash(&mut sec_key_hasher);
+                Some((
+                    lines_key,
+                    PendingLines {
+                        nodes: sec_nodes,
+                        style: lines_style,
+                        current: sec_current_idx,
+                        current_hidden: sec_current_hidden,
+                        index_offset: sec_node_start,
+                        colours: looks.colours,
+                        faults: line_faults,
+                    },
+                ))
+            } else {
+                None
+            };
+
+            let section_key = sec_key_hasher.finish();
+            if let Some(sec) = self.side.sections.get_mut(&sec_id) {
+                sec.fast_sig =
+                    (!sec_interacted && !moving && !has_refocus && !has_renaming && !sec_has_drag)
+                        .then_some(sec_fast_sig);
+                sec.fast_items.clear();
+                sec.fast_items
+                    .extend_from_slice(&active_items[start_active_len..]);
+                sec.fast_counts = (
+                    group_count - start_counts.0,
+                    row_count - start_counts.1,
+                    pane_count - start_counts.2,
+                    node_count - start_counts.3,
+                );
+                sec.fast_head_key = built_head_key;
+            }
+            top_child_slots.push(sec_slot);
+            list = list.child(self.cached_side_section(
+                sec_id,
+                section_key,
+                (inner, section_h),
+                PendingSection {
+                    fold_key: fold_key.clone(),
+                    fold,
+                    stretched,
+                    head: pending_head,
+                    rows: pending_rows,
+                    lines: pending_lines,
+                    inner,
+                    height: section_h,
                 },
-            }))
-            .child(record.landmark_with_fields("side-tab-lines", 0, drawn_style));
+                window,
+            ));
+
+            // A folded project's rows are written with an empty box, so the record still says where each tab is.
+            for tab in hidden_tabs
+                .into_iter()
+                .filter(|tab| !drawn_tabs.contains(tab))
+            {
+                if recording {
+                    record.landmark_absent("side-tab-row", row_count);
+                    let mut fields = {
+                        let data = self.side.cached_data.as_ref().unwrap();
+                        row_fields(&data.rows[tab])
+                    };
+                    fields.insert("clients".into(), json!(self.tab_clients(tab)));
+                    fields.insert("started_from".into(), json!(self.tab_started_from(tab)));
+                    fields.insert("grant".into(), json!(self.tab_grant(tab)));
+                    fields.insert("marks".into(), self.session_marks_field(tab));
+                    record.set_landmark_fields("side-tab-row", row_count, fields);
+                }
+                row_count += 1;
+            }
+        }
+
+        self.side.has_culled_sections = has_culled;
+        // Prune stale cached sections/items if the workspace shrank significantly.
+        if self.side.sections.len() > plan_len + 16 {
+            self.side.sections.retain(|id, _| id.0 < plan_len);
+        }
+        if self.side.items.len() > active_items.len() + 64 {
+            let live: BTreeSet<ItemId> = active_items.iter().copied().collect();
+            self.side.items.retain(|id, _| live.contains(id));
+        }
+        self.side.active_items = active_items;
+        self.kit
+            .set_slot_children(super::side_view::SLOT, top_child_slots);
+
+        if recording {
+            for index in row_count..self.side.most_rows {
+                record.landmark_absent("side-tab-row", index);
+            }
+            for index in group_count..self.side.most_groups {
+                record.landmark_absent("side-tab-group", index);
+            }
+            for index in pane_count..self.side.most_panes {
+                record.landmark_absent("side-pane-row", index);
+            }
+            if looks.side_tabs == LineStyle::Cards && !faults.cards_draw_lines() {
+                for index in 0..self.side.most_nodes {
+                    record.landmark_absent(NODES, index);
+                }
+            } else {
+                for index in node_count..self.side.most_nodes {
+                    record.landmark_absent(NODES, index);
+                }
+            }
+            for number in (1..=9_usize).filter(|number| !numbered.contains(number)) {
+                record.landmark_absent("tab-number", number as u32);
+            }
+        }
+        self.side.most_rows = self.side.most_rows.max(row_count);
+        self.side.most_groups = self.side.most_groups.max(group_count);
+        self.side.most_panes = self.side.most_panes.max(pane_count);
+        self.side.most_nodes = self.side.most_nodes.max(node_count);
+
+        if recording {
+            let mut drawn_style = Map::new();
+            drawn_style.insert("style".into(), json!(looks.side_tabs.name()));
+            list = list.child(record.landmark_with_fields("side-tab-lines", 0, drawn_style));
+        }
+
+        let list_bounds = Rc::clone(&self.side.list_bounds);
         let column = div()
             .relative()
             .flex()
@@ -2310,8 +5013,8 @@ impl MainWindow {
             .py(px(t::SIDE_COLUMN_PADDING))
             .gap(px(t::SPACE_8))
             .overflow_hidden()
-            .children(self.host_line())
-            .child(self.side_head(inner, window, cx))
+            .children(host_line)
+            .child(head_el)
             // The list's visible box, under the filter: where a drag scrolls it at an edge (side_drag.rs).
             .child(
                 div()
@@ -2321,6 +5024,14 @@ impl MainWindow {
                     .flex_1()
                     .min_h_0()
                     .child(list)
+                    .child(
+                        gpui::canvas(
+                            move |drawn, _, _| list_bounds.set(Some(drawn)),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(record.landmark("side-tabs-list", 0)),
             )
             .child(record.landmark("side-tabs", 0));
@@ -2419,11 +5130,12 @@ impl MainWindow {
         place: u32,
         width: f32,
         animate: bool,
-        marks: ((tree_lines::Slot, tree_lines::Slot), Option<usize>, usize),
+        marks: ((tree_lines::Slot, tree_lines::Slot), Option<usize>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ((row_slot, anchor_slot), number, drawn_place) = marks;
+        let (row_slot, anchor_slot) = (marks.0.0, marks.0.1);
+        let number = marks.1;
         let index = row.tab;
         let active = index == self.workspace.active;
         let folded = self.side_folded();
@@ -2433,12 +5145,18 @@ impl MainWindow {
         let one_line = cards && !card;
         let id = FIRST_ROW_ID + index as u32;
         let colors = &self.colors;
-        let mut fields = row_fields(row);
-        fields.insert("clients".into(), json!(self.tab_clients(row.tab)));
-        fields.insert("started_from".into(), json!(self.tab_started_from(row.tab)));
-        fields.insert("grant".into(), json!(self.tab_grant(row.tab)));
-        fields.insert("marks".into(), self.session_marks_field(row.tab));
-        fields.insert("moving".into(), json!(self.side_row_moving(index)));
+        let recording = self.kit.record().enabled();
+        let mut fields = if recording {
+            let mut fields = row_fields(row);
+            fields.insert("clients".into(), json!(self.tab_clients(row.tab)));
+            fields.insert("started_from".into(), json!(self.tab_started_from(row.tab)));
+            fields.insert("grant".into(), json!(self.tab_grant(row.tab)));
+            fields.insert("marks".into(), self.session_marks_field(row.tab));
+            fields.insert("moving".into(), json!(self.side_row_moving(index)));
+            Some(fields)
+        } else {
+            None
+        };
         let icon = div()
             .relative()
             .flex_none()
@@ -2540,10 +5258,12 @@ impl MainWindow {
             } else {
                 row.sub.clone()
             };
-            fields.insert(
-                "branch_drawn".into(),
-                json!(if row.branch { sub_text.as_str() } else { "" }),
-            );
+            if let Some(fields) = &mut fields {
+                fields.insert(
+                    "branch_drawn".into(),
+                    json!(if row.branch { sub_text.as_str() } else { "" }),
+                );
+            }
             let mut sub = div()
                 .flex()
                 .items_center()
@@ -2668,14 +5388,17 @@ impl MainWindow {
                 // A click gives the side tabs the keyboard (L steps the lines): the tab shows, the row keeps it.
                 this.update(cx, |this, cx| {
                     this.act(window, cx, move |this, _, _| this.select_tab(index));
-                    this.kit
-                        .focus_in_group(SCREEN, ROWS, drawn_place, window, cx);
+                    this.kit.focus_slot_control(SCREEN, id, window, cx);
                 });
             });
         if !row.tooltip.is_empty() {
             control = control.tooltip(row.tooltip.clone());
         }
-        if !folded {
+        let show_close = !folded
+            && (self.side.hovered_slot == Some(ItemId::Tab(index))
+                || self.side.focused_slot == Some(ItemId::Tab(index))
+                || self.side.pointer_in_key.is_some());
+        if show_close {
             let leaves = self.workspace.groups[index].layout.leaves();
             let closer = cx.entity();
             let close = Control::new(
@@ -2727,19 +5450,23 @@ impl MainWindow {
             .children(number.map(|number| self.tab_number(number, index)))
             .child(tree_lines::measure(row_slot))
             .child(self.side_places.tab(index))
-            .child(
+            .children(fields.map(|fields| {
                 self.kit
                     .record()
-                    .landmark_with_fields("side-tab-row", place, fields),
-            )
+                    .landmark_with_fields("side-tab-row", place, fields)
+            }))
             .into_any_element()
     }
 
     /// The number Ctrl+`number` goes to this tab with, over the row's right end while Ctrl is held.
     fn tab_number(&self, number: usize, tab: usize) -> AnyElement {
         let colors = &self.colors;
-        let mut fields = Map::new();
-        fields.insert("tab".into(), json!(tab));
+        let record = self.kit.record();
+        let landmark = record.enabled().then(|| {
+            let mut fields = Map::new();
+            fields.insert("tab".into(), json!(tab));
+            record.landmark_with_fields("tab-number", number as u32, fields)
+        });
         div()
             .absolute()
             .top_0()
@@ -2755,7 +5482,7 @@ impl MainWindow {
                     .justify_center()
                     .min_w(px(t::TAB_NUMBER_SIZE))
                     .h(px(t::TAB_NUMBER_SIZE))
-                    .rounded_surface(self.kit.record(), "tab-number", t::TAB_NUMBER_RADIUS)
+                    .rounded_surface(record, "tab-number", t::TAB_NUMBER_RADIUS)
                     .border(px(t::BORDER_WIDTH))
                     .border_color(paint(colors.border, 1.0))
                     .bg(paint(colors.card, 1.0))
@@ -2763,11 +5490,7 @@ impl MainWindow {
                     .text_size(px(t::TAB_NUMBER_TEXT))
                     .text_color(paint(colors.foreground, 1.0))
                     .child(number.to_string())
-                    .child(self.kit.record().landmark_with_fields(
-                        "tab-number",
-                        number as u32,
-                        fields,
-                    )),
+                    .children(landmark),
             )
             .into_any_element()
     }
@@ -2858,15 +5581,19 @@ impl MainWindow {
                 this.update(cx, |this, cx| {
                     this.act(window, cx, move |this, _, _| this.show_pane(&target));
                     this.kit
-                        .focus_in_group(SCREEN, PANES, place as usize, window, cx);
+                        .focus_slot_control(SCREEN, FIRST_PANE_ID + place, window, cx);
                 });
             });
-        let mut fields = Map::new();
-        fields.insert("tab".into(), json!(tab));
-        fields.insert("pane".into(), json!(pane));
-        fields.insert("focused".into(), json!(focused));
-        fields.insert("changes".into(), json!(changes));
-        fields.insert("moving".into(), json!(self.side_row_moving(tab)));
+        let record = self.kit.record();
+        let landmark = record.enabled().then(|| {
+            let mut fields = Map::new();
+            fields.insert("tab".into(), json!(tab));
+            fields.insert("pane".into(), json!(pane));
+            fields.insert("focused".into(), json!(focused));
+            fields.insert("changes".into(), json!(changes));
+            fields.insert("moving".into(), json!(self.side_row_moving(tab)));
+            record.landmark_with_fields("side-pane-row", place, fields)
+        });
         let mut holder = div()
             .relative()
             .flex_none()
@@ -2874,11 +5601,7 @@ impl MainWindow {
             .child(tree_lines::measure(row_slot))
             // A tab's pane rows go with it when it is dragged.
             .child(self.side_places.tab(tab))
-            .child(
-                self.kit
-                    .record()
-                    .landmark_with_fields("side-pane-row", place, fields),
-            );
+            .children(landmark);
         if self.side_row_moving(tab) {
             holder = holder.opacity(super::side_drag::MOVING_OPACITY);
         }
@@ -2939,7 +5662,7 @@ impl MainWindow {
         let frame = t::frame(colors);
         let edge = if row.unread { colors.foreground } else { frame };
         let elapsed = if animate {
-            self.side.epoch.elapsed().as_secs_f32() * 1000.0
+            self.side.badge_step as f32 * (1000.0 / t::SPINNER_STEPS_PER_SECOND as f32)
         } else {
             0.0
         };
@@ -3137,16 +5860,23 @@ mod tests {
     fn a_running_command_stays_working_while_its_shell_is_in_front() {
         let tools = [tool("pi", "/tmp/fake/pi")];
         let read = |running: Option<bool>| {
-            let mut info = serde_json::json!({"cwd": "", "exe": "/usr/bin/bash", "program": "bash"});
+            let mut info =
+                serde_json::json!({"cwd": "", "exe": "/usr/bin/bash", "program": "bash"});
             if let Some(running) = running {
                 info["command_running"] = running.into();
             }
             read_pane_look(Some(&info), None, None, false, &mut DiskLooks::default())
         };
         // A `while` loop between its `sleep`s: bash is in front, but its block is open.
-        assert_eq!(state_of(&read(Some(true)), None, &tools, false), RowState::Working);
+        assert_eq!(
+            state_of(&read(Some(true)), None, &tools, false),
+            RowState::Working
+        );
         // Back at the prompt, and with a server that does not say.
-        assert_eq!(state_of(&read(Some(false)), None, &tools, false), RowState::Quiet);
+        assert_eq!(
+            state_of(&read(Some(false)), None, &tools, false),
+            RowState::Quiet
+        );
         assert_eq!(state_of(&read(None), None, &tools, false), RowState::Quiet);
     }
 

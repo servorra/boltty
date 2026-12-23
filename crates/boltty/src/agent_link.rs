@@ -92,7 +92,7 @@ impl Drop for AgentLink {
         self.stop.store(true, Ordering::Release);
         self.lane.disconnect();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            crate::link::end(worker);
         }
     }
 }
@@ -207,7 +207,7 @@ fn follow(
     'pane: while !stopped() {
         // No agent yet: look again soon.
         let Ok(cursor) = newest(lane, tab) else {
-            thread::sleep(LOOK_FOR_AGENT);
+            thread::park_timeout(LOOK_FOR_AGENT);
             continue;
         };
         let mut cursor = cursor;
@@ -223,12 +223,12 @@ fn follow(
             }
             Ok(None) if waits => {
                 if !wait_for_agent(lane, tab, cursor, stop) {
-                    thread::sleep(LOOK_FOR_AGENT);
+                    thread::park_timeout(LOOK_FOR_AGENT);
                 }
                 continue;
             }
             Ok(None) | Err(_) => {
-                thread::sleep(LOOK_FOR_AGENT);
+                thread::park_timeout(LOOK_FOR_AGENT);
                 continue;
             }
         }
@@ -237,7 +237,7 @@ fn follow(
             let (mut updates, next, mut gap) = match events(lane, tab, cursor, WAIT_MS) {
                 Ok(page) => page,
                 Err(_) => {
-                    thread::sleep(LOOK_FOR_AGENT);
+                    thread::park_timeout(LOOK_FOR_AGENT);
                     continue 'pane;
                 }
             };

@@ -18,6 +18,7 @@
 //! wrapper, as the record's rule asks.
 
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
@@ -241,6 +242,8 @@ pub struct Control {
     fields: Option<serde_json::Map<String, serde_json::Value>>,
     /// An active tab marked by its plate alone, with no ring round it (the editor's tabs).
     plate_only: bool,
+    /// Identifies a switcher instance when more than one switcher with the same group name is visible at once.
+    plate_group: Option<u32>,
 }
 
 /// What a frame's motions give a control to draw besides a switch's knob.
@@ -326,6 +329,7 @@ impl Control {
             extra: serde_json::Map::new(),
             fields: None,
             plate_only: false,
+            plate_group: None,
         }
     }
 
@@ -563,8 +567,56 @@ struct Kept {
     pressed: bool,
 }
 
-/// The focus handles of each group's enabled controls in the frame being built, in build order.
-type Groups = Rc<RefCell<BTreeMap<(&'static str, &'static str), Vec<FocusHandle>>>>;
+/// Controls by screen and group, as [`GroupStore`] holds them.
+type GroupMap = BTreeMap<(&'static str, &'static str), Vec<FocusHandle>>;
+
+/// A cached slot's name in [`Kit`].
+pub type SlotKey = Cow<'static, str>;
+
+/// Direct groups plus cached-slot groups, resolved in active slot order.
+#[derive(Default)]
+struct GroupStore {
+    direct: GroupMap,
+    slots: BTreeMap<SlotKey, GroupMap>,
+    children: BTreeMap<SlotKey, Vec<SlotKey>>,
+    present: BTreeSet<&'static str>,
+}
+
+impl GroupStore {
+    fn walk_slots(&self, slot: &str, f: &mut impl FnMut(&str)) {
+        f(slot);
+        if let Some(children) = self.children.get(slot) {
+            for child in children {
+                self.walk_slots(child.as_ref(), f);
+            }
+        }
+    }
+
+    fn handles(&self, key: (&'static str, &'static str)) -> Vec<FocusHandle> {
+        let mut out = self.direct.get(&key).cloned().unwrap_or_default();
+        for &top in &self.present {
+            self.walk_slots(top, &mut |slot| {
+                if let Some(map) = self.slots.get(slot)
+                    && let Some(handles) = map.get(&key)
+                {
+                    out.extend(handles.iter().cloned());
+                }
+            });
+        }
+        out
+    }
+}
+
+type Groups = Rc<RefCell<GroupStore>>;
+
+/// Callback notified when a control inside a cached slot changes hover or pressed state.
+type SlotNotify = Rc<dyn Fn(&mut App)>;
+
+/// The cached slot whose controls are being built, with its callback.
+type Building = Rc<RefCell<Option<(SlotKey, Option<SlotNotify>)>>>;
+
+/// Kept control state by screen and id.
+type KeptControls = Rc<RefCell<std::collections::HashMap<(&'static str, u32), gpui::Entity<Kept>>>>;
 
 /// An enabled control Tab reaches: its screen and id, and its box as last drawn.
 #[derive(Clone)]
@@ -598,21 +650,18 @@ pub struct Kit {
     plates: Plates,
     /// The cached view whose controls are being built, if any: its stops and groups are kept apart, since a frame
     /// that reuses the view builds none of them and keeps those of the last frame that drew it.
-    building: Rc<Cell<Option<&'static str>>>,
+    building: Building,
     /// Each cached view's stops as last built.
-    slot_stops: Rc<RefCell<BTreeMap<&'static str, Vec<Stop>>>>,
-    /// Each cached view's groups as last built.
-    slot_groups: Rc<RefCell<BTreeMap<&'static str, GroupMap>>>,
-    /// The cached views in the frame being built (see [`Kit::slot_present`]): only theirs count.
-    present: Rc<RefCell<BTreeSet<&'static str>>>,
+    slot_stops: Rc<RefCell<BTreeMap<SlotKey, Vec<Stop>>>>,
+    /// Per-control state kept for controls built inside cached views, outside gpui's element-state cache so
+    /// probe-rendered views keep their hover and press state across cached reuse frames.
+    slot_kept: KeptControls,
 }
 
-/// Controls by screen and group, as [`Groups`] holds them.
-type GroupMap = BTreeMap<(&'static str, &'static str), Vec<FocusHandle>>;
-
 /// See [`Kit::plates`].
-type Plates =
-    Rc<RefCell<BTreeMap<(&'static str, &'static str), (u32, Rc<RefCell<Option<Plate>>>)>>>;
+type Plates = Rc<
+    RefCell<BTreeMap<(&'static str, &'static str, Option<u32>), (u32, Rc<RefCell<Option<Plate>>>)>>,
+>;
 
 impl Kit {
     pub fn new(record: ControlRecord, colors: Colors, motion: bool) -> Self {
@@ -629,8 +678,7 @@ impl Kit {
             plates: Rc::default(),
             building: Rc::default(),
             slot_stops: Rc::default(),
-            slot_groups: Rc::default(),
-            present: Rc::default(),
+            slot_kept: Rc::default(),
         }
     }
 
@@ -683,8 +731,11 @@ impl Kit {
     /// As [`Kit::begin_frame`] for a kit of a view drawn inside another's frame, which has begun the record's: only
     /// this kit's own groups and stops start again.
     pub fn begin_own_frame(&self) {
-        self.groups.borrow_mut().clear();
-        self.present.borrow_mut().clear();
+        {
+            let mut groups = self.groups.borrow_mut();
+            groups.direct.clear();
+            groups.present.clear();
+        }
         self.tab_stops.set(0);
         self.stops.borrow_mut().clear();
         self.trap.set(None);
@@ -695,42 +746,85 @@ impl Kit {
     /// Cached view `name` is in the frame being built: its controls as last built count, whether the frame draws the
     /// view or reuses it. A view not marked present (the side tabs with top tabs) keeps its controls out of Tab's walk.
     pub fn slot_present(&self, name: &'static str) {
-        self.present.borrow_mut().insert(name);
-        if let Some(kept) = self.slot_groups.borrow().get(name) {
-            self.groups
-                .borrow_mut()
-                .extend(kept.iter().map(|(key, handles)| (*key, handles.clone())));
-        }
+        self.groups.borrow_mut().present.insert(name);
+    }
+
+    /// Sets the ordered list of cached child slots inside enclosing cached view `parent`.
+    pub fn set_slot_children(&self, parent: impl Into<SlotKey>, children: Vec<SlotKey>) {
+        self.groups
+            .borrow_mut()
+            .children
+            .insert(parent.into(), children);
     }
 
     /// Cached view `name` builds its controls from here to [`Kit::slot_end`]: they replace the ones it built last.
-    pub fn slot_begin(&self, name: &'static str) {
-        self.building.set(Some(name));
+    pub fn slot_begin(&self, name: impl Into<SlotKey>) {
+        self.slot_begin_inner(name.into(), None);
+    }
+
+    /// As [`Kit::slot_begin`], calling `on_change` whenever a control built inside this slot changes hover or pressed
+    /// state so only this cached slot invalidates.
+    pub fn slot_begin_with_notify(
+        &self,
+        name: impl Into<SlotKey>,
+        on_change: Rc<dyn Fn(&mut App)>,
+    ) {
+        self.slot_begin_inner(name.into(), Some(on_change));
+    }
+
+    fn slot_begin_inner(&self, name: SlotKey, on_change: Option<SlotNotify>) {
         self.slot_stops
             .borrow_mut()
-            .entry(name)
+            .entry(name.clone())
             .or_default()
             .clear();
-        let old = std::mem::take(self.slot_groups.borrow_mut().entry(name).or_default());
-        let mut groups = self.groups.borrow_mut();
-        for key in old.keys() {
-            groups.remove(key);
-        }
+        self.groups
+            .borrow_mut()
+            .slots
+            .entry(name.clone())
+            .or_default()
+            .clear();
+        *self.building.borrow_mut() = Some((name, on_change));
     }
 
     /// The cached view begun with [`Kit::slot_begin`] has built its controls.
     pub fn slot_end(&self) {
-        self.building.set(None);
+        *self.building.borrow_mut() = None;
+    }
+
+    /// The deepest descendant slot inside `parent` that owns `focus`, if any.
+    pub fn child_slot_of_focus(
+        &self,
+        parent: &'static str,
+        focus: &FocusHandle,
+    ) -> Option<SlotKey> {
+        let groups = self.groups.borrow();
+        let stops = self.slot_stops.borrow();
+        let mut found: Option<SlotKey> = None;
+        groups.walk_slots(parent, &mut |slot| {
+            if found.is_none()
+                && slot != parent
+                && stops
+                    .get(slot)
+                    .is_some_and(|list| list.iter().any(|stop| stop.focus == *focus))
+            {
+                found = Some(Cow::Owned(slot.to_owned()));
+            }
+        });
+        found
     }
 
     /// Every stop of the window as last built: this frame's and the cached views'.
     fn all_stops(&self) -> Vec<Stop> {
         let mut stops = self.stops.borrow().clone();
-        let present = self.present.borrow();
-        for (name, kept) in self.slot_stops.borrow().iter() {
-            if present.contains(name) {
-                stops.extend(kept.iter().cloned());
-            }
+        let groups = self.groups.borrow();
+        let slot_stops = self.slot_stops.borrow();
+        for &top in &groups.present {
+            groups.walk_slots(top, &mut |slot| {
+                if let Some(kept) = slot_stops.get(slot) {
+                    stops.extend(kept.iter().cloned());
+                }
+            });
         }
         stops
     }
@@ -763,6 +857,62 @@ impl Kit {
         Some((stop.screen, stop.id, stop.bounds.get()?))
     }
 
+    /// The screen and id of the control that has the keyboard, even before its drawn box has painted.
+    pub fn focused_control_id(&self, window: &Window, cx: &App) -> Option<(&'static str, u32)> {
+        if let Some(stop) = self
+            .all_stops()
+            .into_iter()
+            .find(|stop| stop.focus.is_focused(window))
+        {
+            return Some((stop.screen, stop.id));
+        }
+        self.slot_kept
+            .borrow()
+            .iter()
+            .find(|(_, kept)| kept.read(cx).focus.is_focused(window))
+            .map(|(&(screen, id), _)| (screen, id))
+    }
+
+    /// Gives the keyboard to cached-slot control `(screen, id)` immediately, creating its kept focus handle
+    /// if the control has not been drawn yet (for example, while its section is scrolled off-screen).
+    pub fn focus_slot_control(
+        &self,
+        screen: &'static str,
+        id: u32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> FocusHandle {
+        let handle = {
+            let mut map = self.slot_kept.borrow_mut();
+            let kept = map.entry((screen, id)).or_insert_with(|| {
+                cx.new(|cx| Kept {
+                    focus: cx.focus_handle(),
+                    hover_since: None,
+                    knob: None,
+                    held: None,
+                    pressed: false,
+                })
+            });
+            kept.read(cx).focus.clone()
+        };
+        window.focus(&handle, cx);
+        handle
+    }
+
+    /// Whether a cached-slot control's focus handle currently contains the focused handle (e.g. an inline rename field).
+    pub fn slot_control_contains_focused(
+        &self,
+        screen: &'static str,
+        id: u32,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        self.slot_kept
+            .borrow()
+            .get(&(screen, id))
+            .is_some_and(|kept| kept.read(cx).focus.contains_focused(window, cx))
+    }
+
     /// Whether `focus` is one of the window's controls (as last drawn), not a pane or a field of its own.
     pub fn is_control(&self, focus: &FocusHandle) -> bool {
         self.all_stops().iter().any(|stop| stop.focus == *focus)
@@ -770,11 +920,18 @@ impl Kit {
 
     /// The focus of control `id` as last drawn where `drawn` says (its box): the one of that id in that place when ids
     /// repeat across screens, else the first of that id.
-    pub fn control_focus(&self, id: u32, drawn: impl Fn(Bounds<Pixels>) -> bool) -> Option<FocusHandle> {
+    pub fn control_focus(
+        &self,
+        id: u32,
+        drawn: impl Fn(Bounds<Pixels>) -> bool,
+    ) -> Option<FocusHandle> {
         let stops = self.all_stops();
         let mut same_id = stops.iter().filter(|stop| stop.id == id);
         let first = same_id.clone().next().map(|stop| stop.focus.clone());
-        same_id.find(|stop| stop.bounds.get().is_some_and(&drawn)).map(|stop| stop.focus.clone()).or(first)
+        same_id
+            .find(|stop| stop.bounds.get().is_some_and(&drawn))
+            .map(|stop| stop.focus.clone())
+            .or(first)
     }
 
     /// Whether the keyboard is on one of a group's controls built so far in this frame. Unlike `focused_control`, it
@@ -782,8 +939,9 @@ impl Kit {
     pub fn group_has_focus(&self, screen: &'static str, group: Group, window: &Window) -> bool {
         self.groups
             .borrow()
-            .get(&(screen, group.name))
-            .is_some_and(|handles| handles.iter().any(|handle| handle.is_focused(window)))
+            .handles((screen, group.name))
+            .iter()
+            .any(|handle| handle.is_focused(window))
     }
 
     /// Gives the keyboard to a group's control by its place among the group's enabled controls.
@@ -798,8 +956,9 @@ impl Kit {
         let handle = self
             .groups
             .borrow()
-            .get(&(screen, group.name))
-            .and_then(|handles| handles.get(index).cloned());
+            .handles((screen, group.name))
+            .get(index)
+            .cloned();
         if let Some(handle) = handle {
             window.focus(&handle, cx);
         }
@@ -896,7 +1055,12 @@ impl Kit {
                     .text_color(paint(ink, 1.0))
                     .child(control.label.clone()),
             );
-        div().relative().flex_none().child(body).child(label).into_any_element()
+        div()
+            .relative()
+            .flex_none()
+            .child(body)
+            .child(label)
+            .into_any_element()
     }
 
     /// The control, drawn in its state and wired to the pointer and the keyboard.
@@ -907,24 +1071,40 @@ impl Kit {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        // Keyed apart from the body's own element id, whose element state gpui keeps under that id.
-        let kept = window.use_keyed_state(
-            ElementId::NamedChild(
-                Arc::new(ElementId::NamedInteger(
-                    screen.into(),
-                    u64::from(control.id),
-                )),
-                "kept".into(),
-            ),
-            cx,
-            |_, cx| Kept {
-                focus: cx.focus_handle(),
-                hover_since: None,
-                knob: None,
-                held: None,
-                pressed: false,
-            },
-        );
+        let in_slot = self.building.borrow().is_some();
+        let kept = if in_slot {
+            let mut map = self.slot_kept.borrow_mut();
+            map.entry((screen, control.id))
+                .or_insert_with(|| {
+                    cx.new(|cx| Kept {
+                        focus: cx.focus_handle(),
+                        hover_since: None,
+                        knob: None,
+                        held: None,
+                        pressed: false,
+                    })
+                })
+                .clone()
+        } else {
+            // Keyed apart from the body's own element id, whose element state gpui keeps under that id.
+            window.use_keyed_state(
+                ElementId::NamedChild(
+                    Arc::new(ElementId::NamedInteger(
+                        screen.into(),
+                        u64::from(control.id),
+                    )),
+                    "kept".into(),
+                ),
+                cx,
+                |_, cx| Kept {
+                    focus: cx.focus_handle(),
+                    hover_since: None,
+                    knob: None,
+                    held: None,
+                    pressed: false,
+                },
+            )
+        };
         let (own_focus, hover_since, pressed) = {
             let kept = kept.read(cx);
             (kept.focus.clone(), kept.hover_since, kept.pressed)
@@ -1068,10 +1248,18 @@ impl Kit {
         } else if self.record.faults().is("disabled-label-full-ink")
             && matches!(
                 control.kind,
-                Kind::Segment | Kind::Button | Kind::ButtonSmall | Kind::ButtonBar | Kind::ButtonLarge | Kind::Chip
+                Kind::Segment
+                    | Kind::Button
+                    | Kind::ButtonSmall
+                    | Kind::ButtonBar
+                    | Kind::ButtonLarge
+                    | Kind::Chip
             )
         {
-            self.label_at_full_ink(&control, body.opacity(t::DISABLED_OPACITY).into_any_element())
+            self.label_at_full_ink(
+                &control,
+                body.opacity(t::DISABLED_OPACITY).into_any_element(),
+            )
         } else {
             body.opacity(t::DISABLED_OPACITY).into_any_element()
         };
@@ -1272,13 +1460,21 @@ impl Kit {
     ) -> Option<PlatePart> {
         let group = control.group?;
         let faults = self.record.faults();
+        // The planted `plates-shared` fault drops the per-switcher key so two visible switchers with the same
+        // group name (command bars or agent strips in a split tab) fight over one plate animation.
+        let instance = (!faults.is("plates-shared"))
+            .then_some(control.plate_group)
+            .flatten();
         let (first, plate, paints) = {
             let mut plates = self.plates.borrow_mut();
-            match plates.get(&(screen, group.name)) {
+            match plates.get(&(screen, group.name, instance)) {
                 Some((first, plate)) => (*first, Rc::clone(plate), false),
                 None => {
                     let plate: Rc<RefCell<Option<Plate>>> = Rc::default();
-                    plates.insert((screen, group.name), (control.id, Rc::clone(&plate)));
+                    plates.insert(
+                        (screen, group.name, instance),
+                        (control.id, Rc::clone(&plate)),
+                    );
                     (control.id, plate, true)
                 }
             }
@@ -1438,7 +1634,9 @@ impl Kit {
             (_, Some(width)) => body.w(px(width)),
             (Kind::Switch, None) => body.w(px(t::SWITCH_CONTROL_WIDTH)),
             (Kind::Slider, None) => body.w(px(t::SETTINGS_SLIDER_WIDTH)),
-            (Kind::IconButton | Kind::IconButtonInline | Kind::CardButton, None) => body.w(px(height)),
+            (Kind::IconButton | Kind::IconButtonInline | Kind::CardButton, None) => {
+                body.w(px(height))
+            }
             (
                 Kind::MenuItem
                 | Kind::ListRow
@@ -1474,12 +1672,16 @@ impl Kit {
         };
         if let Some(fill) = own_fill {
             // A switch's track is not a hover fill: it keeps one look in every state.
-            let strength =
-                if state == State::Hover && !control.primary && !control.danger && !pill && kind != Kind::Switch {
-                    hover
-                } else {
-                    1.0
-                };
+            let strength = if state == State::Hover
+                && !control.primary
+                && !control.danger
+                && !pill
+                && kind != Kind::Switch
+            {
+                hover
+            } else {
+                1.0
+            };
             body = body.bg(paint(fill, strength));
         }
         // Every control has its one-pixel edge in every state, see-through where the state draws none: an edge
@@ -1594,7 +1796,8 @@ impl Kit {
     fn cursor_of(&self, control: &Control) -> CursorStyle {
         let faults = self.record.faults();
         // The planted fault `light-cursor-pointer` shows the pointing hand over a disabled control.
-        if !control.enabled && !faults.disabled_keeps_cursor() && !faults.is("light-cursor-pointer") {
+        if !control.enabled && !faults.disabled_keeps_cursor() && !faults.is("light-cursor-pointer")
+        {
             return CursorStyle::OperationNotAllowed;
         }
         match control.kind.cursor() {
@@ -1618,6 +1821,7 @@ impl Kit {
         self.tab_stops.set(place + 1);
         let reached = control.inside.unwrap_or(true) && control.tab_stop && !faults.tab_skip(place);
         let mut body = body.track_focus(focus).tab_stop(reached);
+        let building_slot = self.building.borrow().clone();
         if reached {
             let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
             let stop = Stop {
@@ -1626,11 +1830,11 @@ impl Kit {
                 focus: focus.clone(),
                 bounds: Rc::clone(&bounds),
             };
-            match self.building.get() {
-                Some(name) => self
+            match &building_slot {
+                Some((name, _)) => self
                     .slot_stops
                     .borrow_mut()
-                    .entry(name)
+                    .entry(name.clone())
                     .or_default()
                     .push(stop),
                 None => self.stops.borrow_mut().push(stop),
@@ -1643,19 +1847,18 @@ impl Kit {
         }
         if let Some(group) = control.group {
             let key = (screen, group.name);
-            self.groups
-                .borrow_mut()
-                .entry(key)
-                .or_default()
-                .push(focus.clone());
-            if let Some(name) = self.building.get() {
-                self.slot_groups
-                    .borrow_mut()
-                    .entry(name)
-                    .or_default()
-                    .entry(key)
-                    .or_default()
-                    .push(focus.clone());
+            {
+                let mut store = self.groups.borrow_mut();
+                match &building_slot {
+                    Some((name, _)) => store
+                        .slots
+                        .entry(name.clone())
+                        .or_default()
+                        .entry(key)
+                        .or_default()
+                        .push(focus.clone()),
+                    None => store.direct.entry(key).or_default().push(focus.clone()),
+                }
             }
             let groups = Rc::clone(&self.groups);
             let own = focus.clone();
@@ -1663,11 +1866,12 @@ impl Kit {
                 let Some(step) = group.axis.step(event.keystroke.key.as_str()) else {
                     return;
                 };
-                let next = groups.borrow().get(&key).and_then(|handles| {
-                    let index = handles.iter().position(|handle| *handle == own)?;
-                    let target = index.checked_add_signed(step)?;
-                    handles.get(target).cloned()
-                });
+                let handles = groups.borrow().handles(key);
+                let next = handles
+                    .iter()
+                    .position(|handle| *handle == own)
+                    .and_then(|index| index.checked_add_signed(step))
+                    .and_then(|target| handles.get(target).cloned());
                 if let Some(next) = next {
                     window.focus(&next, cx);
                 }
@@ -1690,30 +1894,56 @@ impl Kit {
                 .into()
             });
         }
+        let on_change = building_slot.and_then(|(_, notify)| notify);
         let hovered = kept.clone();
+        let hover_notify = on_change.clone();
         body = body.on_hover(move |inside: &bool, _, cx| {
             let since = inside.then(motion::current);
+            let mut changed = false;
+            let notify_slot = hover_notify.is_some();
             hovered.update(cx, |kept, cx| {
+                if kept.hover_since.is_some() != since.is_some() {
+                    changed = true;
+                }
                 kept.hover_since = since;
-                cx.notify();
-            });
-        });
-        let (down, up, up_out) = (kept.clone(), kept.clone(), kept.clone());
-        let release = move |kept: &gpui::Entity<Kept>, cx: &mut App| {
-            kept.update(cx, |kept, cx| {
-                if kept.pressed {
-                    kept.pressed = false;
+                if !notify_slot {
                     cx.notify();
                 }
             });
+            if changed && let Some(notify) = &hover_notify {
+                notify(cx);
+            }
+        });
+        let (down, up, up_out) = (kept.clone(), kept.clone(), kept.clone());
+        let release_notify = on_change.clone();
+        let release = move |kept: &gpui::Entity<Kept>, cx: &mut App| {
+            let mut changed = false;
+            let notify_slot = release_notify.is_some();
+            kept.update(cx, |kept, cx| {
+                if kept.pressed {
+                    kept.pressed = false;
+                    changed = true;
+                    if !notify_slot {
+                        cx.notify();
+                    }
+                }
+            });
+            if changed && let Some(notify) = &release_notify {
+                notify(cx);
+            }
         };
+        let release_out = release.clone();
         body = body
             .on_mouse_up(MouseButton::Left, move |_, _, cx| release(&up, cx))
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| release(&up_out, cx));
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| release_out(&up_out, cx));
         let Some(action) = control.action else {
+            let press_notify = on_change;
             return body
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    press(&down, kind, window, cx);
+                    press(&down, kind, press_notify.is_none(), window, cx);
+                    if let Some(notify) = &press_notify {
+                        notify(cx);
+                    }
                 })
                 .into_any_element();
         };
@@ -1726,8 +1956,12 @@ impl Kit {
         // The planted `state-waits-for-motion` fault holds a switch's action until its knob has arrived.
         let held =
             (kind == Kind::Switch && faults.is("state-waits-for-motion")).then(|| kept.clone());
+        let press_notify = on_change;
         body.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            press(&down, kind, window, cx);
+            press(&down, kind, press_notify.is_none(), window, cx);
+            if let Some(notify) = &press_notify {
+                notify(cx);
+            }
             if keeps_press {
                 cx.stop_propagation();
             }
@@ -2041,13 +2275,21 @@ impl Kit {
 
 /// The left button went down on a control. gpui runs a control's own mouse-down listeners before the one that moves
 /// the focus to it, so preventing the default here keeps the keyboard where it was for the kinds that do not take it.
-fn press(kept: &gpui::Entity<Kept>, kind: Kind, window: &mut Window, cx: &mut App) {
+fn press(
+    kept: &gpui::Entity<Kept>,
+    kind: Kind,
+    notify_kept: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if !kind.takes_focus_on_click() {
         window.prevent_default();
     }
     kept.update(cx, |kept, cx| {
         kept.pressed = true;
-        cx.notify();
+        if notify_kept {
+            cx.notify();
+        }
     });
 }
 
@@ -2089,9 +2331,11 @@ impl Kit {
             .rounded(px(radius))
             .bg(paint(self.colors.muted, t::SWITCHER_FILL_OPACITY))
             .child(self.record.surface("switcher", radius));
+        let plate_group = switcher.segments.first().map(|(id, _)| *id);
         for (index, (id, label)) in switcher.segments.iter().enumerate() {
             let choose = Rc::clone(&switcher.choose);
             let mut segment = Control::new(Kind::Segment, *id, (*label).to_owned());
+            segment.plate_group = plate_group;
             if switcher.narrow {
                 segment = segment.narrow();
             }

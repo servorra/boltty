@@ -447,6 +447,11 @@ pub(crate) fn any_instance_drives() -> bool {
     planted("driver-transitive") || planted("run-allows-non-owner")
 }
 
+/// The process keeps the open-files soft limit it was started with instead of raising it.
+pub fn open_files_default() -> bool {
+    planted("open-files-default")
+}
+
 pub(crate) fn planted(name: &str) -> bool {
     #[cfg(feature = "control-faults")]
     return PLANTED.get().is_some_and(|planted| planted == name);

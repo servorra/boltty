@@ -903,6 +903,7 @@ impl MainWindow {
             current_hidden,
             colours: looks.colours,
             landmark: FILES_NODE,
+            index_offset: 0,
             record: record.clone(),
             faults: tree_lines::Faults {
                 under_anchor: faults.line_under_name(),

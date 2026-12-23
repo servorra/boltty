@@ -86,14 +86,14 @@ impl MainWindow {
         let subject = self.changes_subject();
         let home = boltty_core::platform::home_dir().and_then(|home| home.to_str().map(str::to_owned));
         let mut message = String::new();
-        let mut changes: Option<Changes> = None;
+        let mut changes: Option<&Changes> = None;
         match &subject {
             None => "This folder is not in a git repository.".clone_into(&mut message),
             Some(top) => {
                 if let Some(why) = self.tree_unreadable(top) {
                     message = escape(why);
                 } else if let Some(found) = self.tree_changes(top) {
-                    changes = Some(found.clone());
+                    changes = Some(found);
                 } else {
                     "No uncommitted changes.".clone_into(&mut message);
                 }
@@ -102,7 +102,7 @@ impl MainWindow {
         let top_text = subject.as_ref().map_or(String::new(), |top| {
             boltty_state::blocks::home_short(&top.display().to_string(), home.as_deref())
         });
-        let (files, added, removed) = changes.as_ref().map_or((0, 0, 0), Changes::totals);
+        let (files, added, removed) = changes.map_or((0, 0, 0), |found| self.totals_of(found));
         let head_text = match (&subject, files) {
             (Some(_), 0) => escape(&top_text),
             (Some(_), n) => format!("{} \u{b7} {n} {}", escape(&top_text), if n == 1 { "file" } else { "files" }),
@@ -156,7 +156,7 @@ impl MainWindow {
             );
         }
         let raw = self.kit.record().faults().raw_file_names();
-        let shown_rows = if let Some(changes) = &changes {
+        let shown_rows = if let Some(changes) = changes {
             let mut place = 0usize;
             for file in changes.files.iter().take(MOST_ROWS) {
                 list = list.child(self.change_row(file, place, raw, window, cx));
@@ -315,7 +315,7 @@ impl MainWindow {
         let Some(top) = self.changes_subject() else {
             return;
         };
-        let Some(changes) = self.tree_changes(&top).cloned() else {
+        let Some(changes) = self.tree_changes_shared(&top) else {
             return;
         };
         let Some(clicked) = changes.files.get(place) else {

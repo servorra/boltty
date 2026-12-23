@@ -1,3 +1,4 @@
+// Modified by the Boltty project; see FORK.md in this crate.
 //! TTY related functionality.
 
 use std::collections::HashMap;
@@ -34,6 +35,9 @@ pub struct Options {
 
     /// Extra environment variables.
     pub env: HashMap<String, String>,
+
+    /// Soft and hard `RLIMIT_NOFILE` to restore in the spawned shell before `exec`, when the parent raised its own.
+    pub open_files_limit: Option<(u64, u64)>,
 
     /// Specifies whether the Windows shell arguments should be escaped.
     ///

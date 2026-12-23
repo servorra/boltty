@@ -205,7 +205,7 @@ pub enum CursorBlink { #[default] System, On, Off }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TabStyle { #[default] Horizontal, Vertical }
 /// How the side tabs are grouped: under the repository each tab's folder is in (`project`), or not at all (`none`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TabGroups { #[default] Project, Flat }
 /// The message for a `tab_groups` value other than the two it takes.
 /// The top-level settings a file held, kept with its Config for [`Config::for_instance`]. It is how the Config was
@@ -227,7 +227,7 @@ pub const WINDOW_TABS_ERROR: &str = "window_tabs must be \"own\" or \"all\"";
 pub const TAB_GROUPS_ERROR: &str = "tab_groups must be \"project\" or \"none\"";
 /// How hierarchy lines are drawn, in the side tabs (`side_tab_lines`) and in the tools panel's Files tree
 /// (`files_tree_lines`). Cards lists the current project's tabs as cards with no lines, so the Files tree has none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LineStyle { #[default] Graph, Quiet, Trace, Cards, Off }
 impl LineStyle {
     /// The side tabs' styles, in the order L steps through them.

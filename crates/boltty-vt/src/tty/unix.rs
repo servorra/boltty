@@ -339,9 +339,18 @@ pub fn from_fd(config: &Options, window_id: u64, master: OwnedFd, slave: OwnedFd
         .working_directory
         .as_ref()
         .and_then(|path| CString::new(path.as_os_str().as_bytes()).ok());
+    let open_files_limit = config.open_files_limit;
 
     unsafe {
         builder.pre_exec(move || {
+            if let Some((cur, max)) = open_files_limit {
+                let limit = libc::rlimit {
+                    rlim_cur: cur as libc::rlim_t,
+                    rlim_max: max as libc::rlim_t,
+                };
+                let _ = libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+            }
+
             // Create a new process group.
             let err = libc::setsid();
             if err == -1 {

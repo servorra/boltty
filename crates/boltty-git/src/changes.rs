@@ -64,6 +64,8 @@ pub struct ChangedFile {
 pub struct Changes {
     /// The work tree's top folder, canonical.
     pub top: PathBuf,
+    /// Precomputed `(files, added, removed)`, worked out once per read.
+    totals: (usize, usize, usize),
     /// The changed files in byte order of their paths.
     pub files: Vec<ChangedFile>,
 }
@@ -71,26 +73,101 @@ pub struct Changes {
 impl Changes {
     /// The number of files, of lines added and of lines removed.
     pub fn totals(&self) -> (usize, usize, usize) {
-        let added = self.files.iter().map(|file| file.added).sum();
-        let removed = self.files.iter().map(|file| file.removed).sum();
-        (self.files.len(), added, removed)
+        self.totals
     }
+}
+
+fn sum_totals(files: &[ChangedFile]) -> (usize, usize, usize) {
+    let added = files.iter().map(|file| file.added).sum();
+    let removed = files.iter().map(|file| file.removed).sum();
+    (files.len(), added, removed)
+}
+
+/// File metadata identifying one state of an untracked or added regular file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileStamp {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+impl FileStamp {
+    fn from_metadata(meta: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.len(),
+            mtime: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CachedEntry {
+    stamp: FileStamp,
+    lines: usize,
+    content_binary: bool,
+}
+
+/// Remembered counts for untracked and added regular files of one work tree, reused while a file's device, inode,
+/// size, mtime and ctime are unchanged.
+#[derive(Default, Debug)]
+pub struct Cache {
+    top: PathBuf,
+    entries: HashMap<Vec<u8>, CachedEntry>,
+    #[cfg(test)]
+    last_opens: usize,
+}
+
+impl Cache {
+    fn clear(&mut self) {
+        self.top.clear();
+        self.entries.clear();
+        #[cfg(test)]
+        {
+            self.last_opens = 0;
+        }
+    }
+}
+
+struct CountState<'a> {
+    old: &'a HashMap<Vec<u8>, CachedEntry>,
+    next: HashMap<Vec<u8>, CachedEntry>,
+    #[cfg(test)]
+    opens: usize,
 }
 
 /// The changes of the work tree that holds `folder`; None outside any work tree. An error means the repository could
 /// not be read (a damaged index, say), which the window words as such.
 pub fn read(folder: &Path) -> Result<Option<Changes>, Error> {
+    read_with_cache(folder, &mut Cache::default())
+}
+
+/// As [`read`], reusing line counts from `cache` for untracked and added files whose metadata has not changed since
+/// the last read of the same work tree, and dropping entries for files that are no longer present.
+pub fn read_with_cache(folder: &Path, cache: &mut Cache) -> Result<Option<Changes>, Error> {
     let Ok(repo) = gix::discover_opts(
         folder,
         gix::discover::upwards::Options::default(),
         gix::open::Options::isolated(),
     ) else {
+        cache.clear();
         return Ok(None);
     };
     let Some(workdir) = repo.workdir() else {
+        cache.clear();
         return Ok(None);
     };
     let Ok(mut top) = fs::canonicalize(workdir) else {
+        cache.clear();
         return Ok(None);
     };
     // The planted `worktree-shares-count` reads the main folder's work tree for every worktree of a repository.
@@ -108,6 +185,10 @@ pub fn read(folder: &Path) -> Result<Option<Changes>, Error> {
     if planted("run-repo-programs") {
         run_git(&top);
     }
+    if cache.top != top {
+        cache.entries.clear();
+        cache.top = top.clone();
+    }
     let index = repo.index_or_empty().map_err(|e| error("reading the index", e))?;
     let hash = repo.object_hash();
     let head = head_files(&repo);
@@ -115,6 +196,12 @@ pub fn read(folder: &Path) -> Result<Option<Changes>, Error> {
     let mut files: Vec<ChangedFile> = Vec::new();
     let mut tracked: HashSet<Vec<u8>> = HashSet::new();
     let mut tracked_dirs: HashSet<Vec<u8>> = HashSet::new();
+    let mut state = CountState {
+        old: &cache.entries,
+        next: HashMap::new(),
+        #[cfg(test)]
+        opens: 0,
+    };
     for entry in index.entries() {
         let path = entry.path(&index).to_vec();
         tracked.insert(path.clone());
@@ -144,7 +231,7 @@ pub fn read(folder: &Path) -> Result<Option<Changes>, Error> {
                     files.push(changed);
                 }
             }
-            None => files.push(counted(&file, &meta, &path, Status::Added, &mut attributes)),
+            None => files.push(counted(&file, &meta, &path, Status::Added, &mut attributes, &mut state)),
         }
     }
     // What HEAD has that the index lost: a staged deletion (or a file taken out of the index and put back).
@@ -163,11 +250,20 @@ pub fn read(folder: &Path) -> Result<Option<Changes>, Error> {
         }
     }
     if !planted("untracked-uncounted") {
-        untracked(&repo, &index, &top, &tracked, &tracked_dirs, &head, &mut attributes, &mut files)?;
+        untracked(&repo, &index, &top, &tracked, &tracked_dirs, &head, &mut attributes, &mut files, &mut state)?;
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     files.dedup_by(|a, b| a.path == b.path);
-    Ok(Some(Changes { top, files }))
+    let totals = sum_totals(&files);
+    #[cfg(test)]
+    let opens = state.opens;
+    let next = state.next;
+    cache.entries = next;
+    #[cfg(test)]
+    {
+        cache.last_opens = opens;
+    }
+    Ok(Some(Changes { top, totals, files }))
 }
 
 /// The planted `run-repo-programs`: runs `git status`, which runs the repository's fsmonitor and filters.
@@ -186,6 +282,7 @@ fn untracked(
     head: &HashMap<Vec<u8>, gix::ObjectId>,
     attributes: &mut Attributes,
     files: &mut Vec<ChangedFile>,
+    state: &mut CountState<'_>,
 ) -> Result<(), Error> {
     let mut excludes = excludes_for(repo, index)?;
     let hash = repo.object_hash();
@@ -228,7 +325,7 @@ fn untracked(
                         files.push(changed);
                     }
                 } else {
-                    files.push(counted(&entry.path(), &meta, &relative, Status::Untracked, attributes));
+                    files.push(counted(&entry.path(), &meta, &relative, Status::Untracked, attributes, state));
                 }
             }
             // A FIFO, a socket or a device is never opened: it may block, and it holds no lines.
@@ -288,8 +385,17 @@ fn against_head(
 }
 
 /// A file with no counterpart in HEAD (added or untracked): every line is an added one. A link counts as one line,
-/// and a file is read in chunks, so a huge one costs time and no memory.
-fn counted(file: &Path, meta: &fs::Metadata, path: &[u8], status: Status, attributes: &mut Attributes) -> ChangedFile {
+/// and a file is read in chunks, so a huge one costs time and no memory. When the file's metadata matches its cached
+/// entry from the previous read of this tree, the file is not opened again (the planted `untracked-recount` always
+/// recounts it).
+fn counted(
+    file: &Path,
+    meta: &fs::Metadata,
+    path: &[u8],
+    status: Status,
+    attributes: &mut Attributes,
+    state: &mut CountState<'_>,
+) -> ChangedFile {
     let mut changed = ChangedFile { path: path.to_vec(), status, added: 0, removed: 0, binary: false };
     if meta.file_type().is_symlink() {
         changed.added = 1;
@@ -298,10 +404,30 @@ fn counted(file: &Path, meta: &fs::Metadata, path: &[u8], status: Status, attrib
     if !meta.is_file() {
         return changed;
     }
-    let Ok((lines, binary)) = stream_lines(file) else {
+    let stamp = FileStamp::from_metadata(meta);
+    let attr_binary = attributes.binary(path);
+    if !planted("untracked-recount")
+        && let Some(&cached) = state.old.get(path)
+        && cached.stamp == stamp
+    {
+        state.next.insert(path.to_vec(), cached);
+        changed.binary = cached.content_binary || attr_binary;
+        changed.added = if changed.binary { 0 } else { cached.lines };
+        return changed;
+    }
+    if attr_binary && !planted("binary-read-whole") {
+        changed.binary = true;
+        return changed;
+    }
+    #[cfg(test)]
+    {
+        state.opens += 1;
+    }
+    let Ok((lines, content_binary)) = stream_lines(file) else {
         return changed;
     };
-    changed.binary = binary || attributes.binary(path);
+    state.next.insert(path.to_vec(), CachedEntry { stamp, lines, content_binary });
+    changed.binary = content_binary || attr_binary;
     changed.added = if changed.binary { 0 } else { lines };
     changed
 }
@@ -313,18 +439,51 @@ fn stream_lines(path: &Path) -> std::io::Result<(usize, bool)> {
     if !file.metadata()?.is_file() {
         return Ok((0, false));
     }
-    let mut buffer = vec![0u8; 64 * 1024];
+    stream_lines_from(&mut file)
+}
+
+fn read_chunk(reader: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
+/// The lines of `reader` and whether it looks binary: stops after the first chunk when a NUL byte appears among the
+/// first `BINARY_PROBE` bytes (the planted `binary-read-whole` reads the whole file to its end).
+fn stream_lines_from(reader: &mut impl Read) -> std::io::Result<(usize, bool)> {
+    let read_whole = planted("binary-read-whole");
+    let mut probe = [0u8; BINARY_PROBE];
     let (mut lines, mut seen, mut last) = (0usize, 0usize, b'\n');
     let mut binary = false;
+    while seen < BINARY_PROBE {
+        let read = read_chunk(reader, &mut probe[..BINARY_PROBE - seen])?;
+        if read == 0 {
+            if seen > 0 && last != b'\n' {
+                lines += 1;
+            }
+            return Ok((lines, binary));
+        }
+        let chunk = &probe[..read];
+        if chunk.contains(&0) {
+            binary = true;
+            if !read_whole {
+                return Ok((0, true));
+            }
+        }
+        seen += read;
+        lines += chunk.iter().filter(|&&byte| byte == b'\n').count();
+        last = chunk[read - 1];
+    }
+    let mut buffer = vec![0u8; 64 * 1024];
     loop {
-        let read = file.read(&mut buffer)?;
+        let read = read_chunk(reader, &mut buffer)?;
         if read == 0 {
             break;
         }
         let chunk = &buffer[..read];
-        if seen < BINARY_PROBE && chunk[..chunk.len().min(BINARY_PROBE - seen)].contains(&0) {
-            binary = true;
-        }
         seen += read;
         lines += chunk.iter().filter(|&&byte| byte == b'\n').count();
         last = chunk[read - 1];
@@ -527,5 +686,170 @@ mod tests {
         assert_eq!(decide(&rules, b"keep.txt"), Some(true));
         assert_eq!(decide(&rules, b"gen.dat"), Some(false));
         assert_eq!(decide(&rules, b"b.md"), None);
+    }
+
+    struct CountingReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+        reads: usize,
+    }
+
+    impl<'a> CountingReader<'a> {
+        fn new(data: &'a [u8]) -> Self {
+            Self { data, pos: 0, reads: 0 }
+        }
+    }
+
+    impl Read for CountingReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.reads += 1;
+            let remaining = &self.data[self.pos..];
+            let take = remaining.len().min(buf.len());
+            buf[..take].copy_from_slice(&remaining[..take]);
+            self.pos += take;
+            Ok(take)
+        }
+    }
+
+    fn set_mtime(path: &Path, secs: i64, nsecs: i64) {
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let times = [
+            libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
+            libc::timespec { tv_sec: secs as libc::time_t, tv_nsec: nsecs as libc::c_long },
+        ];
+        let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
+        assert_eq!(rc, 0, "utimensat failed: {}", std::io::Error::last_os_error());
+    }
+
+    #[test]
+    fn binary_file_stops_after_first_chunk() {
+        // NUL at byte 0 of a 256 KiB buffer: stops after reading only the 8000-byte probe chunk.
+        let mut at_zero = vec![b'\n'; 256 * 1024];
+        at_zero[0] = 0;
+        let mut reader = CountingReader::new(&at_zero);
+        assert_eq!(stream_lines_from(&mut reader).unwrap(), (0, true));
+        assert_eq!(reader.pos, BINARY_PROBE);
+        assert_eq!(reader.reads, 1);
+
+        // NUL at byte 7999 (last byte of the probe window): still binary, still stops after the probe chunk.
+        let mut at_edge = vec![b'a'; 256 * 1024];
+        at_edge[BINARY_PROBE - 1] = 0;
+        let mut reader = CountingReader::new(&at_edge);
+        assert_eq!(stream_lines_from(&mut reader).unwrap(), (0, true));
+        assert_eq!(reader.pos, BINARY_PROBE);
+        assert_eq!(reader.reads, 1);
+
+        // NUL at byte 8000 (just past the probe window): treated as text and read to the end.
+        // 8000 'a' bytes + 1 NUL + 1000 copies of "x\n" (2000 bytes, 1000 LFs) + "tail" (4 bytes, no LF)
+        // = 10005 bytes and 1001 lines.
+        let mut past_edge = vec![b'a'; BINARY_PROBE];
+        past_edge.push(0);
+        for _ in 0..1000 {
+            past_edge.extend_from_slice(b"x\n");
+        }
+        past_edge.extend_from_slice(b"tail");
+        let mut reader = CountingReader::new(&past_edge);
+        assert_eq!(stream_lines_from(&mut reader).unwrap(), (1001, false));
+        assert_eq!(reader.pos, 10_005);
+
+        // End-to-end check on a work tree with both an early-NUL binary file and a late-NUL text file.
+        let base = std::env::temp_dir().join(format!("boltty-changes-bin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("early.bin"), &at_zero).unwrap();
+        let mut late = vec![b'a'; BINARY_PROBE];
+        late.extend_from_slice(b"\0\nline2\n");
+        fs::write(repo.join("late.txt"), &late).unwrap();
+        let found = read(&repo).unwrap().unwrap();
+        let shown: Vec<(String, Status, usize, usize, bool)> = found
+            .files
+            .iter()
+            .map(|f| (String::from_utf8_lossy(&f.path).into_owned(), f.status, f.added, f.removed, f.binary))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("early.bin".to_owned(), Status::Untracked, 0, 0, true),
+                ("late.txt".to_owned(), Status::Untracked, 2, 0, false),
+            ]
+        );
+        assert_eq!(found.totals(), (2, 2, 0));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn untracked_and_added_cache_reuses_recounts_and_drops() {
+        use std::os::unix::fs::MetadataExt;
+        let base = std::env::temp_dir().join(format!("boltty-changes-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("keep.txt"), "keep\n").unwrap();
+        git(&repo, &["add", "keep.txt"]);
+        git(&repo, &["commit", "-q", "-m", "start"]);
+
+        // Three files with hand-counted lines: a1.txt (Added, 2), u1.txt (Untracked, 4), u2.txt (Untracked, 3).
+        let a1 = repo.join("a1.txt");
+        let u1 = repo.join("u1.txt");
+        let u2 = repo.join("u2.txt");
+        fs::write(&a1, "p\nq\n").unwrap();
+        git(&repo, &["add", "a1.txt"]);
+        fs::write(&u1, "aa\nbb\ncc\ndd\n").unwrap();
+        fs::write(&u2, "x\ny\nz\n").unwrap();
+
+        let mut cache = Cache::default();
+        let first = read_with_cache(&repo, &mut cache).unwrap().unwrap();
+        assert_eq!(first.totals(), (3, 9, 0));
+        assert_eq!(cache.last_opens, 3);
+        assert_eq!(cache.entries.len(), 3);
+
+        // Second read with nothing changed opens no untracked or added file.
+        let second = read_with_cache(&repo, &mut cache).unwrap().unwrap();
+        assert_eq!(second.totals(), (3, 9, 0));
+        assert_eq!(cache.last_opens, 0);
+        assert_eq!(cache.entries.len(), 3);
+
+        // Same-size, same-mtime replacement in place: same dev, inode, size and mtime; only ctime changes.
+        let before = fs::symlink_metadata(&u1).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&u1, "aabbccdd\nee\n").unwrap(); // 12 bytes, 2 lines (was 12 bytes, 4 lines).
+        set_mtime(&u1, before.mtime(), before.mtime_nsec());
+        let after = fs::symlink_metadata(&u1).unwrap();
+        assert_eq!(after.dev(), before.dev());
+        assert_eq!(after.ino(), before.ino());
+        assert_eq!(after.len(), before.len());
+        assert_eq!((after.mtime(), after.mtime_nsec()), (before.mtime(), before.mtime_nsec()));
+        assert_ne!((after.ctime(), after.ctime_nsec()), (before.ctime(), before.ctime_nsec()));
+
+        let third = read_with_cache(&repo, &mut cache).unwrap().unwrap();
+        assert_eq!(third.totals(), (3, 7, 0));
+        assert_eq!(cache.last_opens, 1);
+
+        // Same-size, same-mtime replacement by rename (new inode and ctime) on an added file.
+        let before_a = fs::symlink_metadata(&a1).unwrap();
+        let staged_tmp = base.join("a1.tmp");
+        fs::write(&staged_tmp, "abcd").unwrap(); // 4 bytes, 1 line (was 4 bytes, 2 lines).
+        set_mtime(&staged_tmp, before_a.mtime(), before_a.mtime_nsec());
+        fs::rename(&staged_tmp, &a1).unwrap();
+        let after_a = fs::symlink_metadata(&a1).unwrap();
+        assert_eq!(after_a.len(), before_a.len());
+        assert_eq!((after_a.mtime(), after_a.mtime_nsec()), (before_a.mtime(), before_a.mtime_nsec()));
+
+        let fourth = read_with_cache(&repo, &mut cache).unwrap().unwrap();
+        assert_eq!(fourth.totals(), (3, 6, 0));
+        assert_eq!(cache.last_opens, 1);
+
+        // Removing a file drops its cache entry without reopening the remaining files.
+        fs::remove_file(&u2).unwrap();
+        let fifth = read_with_cache(&repo, &mut cache).unwrap().unwrap();
+        assert_eq!(fifth.totals(), (2, 3, 0));
+        assert_eq!(cache.last_opens, 0);
+        assert_eq!(cache.entries.len(), 2);
+        assert!(!cache.entries.contains_key(b"u2.txt".as_slice()));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

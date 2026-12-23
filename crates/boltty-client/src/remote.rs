@@ -114,6 +114,7 @@ pub fn ssh_command_for(host: &str, control: &std::path::Path, quiet: bool, insta
         .stdin(Stdio::piped())
         // Kept, so a failure can show what ssh said; ssh asks its questions on the terminal or through askpass.
         .stderr(Stdio::piped());
+    boltty_core::platform::restore_open_files(&mut command);
     command
 }
 

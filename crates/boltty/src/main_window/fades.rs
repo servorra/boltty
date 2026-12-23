@@ -24,6 +24,8 @@ pub(super) const FOLD_TURN: f32 = 90.0;
 thread_local! {
     /// Each fold's rows' full height (logical px) as last drawn, by its key.
     static FOLD_HEIGHTS: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+    /// Bumped whenever any fold's measured height changes, for cheap cache checks.
+    static FOLD_HEIGHTS_REV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// A fold as drawn in a frame: how far open it is (0 shut, 1 open), its rows' full height, and whether it moves.
@@ -62,10 +64,13 @@ pub(super) fn fold_rows(
         .child(
             canvas(
                 move |bounds, _, _| {
+                    let h = f32::from(bounds.size.height);
                     FOLD_HEIGHTS.with(|heights| {
-                        heights
-                            .borrow_mut()
-                            .insert(measured.clone(), f32::from(bounds.size.height));
+                        let mut heights = heights.borrow_mut();
+                        if heights.get(&measured).copied() != Some(h) {
+                            heights.insert(measured.clone(), h);
+                            FOLD_HEIGHTS_REV.with(|rev| rev.set(rev.get().wrapping_add(1)));
+                        }
                     });
                 },
                 |_, (), _, _| {},
@@ -171,6 +176,11 @@ impl MainWindow {
         fields.insert("full".into(), serde_json::json!(full * scale));
         self.kit.record().motion("panel", key, sample, fields);
         (shown || !sample.done).then_some(sample)
+    }
+
+    /// Revision of the measured fold heights, bumped only when a height changes.
+    pub(super) fn fold_heights_rev() -> u64 {
+        FOLD_HEIGHTS_REV.with(std::cell::Cell::get)
     }
 
     /// The rows' heights the folds last measured, for the side tabs' cache key: a build reads them, and they change

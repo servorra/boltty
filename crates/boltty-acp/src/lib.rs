@@ -106,7 +106,7 @@ impl Client {
     /// capabilities, then `session/new` with `cwd`. The child inherits this process's environment; its stderr is
     /// discarded.
     pub fn spawn(command: &[String], cwd: &Path) -> io::Result<Client> {
-        Client::start(command, cwd, None)
+        Client::start(command, cwd, None, None)
     }
 
     /// As [`Client::spawn`], with `observer` told of every entry added or changed.
@@ -115,20 +115,49 @@ impl Client {
         cwd: &Path,
         observer: impl Fn(usize, &Entry) + Send + Sync + 'static,
     ) -> io::Result<Client> {
-        Client::start(command, cwd, Some(Box::new(observer)))
+        Client::start(command, cwd, Some(Box::new(observer)), None)
     }
 
-    fn start(command: &[String], cwd: &Path, observer: Option<Observer>) -> io::Result<Client> {
+    /// As [`Client::spawn_observed`], running `before_exec` in the child before `exec` on Unix.
+    pub fn spawn_observed_with_before_exec(
+        command: &[String],
+        cwd: &Path,
+        observer: impl Fn(usize, &Entry) + Send + Sync + 'static,
+        before_exec: Option<fn()>,
+    ) -> io::Result<Client> {
+        Client::start(command, cwd, Some(Box::new(observer)), before_exec)
+    }
+
+    fn start(
+        command: &[String],
+        cwd: &Path,
+        observer: Option<Observer>,
+        before_exec: Option<fn()>,
+    ) -> io::Result<Client> {
         let (program, args) = command.split_first().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "the agent command is empty")
         })?;
-        let mut child = Process::new(program)
+        let mut process = Process::new(program);
+        process
             .args(args)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        if let Some(hook) = before_exec {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: caller supplies an async-signal-safe hook (e.g. restoring RLIMIT_NOFILE).
+            unsafe {
+                process.pre_exec(move || {
+                    hook();
+                    Ok(())
+                });
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = before_exec;
+        let mut child = process.spawn()?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             unreachable!("both pipes were asked for");
         };

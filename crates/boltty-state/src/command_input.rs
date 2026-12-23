@@ -314,9 +314,16 @@ pub fn commands(word: &str, path: Option<&std::ffi::OsStr>) -> Vec<Candidate> {
 }
 /// Local and remote branches of the repository at `cwd` starting with `word` (git for-each-ref).
 pub fn branches(word: &str, cwd: &Path) -> Vec<Candidate> {
-    let out = std::process::Command::new("git").arg("-C").arg(cwd)
+    let mut command = std::process::Command::new("git");
+    command
+        .arg("-C")
+        .arg(cwd)
         .args(["for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes"])
-        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(target_os = "linux")]
+    boltty_core::platform::restore_open_files(&mut command);
+    let out = command.output();
     let Ok(out) = out else { return Vec::new(); };
     let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout).lines()
         .filter(|n| n.starts_with(word) && !n.ends_with("/HEAD") && !n.is_empty()).map(str::to_owned).collect();

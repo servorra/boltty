@@ -138,6 +138,7 @@ def start_xvfb(screen, *extra):
         os.close(read_end)
         if reply == str(number):
             try:
+                match_randr_mode(f':{number}', screen)
                 bind_typed_keysyms(f':{number}')
             except HarnessError:
                 process.terminate()
@@ -148,6 +149,57 @@ def start_xvfb(screen, *extra):
             process.terminate()
         process.wait(timeout=10)
     raise RuntimeError(f'no X display between :{DISPLAY_FIRST} and :{DISPLAY_LAST} could be started')
+
+
+def match_randr_mode(display, screen):
+    """Sets Xvfb's RandR output mode to match `screen` (WxHxD).
+
+    Recent Xvfb builds create Screen 0 at the requested size while leaving the RandR output `screen` on its default
+    1280x1024 mode, which clamps pointer motion (xdotool) to 0..1279 x 0..1023. When xrandr reports a connected output
+    whose active mode differs from WxH, this adds and selects a WxH mode on it.
+    """
+    parts = screen.split('x')
+    if len(parts) < 2 or not (parts[0].isdigit() and parts[1].isdigit()):
+        return
+    width, height = int(parts[0]), int(parts[1])
+    if width <= 0 or height <= 0 or not shutil.which('xrandr'):
+        return
+    env = dict(os.environ, DISPLAY=display)
+    query = subprocess.run(['xrandr', '--query'], env=env, capture_output=True, text=True, check=False)
+    if query.returncode != 0:
+        return
+    output = None
+    want = f'{width}x{height}'
+    has_mode = False
+    for line in query.stdout.splitlines():
+        words = line.split()
+        if len(words) >= 2 and words[1] == 'connected':
+            output = words[0]
+            if any(word.startswith(f'{want}+') for word in words[2:]):
+                return
+        elif output and words and words[0] == want:
+            has_mode = True
+    if not output:
+        return
+    if not has_mode:
+        newmode = subprocess.run(
+            ['xrandr', '--newmode', want, '0', str(width), str(width), str(width), str(width),
+             str(height), str(height), str(height), str(height)],
+            env=env, capture_output=True, text=True, check=False)
+        if newmode.returncode != 0:
+            raise HarnessError(f'HARNESS: xrandr --newmode {want} on {display} failed: {newmode.stderr.strip()[-300:]}')
+        addmode = subprocess.run(
+            ['xrandr', '--addmode', output, want],
+            env=env, capture_output=True, text=True, check=False)
+        if addmode.returncode != 0:
+            raise HarnessError(
+                f'HARNESS: xrandr --addmode {output} {want} on {display} failed: {addmode.stderr.strip()[-300:]}')
+    apply = subprocess.run(
+        ['xrandr', '--output', output, '--mode', want],
+        env=env, capture_output=True, text=True, check=False)
+    if apply.returncode != 0:
+        raise HarnessError(
+            f'HARNESS: xrandr --output {output} --mode {want} on {display} failed: {apply.stderr.strip()[-300:]}')
 
 
 class HarnessError(RuntimeError):

@@ -461,6 +461,7 @@ impl MainWindow {
         if after.agents != before.agents && !self.kit.record().faults().acp_command_not_applied() {
             self.agent_tools.set_tools(after.agents.clone());
             self.agent_programs = after.agents.clone();
+            self.settings_rev = self.settings_rev.wrapping_add(1);
         }
         self.close_quiet.clone_from(&after.close_without_asking);
         self.apply_text(after, cx);
@@ -544,6 +545,7 @@ impl MainWindow {
             (None, false) => chosen_id(&config, &is_set),
         };
         self.colors = theme.colors.clone();
+        self.colors_rev = self.colors_rev.wrapping_add(1);
         self.appearance = theme.appearance;
         self.kit.set_colors(theme.colors.clone());
         self.palette = Palette::from_config(&config, &theme);

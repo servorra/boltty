@@ -240,6 +240,7 @@ pub(super) fn start(start: &Start<'_>) -> Result<(), String> {
     // SAFETY: setsid is async-signal-safe and the closure touches nothing else between fork and exec.
     unsafe {
         std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+            boltty_core::platform::restore_open_files_in_child();
             if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
         });
     }

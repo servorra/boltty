@@ -274,6 +274,7 @@ impl MainWindow {
             && let Ok(look) = request_log::exchange(&self.client, 3, "look_state", &json!({}))
         {
             self.status.agent = super::agent_fallback::read_agent_look(&look);
+            self.status_rev = self.status_rev.wrapping_add(1);
         }
         // A side shell already open over the pane answers the key whatever runs there now.
         let open = self

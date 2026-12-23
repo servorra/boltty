@@ -154,12 +154,24 @@ impl Link {
     }
 }
 
+/// Lets a pane's update thread end by itself, woken if it sleeps: it holds nothing the window still needs, and a window
+/// with many panes that waited for each one in turn would stay for seconds after its close. The planted fault
+/// `close-waits-for-links` waits for each, as long as such a thread may sleep.
+pub(crate) fn end(worker: thread::JoinHandle<()>) {
+    if crate::control_record::Faults::from_environment().is("close-waits-for-links") {
+        thread::sleep(Duration::from_millis(200));
+        let _ = worker.join();
+        return;
+    }
+    worker.thread().unpark();
+}
+
 impl Drop for Link {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.lane.disconnect();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            end(worker);
         }
     }
 }
@@ -254,6 +266,9 @@ fn watch(
         // at once, so sleep between them (showing the tab wakes the thread).
         if pending && !visible && !hidden_asks {
             thread::park_timeout(HIDDEN_NAP.min(HIDDEN_REFRESH.saturating_sub(fetched.elapsed())));
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
         }
         let visible = shown.load(Ordering::Acquire);
         let wait = if pending {

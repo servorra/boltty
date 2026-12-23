@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.6.3 - 2026-12-23
+
+### Fixed
+
+- Letters show up at once when you type, also with many tabs and projects open. A hidden tab that changed its title or
+  state, or the pointer moving over the side tabs, made Boltty lay out every side tab again (about 20 ms with 70 panes);
+  now only the row that changed is laid out (about 3 ms).
+- Closing a window with many panes takes a moment instead of up to 0.2 s for each pane (14 s with 70 panes). On Wayland
+  the window stayed on the screen all that time.
+- Change counts no longer read whole large files, or count everything again on every check, in folders with many
+  untracked or binary files. A folder that is slow to read is checked less often.
+- Boltty raises its own limit of open files, so a session no longer stops at about 65 panes with "Too many open files".
+  Shells and the programs in them keep the limit Boltty was started with.
+- Two command bars side by side in a split no longer redraw the window all the time.
+- The "working" badges in the side tabs move again. They had stood still since 2.6.1.
+- After filtering the side tabs and pressing Enter, the first click on a tab gives it the keyboard, so F2 and the arrow
+  keys work at once.
+- The Arch packages run on any x86-64 processor.
+
 ## 2.6.2 - 2026-12-19
 
 ### Fixed

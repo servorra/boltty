@@ -385,6 +385,11 @@ impl MainWindow {
         }
     }
 
+    /// Whether any editor pane is currently open in this window.
+    pub(super) fn has_editors(&self) -> bool {
+        !self.editors.attached.is_empty()
+    }
+
     /// The files open in editor tabs, one path per tab, in the panes' order.
     pub(super) fn editor_files(&self, cx: &gpui::App) -> Vec<PathBuf> {
         self.editors

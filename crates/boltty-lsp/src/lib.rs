@@ -298,6 +298,7 @@ struct Inner {
     idle_since: Option<Duration>,
     stopping: Option<Stopping>,
     log: VecDeque<String>,
+    before_exec: Option<fn()>,
 }
 
 struct Shared {
@@ -321,6 +322,15 @@ pub struct Client {
 impl Client {
     /// Starts the server and returns at once; [`Client::wait_ready`] waits for it to be initialized.
     pub fn start(config: ServerConfig, clock: Clock) -> Self {
+        Self::start_with_before_exec(config, clock, None)
+    }
+
+    /// As [`Client::start`], running `before_exec` in the child process before `exec`.
+    pub fn start_with_before_exec(
+        config: ServerConfig,
+        clock: Clock,
+        before_exec: Option<fn()>,
+    ) -> Self {
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner {
                 config,
@@ -347,6 +357,7 @@ impl Client {
                 idle_since: None,
                 stopping: None,
                 log: VecDeque::new(),
+                before_exec,
             }),
             changed: Condvar::new(),
         });
@@ -893,6 +904,15 @@ fn spawn(shared: &Arc<Shared>, inner: &mut Inner) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    if let Some(hook) = inner.before_exec {
+        // SAFETY: caller supplies an async-signal-safe hook (e.g. restoring RLIMIT_NOFILE).
+        unsafe {
+            command.pre_exec(move || {
+                hook();
+                Ok(())
+            });
+        }
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {

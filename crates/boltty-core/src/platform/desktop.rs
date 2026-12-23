@@ -81,8 +81,14 @@ impl UrlOpener {
         if self.helpers.len() >= MAX_HELPERS {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "Too many URL helpers"));
         }
-        let child = Command::new("xdg-open").arg(url)
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        let mut command = Command::new("xdg-open");
+        command
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        super::restore_open_files(&mut command);
+        let child = command.spawn()?;
         self.helpers.push((child, Instant::now()));
         Ok(())
     }

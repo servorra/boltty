@@ -149,13 +149,14 @@ impl LspHub {
             .clients
             .entry((key.to_owned(), root.clone()))
             .or_insert_with(|| {
-                let client = Client::start(
+                let client = Client::start_with_before_exec(
                     ServerConfig {
                         argv,
                         root,
                         language_id: language_id(key).to_owned(),
                     },
                     boltty_lsp::Clock::system(),
+                    Some(boltty_core::platform::restore_open_files_in_child),
                 );
                 client.set_restarts(restarts);
                 Rc::new(client)

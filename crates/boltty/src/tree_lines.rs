@@ -43,7 +43,7 @@ pub fn measure(slot: Slot) -> AnyElement {
 }
 
 /// The theme's colours the lines use.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Colours {
     /// Git graph's colour for each level, round and round: the theme's ANSI blue, magenta, cyan and yellow.
     level: [Color; 4],
@@ -71,7 +71,7 @@ impl Colours {
 }
 
 /// What the window draws lines with: both lists' styles and the theme's colours.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Looks {
     pub side_tabs: LineStyle,
     pub files_tree: LineStyle,
@@ -135,6 +135,8 @@ pub struct Lines {
     pub colours: Colours,
     /// The landmark each node is recorded as, one line per node in list order.
     pub landmark: &'static str,
+    /// The starting landmark index for the first node in this list (0 for a whole list, or the section's offset).
+    pub index_offset: u32,
     pub record: ControlRecord,
     pub faults: Faults,
 }
@@ -180,27 +182,34 @@ type Polygon = Vec<(f32, f32)>;
 
 fn paint_lines(drawn: &Lines, window: &mut Window) {
     let scale = window.scale_factor();
+    let recording = drawn.record.enabled();
     let placed: Vec<Option<Placed>> = drawn
         .nodes
         .iter()
         .enumerate()
         .map(|(index, node)| {
             let (row, anchor) = (node.row.get()?, node.anchor.get()?);
-            let mut fields = node.fields.clone();
-            let parent = node.parent.and_then(|parent| drawn.nodes.get(parent));
-            fields.insert(
-                "parent".into(),
-                parent
-                    .and_then(|parent| parent.fields.get("id").cloned())
-                    .unwrap_or(Value::Null),
-            );
-            fields.insert("level".into(), json!(node.level));
-            fields.insert("folder".into(), json!(node.branch));
-            fields.insert("anchor".into(), json!(device_box_of(anchor, scale)));
-            fields.insert("row".into(), json!(device_box_of(row, scale)));
-            drawn
-                .record
-                .measured_landmark(drawn.landmark, index as u32, row, scale, fields);
+            if recording {
+                let mut fields = node.fields.clone();
+                let parent = node.parent.and_then(|parent| drawn.nodes.get(parent));
+                fields.insert(
+                    "parent".into(),
+                    parent
+                        .and_then(|parent| parent.fields.get("id").cloned())
+                        .unwrap_or(Value::Null),
+                );
+                fields.insert("level".into(), json!(node.level));
+                fields.insert("folder".into(), json!(node.branch));
+                fields.insert("anchor".into(), json!(device_box_of(anchor, scale)));
+                fields.insert("row".into(), json!(device_box_of(row, scale)));
+                drawn.record.measured_landmark(
+                    drawn.landmark,
+                    drawn.index_offset + index as u32,
+                    row,
+                    scale,
+                    fields,
+                );
+            }
             let height = f32::from(row.size.height);
             Some(Placed {
                 anchor_left: f32::from(anchor.origin.x),

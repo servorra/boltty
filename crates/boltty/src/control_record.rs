@@ -20,6 +20,7 @@
 #![allow(dead_code)]
 
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fs::OpenOptions,
@@ -1101,6 +1102,24 @@ pub enum Faults {
     EditorTabPillBorder,
     /// A block's meta row draws its bare duration at rest.
     DurationBare,
+    /// The window waits for each pane's update threads in turn when it closes.
+    CloseWaitsForLinks,
+    /// A slow change-count tree waits only the minimum interval instead of backing off.
+    SlowTreeNoWait,
+    /// Change-count totals walk the file list on every call and drop replaced lists on the window's thread.
+    TotalsEveryFrame,
+    /// Keeps the default open-files soft limit instead of raising it at start.
+    OpenFilesDefault,
+    /// Two visible switchers with the same group name share one sliding plate animation.
+    PlatesShared,
+    /// Any side-tab change invalidates every row's cache key instead of only the changed row.
+    SideRowKeyShared,
+    /// Raw pointer coordinates stay in the shared side-tabs cache key.
+    SidePointerInKey,
+    /// Recomputes side data and formats the full `{:?}` cache key on every frame.
+    SideKeyEveryFrame,
+    /// Working badges freeze after one step instead of advancing 4 steps a second.
+    BadgeFrozen,
 }
 
 impl Faults {
@@ -2018,6 +2037,15 @@ impl Faults {
             "review-buttons-lose-labels" => Self::ReviewButtonsLoseLabels,
             "editor-tab-pill-border" => Self::EditorTabPillBorder,
             "duration-bare" => Self::DurationBare,
+            "close-waits-for-links" => Self::CloseWaitsForLinks,
+            "slow-tree-no-wait" => Self::SlowTreeNoWait,
+            "totals-every-frame" => Self::TotalsEveryFrame,
+            "open-files-default" => Self::OpenFilesDefault,
+            "plates-shared" => Self::PlatesShared,
+            "side-row-key-shared" => Self::SideRowKeyShared,
+            "side-pointer-in-key" => Self::SidePointerInKey,
+            "side-key-every-frame" => Self::SideKeyEveryFrame,
+            "badge-frozen" => Self::BadgeFrozen,
             _ => Self::None,
         }
     }
@@ -4755,6 +4783,9 @@ impl Frame {
 
 /// What a cached view writes into the record. A frame that reuses the view runs none of its code, so what it wrote
 /// the last time it was drawn is carried into that frame, at the place of its marker.
+/// A cached slot's name in the control record: static for fixed views, owned for per-row views.
+pub type SlotName = Cow<'static, str>;
+
 #[derive(Default)]
 struct Slot {
     /// What the view wrote the last frame it was drawn: its build and its paint.
@@ -4767,6 +4798,10 @@ struct Slot {
     before: Option<Frame>,
     /// Where the view's controls go among the frame's controls: the number before its marker.
     at: Option<usize>,
+    /// Order in which markers painted in this frame, to preserve order when consecutive slots share `at`.
+    seq: u64,
+    /// Optional enclosing cached view that snapshots its full frame after this child settles.
+    parent: Option<SlotName>,
     /// Under the cache check: this frame would have reused the view, so what it writes now must be what it kept.
     expect_same: bool,
 }
@@ -4787,8 +4822,10 @@ struct Writer {
     window: Option<&'static str>,
     /// Frames written under the test clock so far, for the `frame` lines' numbers.
     frames: u64,
+    /// Monotonic counter of slot markers painted in the current frame.
+    marker_seq: u64,
     /// Cached views' writes, by view (see [`Slot`]).
-    slots: BTreeMap<&'static str, Slot>,
+    slots: BTreeMap<SlotName, Slot>,
 }
 
 /// The record's handle: cheap to clone, and inert when the record is off.
@@ -4834,6 +4871,7 @@ impl ControlRecord {
             late_before: BTreeSet::new(),
             window: None,
             frames: 0,
+            marker_seq: 0,
             slots: BTreeMap::new(),
         };
         Self(Some(Rc::new(RefCell::new(writer))))
@@ -4905,11 +4943,13 @@ impl ControlRecord {
                 .collect();
             *late_before = std::mem::take(&mut frame.late);
             writer.frame = Frame::default();
+            writer.marker_seq = 0;
             for slot in writer.slots.values_mut() {
                 slot.written = Frame::default();
                 slot.drawn = false;
                 slot.before = None;
                 slot.at = None;
+                slot.seq = 0;
                 slot.expect_same = false;
             }
             for key in gone {
@@ -4987,7 +5027,7 @@ impl ControlRecord {
     /// element that holds the text or the icon.
     pub fn part(&self, screen: &'static str, id: u32, part: Part) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let overlay = canvas(
             |_, _, _| (),
@@ -5027,11 +5067,47 @@ impl ControlRecord {
         }
     }
 
+    /// A landmark whose box the caller measured while painting this frame, carrying both text and fields.
+    pub fn measured_landmark_with_text_and_fields(
+        &self,
+        name: &'static str,
+        index: u32,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        text: String,
+        fields: serde_json::Map<String, Value>,
+    ) {
+        if let Some(writer) = &self.0 {
+            let mut writer = writer.borrow_mut();
+            let measured = device_box_of(bounds, scale);
+            writer.frame.landmarks.insert((name, index), measured);
+            writer.frame.landmark_texts.insert((name, index), text);
+            writer.frame.landmark_fields.insert((name, index), fields);
+        }
+    }
+
+    /// A control whose box the caller computed while painting a culled off-screen section, recorded at rest.
+    pub fn measured_control(&self, spec: ControlSpec, bounds: Bounds<Pixels>, scale: f32) {
+        if let Some(writer) = &self.0 {
+            let mut inner = writer.borrow_mut();
+            let painted = device_box_of(bounds, scale);
+            let state = if spec.enabled { "rest" } else { "disabled" };
+            inner.screens.insert(spec.screen);
+            inner.frame.controls.push(Entry {
+                spec,
+                painted,
+                hit: painted,
+                state,
+                focused: false,
+            });
+        }
+    }
+
     /// A measuring child for a landmark (`title-bar`, `status-line`, `pane`, `status-count`, `meta-text`,
     /// `pane-text`): place it, absolute and full size, inside the element it names.
     pub fn landmark(&self, name: &'static str, index: u32) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let overlay = canvas(
             |_, _, _| (),
@@ -5063,7 +5139,7 @@ impl ControlRecord {
         field: &'static str,
     ) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let overlay = canvas(
             |_, _, _| (),
@@ -5099,7 +5175,7 @@ impl ControlRecord {
         line_height: f32,
     ) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let overlay = canvas(
             |_, _, _| (),
@@ -5130,7 +5206,7 @@ impl ControlRecord {
     /// corner is drawn); surfaces of one name are numbered in the order they are painted.
     pub fn surface(&self, name: &'static str, radius: f32) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let overlay = canvas(
             |_, _, _| (),
@@ -5165,7 +5241,7 @@ impl ControlRecord {
     /// as a tooltip: it writes its own line then, and once a frame no longer paints it, it is written absent.
     pub fn late_landmark(&self, name: &'static str, index: u32, text: String) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let overlay = canvas(
             |_, _, _| (),
@@ -5289,7 +5365,7 @@ impl ControlRecord {
     /// scroll, and for one that does only while its whole box lies inside the body.
     pub fn screen_body(&self, screen: &'static str) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let overlay = canvas(
             |_, _, _| (),
@@ -5331,7 +5407,7 @@ impl ControlRecord {
         opener_pane: Option<String>,
     ) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let overlay = canvas(
             |_, _, _| (),
@@ -5361,7 +5437,7 @@ impl ControlRecord {
     /// before it writes.
     pub fn flush(&self) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         deferred(canvas(
             |_, _, _| (),
@@ -5399,21 +5475,84 @@ impl ControlRecord {
 
     /// Cached view `name` begins writing (its build, or its paint): what it writes from here to
     /// [`Self::slot_end`] is kept for the frames that reuse the view.
-    pub fn slot_begin(&self, name: &'static str) {
+    pub fn slot_begin(&self, name: impl Into<SlotName>) {
         let Some(writer) = &self.0 else { return };
         let mut writer = writer.borrow_mut();
         let before = writer.frame.clone();
-        let slot = writer.slots.entry(name).or_default();
+        let slot = writer.slots.entry(name.into()).or_default();
         slot.drawn = true;
         slot.before = Some(before);
     }
 
-    /// Cached view `name` has finished writing its build or its paint.
-    pub fn slot_end(&self, name: &'static str) {
+    /// As [`Self::slot_begin`] for a cached child view inside enclosing cached view `parent`.
+    pub fn child_slot_begin(&self, parent: impl Into<SlotName>, name: impl Into<SlotName>) {
         let Some(writer) = &self.0 else { return };
         let mut writer = writer.borrow_mut();
+        let before = writer.frame.clone();
+        let slot = writer.slots.entry(name.into()).or_default();
+        slot.parent = Some(parent.into());
+        slot.drawn = true;
+        slot.before = Some(before);
+    }
+
+    /// Ends a cached child view's build phase (which runs during gpui prepaint, after its parent's build ended and
+    /// before its parent's paint starts) and merges its build-time writes up the enclosing parent chain.
+    pub fn child_slot_build_end(&self, parent: impl Into<SlotName>, name: impl Into<SlotName>) {
+        let Some(writer) = &self.0 else { return };
+        let mut writer = writer.borrow_mut();
+        let name = name.into();
+        let written = {
+            let Writer { frame, slots, .. } = &mut *writer;
+            let Some(slot) = slots.get_mut(&name) else {
+                return;
+            };
+            let Some(before) = slot.before.take() else {
+                return;
+            };
+            let written = frame.written_since(&before);
+            slot.written.add(&written, None);
+            written
+        };
+        let mut ancestor = Some(parent.into());
+        while let Some(parent_name) = ancestor {
+            if let Some(parent_slot) = writer.slots.get_mut(&parent_name) {
+                parent_slot.written.add(&written, None);
+                ancestor = parent_slot.parent.clone();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Cached view `name` has finished writing its build or its paint.
+    pub fn slot_end(&self, name: impl Into<SlotName>) {
+        let Some(writer) = &self.0 else { return };
+        let mut writer = writer.borrow_mut();
+        let name = name.into();
+        // If this is a parent slot finishing paint, splice any reused children inside it first so the parent's
+        // snapshot captures the complete frame (drawn + reused children in order).
+        let mut reused_children: Vec<(usize, u64, SlotName)> = writer
+            .slots
+            .iter()
+            .filter_map(|(child_name, slot)| {
+                (slot.parent.as_ref() == Some(&name) && !slot.drawn)
+                    .then(|| slot.at.map(|at| (at, slot.seq, child_name.clone())))
+                    .flatten()
+            })
+            .collect();
+        reused_children.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        for (at, _, child_name) in reused_children {
+            let kept = {
+                let Some(child) = writer.slots.get_mut(&child_name) else {
+                    continue;
+                };
+                child.at = None;
+                child.kept.clone()
+            };
+            writer.frame.add(&kept, Some(at));
+        }
         let Writer { frame, slots, .. } = &mut *writer;
-        let Some(slot) = slots.get_mut(name) else {
+        let Some(slot) = slots.get_mut(&name) else {
             return;
         };
         if let Some(before) = slot.before.take() {
@@ -5423,16 +5562,49 @@ impl ControlRecord {
     }
 
     /// Placed right before cached view `name` in the window: where the view's controls go among the frame's.
-    pub fn slot_marker(&self, name: &'static str) -> AnyElement {
+    pub fn slot_marker(&self, name: impl Into<SlotName>) -> AnyElement {
         let Some(writer) = self.0.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
+        let name = name.into();
         canvas(
             |_, _, _| (),
             move |_, (), _, _| {
                 let mut writer = writer.borrow_mut();
                 let at = writer.frame.controls.len();
-                writer.slots.entry(name).or_default().at = Some(at);
+                writer.marker_seq += 1;
+                let seq = writer.marker_seq;
+                let slot = writer.slots.entry(name.clone()).or_default();
+                slot.at = Some(at);
+                slot.seq = seq;
+            },
+        )
+        .absolute()
+        .into_any_element()
+    }
+
+    /// As [`Self::slot_marker`] for a cached child view inside enclosing cached view `parent`.
+    pub fn child_slot_marker(
+        &self,
+        parent: impl Into<SlotName>,
+        name: impl Into<SlotName>,
+    ) -> AnyElement {
+        let Some(writer) = self.0.clone() else {
+            return gpui::Empty.into_any_element();
+        };
+        let parent = parent.into();
+        let name = name.into();
+        canvas(
+            |_, _, _| (),
+            move |_, (), _, _| {
+                let mut writer = writer.borrow_mut();
+                let at = writer.frame.controls.len();
+                writer.marker_seq += 1;
+                let seq = writer.marker_seq;
+                let slot = writer.slots.entry(name.clone()).or_default();
+                slot.parent = Some(parent.clone());
+                slot.at = Some(at);
+                slot.seq = seq;
             },
         )
         .absolute()
@@ -5440,18 +5612,46 @@ impl ControlRecord {
     }
 
     /// Placed first and last in cached view `name`'s content: its paint begins and ends there.
-    pub fn slot_paint_edge(&self, name: &'static str, begin: bool) -> AnyElement {
+    pub fn slot_paint_edge(&self, name: impl Into<SlotName>, begin: bool) -> AnyElement {
         let record = self.clone();
         if record.0.is_none() {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         }
+        let name = name.into();
         canvas(
             |_, _, _| (),
             move |_, (), _, _| {
                 if begin {
-                    record.slot_begin(name);
+                    record.slot_begin(name.clone());
                 } else {
-                    record.slot_end(name);
+                    record.slot_end(name.clone());
+                }
+            },
+        )
+        .absolute()
+        .into_any_element()
+    }
+
+    /// As [`Self::slot_paint_edge`] for a cached child view inside enclosing cached view `parent`.
+    pub fn child_slot_paint_edge(
+        &self,
+        parent: impl Into<SlotName>,
+        name: impl Into<SlotName>,
+        begin: bool,
+    ) -> AnyElement {
+        let record = self.clone();
+        if record.0.is_none() {
+            return gpui::Empty.into_any_element();
+        }
+        let parent = parent.into();
+        let name = name.into();
+        canvas(
+            |_, _, _| (),
+            move |_, (), _, _| {
+                if begin {
+                    record.child_slot_begin(parent.clone(), name.clone());
+                } else {
+                    record.slot_end(name.clone());
                 }
             },
         )
@@ -5461,12 +5661,12 @@ impl ControlRecord {
 
     /// Under the cache check (`BOLTTY_CACHE_CHECK`): the frame being drawn would have reused cached view `name` but
     /// draws it anyway, and what it writes must be what the view kept, or a `stale-cache` line says what differs.
-    pub fn slot_expect_same(&self, name: &'static str) {
+    pub fn slot_expect_same(&self, name: impl Into<SlotName>) {
         let Some(writer) = &self.0 else { return };
         writer
             .borrow_mut()
             .slots
-            .entry(name)
+            .entry(name.into())
             .or_default()
             .expect_same = true;
     }
@@ -5574,7 +5774,7 @@ impl ControlRecord {
     /// moving element's `motion` line. Place it, absolute and full size, inside the element.
     pub fn motion_place(&self, name: &'static str, key: String) -> AnyElement {
         if self.0.is_none() {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         }
         let record = self.clone();
         div()
@@ -5610,7 +5810,7 @@ impl ControlRecord {
     /// element's `motion` line. Place it, absolute and full size, inside the element.
     pub fn motion_left(&self, name: &'static str, key: String, field: &'static str) -> AnyElement {
         if self.0.is_none() {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         }
         let record = self.clone();
         div()
@@ -5729,16 +5929,25 @@ impl Writer {
     fn settle_slots(&mut self) {
         let mut stale = Vec::new();
         let Writer { frame, slots, .. } = self;
+        let mut reused: Vec<(usize, u64, SlotName)> = Vec::new();
         for (name, slot) in slots.iter_mut() {
             if slot.drawn {
-                if slot.expect_same && slot.written != slot.kept {
-                    stale.push(json!({"record": "stale-cache", "view": name,
-                        "differs": differences(&slot.kept, &slot.written)}));
+                if slot.expect_same {
+                    let (kept, written) = (own_surfaces(&slot.kept), own_surfaces(&slot.written));
+                    if written != kept {
+                        stale.push(json!({"record": "stale-cache", "view": name.as_ref(),
+                            "differs": differences(&kept, &written)}));
+                    }
                 }
                 slot.kept = std::mem::take(&mut slot.written);
-            } else if slot.at.is_some() {
-                // Reused: the view's marker was drawn, so the view is in the frame.
-                frame.add(&slot.kept, slot.at);
+            } else if let Some(at) = slot.at {
+                reused.push((at, slot.seq, name.clone()));
+            }
+        }
+        reused.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        for (at, _, name) in reused {
+            if let Some(slot) = slots.get(&name) {
+                frame.add(&slot.kept, Some(at));
             }
         }
         for line in stale {
@@ -5747,6 +5956,22 @@ impl Writer {
             }
         }
     }
+}
+
+/// The record with its surfaces numbered from 0 per name. A surface's number counts the ones drawn before it in the whole
+/// window, so it changes when another view draws more or fewer, although this view's own drawing stays the same.
+fn own_surfaces(frame: &Frame) -> Frame {
+    let mut own = frame.clone();
+    let mut next: BTreeMap<&'static str, u32> = BTreeMap::new();
+    own.surfaces = std::mem::take(&mut own.surfaces)
+        .into_iter()
+        .map(|((name, _), drawn)| {
+            let number = next.entry(name).or_default();
+            *number += 1;
+            ((name, *number - 1), drawn)
+        })
+        .collect();
+    own
 }
 
 /// The parts of two records of one cached view that differ, for a `stale-cache` line: each control whose line differs
@@ -5796,12 +6021,35 @@ fn differences(kept: &Frame, written: &Frame) -> Vec<String> {
             parts.push(format!("motion {name} {key}"));
         }
     }
-    if kept.surfaces != written.surfaces
-        || kept.popovers != written.popovers
-        || kept.bodies != written.bodies
-        || kept.screen_fields != written.screen_fields
-    {
-        parts.push("screens".into());
+    for (part, same, was, now) in [
+        (
+            "surfaces",
+            kept.surfaces == written.surfaces,
+            format!("{:?}", kept.surfaces),
+            format!("{:?}", written.surfaces),
+        ),
+        (
+            "popovers",
+            kept.popovers == written.popovers,
+            format!("{:?}", kept.popovers),
+            format!("{:?}", written.popovers),
+        ),
+        (
+            "bodies",
+            kept.bodies == written.bodies,
+            format!("{:?}", kept.bodies),
+            format!("{:?}", written.bodies),
+        ),
+        (
+            "screen fields",
+            kept.screen_fields == written.screen_fields,
+            format!("{:?}", kept.screen_fields),
+            format!("{:?}", written.screen_fields),
+        ),
+    ] {
+        if !same {
+            parts.push(format!("{part}: {was} -> {now}"));
+        }
     }
     parts
 }

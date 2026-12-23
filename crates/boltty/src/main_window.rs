@@ -379,6 +379,12 @@ pub struct MainWindow {
     workspace: Workspace,
     panes: HashMap<String, (Entity<TerminalPane>, Subscription)>,
     status: Status,
+    /// Bumped whenever `status` fields shown in side tabs change.
+    status_rev: u64,
+    /// Bumped whenever `colors` change.
+    colors_rev: u64,
+    /// Bumped whenever side-tab-visible settings (`agent_programs`, etc.) change.
+    settings_rev: u64,
     /// The last action's failure, shown in the status line until the next action succeeds.
     notice: Option<String>,
     /// The session server takes the appearance with `run` (see [`WindowSetup::run_extras`]).
@@ -625,6 +631,7 @@ impl MainWindow {
                             || this.trees_change_counts(&status.trees)
                             || this.kit.record().faults().redraw_unseen_change();
                         this.status = status;
+                        this.status_rev = this.status_rev.wrapping_add(1);
                         this.follow_profile();
                         if seen {
                             cx.notify();
@@ -678,25 +685,45 @@ impl MainWindow {
         catch_up_lane.prepare(&setup.client);
         let server_watch = Self::watch_server(window, cx);
         let changes_poll = cx.spawn_in(window, async move |this, cx| {
+            let mut caches: HashMap<PathBuf, boltty_git::changes::Cache> = HashMap::new();
             loop {
-                cx.background_executor().timer(pane_changes::TICK).await;
                 let Ok(due) = this.update_in(cx, |this, window, cx| this.changes_due(window, cx))
                 else {
                     break;
                 };
-                let Some(top) = due else { continue };
+                let Some(top) = due else {
+                    cx.background_executor().timer(pane_changes::TICK).await;
+                    continue;
+                };
                 let reading = top.clone();
-                let result = cx
+                let mut cache = caches.remove(&top).unwrap_or_default();
+                let (result, cache, took) = cx
                     .background_executor()
                     .spawn(async move {
-                        boltty_git::changes::read(&reading).map_err(|error| error.to_string())
+                        let started = Instant::now();
+                        let result = boltty_git::changes::read_with_cache(&reading, &mut cache)
+                            .map(|found| found.map(std::sync::Arc::new))
+                            .map_err(|error| error.to_string());
+                        let took = started.elapsed();
+                        pane_changes::log_read_end(&reading, took);
+                        let keep = match &result {
+                            Ok(None) => None,
+                            _ => Some(cache),
+                        };
+                        (result, keep, took)
                     })
                     .await;
-                if this
-                    .update(cx, |this, cx| this.changes_arrived(top, result, cx))
-                    .is_err()
-                {
+                if let Some(cache) = cache {
+                    caches.insert(top.clone(), cache);
+                }
+                let Ok(old) = this.update(cx, |this, cx| this.changes_arrived(top, result, took, cx))
+                else {
                     break;
+                };
+                if let Some(old) = old {
+                    cx.background_executor()
+                        .spawn(async move { drop(old) })
+                        .detach();
                 }
             }
         });
@@ -773,6 +800,9 @@ impl MainWindow {
             },
             panes: HashMap::new(),
             status: Status::default(),
+            status_rev: 0,
+            colors_rev: 0,
+            settings_rev: 0,
             notice: setup.start_notice.clone(),
             run_extras: setup.run_extras,
             appearance: setup.appearance,
@@ -954,7 +984,9 @@ impl MainWindow {
             .iter()
             .flat_map(|group| group.layout.leaves())
             .collect();
+        let before_panes = self.panes.len();
         self.panes.retain(|id, _| leaves.contains(id));
+        let mut panes_changed = self.panes.len() != before_panes;
         self.classic.keep_only(&leaves);
         // Programs in every pane, shown or not, may use the clipboard.
         self.clipboard.set_panes(leaves.clone());
@@ -962,7 +994,11 @@ impl MainWindow {
             if !self.panes.contains_key(&id) {
                 let pane = self.start_pane(id.clone(), window, cx)?;
                 self.panes.insert(id, pane);
+                panes_changed = true;
             }
+        }
+        if panes_changed {
+            self.side.bump_pane_rev();
         }
         self.workspace = workspace;
         self.remember_startup_names();
@@ -1023,6 +1059,9 @@ impl MainWindow {
     /// control record, each frame: the opacity (a test display has no compositor), the long-command notice's
     /// threshold, the cursor's blink, and the two fonts.
     fn record_settings(&self) {
+        if !self.kit.record().enabled() {
+            return;
+        }
         let blink_ms = u64::try_from(self.blink.half.as_millis() * 2).unwrap_or(u64::MAX);
         let fields = json!({
             "opacity": (f64::from(self.live.opacity) * 100.0).round() / 100.0,
@@ -1064,6 +1103,7 @@ impl MainWindow {
             kit: self.kit.clone(),
             post_ai: self.post_ai,
             compose: self.compose.clone(),
+            side_rev: std::sync::Arc::clone(&self.side.pane_rev),
         };
         let pane = cx.new(|cx| TerminalPane::new(setup, window, cx));
         // A click, a key or the window giving the pane the keyboard makes it its tab's focused pane on the server too.
@@ -1265,6 +1305,7 @@ impl MainWindow {
                 && let Some(folder) = folder_of(&self.client, &id)
             {
                 self.status.folders.insert(id, folder);
+                self.status_rev = self.status_rev.wrapping_add(1);
             }
         }
         true
@@ -1843,12 +1884,14 @@ impl MainWindow {
             self.kit.record().landmark_absent("host-chip", 0);
         }
         if self.vertical() {
-            for index in 0..self.workspace.groups.len() {
-                let record = self.kit.record();
-                record.landmark_absent("tab-dot", index as u32);
-                let mut fields = serde_json::Map::new();
-                fields.insert("state".into(), json!(""));
-                record.set_landmark_fields("tab-dot", index as u32, fields);
+            let record = self.kit.record();
+            if record.enabled() {
+                for index in 0..self.workspace.groups.len() {
+                    record.landmark_absent("tab-dot", index as u32);
+                    let mut fields = serde_json::Map::new();
+                    fields.insert("state".into(), json!(""));
+                    record.set_landmark_fields("tab-dot", index as u32, fields);
+                }
             }
             return bar
                 .child(div().flex_1())

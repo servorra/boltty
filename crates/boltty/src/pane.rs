@@ -5,7 +5,10 @@ use std::{
     cell::{Cell as Shared, RefCell},
     ops::Range,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -198,6 +201,13 @@ pub struct TerminalPane {
     /// The compose box over this pane, and its draft (memory only).
     compose: compose::ComposeState,
     compose_shared: SharedCompose,
+    /// Cached from `blocks` whenever a snapshot arrives, so side tabs read them without scanning JSON.
+    last_finished_id: Option<String>,
+    last_finished: Option<(String, i64)>,
+    /// Shared counter bumped when anything this pane contributes to side tabs changes.
+    side_rev: Arc<AtomicU64>,
+    /// Whether unseen output while hidden has already bumped `side_rev` since this pane was last shown.
+    unread_noted: Shared<bool>,
 }
 
 pub struct PaneSetup {
@@ -223,6 +233,8 @@ pub struct PaneSetup {
     pub post_ai: bool,
     /// The window's compose settings and spelling.
     pub compose: SharedCompose,
+    /// Shared counter bumped when anything this pane contributes to side tabs changes.
+    pub side_rev: Arc<AtomicU64>,
 }
 
 /// The window's one frame trace, shared by its panes.
@@ -351,6 +363,10 @@ impl TerminalPane {
             _agent_updates: agent_updates,
             compose: compose::ComposeState::default(),
             compose_shared: setup.compose,
+            last_finished_id: None,
+            last_finished: None,
+            side_rev: setup.side_rev,
+            unread_noted: Shared::new(false),
         }
     }
 
@@ -367,12 +383,27 @@ impl TerminalPane {
                     match update {
                         Update::Snapshot(snapshot, blocks) => {
                             // The first screen is what the pane already held; every later one is new output.
+                            let mut side_changed = false;
                             if pane.snapshot.is_some() {
                                 pane.outputs += 1;
+                                if !pane._link.is_shown() && !pane.unread_noted.get() {
+                                    pane.unread_noted.set(true);
+                                    side_changed = true;
+                                }
                             }
-                            let finished_before = pane.last_finished_id();
+                            let finished_before = pane.last_finished_id.clone();
+                            let finished_pair_before = pane.last_finished.clone();
                             pane.snapshot = Some(snapshot);
                             pane.blocks = blocks;
+                            pane.refresh_last_finished();
+                            if pane.last_finished_id != finished_before
+                                || pane.last_finished != finished_pair_before
+                            {
+                                side_changed = true;
+                            }
+                            if side_changed {
+                                pane.side_rev.fetch_add(1, Ordering::Release);
+                            }
                             pane.learn_commands();
                             if pane.copy_active() {
                                 pane.copy_refresh();
@@ -382,7 +413,7 @@ impl TerminalPane {
                             // tick. A command that finished changes the side tab's state, so that screen still asks.
                             // The planted fault `hidden-output-redraws` asks for a frame on every screen.
                             if !pane._link.is_shown()
-                                && pane.last_finished_id() == finished_before
+                                && pane.last_finished_id == finished_before
                                 && !pane.kit.record().faults().is("hidden-output-redraws")
                             {
                                 return;
@@ -662,36 +693,48 @@ impl TerminalPane {
 
     /// Says whether the pane is on the tab shown now, so a hidden pane fetches its screen only now and then.
     pub fn set_shown(&self, shown: bool) {
+        if shown {
+            self.unread_noted.set(false);
+        }
         self._link.set_shown(shown);
+    }
+
+    fn refresh_last_finished(&mut self) {
+        let found = self.blocks["blocks"]
+            .as_array()
+            .and_then(|blocks| {
+                blocks
+                    .iter()
+                    .rev()
+                    .find(|block| block["complete"] == true)
+            });
+        self.last_finished_id =
+            found.and_then(|block| block["block_id"].as_str().map(str::to_owned));
+        self.last_finished = found.map(|block| {
+            (
+                block["command"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                block["exit_code"].as_i64().unwrap_or(0),
+            )
+        });
     }
 
     /// The server's id of the newest finished block on the screen, if any has finished.
     pub fn last_finished_id(&self) -> Option<String> {
-        self.blocks["blocks"]
-            .as_array()?
-            .iter()
-            .rev()
-            .find(|block| block["complete"] == true)
-            .and_then(|block| block["block_id"].as_str().map(str::to_owned))
+        self.last_finished_id.clone()
+    }
+
+    /// Borrowed form of [`Self::last_finished_id`], avoiding allocation on hot paths.
+    pub fn last_finished_id_ref(&self) -> Option<&str> {
+        self.last_finished_id.as_deref()
     }
 
     /// The newest finished block's command and exit code, if any block on the screen has finished.
     pub fn last_finished(&self) -> Option<(String, i64)> {
-        self.blocks["blocks"]
-            .as_array()?
-            .iter()
-            .rev()
-            .find(|block| block["complete"] == true)
-            .map(|block| {
-                (
-                    block["command"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_owned(),
-                    block["exit_code"].as_i64().unwrap_or(0),
-                )
-            })
+        self.last_finished.clone()
     }
 
     /// Called while laying out: tells the server the grid's size when it changed.
@@ -910,6 +953,7 @@ impl TerminalPane {
         let (seen, answered) = self.attention.get();
         if answered != Some(seen) {
             self.attention.set((seen, Some(seen)));
+            self.side_rev.fetch_add(1, Ordering::Release);
             cx.emit(PaneEvent::Answered);
         }
         let keystroke = &event.keystroke;

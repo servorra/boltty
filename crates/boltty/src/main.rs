@@ -939,14 +939,6 @@ fn in_pane_refusal(above: &boltty_core::platform::ServerAbove) -> String {
 }
 
 fn start_window(args: Arguments, cx: &mut App) -> Result<(), String> {
-    // The session faults the window's own process reads: with `stale-socket-refused` a stale socket starts no server,
-    // and with `workspace-name-null` the workspace the window sends names unnamed tabs as null.
-    #[cfg(feature = "control-faults")]
-    if let Ok(name @ ("stale-socket-refused" | "workspace-name-null")) =
-        std::env::var("BOLTTY_CONTROL_FAULT").as_deref()
-    {
-        boltty_core::faults::plant(name);
-    }
     // A window inside a pane of a session server would be no server's owner, so it does not open: it says why and
     // how to open Boltty instead. The planted fault `window-opens-in-pane` opens it anyway.
     if args.connect.is_none()
@@ -1023,6 +1015,14 @@ fn main() -> ExitCode {
             }
         };
     }
+    // The session faults the window's own process reads, including `open-files-default` before raising the limit.
+    #[cfg(feature = "control-faults")]
+    if let Ok(name @ ("stale-socket-refused" | "workspace-name-null" | "open-files-default")) =
+        std::env::var("BOLTTY_CONTROL_FAULT").as_deref()
+    {
+        boltty_core::faults::plant(name);
+    }
+    boltty_core::platform::raise_open_files();
     // The editor's file reading takes its planted fault from boltty-edit's own variable.
     #[cfg(feature = "control-faults")]
     if std::env::var("BOLTTY_CONTROL_FAULT").as_deref() == Ok("binary-opened") {

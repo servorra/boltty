@@ -2,13 +2,15 @@
 //! count and the Changes tool all come from one reader, `boltty_git::changes::read`, so they cannot disagree.
 //!
 //! Only the trees something on screen shows are read: the tabs whose rows are drawn, and the active tab. A tree is
-//! read on a thread of its own at most once every two seconds, one at a time, so a huge tree never holds a frame back;
-//! while a read is under way the last count stays. The window's thread only starts a read and takes its outcome.
+//! read on a thread of its own at most once every two seconds, backing off up to sixty seconds after a slow read, one
+//! at a time, so a huge tree never holds a frame back; while a read is under way the last count stays. Totals are
+//! worked out on the reader thread, and replaced lists are dropped there too.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -22,11 +24,15 @@ use super::MainWindow;
 pub(super) const TICK: Duration = Duration::from_millis(250);
 /// The least time between two reads of one tree.
 const EVERY: Duration = Duration::from_secs(2);
+/// The most a slow tree waits between reads.
+const MAX_WAIT: Duration = Duration::from_secs(60);
+/// Multiplier on a read's own duration before reading the same tree again.
+const SLOW_FACTOR: u32 = 10;
 
 /// What the last read of a tree found.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Outcome {
-    Changes(Changes),
+    Changes(Arc<Changes>),
     /// The repository could not be read; the words say why.
     Unreadable(String),
 }
@@ -35,8 +41,20 @@ pub(super) enum Outcome {
 struct Tree {
     /// The last read's outcome; it stays while the next read is under way.
     outcome: Option<Outcome>,
-    /// When the last read ended (or, while one is under way, began).
-    last: Option<Instant>,
+    /// Earliest instant this tree may be read again; None before its first read.
+    next_due: Option<Instant>,
+}
+
+/// Wait before reading the same tree again after a read that took `took`: at least `EVERY`, ten times the read's own
+/// duration, and at most `MAX_WAIT` (the planted `slow-tree-no-wait` keeps `EVERY` whatever the read took).
+fn next_wait(took: Duration, faults: crate::control_record::Faults) -> Duration {
+    if faults.read_every_change() {
+        return Duration::from_millis(100);
+    }
+    if faults.is("slow-tree-no-wait") {
+        return EVERY;
+    }
+    took.saturating_mul(SLOW_FACTOR).clamp(EVERY, MAX_WAIT)
 }
 
 /// What the window keeps of the trees it reads.
@@ -54,11 +72,17 @@ pub(super) struct Counts {
     pub(super) row_focus: std::cell::RefCell<Vec<gpui::FocusHandle>>,
     /// The tree the Changes tool first listed (kept only under the planted `list-not-following-focus`).
     pub(super) listed: std::cell::RefCell<Option<Option<PathBuf>>>,
+    /// Bumped whenever any tree's visible count outcome changes.
+    rev: u64,
 }
 
 impl Counts {
     pub(super) fn outcome(&self, top: &PathBuf) -> Option<&Outcome> {
         self.trees.get(top)?.outcome.as_ref()
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.rev
     }
 }
 
@@ -70,6 +94,18 @@ fn log_read(top: &std::path::Path) {
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis());
     if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
         let _ = writeln!(log, "{} {ms}", top.display());
+    }
+}
+
+/// One line per ended read in BOLTTY_CHANGES_LOG: "<top folder> end <end_unix_ms> dur=<dur_ms>".
+pub(super) fn log_read_end(top: &std::path::Path, took: Duration) {
+    let Some(file) = std::env::var_os("BOLTTY_CHANGES_LOG") else {
+        return;
+    };
+    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis());
+    let dur = took.as_millis();
+    if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = writeln!(log, "{} end {ms} dur={dur}", top.display());
     }
 }
 
@@ -87,8 +123,28 @@ impl MainWindow {
     /// What the last read of `top` found: its changes when it holds some.
     pub(super) fn tree_changes(&self, top: &PathBuf) -> Option<&Changes> {
         match self.changes.outcome(top)? {
-            Outcome::Changes(changes) if !changes.files.is_empty() => Some(changes),
+            Outcome::Changes(changes) if !changes.files.is_empty() => Some(changes.as_ref()),
             _ => None,
+        }
+    }
+
+    /// A shared handle to `top`'s changes when it holds some, without copying the file list.
+    pub(super) fn tree_changes_shared(&self, top: &PathBuf) -> Option<Arc<Changes>> {
+        match self.changes.outcome(top)? {
+            Outcome::Changes(changes) if !changes.files.is_empty() => Some(Arc::clone(changes)),
+            _ => None,
+        }
+    }
+
+    /// The file and line totals of `changes`: precomputed on the reader thread, unless the planted
+    /// `totals-every-frame` walks the file list again on every call.
+    pub(super) fn totals_of(&self, changes: &Changes) -> (usize, usize, usize) {
+        if self.kit.record().faults().is("totals-every-frame") {
+            let added = changes.files.iter().map(|file| file.added).sum();
+            let removed = changes.files.iter().map(|file| file.removed).sum();
+            (changes.files.len(), added, removed)
+        } else {
+            changes.totals()
         }
     }
 
@@ -115,7 +171,7 @@ impl MainWindow {
         let Some(changes) = self.tree_of_pane(pane).and_then(|top| self.tree_changes(top)) else {
             return String::new();
         };
-        let (_, added, removed) = changes.totals();
+        let (_, added, removed) = self.totals_of(changes);
         change_counts::lines(added, removed)
     }
 
@@ -159,7 +215,7 @@ impl MainWindow {
         let Some(changes) = self.tree_of_pane(pane).and_then(|top| self.tree_changes(top)) else {
             return String::new();
         };
-        let (files, added, removed) = changes.totals();
+        let (files, added, removed) = self.totals_of(changes);
         change_counts::chip(files, added, removed)
     }
 
@@ -191,7 +247,6 @@ impl MainWindow {
             return None;
         }
         let faults = self.kit.record().faults();
-        let every = if faults.read_every_change() { Duration::from_millis(100) } else { EVERY };
         let no_watch = faults.no_watch();
         let now = Instant::now();
         let wanted = if self.counts_on() {
@@ -201,27 +256,28 @@ impl MainWindow {
         };
         let top = wanted
             .into_iter()
-            .filter(|top| {
-                let last = self.changes.trees.get(top).and_then(|tree| tree.last);
-                match last {
-                    None => true,
-                    Some(_) if no_watch => false,
-                    Some(last) => now.duration_since(last) >= every,
-                }
+            .filter(|top| match self.changes.trees.get(top).and_then(|tree| tree.next_due) {
+                None => true,
+                Some(_) if no_watch => false,
+                Some(due) => now >= due,
             })
-            .min_by_key(|top| self.changes.trees.get(top).and_then(|tree| tree.last))?;
+            .min_by_key(|top| self.changes.trees.get(top).and_then(|tree| tree.next_due))?;
         let tree = self.changes.trees.entry(top.clone()).or_default();
-        tree.last = Some(now);
         // The planted `blank-while-reading` drops the count while a read is under way.
-        if faults.blank_while_reading() {
-            tree.outcome = None;
+        if faults.blank_while_reading() && tree.outcome.take().is_some() {
+            self.changes.rev = self.changes.rev.wrapping_add(1);
         }
         self.changes.reading = true;
         log_read(&top);
         // The planted `read-on-draw-thread` reads here, on the window's own thread.
         if faults.read_on_draw_thread() {
-            let result = boltty_git::changes::read(&top).map_err(|error| error.to_string());
-            self.changes_arrived(top, result, cx);
+            let started = Instant::now();
+            let result = boltty_git::changes::read(&top)
+                .map(|found| found.map(Arc::new))
+                .map_err(|error| error.to_string());
+            let took = started.elapsed();
+            log_read_end(&top, took);
+            let _ = self.changes_arrived(top, result, took, cx);
             return None;
         }
         Some(top)
@@ -247,31 +303,42 @@ impl MainWindow {
         };
     }
 
-    /// A read ended: its outcome replaces the tree's last one, and a frame is drawn when that changes what shows.
+    /// A read ended after `took`: its outcome replaces the tree's last one, and a frame is drawn when that changes what
+    /// shows. Returns any replaced outcome so the reader loop drops its file list off the window's thread.
     pub(super) fn changes_arrived(
         &mut self,
         top: PathBuf,
-        result: Result<Option<Changes>, String>,
+        result: Result<Option<Arc<Changes>>, String>,
+        took: Duration,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<Outcome> {
         self.changes.reading = false;
-        let keep_old = self.kit.record().faults().broken_keeps_old_count();
+        let faults = self.kit.record().faults();
+        let keep_old = faults.broken_keeps_old_count();
+        let recompute = faults.is("totals-every-frame");
         // With the Changes tool open everything about the outcome can show; elsewhere only its totals do. The planted
         // `redraw-unseen-change` draws for any new outcome.
-        let whole = self.changes_tool_open() || self.kit.record().faults().redraw_unseen_change();
+        let whole = self.changes_tool_open() || faults.redraw_unseen_change();
+        let wait = next_wait(took, faults);
         let tree = self.changes.trees.entry(top).or_default();
-        tree.last = Some(Instant::now());
+        tree.next_due = Some(Instant::now() + wait);
         let outcome = match result {
             Ok(Some(changes)) => Some(Outcome::Changes(changes)),
             Ok(None) => None,
             Err(_) if keep_old && tree.outcome.is_some() => tree.outcome.clone(),
             Err(why) => Some(Outcome::Unreadable(format!("The repository could not be read: {why}"))),
         };
-        if seen(outcome.as_ref(), whole) != seen(tree.outcome.as_ref(), whole) {
-            tree.outcome = outcome;
+        let changed = seen(outcome.as_ref(), whole, recompute) != seen(tree.outcome.as_ref(), whole, recompute);
+        let old = std::mem::replace(&mut tree.outcome, outcome);
+        if changed {
+            self.changes.rev = self.changes.rev.wrapping_add(1);
             cx.notify();
+        }
+        if recompute {
+            drop(old);
+            None
         } else {
-            tree.outcome = outcome;
+            old
         }
     }
 
@@ -302,12 +369,18 @@ enum Seen<'a> {
     Totals(Option<(usize, usize, usize)>),
 }
 
-fn seen(outcome: Option<&Outcome>, whole: bool) -> Seen<'_> {
+fn seen(outcome: Option<&Outcome>, whole: bool, recompute: bool) -> Seen<'_> {
     if whole {
         return Seen::Whole(outcome);
     }
     Seen::Totals(match outcome {
-        Some(Outcome::Changes(changes)) if !changes.files.is_empty() => Some(changes.totals()),
+        Some(Outcome::Changes(changes)) if !changes.files.is_empty() => Some(if recompute {
+            let added = changes.files.iter().map(|file| file.added).sum();
+            let removed = changes.files.iter().map(|file| file.removed).sum();
+            (changes.files.len(), added, removed)
+        } else {
+            changes.totals()
+        }),
         _ => None,
     })
 }

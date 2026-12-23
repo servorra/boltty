@@ -12,7 +12,7 @@ use std::{
     process::Child,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError, SyncSender},
     },
     thread,
@@ -167,6 +167,8 @@ struct Inner {
     window: Mutex<Option<String>>,
     /// This client's own view, as the last workspace reply gave it.
     view: Mutex<Option<SessionView>>,
+    /// Bumped whenever `view` changes, for cheap cache checks.
+    view_rev: AtomicU64,
     sender: Option<SyncSender<Call>>,
     control: Arc<Control>,
     worker: Option<thread::JoinHandle<()>>,
@@ -309,11 +311,19 @@ impl Client {
     pub fn session_view(&self) -> Option<SessionView> {
         self.0.view.lock().unwrap().clone()
     }
+    /// Monotonic counter bumped whenever [`Self::session_view`] changes.
+    pub fn session_view_rev(&self) -> u64 {
+        self.0.view_rev.load(Ordering::Acquire)
+    }
     /// Takes a workspace reply apart and keeps this client's view from it.
     pub fn workspace_from(&self, value: Value) -> Result<Workspace, CoreError> {
         let (workspace, view) = split_workspace(value)?;
         if view.is_some() {
-            *self.0.view.lock().unwrap() = view;
+            let mut slot = self.0.view.lock().unwrap();
+            if *slot != view {
+                *slot = view;
+                self.0.view_rev.fetch_add(1, Ordering::Release);
+            }
         }
         Ok(workspace)
     }
@@ -459,6 +469,7 @@ impl Client {
             client_id: Mutex::new(None),
             window: Mutex::new(None),
             view: Mutex::new(None),
+            view_rev: AtomicU64::new(0),
             sender: Some(tx),
             control,
             worker: Some(worker),

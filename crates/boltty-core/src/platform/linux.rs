@@ -20,7 +20,7 @@ use std::{
     process::{Child, Command as HelperCommand, Stdio},
     sync::{
         Arc, Mutex, OnceLock, RwLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
@@ -73,6 +73,7 @@ impl Clipboard {
         input.rewind()?;
 
         self.stop()?;
+        restore_open_files(&mut command);
         self.child = Some(
             command
                 .stdin(Stdio::from(input))
@@ -126,6 +127,7 @@ pub fn selection_read(primary: bool) -> io::Result<Vec<u8>> {
         command.args(["-selection", if primary { "primary" } else { "clipboard" }, "-out"]);
         command
     };
+    restore_open_files(&mut command);
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped())
         .stderr(Stdio::null()).spawn().map_err(|_| io::Error::other("clipboard read helper unavailable"))?;
     let result = (|| {
@@ -224,7 +226,8 @@ fn desktop_notice_with(summary: String, body: String, option: Option<String>) {
         .name("boltty-notification".into())
         .spawn(move || {
             let _slot = slot;
-            let Ok(mut child) = HelperCommand::new("notify-send")
+            let mut command = HelperCommand::new("notify-send");
+            command
                 .arg("--app-name=Boltty")
                 .args(option)
                 .arg("--")
@@ -232,9 +235,9 @@ fn desktop_notice_with(summary: String, body: String, option: Option<String>) {
                 .arg(body)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            else {
+                .stderr(Stdio::null());
+            restore_open_files(&mut command);
+            let Ok(mut child) = command.spawn() else {
                 return;
             };
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -1251,6 +1254,7 @@ pub(crate) fn spawn(
         .chain(image_protocol_env())
         .chain(extra_env.iter().cloned())
         .collect(),
+        open_files_limit: original_open_files(),
     };
     // Reserve registry space before creating any child. Never discard roots:
     // descendants can outlive both their shell and its terminal tab.
@@ -2659,11 +2663,13 @@ pub fn valid_unit_name(name: &str) -> bool {
 
 /// Runs `systemctl --user ARGS` and gives its output.
 pub fn systemctl_user(args: &[&str]) -> io::Result<std::process::Output> {
-    std::process::Command::new("systemctl")
+    let mut command = std::process::Command::new("systemctl");
+    command
         .arg("--user")
         .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
+        .stdin(std::process::Stdio::null());
+    restore_open_files(&mut command);
+    command.output()
 }
 
 /// Sends SIGTERM to process `pid`: how an older session server without `server_stop` is asked to stop, the same
@@ -2997,6 +3003,7 @@ pub fn spawn_server_configured(
     if post_ai { command.arg("--post-ai"); }
     unsafe {
         command.pre_exec(|| {
+            restore_open_files_in_child();
             if libc::setsid() < 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -3028,12 +3035,14 @@ pub fn startup_reasons() -> io::Result<(File, Stdio)> {
     Ok((file, server.into()))
 }
 pub fn spawn_pipe(program: &OsStr, args: &[OsString]) -> io::Result<Child> {
-    HelperCommand::new(program)
+    let mut command = HelperCommand::new(program);
+    command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
+        .stderr(Stdio::inherit());
+    restore_open_files(&mut command);
+    command.spawn()
 }
 pub fn spawn_ssh(host: &str) -> io::Result<Child> {
     if host.is_empty()
@@ -3198,6 +3207,81 @@ pub fn still_under(pid: u32, start: u64, root: u32) -> bool {
     false
 }
 
+/// Soft open-files limit Boltty raises itself to, capped by the process's hard limit.
+const OPEN_FILES_LIMIT: libc::rlim_t = 65_536;
+static ORIGINAL_OPEN_FILES_SET: AtomicBool = AtomicBool::new(false);
+static ORIGINAL_OPEN_FILES_CUR: AtomicU64 = AtomicU64::new(0);
+static ORIGINAL_OPEN_FILES_MAX: AtomicU64 = AtomicU64::new(0);
+
+fn open_files_target(cur: u64, max: u64) -> Option<u64> {
+    let target = max.min(OPEN_FILES_LIMIT);
+    (target > cur).then_some(target)
+}
+
+/// Raises this process's soft `RLIMIT_NOFILE` up to its hard limit (at most 65536), recording the original limit so
+/// every child process spawned later can restore it. Does nothing when the planted `open-files-default` fault is set.
+pub fn raise_open_files() {
+    if crate::faults::open_files_default() {
+        return;
+    }
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `limit` is valid writable storage for `getrlimit`.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    let Some(target) = open_files_target(limit.rlim_cur, limit.rlim_max) else {
+        return;
+    };
+    let raised = libc::rlimit {
+        rlim_cur: target,
+        rlim_max: limit.rlim_max,
+    };
+    // SAFETY: `raised` has `rlim_cur <= rlim_max` and does not raise the hard limit.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0
+        && !ORIGINAL_OPEN_FILES_SET.load(Ordering::Acquire)
+    {
+        ORIGINAL_OPEN_FILES_CUR.store(limit.rlim_cur, Ordering::Relaxed);
+        ORIGINAL_OPEN_FILES_MAX.store(limit.rlim_max, Ordering::Relaxed);
+        ORIGINAL_OPEN_FILES_SET.store(true, Ordering::Release);
+    }
+}
+
+/// The `(soft, hard)` `RLIMIT_NOFILE` this process was started with, when [`raise_open_files`] raised it.
+pub fn original_open_files() -> Option<(u64, u64)> {
+    ORIGINAL_OPEN_FILES_SET.load(Ordering::Acquire).then(|| {
+        (
+            ORIGINAL_OPEN_FILES_CUR.load(Ordering::Relaxed),
+            ORIGINAL_OPEN_FILES_MAX.load(Ordering::Relaxed),
+        )
+    })
+}
+
+/// Restores the original `RLIMIT_NOFILE` inside a forked child before `exec`. Only reads atomics and calls
+/// `setrlimit`, so it is safe to call from `CommandExt::pre_exec`.
+pub fn restore_open_files_in_child() {
+    if ORIGINAL_OPEN_FILES_SET.load(Ordering::Acquire) {
+        let limit = libc::rlimit {
+            rlim_cur: ORIGINAL_OPEN_FILES_CUR.load(Ordering::Relaxed),
+            rlim_max: ORIGINAL_OPEN_FILES_MAX.load(Ordering::Relaxed),
+        };
+        // SAFETY: restoring a previously read limit with `rlim_cur <= rlim_max`.
+        let _ = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
+    }
+}
+
+/// Arranges for `command` to inherit the open-files limit this process was started with instead of the raised one.
+pub fn restore_open_files(command: &mut HelperCommand) {
+    if ORIGINAL_OPEN_FILES_SET.load(Ordering::Acquire) {
+        // SAFETY: `restore_open_files_in_child` only reads atomics and calls `setrlimit`.
+        unsafe {
+            command.pre_exec(|| {
+                restore_open_files_in_child();
+                Ok(())
+            });
+        }
+    }
+}
+
 /// The kernel's name for process `pid` (`/proc/<pid>/comm`), for naming a program in a question; None once it ended.
 pub fn process_name(pid: u32) -> Option<String> {
     fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|name| name.trim_end().to_owned())
@@ -3273,5 +3357,14 @@ mod runtime_directory_tests {
         assert_eq!(shell_quoted("/tmp/my dir"), "'/tmp/my dir'");
         assert_eq!(shell_quoted("/tmp/it's"), crate::shell_quote::quote(rules, "/tmp/it's"));
         assert_eq!(shell_quoted("/run/user/1000"), "/run/user/1000");
+    }
+
+    #[test]
+    fn open_files_target_respects_hard_limit_and_cap() {
+        assert_eq!(open_files_target(1024, 1_048_576), Some(65_536));
+        assert_eq!(open_files_target(1024, 4096), Some(4096));
+        assert_eq!(open_files_target(65_536, 1_048_576), None);
+        assert_eq!(open_files_target(1024, 1024), None);
+        assert_eq!(open_files_target(100_000, 1_048_576), None);
     }
 }

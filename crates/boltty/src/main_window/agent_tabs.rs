@@ -52,6 +52,8 @@ pub(super) struct AgentTabs {
     most_changes: Cell<u32>,
     /// The planted fault `tools-agent-state-stale`: the state the Agents tool showed when it first showed a pane.
     frozen: RefCell<Option<(String, String)>>,
+    /// Bumped whenever `sessions` or `seen` changes, for cheap side-tab cache checks.
+    pub(super) rev: u64,
     _poll: Task<()>,
 }
 
@@ -75,7 +77,12 @@ impl AgentTabs {
                     // A tick's summary is used once, and its post_ai is the one that tick's request left with.
                     let ticked = this.ticked_agent_look.take().filter(|_| quiet);
                     let asked_with = ticked.as_ref().map_or(this.post_ai, |(asked, _)| *asked);
-                    (this.client.clone(), asked_with, ticked.map(|(_, look)| look), quiet)
+                    (
+                        this.client.clone(),
+                        asked_with,
+                        ticked.map(|(_, look)| look),
+                        quiet,
+                    )
                 }) else {
                     break;
                 };
@@ -121,6 +128,7 @@ impl AgentTabs {
                     };
                     if sessions != this.agent_tabs.sessions {
                         this.agent_tabs.sessions = sessions;
+                        this.agent_tabs.rev = this.agent_tabs.rev.wrapping_add(1);
                         cx.notify();
                     }
                 });
@@ -135,6 +143,7 @@ impl AgentTabs {
             seen: BTreeMap::new(),
             most_changes: Cell::new(0),
             frozen: RefCell::new(None),
+            rev: 0,
             _poll: poll,
         }
     }
@@ -260,10 +269,14 @@ impl MainWindow {
     pub(super) fn agent_tabs_frame(&mut self) {
         if !self.kit.record().faults().done_stays_unread()
             && let Some(group) = self.workspace.groups.get(self.workspace.active)
+            && !self.agent_tabs.sessions.is_empty()
         {
             for id in group.layout.leaves() {
-                if let Some(session) = self.agent_tabs.sessions.get(&id) {
+                if let Some(session) = self.agent_tabs.sessions.get(&id)
+                    && self.agent_tabs.seen.get(&id).copied() != Some(session.turn_ends)
+                {
                     self.agent_tabs.seen.insert(id, session.turn_ends);
+                    self.agent_tabs.rev = self.agent_tabs.rev.wrapping_add(1);
                 }
             }
         }
@@ -292,6 +305,9 @@ impl MainWindow {
 
     /// How many agents in the window's panes need you and how many work.
     fn pane_agent_counts(&self) -> (usize, usize) {
+        if self.agent_tabs.sessions.is_empty() {
+            return (0, 0);
+        }
         let miscounted = self.kit.record().faults().status_agents_miscounted();
         let (mut needs, mut working) = (0, 0);
         for group in &self.workspace.groups {

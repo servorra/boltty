@@ -91,14 +91,7 @@ impl MainWindow {
             return None;
         }
         let active = self.tab_project(self.workspace.active);
-        let label = self
-            .project_sections(cx)
-            .into_iter()
-            .find(|section| section.key == active)
-            .map_or_else(
-                || super::side_tabs::OTHER_GROUP.to_owned(),
-                |section| section.label,
-            );
+        let label = self.cached_project_label(&active, cx);
         let opener = cx.entity();
         let button = Control::new(Kind::Button, BUTTON_ID, label)
             .group(BUTTON_GROUP)

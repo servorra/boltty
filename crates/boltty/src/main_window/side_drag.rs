@@ -58,7 +58,7 @@ pub(super) enum Moving {
 }
 
 /// What takes the keyboard at the next frame after a key moved it: a tab's row, or a project's header.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Refocus {
     Tab(usize),
     Head(Option<PathBuf>),
@@ -211,6 +211,20 @@ impl MainWindow {
         let filtered =
             !self.side.filter.is_empty() && !self.kit.record().faults().is("filter-ignored");
         self.vertical() && !self.side_folded() && !filtered && self.renaming().is_none()
+    }
+
+    /// The tab or project currently being dragged in the side tabs, so its section stays drawn while scrolling.
+    pub(super) fn side_drag_pinned(&self) -> (Option<usize>, Option<Option<PathBuf>>) {
+        let Some(super::drag::Drag::Side(drag)) = &self.drag else {
+            return (None, None);
+        };
+        if drag.cancelled {
+            return (None, None);
+        }
+        match &drag.moving {
+            Moving::Tab(id) => (self.tab_by_first_pane(id), None),
+            Moving::Project(key) => (None, Some(key.clone())),
+        }
     }
 
     /// The tab whose first pane is `id`, by its place in the workspace.
@@ -609,6 +623,45 @@ impl MainWindow {
     }
 
     /// Before a frame: a drag ends when the window loses the keyboard (but under the planted `focus-loss-ignored`).
+    /// Hashes the active side drag without allocating, for cheap side-tab cache checks.
+    pub(super) fn hash_side_drag(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash as _;
+        match &self.drag {
+            Some(super::drag::Drag::Side(drag)) => {
+                1u8.hash(hasher);
+                match &drag.moving {
+                    Moving::Tab(pane) => {
+                        0u8.hash(hasher);
+                        pane.hash(hasher);
+                    }
+                    Moving::Project(key) => {
+                        1u8.hash(hasher);
+                        key.hash(hasher);
+                    }
+                }
+                drag.moved.hash(hasher);
+                drag.cancelled.hash(hasher);
+                drag.refused.hash(hasher);
+                if let Some(slot) = &drag.slot {
+                    1u8.hash(hasher);
+                    slot.place.hash(hasher);
+                    slot.flat.hash(hasher);
+                    f32::from(slot.line.origin.x).to_bits().hash(hasher);
+                    f32::from(slot.line.origin.y).to_bits().hash(hasher);
+                    f32::from(slot.line.size.width).to_bits().hash(hasher);
+                    f32::from(slot.line.size.height).to_bits().hash(hasher);
+                } else {
+                    0u8.hash(hasher);
+                }
+                drag.edge.to_bits().hash(hasher);
+                f32::from(drag.pointer.x).to_bits().hash(hasher);
+                f32::from(drag.pointer.y).to_bits().hash(hasher);
+                drag.label.hash(hasher);
+            }
+            _ => 0u8.hash(hasher),
+        }
+    }
+
     /// A side drag as the rows draw it, for the side view's cache key: empty without one.
     pub(super) fn side_drag_key(&self) -> String {
         match &self.drag {
@@ -856,7 +909,7 @@ impl MainWindow {
         if filtered || self.renaming().is_some() {
             return;
         }
-        if let Some(key) = self.side_head_with_keyboard(window) {
+        if let Some(key) = self.side_head_with_keyboard(window, cx) {
             if let Some(key) = key.clone() {
                 self.move_project(&key, up, window, cx);
             }
@@ -864,7 +917,7 @@ impl MainWindow {
             self.side.refocus = Some(Refocus::Head(key));
             return;
         }
-        let from_row = self.side_keyboard_tab(window);
+        let from_row = self.side_keyboard_tab(window, cx);
         let tab = from_row.unwrap_or(self.workspace.active);
         self.move_tab(tab, up, from_row.is_some(), window, cx);
     }
@@ -971,8 +1024,12 @@ impl MainWindow {
     }
 
     /// The project whose header has the keyboard, if one has (Some(None) for Other's).
-    pub(super) fn side_head_with_keyboard(&self, window: &Window) -> Option<Option<PathBuf>> {
-        let (screen, id, _) = self.kit.focused_control(window)?;
+    pub(super) fn side_head_with_keyboard(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<Option<PathBuf>> {
+        let (screen, id) = self.kit.focused_control_id(window, cx)?;
         let first = super::side_tabs::FIRST_HEAD_ID;
         if screen != super::SCREEN || !(first..first + super::side_tabs::MAX_HEADS).contains(&id) {
             return None;

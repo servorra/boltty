@@ -6,9 +6,14 @@ use std::path::{Path, PathBuf};
 pub fn open_settings_file(path: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "linux")] {
         let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-        let mut child = std::process::Command::new("xdg-open").arg(path)
-            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let mut command = std::process::Command::new("xdg-open");
+        command
+            .arg(path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        boltty_core::platform::restore_open_files(&mut command);
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
         std::thread::spawn(move || { let _ = child.wait(); });
         Ok(())
     }
@@ -84,6 +89,8 @@ pub fn is_executable(path: &std::path::Path) -> bool {
 pub fn spawn_detached(program: &Path, args: &[std::ffi::OsString]) -> std::io::Result<()> {
     let mut command = std::process::Command::new(program);
     command.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(target_os = "linux")]
+    boltty_core::platform::restore_open_files(&mut command);
     #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
     let mut child = command.spawn()?;
     std::thread::spawn(move || { let _ = child.wait(); });
@@ -95,8 +102,13 @@ pub fn spawn_detached(program: &Path, args: &[std::ffi::OsString]) -> std::io::R
 pub fn gnome_cursor_blink() -> Option<(bool, u32, u32)> {
     #[cfg(target_os = "linux")] {
         let get = |key: &str| -> Option<String> {
-            let out = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", key])
-                .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+            let mut command = std::process::Command::new("gsettings");
+            command
+                .args(["get", "org.gnome.desktop.interface", key])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            boltty_core::platform::restore_open_files(&mut command);
+            let out = command.output().ok()?;
             out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
         };
         let number = |text: String| text.rsplit(' ').next()?.parse::<u32>().ok();
@@ -118,6 +130,7 @@ pub fn output_within(mut command: std::process::Command, limit: std::time::Durat
     // SAFETY: setsid is async-signal-safe and the closure touches nothing else between fork and exec.
     unsafe {
         std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+            boltty_core::platform::restore_open_files_in_child();
             if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
         });
     }

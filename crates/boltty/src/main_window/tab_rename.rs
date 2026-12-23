@@ -118,6 +118,43 @@ impl State {
 }
 
 impl MainWindow {
+    /// Hashes the rename and tab-menu state without allocating, for cheap side-tab cache checks.
+    pub(super) fn hash_rename_key(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash as _;
+        match &self.rename.open {
+            Some(open) => {
+                1u8.hash(hasher);
+                self.tab_of(&open.tab).hash(hasher);
+                open.text.hash(hasher);
+                open.selected.hash(hasher);
+                open.settled.hash(hasher);
+            }
+            None => 0u8.hash(hasher),
+        }
+        match &self.rename.menu {
+            Some(menu) => {
+                1u8.hash(hasher);
+                self.tab_of(&menu.tab).hash(hasher);
+                menu.selected.hash(hasher);
+            }
+            None => 0u8.hash(hasher),
+        }
+    }
+
+    /// Hashes rename state affecting only tab `index`, so typing a rename invalidates only that tab's row.
+    pub(super) fn hash_rename_for_tab(&self, index: usize, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash as _;
+        match &self.rename.open {
+            Some(open) if self.tab_of(&open.tab) == Some(index) => {
+                1u8.hash(hasher);
+                open.text.hash(hasher);
+                open.selected.hash(hasher);
+                open.settled.hash(hasher);
+            }
+            _ => 0u8.hash(hasher),
+        }
+    }
+
     /// The rename as a side tab's row draws it, for the side tabs' cache key: the tab, the text typed so far and
     /// whether it is all selected; and which tab's menu is open, at which row.
     pub(super) fn rename_cache_key(&self) -> String {
@@ -218,6 +255,9 @@ impl MainWindow {
             cx.notify();
             return;
         }
+        if self.vertical() {
+            self.scroll_side_to_tab(tab, window);
+        }
         let title = self.tab_title(tab);
         self.rename.open = Some(Open {
             tab: held,
@@ -296,7 +336,7 @@ impl MainWindow {
                 && !modifiers.alt
                 && !modifiers.shift
                 && !modifiers.platform
-                && let Some(tab) = self.side_keyboard_tab(window)
+                && let Some(tab) = self.side_keyboard_tab(window, cx)
             {
                 self.start_rename(tab, window, cx);
                 return true;
@@ -455,6 +495,14 @@ impl MainWindow {
                 self.kit.record().landmark_absent("palette-row", place as u32);
             }
         }
+    }
+
+    /// The tab whose context menu is currently open, if any.
+    pub(super) fn menu_tab(&self) -> Option<usize> {
+        self.rename
+            .menu
+            .as_ref()
+            .and_then(|menu| self.tab_of(&menu.tab))
     }
 
     // ---------------------------------------------------------------- the tab's menu

@@ -193,10 +193,13 @@ const PATTERN: &str = ":spacing=mono:color=false:lang=en";
 
 /// The font menu's families, sorted case-insensitively, each once.
 pub fn monospace_families() -> Vec<String> {
-    let listed = Command::new("fc-list")
+    let mut command = Command::new("fc-list");
+    command
         .args([PATTERN, "family"])
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    boltty_core::platform::restore_open_files(&mut command);
+    let listed = command
         .output()
         .ok()
         .filter(|output| output.status.success())

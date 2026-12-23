@@ -601,6 +601,12 @@ impl MainWindow {
             .map_or_else(|| pane.to_owned(), |tab| self.tab_title(tab))
     }
 
+    /// Hashes [`Self::started_from_title`] into `hasher`, for cheap side-tab cache keys.
+    pub(super) fn started_from_title_hash(&self, pane: &str, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash as _;
+        self.started_from_title(pane).hash(hasher);
+    }
+
     /// The marks on tab `index`'s second line in the side tabs: the other clients showing it, and the session a
     /// command in a pane started it from. (A grant is marked on its pane, "Controls this session".)
     pub(super) fn session_marks(&self, index: usize) -> Vec<AnyElement> {
