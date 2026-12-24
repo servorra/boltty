@@ -108,6 +108,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -143,6 +144,13 @@ from instance_kit import (
     server_pid_of,
     until,
 )
+
+# What an MCP client must send first; the protocol requires all three.
+MCP_INITIALIZE = {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "gate-instances", "version": "1"},
+}
 
 # ------------------------------------------------------------------ helpers
 
@@ -567,13 +575,18 @@ def check_i6(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
                 raise Fail(f"run ({pos}) stdout expected RUN_{pos}, got {rr.stdout!r}")
 
         # 7. connect (fake ssh records remote command carrying --instance work)
-        ssh_env = {"PATH": f"{stub_dir}:{sb.env()['PATH']}"}
+        # ssh's connection sockets take a folder of at most 49 bytes, as a real /run/user/<uid> has; this sandbox's own
+        # is longer, and `connect` would refuse it before it runs ssh.
         ssh_log.unlink(missing_ok=True)
-        sb.cli("--instance", "work", "connect", "gate", env_extra=ssh_env)
-        sb.cli("connect", "gate", "--instance", "work", env_extra=ssh_env)
+        with tempfile.TemporaryDirectory(prefix="i6-", dir=work.parent.parent) as short:
+            ssh_env = {"PATH": f"{stub_dir}:{sb.env()['PATH']}", "XDG_RUNTIME_DIR": short}
+            said = [
+                sb.cli("--instance", "work", "connect", "gate", env_extra=ssh_env).stderr,
+                sb.cli("connect", "gate", "--instance", "work", env_extra=ssh_env).stderr,
+            ]
         calls = [json.loads(line) for line in ssh_log.read_text().splitlines() if line.strip()] if ssh_log.exists() else []
         if len(calls) != 2 or not all("--instance work" in " ".join(c) for c in calls):
-            raise Fail(f"connect did not pass --instance work to ssh in both positions: {calls!r}")
+            raise Fail(f"connect did not pass --instance work to ssh in both positions: {calls!r}; {said!r}")
 
         # 8. agent
         main_before = len(sb.cli("ls").stdout.splitlines())
@@ -587,7 +600,7 @@ def check_i6(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
             raise Fail("agent --instance work opened a tab on main")
 
         # 9. mcp (send initialize JSON-RPC and confirm it exits cleanly on EOF without failing socket lookup)
-        init_req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n"
+        init_req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": MCP_INITIALIZE}) + "\n"
         for pos, argv in (
             ("before", ["--instance", "work", "mcp"]),
             ("after", ["mcp", "--instance", "work"]),
@@ -892,6 +905,8 @@ def check_i11(work: Path, bins: Bins, ns: argparse.Namespace) -> None:
 
         # Open window on main and check Ctrl+R panel "This server only" filter.
         win = sb.open_window(instance="main")
+        # Ctrl+R opens the panel at a shell prompt; before the first prompt the key belongs to the starting shell.
+        time.sleep(2.0)
         win.xdotool("key", "ctrl+r")
         win.wait_record(
             lambda recs: any(r.get("record") == "landmark" and r.get("name") == "history-panel" for r in recs),
