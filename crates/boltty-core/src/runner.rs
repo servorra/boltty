@@ -20,6 +20,10 @@ const KEEP_RUNS: usize = 16;
 const OUTPUT_PAGE: u64 = 1024 * 1024;
 /// The longest a `run_wait` waits in one request.
 const WAIT_MOST_MS: u64 = 30_000;
+/// The longest an update waits for the log record of a run that has ended.
+const RECORD_WAIT: Duration = Duration::from_secs(5);
+/// How long an update waits for a caller that is still reading the output of a run that ended.
+const READ_WAIT: Duration = Duration::from_secs(1);
 /// The most variables a run is given.
 const ENV_MOST: usize = 64;
 
@@ -28,25 +32,53 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// The server's runner sessions, by their pane.
 #[derive(Default)]
-pub(crate) struct Runners(Mutex<BTreeMap<String, Arc<Runner>>>);
+pub(crate) struct Runners {
+    by_pane: Mutex<BTreeMap<String, Arc<Runner>>>,
+    /// `run_start` holds this lock until its run is queued, so an update sees every run that was accepted. Taken
+    /// before the engine's state, never after.
+    door: Mutex<Door>,
+}
+
+/// What a new run passes.
+#[derive(Default)]
+struct Door {
+    /// Whether an update of the server is on its way, which takes no new run.
+    held: bool,
+    /// The runs this build of the server has taken, in every session.
+    taken: u64,
+}
+
+impl Door {
+    /// The next run's id. It is unique in this server, and its second half in this process image, so an id from before
+    /// an update or a restart (when the finished runs are forgotten) never names a later run.
+    fn next_id(&mut self) -> String {
+        self.taken += 1;
+        // The planted fault `run-id-reused` counts from the start again after an update.
+        if crate::faults::run_id_reused() {
+            return format!("r{}", self.taken);
+        }
+        let image = crate::handover::update::image_id();
+        format!("r{}-{}", self.taken, &image[image.len().saturating_sub(6)..])
+    }
+}
 
 impl Runners {
     /// The runner sessions' panes as JSON, for the next build of this server (see `Engine::adopt_handed_runners`).
     pub(crate) fn handover_state(&self) -> String {
-        let panes: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
+        let panes: Vec<String> = self.by_pane.lock().unwrap().keys().cloned().collect();
         serde_json::to_string(&panes).unwrap_or_default()
     }
 
     fn get(&self, pane: &str) -> Option<Arc<Runner>> {
-        self.0.lock().unwrap().get(pane).cloned()
+        self.by_pane.lock().unwrap().get(pane).cloned()
     }
 
     fn add(&self, runner: Arc<Runner>) {
-        self.0.lock().unwrap().insert(runner.pane.clone(), runner);
+        self.by_pane.lock().unwrap().insert(runner.pane.clone(), runner);
     }
 
     fn remove(&self, pane: &str) {
-        self.0.lock().unwrap().remove(pane);
+        self.by_pane.lock().unwrap().remove(pane);
     }
 }
 
@@ -60,8 +92,21 @@ pub(crate) struct Runner {
 struct RunnerState {
     queue: VecDeque<Queued>,
     runs: VecDeque<Run>,
-    next: u64,
+    /// Whether a run has left the queue and is not both ended and logged yet.
+    busy: bool,
     ended: bool,
+}
+
+impl RunnerState {
+    /// Whether the latest run has ended and its log record is not written yet.
+    fn ended_unrecorded(&self) -> bool {
+        self.busy && self.runs.back().is_some_and(Run::done)
+    }
+
+    /// Whether a caller that asked for a run that ended is still fetching its output.
+    fn being_read(&self) -> bool {
+        self.runs.iter().any(|run| run.done() && run.asked.is_some_and(|at| at.elapsed() < READ_WAIT))
+    }
 }
 
 struct Queued {
@@ -80,6 +125,8 @@ struct Run {
     /// Its exit status (128 + N for signal N), once it ended.
     exit: Option<i32>,
     duration_ms: u64,
+    /// When a caller last asked for its state or a part of its output; None once the output was read to its end.
+    asked: Option<Instant>,
 }
 
 impl Run {
@@ -90,9 +137,10 @@ impl Run {
 
 impl Engine {
     /// `run_start`: queues `argv` in the runner session `session` (made first with `new` when there is none), in
-    /// `cwd`, with `env` added to the server's environment. Answers at once with the run's id.
+    /// `cwd`, with `env` added to the server's environment; a session it makes has `rows` and `cols`. Answers at once
+    /// with the run's id.
     pub(super) fn run_start(&self, args: &Value) -> Result<Value, CoreError> {
-        fields(args, &["session", "new", "cwd", "argv", "env"])?;
+        fields(args, &["session", "new", "cwd", "argv", "env", "rows", "cols"])?;
         let name = string(args, "session")?;
         let new = match args.get("new") {
             None => false,
@@ -120,19 +168,68 @@ impl Engine {
             return Err(invalid("cwd must be an existing absolute directory"));
         }
         let env = run_env(args.get("env"))?;
-        let runner = self.runner_for(name, new)?;
+        let size = |key: &str, default: usize| -> Result<usize, CoreError> {
+            Ok(if args.get(key).is_some() { number(args, key, 1, 1000)? as usize } else { default })
+        };
+        let size = (size("rows", 24)?, size("cols", 80)?);
+        super::dimensions(size.0, size.1)?;
+        let mut door = self.0.1.runners.door.lock().unwrap();
+        if door.held && !crate::faults::run_start_during_update() {
+            return Err(error("server_updating", "The session server is being updated. Nothing was started."));
+        }
+        let runner = self.runner_for(name, new.then_some(size))?;
         let id = {
             let mut state = runner.state.lock().unwrap();
             if state.ended {
                 return Err(error("not_found", format!("the runner session {name} has ended")));
             }
-            state.next += 1;
-            let id = format!("r{}", state.next);
+            let id = door.next_id();
             state.queue.push_back(Queued { id: id.clone(), argv, cwd, env });
             id
         };
         runner.changed.notify_all();
         Ok(json!({"run": id, "tab_id": runner.pane}))
+    }
+
+    /// Takes no new run from here on, for an update of the server, unless runs still go or wait: then nothing changes
+    /// and the error says how many and where. A run that ended does not count; its log record is waited for, since the
+    /// state must not be saved without it. With `ending` (an update that ends the shells) nothing refuses it.
+    pub(crate) fn hold_runs(&self, ending: bool) -> Result<(), CoreError> {
+        let runners = &self.0.1.runners;
+        let mut door = runners.door.lock().unwrap();
+        if !ending && !crate::faults::update_ignores_runs() {
+            let all: Vec<Arc<Runner>> = runners.by_pane.lock().unwrap().values().cloned().collect();
+            let mut unfinished = BTreeMap::new();
+            for runner in all {
+                let mut state = runner.state.lock().unwrap();
+                let deadline = Instant::now() + RECORD_WAIT;
+                while state.ended_unrecorded() && Instant::now() < deadline {
+                    state = runner.changed.wait_timeout(state, RECORD_WAIT).unwrap().0;
+                }
+                let deadline = Instant::now() + READ_WAIT;
+                while state.being_read() && Instant::now() < deadline && !crate::faults::update_cuts_readers() {
+                    state = runner.changed.wait_timeout(state, Duration::from_millis(10)).unwrap().0;
+                }
+                let mut running = usize::from(state.busy);
+                if crate::faults::update_counts_ended_runs() {
+                    running = running.max(usize::from(!state.runs.is_empty()));
+                }
+                let waiting = if crate::faults::update_forgets_waiting() { 0 } else { state.queue.len() };
+                if running + waiting > 0 {
+                    unfinished.insert(runner.pane.clone(), (running, waiting));
+                }
+            }
+            if !unfinished.is_empty() {
+                return Err(error("update_refused", unfinished_runs(&self.in_tab_order(unfinished))));
+            }
+        }
+        door.held = true;
+        Ok(())
+    }
+
+    /// Takes runs again, after an update that did not happen.
+    pub(crate) fn release_runs(&self) {
+        self.0.1.runners.door.lock().unwrap().held = false;
     }
 
     /// `run_wait`: waits up to `timeout_ms` for run `run` of `session` (its latest when left out) to end, and answers
@@ -142,7 +239,7 @@ impl Engine {
         let name = string(args, "session")?;
         let timeout = if args.get("timeout_ms").is_some() { number(args, "timeout_ms", 0, WAIT_MOST_MS)? } else { 0 };
         let wanted = args.get("run").map(|_| string(args, "run")).transpose()?.map(str::to_owned);
-        let runner = self.runner_named(name)?;
+        let runner = self.runner_with(name, wanted.as_deref())?;
         let deadline = Instant::now() + Duration::from_millis(timeout);
         let mut state = runner.state.lock().unwrap();
         let id = match wanted {
@@ -151,6 +248,9 @@ impl Engine {
         };
         loop {
             let queued = state.queue.iter().any(|q| q.id == id);
+            if let Some(run) = state.runs.iter_mut().find(|r| r.id == id) {
+                run.asked = run.failed.is_none().then(Instant::now);
+            }
             let run = state.runs.iter().find(|r| r.id == id);
             if !queued && run.is_none() {
                 return Err(error("not_found", format!("no run {id} in session {name}")));
@@ -176,11 +276,14 @@ impl Engine {
         let id = string(args, "run")?;
         let offset = number(args, "offset", 0, u64::MAX)?;
         let limit = number(args, "limit", 1, OUTPUT_PAGE)?;
-        let runner = self.runner_named(name)?;
+        let runner = self.runner_with(name, Some(id))?;
         let command = {
             let state = runner.state.lock().unwrap();
-            let run =
-                state.runs.iter().find(|r| r.id == id).ok_or_else(|| error("not_found", format!("no run {id}")))?;
+            let run = state
+                .runs
+                .iter()
+                .find(|r| r.id == id)
+                .ok_or_else(|| error("not_found", format!("no run {id} in session {name}")))?;
             run.command.clone()
         };
         let log_file = self.0.1.logs.get().and_then(|logs| logs.raw_path(&runner.pane));
@@ -193,17 +296,24 @@ impl Engine {
         let skip = (from - start) as usize;
         let take = (limit as usize).min(s.safe.len().saturating_sub(skip));
         let bytes: Vec<u8> = s.safe.iter().skip(skip).take(take).copied().collect();
+        let total = s.safe_total;
+        drop(s);
+        let read = from + bytes.len() as u64 >= total;
+        if let Some(run) = runner.state.lock().unwrap().runs.iter_mut().find(|r| r.id == id) {
+            run.asked = (!read).then(Instant::now);
+        }
+        runner.changed.notify_all();
         Ok(json!({
             "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
             "offset": from,
             "start": start,
-            "total": s.safe_total,
+            "total": total,
             "log_file": log_file,
         }))
     }
 
-    /// The runner session `name` is, or a new one with `new`. A session that is not a runner is refused.
-    fn runner_for(&self, name: &str, new: bool) -> Result<Arc<Runner>, CoreError> {
+    /// The runner session `name` is, or a new one of `new` rows and columns. A session that is not a runner is refused.
+    fn runner_for(&self, name: &str, new: Option<(usize, usize)>) -> Result<Arc<Runner>, CoreError> {
         let mut s = self.0.0.lock().unwrap();
         if let Some(index) = self.find_session(&s, name) {
             let pane = s.workspace.groups[index].layout.leaves().into_iter().next().unwrap_or_default();
@@ -227,14 +337,14 @@ impl Engine {
                 ),
             ));
         }
-        if !new {
+        let Some((rows, cols)) = new else {
             return Err(error("not_found", format!("no session named {name}")));
-        }
+        };
         match tab_name::clean(name) {
             Some(clean) if clean == name => {}
             _ => return Err(invalid(format!("{name} cannot be a session name"))),
         }
-        let pane = self.add_tab(&mut s, 24, 80, false)?;
+        let pane = self.add_tab(&mut s, rows, cols, false)?;
         s.workspace.groups.last_mut().expect("the group add_tab made").name = Some(name.to_owned());
         drop(s);
         self.0.1.workspace_signal.notify();
@@ -282,6 +392,21 @@ impl Engine {
         }
     }
 
+    /// The runner session `name`, or the one whose pane `name` is when it has `run`: a caller that waits for its run
+    /// asks by the pane, so neither a rename nor another session named like the pane comes between them.
+    fn runner_with(&self, name: &str, run: Option<&str>) -> Result<Arc<Runner>, CoreError> {
+        let has = |runner: &Arc<Runner>, id: &str| {
+            let state = runner.state.lock().unwrap();
+            state.queue.iter().any(|q| q.id == id) || state.runs.iter().any(|r| r.id == id)
+        };
+        if let Some(id) = run
+            && let Some(runner) = self.0.1.runners.get(name).filter(|runner| has(runner, id))
+        {
+            return Ok(runner);
+        }
+        self.runner_named(name)
+    }
+
     /// The runner session `name`, which must exist.
     fn runner_named(&self, name: &str) -> Result<Arc<Runner>, CoreError> {
         let s = self.0.0.lock().unwrap();
@@ -298,6 +423,28 @@ impl Engine {
             )
         })
     }
+}
+
+/// Why an update is refused: the runs that go and wait, by session.
+fn unfinished_runs(sessions: &[(String, (usize, usize))]) -> String {
+    let count: usize = sessions.iter().map(|(_, (running, waiting))| running + waiting).sum();
+    let (commands, them) =
+        if count == 1 { ("command started by run has", "it") } else { ("commands started by run have", "them") };
+    let each: Vec<String> = sessions
+        .iter()
+        .map(|(name, (running, waiting))| {
+            let states: Vec<String> = [(running, "running"), (waiting, "waiting")]
+                .iter()
+                .filter(|(count, _)| **count > 0)
+                .map(|(count, state)| format!("{count} {state}"))
+                .collect();
+            format!("{name}: {}", states.join(", "))
+        })
+        .collect();
+    format!(
+        "{count} {commands} not ended ({}). Nothing changed. Wait for {them} or interrupt {them}, then try again.",
+        each.join("; ")
+    )
 }
 
 /// The id of the newest run of a session, queued or not.
@@ -331,6 +478,7 @@ fn serve(engine: &Weak<Inner>, runner: &Arc<Runner>) {
             let mut state = runner.state.lock().unwrap();
             loop {
                 if let Some(job) = state.queue.pop_front() {
+                    state.busy = true;
                     // The run is in `runs` from the moment it leaves the queue, so a wait never finds it in neither.
                     state.runs.push_back(Run {
                         id: job.id.clone(),
@@ -339,6 +487,7 @@ fn serve(engine: &Weak<Inner>, runner: &Arc<Runner>) {
                         failed: None,
                         exit: None,
                         duration_ms: 0,
+                        asked: None,
                     });
                     while state.runs.len() > KEEP_RUNS {
                         state.runs.pop_front();
@@ -367,6 +516,9 @@ fn serve(engine: &Weak<Inner>, runner: &Arc<Runner>) {
         };
         let Some(inner) = engine.upgrade() else { return };
         run_one(&Engine(inner), runner, job);
+        // Only now is its record with the logs' writer, which an update lets finish before it saves the state.
+        runner.state.lock().unwrap().busy = false;
+        runner.changed.notify_all();
     }
 }
 
@@ -475,4 +627,23 @@ fn finish(runner: &Runner, id: &str, change: impl FnOnce(&mut Run)) {
     }
     drop(state);
     runner.changed.notify_all();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unfinished_runs;
+
+    #[test]
+    fn a_refused_update_counts_the_runs_of_each_session() {
+        assert_eq!(
+            unfinished_runs(&[("job".into(), (1, 0))]),
+            "1 command started by run has not ended (job: 1 running). Nothing changed. Wait for it or interrupt it, \
+             then try again."
+        );
+        assert_eq!(
+            unfinished_runs(&[("a".into(), (1, 1)), ("b2".into(), (1, 0))]),
+            "3 commands started by run have not ended (a: 1 running, 1 waiting; b2: 1 running). Nothing changed. \
+             Wait for them or interrupt them, then try again."
+        );
+    }
 }

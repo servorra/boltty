@@ -631,6 +631,28 @@ impl Engine {
         s.workspace.groups.iter().position(|g| g.layout.contains(name))
     }
 
+    /// `by_pane` in tab order, each pane named as its session goes: name, handle or, without either, the pane's id.
+    pub(super) fn in_tab_order<T>(&self, by_pane: BTreeMap<String, T>) -> Vec<(String, T)> {
+        let s = self.0.0.lock().unwrap();
+        let by_handle = Self::sessions_settings(&s).session_names == SessionNames::TitleAndHandle;
+        let mut named: Vec<(usize, String, T)> = by_pane
+            .into_iter()
+            .map(|(pane, value)| {
+                let index = s.workspace.groups.iter().position(|group| group.layout.contains(&pane));
+                let name = index.and_then(|index| {
+                    if by_handle {
+                        s.clients.handle(&s.workspace, index)
+                    } else {
+                        s.workspace.groups[index].name.clone()
+                    }
+                });
+                (index.unwrap_or(usize::MAX), name.unwrap_or(pane), value)
+            })
+            .collect();
+        named.sort_by_key(|(index, ..)| *index);
+        named.into_iter().map(|(_, name, value)| (name, value)).collect()
+    }
+
     /// Whether a group other than `except` already goes by `name` as its name (or handle, with `handle`).
     fn taken(s: &State, name: &str, handle: bool, except: Option<usize>) -> bool {
         if faults::name_not_unique() {

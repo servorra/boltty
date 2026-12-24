@@ -1068,7 +1068,7 @@ impl Engine {
             "agent_look" => &[],
             "history_runs" => &["tab_ids"],
             "history_forget" => &["command"],
-            "run_start" => &["session", "new", "cwd", "argv", "env"],
+            "run_start" => &["session", "new", "cwd", "argv", "env", "rows", "cols"],
             "run_wait" => &["session", "run", "timeout_ms"],
             "run_output" => &["session", "run", "offset", "limit"],
             "profile_set" => &["profile"],

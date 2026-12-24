@@ -13,19 +13,21 @@ use base64::Engine as _;
 use boltty_client::faults::Faults;
 use serde_json::{Value, json};
 
-use crate::sessions::{Arguments, Problem, connect, failed, said, usage};
+use crate::sessions::{Arguments, Problem, connect, failed, said, size, usage};
 
 /// What `boltty-cli run --help` prints, and what a mistake is answered with.
-pub const USAGE: &str = "usage: boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
-       boltty-cli run SESSION [--new] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -   (a bash script on standard input)
-       boltty-cli run --result SESSION
+pub const USAGE: &str = "usage: boltty-cli run SESSION [--new [--size WxH]] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -- COMMAND [ARG...]
+       boltty-cli run SESSION [--new [--size WxH]] [--tty] [-c DIR] [-t SECONDS] [--no-wait] -   (a bash script on standard input)
+       boltty-cli run --result SESSION [ID]
   --new: make SESSION a runner session first when there is none
+  --size WxH: make it W columns wide and H rows high (80x24 without it); a session that exists keeps its size
   --tty: keep the full terminal (TERM=xterm-256color, the program's own pager); by default a run gets TERM=dumb and
          PAGER, GIT_PAGER, MANPAGER, SYSTEMD_PAGER and GH_PAGER set to cat, so nothing waits in a pager
   -c DIR: the folder it runs in (the current folder by default)
   -t SECONDS: stop waiting after 1 to 86400 s and exit 124; the command goes on
   --no-wait: queue it and return at once
-  --result: wait for SESSION's latest run and print its output and status";
+  --result: wait for run ID of SESSION, or its latest run, and print its output and status
+With --no-wait, and when -t gives up, the run's ID is printed on standard error.";
 
 /// The longest script read from standard input.
 const SCRIPT_MOST: usize = 1024 * 1024;
@@ -35,6 +37,11 @@ const OUTPUT_MOST: usize = 8 * 1024 * 1024;
 const CUT_LINE_ROOM: usize = 4096;
 /// One wait's longest step, below the client's 10 s deadline for one answer.
 const WAIT_STEP: Duration = Duration::from_secs(8);
+/// How long a run that came while the server was being updated keeps asking the new build.
+const UPDATE_WAIT: Duration = Duration::from_secs(10);
+/// How long a run keeps trying to reach a server that is there and closes the connection, as one does at the moment the
+/// new build replaces it. Nothing has been asked of it yet.
+const REACH_WAIT: Duration = Duration::from_secs(1);
 /// The variables a run takes from the caller; nothing else of the caller's environment reaches it.
 const PASSED: [&str; 3] = ["PATH", "HOME", "LANG"];
 /// The pager variables a run gets as `cat` unless `--tty` is given: a run has no keyboard, so a pager would wait for
@@ -69,18 +76,27 @@ pub fn run(args: &[String]) -> ExitCode {
 
 fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
     let faults = Faults::from_environment();
-    let parsed = Arguments::parse(args, &["--new", "--no-wait", "--result", "--tty"], &["-c", "-t"], None)?;
+    let parsed = Arguments::parse(args, &["--new", "--no-wait", "--result", "--tty"], &["-c", "-t", "--size"], None)?;
+    let size = size(&parsed)?;
     let result_only = parsed.flag("--result");
     let Some(session) = parsed.words.first().cloned() else {
         return Err(usage("say which session: boltty-cli run SESSION ..."));
     };
     if result_only {
-        if parsed.words.len() != 1 || !parsed.command.is_empty() {
-            return Err(usage("--result takes a session name and nothing else"));
+        if parsed.words.len() > 2 || !parsed.command.is_empty() {
+            return Err(usage("--result takes a session name, a run's id if you want that run, and nothing else"));
         }
+        if parsed.words.get(1).is_some_and(|id| !is_run_id(id)) {
+            return Err(usage("that is not a run's id: run --no-wait prints one"));
+        }
+        // The planted fault `run-result-latest` gives the latest run whichever was asked for.
+        let id = parsed.words.get(1).map(String::as_str).filter(|_| !faults.is("run-result-latest"));
         let client = connect(&parsed.socket()?, false)?.ok_or_else(|| failed(format!("no session named {session}")))?;
-        let run = wait(&client, &session, None, None)?.ok_or_else(|| failed("the run did not end"))?;
+        let run = wait(&client, &session, id, None)?.ok_or_else(|| failed("the run did not end"))?;
         return finished(&client, &session, &run, &faults);
+    }
+    if parsed.value("--size").is_some() && !parsed.flag("--new") {
+        return Err(usage("--size goes with --new, which makes the session"));
     }
     let timeout = match parsed.value("-t") {
         None => None,
@@ -104,42 +120,90 @@ fn run_inner(args: &[String]) -> Result<ExitCode, Problem> {
         ([], true) => return Err(usage("say what to run: -- COMMAND [ARG...], or - for a script on standard input")),
         _ => return Err(usage(format!("unexpected {}; put the command after --", parsed.words[1]))),
     };
-    let client = connect(&parsed.socket()?, parsed.flag("--new"))?
-        .ok_or_else(|| failed(format!("no session named {session}")))?;
-    let started = client
-        .exchange(3, "run_start", &json!({
-            "session": session, "new": parsed.flag("--new"), "cwd": path_text(&cwd)?, "argv": argv,
-            "env": environment(&faults, parsed.flag("--tty")),
-        }))
-        .map_err(|error| match error.code.as_str() {
-            "not_runner" | "invalid_request" => usage(said(&error)),
-            _ => failed(said(&error)),
-        })?;
+    let mut request = json!({
+        "session": session, "new": parsed.flag("--new"), "cwd": path_text(&cwd)?, "argv": argv,
+        "env": environment(&faults, parsed.flag("--tty")),
+    });
+    if let Some((rows, cols)) = size {
+        request["rows"] = json!(rows);
+        request["cols"] = json!(cols);
+    }
+    let (client, started) = start(&parsed.socket()?, &session, &request)?;
     let run_id = started["run"].as_str().unwrap_or_default().to_owned();
+    // From here on the session goes by its pane, whose id a rename does not change. The planted fault
+    // `run-wait-by-name` goes on asking by its name.
+    let pane = started["tab_id"].as_str().filter(|_| !faults.is("run-wait-by-name")).unwrap_or(&session);
+    let say_id = || {
+        if !faults.is("run-id-not-printed") {
+            eprintln!("{run_id}");
+        }
+    };
     if parsed.flag("--no-wait") {
+        say_id();
         return Ok(ExitCode::SUCCESS);
     }
     let deadline = timeout.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    match wait(&client, &session, Some(&run_id), deadline)? {
-        Some(run) => finished(&client, &session, &run, &faults),
+    match wait(&client, pane, Some(&run_id), deadline)? {
+        Some(run) => finished(&client, pane, &run, &faults),
         None => {
             let seconds = timeout.unwrap_or_default();
             // The run's last line of output so far, so the caller sees where it is (none when it printed nothing).
             // The planted fault `run-note-no-last-line` prints the note without it, as before.
-            let shown = if faults.is("run-note-no-last-line") { None } else { last_line(&client, &session, &run_id) };
+            let shown = if faults.is("run-note-no-last-line") { None } else { last_line(&client, pane, &run_id) };
             match shown {
                 Some(line) => println!("[still running after {seconds} s; last line: {line}; boltty-cli run --result {session}]"),
                 None => println!("[still running after {seconds} s; boltty-cli run --result {session}]"),
             }
+            say_id();
             // The planted fault `run-timeout-kills` ends the run with the wait.
-            if faults.is("run-timeout-kills")
-                && let Some(tab) = started["tab_id"].as_str()
-            {
-                let _ = client.request("close_tab", &json!({"tab_id": tab}), true);
+            if faults.is("run-timeout-kills") {
+                let _ = client.request("close_tab", &json!({"tab_id": pane}), true);
             }
             Ok(ExitCode::from(124))
         }
     }
+}
+
+/// Queues the run `request` on the server at `socket`, giving the connection and the server's answer. A server that is
+/// being updated starts nothing and says so: the run is asked for again until the new build takes it.
+fn start(socket: &Path, session: &str, request: &Value) -> Result<(boltty_api::Client, Value), Problem> {
+    let mut deadline = Instant::now() + REACH_WAIT;
+    let mut refused = false;
+    loop {
+        let problem = match connect(socket, request["new"] == true) {
+            Ok(None) => return Err(failed(format!("no session named {session}"))),
+            Ok(Some(client)) => match client.exchange(3, "run_start", request) {
+                Ok(started) => return Ok((client, started)),
+                Err(error) if error.code == "server_updating" => {
+                    if !refused {
+                        refused = true;
+                        deadline = Instant::now() + UPDATE_WAIT;
+                    }
+                    failed(said(&error))
+                }
+                Err(error) if request.get("rows").is_some() && error.message.contains("unknown field") => {
+                    return Err(failed(
+                        "this session server is older than --size for run; update it, or leave --size out",
+                    ));
+                }
+                Err(error) if matches!(error.code.as_str(), "not_runner" | "invalid_request") => {
+                    return Err(usage(said(&error)));
+                }
+                Err(error) => return Err(failed(said(&error))),
+            },
+            Err(problem @ Problem::Failed(_)) => problem,
+            Err(problem) => return Err(problem),
+        };
+        if Instant::now() >= deadline {
+            return Err(problem);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether `text` can be a run's id, so that nothing else (escape codes) comes back in an error line.
+fn is_run_id(text: &str) -> bool {
+    (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// `bash -c SCRIPT` for the script on standard input, with no keyboard (standard input from /dev/null). The planted

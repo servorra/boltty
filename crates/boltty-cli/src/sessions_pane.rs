@@ -55,7 +55,7 @@ pub(crate) fn run(command: &str, args: &[String], socket: &Path) -> Result<ExitC
     let mut parsed = Arguments::parse(
         args,
         &["-d", "--json", "--exit", "--input"],
-        &["-s", "--title", "-c", "--text", "--history", "--timeout"],
+        &["-s", "--title", "-c", "--size", "--text", "--history", "--timeout"],
         Some("--keys"),
     )?;
     match command {
@@ -81,6 +81,9 @@ pub(crate) fn run(command: &str, args: &[String], socket: &Path) -> Result<ExitC
             let name = parsed.value("-s").ok_or_else(|| usage("new from inside a pane needs -s NAME"))?.to_owned();
             if parsed.value("--title").is_some() {
                 return Err(usage("--title is the owner's; from inside a pane use -s"));
+            }
+            if parsed.value("--size").is_some() {
+                return Err(usage("--size is the owner's; a session started from inside a pane is 80x24 until it shows"));
             }
             let cwd = match parsed.value("-c") {
                 Some(dir) => std::path::absolute(dir).map_err(|e| failed(format!("{dir}: {e}")))?,

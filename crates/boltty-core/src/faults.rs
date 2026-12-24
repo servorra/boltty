@@ -370,6 +370,36 @@ pub(crate) fn run_queue_global() -> bool {
     planted("run-queue-global")
 }
 
+/// An update goes ahead while commands started by `run` go or wait, as it once did, and loses them.
+pub(crate) fn update_ignores_runs() -> bool {
+    planted("update-ignores-runs")
+}
+
+/// A session's finished runs refuse an update as a running one does.
+pub(crate) fn update_counts_ended_runs() -> bool {
+    planted("update-counts-ended-runs")
+}
+
+/// Runs waiting their turn do not refuse an update, and are lost with it.
+pub(crate) fn update_forgets_waiting() -> bool {
+    planted("update-forgets-waiting")
+}
+
+/// An update does not wait for a caller that is still reading the output of a run that ended.
+pub(crate) fn update_cuts_readers() -> bool {
+    planted("update-cuts-readers")
+}
+
+/// Run ids count from the start again after an update, so an old id names a later run.
+pub(crate) fn run_id_reused() -> bool {
+    planted("run-id-reused")
+}
+
+/// A run is queued while an update is on its way, and is lost with the old build.
+pub(crate) fn run_start_during_update() -> bool {
+    planted("run-start-during-update")
+}
+
 /// `run` on a shell session stops its shell and runs there.
 pub(crate) fn run_replaces_shell() -> bool {
     planted("run-replaces-shell")

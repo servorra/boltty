@@ -129,7 +129,7 @@ echo 'make test' | boltty-cli --instance agents run build -
 ```
 
 A runner session has no shell: each run is its pane's program. It stays a runner session through `update-server` and
-`server restart`; a run still waiting its turn then is not carried, and its caller loses the server. Watch one with
+`server restart`. Both are refused, and change nothing, while a run goes or waits its turn. Watch one with
 `boltty-cli attach build`. See
 [Command line](cli.md#run).
 
@@ -237,7 +237,8 @@ boltty-cli update-server
 Your shells, the programs in them, their screens and their history stay, and open windows reconnect by themselves,
 each to its own tabs; closed windows stay closed, with their shells running. The
 palette's **Update the session server** does the same. The update is refused, and changes nothing, while a coding agent
-runs in Blocks view: update between its turns. `boltty-cli server restart` does the same handover; `boltty-cli server reset` is the other way, and it ends every
+runs in Blocks view (update between its turns) or a command started by `boltty-cli run` goes or waits.
+`boltty-cli server restart` does the same handover; `boltty-cli server reset` is the other way, and it ends every
 shell.
 See [update-server](cli.md#update-server).
 

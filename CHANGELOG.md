@@ -2,6 +2,13 @@
 
 ## 2.7.0 - Unreleased
 
+### Added
+
+- `boltty-cli run --result SESSION ID` gives the output and exit status of one run, not only the latest.
+  `run --no-wait`, and `run -t` when it stops waiting, print the run's id on standard error.
+- `boltty-cli new --size 200x50` and `run --new --size 200x50` make a session of that many columns and rows, also when
+  nothing shows it; it was always 80x24.
+
 ### Security
 
 - The text editor in a terminal (`boltty-cli edit`) uses ratatui 0.30.2 and crossterm 0.29.0, which no longer bring in
@@ -14,6 +21,12 @@
 - Programs and agents that wait for you to connect after a restart still start when the machine restarts again first.
 - A program or agent that a logout or shutdown ended just before the session server comes back too.
 - A program that outlived the session server is not started a second time when the server starts again.
+- `boltty-cli update-server`, `server restart` and the window's update are refused, with nothing changed, while commands
+  started by `boltty-cli run` go or wait, and say how many and in which sessions. An update used to lose the result, the
+  log record and the caller of the command that was going, and to drop the ones that waited.
+- `boltty-cli run` gets its command's output and exit status also when the session is renamed while it waits.
+- `boltty-cli attach` stays attached when the session server is updated: it comes back to the same pane by itself, and
+  sends what you typed meanwhile.
 
 ## 2.6.4 - 2026-12-23
 

@@ -50,7 +50,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// An update between its answer and its `exec`.
 enum Pending {
     /// The shells go on in the new build.
-    Keep { handover: Handover, state: OwnedFd, exe: PathBuf },
+    Keep { engine: Engine, handover: Handover, state: OwnedFd, exe: PathBuf },
     /// The shells end: the new build starts afresh in this process, as a restart would, and brings the layout back
     /// if `restore_layout` is on.
     End { engine: Engine, exe: PathBuf },
@@ -72,6 +72,29 @@ static BUILD: Mutex<Option<String>> = Mutex::new(None);
 pub fn set_build(version: &str) {
     *BUILD.lock().unwrap() = Some(version.to_owned());
 }
+
+/// The variable an update that ended the shells leaves for the build it starts, which takes it out again.
+const SHELLS_ENDED: &str = "BOLTTY_SHELLS_ENDED";
+
+/// Whether an update that ended the shells started this image.
+static ENDED_SHELLS: AtomicBool = AtomicBool::new(false);
+
+/// Notes whether an update that ended the shells started this image. Call it first, while the process has one thread:
+/// it takes the variable out of the environment, so no pane inherits it.
+pub fn note_ended_shells() {
+    if std::env::var_os(SHELLS_ENDED).is_some() {
+        ENDED_SHELLS.store(true, Ordering::Release);
+        // SAFETY: the caller promises that no other thread runs yet.
+        unsafe { std::env::remove_var(SHELLS_ENDED) };
+    }
+}
+
+/// Whether this image came after the shells of the one before it were ended, so that no pane of that one is left.
+pub fn shells_ended() -> bool {
+    ENDED_SHELLS.load(Ordering::Acquire)
+}
+
+/// The update that has been answered and not started yet.
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 /// The listening socket and the instance lock, which the new build takes over: registered by the server when it
 /// binds and locks.
@@ -209,6 +232,7 @@ pub fn request_update(engine: &Engine, args: &Value) -> std::result::Result<Valu
     }
     let result = prepare(engine, args, honour_path);
     if result.is_err() {
+        engine.release_runs();
         UPDATING.store(false, Ordering::Release);
     }
     result
@@ -230,6 +254,9 @@ fn prepare(engine: &Engine, args: &Value, honour_path: bool) -> std::result::Res
         let shells = if shells == 1 { "1 shell".to_owned() } else { format!("{shells} shells") };
         return Err(refused(format!("This update ends {shells} ({busy} with a running command).")));
     }
+    // Commands started by `run` refuse the update, and none is taken from here on: their queue, callers and records
+    // do not cross to the new build. An update that ends the shells ends them too, as it was asked to.
+    engine.hold_runs(end_shells)?;
     if end_shells {
         // The layout file keeps the tabs from here on: the new build restores them. The planted fault
         // `handover-no-layout-hold` leaves it unheld.
@@ -279,7 +306,7 @@ fn prepare(engine: &Engine, args: &Value, honour_path: bool) -> std::result::Res
     }
     let panes = engine.tab_ids().len();
     let to = checked_build.unwrap_or_else(|| build_version(&exe));
-    *PENDING.lock().unwrap() = Some(Pending::Keep { handover, state, exe });
+    *PENDING.lock().unwrap() = Some(Pending::Keep { engine: engine.clone(), handover, state, exe });
     let from = BUILD.lock().unwrap().clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
     Ok(json!({"updating": true, "pid": std::process::id(), "panes": panes, "from": from, "to": to}))
 }
@@ -299,10 +326,10 @@ pub(crate) fn inheritable(fd: RawFd, on: bool) {
 /// the `exec` failed, in which case every terminal is given back and the server goes on.
 pub fn exec_pending() {
     let pending = PENDING.lock().unwrap().take();
-    let (handover, state, exe) = match pending {
+    let (engine, handover, state, exe) = match pending {
         None => return,
         Some(Pending::End { engine, exe }) => return exec_fresh(&engine, &exe),
-        Some(Pending::Keep { handover, state, exe }) => (handover, state, exe),
+        Some(Pending::Keep { engine, handover, state, exe }) => (engine, handover, state, exe),
     };
     let (listener, lock) = *KEPT.lock().unwrap();
     let kept: Vec<RawFd> =
@@ -336,6 +363,7 @@ pub fn exec_pending() {
         inheritable(*fd, false);
     }
     handover.resume();
+    engine.release_runs();
     UPDATING.store(false, Ordering::Release);
 }
 
@@ -362,6 +390,8 @@ fn exec_fresh(engine: &Engine, exe: &std::path::Path) {
     {
         save(engine);
     }
+    // SAFETY: the process is about to be replaced; no other thread reads the environment meanwhile.
+    unsafe { std::env::set_var(SHELLS_ENDED, "1") };
     let program = CString::new(exe.as_os_str().as_bytes()).unwrap_or_default();
     let mut argv = vec![program.clone()];
     argv.extend(old_args());

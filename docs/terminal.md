@@ -522,7 +522,8 @@ itself in its own process, so its pid, its shells and the programs in them, thei
 permissions and the recent events all stay. Windows reconnect by themselves. It prints `The session server runs
 VERSION. N shells kept running.` The new build first checks that it can read the old one's state; if it cannot, the
 update is refused, nothing changes, and the reason is printed. An update is refused while a coding agent runs in
-Blocks view (its connection cannot be carried): update between its turns. An update forgets what was granted to
+Blocks view (its connection cannot be carried): update between its turns. It is also refused while commands started by
+`boltty-cli run` go or wait, and says how many and in which sessions. An update forgets what was granted to
 commands run in panes: rights over a session end and an open question is dropped. A session started by a pane
 command still says which pane started it (an update from 2.1 forgets that, as 2.1 did). A server from before 2.1
 cannot keep its
@@ -704,7 +705,8 @@ prefix, so the prefix and `d` detach from copy mode in vi keys.
 
 Every way out puts your terminal back as it was, with one last line: `[detached from NAME]`,
 `[detached from NAME: another client attached with -d]`, `[session NAME ended]`, `[lost the session server]`, or the
-signal that ended it. Inside a Boltty pane, `attach NAME` does not nest: it switches that pane's window to the session,
+signal that ended it. An update of the server is no way out: the client comes back to the same pane by itself within 5
+seconds, and what you typed meanwhile is sent then. Inside a Boltty pane, `attach NAME` does not nest: it switches that pane's window to the session,
 as `boltty-cli switch NAME` does there.
 
 Key names for `send --keys`: Enter, Tab, Escape, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown,

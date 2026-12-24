@@ -37,7 +37,8 @@ const WAIT_STEP_MS: u64 = 30_000;
 
 /// What `boltty-cli COMMAND --help` prints for a session command, and what a mistake in one is answered with.
 pub const USAGE: &str = "usage: boltty-cli COMMAND [--socket PATH] ...
-  new [-d] [-s NAME] [--title TITLE] [-c DIR] [-- COMMAND...]: a new session; prints its id
+  new [-d] [-s NAME] [--title TITLE] [-c DIR] [--size WxH] [-- COMMAND...]: a new session; prints its id
+    --size WxH: W columns and H rows until a window or a terminal shows it (80x24 without it)
   has NAME: exit 0 when the session exists
   ls [--json]: the sessions
   rename OLD NEW: rename a session
@@ -179,6 +180,29 @@ impl Arguments {
     pub(crate) fn socket(&self) -> Result<PathBuf, Problem> {
         crate::server_socket(self.socket.clone()).map_err(failed)
     }
+}
+
+/// `--size WxH` in `parsed`, as (rows, columns), within what the session server takes for a pane. None without it. Planted
+/// faults: `size-ignored` reads it and leaves it out, `size-swapped` takes the rows first, `size-not-checked` leaves a
+/// bad one out.
+pub(crate) fn size(parsed: &Arguments) -> Result<Option<(u64, u64)>, Problem> {
+    let Some(text) = parsed.value("--size") else { return Ok(None) };
+    let side = |text: &str| {
+        let digits = !text.is_empty() && text.len() <= 4 && text.bytes().all(|b| b.is_ascii_digit());
+        text.parse::<u64>().ok().filter(|n| digits && (1..=1000).contains(n))
+    };
+    let sides = text
+        .split_once('x')
+        .and_then(|(cols, rows)| side(cols).zip(side(rows)))
+        .filter(|(cols, rows)| cols * rows <= 250_000);
+    let Some((cols, rows)) = sides else {
+        if faults().is("size-not-checked") {
+            return Ok(None);
+        }
+        return Err(usage("--size takes COLUMNSxROWS, each 1 to 1000 and at most 250000 cells"));
+    };
+    let (cols, rows) = if faults().is("size-swapped") { (rows, cols) } else { (cols, rows) };
+    Ok((!faults().is("size-ignored")).then_some((rows, cols)))
 }
 
 /// For a name given after `--` (one that starts with `-`): the words are whatever came first, then the rest.
@@ -387,7 +411,8 @@ fn need_server(parsed: &Arguments) -> Result<Client, Problem> {
 
 /// `new`: a session (a named tab) running COMMAND in DIR; prints its id.
 fn new(args: &[String]) -> Result<ExitCode, Problem> {
-    let parsed = Arguments::parse(args, &["-d"], &["-s", "--title", "-c", "--window"], None)?;
+    let parsed = Arguments::parse(args, &["-d"], &["-s", "--title", "-c", "--window", "--size"], None)?;
+    let size = size(&parsed)?;
     // `--window ID`: the open window the session joins. A malformed id is one line and status 2, as `windows` says it.
     let window = parsed.value("--window").map(str::to_owned);
     if let Some(window) = &window
@@ -424,6 +449,10 @@ fn new(args: &[String]) -> Result<ExitCode, Problem> {
             if let Some(window) = &window {
                 request["window"] = json!(window);
             }
+            if let Some((rows, cols)) = size {
+                request["rows"] = json!(rows);
+                request["cols"] = json!(cols);
+            }
             match title {
                 Some(title) => {
                     request["handle"] = json!(name);
@@ -454,8 +483,9 @@ fn new(args: &[String]) -> Result<ExitCode, Problem> {
                     Some(_) => {}
                 }
             }
+            let (rows, cols) = size.unwrap_or((24, 80));
             let tab = client
-                .request("open_tab", &json!({"rows": 24, "cols": 80, "allow_agent": false}), true)
+                .request("open_tab", &json!({"rows": rows, "cols": cols, "allow_agent": false}), true)
                 .map_err(|e| failed(said(&e)))?;
             let id = tab["tab_id"].as_str().unwrap_or_default().to_owned();
             if let Err(error) = client.request("run", &json!({"tab_id": id, "argv": argv, "cwd": cwd}), true) {
@@ -694,6 +724,23 @@ mod tests {
         assert_eq!(key_bytes("Up", true).unwrap(), b"\x1bOA");
         assert!(key_bytes("enter", false).is_none());
         assert!(key_bytes("C-A", false).is_none());
+    }
+
+    #[test]
+    fn a_size_is_columns_by_rows_within_the_servers_limits() {
+        let read = |text: &str| {
+            let args = ["--size".to_owned(), text.to_owned()];
+            size(&Arguments::parse(&args, &[], &["--size"], None).ok().unwrap()).ok().flatten()
+        };
+        assert_eq!(read("200x50"), Some((50, 200)));
+        assert_eq!(read("1x1"), Some((1, 1)));
+        assert_eq!(read("1000x250"), Some((250, 1000)));
+        for bad in [
+            "", "x", "200", "200x", "x50", "0x50", "200x0", "1001x10", "1000x251", "+80x24", "80X24", "80x24x1",
+            "-1x5", " 80x24",
+        ] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
     }
 
     #[test]

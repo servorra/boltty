@@ -4,7 +4,7 @@
 use boltty_state::attach::{AttachSettings, PrefixKeys};
 
 /// What a key typed does.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     /// These bytes go to the pane.
     Send(Vec<u8>),

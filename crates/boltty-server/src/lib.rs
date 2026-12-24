@@ -52,6 +52,8 @@ pub fn serve(
     if faults.is("shell-cleanup-ignores-use") {
         boltty_core::shell::plant_cleanup_ignores_use();
     }
+    // Nothing else runs yet in this process.
+    boltty_core::handover::update::note_ended_shells();
     // Programs in the panes find this server through BOLTTY_SOCKET (`boltty hook ask` does), also when it runs on a
     // socket other than the default one.
     // SAFETY: nothing else runs yet in this process (the server starts its threads below), so no other thread

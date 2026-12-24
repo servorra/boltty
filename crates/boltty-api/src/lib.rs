@@ -737,6 +737,9 @@ fn dispatch(
             if let Some(claimed) = claimed {
                 hello["window"] = json!(claimed);
             }
+            if boltty_core::handover::update::shells_ended() {
+                hello["shells_ended"] = json!(true);
+            }
             // The systemd user unit this server is the main process of: stop and restart go through it.
             if let Some(unit) = boltty_core::platform::own_unit() {
                 hello["unit"] = json!(unit);
