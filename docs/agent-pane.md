@@ -163,9 +163,10 @@ It exits 0 when the pane opened. It exits 1 when the tool is not installed (no p
 
 An agent comes back after a restart only if its tool has a **Resume command** (`resume_command`, for example
 `claude --continue`). The command is typed in the pane that ran the agent. Without one, the pane comes back as a shell,
-and Boltty never guesses a resume command. An agent shown in Blocks comes back as a shell showing the conversation's text,
-and you start it again yourself. Programs and agents start when you first connect after the restart, unless **Start
-programs and agents** is set to As the server starts. See [restore after a restart](terminal.md#restore-after-a-restart).
+and Boltty never guesses a resume command. An agent you had quit stays quit. An agent shown in Blocks comes back as a
+shell showing the conversation's text, and you start it again yourself. Programs and agents start when you first connect
+after the restart, unless **Start programs and agents** is set to As the server starts.
+See [restore after a restart](terminal.md#restore-after-a-restart).
 
 `boltty-cli update-server` is refused while an agent runs in Blocks view, because its connection cannot be carried to the
 new server. Update between its turns.

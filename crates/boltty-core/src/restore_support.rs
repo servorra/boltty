@@ -29,7 +29,13 @@ pub struct PaneFacts {
     /// The command running in the pane, masked: the running block's command line as the shell integration reported
     /// it, else the foreground program's arguments; None while the shell waits at its prompt.
     pub command: Option<String>,
-    /// The agent tool the pane was opened for (an owner named it), if any.
+    /// The names of the program that has the terminal, when `command` came from it rather than from the shell
+    /// integration (a script run by an interpreter is also named by its own file).
+    pub programs: Vec<String>,
+    /// The pid and start time of the program that has the terminal, also when a prompt mark says the shell waits: any
+    /// text a program shows can hold such a mark.
+    pub process: Option<(u32, u64)>,
+    /// The agent tool the pane was opened for (an owner named it), if any; it stays after the agent has quit.
     pub agent: Option<String>,
     /// The pane runs its agent over the Agent Client Protocol (drawn as Blocks).
     pub acp: bool,
@@ -166,6 +172,7 @@ impl Engine {
                 .and_then(|block| block.command);
             (terminal.cwd(), (terminal.size.0, terminal.size.1), terminal.prompt_waiting(), running)
         };
+        let mut programs = Vec::new();
         let command = if waiting {
             None
         } else {
@@ -175,14 +182,16 @@ impl Engine {
                 let foreground = process.foreground()?;
                 let members = process.session_members().ok()?;
                 let member = members.into_iter().find(|member| member.pid == foreground.pid)?;
+                programs = foreground.names;
                 Some(member.argv.join(" "))
             })
         };
         // Masked like everything else that reaches the state file: a command line may hold a secret.
         let command = command.map(|command| plain_text(self.mask_message(command.trim()).trim())).filter(|command| !command.is_empty());
+        let process = tab.process.lock().unwrap().as_ref().and_then(|process| process.foreground_leader());
         let agent = tab.agent_tool.lock().unwrap().clone();
         let acp = tab.agent.lock().unwrap().is_some();
-        Ok(PaneFacts { cwd, rows, cols, command, agent, acp })
+        Ok(PaneFacts { cwd, rows, cols, command, programs, process, agent, acp })
     }
 
     /// How many rows pane `tab_id`'s history holds now: fewer than before means it was cleared.

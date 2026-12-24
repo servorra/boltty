@@ -15,8 +15,11 @@
 //! from `restore_programs`, in a pane whose running command was exactly an entry, typing the entry from the settings;
 //! agents only through their own `resume_command`. A pane whose folder is gone starts nothing. They start when the
 //! first client connects, or as the server starts. If the server stopped during a restore, the next one brings back
-//! tabs and text and starts nothing. A server that took over a running one (a handover) already has its panes and
-//! restores nothing.
+//! tabs and text and starts nothing. A start that still waits (for the first client, or for its shell's first prompt)
+//! stays in the state file, so a second restart before it does not lose it. An agent counts as running only while its
+//! own command runs in the pane. A program that outlived the server is not started a second time. When a signal stops
+//! the server (a logout or a shutdown), what ended in the last few seconds counts as still running: the same shutdown
+//! ended it. A server that took over a running one (a handover) already has its panes and restores nothing.
 //!
 //! Each pane's restore id is kept in the state file and given to the pane that comes back in its place, so the pane's
 //! saved AI conversation (boltty-core's `ai_store`) comes back with it; a pane whose folder is gone gets a new one, and
@@ -28,10 +31,11 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
+    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use boltty_core::{Engine, RestoredWindow, Workspace, WorkspaceGroup, platform};
+use boltty_core::{Engine, PaneFacts, RestoredWindow, Workspace, WorkspaceGroup, platform};
 use serde_json::{Map, Value, json};
 
 use crate::config::{AgentTool, Config, RestoreWhen};
@@ -46,6 +50,14 @@ const RESTORING: &str = "restoring";
 const SCROLLBACK: &str = ".scrollback";
 /// How long a restored pane's shell has to show its first prompt before a program would be typed.
 const PROMPT_WAIT: Duration = Duration::from_secs(20);
+/// How long a pane whose start is being typed is kept as running it, unless its program shows sooner: a little longer
+/// than the wait for the prompt.
+const START_WAIT: Duration = Duration::from_secs(25);
+/// How long programs that end with their server's terminals have to do so, before a restarted server takes them for
+/// ones that stay.
+const HANGUP_WAIT: Duration = Duration::from_secs(2);
+/// What ended at most this long before a signal stopped the server was ended by the same shutdown.
+const ENDED_BY_SHUTDOWN: Duration = Duration::from_secs(5);
 
 /// The settings the restore follows, from the config.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,12 +192,56 @@ struct Pane {
     cols: usize,
     command: Option<String>,
     agent: Option<String>,
+    /// The process that ran the command.
+    process: Option<Running>,
     acp: bool,
     /// The pane's restore id: 32 lowercase hex digits.
     restore_id: Option<String>,
     /// The pane's own mode, when it has one: true for a window's Classic pane (the shell's own prompt), false for an
     /// editor pane while every pane is classic.
     classic: Option<bool>,
+}
+
+/// A process as the state file names it: the start time tells it from a later one with its pid, the boot id from one of
+/// another boot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Running {
+    pid: u32,
+    start: u64,
+    boot_id: String,
+}
+
+impl Running {
+    /// From the state file; None unless every value is there and has its type.
+    fn read(value: &Value) -> Option<Self> {
+        Some(Self {
+            pid: value["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok())?,
+            start: value["start"].as_u64()?,
+            boot_id: value["boot_id"].as_str()?.to_owned(),
+        })
+    }
+
+    /// The process `pid` started at `start`, of this boot.
+    fn now(pid: u32, start: u64) -> Option<Self> {
+        Some(Self { pid, start, boot_id: platform::boot_id()? })
+    }
+
+    /// Whether the process, one of this boot, has not ended.
+    fn runs(&self) -> bool {
+        platform::process_running(self.pid) && platform::process_start(self.pid) == Some(self.start)
+    }
+
+    /// Whether this very process still runs, as the user's: it outlived the server that had its terminal. The planted
+    /// `survivor-ignored` never finds one, and `survivor-by-pid-alone` takes any process with the pid.
+    fn alive(&self) -> bool {
+        if fault("survivor-ignored") || !platform::process_running(self.pid) {
+            return false;
+        }
+        fault("survivor-by-pid-alone")
+            || (platform::boot_id().as_ref() == Some(&self.boot_id)
+                && self.runs()
+                && platform::process_is_ours(self.pid))
+    }
 }
 
 /// Whether `id` is a restore id the server made: 32 lowercase hex digits.
@@ -293,6 +349,7 @@ fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
             cols,
             command: text(&pane["command"], 4096),
             agent: text(&pane["agent"], 256),
+            process: Running::read(&pane["process"]),
             acp: pane["acp"] == true,
             restore_id: restore_id(&pane["restore_id"]),
             classic: pane["classic"].as_bool(),
@@ -316,6 +373,46 @@ fn parse_state(bytes: &[u8]) -> Result<Saved, String> {
 struct Start {
     tab: String,
     text: String,
+    ran: Ran,
+}
+
+/// What ran in a pane, as the state file keeps it: its command, the process, and its agent while that is the agent's
+/// command.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Ran {
+    command: Option<String>,
+    process: Option<Running>,
+    agent: Option<String>,
+}
+
+/// What a pane was last seen running.
+struct Seen {
+    at: Instant,
+    ran: Ran,
+    /// The program's names, when the command was read from it rather than from the shell's marks.
+    programs: Vec<String>,
+}
+
+/// The file name of a command line's first word: the program it starts.
+fn program(command: &str) -> Option<&str> {
+    Path::new(command.split_whitespace().next()?).file_name()?.to_str()
+}
+
+/// Whether the pane runs the program that the command line `line` starts. Without the shell integration's command line,
+/// the names of the program that has the terminal decide.
+fn runs(facts: &PaneFacts, line: &str) -> bool {
+    let (Some(command), Some(own)) = (&facts.command, program(line)) else { return false };
+    if facts.programs.is_empty() { program(command) == Some(own) } else { facts.programs.iter().any(|name| name == own) }
+}
+
+/// Whether `facts` show the pane's agent running: the program of its own command or of its resume command.
+fn agent_runs(facts: &PaneFacts, agents: &[AgentTool]) -> bool {
+    // The planted `ended-agent-resumed` keeps the agent for as long as the pane has its name.
+    if facts.acp || fault("ended-agent-resumed") {
+        return true;
+    }
+    let Some(agent) = agents.iter().find(|agent| Some(&agent.name) == facts.agent.as_ref()) else { return false };
+    runs(facts, &agent.command) || agent.resume_command.as_ref().is_some_and(|resume| runs(facts, resume))
 }
 
 /// What the server's restore keeps between its looks.
@@ -335,6 +432,13 @@ struct Kept {
     gone: u64,
     /// Starts waiting for the first client, and those of closed windows waiting for theirs to open.
     pending: Vec<Start>,
+    /// Starts typed, or waiting for their shell's first prompt, by pane, and since when: the state keeps what the pane
+    /// ran before until the start's own program runs (the shell's start-up files may run others first).
+    typed: HashMap<String, (Instant, Start)>,
+    /// What each pane was last seen running.
+    ran: HashMap<String, Seen>,
+    /// The agent each pane was last seen running: it stays the pane's until its process has ended.
+    agents: HashMap<String, Ran>,
     /// A client has connected since the restore: a waiting start goes once its window is open.
     released: bool,
     /// The restore at start has run (nothing is saved before it, so an empty start never overwrites the saved state).
@@ -374,6 +478,9 @@ impl Restore {
                 arrived: 0,
                 gone: 0,
                 pending: Vec::new(),
+                typed: HashMap::new(),
+                ran: HashMap::new(),
+                agents: HashMap::new(),
                 released: false,
                 ready: false,
                 held: false,
@@ -571,6 +678,7 @@ impl Restore {
         let home = defaults["home"].as_str().map(str::to_owned).or_else(|| platform::home_dir().map(|h| h.to_string_lossy().into_owned())).unwrap_or_else(|| "/".into());
         let line = if fault("restored-line-missing") { String::new() } else { restored_line(saved.saved_at) };
         let all_or_nothing = fault("all-or-nothing");
+        let hangup = Instant::now() + HANGUP_WAIT;
         let mut ids = BTreeMap::new();
         let mut created = Vec::new();
         let mut skipped: Vec<(String, &str)> = Vec::new();
@@ -622,6 +730,20 @@ impl Restore {
                             after.push(format!("Not started here: {start}"));
                         }
                     }
+                    // A program that outlived the server (only the server ended, and it ignored the hangup) is not
+                    // started a second time.
+                    let starts_here = start.is_some() && !gone && !interrupted;
+                    let survives = starts_here
+                        && pane.process.as_ref().is_some_and(|process| {
+                            // The hangup of the old server's terminals reaches most programs only now.
+                            while process.alive() && Instant::now() < hangup {
+                                thread::sleep(Duration::from_millis(20));
+                            }
+                            process.alive()
+                        });
+                    if survives && let Some(name) = self.running_name(pane, settings) {
+                        after.push(format!("Not started here: {name} is still running from before."));
+                    }
                     engine.show_restored(&id, &text, &line, &after).map_err(|e| e.message)?;
                     // A pane's own mode comes back before its shell starts, so the first prompt already follows it.
                     if let Some(classic) = pane.classic {
@@ -635,8 +757,21 @@ impl Restore {
                     {
                         engine.set_pane_restore_id(&id, restore_id);
                     }
-                    if let Some(start) = start.filter(|_| !gone && !interrupted) {
-                        starts.push(Start { tab: id.clone(), text: start });
+                    if let Some(start) = start.filter(|_| starts_here && !survives) {
+                        // The pane is the agent's again, as the one before the restart was (the planted
+                        // `agent-lost-on-second-restart` leaves it without the name).
+                        if let Some(agent) = &pane.agent
+                            && !fault("agent-lost-on-second-restart")
+                        {
+                            // A name the server refuses leaves the pane without one; the restore goes on.
+                            let _ = engine.call("v3.agent_tool_set", json!({"tab_id": id, "name": agent}));
+                        }
+                        let ran = Ran {
+                            command: pane.command.clone(),
+                            process: pane.process.clone(),
+                            agent: pane.agent.clone(),
+                        };
+                        starts.push(Start { tab: id.clone(), text: start, ran });
                     }
                     ids.insert(old, id);
                 }
@@ -698,14 +833,84 @@ impl Restore {
             self.engine.notice(&format!("Saved output of {count} was not restored: {}. {back}", names.join(", ")));
         }
         let start_now = settings.when == RestoreWhen::Start || fault("started-before-client");
+        let mut kept = self.kept.lock().unwrap();
         if start_now {
             for start in starts {
-                engine.type_at_prompt(&start.tab, start.text, PROMPT_WAIT);
+                self.type_start(start, &mut kept);
             }
         } else {
-            self.kept.lock().unwrap().pending = starts;
+            kept.pending = starts;
         }
         Ok(())
+    }
+
+    /// Types a start at its pane's first prompt.
+    fn type_start(&self, start: Start, kept: &mut Kept) {
+        self.engine.type_at_prompt(&start.tab, start.text.clone(), PROMPT_WAIT);
+        kept.typed.insert(start.tab.clone(), (Instant::now(), start));
+    }
+
+    /// What pane `id` runs, as the state keeps it. A start that has not run yet counts, and with `shutdown` so does
+    /// what ended in the last few seconds.
+    fn ran_now(&self, id: &str, facts: &PaneFacts, kept: &mut Kept, shutdown: bool) -> Ran {
+        // The planted `waiting-start-forgotten` keeps only what runs already.
+        if !fault("waiting-start-forgotten") {
+            if let Some(start) = kept.pending.iter().find(|start| start.tab == id) {
+                return start.ran.clone();
+            }
+            if let Some((since, start)) = kept.typed.get(id) {
+                if since.elapsed() < START_WAIT && !runs(facts, &start.text) {
+                    return start.ran.clone();
+                }
+                kept.typed.remove(id);
+            }
+        }
+        let believes_marks = fault("prompt-mark-ends-agent");
+        let process = facts.process.and_then(|(pid, start)| Running::now(pid, start));
+        // The shell's marks say what runs and when it ended, but any text a program shows can hold them. So the command
+        // the shell first reported for a process stays that process's while it has the terminal (the planted
+        // `prompt-mark-ends-agent` believes every mark). One read from the process itself follows it.
+        let mut facts = facts.clone();
+        if let Some(seen) = kept.ran.get(id).filter(|seen| !believes_marks && process.is_some() && seen.ran.process == process)
+            && (facts.command.is_none() || seen.programs.is_empty())
+        {
+            facts.command = seen.ran.command.clone();
+            facts.programs = seen.programs.clone();
+        }
+        let mut now = Ran {
+            agent: facts.agent.clone().filter(|_| agent_runs(&facts, &kept.settings.agents)),
+            process: process.filter(|_| facts.command.is_some()),
+            command: facts.command,
+        };
+        // An agent is the pane's until its process has ended, also while it is stopped behind the shell's prompt.
+        if now.agent.is_some() && now.process.is_some() {
+            kept.agents.insert(id.to_owned(), now.clone());
+        } else if let Some(seen) = kept.agents.get(id)
+            && !believes_marks
+            && now.agent.is_none()
+            && seen.agent == facts.agent
+            && seen.process.as_ref().is_some_and(Running::runs)
+        {
+            now = if now.command.is_none() { seen.clone() } else { Ran { agent: seen.agent.clone(), ..now } };
+        }
+        if now.command.is_some() {
+            kept.ran.insert(id.to_owned(), Seen { at: Instant::now(), ran: now.clone(), programs: facts.programs });
+        } else if shutdown
+            && !fault("stopping-agent-forgotten")
+            && let Some(seen) = kept.ran.get(id)
+            && seen.at.elapsed() <= ENDED_BY_SHUTDOWN
+        {
+            return seen.ran.clone();
+        }
+        now
+    }
+
+    /// What the pane was running, by name and without arguments: a program on `restore_programs`, else its agent.
+    fn running_name(&self, pane: &Pane, settings: &Settings) -> Option<String> {
+        let command = pane.command.as_deref()?;
+        let listed = settings.programs.iter().any(|entry| entry == command);
+        let agent = pane.agent.as_ref().filter(|_| !listed);
+        agent.cloned().or_else(|| program(command).map(str::to_owned))
     }
 
     /// What starts again in a restored pane: the `restore_programs` entry its running command was exactly, typed as the
@@ -727,6 +932,10 @@ impl Restore {
                 return Some(entry.clone());
             }
         }
+        // A state file of 2.6.4 or older names the agent also after it quit; with no command it was at its prompt.
+        if pane.command.is_none() && !fault("ended-agent-resumed") {
+            return None;
+        }
         let name = pane.agent.as_deref()?;
         let agent = settings.agents.iter().find(|agent| agent.name == name)?;
         match &agent.resume_command {
@@ -738,20 +947,25 @@ impl Restore {
     }
 
     /// The state to keep now: the layout, names, folders, sizes and what runs in each pane. None while a pane cannot
-    /// be read (its shell just ended): the next look keeps it.
-    fn state_now(&self) -> Option<Vec<u8>> {
+    /// be read (its shell just ended): the next look keeps it. `shutdown` is for the last save of a server that a signal
+    /// stops.
+    fn state_now(&self, kept: &mut Kept, shutdown: bool) -> Option<Vec<u8>> {
         let engine = &self.engine;
         let workspace = Owner::workspace_get(engine).ok()?;
         let mut terminals = Map::new();
         for group in &workspace.groups {
             for id in group.layout.leaves() {
                 let facts = engine.pane_facts(&id).ok()?;
+                let ran = self.ran_now(&id, &facts, kept, shutdown);
                 let cwd = facts.cwd.or_else(|| engine.call("v3.terminal_cwd", json!({"tab_id": id})).ok().and_then(|v| v["cwd"].as_str().map(str::to_owned)))?;
                 let mut pane = json!({"cwd": cwd, "rows": facts.rows, "cols": facts.cols});
-                if let Some(command) = facts.command {
+                if let Some(command) = ran.command {
                     pane["command"] = json!(command);
                 }
-                if let Some(agent) = facts.agent {
+                if let Some(process) = ran.process {
+                    pane["process"] = json!({"pid": process.pid, "start": process.start, "boot_id": process.boot_id});
+                }
+                if let Some(agent) = ran.agent {
                     pane["agent"] = json!(agent);
                 }
                 if facts.acp {
@@ -843,8 +1057,12 @@ impl Restore {
         // A pane gone since the last look, with nothing held, was closed: its saved AI conversation goes. This holds
         // with the layout off too.
         let open: BTreeSet<String> = self.engine.tab_ids().into_iter().collect();
-        for closed in kept.panes.difference(&open) {
-            self.engine.pane_closed(closed);
+        let gone: Vec<String> = kept.panes.difference(&open).cloned().collect();
+        for closed in gone {
+            self.engine.pane_closed(&closed);
+            kept.typed.remove(&closed);
+            kept.ran.remove(&closed);
+            kept.agents.remove(&closed);
         }
         kept.panes = open;
         if !kept.settings.layout {
@@ -867,11 +1085,11 @@ impl Restore {
                 .partition(|start| self.engine.pane_window_open(&start.tab) != Some(false));
             kept.pending = waiting;
             for start in now {
-                self.engine.type_at_prompt(&start.tab, start.text, PROMPT_WAIT);
+                self.type_start(start, &mut kept);
             }
         }
         // The layout: written a second after it changed.
-        if let Some(now) = self.state_now() {
+        if let Some(now) = self.state_now(&mut kept, false) {
             let changed = kept.state.as_deref().map(Self::without_time) != Some(Self::without_time(&now));
             if changed {
                 match &kept.state_changed {
@@ -923,8 +1141,6 @@ impl Restore {
         }
     }
 
-    /// Saves everything now: the state, and with `all` every pane's output (else those with new output). The server
-    /// does this as it stops, before its panes end, and right after a restore.
     /// Writes a layout without tabs, as an unheld save after the shells of an update ended would: only for the
     /// handover's planted fault `handover-no-layout-hold`.
     pub fn save_emptied_layout(&self) {
@@ -934,12 +1150,24 @@ impl Restore {
         }
     }
 
+    /// Saves everything now, right after a restore: the state, and with `all` every pane's output (else those with new
+    /// output).
     pub fn save_now(&self, all: bool) {
+        self.save(all, false);
+    }
+
+    /// The last save, as the server stops, before its panes end. When a signal stops it, an agent or program the same
+    /// shutdown ended a moment earlier is kept as running; a stop the user asked for keeps only what still runs.
+    pub fn save_at_stop(&self) {
+        self.save(false, platform::shutdown_requested());
+    }
+
+    fn save(&self, all: bool, shutdown: bool) {
         let mut kept = self.kept.lock().unwrap();
         if !kept.ready || !kept.settings.layout {
             return;
         }
-        if let Some(now) = self.state_now()
+        if let Some(now) = self.state_now(&mut kept, shutdown)
             && self.ensure_folder().is_ok()
             && write_whole(&self.folder.join(STATE), &now).is_ok()
         {

@@ -195,7 +195,7 @@ fn run_server_with(
     let keeper = restore::Restore::new(engine.0.clone(), socket, restore::Settings::of(&current(&settings))).map(Arc::new);
     // Its last save runs as the server stops (SIGTERM at logout and shutdown too), while the panes still exist.
     if let Some(keeper) = keeper.clone() {
-        boltty_core::restore_support::on_stop(Box::new(move |_| keeper.save_now(false)));
+        boltty_core::restore_support::on_stop(Box::new(move |_| keeper.save_at_stop()));
     }
     // Only the planted fault `handover-no-layout-hold` saves through this, once the shells of an update ended: it
     // writes what an unheld save writes after the end-shells path has closed every pane, a layout without tabs.

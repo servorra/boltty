@@ -7,6 +7,14 @@
 - The text editor in a terminal (`boltty-cli edit`) uses ratatui 0.30.2 and crossterm 0.29.0, which no longer bring in
   the `lru` release with a reported memory fault. Boltty never called the faulty function.
 
+### Fixed
+
+- A coding agent with a Resume command comes back after every restart, not only after the first one.
+- A coding agent you had quit is no longer resumed after a restart.
+- Programs and agents that wait for you to connect after a restart still start when the machine restarts again first.
+- A program or agent that a logout or shutdown ended just before the session server comes back too.
+- A program that outlived the session server is not started a second time when the server starts again.
+
 ## 2.6.4 - 2026-12-23
 
 ### Fixed

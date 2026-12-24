@@ -251,9 +251,8 @@ class Server:
             self.process.wait(10)
         for pid in processes(["sleep", "3001"]) + processes(["sleep", "3002"]) + processes(["sleep", "3003"]):
             try:
-                if str(self.home) in os.readlink(f"/proc/{pid}/cwd") or self.folder.name in Path(
-                    f"/proc/{pid}/environ"
-                ).read_text(errors="replace"):
+                # The whole HOME, as in `started`: a short folder name would match other runs' processes too.
+                if f"HOME={self.home}\0".encode() in Path(f"/proc/{pid}/environ").read_bytes():
                     os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass

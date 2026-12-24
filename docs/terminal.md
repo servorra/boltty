@@ -751,10 +751,16 @@ What comes back, with **Restore layout** on (Settings > Sessions, group **After 
   at the new shell's first prompt, in the pane's folder. A command that is not on the list never runs again.
 - A coding agent whose Settings row has a **Resume command** (for example `claude --continue`): the command is typed in
   the pane that ran it. Without one the pane comes back as a shell. Boltty never guesses a resume command. An agent
-  shown in Blocks comes back as a shell showing the conversation's text; start it again yourself.
+  you had quit stays quit. An agent shown in Blocks comes back as a shell showing the conversation's text; start it
+  again yourself.
 
 Programs and agents start when you first connect after the restart, so nothing runs unseen; **Start programs and
-agents** As the server starts makes them start at once instead.
+agents** As the server starts makes them start at once instead. A second restart before that loses nothing: they still
+start when you connect. A program or agent that a logout or shutdown ended up to 5 seconds before it stopped the server
+counts as still running, so one you quit yourself in those last seconds comes back too.
+
+When only the session server ended and a program or agent outlived it, no second copy is started, and the pane says so:
+`Not started here: cargo is still running from before.`
 
 A pane whose folder is gone opens in your home folder, starts nothing, and says so under the restored line:
 `~/work/old is gone: this pane opened in your home folder.` and `Not started here: cargo watch -x check`. A saved

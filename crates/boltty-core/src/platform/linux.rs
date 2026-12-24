@@ -791,6 +791,20 @@ impl Process {
             .then_some(Foreground { pid: current.pid, start: current.start, names })
     }
 
+    /// The leader of the terminal's foreground group, as its pid and start time: one for the whole run of a script,
+    /// whatever step it is at. None while the shell itself has it, or no group of this terminal's session.
+    pub fn foreground_leader(&self) -> Option<(u32, u64)> {
+        let root = self.identity?;
+        // SAFETY: tcgetpgrp only reads the terminal's foreground group.
+        let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        if group == root.pid {
+            return None;
+        }
+        let leader = process_identity(group).ok()?;
+        (leader.group == group && leader.session == root.session && leader.start >= root.start)
+            .then_some((u32::try_from(leader.pid).ok()?, leader.start))
+    }
+
     /// Invocation name of the foreground group leader, not the resolved binary
     /// symlink (for example, sh may execute the bash binary).
     pub fn foreground_program(&self) -> io::Result<String> {
@@ -3179,6 +3193,22 @@ pub fn host_name() -> String {
 /// None once it ended.
 pub fn process_start(pid: u32) -> Option<u64> {
     process_identity(i32::try_from(pid).ok()?).ok().map(|identity| identity.start)
+}
+
+/// This boot's id: a pid and start time name a process only together with it. None when it cannot be read.
+pub fn boot_id() -> Option<String> {
+    static ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?.trim().to_owned();
+        (!id.is_empty()).then_some(id)
+    })
+    .clone()
+}
+
+/// Whether process `pid` belongs to the user this process runs as.
+pub fn process_is_ours(pid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(format!("/proc/{pid}")).is_ok_and(|process| process.uid() == uid())
 }
 
 /// Whether process `pid`, started at `start`, still comes from the terminal whose program is `root`, by the rule a
