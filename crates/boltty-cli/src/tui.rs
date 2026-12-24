@@ -14,7 +14,7 @@ use crossterm::{
     cursor::Show,
     event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{disable_raw_mode, enable_raw_mode, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{
     backend::{CrosstermBackend, TestBackend},
@@ -128,11 +128,12 @@ fn interactive(editor: &mut Editor) -> Result<(), String> {
     let _signals = platform::SignalGuard::install()?;
     let _guard = TerminalGuard;
     enable_raw_mode().map_err(|e| e.to_string())?;
-    execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)
+    // Cleared here, not with Terminal::clear, which first asks the terminal where its cursor is and fails after two
+    // seconds on one that does not answer.
+    execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste, Clear(ClearType::All))
         .map_err(|e| e.to_string())?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))
         .map_err(|e| e.to_string())?;
-    terminal.clear().map_err(|e| e.to_string())?;
     loop {
         match platform::take_signal() {
             0 => (),
@@ -464,8 +465,9 @@ fn render(frame: &mut Frame<'_>, editor: &Editor) {
 }
 
 fn capture(editor: &Editor, path: PathBuf) -> Result<(), String> {
-    let mut terminal = Terminal::new(TestBackend::new(80, 24)).map_err(|e| e.to_string())?;
-    terminal.draw(|frame| render(frame, editor)).map_err(|e| e.to_string())?;
+    // The test backend draws into memory, so neither call can fail.
+    let Ok(mut terminal) = Terminal::new(TestBackend::new(80, 24));
+    let Ok(_) = terminal.draw(|frame| render(frame, editor));
     let buffer = terminal.backend().buffer();
     let mut output = String::new();
     for y in 0..24 {

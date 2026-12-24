@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.0 - Unreleased
+
+### Security
+
+- The text editor in a terminal (`boltty-cli edit`) uses ratatui 0.30.2 and crossterm 0.29.0, which no longer bring in
+  the `lru` release with a reported memory fault. Boltty never called the faulty function.
+
 ## 2.6.4 - 2026-12-23
 
 ### Fixed
